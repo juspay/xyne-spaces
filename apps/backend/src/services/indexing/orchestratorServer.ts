@@ -1,4 +1,5 @@
 import type { Server } from 'node:http';
+import { isCiphertextValue } from '@xyne/shared';
 import { createDefaultConfig } from '@xyne/vespa-ts';
 import {
   buildDocument,
@@ -44,6 +45,20 @@ function errorText(error: unknown): string {
   return message.slice(0, ERROR_CHARS);
 }
 
+/** A Brain document's written text: with encryption on it only ever travels as ciphertext. (A folder's name and a source's origin are stored readable.) */
+const BRAIN_TEXT_FIELDS = ['title', 'aliases', 'nameKeys', 'identifiers', 'participants', 'oneLiner', 'body', 'embedText', 'owner', 'for', 'chunks'];
+
+/** Why a Brain document must not be written, or null: it is its owner's and its workspace's, as its id and its item say, and its text is sealed. */
+function brainDocumentProblem(item: WriteItem): string | null {
+  const fields = item.fields ?? {};
+  const { ownerId, workspaceId } = fields;
+  if (typeof ownerId !== 'string' || !ownerId || !item.docId.startsWith(`${ownerId}~`)) return 'the document is not under its own owner';
+  if (!workspaceId || workspaceId !== item.workspaceId) return 'the document is not of the workspace it is written for';
+  if (!config.enc.enableDbEncryption) return null;
+  const readable = BRAIN_TEXT_FIELDS.find((name) => [fields[name]].flat().some((value) => typeof value === 'string' && value !== '' && !isCiphertextValue(value)));
+  return readable ? `${readable} is not encrypted` : null;
+}
+
 /** A Brain document under its explicit id (orchestratorClient writeBrainDocument), sealed for the gateway first. */
 async function writeBrainItem(vespa: VespaClient, item: WriteItem): Promise<IndexItemResult> {
   try {
@@ -52,6 +67,8 @@ async function writeBrainItem(vespa: VespaClient, item: WriteItem): Promise<Inde
       await vespa.removeDocument(item.schema, item.docId, options);
       return { ok: true };
     }
+    const problem = brainDocumentProblem(item);
+    if (problem) return { ok: false, error: `${item.schema}: ${problem}` };
     const fields = (await sealForVespaGateway(item.fields ?? {}, { workspaceId: item.workspaceId })) as Record<string, unknown>;
     // Brain documents are only ever written whole.
     if (item.op !== 'put') return { ok: false, error: `unsupported operation '${item.op}' for ${item.schema}` };

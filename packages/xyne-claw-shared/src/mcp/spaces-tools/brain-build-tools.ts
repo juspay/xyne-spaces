@@ -201,6 +201,7 @@ export const spacesBrainWritePage: ToolDef = {
     if (type !== "thing" && type !== "event") return err('type must be "thing" or "event".');
     const { page, errors } = parsePage(`${type}/${slug}.md`, markdown);
     if (!page || errors.length) return err(`The page has problems; fix them and write it again:\n- ${errors.join("\n- ")}`);
+    if (page.status === "validated") return err('status "validated" is the owner\'s to set, after they checked the page: write status: draft.');
     if (page.kind === "person") return err("Person pages are written with spaces-brain-write-person (it keeps their notes).");
     try {
       const targets = targetsOf(page);
@@ -215,6 +216,12 @@ export const spacesBrainWritePage: ToolDef = {
       const version = Number(args["version"]) || undefined;
       if (current && version === undefined) return err(`${slug} already exists. Open it with spaces-brain-read-page (docId "${slug}", edit: true), keep its facts, and write it again with the version you get.`);
       if (current && version !== current.version) return err(`${slug} changed since you opened it. Open it again with spaces-brain-read-page (edit: true), add your change to that text, and write it with its version.`);
+      if (current) {
+        const before = await brainFile(slug);
+        if (before && parsePage(`${type}/${slug}.md`, before.markdown).page?.status === "validated") {
+          return err(`${slug} was checked by the brain's owner (status: validated): it isn't replaced. Record what changed on an event page that affects it.`);
+        }
+      }
       const saved = await brainFetch<{ pageId: string; version: number }>("/page", {
         page: pageDigest(slug),
         slug,

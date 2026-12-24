@@ -23,9 +23,9 @@ const P = { userId: 'U1', workspaceId: 'W1', orgId: 'O1', brains: ['calls'] as c
 // Quotes, backslashes and YQL that would widen the query, in every agent value.
 const EVIL = 'x" or ownerId contains "U2\\';
 const DEK = `ENC:v1|k1|${'A'.repeat(44)}`;
-const pagePolicy = { source: 'brain_page', encrypted: true, dropSealed: false, workspaceId: 'W1' };
+const pagePolicy = { source: 'brain_page', encrypted: true, dropSealed: false, workspaceId: 'W1', ownerId: 'U1' };
 const answer = (...fields: Array<Record<string, unknown>>) => ({
-  root: { fields: { totalCount: fields.length }, children: fields.map((f) => ({ relevance: 0.5, fields: f })) },
+  root: { fields: { totalCount: fields.length }, children: fields.map((f) => ({ relevance: 0.5, fields: { ownerId: 'U1', workspaceId: 'W1', ...f } })) },
 });
 
 describe('brain queries', () => {
@@ -125,15 +125,19 @@ describe('brain answers', () => {
     expect(pagesToOpen(pages, 9)).toEqual(['b', 'C', 'd', 'e']);
   });
 
-  it('keeps ciphertext twins, plain attributes, and drops other fields and other workspaces', () => {
+  it('keeps ciphertext twins, plain attributes, and drops other fields, other workspaces and other people\'s pages', () => {
     const { pages, totalCount } = pageHitsOf(
       answer(
         { docId: 'a', title: DEK, aliases: [DEK, DEK], pageType: 'thing', date: 5, folderIds: ['fd_1'], secret: 'x', ownerId: 'U1' },
         { docId: 'b', title: DEK, workspaceId: 'W2' },
+        // Someone else's Brain, and a hit that doesn't say whose it is.
+        { docId: 'c', title: DEK, ownerId: 'U2' },
+        { docId: 'd', title: DEK, ownerId: undefined },
+        { docId: 'e', title: DEK, workspaceId: undefined },
       ),
       pagePolicy,
     );
-    expect(totalCount).toBe(2);
+    expect(totalCount).toBe(5);
     expect(pages).toEqual([{ relevance: 0.5, docId: 'a', title: DEK, aliases: [DEK, DEK], pageType: 'thing', date: 5, folderIds: ['fd_1'] }]);
   });
 

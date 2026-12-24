@@ -27,10 +27,24 @@ export async function releaseBuildLock(ownerId: string, runId: string): Promise<
   await redisService.getClient().eval(RELEASE_IF_HELD, 1, buildKey(ownerId), runId);
 }
 
-/** Renew the lock while the build calls in (a no-op when no build holds it). */
+/** A batch's lock is not renewed past this: any Brain call of the person renews it, and must not hold a dead batch open for good. */
+const MAX_BATCH_MS = 3 * 60 * 60 * 1000;
+
+/** Renew the lock while the build calls in (a no-op when no build holds it, or the batch is too old). */
 export async function keepBuildAlive(ownerId: string): Promise<void> {
+  const runId = await runningBuild(ownerId);
+  const claimedAt = runId ? claimTimeOf(runId) : null;
+  if (claimedAt === null || Date.now() - claimedAt > MAX_BATCH_MS) return;
   // EXPIRE only touches a key that exists, in one step: a lock released meanwhile stays released.
   await redisService.getClient().expire(buildKey(ownerId), BUILD_LOCK_SECONDS);
+}
+
+/** Count one more file written by this batch; returns how many it has written. */
+export async function countBuildWrite(runId: string): Promise<number> {
+  const key = `brain:writes:${runId}`;
+  const count = await redisService.getClient().incr(key);
+  if (count === 1) await redisService.getClient().expire(key, MAX_BATCH_MS / 1000);
+  return count;
 }
 
 /** The claim time of a batch (`br_<ms base 36>_…`, brainWrites.ts claimBuild), or null for an id without one. */

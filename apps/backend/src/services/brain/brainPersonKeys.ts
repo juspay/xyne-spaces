@@ -4,16 +4,16 @@
  *
  * The backend never reads a name to hash it. The encryption service answers with a digest of each (the `nameDigests`
  * fact on a write, `brain.plain` for a file job); a digest can be guessed from a list of names, so only its hash under
- * the key custom fields use (FORM_FIELD_TEXT_HASH_KEY) is stored. The Brain's owner is part of it: the same person
+ * the Brain's key (brainHash.ts) is stored. The Brain's owner is part of it: the same person
  * has another key in another Brain, and rows of two Brains can't be linked by it.
  */
 import { nameDigest } from '@xyne/brain-core';
 import type { UnreadableString } from '@xyne/spec';
-import { textHash } from '@xyne/transform';
+import { brainHash } from './brainHash';
 
 /** The key of the person with this digest in `ownerUserId`'s Brain. */
 export function personKeyOf(ownerUserId: string, digest: string): string {
-  return textHash(`brain-person:${ownerUserId}:${digest}`);
+  return brainHash(`brain-person:${ownerUserId}:${digest}`);
 }
 
 /** The key of a name this process may read: the Brain owner's own. Null for no name. */

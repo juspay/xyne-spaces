@@ -153,6 +153,8 @@ export async function uploadFilesToCollection(
   onProgress?: (progress: { uploaded: number; total: number; currentFile?: string }) => void,
   sessionId?: string,
   stripTopFolderSegment: boolean = false,
+  /** The collection is the person's Brain: its own route, where the browser encrypts the files. */
+  toBrain: boolean = false,
 ): Promise<{
   success: boolean;
   uploaded: number;
@@ -214,7 +216,7 @@ export async function uploadFilesToCollection(
       error?: string;
     }>;
     errors?: Array<{ fileName: string; error: string }>;
-  }>(`/collections/${collectionId}/upload`, formData, {
+  }>(`/collections/${collectionId}/${toBrain ? 'brain-upload' : 'upload'}`, formData, {
     onUploadProgress: progressEvent => {
       if (onProgress && progressEvent.total) {
         const uploaded = Math.round((progressEvent.loaded / progressEvent.total) * files.length);
@@ -316,6 +318,8 @@ export async function uploadFilesInBatches(
   }) => void,
   sessionId?: string,
   stripTopFolderSegment: boolean = false,
+  /** The collection is the person's Brain: its own route, where the browser encrypts the files. */
+  toBrain: boolean = false,
 ): Promise<{
   success: boolean;
   totalUploaded: number;
@@ -367,6 +371,7 @@ export async function uploadFilesInBatches(
         undefined, // Batch-level progress handled separately
         sessionId,
         stripTopFolderSegment,
+        toBrain,
       );
 
       // Process results

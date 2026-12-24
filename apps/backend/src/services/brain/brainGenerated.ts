@@ -24,7 +24,7 @@ const plainText = (text: string | null): string => (text ?? '').replace(/\{\{/g,
 
 /** A page from its row, known here by its id; a link to it names it by its sealed slug, which also stands for a missing title. */
 function rowToPage(row: BrainPageRow, token: Token): Page {
-  const linkName = row.slug ? token(row.slug) : row.pageId;
+  const linkName = row.pageSlug ? token(row.pageSlug) : row.pageId;
   return {
     slug: row.pageId,
     linkName,
@@ -37,7 +37,7 @@ function rowToPage(row: BrainPageRow, token: Token): Page {
     status: '',
     updatedAt: row.pageUpdatedAt ?? '',
     partOf: row.partOf ?? '',
-    owner: row.owner ? token(row.owner) : '',
+    owner: row.ownerLabel ? token(row.ownerLabel) : '',
     ownerKey: row.ownerKey ?? undefined,
     url: '',
     date: row.date ?? '',
@@ -64,14 +64,14 @@ function rowToTask(row: BrainPageRow, token: Token): Task {
   return {
     taskId: row.pageId,
     task: row.taskText ? token(row.taskText) : '',
-    owner: row.owner ? token(row.owner) : '',
+    owner: row.ownerLabel ? token(row.ownerLabel) : '',
     ownerKey: row.ownerKey ?? '',
-    for: row.taskFor ? token(row.taskFor) : '',
+    for: row.taskForLabel ? token(row.taskForLabel) : '',
     forKey: row.taskForKey ?? '',
     due: row.due ?? '',
     state,
     track: row.partOf ?? '',
-    ticket: plainText(row.ticket),
+    ticket: row.ticketKey ? token(row.ticketKey) : '',
     createdFrom: row.createdFrom ?? '',
     updatedAt: row.pageUpdatedAt ?? '',
     history: [first, ...last],

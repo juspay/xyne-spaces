@@ -19,13 +19,13 @@ export function toText(fileName: string, bytes: Uint8Array): { text: string; mim
   const ext = extOf(fileName);
   if (!BRAIN_UPLOAD_EXTS.has(ext)) return null;
   if (bytes.includes(0)) return null; // binary
-  const text = new TextDecoder('utf-8').decode(bytes).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+  const text = new TextDecoder('utf-8').decode(bytes).replace(/^﻿/, '').replace(/\r\n?|[\u2028\u2029]/g, '\n');
   return { text, mimeType: ext === '.md' || ext === '.markdown' ? 'text/markdown' : 'text/plain' };
 }
 
 /** A source's title: its first `# heading`, else the file name. */
 export function titleFor(text: string, fileName: string): string {
-  const h1 = /^#\s+(.+)$/m.exec(text)?.[1]?.trim();
+  const h1 = /^#[ \t]+(\S.*)$/m.exec(text)?.[1]?.trim();
   if (h1) return h1.slice(0, 200);
   return baseName(fileName).replace(/[-_]+/g, ' ').trim() || fileName;
 }
@@ -69,12 +69,13 @@ export function chunkSource(text: string, title: string): Chunk[] {
 
   lines.forEach((line, i) => {
     const lineNo = i + 1;
-    const h = /^(#{1,6})\s+(.*)$/.exec(line);
+    // The rest of the line is cut off, not matched: an upload can have one line of 1 MB.
+    const h = /^(#{1,6})[ \t]/.exec(line);
     if (h) {
       flush(lineNo - 1);
       const level = h[1]!.length;
       headings.length = Math.max(0, level - 1);
-      headings[level - 1] = h[2]!.trim();
+      headings[level - 1] = line.slice(h[0].length).trim();
       start = lineNo;
       buf.push(line);
       return;

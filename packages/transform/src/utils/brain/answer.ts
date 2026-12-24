@@ -2,10 +2,10 @@
 // of `chunks` and passes the rest on as it is, for any file. So all written text goes in `chunks`, and `brain.texts` says
 // which is which by position (@xyne/brain-core's unpackExtract reads it back in the backend). `brain.plain` is what the
 // backend may read, and nothing looks at it again after here: a value that isn't of its fixed shape is refused.
-import { EVENT_KINDS, PAGE_TYPES, STATES, THING_KINDS } from './page.js';
+import { EVENT_KINDS, isRealDay, PAGE_TYPES, STATES, THING_KINDS } from './page.js';
 import { ROW_LIMITS, type BrainExtract, type BrainExtractProfile } from './extract.js';
 import { SOURCE_ID_RE } from './ids.js';
-import { TASK_ID_RE, TASK_STATES, TICKET_KEY_RE } from './task.js';
+import { TASK_ID_RE, TASK_STATES } from './task.js';
 
 /** Field name → the position of its text in `chunks`, or of each of a list's. A field with no text is left out. */
 type BrainTexts = Record<string, number | number[]>;
@@ -38,10 +38,10 @@ const shape =
   (value) =>
     problemOf(value, fields) === null;
 
-const day = text(/^\d{4}-\d{2}-\d{2}$/);
+const day: Check = (value) => typeof value === 'string' && isRealDay(value);
 const digest = text(/^[0-9a-f]{64}$/);
 const sourceId = text(SOURCE_ID_RE);
-const span = text(/^L\d{1,10}(-\d{1,10})?$/);
+const span = text(/^L\d{1,10}-\d{1,10}$/);
 const pages = list(digest, ROW_LIMITS.refs);
 
 const PAGE_FIELDS: Record<string, Check> = {
@@ -62,7 +62,7 @@ const PAGE_FIELDS: Record<string, Check> = {
   state: orEmpty(word(STATES)),
   status: word(['draft', 'validated']),
   updatedAt: orEmpty(day),
-  footnotes: list(shape({ sourceId, span: orEmpty(span), date: day }), ROW_LIMITS.sourceIds),
+  footnotes: list(shape({ sourceId, date: day }), ROW_LIMITS.sourceIds),
   sourceIds: list(sourceId, ROW_LIMITS.sourceIds),
   problems: (value) => typeof value === 'number',
 };
@@ -74,7 +74,6 @@ const TASK_FIELDS: Record<string, Check> = {
   due: orEmpty(day),
   state: word(TASK_STATES),
   track: orEmpty(digest),
-  ticket: orEmpty(text(TICKET_KEY_RE)),
   createdFrom: orEmpty(sourceId),
   updatedAt: orEmpty(day),
   firstDate: orEmpty(day),
@@ -100,10 +99,18 @@ function problemOf(value: unknown, fields: Record<string, Check>): string | null
   return wrong ? `${wrong[0]} does not have its shape` : null;
 }
 
-/** `extract` as the transformer answers it. Throws, naming the field and never its value, when `plain` holds anything but ids, digests, dates and fixed words. */
-export function packExtract(profile: BrainExtractProfile, extract: BrainExtract): BrainAnswer {
-  const problem = problemOf(extract.brain.plain, PLAIN_FIELDS[profile]);
+/**
+ * Throws, naming the field and never its value, when `plain` holds anything but the ids, digests, dates and fixed words of
+ * this kind of file. Run here before an extract is answered, and again by the backend before it stores one.
+ */
+export function assertPlain(profile: BrainExtractProfile, plain: unknown): void {
+  const problem = problemOf(plain, PLAIN_FIELDS[profile]);
   if (problem) throw new Error(`brain: the readable half of a ${profile} extract is refused: ${problem}`);
+}
+
+/** `extract` as the transformer answers it (assertPlain). */
+export function packExtract(profile: BrainExtractProfile, extract: BrainExtract): BrainAnswer {
+  assertPlain(profile, extract.brain.plain);
   const chunks: string[] = [];
   const add = (value: string): number => chunks.push(value) - 1;
   const texts: BrainTexts = { chunks: extract.chunks.map(add) };

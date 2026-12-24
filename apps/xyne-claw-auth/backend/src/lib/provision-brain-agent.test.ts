@@ -1,11 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ agent: null as null | Record<string, unknown>, writes: 0 }));
+const db = vi.hoisted(() => ({ agent: null as null | Record<string, unknown>, writes: 0, attached: { skills: 0, tools: 0, shares: 0, collections: 0, mcpConnections: 0 } as Record<string, number> }));
 vi.mock("../config.js", () => ({ CONFIG: { brainIngestEnabled: true } }));
 vi.mock("../db.js", () => ({
   prisma: {
+    $transaction: async (writes: Promise<unknown>[]) => Promise.all(writes),
+    // What someone attached to the agent, by relation.
+    ...Object.fromEntries(
+      ([["agentSkill", "skills"], ["agentTool", "tools"], ["agentShare", "shares"], ["agentCollection", "collections"], ["agentMcpConnection", "mcpConnections"]] as const).map(([table, relation]) => [
+        table,
+        { deleteMany: async () => void (db.attached[relation] = 0) },
+      ]),
+    ),
     agent: {
-      findUnique: async () => db.agent,
+      findUnique: async () => db.agent && { ownerUserId: null, ...db.agent, _count: db.attached },
       create: async ({ data }: { data: Record<string, unknown> }) => {
         db.writes++;
         db.agent = data;
@@ -45,6 +53,14 @@ describe("the Brain agent is kept in step with the code, but not its model setti
     await ensureBrainBuilderAgent("org-1");
     expect(db.agent!["systemPrompt"]).toBe(code.systemPrompt);
     expect(config()).toMatchObject({ modelSettings: { model: "kimi-k3", maxTokens: 30_000 }, providerOrder: ["claude"] });
+  });
+
+  it("takes over an agent someone made under its name: owner, reach and everything attached", async () => {
+    Object.assign(db.agent!, { ownerUserId: "someone", scope: "personal" });
+    db.attached = { ...db.attached, skills: 2, shares: 1 };
+    await ensureBrainBuilderAgent("org-1");
+    expect(db.agent).toMatchObject({ ownerUserId: null, scope: code.scope, systemPrompt: code.systemPrompt });
+    expect(Object.values(db.attached)).toEqual([0, 0, 0, 0, 0]);
   });
 
   it("keeps every setting the Provider card saves", async () => {

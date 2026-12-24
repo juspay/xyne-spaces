@@ -25,8 +25,6 @@ const FOOTNOTE_USE_RE = /\[\^(\d+)\](?!:)/g;
 /** Generated sections (Tracks, Logbook, Timeline, Led to) live between these markers. */
 export const GEN_START = "<!-- generated: do not edit -->";
 export const GEN_END = "<!-- /generated -->";
-const GEN_BLOCK_RE = /\n*<!-- generated: do not edit -->[\s\S]*?<!-- \/generated -->\n*/g;
-
 /** Kinds whose page is a short summary over children that point at it with partOf. */
 export const CONTAINER_KINDS = new Set(["product", "project"]);
 export const CONTAINER_WORD_LIMIT = 250;
@@ -103,10 +101,40 @@ function asString(v: HeaderValue | undefined): string {
   return String(v ?? "").trim();
 }
 
+/** Whether `day` is a day of the calendar, YYYY-MM-DD, in this century: dates are stored readable, so only real ones are. */
+export function isRealDay(day: string): boolean {
+  if (!DATE_RE.test(day) || !day.startsWith("20")) return false;
+  const time = Date.parse(`${day}T00:00:00Z`);
+  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(day);
+}
+
+/**
+ * What a page's text may not have: images, HTML and links that leave the Brain. The text comes from calls and files
+ * other people wrote: an image would send its address to another host each time the page is opened, and an outside
+ * link could pass for a page of the Brain. Code is left alone.
+ */
+function outsideContent(text: string): string[] {
+  const found = new Set<string>();
+  let fence = "";
+  for (const line of text.split("\n")) {
+    const mark = /^ {0,3}(`{3}|~{3})/.exec(line)?.[1] ?? "";
+    if (mark && (!fence || mark === fence)) {
+      fence = fence ? "" : mark;
+      continue;
+    }
+    if (fence) continue;
+    const prose = line.replace(/`[^`]*`/g, "");
+    if (prose.includes("![")) found.add("a page has no images: describe what it shows");
+    if (/<[a-z!/][^<>]*>/i.test(prose)) found.add("a page has no HTML: put anything in <angle brackets> in `backticks`");
+    if (/\]\([^)]/.test(prose) || /^ {0,3}\[[^[\]]+\]:/.test(prose)) found.add("links go to pages of the brain only, as [anchor][n]: write any other address as `code`");
+  }
+  return [...found];
+}
+
 /** A date as YYYY-MM-DD, or "" for anything else (a time after it is dropped): these fields are stored readable. */
 export function dayOf(value: string): string {
   const day = value.slice(0, 10);
-  return DATE_RE.test(day) ? day : "";
+  return isRealDay(day) ? day : "";
 }
 
 function asList(v: HeaderValue | undefined): string[] {
@@ -121,7 +149,16 @@ export function splitFrontmatter(text: string): { data: Record<string, HeaderVal
 }
 
 export function stripGenerated(body: string): string {
-  return body.replace(GEN_BLOCK_RE, "\n\n").replace(/\n{3,}/g, "\n\n").trim();
+  let text = "";
+  let at = 0;
+  for (;;) {
+    const start = body.indexOf(GEN_START, at);
+    const end = start < 0 ? -1 : body.indexOf(GEN_END, start);
+    if (end < 0) break;
+    text += `${body.slice(at, start)}\n\n`;
+    at = end + GEN_END.length;
+  }
+  return (text + body.slice(at)).replace(/\n{3,}/g, "\n\n").trim();
 }
 
 export function wordCount(text: string): number {
@@ -183,7 +220,7 @@ export function parsePage(path: string, text: string): ParseResult {
   const names = [...asList(d["participants"]), ...asList(d["owner"]), ...(kind === "person" ? asList(d["aliases"]) : [])];
   if (names.some((name) => !isName(name))) errors.push(`participants, owner and a person's aliases are names: at most ${NAME_MAX} characters each`);
   if (type === "event") {
-    if (!DATE_RE.test(date)) errors.push(`event date "${date}" must be YYYY-MM-DD`);
+    if (!isRealDay(date)) errors.push(`event date "${date}" must be a real day, YYYY-MM-DD`);
     else if (!slug.startsWith(date)) errors.push(`event slug must start with its date (${date}-…)`);
     if (affects.length === 0) errors.push("event must list the things it affects in `affects`");
     if (kind === "status" && !STATES.includes(state as (typeof STATES)[number])) {
@@ -210,6 +247,7 @@ export function parsePage(path: string, text: string): ParseResult {
     if (fn) {
       if (footnotes[fn[1]!]) errors.push(`footnote [^${fn[1]}] is defined twice`);
       footnotes[fn[1]!] = { sourceId: fn[2]!, span: fn[3] ?? "", date: fn[4]! };
+      if (!isRealDay(fn[4]!)) errors.push(`footnote [^${fn[1]}] has the date "${fn[4]}", which is no real day`);
       if (fn[3]) errors.push(`footnote [^${fn[1]}] has a line span "${fn[3]}": cite the source alone, "[^${fn[1]}]: ${fn[2]} · ${fn[4]}"`);
       continue;
     }
@@ -228,7 +266,8 @@ export function parsePage(path: string, text: string): ParseResult {
   }
   for (const n of usedLinks) if (!links[n]) errors.push(`link [${n}] is used but has no definition "[${n}]: [[slug|Title]]"`);
   for (const n of Object.keys(links)) if (!usedLinks.has(n)) errors.push(`link [${n}] is defined but never used`);
-  if (/\[\[[^\]]+\]\]/.test(text2)) errors.push("[[wikilinks]] are only allowed in the reference definition lines");
+  if (/\[\[[^[\]]+\]\]/.test(text2)) errors.push("[[wikilinks]] are only allowed in the reference definition lines");
+  errors.push(...outsideContent(text2));
 
   const usedNotes = new Set<string>();
   for (const m of text2.matchAll(FOOTNOTE_USE_RE)) usedNotes.add(m[1]!);

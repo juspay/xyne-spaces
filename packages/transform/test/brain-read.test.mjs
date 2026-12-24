@@ -118,6 +118,25 @@ const PERSON = ['brain-thing', 'asha-k.md', `---\nslug: asha-k\ntitle: Asha K\nt
 const EVENT = event('moved-to-vespa', { participants: '[Asha K]' });
 const SAMPLES = [EVENT, PERSON, task({}), source('acme-notes.md', '# Acme notes\n\nAsha said the deal closes on Friday.\n')];
 
+test('a crafted file is read in time that grows with its size, not its square', () => {
+  const N = 300_000;
+  const files = [
+    source('a.md', `#${' '.repeat(N)}x\u2028y`),
+    source('a.md', `# ${'# '.repeat(N / 2)}`),
+    thing('vespa', {}, `a${'\n'.repeat(N)}x`),
+    thing('vespa', {}, '['.repeat(N)),
+    thing('vespa', {}, '<a'.repeat(N / 2)),
+    thing('vespa', {}, '<!-- generated: do not edit -->\n'.repeat(N / 32)),
+  ];
+  for (const [profile, fileName, text] of files) {
+    for (const read of [brainExtract, core.brainExtract]) {
+      const start = performance.now();
+      outcome(() => read(profile, fileName, text));
+      assert.ok(performance.now() - start < 1500, `${profile} ${JSON.stringify(text.slice(0, 40))}`);
+    }
+  }
+});
+
 test("an answer has all its text in chunks, and nothing of the file's words beside them", () => {
   for (const [profile, fileName, text] of SAMPLES) {
     const extract = brainExtract(profile, fileName, text);

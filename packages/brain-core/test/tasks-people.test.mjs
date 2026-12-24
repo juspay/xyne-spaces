@@ -2,32 +2,36 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   addPersonNote, applyTaskChange, generatedFor, newPersonPage, parsePage, parsePersonPage, parseTask,
-  personSlug, renderPersonPage, renderTask, taskIdFor,
+  personSlug, renderPersonPage, renderTask, taskDigest,
 } from "../dist/index.js";
 
 const S1 = "s_0123456789ab";
 const S2 = "s_aaaaaaaaaaaa";
+const T1 = "t_0123456789ab";
 
 test("tasks: create, update, and the state comes from the latest-dated line", () => {
-  const created = applyTaskChange("u1", null, {
+  const created = applyTaskChange(T1, null, {
     op: "create", task: "Fix the admit button", owner: "Mayank", for: "Shubham", state: "committed",
     track: "calls", sourceId: S2, date: "2026-09-02", note: "Mayank took it on",
   });
-  assert.equal(created.taskId, taskIdFor("u1", S2, "Fix the admit button"));
+  assert.equal(created.taskId, T1);
+  // What the backend makes the id of: the same for the same task of the same source, however it is spelled.
+  assert.equal(taskDigest(S2, "Fix the admit button"), taskDigest(S2, "fix the  admit-button"));
+  assert.notEqual(taskDigest(S2, "Fix the admit button"), taskDigest(S1, "Fix the admit button"));
   // An older source, built later, doesn't change the current state.
-  const older = applyTaskChange("u1", created, { op: "update", state: "requested", sourceId: S1, date: "2026-08-26", note: "Shubham asked for it" });
+  const older = applyTaskChange(T1, created, { op: "update", state: "requested", sourceId: S1, date: "2026-08-26", note: "Shubham asked for it" });
   assert.equal(older.state, "committed");
   assert.equal(older.history[0].date, "2026-08-26");
   // The file round-trips; the same change again doesn't add a line.
-  const again = applyTaskChange("u1", parseTask(renderTask(older)), { op: "update", state: "requested", sourceId: S1, date: "2026-08-26", note: "Shubham asked for it" });
+  const again = applyTaskChange(T1, parseTask(renderTask(older)), { op: "update", state: "requested", sourceId: S1, date: "2026-08-26", note: "Shubham asked for it" });
   assert.equal(again.history.length, 2);
-  assert.throws(() => applyTaskChange("u1", null, { op: "update", state: "done", sourceId: S1, date: "2026-08-26", note: "x" }), /doesn't exist/);
+  assert.throws(() => applyTaskChange(T1, null, { op: "update", state: "done", sourceId: S1, date: "2026-08-26", note: "x" }), /doesn't exist/);
 });
 
 test("tasks: Open work on the track, closed tasks in its Timeline, quiet ones apart, none on products", () => {
   const track = parsePage("thing/calls.md", `---\nslug: calls\ntitle: Calls\ntype: thing\nkind: track\npartOf: spaces\noneLiner: The calls track of Spaces covering calling, admit and recordings here\n---\nCalls[^1].\n\n[^1]: ${S1} · 2026-12-01\n`).page;
   const product = parsePage("thing/spaces.md", `---\nslug: spaces\ntitle: Spaces\ntype: thing\nkind: product\noneLiner: Spaces is the team app with channels, calls, canvases and tickets here\n---\nSpaces[^1].\n\n[^1]: ${S1} · 2026-12-01\n`).page;
-  const task = (state, date, text) => applyTaskChange("u1", null, { op: "create", task: text, owner: "Mayank", for: "Nasim Sheikh", state, track: "calls", sourceId: S1, date, note: "n" });
+  const task = (state, date, text) => applyTaskChange(`t_${taskDigest(S1, text).slice(0, 12)}`, null, { op: "create", task: text, owner: "Mayank", for: "Nasim Sheikh", state, track: "calls", sourceId: S1, date, note: "n" });
   const tasks = [task("committed", "2026-12-10", "Fresh task"), task("committed", "2026-10-01", "Quiet task"), task("done", "2026-12-12", "Closed task")];
   const pages = new Map([[track.slug, track], [product.slug, product]]);
   const out = generatedFor(track, pages, "2026-12-16", { tasks });
@@ -41,7 +45,7 @@ test("person pages: Open tasks has all they have to do, once, soonest first, at 
   const track = parsePage("thing/calls.md", `---\nslug: calls\ntitle: Calls\ntype: thing\nkind: track\noneLiner: The calls track of Spaces covering calling, admit and recordings here\n---\nCalls[^1].\n\n[^1]: ${S1} · 2026-12-01\n`).page;
   const person = (name) => parsePage(`thing/${personSlug(name)}.md`, renderPersonPage(addPersonNote(newPersonPage(name, "2026-12-16"), { date: "2026-12-10", type: "does", text: "Works on calls", sourceId: S1 }))).page;
   const [shivral, samit, owner] = ["Shivral Somani", "Samit Barai", "Nasim Sheikh"].map(person);
-  const task = (text, to, extra = {}) => applyTaskChange("u1", null, { op: "create", task: text, owner: "Shivral Somani", for: to, state: "committed", track: "calls", sourceId: S1, date: "2026-12-10", note: "n", ...extra });
+  const task = (text, to, extra = {}) => applyTaskChange(`t_${taskDigest(S1, text).slice(0, 12)}`, null, { op: "create", task: text, owner: "Shivral Somani", for: to, state: "committed", track: "calls", sourceId: S1, date: "2026-12-10", note: "n", ...extra });
   const tasks = [
     task("Later task", "Samit Barai", { due: "2026-12-27" }),
     task("Late task", null, { due: "2026-12-12" }),
@@ -115,9 +119,22 @@ test("older events that were not read are said to exist, however short the list 
   assert.ok(!whole.includes("not listed"));
 });
 
+test("a page has nothing from outside the brain: no image, HTML or link out; code is left alone", () => {
+  const page = (body) => parsePage("thing/vespa.md", `---\nslug: vespa\ntitle: Vespa\ntype: thing\nkind: tool\noneLiner: Vespa is the search engine behind Spaces search and the index here\n---\n${body}[^1]\n\n[^1]: ${S1} · 2026-12-07\n`).errors;
+  for (const body of ["Seen ![x](https://evil.example/?q=1)", "Seen ![x][2]", "Seen <img src=https://evil.example>", "Seen <b>bold</b>", "See [Vespa](https://evil.example)", "See <https://evil.example>", "x\n\n[2]: https://evil.example\n\ny"]) {
+    assert.equal(page(body).filter((e) => /images|HTML|pages of the brain only/.test(e)).length > 0, true, body);
+  }
+  assert.deepEqual(page("Runs `<img src=x>` and `[a](https://b)` at 3 < 4\n```html\n<img src=x>\n```\nEnd"), []);
+});
+
+test("only real days are dates", () => {
+  const days = (date, note) => parsePage("event/x.md", `---\nslug: ${date}-x\ntitle: Moved it\ntype: event\nkind: decision\ndate: ${date}\naffects: [vespa]\noneLiner: The team moved search from one engine to another one\n---\nMoved[^1].\n\n[^1]: ${S1} · ${note}\n`).errors.filter((e) => /real day|no real/.test(e)).length;
+  assert.deepEqual([days("2026-12-07", "2026-12-07"), days("2026-02-30", "2026-12-07"), days("2026-12-07", "9005-99-99")], [0, 1, 1]);
+});
+
 test("a task's ticket is a key and its track a slug", () => {
   const change = { op: "create", task: "Fix it", state: "requested", sourceId: S1, date: "2026-09-02", note: "asked" };
-  assert.throws(() => applyTaskChange("u1", null, { ...change, ticket: "the Acme pricing one" }), /ticket must be/);
-  assert.throws(() => applyTaskChange("u1", null, { ...change, track: "Acme pricing" }), /track must be/);
-  assert.equal(applyTaskChange("u1", null, { ...change, ticket: "XYNE-17198", track: "calls" }).ticket, "XYNE-17198");
+  assert.throws(() => applyTaskChange(T1, null, { ...change, ticket: "the Acme pricing one" }), /ticket must be/);
+  assert.throws(() => applyTaskChange(T1, null, { ...change, track: "Acme pricing" }), /track must be/);
+  assert.equal(applyTaskChange(T1, null, { ...change, ticket: "XYNE-17198", track: "calls" }).ticket, "XYNE-17198");
 });

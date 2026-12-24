@@ -583,7 +583,10 @@ const envSchema = Joi.object({
   ENABLE_BRAIN_SEARCH: Joi.boolean().default(false),
   // Brain ingestion (brain-ingest-flow.md): Brain collections, their indexing into the brain schemas, the inbox
   // and the Build card. Off: no Brain is created and brain files aren't indexed. Independent of ENABLE_FILE_INDEXING.
-  ENABLE_BRAIN_INGEST: Joi.boolean().default(false),
+  // In production only with client encryption: without it a person's private pages would be stored and indexed readable.
+  ENABLE_BRAIN_INGEST: Joi.boolean()
+    .default(false)
+    .when('NODE_ENV', { is: 'production', then: Joi.when('ENABLE_DB_ENCRYPTION', { is: true, otherwise: Joi.valid(false) }) }),
   // Bearer tokens of the encryption gateways behind VESPA_QUERY_URL / VESPA_FEED_URL (the gateway's auth_token secret).
   // Empty: no Authorization header, for a Vespa reached directly.
   VESPA_QUERY_TOKEN: Joi.string().min(32).allow('').default(''),

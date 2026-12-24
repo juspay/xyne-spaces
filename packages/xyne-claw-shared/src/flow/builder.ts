@@ -810,8 +810,8 @@ function gaveUpLines(state: BrainCardState): string[] {
   const total = Math.max(items.length, Math.floor(state.gaveUpCount ?? 0));
   if (total === 0) return [];
   const shown = items.slice(0, GAVE_UP_SHOWN);
-  if (total === 1 && shown.length === 1) return [`Couldn't build 1 item: ${brainCardName(shown[0]!.name)} — ${shown[0]!.error}`];
-  const lines = [`Couldn't build ${plural(total, 'item')}:`, ...shown.map((item) => `${ITEM_MARK.failed} ${brainCardName(item.name)} — ${item.error}`)];
+  if (total === 1 && shown.length === 1) return [`Couldn't build 1 item: ${brainCardName(shown[0]!.name)} — ${brainCardName(shown[0]!.error)}`];
+  const lines = [`Couldn't build ${plural(total, 'item')}:`, ...shown.map((item) => `${ITEM_MARK.failed} ${brainCardName(item.name)} — ${brainCardName(item.error)}`)];
   if (total > shown.length) lines.push(`…and ${total - shown.length} more`);
   return lines;
 }
@@ -844,12 +844,12 @@ function brainCardState(state: BrainCardState): BrainCardContent {
   // Building: this batch item by item, the current step, the whole brain's progress, and Stop.
   if (state.building && state.building.length > 0) {
     const finished = state.building.filter((item) => item.state === 'done' || item.state === 'failed').length;
-    const step = state.activity ? ` · ${state.activity}` : '';
+    const step = state.activity ? ` · ${brainCardName(state.activity)}` : '';
     return {
       lines: [
         `**⏳ Building your brain… ${finished} of ${state.building.length} in this batch${step}**`,
         ...progressLine(state),
-        ...state.building.map((item) => `${ITEM_MARK[item.state]} ${brainCardName(item.name)}${item.error ? `: ${item.error}` : ''}`),
+        ...state.building.map((item) => `${ITEM_MARK[item.state]} ${brainCardName(item.name)}${item.error ? `: ${brainCardName(item.error)}` : ''}`),
       ],
       stop: true,
     };
@@ -882,7 +882,7 @@ function brainCardState(state: BrainCardState): BrainCardContent {
     return {
       lines: [
         `**${plural(last.built, 'source')} built, ${last.failed.length} failed**`,
-        ...last.failed.map((item) => `${ITEM_MARK.failed} ${brainCardName(item.name)}: ${item.error ?? 'failed'}`),
+        ...last.failed.map((item) => `${ITEM_MARK.failed} ${brainCardName(item.name)}: ${brainCardName(item.error ?? 'failed')}`),
         ...gaveUpLines(state),
       ],
       ...(waiting > 0 ? { button: 'Retry' } : {}),

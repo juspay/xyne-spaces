@@ -147,7 +147,7 @@ export async function extractItem<P>(item: Pick<Item, 'id' | 'name'>, workspaceI
   const bytes = storage instanceof SafeStorageService ? await storage.getStoredBuffer(key) : await storage.getFileBuffer(key);
   if (hasFileContainerMagic(bytes) || indexesBehindEncryption()) {
     const answer = await getEncryptionProvider().extractFile({ workspaceId, bytes, fileName: item.name, mimeType: mimeTypeOf(item.name), profile });
-    const { chunks, plain, sealed } = sealedExtract(answer, item.id);
+    const { chunks, plain, sealed } = sealedExtract(answer, item.id, profile);
     return { chunks: chunks.map(box), plain: plain as P, sealed: boxAll(sealed) };
   }
   // With encryption on, a file that isn't sealed is a fault upstream: its text isn't read or indexed here.
@@ -270,6 +270,15 @@ function occurredAtOf(item: Item): number {
   return dayMs(item.createdAt.toISOString().slice(0, 10));
 }
 
+/**
+ * The source ids a row of `item` may hold: those in `sources` (files of this Brain now), and those its row has already, whose
+ * file was deleted since. An id is stored readable and is any 12 digits, so one made up in a file must not get there.
+ */
+async function knownSourceIds(ctx: BrainCtx, item: Item, sources: Map<string, string[]>): Promise<Set<string>> {
+  const row = await db.brainPage.findFirst({ where: { ownerUserId: ctx.ownerId, fileId: item.fileId }, select: { sourceIds: true } });
+  return new Set([...sources.keys(), ...(row?.sourceIds ?? [])]);
+}
+
 /** sourceId → its folder chain, for those of `sourceIds` that are files of the brain. */
 async function sourceFoldersOf(rootId: string, sourceIds: Iterable<string>): Promise<Map<string, string[]>> {
   const [{ chain }, folders] = await Promise.all([
@@ -292,10 +301,10 @@ function pageFields(
   const ref = (digest: string) => pageIdOf(ctx.ownerId, digest);
   const docId = ref(plain.digest);
 
-  // The page's citations of sources that still exist, each source and span once.
+  // The page's citations of sources that still exist, each source once.
   const citedByKey = new Map<string, BrainPagePlain['footnotes'][number]>();
   for (const footnote of plain.footnotes) {
-    if (sources.has(footnote.sourceId)) citedByKey.set(`${footnote.sourceId} ${footnote.span}`, footnote);
+    if (sources.has(footnote.sourceId)) citedByKey.set(footnote.sourceId, footnote);
   }
   const cited = [...citedByKey.values()];
 
@@ -329,7 +338,7 @@ function pageFields(
     embedText: forIndex(sealed.embedText),
     links: Object.fromEntries(Object.entries(plain.links).map(([n, digest]) => [n, ref(digest)])),
     // A citation of a source that's gone stays in the text but points at nothing (decided 2026-12-16).
-    sources: cited.map((f) => ({ sourceId: f.sourceId, span: f.span })),
+    sources: cited.map((f) => ({ sourceId: f.sourceId, span: '' })),
     status: plain.status,
     path: `${plain.type}/${pageFileName(docId)}`,
     updatedAt: dayMs(plain.updatedAt) || Date.now(),
@@ -351,6 +360,10 @@ async function indexPage(ctx: BrainCtx, item: Item): Promise<void> {
     await db.brainPage.delete({ where: { id: old.id } });
   }
 
+  // Which of the sources it cites are this Brain's: an id that is neither, nor was one when the page was saved, is dropped.
+  const sources = await sourceFoldersOf(ctx.loc.root.id, plain.sourceIds);
+  const known = await knownSourceIds(ctx, item, sources);
+
   // The write already saved this row (writePage); the file is what counts, so write it again from there.
   const { pageId } = await savePageRow({
     ownerId: ctx.ownerId,
@@ -360,15 +373,13 @@ async function indexPage(ctx: BrainCtx, item: Item): Promise<void> {
     digest: plain.digest,
     slug: single(sealed.slug),
     type: plain.type,
-    fields: rowFieldsOf(plain),
+    fields: { ...rowFieldsOf(plain), sourceIds: plain.sourceIds.filter((id) => known.has(id)) },
     people: plain.people,
     owner: { digest: plain.ownerDigest, name: single(sealed.owner) },
     title: single(sealed.title),
     oneLiner: single(sealed.oneLiner),
   });
 
-  // Which of the sources it cites still exist.
-  const sources = await sourceFoldersOf(ctx.loc.root.id, plain.footnotes.map((footnote) => footnote.sourceId));
   if (!(await isStillLatest(item))) return;
   await put(PAGE_SCHEMA, ctx, pageId, pageFields(ctx, plain, sealed, sources));
 }
@@ -384,16 +395,22 @@ async function indexTask(ctx: BrainCtx, item: Item): Promise<void> {
   if (!(await isStillLatest(item))) return;
   const created = plain.firstDate || plain.updatedAt;
 
+  // As a page's (indexPage).
+  const known = await knownSourceIds(ctx, item, await sourceFoldersOf(ctx.loc.root.id, [plain.createdFrom, ...plain.sourceIds]));
+  const ifKnown = (id: string): string => (known.has(id) ? id : '');
+  const sourceIds = plain.sourceIds.filter((id) => known.has(id));
+
   const { pageId } = await saveTaskRow({
     ownerId: ctx.ownerId,
     workspaceId: ctx.workspaceId,
     fileId: item.fileId,
     fileVersion: item.versionNumber,
     taskId: plain.taskId,
-    fields: plain,
+    fields: { ...plain, createdFrom: ifKnown(plain.createdFrom), firstSourceId: ifKnown(plain.firstSourceId), sourceIds },
     owner: { digest: plain.ownerDigest, name: single(sealed.owner) },
     for: { digest: plain.forDigest, name: single(sealed.for) },
     taskText: single(sealed.taskText),
+    ticket: single(sealed.ticket),
   });
 
   await put(PAGE_SCHEMA, ctx, pageId, {
@@ -415,8 +432,8 @@ async function indexTask(ctx: BrainCtx, item: Item): Promise<void> {
     for: forIndex(sealed.forName),
     participants: [sealed.ownerName, sealed.forName].flatMap((name) => (name ? forIndex(name) : [])),
     due: dayMs(plain.due),
-    identifiers: plain.ticket ? [plain.ticket.toLowerCase()] : [],
-    sources: plain.sourceIds.map((sourceId) => ({ sourceId, span: '' })),
+    identifiers: forIndex(sealed.identifiers),
+    sources: sourceIds.map((sourceId) => ({ sourceId, span: '' })),
     date: dayMs(created),
     updatedAt: dayMs(plain.updatedAt) || Date.now(),
     lastSourceAt: dayMs(plain.updatedAt),

@@ -7,6 +7,7 @@ import { IngestionStatus } from '@xyne/shared';
 import {
   BUILD_FAILURES,
   checkPageGraph,
+  pageDigest,
   sourceIdOf,
   TASK_ID_RE,
   taskFileName,
@@ -17,6 +18,7 @@ import {
   type PageGraphProblems,
 } from '@xyne/brain-core';
 import type { UnreadableString } from '@xyne/spec';
+import { randomBytes } from 'node:crypto';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { CollectionRepository } from '@/database/repositories/collectionRepository';
@@ -30,6 +32,7 @@ import { claimPending, countNotYetBuilt, finishItem, finishRun, notifyInboxChang
 import {
   claimTimeOf,
   clearBuildActivity,
+  countBuildWrite,
   keepBuildAlive,
   releaseBuildLock,
   runningBuild,
@@ -37,7 +40,8 @@ import {
   takeBuildLock,
 } from './brainBuildLock';
 import { readLastRun, recordRunPage, saveLastRun } from './brainCardStatus';
-import { pageFileName, pageIdOf } from './brainPageIds';
+import type { BrainFolders } from './brainCollection';
+import { pageFileName, pageIdOf, taskIdOf } from './brainPageIds';
 import { savePageRow, saveTaskRow } from './brainPageRow';
 import type { SealedName } from './brainPersonKeys';
 import { findSources } from './brainSourceLookup';
@@ -53,7 +57,7 @@ const collections = new CollectionRepository();
 /** Start a build batch: take the build lock and claim up to BUILD_BATCH_SIZE waiting items. */
 export async function claimBuild(userId: string, workspaceId: string) {
   // `br_<claim time, base 36>_<random>`: endBuildRun tells which run a batch belongs to by its claim time.
-  const runId = `br_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const runId = `br_${Date.now().toString(36)}_${randomBytes(6).toString('hex')}`;
   if (!(await takeBuildLock(userId, runId))) return { busy: true as const };
 
   // Holding the lock means no build is running: items an earlier build left at `building` (it died
@@ -71,7 +75,7 @@ export async function claimBuild(userId: string, workspaceId: string) {
   const ownerName = await ownerNameOf(userId);
   const containers = await db.brainPage.findMany({
     where: { ownerUserId: userId, workspaceId, kind: { in: ['product', 'project', 'track'] } },
-    select: { pageId: true, slug: true, kind: true, partOf: true },
+    select: { pageId: true, pageSlug: true, kind: true, partOf: true },
   });
 
   return {
@@ -80,7 +84,7 @@ export async function claimBuild(userId: string, workspaceId: string) {
     items: items.map((i) => ({ id: i.id, kind: i.kind as 'file' | 'call', sourceId: i.sourceId, callId: i.callId })),
     ...(ownerName ? { ownerName } : {}),
     today: new Date().toISOString().slice(0, 10),
-    containers: containers.map(({ pageId, ...container }) => ({ page: pageId, ...container })),
+    containers: containers.map(({ pageId, pageSlug, ...container }) => ({ page: pageId, slug: pageSlug, ...container })),
   };
 }
 
@@ -196,6 +200,43 @@ export async function endBuildRun(
   return { stopped: runId !== null, waiting, lastBatchFailed };
 }
 
+/** The most files one batch may write: far above what 6 sources need, so only a run that went wrong meets it. */
+const MAX_BATCH_WRITES = 500;
+
+/**
+ * Every write is part of a running batch, which Build all starts: without one, nothing changes this Brain. Also keeps the
+ * batch's lock, and counts the write.
+ */
+async function requireRunningBuild(userId: string): Promise<string> {
+  const runId = await runningBuild(userId);
+  if (!runId) throw new BrainWriteError(409, 'No build of this brain is running: pages, tasks and calls are saved only between spaces-brain-start-build and spaces-brain-finish-build');
+  if ((await countBuildWrite(runId)) > MAX_BATCH_WRITES) {
+    throw new BrainWriteError(429, `This batch has written ${MAX_BATCH_WRITES} files, the most one may: finish it with spaces-brain-finish-build`);
+  }
+  await keepBuildAlive(userId);
+  return runId;
+}
+
+/**
+ * Refuse a write citing a source that isn't in the Brain, before anything is saved: the ids are stored readable, so a made-up one
+ * must not get there. Sources the page or task cited already may have been deleted since (`before`, its row).
+ */
+async function requireKnownSources(brain: BrainFolders, userId: string, pageId: string, cited: string[]): Promise<void> {
+  const ids = [...new Set(cited.filter(Boolean))];
+  const found = await findSources(brain.root.id, sourceFoldersIn(brain), ids);
+  const missing = ids.filter((id) => !found.has(id));
+  if (missing.length === 0) return;
+  const before = await db.brainPage.findUnique({ where: { ownerUserId_pageId: { ownerUserId: userId, pageId } }, select: { sourceIds: true, createdFrom: true } });
+  const unknown = missing.filter((id) => !before?.sourceIds.includes(id) && before?.createdFrom !== id);
+  if (unknown.length > 0) throw new BrainWriteError(400, `Not sources of this brain: ${unknown.slice(0, 10).join(', ')}. Cite the source ids you were given`);
+}
+
+/** The ids of the Brain's source folders. */
+const sourceFoldersIn = (brain: BrainFolders): string[] =>
+  Object.entries(brain.byPath)
+    .filter(([path]) => path === 'sources' || path.startsWith('sources/'))
+    .map(([, id]) => id);
+
 /** A new file in a Brain folder, or a new version of the file already there under that name. */
 async function writeFile(args: {
   userId: string;
@@ -279,22 +320,20 @@ export async function writeCallSource(args: {
   fileName: string;
   file: UnreadableString;
 }): Promise<{ sourceId: string; fileId: string; created: boolean }> {
-  await keepBuildAlive(args.userId);
+  await requireRunningBuild(args.userId);
   await noteActivity(args.userId, args.workspaceId, 'adding calls');
   const call = await repositories.calls.findByExternalId(args.callId);
   if (!call) throw new BrainWriteError(404, 'Call not found');
   if (!(await callShareService.isCallAudience(call, args.userId))) {
     throw new BrainWriteError(403, 'You were not in this call');
   }
-  const name = args.fileName.replace(/[/\\]+/g, ' ').trim();
-  if (!/\.md$/i.test(name)) throw new BrainWriteError(400, 'A call source file name ends in .md');
   const brain = await ensureBrainCollection(args.userId, args.workspaceId);
   const r = await writeFile({
     userId: args.userId,
     workspaceId: args.workspaceId,
     rootId: brain.root.id,
     folderId: brain.byPath['sources/calls']!,
-    fileName: name,
+    fileName: args.fileName,
     file: args.file,
     keepExisting: true,
   });
@@ -322,15 +361,17 @@ export async function writeTask(args: {
   taskId: string;
   file: UnreadableString;
   taskText: UnreadableString;
+  ticket: UnreadableString;
   owner: SealedName;
   for: SealedName;
   fields: BrainTaskFields;
   baseVersion?: number;
 }): Promise<{ taskId: string; version: number }> {
-  await keepBuildAlive(args.userId);
+  await requireRunningBuild(args.userId);
   await noteActivity(args.userId, args.workspaceId, 'recording tasks');
   if (!TASK_ID_RE.test(args.taskId)) throw new BrainWriteError(400, 'taskId must look like t_0123456789ab');
   const brain = await ensureBrainCollection(args.userId, args.workspaceId);
+  await requireKnownSources(brain, args.userId, pageIdOf(args.userId, pageDigest(args.taskId)), [args.fields.createdFrom, args.fields.firstSourceId, ...args.fields.sourceIds]);
   const written = await writeFile({
     userId: args.userId,
     workspaceId: args.workspaceId,
@@ -351,10 +392,14 @@ export async function writeTask(args: {
       owner: args.owner,
       for: args.for,
       taskText: args.taskText,
+      ticket: args.ticket,
     }),
   );
   return { taskId: args.taskId, version: written.version };
 }
+
+/** The id of the task with this digest (@xyne/brain-core `taskDigest`), for a new task: hashed under a key only the backend has. */
+export const newTaskId = (userId: string, digest: string): string => taskIdOf(userId, digest);
 
 /** The current version of each of these tasks that exists (to write a change with `baseVersion`). */
 export async function taskVersions(userId: string, workspaceId: string, taskIds: string[]) {
@@ -392,7 +437,7 @@ export async function writePage(args: {
   fields: BrainPageFields;
   baseVersion?: number;
 }): Promise<{ pageId: string; fileId: string; version: number }> {
-  await keepBuildAlive(args.userId);
+  const runId = await requireRunningBuild(args.userId);
   await noteActivity(args.userId, args.workspaceId, 'writing pages');
   const brain = await ensureBrainCollection(args.userId, args.workspaceId);
   const pageId = pageIdOf(args.userId, args.digest);
@@ -406,6 +451,8 @@ export async function writePage(args: {
   if (asOtherType) {
     throw new BrainWriteError(409, `This page is already a ${otherType} page; write it with type "${otherType}"`);
   }
+
+  await requireKnownSources(brain, args.userId, pageId, args.fields.sourceIds);
 
   const r = await writeFile({
     userId: args.userId,
@@ -434,8 +481,7 @@ export async function writePage(args: {
     }),
   );
   // For the card's "4 new pages, 3 updated".
-  const runId = await runningBuild(args.userId);
-  if (runId) await recordRunPage(runId, pageId, r.created);
+  await recordRunPage(runId, pageId, r.created);
   return { pageId, fileId: r.fileId, version: r.version };
 }
 
@@ -478,9 +524,7 @@ export async function checkBrainPages(
 
   // A Brain can hold lakhs of pages: they are read a batch at a time, each with only what it points at.
   const mine = { ownerUserId: userId, workspaceId };
-  const sourceFolders = Object.entries(brain.byPath)
-    .filter(([path]) => path === 'sources' || path.startsWith('sources/'))
-    .map(([, id]) => id);
+  const sourceFolders = sourceFoldersIn(brain);
   const only = onlyPages?.map((digest) => pageIdOf(userId, digest));
   const problems: PageGraphProblems[] = [];
   let checked = 0;
@@ -517,10 +561,10 @@ export async function checkBrainPages(
 
   // The names of the pages the problems are about or mention, for the agent.
   const named = problems.flatMap((page) => [page.slug, ...page.problems.flatMap((problem) => problem.match(/p_[0-9a-f]{20}/g) ?? [])]);
-  const rows = named.length > 0 ? await db.brainPage.findMany({ where: { ...mine, pageId: { in: [...new Set(named)] } }, select: { pageId: true, slug: true } }) : [];
+  const rows = named.length > 0 ? await db.brainPage.findMany({ where: { ...mine, pageId: { in: [...new Set(named)] } }, select: { pageId: true, pageSlug: true } }) : [];
   return {
     problems: problems.map((page) => ({ page: page.slug, problems: page.problems })),
-    names: rows.map((row) => ({ page: row.pageId, slug: row.slug })),
+    names: rows.map((row) => ({ page: row.pageId, slug: row.pageSlug })),
   };
 }
 

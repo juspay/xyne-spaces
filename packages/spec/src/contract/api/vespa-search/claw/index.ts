@@ -61,7 +61,6 @@ const brainTaskRowFields = z.object({
   due: dayOrEmpty,
   state: z.enum(['requested', 'committed', 'done', 'dropped', 'moved-to-ticket']),
   track: pageDigestOrEmpty,
-  ticket: z.string().regex(/^([A-Za-z][A-Za-z0-9]{0,19}-\d{1,10})?$/),
   createdFrom: sourceIdOrEmpty,
   updatedAt: dayOrEmpty,
   firstDate: dayOrEmpty,
@@ -412,10 +411,11 @@ export const claw = route('/claw', {
     }),
   },
   /** One page in full, by docId, with the pages that link to it (8, or 100 with `full`). */
+  // POST: a docId can be a page's name, and addresses are logged.
   brainPage: {
-    method: 'GET',
-    path: '/brain/page',
-    query: z.object({ docId: brainDocId, full: z.enum(['true', 'false']).optional(), scope: brainScope.optional() }),
+    method: 'POST',
+    path: '/brain/page/read',
+    body: z.object({ docId: brainDocId, full: z.boolean().optional(), scope: brainScope.optional() }),
     response: z.object({ success: z.literal(true) }).extend(brainPageRead.shape),
   },
   /**
@@ -531,6 +531,8 @@ export const claw = route('/claw', {
       file: brainFileText,
       // The task's index row, as brainPageWrite's.
       taskText: unreadableString(),
+      /** The key of the ticket it moved to; empty for none. */
+      ticket: unreadableString(),
       /** Who does it, and who it is for; empty for no one. Stored sealed, matched by digest. */
       owner: unreadableString(),
       for: unreadableString(),
@@ -538,8 +540,15 @@ export const claw = route('/claw', {
       baseVersion: z.number().int().min(1).optional(),
     }),
     // Nothing is derived from the text: it is stored as a file without being read.
-    sourceToDerived: { file: {}, taskText: {}, owner: { nameDigests: derive.nameDigests }, for: { nameDigests: derive.nameDigests } },
+    sourceToDerived: { file: {}, taskText: {}, ticket: {}, owner: { nameDigests: derive.nameDigests }, for: { nameDigests: derive.nameDigests } },
     response: z.object({ success: z.literal(true), taskId: z.string(), version: z.number() }),
+  },
+  /** The id a new task gets, from the digest of its source and text (@xyne/brain-core `taskDigest`): the same task again gets the same id. */
+  brainTaskId: {
+    method: 'POST',
+    path: '/brain/tasks/id',
+    body: z.object({ digest: z.string().regex(/^[0-9a-f]{64}$/) }),
+    response: z.object({ success: z.literal(true), taskId: z.string() }),
   },
   /** The current version of each of these tasks that exists. */
   brainTaskVersions: {
@@ -569,7 +578,8 @@ export const claw = route('/claw', {
     path: '/brain/source/call',
     body: z.object({
       callId: z.string().min(1).max(100),
-      fileName: z.string().min(4).max(160),
+      /** `<date> call-<code>.md` (@xyne/brain-core callSourceFileName): stored readable, so nothing else passes. */
+      fileName: z.string().regex(/^\d{4}-\d{2}-\d{2} call-[0-9a-f]{8}\.md$/),
       file: brainFileText,
     }),
     // Nothing is derived from the text: it is stored as a file without being read.
@@ -608,9 +618,9 @@ export const claw = route('/claw', {
    * version: what a change starts from (send the version back as `baseVersion`). Never behind, unlike search.
    */
   brainFileRead: {
-    method: 'GET',
-    path: '/brain/file',
-    query: z.object({ id: z.string().regex(/^([0-9a-f]{64}|p_[0-9a-f]{20}|t_[0-9a-f]{12})$/) }),
+    method: 'POST',
+    path: '/brain/file/read',
+    body: z.object({ id: z.string().regex(/^([0-9a-f]{64}|p_[0-9a-f]{20}|t_[0-9a-f]{12})$/) }),
     response: z.object({
       success: z.literal(true),
       /** The page's docId (its slug is in the file), or the task's id. */

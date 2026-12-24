@@ -34,7 +34,7 @@ export async function savePageRow(args: {
   const owner = nameColumns(ownerId, args.owner);
   const row = {
     workspaceId: args.workspaceId,
-    slug: args.slug,
+    pageSlug: args.slug,
     fileId: args.fileId,
     fileVersion: args.fileVersion,
     type: args.type,
@@ -50,7 +50,7 @@ export async function savePageRow(args: {
     title: args.title,
     oneLiner: args.oneLiner,
     state: fields.state || null,
-    owner: owner.name,
+    ownerLabel: owner.name,
     ownerKey: owner.key,
     pageUpdatedAt: fields.updatedAt || null,
   };
@@ -58,7 +58,7 @@ export async function savePageRow(args: {
   return { pageId };
 }
 
-type SealedColumn = 'slug' | 'title' | 'oneLiner' | 'taskText' | 'owner' | 'taskFor';
+type SealedColumn = 'pageSlug' | 'title' | 'oneLiner' | 'taskText' | 'ownerLabel' | 'taskForLabel' | 'ticketKey';
 /** A row's columns; the sealed ones are boxed, as `db` takes them. */
 type RowData = Omit<Prisma.BrainPageUncheckedCreateInput, 'ownerUserId' | 'pageId' | SealedColumn> & { fileId: string; fileVersion: number } & Partial<
     Record<SealedColumn, UnreadableString | null>
@@ -98,6 +98,7 @@ export async function saveTaskRow(args: {
   for: SealedName;
   /** Workspace ciphertext, stored as it is. */
   taskText: UnreadableString | null;
+  ticket: UnreadableString | null;
 }): Promise<{ pageId: string }> {
   const { ownerId, taskId, fields } = args;
   const pageId = pageIdOf(ownerId, pageDigest(taskId));
@@ -119,13 +120,13 @@ export async function saveTaskRow(args: {
     personKeys: [...new Set([owner.key, taskFor.key].filter((key): key is string => key !== null))],
     taskText: args.taskText,
     state: fields.state || null,
-    owner: owner.name,
+    ownerLabel: owner.name,
     ownerKey: owner.key,
-    taskFor: taskFor.name,
+    taskForLabel: taskFor.name,
     taskForKey: taskFor.key,
     pageUpdatedAt: fields.updatedAt || null,
     due: fields.due || null,
-    ticket: fields.ticket || null,
+    ticketKey: args.ticket,
     createdFrom: fields.createdFrom || null,
     firstSourceId: fields.firstSourceId || null,
     lastDate: fields.lastDate || null,

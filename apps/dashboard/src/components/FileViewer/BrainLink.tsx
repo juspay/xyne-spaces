@@ -11,14 +11,16 @@ const BRAIN_SCOPE_TYPE = 'BRAIN';
 
 /**
  * Whether the file open in the KB viewer is in a Brain: the route's collection (the root) has
- * scopeType BRAIN. False anywhere else, e.g. outside the KB file route.
+ * scopeType BRAIN. False anywhere else, e.g. outside the KB file route; undefined until the collection is known.
  */
-export function useIsBrainCollection(): boolean {
+export function useIsBrainCollection(): boolean | undefined {
   const { collectionId } = useParams<{ collectionId?: string }>();
   const [collections] = useCachedQuery(queries.collectionById({ id: collectionId ?? '' }), {
     enabled: !!collectionId,
   });
-  return !!collectionId && collections?.[0]?.scopeType === BRAIN_SCOPE_TYPE;
+  if (!collectionId) return false;
+  const collection = collections?.[0];
+  return collection && collection.scopeType === BRAIN_SCOPE_TYPE;
 }
 
 interface BrainLinkAnswer {
@@ -26,9 +28,14 @@ interface BrainLinkAnswer {
   link: { url: string };
 }
 
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 /**
  * A footnote's source id or a `[[slug]]` link in a Brain page: on click, asks the backend where
- * that file sits in the person's own Brain (GET /vespaSearch/brain/link) and opens it in the KB
+ * that file sits in the person's own Brain (POST /vespaSearch/brain/link) and opens it in the KB
  * viewer. Rendered only inside the KB file route (a router is there).
  */
 export function BrainLink({
@@ -48,10 +55,10 @@ export function BrainLink({
       if (opening) return;
       setOpening(true);
       try {
-        const params = target.kind === 'source' ? { sourceId: target.id } : { page: target.id };
-        const { data } = await apiInstance.get<BrainLinkAnswer>('/vespaSearch/brain/link', {
-          params,
-        });
+        // A page's name can name a person or a deal: only its digest is sent, and not in the address, which is logged.
+        const body =
+          target.kind === 'source' ? { sourceId: target.id } : { page: await sha256Hex(target.id) };
+        const { data } = await apiInstance.post<BrainLinkAnswer>('/vespaSearch/brain/link', body);
         void navigate(kbPathFor(data.link.url, pathname));
       } catch {
         toast.error(

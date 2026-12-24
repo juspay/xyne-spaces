@@ -21,7 +21,7 @@ import { db } from '@/database/client';
 /** What generatedFor needs of a row. */
 export const ROW_FIELDS = {
   pageId: true,
-  slug: true,
+  pageSlug: true,
   type: true,
   kind: true,
   date: true,
@@ -34,19 +34,19 @@ export const ROW_FIELDS = {
   oneLiner: true,
   taskText: true,
   state: true,
-  owner: true,
+  ownerLabel: true,
   ownerKey: true,
-  taskFor: true,
+  taskForLabel: true,
   taskForKey: true,
   pageUpdatedAt: true,
   due: true,
-  ticket: true,
+  ticketKey: true,
   createdFrom: true,
   firstSourceId: true,
   lastDate: true,
 } as const;
 
-type SealedField = 'slug' | 'title' | 'oneLiner' | 'taskText' | 'owner' | 'taskFor';
+type SealedField = 'pageSlug' | 'title' | 'oneLiner' | 'taskText' | 'ownerLabel' | 'taskForLabel' | 'ticketKey';
 /** A row as `db` reads it: the sealed columns are boxed. */
 export type BrainPageRow = Omit<Pick<BrainPage, keyof typeof ROW_FIELDS>, SealedField> & Record<SealedField, UnreadableString | null>;
 
@@ -157,13 +157,13 @@ async function thingsUnder(mine: { ownerUserId: string; workspaceId: string }, r
   while (level.length > 0 && out.length < MAX_TREE) {
     const rows = await db.brainPage.findMany({
       where: { ...mine, type: 'thing', partOf: { in: level } },
-      select: { ...ROW_FIELDS, slug: false, title: false, oneLiner: false, taskText: false, taskFor: false },
+      select: { ...ROW_FIELDS, pageSlug: false, title: false, oneLiner: false, taskText: false, taskForLabel: false, ticketKey: false },
       orderBy: [{ pageUpdatedAt: 'desc' }],
       take: MAX_TREE - out.length,
     });
     const next = rows.filter((row) => !seen.has(row.pageId));
     for (const row of next) seen.add(row.pageId);
-    out.push(...next.map((row) => ({ ...row, slug: null, title: null, oneLiner: null, taskText: null, taskFor: null }) as BrainPageRow));
+    out.push(...next.map((row) => ({ ...row, pageSlug: null, title: null, oneLiner: null, taskText: null, taskForLabel: null, ticketKey: null }) as BrainPageRow));
     level = next.map((row) => row.pageId);
   }
   return out;

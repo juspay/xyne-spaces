@@ -30,8 +30,10 @@ import {
   renderTask,
   SLUG_RE,
   TASK_STATES,
+  taskDigest,
   taskFieldsOf,
   taskNamesOf,
+  ticketOf,
   type Page,
   type PersonPage,
   type Task,
@@ -63,6 +65,7 @@ async function currentPersonPage(slug: string): Promise<{ page: PersonPage; vers
   const { page } = parsePage(`thing/${slug}.md`, file.markdown);
   if (!page) throw new Error(`the page ${slug} can't be parsed`);
   if (page.kind !== "person") throw new Error(`${slug} is a ${page.kind} page, not a person`);
+  if (page.status === "validated") throw new Error(`${slug} was checked by the brain's owner (status: validated): it isn't changed`);
   return { page: parsePersonPage(page, page.body), version: file.version };
 }
 
@@ -273,7 +276,7 @@ export const spacesBrainNoteTask: ToolDef = {
     required: ["op", "state", "sourceId", "date", "note"],
   },
   userOnly: true,
-  async handler(args, ctx) {
+  async handler(args) {
     const op = strArg(args["op"]);
     if (op !== "create" && op !== "update") return err("op must be 'create' or 'update'.");
     const optional = (key: string): string | null | undefined =>
@@ -296,13 +299,13 @@ export const spacesBrainNoteTask: ToolDef = {
 
     try {
       if (change.track) change.track = await trackSlug(change.track);
-      // The task's id: given for an update; computed for a new one (a rerun computes the same id).
-      const fresh = op === "create" ? applyTaskChange(ctx.userId, null, change) : null;
-      const taskId = op === "create" ? fresh!.taskId : change.taskId ?? "";
+      // The task's id: given for an update; for a new one the backend makes it (a rerun gets the same id).
+      if (op === "create" && !change.task) return err("task is required when creating.");
+      const taskId = op === "create" ? (await brainFetch<{ taskId: string }>("/tasks/id", { digest: taskDigest(change.sourceId, change.task!) })).taskId : (change.taskId ?? "");
       if (!taskId) return err("op 'update' needs the taskId from spaces-brain-find-task.");
 
       const current = await currentTask(taskId);
-      const next = current ? applyTaskChange(ctx.userId, current.task, { ...change, op: "update" }) : fresh;
+      const next = current ? applyTaskChange(taskId, current.task, { ...change, op: "update" }) : op === "create" ? applyTaskChange(taskId, null, change) : null;
       if (!next) return err(`No task ${taskId}: find it with spaces-brain-find-task, or use op 'create'.`);
 
       const markdown = renderTask(next);
@@ -312,6 +315,7 @@ export const spacesBrainNoteTask: ToolDef = {
         taskId,
         file: fileText(markdown),
         taskText: next.task,
+        ticket: ticketOf(written),
         ...taskNamesOf(written),
         fields: taskFieldsOf(written),
         ...(current ? { baseVersion: current.version } : {}),

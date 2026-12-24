@@ -78,7 +78,7 @@ test("anything else is refused with its line, and nothing of it is quoted or pri
 test("a task with any text is saved and read back as it was", () => {
   const change = { op: "create", state: "requested", sourceId: "s_0123456789ab", date: "2026-09-02", note: "asked" };
   for (const text of ["!Urgent: call Acme", `Fix "it", then: # tell Asha — ${"long ".repeat(40)}end`, "two\nlines", "null", "- item", "007", "[draft] {x}"]) {
-    const task = applyTaskChange("u1", null, { ...change, task: text, owner: "Zoë O'Brien, Jr." });
+    const task = applyTaskChange("t_0123456789ab", null, { ...change, task: text, owner: "Zoë O'Brien, Jr." });
     assert.deepEqual(parseTask(renderTask(task)), task);
   }
 });

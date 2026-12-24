@@ -21,14 +21,14 @@ CREATE TABLE "non_zero"."brain_inbox" (
     CONSTRAINT "brain_inbox_pkey" PRIMARY KEY ("id")
 );
 
--- "slug", "title", "oneLiner", "taskText", "owner" and "taskFor" hold workspace ciphertext: the backend stores them without reading them.
+-- "pageSlug", "title", "oneLiner", "taskText", "ownerLabel", "taskForLabel" and "ticketKey" hold workspace ciphertext: the backend stores them without reading them.
 -- CreateTable
 CREATE TABLE "non_zero"."brain_pages" (
     "id" TEXT NOT NULL,
     "workspaceId" TEXT NOT NULL,
     "ownerUserId" TEXT NOT NULL,
     "pageId" TEXT NOT NULL,
-    "slug" TEXT,
+    "pageSlug" TEXT,
     "fileId" TEXT NOT NULL,
     "fileVersion" INTEGER NOT NULL DEFAULT 0,
     "type" TEXT NOT NULL,
@@ -45,13 +45,13 @@ CREATE TABLE "non_zero"."brain_pages" (
     "oneLiner" TEXT,
     "taskText" TEXT,
     "state" TEXT,
-    "owner" TEXT,
+    "ownerLabel" TEXT,
     "ownerKey" TEXT,
-    "taskFor" TEXT,
+    "taskForLabel" TEXT,
     "taskForKey" TEXT,
     "pageUpdatedAt" TEXT,
+    "ticketKey" TEXT,
     "due" TEXT,
-    "ticket" TEXT,
     "createdFrom" TEXT,
     "firstSourceId" TEXT,
     "lastDate" TEXT,

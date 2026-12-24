@@ -759,6 +759,8 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
         'rename',
         progressCallback,
         sessionId,
+        false,
+        isBrainCollection(collectionId),
       )
         .then(result => {
           completeUpload(uploadId, {
@@ -773,6 +775,7 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
     },
     [
       collectionId,
+      isBrainCollection,
       canEdit,
       spParentId,
       activeCollection?.name,

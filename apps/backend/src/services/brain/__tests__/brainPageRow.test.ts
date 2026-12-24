@@ -12,6 +12,7 @@ const fields = { kind: 'track', date: '', partOf: '', affects: [], causedBy: [],
 const save = (fileVersion: number) =>
   savePageRow({ ownerId: 'u1', workspaceId: 'w1', fileId: 'f1', fileVersion, digest: pageDigest('pay'), slug: UnreadableString.make('pay'), type: 'thing', fields, people: [], owner: { digest: '', name: null }, title: UnreadableString.make('t'), oneLiner: null });
 
+jest.mock('@/config/env', () => ({ config: { formFieldTextHashKey: 'ab'.repeat(32) } }));
 beforeAll(() => setTextHashKey('ab'.repeat(32)));
 
 describe('savePageRow', () => {
@@ -60,10 +61,10 @@ describe("a row's people", () => {
       ownerId: 'u1', workspaceId: 'w1', fileId: 'f1', fileVersion: 1, digest: pageDigest('sync-up'), slug: UnreadableString.make('sync-up'), type: 'event', fields: { ...fields, kind: 'meeting' },
       people: ['Asha K', 'Ravi P'].map(nameDigest), owner: name('Asha K'), title: UnreadableString.make('t'), oneLiner: null,
     });
-    const { personKeys, owner, ownerKey, ...rest } = saved();
+    const { personKeys, ownerLabel, ownerKey, ...rest } = saved();
     expect(personKeys).toEqual([key('asha-k'), key('RAVI P')]);
     expect(ownerKey).toBe(key('Asha K'));
-    expect(owner).toBeInstanceOf(UnreadableString);
+    expect(ownerLabel).toBeInstanceOf(UnreadableString);
     const readable = JSON.stringify([personKeys, ownerKey, Object.values(rest).filter((v) => !(v instanceof UnreadableString))]);
     for (const leak of ['Asha', 'asha', 'Ravi', nameDigest('Asha K'), nameDigest('Ravi P')]) expect(readable).not.toContain(leak);
   });
@@ -73,12 +74,12 @@ describe("a row's people", () => {
       ownerId: 'u1', workspaceId: 'w1', fileId: 'f1', fileVersion: 1, digest: pageDigest('asha-k'), slug: UnreadableString.make('asha-k'), type: 'thing', fields: { ...fields, kind: 'person' },
       people: ['asha-k', 'Ash'].map(nameDigest), owner: { digest: '', name: UnreadableString.make('') }, title: null, oneLiner: null,
     });
-    expect(saved()).toMatchObject({ personKeys: [key('Asha K'), key('Ash')], owner: null, ownerKey: null });
+    expect(saved()).toMatchObject({ personKeys: [key('Asha K'), key('Ash')], ownerLabel: null, ownerKey: null });
   });
 
   it('of a task tell who does it from who it is for', async () => {
-    const task = { due: '', state: 'committed', track: '', ticket: '', createdFrom: '', updatedAt: '', firstDate: '', firstSourceId: '', lastDate: '', sourceIds: [] };
-    await saveTaskRow({ ownerId: 'u1', workspaceId: 'w1', fileId: 'f1', fileVersion: 1, taskId: 't_1', fields: task, owner: name('Asha K'), for: name('Ravi P'), taskText: null });
+    const task = { due: '', state: 'committed', track: '', createdFrom: '', updatedAt: '', firstDate: '', firstSourceId: '', lastDate: '', sourceIds: [] };
+    await saveTaskRow({ ownerId: 'u1', workspaceId: 'w1', fileId: 'f1', fileVersion: 1, taskId: 't_1', fields: task, owner: name('Asha K'), for: name('Ravi P'), taskText: null, ticket: UnreadableString.make('XYNE-1') });
     expect(saved()).toMatchObject({ personKeys: [key('Asha K'), key('Ravi P')], ownerKey: key('Asha K'), taskForKey: key('Ravi P') });
   });
 
@@ -107,7 +108,7 @@ describe("a page's name", () => {
     });
     const row = mockPages.create.mock.calls[0][0].data as Record<string, unknown>;
     expect(row).toMatchObject({ pageId: pageIdOfName('u1', 'asha-sync'), partOf: pageIdOfName('u1', 'acme-deal'), affects: ['asha-k', 'acme-deal'].map((slug) => pageIdOfName('u1', slug)) });
-    expect(row['slug']).toBeInstanceOf(UnreadableString);
+    expect(row['pageSlug']).toBeInstanceOf(UnreadableString);
     const readable = JSON.stringify(Object.values(row).filter((value) => !(value instanceof UnreadableString)));
     for (const leak of ['asha', 'acme', asha, deal]) expect(readable).not.toContain(leak);
   });

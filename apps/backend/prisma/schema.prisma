@@ -5697,7 +5697,7 @@ model BrainPage {
   /// supersedes and links hold these ids.
   pageId      String
   /// Sealed: the page's own name, for the links shown to it. Null for a task.
-  slug        String?
+  pageSlug    String?
   /// The KB file (collection_items.fileId) holding the page, and the version of it this row was read from.
   fileId      String
   fileVersion Int      @default(0)
@@ -5721,16 +5721,17 @@ model BrainPage {
   /// A status event's or a task's state.
   state       String?
   /// Sealed: the one name shown for it (a track's owner, an event's first participant, who does a task), and its hash.
-  owner       String?
+  ownerLabel  String?
   ownerKey    String?
   /// Sealed: who a task is for, and its hash.
-  taskFor     String?
+  taskForLabel String?
   taskForKey  String?
   /// The page's or task's own updatedAt (YYYY-MM-DD), as written in the file.
   pageUpdatedAt String?
-  /// Task only: due date, ticket, the source it came from, its first source and last history date.
+  /// Sealed, task only: the key of the ticket it moved to (a key can hold a word).
+  ticketKey   String?
+  /// Task only: due date, the source it came from, its first source and last history date.
   due         String?
-  ticket      String?
   createdFrom String?
   firstSourceId String?
   lastDate    String?

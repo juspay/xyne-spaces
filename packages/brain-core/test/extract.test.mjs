@@ -75,9 +75,14 @@ test("only fixed values are plain: free text in a state, date or ticket is left 
   assert.ok(!/acme/i.test(JSON.stringify(plain)));
   assert.equal(plain.updatedAt, "2026-12-07");
   // A task file written before the rule.
-  const task = applyTaskChange("u1", null, { op: "create", task: "Fix it", state: "requested", sourceId: S1, date: "2026-09-02", note: "asked" });
+  const task = applyTaskChange("t_0123456789ab", null, { op: "create", task: "Fix it", state: "requested", sourceId: S1, date: "2026-09-02", note: "asked" });
   const old = brainExtract("brain-task", `${task.taskId}.md`, renderTask({ ...task, ticket: "the Acme one", due: "after Acme signs", track: "Acme pricing" })).brain;
   assert.ok(!/acme/i.test(JSON.stringify(old.plain)));
+  assert.equal(old.sealed.ticket, null);
+  // A real key can hold a word too: it is sealed.
+  const keyed = brainExtract("brain-task", `${task.taskId}.md`, renderTask({ ...task, ticket: "AcmeBuyout-1" })).brain;
+  assert.ok(!/acme/i.test(JSON.stringify(keyed.plain)));
+  assert.deepEqual([keyed.sealed.ticket, keyed.sealed.identifiers], ["AcmeBuyout-1", ["acmebuyout-1"]]);
 });
 
 test("brain extract: a source is chunked, its title sealed", () => {
@@ -90,7 +95,7 @@ test("brain extract: a source is chunked, its title sealed", () => {
 });
 
 test("brain extract: a task's text is sealed, its people and state plain", () => {
-  const task = applyTaskChange("u1", null, { op: "create", task: "Fix the admit button", owner: "Mayank", for: "Shubham", state: "committed", track: "calls", sourceId: S1, date: "2026-09-02", note: "Mayank took it on" });
+  const task = applyTaskChange("t_0123456789ab", null, { op: "create", task: "Fix the admit button", owner: "Mayank", for: "Shubham", state: "committed", track: "calls", sourceId: S1, date: "2026-09-02", note: "Mayank took it on" });
   const { brain } = brainExtract("brain-task", `${task.taskId}.md`, renderTask(task));
   assert.equal(brain.plain.taskId, task.taskId);
   assert.deepEqual([brain.plain.ownerDigest, brain.plain.forDigest], [nameDigest("Mayank"), nameDigest("shubham")]);
@@ -166,7 +171,7 @@ test("a stored page's file is named by its id: its name comes from inside the fi
 });
 
 test("a task's track is a digest", () => {
-  const task = applyTaskChange("u1", null, { op: "create", task: "Fix it", state: "requested", track: "asha-pricing", sourceId: S1, date: "2026-09-02", note: "asked" });
+  const task = applyTaskChange("t_0123456789ab", null, { op: "create", task: "Fix it", state: "requested", track: "asha-pricing", sourceId: S1, date: "2026-09-02", note: "asked" });
   const { plain } = brainExtract("brain-task", `${task.taskId}.md`, renderTask(task)).brain;
   assert.equal(plain.track, pageDigest("asha-pricing"));
   assert.ok(!/asha/i.test(JSON.stringify(plain)));

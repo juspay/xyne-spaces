@@ -4,7 +4,7 @@
 // of this file and of what it reads with (packages/transform/src/utils/brain), so the backend never reads the file: change
 // both together. packages/transform/test/brain-read.test.mjs fails when they read a file differently.
 import { isName, nameDigest, normalizeName, pageDigest, SOURCE_ID_RE } from "./ids.js";
-import { dayOf, embedText, EVENT_KINDS, parsePage, SLUG_RE, stripGenerated, THING_KINDS, type Footnote, type Page } from "./pages.js";
+import { dayOf, embedText, EVENT_KINDS, isRealDay, parsePage, SLUG_RE, stripGenerated, THING_KINDS, type Page } from "./pages.js";
 import { chunkSource, sourceIdentifiers, titleFor } from "./sources.js";
 import { parseTask, TASK_ID_RE, TASK_STATES, TICKET_KEY_RE, type Task } from "./tasks.js";
 
@@ -34,7 +34,7 @@ export interface BrainPagePlain {
   state: string;
   status: string;
   updatedAt: string;
-  footnotes: Footnote[];
+  footnotes: { sourceId: string; date: string }[];
   sourceIds: string[];
   /** How many rule problems the page has (never their text: a message can quote the page). */
   problems: number;
@@ -85,6 +85,11 @@ export function pageNamesOf(page: Page): PageNames {
 /** A task's names: who does it, and who it is for ("" for none). */
 export function taskNamesOf(task: Task): { owner: string; for: string } {
   return { owner: peopleOf([task.owner], 1)[0] ?? "", for: peopleOf([task.for], 1)[0] ?? "" };
+}
+
+/** The key of the ticket a task moved to, "" for none or for words in its place (an older file). A key can hold a word, so it is sealed. */
+export function ticketOf(task: Task): string {
+  return TICKET_KEY_RE.test(task.ticket) ? task.ticket : "";
 }
 
 /** A name as the search index stores it (hashed by its gateway): lower-cased and trimmed, as a search asks for it. */
@@ -149,7 +154,11 @@ function plainOf(page: Page): Omit<BrainPagePlain, "problems"> {
     state: page.state,
     status: page.status === "validated" ? "validated" : "draft",
     updatedAt: page.updatedAt,
-    footnotes: Object.values(page.footnotes).slice(0, ROW_LIMITS.sourceIds),
+    // No line span: it is any two numbers, and pages cite the whole source.
+    footnotes: Object.values(page.footnotes)
+      .filter((footnote) => isRealDay(footnote.date))
+      .map(({ sourceId, date }) => ({ sourceId, date }))
+      .slice(0, ROW_LIMITS.sourceIds),
     sourceIds: page.sourceIds.slice(0, ROW_LIMITS.sourceIds),
   };
 }
@@ -176,7 +185,6 @@ export interface BrainTaskFields {
   state: string;
   /** Digest of the page it belongs to, "" for none. */
   track: string;
-  ticket: string;
   createdFrom: string;
   updatedAt: string;
   /** The first and last history dates, and the first entry's source. */
@@ -204,7 +212,6 @@ export function taskFieldsOf(task: Task): BrainTaskFields {
     due: dayOf(task.due),
     state: TASK_STATES.includes(task.state) ? task.state : "requested",
     track: SLUG_RE.test(task.track) ? pageDigest(task.track) : "",
-    ticket: only(TICKET_KEY_RE, task.ticket),
     createdFrom: only(SOURCE_ID_RE, task.createdFrom),
     updatedAt: dayOf(task.updatedAt),
     firstDate: first?.date ?? "",
@@ -214,7 +221,7 @@ export function taskFieldsOf(task: Task): BrainTaskFields {
   };
 }
 
-/** taskText, body (the whole task file), owner and for as written, ownerName and forName as searched. */
+/** taskText, body (the whole task file), owner, for and ticket as written, identifiers, ownerName and forName as searched. */
 export interface BrainTaskExtract {
   chunks: string[];
   brain: { plain: BrainTaskPlain; sealed: SealedValues };
@@ -302,6 +309,9 @@ function extractTask(text: string): BrainTaskExtract {
         body: text,
         owner: names.owner || null,
         for: names.for || null,
+        ticket: ticketOf(task) || null,
+        // The ticket's key as search asks for it.
+        identifiers: ticketOf(task) ? [ticketOf(task).toLowerCase()] : [],
         // As the search index stores them.
         ownerName: searchName(names.owner) || null,
         forName: searchName(names.for) || null,

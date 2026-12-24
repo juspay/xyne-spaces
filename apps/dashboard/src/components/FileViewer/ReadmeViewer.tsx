@@ -55,7 +55,10 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
 
   // A Brain wiki page (its KB collection is a Brain): its details are shown as a header, and
   // footnote source ids and [[slug]] links open their files. Any other markdown renders exactly as written.
-  const isBrain = useIsBrainCollection();
+  const brainCollection = useIsBrainCollection();
+  const isBrain = brainCollection === true;
+  // Until the collection is known a file may be a Brain's: nothing from outside is loaded for it.
+  const noOutside = brainCollection !== false;
   const renderedMarkdown = useMemo(
     () => (isBrain ? linkifyBrainMarkdown(brainHeader(markdownContent)) : markdownContent),
     [isBrain, markdownContent],
@@ -196,6 +199,14 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
       a: ({ href, children }) => {
         const brainTarget = isBrain ? brainLinkTarget(href) : null;
         if (brainTarget) return <BrainLink target={brainTarget}>{children}</BrainLink>;
+        // Brain pages are written by an agent from other people's words: a link out shows where it goes.
+        if (noOutside) {
+          return (
+            <span>
+              {children} ({href})
+            </span>
+          );
+        }
         return (
           <a
             href={href}
@@ -225,7 +236,13 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
         </blockquote>
       ),
       hr: () => <hr className='border-border my-6' />,
-      img: ({ src, alt }) => <img src={src} alt={alt} className='max-w-full h-auto rounded my-4' />,
+      // In a Brain never loaded: its address could carry the page's text to another host.
+      img: ({ src, alt }) =>
+        noOutside ? (
+          <span>[image: {alt}]</span>
+        ) : (
+          <img src={src} alt={alt} className='max-w-full h-auto rounded my-4' />
+        ),
       table: ({ children }) => (
         <div className='overflow-x-auto mb-4'>
           <table className='w-full border-collapse text-foreground'>{children}</table>
@@ -280,7 +297,7 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
         );
       },
     }),
-    [isBrain],
+    [isBrain, noOutside],
   );
 
   // ----- Rendering (safe conditional) -----
@@ -309,7 +326,8 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
                 <ReactMarkdown
                   remarkPlugins={[remarkGfm]}
                   rehypePlugins={[
-                    rehypeRaw,
+                    // A Brain page's HTML stays text.
+                    ...(noOutside ? [] : [rehypeRaw]),
                     rehypeSlug,
                     [rehypeSanitize, markdownSanitizeSchema],
                     rehypeHighlight,

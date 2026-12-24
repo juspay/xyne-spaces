@@ -2844,6 +2844,10 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 					}
 					return;
 				}
+				// As for every other file: a delete job counts only once the file's row is deleted.
+				if (jobType === 'delete' && (await skipIndexDelete(job, (message) => logger.warn(`[VESPA_FILE_WORKER] ${message}`)))) {
+					return;
+				}
 				const indexing = jobType !== 'delete';
 				if (indexing) await updateVespaFileCollectionItemStatus(docId, app, IngestionStatus.PROCESSING);
 				await handleBrainFile(brainFile, jobType);

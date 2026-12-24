@@ -16305,11 +16305,12 @@ export function createMutators(
           }
           // In a Brain only the person's own uploads can be renamed: files and folders whose parent folder is
           // sources/uploads or a folder inside it (never uploads itself or the fixed layout). The parent is
-          // looked up from the item: the client sends the Brain root as `collectionId`.
-          if (isBrainScope(collection.scopeType)) {
-            const asFolder = await tx.run(zql.collections.where('id', id).one());
-            const asFile = asFolder ? undefined : await tx.run(zql.collection_items.where('id', id).one());
-            const parentId = asFolder ? asFolder.parentId : asFile?.collectionId;
+          // looked up from the item, and so is whether it is in a Brain: `collectionId` is only what the client says.
+          const asFolder = await tx.run(zql.collections.where('id', id).one());
+          const asFile = asFolder ? undefined : await tx.run(zql.collection_items.where('id', id).one());
+          const parentId = asFolder ? asFolder.parentId : asFile?.collectionId;
+          const itsFolder = asFolder ?? (parentId ? await tx.run(zql.collections.where('id', parentId).one()) : undefined);
+          if (isBrainScope(collection.scopeType) || isBrainScope(itsFolder?.scopeType)) {
             const allowed = !!parentId && (await isInBrainUploads(tx, parentId));
             if (!allowed) {
               throw new Error('Only your own uploads can be renamed in your Brain');

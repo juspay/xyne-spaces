@@ -1,5 +1,6 @@
 // Reads a Brain task: a Markdown file with YAML frontmatter and its history. The reading half of @xyne/brain-core's tasks.ts.
 import { readHeader } from './header.js';
+import { isRealDay } from './page.js';
 
 export const TASK_STATES = ['requested', 'committed', 'done', 'dropped', 'moved-to-ticket'] as const;
 
@@ -53,7 +54,7 @@ export function parseTask(text: string): Task {
   const history: TaskEntry[] = [];
   for (const line of text.slice(end + 4).split('\n')) {
     const match = HISTORY_RE.exec(line.trim());
-    if (match) history.push({ date: match[1]!, state: match[2] as TaskState, note: match[3]!, sourceId: match[4]! });
+    if (match && isRealDay(match[1]!)) history.push({ date: match[1]!, state: match[2] as TaskState, note: match[3]!, sourceId: match[4]! });
   }
 
   return foldTask({

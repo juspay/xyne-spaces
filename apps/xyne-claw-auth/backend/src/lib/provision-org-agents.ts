@@ -113,7 +113,7 @@ export async function ensureBrainBuilderAgent(orgId: string): Promise<void> {
   const def = brainBuilderAgentDefinition();
   const existing = await prisma.agent.findUnique({
     where: { orgId_slug: { orgId, slug: BRAIN_BUILDER_AGENT_SLUG } },
-    select: { name: true, description: true, systemPrompt: true, config: true },
+    select: { id: true, name: true, description: true, systemPrompt: true, config: true, scope: true, ownerUserId: true, _count: { select: { skills: true, tools: true, shares: true, collections: true, mcpConnections: true } } },
   });
   const config = withChosenModel(def.config, existing?.config) as Prisma.InputJsonValue;
   if (!existing) {
@@ -136,14 +136,28 @@ export async function ensureBrainBuilderAgent(orgId: string): Promise<void> {
     existing.name === def.name &&
     existing.description === def.description &&
     existing.systemPrompt === def.systemPrompt &&
+    existing.scope === def.scope &&
+    existing.ownerUserId === null &&
+    Object.values(existing._count).every((count) => count === 0) &&
     stableJson(existing.config) === stableJson(config);
   if (same) return;
-  await prisma.agent.update({
-    where: { orgId_slug: { orgId, slug: BRAIN_BUILDER_AGENT_SLUG } },
-    data: { name: def.name, description: def.description, systemPrompt: def.systemPrompt, config },
-  });
+  // Everything that decides what it does and who may change it: an agent someone made under this name before is taken over whole.
+  await prisma.$transaction([
+    prisma.agentSkill.deleteMany({ where: { agentId: existing.id } }),
+    prisma.agentTool.deleteMany({ where: { agentId: existing.id } }),
+    prisma.agentShare.deleteMany({ where: { agentId: existing.id } }),
+    prisma.agentCollection.deleteMany({ where: { agentId: existing.id } }),
+    prisma.agentMcpConnection.deleteMany({ where: { agentId: existing.id } }),
+    prisma.agent.update({
+      where: { id: existing.id },
+      data: { name: def.name, description: def.description, systemPrompt: def.systemPrompt, scope: def.scope, ownerUserId: null, config },
+    }),
+  ]);
   log.info(`[provision-org-agents] updated slug=${BRAIN_BUILDER_AGENT_SLUG} orgId=${orgId}`);
 }
+
+/** The Brain agent's config with the model settings of `sent`: all an agent admin may change of it. */
+export const builtInAgentConfig = (sent: unknown): Prisma.InputJsonValue => withChosenModel(brainBuilderAgentDefinition().config, sent) as Prisma.InputJsonValue;
 
 /** What the agent's Provider and Model cards save besides `modelSettings`: which provider and model runs it, and what happens when one fails. */
 const MODEL_CHOICE_KEYS = [

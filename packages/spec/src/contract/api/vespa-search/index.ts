@@ -18,16 +18,17 @@ export const vespaSearch = route('/vespaSearch', {
   /** Claw's tools (`/claw/...`), before anything a `:param` path could capture. */
   claw,
   /**
-   * Where a source (`sourceId`, s_ + 12 hex) or a wiki page (`page`, its slug) of the caller's own
+   * Where a source (`sourceId`, s_ + 12 hex) or a wiki page (`page`, the SHA-256 of its slug) of the caller's own
    * Brain sits in the Knowledge Base: the KB viewer's footnote and [[slug]] links (review R-5).
-   * Only the caller's Brain is searched; anything else is 404.
+   * Only the caller's Brain is searched; anything else is 404. POST, and never the slug: it can name a person or a deal,
+   * and addresses are logged.
    */
   brainLink: {
-    method: 'GET',
+    method: 'POST',
     path: '/brain/link',
-    query: z.object({
+    body: z.object({
       sourceId: z.string().regex(/^s_[0-9a-f]{12}$/).optional(),
-      page: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/).optional(),
+      page: z.string().regex(/^[0-9a-f]{64}$/).optional(),
     }),
     response: z.object({ success: z.literal(true), link: brainFileLink }),
   },

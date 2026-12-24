@@ -9,22 +9,22 @@ type Names = { slug: string; partOf?: string | null; affects?: string[]; causedB
 /** A row given by slugs, as it is stored: the page and the pages it points at are ids, its own slug sealed. */
 const ids = ({ slug, partOf = null, affects = [], causedBy = [], supersedes = [] }: Names) => {
   const all = (slugs: string[]) => slugs.map((s) => `p_${s}`);
-  return { slug: box(slug), pageId: `p_${slug}`, partOf: partOf && `p_${partOf}`, affects: all(affects), causedBy: all(causedBy), supersedes: all(supersedes) };
+  return { pageSlug: box(slug), pageId: `p_${slug}`, partOf: partOf && `p_${partOf}`, affects: all(affects), causedBy: all(causedBy), supersedes: all(supersedes) };
 };
 /** The block as it is read once opened. */
 const filled = ({ block, values }: { block: string; values: UnreadableString[] }) => block.replace(/\{\{v:(\d+)\}\}/g, (_match, n: string) => openForEncryptionService(values[Number(n)]!));
 type Over = Omit<Partial<BrainPageRow>, keyof Names> & Names;
 const row = (over: Over): BrainPageRow => ({
   type: 'thing', kind: 'track', date: null, personKeys: [],
-  title: box(`T-${over.slug}`), oneLiner: box(`O-${over.slug}`), taskText: null, state: null, owner: null, ownerKey: null, taskFor: null, taskForKey: null, pageUpdatedAt: null,
-  due: null, ticket: null, createdFrom: null, firstSourceId: null, lastDate: null, ...over, ...ids(over),
+  title: box(`T-${over.slug}`), oneLiner: box(`O-${over.slug}`), taskText: null, state: null, ownerLabel: null, ownerKey: null, taskForLabel: null, taskForKey: null, pageUpdatedAt: null,
+  due: null, ticketKey: null, createdFrom: null, firstSourceId: null, lastDate: null, ...over, ...ids(over),
 });
 const task = (over: Over) => row({ type: 'task', kind: 'task', title: null, oneLiner: null, taskText: box('Write the runbook'), state: 'committed', ...over });
 
 const brain = [
   row({ slug: 'pay' }),
   row({ slug: 'cutover', type: 'event', kind: 'status', date: '2026-12-03', state: 'done', affects: ['pay'] }),
-  task({ slug: 't_1', partOf: 'pay', owner: box('Asha K'), ownerKey: 'k-asha', date: '2026-12-01', due: '2026-12-26', pageUpdatedAt: '2026-12-20' }),
+  task({ slug: 't_1', partOf: 'pay', ownerLabel: box('Asha K'), ownerKey: 'k-asha', date: '2026-12-01', due: '2026-12-26', pageUpdatedAt: '2026-12-20' }),
 ];
 
 describe('generatedBlocks', () => {
@@ -41,7 +41,7 @@ describe('generatedBlocks', () => {
   });
 
   it('never lets plain text read as a placeholder', () => {
-    const rows = [row({ slug: 'asha-k', kind: 'person', personKeys: ['k-asha'] }), task({ slug: 't_2', ownerKey: 'k-asha', owner: box('Asha K'), taskForKey: 'k-me', taskFor: box('Ravi') })];
+    const rows = [row({ slug: 'asha-k', kind: 'person', personKeys: ['k-asha'] }), task({ slug: 't_2', ownerKey: 'k-asha', ownerLabel: box('Asha K'), taskForKey: 'k-me', taskForLabel: box('Ravi') })];
     const { block } = generatedBlocks(rows, ['p_asha-k'], { name: 'Ravi {{v:0}}', aliases: ['k-me'] }, '2026-12-22').get('p_asha-k')!;
     expect(block).toContain('Open between you and Ravi { {v:0}}');
   });
@@ -49,12 +49,12 @@ describe('generatedBlocks', () => {
   it("matches people by key and shows their names as placeholders: a person's page has their tasks, a track links to its owner", () => {
     const rows = [
       row({ slug: 'prod', kind: 'product' }),
-      row({ slug: 'pay', partOf: 'prod', owner: box('Asha K'), ownerKey: 'k-asha' }),
-      row({ slug: 'sync', partOf: 'prod', owner: box('Meera'), ownerKey: 'k-meera' }),
+      row({ slug: 'pay', partOf: 'prod', ownerLabel: box('Asha K'), ownerKey: 'k-asha' }),
+      row({ slug: 'sync', partOf: 'prod', ownerLabel: box('Meera'), ownerKey: 'k-meera' }),
       row({ slug: 'asha-k', kind: 'person', personKeys: ['k-asha', 'k-ash'] }),
       row({ slug: 'sync-up', type: 'event', kind: 'meeting', date: '2026-12-05', affects: ['sync'], personKeys: ['k-ash', 'k-me'] }),
-      task({ slug: 't_1', owner: box('Ash'), ownerKey: 'k-ash', state: 'committed' }),
-      task({ slug: 't_2', owner: box('Meera'), ownerKey: 'k-meera' }),
+      task({ slug: 't_1', ownerLabel: box('Ash'), ownerKey: 'k-ash', state: 'committed' }),
+      task({ slug: 't_2', ownerLabel: box('Meera'), ownerKey: 'k-meera' }),
     ];
     const blocks = generatedBlocks(rows, ['p_prod', 'p_asha-k'], { name: 'Ravi', aliases: ['k-me'] }, '2026-12-22');
     const person = blocks.get('p_asha-k')!.block;

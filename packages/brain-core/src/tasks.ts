@@ -24,7 +24,7 @@
 import { createHash } from "node:crypto";
 import { readHeader, writeHeader } from "./header.js";
 import { isName, NAME_MAX, normalizeName, SOURCE_ID_RE } from "./ids.js";
-import { SLUG_RE } from "./pages.js";
+import { isRealDay, SLUG_RE } from "./pages.js";
 
 export const TASK_STATES = ["requested", "committed", "done", "dropped", "moved-to-ticket"] as const;
 export type TaskState = (typeof TASK_STATES)[number];
@@ -71,7 +71,6 @@ export interface TaskChange {
   note: string;
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const TASK_ID_RE = /^t_[0-9a-f]{12}$/;
 /** A ticket's key, like XYNE-17198. */
 export const TICKET_KEY_RE = /^[A-Za-z][A-Za-z0-9]{0,19}-\d{1,10}$/;
@@ -85,10 +84,13 @@ export function taskFileName(taskId: string): string {
   return `${taskId}.md`;
 }
 
-/** The task's id: the same task text from the same source always gets the same id, so a rerun updates it. */
-export function taskIdFor(ownerId: string, sourceId: string, text: string): string {
-  const key = `${ownerId}\n${sourceId}\n${normalizeName(text)}`;
-  return `t_${createHash("sha256").update(key).digest("hex").slice(0, 12)}`;
+/**
+ * What a new task's id is made of: the same task text from the same source always gives the same digest, so a rerun updates the
+ * task. The id is its hash under the backend's key (services/brain/brainPageIds.ts taskIdOf): it is stored readable and is the
+ * file's name, and this digest alone would tell whether a guess at the task's text is right.
+ */
+export function taskDigest(sourceId: string, text: string): string {
+  return createHash("sha256").update(`${sourceId}\n${normalizeName(text)}`).digest("hex");
 }
 
 /** The task with its history in date order, and its current state from the latest-dated line. */
@@ -111,7 +113,7 @@ export function parseTask(text: string): Task {
   const history: TaskEntry[] = [];
   for (const line of text.slice(end + 4).split("\n")) {
     const match = HISTORY_RE.exec(line.trim());
-    if (match) history.push({ date: match[1]!, state: match[2] as TaskState, note: match[3]!, sourceId: match[4]! });
+    if (match && isRealDay(match[1]!)) history.push({ date: match[1]!, state: match[2] as TaskState, note: match[3]!, sourceId: match[4]! });
   }
 
   return foldTask({
@@ -150,14 +152,14 @@ export function renderTask(task: Task): string {
 }
 
 /**
- * Apply one change to a task (`current` is null for a new one). Throws with a message the agent can
+ * Apply one change to a task (`current` is null for a new one, which gets `taskId`). Throws with a message the agent can
  * act on. The same source, state and date again replaces that history line instead of adding one.
  */
-export function applyTaskChange(ownerId: string, current: Task | null, change: TaskChange): Task {
+export function applyTaskChange(taskId: string, current: Task | null, change: TaskChange): Task {
   // 1. Check the change.
   if (!TASK_STATES.includes(change.state as TaskState)) throw new Error(`state must be one of ${TASK_STATES.join(", ")}`);
-  if (!DATE_RE.test(change.date)) throw new Error("date must look like 2026-12-07");
-  if (change.due && !DATE_RE.test(change.due)) throw new Error("due must be YYYY-MM-DD or null");
+  if (!isRealDay(change.date)) throw new Error("date must be a real day, like 2026-12-07");
+  if (change.due && !isRealDay(change.due)) throw new Error("due must be a real day, YYYY-MM-DD, or null");
   if ([change.owner, change.for].some((name) => name && !isName(name))) throw new Error(`owner and for are names: at most ${NAME_MAX} characters each`);
   if (change.ticket && !TICKET_KEY_RE.test(change.ticket)) throw new Error("ticket must be the ticket's key, like XYNE-17198, or null (say anything else about it in the note)");
   if (change.track && !SLUG_RE.test(change.track)) throw new Error("track must be the page's slug (lowercase letters, digits and hyphens)");
@@ -168,7 +170,7 @@ export function applyTaskChange(ownerId: string, current: Task | null, change: T
 
   // 2. Start from the current task, or a new one.
   const previous: Task = current ?? {
-    taskId: taskIdFor(ownerId, change.sourceId, change.task ?? ""),
+    taskId,
     task: "",
     owner: "",
     for: "",

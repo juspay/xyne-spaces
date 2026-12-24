@@ -38,15 +38,15 @@ type Names = { slug: string; partOf?: string | null; affects?: string[]; causedB
 /** A row given by slugs, as it is stored: the page and the pages it points at are ids, its own slug sealed. */
 const ids = ({ slug, partOf = null, affects = [], causedBy = [], supersedes = [] }: Names) => {
   const all = (slugs: string[]) => slugs.map((s) => `p_${s}`);
-  return { slug: box(slug), pageId: `p_${slug}`, partOf: partOf && `p_${partOf}`, affects: all(affects), causedBy: all(causedBy), supersedes: all(supersedes) };
+  return { pageSlug: box(slug), pageId: `p_${slug}`, partOf: partOf && `p_${partOf}`, affects: all(affects), causedBy: all(causedBy), supersedes: all(supersedes) };
 };
 /** The block as it is read once opened. */
 const filled = ({ block, values }: { block: string; values: UnreadableString[] }) => block.replace(/\{\{v:(\d+)\}\}/g, (_match, n: string) => openForEncryptionService(values[Number(n)]!));
 const row = (over: Omit<Partial<BrainPageRow>, keyof Names> & Names) => ({
   ownerUserId: 'u1', workspaceId: 'w1', personKeys: [],
   type: 'thing', kind: 'track', date: null,
-  title: box(over.slug), oneLiner: box(over.slug), taskText: null, state: null, owner: null, ownerKey: null, taskFor: null, taskForKey: null, pageUpdatedAt: null,
-  due: null, ticket: null, createdFrom: null, firstSourceId: null, lastDate: null, ...over, ...ids(over),
+  title: box(over.slug), oneLiner: box(over.slug), taskText: null, state: null, ownerLabel: null, ownerKey: null, taskForLabel: null, taskForKey: null, pageUpdatedAt: null,
+  due: null, ticketKey: null, createdFrom: null, firstSourceId: null, lastDate: null, ...over, ...ids(over),
 });
 const status = (slug: string, date: string, state: string, affects: string) => row({ slug, type: 'event', kind: 'status', date, state, affects: [affects] });
 

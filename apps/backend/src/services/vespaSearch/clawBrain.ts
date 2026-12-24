@@ -423,6 +423,11 @@ export function buildFolders(principal: BrainPrincipal): VespaRequest {
 // 5. Cleaning up Vespa's answers
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** What an answer may hold (AnswerPolicy), and whose Brain it is read for. */
+export interface BrainAnswerPolicy extends AnswerPolicy {
+  ownerId: string;
+}
+
 type Fields = Record<string, unknown>;
 
 interface VespaHit {
@@ -486,16 +491,21 @@ function relevanceOf(hit: VespaHit): number {
   return typeof hit.relevance === 'number' ? hit.relevance : 0;
 }
 
-/** A hit from another workspace is never answered (the query filter is the real check; this is a second one). */
-function isOtherWorkspace(fields: Fields, policy: AnswerPolicy): boolean {
-  return typeof fields['workspaceId'] === 'string' && fields['workspaceId'] !== policy.workspaceId;
+/**
+ * A hit that isn't the caller's is never answered (the query's filter is the real check; this is a second one): of another
+ * workspace, or a page, source or folder of a person's own Brain that is someone else's. A channel wiki's names its channel, and
+ * who may read it is that channel's access. A hit that doesn't say whose it is counts as not theirs.
+ */
+function isNotTheirs(fields: Fields, policy: BrainAnswerPolicy): boolean {
+  if (fields['workspaceId'] !== policy.workspaceId) return true;
+  return !fields['channelId'] && fields['ownerId'] !== policy.ownerId;
 }
 
 /**
  * Checks one string with `guardString`: on the encrypted path a text field must still be
  * ciphertext (else the route fails closed with 502); undefined means "drop it".
  */
-function checkedString(field: string, value: unknown, policy: AnswerPolicy): string | undefined {
+function checkedString(field: string, value: unknown, policy: BrainAnswerPolicy): string | undefined {
   return typeof value === 'string' ? guardString(field, value, policy) : undefined;
 }
 
@@ -503,7 +513,7 @@ function checkedString(field: string, value: unknown, policy: AnswerPolicy): str
  * Checks every string value of an object (a struct, or the plain `links` map), dropping the rest.
  * `nameOf(key)` is the field name each value is checked under.
  */
-function checkedObject(value: Fields, policy: AnswerPolicy, nameOf: (key: string) => string): Record<string, string> {
+function checkedObject(value: Fields, policy: BrainAnswerPolicy, nameOf: (key: string) => string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, inner] of Object.entries(value)) {
     const checked = checkedString(nameOf(key), inner, policy);
@@ -513,7 +523,7 @@ function checkedObject(value: Fields, policy: AnswerPolicy, nameOf: (key: string
 }
 
 /** One field's value, checked. Strings, arrays of strings or structs, and maps are supported. */
-function checkedValue(field: string, value: unknown, policy: AnswerPolicy): unknown {
+function checkedValue(field: string, value: unknown, policy: BrainAnswerPolicy): unknown {
   if (typeof value === 'number' || typeof value === 'boolean') return value;
   if (typeof value === 'string') return checkedString(field, value, policy);
 
@@ -538,7 +548,7 @@ function checkedValue(field: string, value: unknown, policy: AnswerPolicy): unkn
 }
 
 /** Only the allowed fields of a hit, each checked. */
-function allowedFields(fields: Fields, allowed: readonly string[], policy: AnswerPolicy): Fields {
+function allowedFields(fields: Fields, allowed: readonly string[], policy: BrainAnswerPolicy): Fields {
   const out: Fields = {};
   for (const name of allowed) {
     if (!(name in fields)) continue;
@@ -549,12 +559,12 @@ function allowedFields(fields: Fields, allowed: readonly string[], policy: Answe
 }
 
 /** Pages from a search (`full` false: list fields plus relevance) or a page read (`full` true: every field). */
-export function pageHitsOf(raw: unknown, policy: AnswerPolicy, full = false): { totalCount: number; pages: Fields[] } {
+export function pageHitsOf(raw: unknown, policy: BrainAnswerPolicy, full = false): { totalCount: number; pages: Fields[] } {
   const { totalCount, hits } = hitsOf(raw);
   const pages: Fields[] = [];
   for (const hit of hits) {
     const fields = fieldsOf(hit);
-    if (isOtherWorkspace(fields, policy)) continue;
+    if (isNotTheirs(fields, policy)) continue;
     if (full) pages.push(allowedFields(fields, PAGE_FULL_FIELDS, policy));
     else pages.push({ relevance: relevanceOf(hit), ...allowedFields(fields, PAGE_LIST_FIELDS, policy) });
   }
@@ -626,11 +636,11 @@ function asArray(value: unknown): unknown[] {
 }
 
 /** Sources from a search, each with only its best chunks (text still encrypted, span plain). */
-export function sourceHitsOf(raw: unknown, policy: AnswerPolicy): Fields[] {
+export function sourceHitsOf(raw: unknown, policy: BrainAnswerPolicy): Fields[] {
   const sources: Fields[] = [];
   for (const hit of hitsOf(raw).hits) {
     const fields = fieldsOf(hit);
-    if (isOtherWorkspace(fields, policy)) continue;
+    if (isNotTheirs(fields, policy)) continue;
 
     const texts = asArray(fields['chunks']);
     const spans = asArray(fields['chunkSpans']);
@@ -661,12 +671,12 @@ const SPAN = /^L(\d+)-(\d+)$/;
 export function sourceReadOf(
   raw: unknown,
   range: { from?: number; to?: number },
-  policy: AnswerPolicy,
+  policy: BrainAnswerPolicy,
 ): { source: Fields; chunks: Array<{ text: string; span: string }>; from: number; to: number; total: number } | null {
   const hit = hitsOf(raw).hits[0];
   if (!hit) return null;
   const fields = fieldsOf(hit);
-  if (isOtherWorkspace(fields, policy)) return null;
+  if (isNotTheirs(fields, policy)) return null;
 
   const texts = asArray(fields['chunks']);
   const spans = asArray(fields['chunkSpans']).map((span) => (typeof span === 'string' ? SPAN.exec(span) : null));
@@ -692,11 +702,11 @@ export function sourceReadOf(
 }
 
 /** The folder list: each folder's docId (as `folderId`) and its allowed fields. */
-export function foldersOf(raw: unknown, policy: AnswerPolicy): Fields[] {
+export function foldersOf(raw: unknown, policy: BrainAnswerPolicy): Fields[] {
   const folders: Fields[] = [];
   for (const hit of hitsOf(raw).hits) {
     const fields = fieldsOf(hit);
-    if (isOtherWorkspace(fields, policy)) continue;
+    if (isNotTheirs(fields, policy)) continue;
     const folderId = typeof fields['docId'] === 'string' ? { folderId: fields['docId'] } : {};
     folders.push({ ...folderId, ...allowedFields(fields, FOLDER_FIELDS, policy) });
   }

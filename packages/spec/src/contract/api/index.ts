@@ -547,6 +547,7 @@ export const auth = defineAuth(api, {
     items: 'session',
     search: 'session',
     upload: 'session',
+    uploadToBrain: 'session',
     uploadDriveLink: 'session',
     driveImportStatus: 'session',
   },

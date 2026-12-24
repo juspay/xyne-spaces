@@ -72,7 +72,7 @@ export interface BrainFile {
 /** Read a page (slug or docId) or task (t_…) from its saved file, to change it; null when there is none. */
 export async function brainFile(id: string): Promise<BrainFile | null> {
   try {
-    const file = await brainFetch<BrainFile>(`/file?id=${encodeURIComponent(id.startsWith("t_") ? id : pageRef(id))}`);
+    const file = await brainFetch<BrainFile>("/file/read", { id: id.startsWith("t_") ? id : pageRef(id) });
     // The backend answers with the page's docId: only the file has its slug.
     return file.type === "task" ? file : { ...file, id: parsePage(`${file.type}/${file.id}.md`, file.markdown).page?.slug || file.id };
   } catch (e) {
@@ -598,7 +598,7 @@ export const spacesBrainReadPage: ToolDef = {
         return ok(`slug: ${file.id}\ntype: ${file.type}\nversion: ${file.version}\n\n${file.markdown}`);
       }
       const scope = scopeArg(args);
-      const read = await brainFetch<PageRead>(`/page?docId=${encodeURIComponent(docId)}${full ? "&full=true" : ""}${scope ? `&scope=${scope}` : ""}`);
+      const read = await brainFetch<PageRead>("/page/read", { docId, ...(full ? { full } : {}), ...(scope ? { scope } : {}) });
       const cites = new Cites();
       return ok(renderPage(read, full, await titlesFor([read.page], scope), cites), cites.list);
     } catch (e) {

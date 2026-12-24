@@ -22,11 +22,13 @@ const ctx = { userId: "u1" } as never;
 /** The text a write sent as its file. */
 const sentText = (body: Record<string, unknown>) => Buffer.from(String(body["file"]), "base64").toString("utf8");
 const S1 = "s_0123456789ab";
+const T1 = "t_0123456789ab";
 const event = `---\nslug: 2026-12-07-moved-to-vespa\ntitle: Moved brain search to Vespa\ntype: event\nkind: decision\ndate: 2026-12-07\naffects: [vespa]\nparticipants: [Asha K]\noneLiner: The team decided to move brain search from Postgres to Vespa for speed\nupdatedAt: 2026-12-07\n---\nThe team moved brain search to [Vespa][1][^1].\n\n[1]: [[vespa|Vespa]]\n[^1]: ${S1} · 2026-12-07\n`;
 
 describe("writing a page or a task sends its row fields with it", () => {
   beforeEach(() => {
     calls.length = 0;
+    answers["/tasks/id"] = { taskId: T1 };
     for (const id of Object.keys(files)) delete files[id];
     answers["/page"] = { pageId: "p_1", version: 1 };
   });
@@ -69,6 +71,9 @@ describe("writing a page or a task sends its row fields with it", () => {
     const body = calls.find((c) => c.path === "/task")!.body;
     expect(body).toMatchObject({ taskText: "Wire the compaction alert", owner: "Asha K", for: "Ravi", fields: { due: "2026-12-27", state: "committed", track: pageDigest("vespa"), firstSourceId: S1, sourceIds: [S1] } });
     expect(JSON.stringify(body["fields"])).not.toMatch(/Wire|agreed|Asha|Ravi/);
+    // Its id is the backend's, asked for without the text.
+    expect(body["taskId"]).toBe(T1);
+    expect(JSON.stringify(calls.find((c) => c.path === "/tasks/id")!.body)).not.toMatch(/Wire|compaction/);
   });
 
   it("spaces-brain-note-task: the track must be a thing page that exists; its docId is turned into its slug", async () => {
@@ -95,6 +100,7 @@ describe("changing a page, person or task starts from its saved file, at the ver
   const saved = () => calls.filter((c) => c.path === "/page" || c.path === "/task");
   beforeEach(() => {
     calls.length = 0;
+    answers["/tasks/id"] = { taskId: T1 };
     for (const id of Object.keys(files)) delete files[id];
     answers["/page"] = { version: 6 };
     answers["/task"] = { version: 3 };
@@ -113,6 +119,14 @@ describe("changing a page, person or task starts from its saved file, at the ver
     // Opened at the current version.
     expect((await write(5)).isError).toBeFalsy();
     expect(saved()[0]!.body).toMatchObject({ slug, baseVersion: 5 });
+  });
+
+  it("leaves a page its owner checked alone, and never marks one checked itself", async () => {
+    files[slug] = { id: slug, type: "event", version: 5, markdown: event.replace("kind: decision", "kind: decision\nstatus: validated") };
+    expect((await write(5)).content[0]!.text).toMatch(/checked by the brain's owner/);
+    const own = await spacesBrainWritePage.handler({ slug, type: "event", markdown: files[slug]!.markdown, version: 5 }, ctx);
+    expect(own.content[0]!.text).toMatch(/owner's to set/);
+    expect(saved()).toHaveLength(0);
   });
 
   it("a person's note is added to the page as saved, keeping the notes already there", async () => {
@@ -139,6 +153,7 @@ describe("the agent sees page names, which the backend keeps sealed", () => {
   const [falcon, search, gone] = ["1", "2", "3"].map((n) => `p_${n.repeat(20)}`) as [string, string, string];
   beforeEach(() => {
     calls.length = 0;
+    answers["/tasks/id"] = { taskId: T1 };
     for (const id of Object.keys(files)) delete files[id];
   });
 
