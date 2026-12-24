@@ -12,6 +12,8 @@ const m = vi.hoisted(() => ({
   queued: [] as Array<Record<string, unknown>>,
   started: [] as Array<{ body: Record<string, unknown> }>,
   startAnswer: null as null | { ok: false; status: number; error: string },
+  device: null as null | { provider: string; device: { id: string } },
+  onDevice: [] as Array<Record<string, unknown>>,
 }));
 /** A repository with nothing saved: its lists are empty and its lookups find nothing. */
 const noRows = vi.hoisted(() => new Proxy({}, { get: (_t, name) => async () => (/^(list|findMany|findAll)/.test(String(name)) ? [] : null) }));
@@ -55,7 +57,7 @@ const agentRow = { id: "ag-1", orgId: "org-1", slug: "helper", name: "Helper", e
 vi.mock("../repositories/index.js", async (importOriginal) => ({
   ...Object.fromEntries(Object.keys(await importOriginal<object>()).map((name) => [name, noRows])),
   agentRepository: { findBySlug: vi.fn(async () => agentRow), findBySlugWithRelations: vi.fn(async () => agentRow) },
-  userRepository: { findById: vi.fn(async (id: string) => ({ id })) },
+  userRepository: { findById: vi.fn(async (id: string) => ({ id, digitalTwinEnabled: true, digitalTwinRespondPolicy: "always" })) },
 }));
 vi.mock("../lib/users-jit.js", () => ({
   orgIdForSpacesUser: vi.fn(async () => null),
@@ -81,6 +83,16 @@ vi.mock("../lib/spaces-bot.js", () => ({
 }));
 vi.mock("../lib/agent-provider-config.js", async (importOriginal) => ({ ...(await importOriginal<object>()), resolveAgentProviderConfigs: vi.fn(async () => ({ providerConfigs: {}, providerOrder: [], parent: undefined })) }));
 vi.mock("../lib/fast-mode.js", () => ({ resolveFastMode: vi.fn(async () => false) }));
+vi.mock("../lib/local-harness.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  resolveLocalHarnessTarget: vi.fn(async () => m.device ?? undefined),
+  dispatchLocalHarnessRun: vi.fn(async (args: Record<string, unknown>) => (m.onDevice.push(args), { sessionId: args["sessionId"], runId: "device-run" })),
+}));
+vi.mock("../lib/twin-limiter.js", () => ({ acquireTwinSlot: vi.fn(async () => "slot"), renameTwinSlot: vi.fn(async () => undefined), releaseTwinSlot: vi.fn(async () => undefined) }));
+vi.mock("../surfaces/spaces/user-auth.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  resolveAgentSpacesAuth: vi.fn(async () => ({ agentToken: "agent-token", workspaceId: "ws-1", appId: "app-1" })),
+}));
 vi.mock("../lib/start-run.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   startRun: vi.fn(async (input: { body: Record<string, unknown> }) => (m.started.push(input), m.startAnswer ?? { ok: true, sessionId: String(input.body["sessionId"] ?? "sess-new") })),
@@ -109,12 +121,12 @@ const token = `${b64({ alg: "HS256" })}.${b64({ sub: "su-b", workspaceId: "ws-1"
 
 type Handle = (req: Request, res: Response, next: NextFunction) => unknown;
 /** Deliver an event through the route, except the sender's conversation check (webhook-acl.test.ts). */
-async function deliver(eventType: string, clawUserToken?: string): Promise<void> {
+async function deliver(eventType: string, clawUserToken?: string, more: Record<string, unknown> = {}): Promise<void> {
   const route = (webhookRouter as unknown as { stack: Array<{ route?: { path: string; stack: Array<{ handle: Handle }> } }> }).stack.find((l) => l.route?.path === "/app/:appId")!.route!;
   const handles = route.stack.map((l) => l.handle).filter((h) => h.name !== "senderWritesConversation");
   const req = {
     method: "POST", url: "/app/app-1", params: { appId: "app-1" }, query: {}, headers: {},
-    body: { eventType, payload: { userId: "su-b", workspaceId: "ws-1", messageId: "msg-1", conversationId: "cthread100000000000000000", channelId: "chan", cleanContent: "Sent a message", ...(clawUserToken ? { clawUserToken } : {}) } },
+    body: { eventType, payload: { userId: "su-b", workspaceId: "ws-1", messageId: "msg-1", conversationId: "cthread100000000000000000", channelId: "chan", cleanContent: "Sent a message", ...more, ...(clawUserToken ? { clawUserToken } : {}) } },
   } as unknown as Request;
   const res = { locals: {}, statusCode: 200, status(c: number) { this.statusCode = c; return this; }, json() { return this; } };
   const step = async (i: number): Promise<void> => {
@@ -127,7 +139,7 @@ async function deliver(eventType: string, clawUserToken?: string): Promise<void>
 }
 
 beforeEach(() => {
-  Object.assign(m, { redis: new Map(), slotFree: true, queued: [], started: [], startAnswer: null });
+  Object.assign(m, { redis: new Map(), slotFree: true, queued: [], started: [], startAnswer: null, device: null, onDevice: [] });
 });
 
 describe.each(["DIRECT_MESSAGE", "APP_MENTIONED"])("a person's %s", (eventType) => {
@@ -177,4 +189,24 @@ describe("a message without its sender's token", () => {
     expect(await runIsPersonOnly(runId)).toBe(true);
     expect(await runClawUserToken(runId, "su-b", "ws-1")).toBeUndefined();
   });
+});
+
+it("a mention that runs on the person's own device keeps their access for when it goes on here", async () => {
+  m.device = { provider: "claude-code", device: { id: "laptop" } };
+  await deliver("APP_MENTIONED", token);
+  await vi.waitFor(() => expect(m.onDevice).toHaveLength(1));
+  const runId = String(m.onDevice[0]!["sessionId"]);
+  expect(await runClawUserToken(runId, "su-b", "ws-1")).toBe(token);
+  expect(await runIsPersonOnly(runId)).toBe(true);
+  expect(m.started).toEqual([]);
+});
+
+it("a twin, whose person didn't ask, reads only what is public", async () => {
+  agentRow.slug = "digital-twin";
+  await deliver("USER_MENTIONED", token, { mentionedUserIds: ["su-twin"] });
+  agentRow.slug = "helper";
+  await vi.waitFor(() => expect(m.started).toHaveLength(1));
+  const runId = String(m.started[0]!.body["sessionId"]);
+  expect(await runIsPersonOnly(runId)).toBe(true);
+  expect(await runClawUserToken(runId, "su-b", "ws-1")).toBeUndefined();
 });

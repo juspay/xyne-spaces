@@ -2,6 +2,7 @@
 // can't tell on its own that a hit is public.
 
 const mockMint = jest.fn((_install: unknown, opts: { publicOnly?: boolean }) => ({ token: opts.publicOnly ? 'public' : 'full', expiresAt: 1 }));
+const mockUserToken = jest.fn((claims: object): string | undefined => JSON.stringify(claims));
 const mockSearch = jest.fn();
 const mockPostgres: Record<string, jest.Mock> = {};
 
@@ -33,8 +34,10 @@ jest.mock('@/services/vespaSearch', () => ({ searchVespa: jest.fn(), vespaClient
 jest.mock('@/bypassAcl/workspace/claw', () => ({
   findAgentBotInstall: async () => ({ appId: 'app-1', installedAppId: 'iid-1', botUserId: 'bot-1', workspaceId: 'ws-1' }),
   agentBotFindUsers: jest.fn(),
+  agentBotUserRole: async (_claim: unknown, id: string) => ({ value: { member: 'MEMBER', guest: 'GUEST' }[id] ?? null }),
 }));
 jest.mock('@/claw/passkeyVouch', () => ({}));
+jest.mock('@/services/clawUserToken', () => ({ mintClawUserToken: (claims: object) => mockUserToken(claims) }));
 jest.mock('@/claw/botNote', () => ({ BOT_NOTE_HEADER: 'x-claw-bot-note', readBotNote: () => ({ workspaceId: 'ws-1' }) }));
 jest.mock('@/claw/agentApps', () => ({
   mintAgentAppToken: mockMint,
@@ -52,14 +55,14 @@ jest.mock('@/api/clawReader', () => ({
 }));
 
 import { clawAreaSearch } from '@/api/vespa-search/claw/claw.controller';
-import { clawAgentAppToken } from '@/api/claw-agents/claw-agents.controller';
+import { clawAgentAppToken, clawAgentPersonUserToken } from '@/api/claw-agents/claw-agents.controller';
 import { PUBLIC_READER_ID } from './publicOnly';
 
 type Handler = (ctx: unknown) => Promise<Record<string, unknown>>;
 
 describe('POST /service/app-token', () => {
-  const ask = (read?: unknown) =>
-    (clawAgentAppToken as unknown as Handler)({ headers: {}, body: { appId: 'app-1', workspaceId: 'ws-1', botUserId: 'bot-1', ...(read === undefined ? {} : { read }) } });
+  const ask = (read?: unknown, forUser: string | undefined = 'member') =>
+    (clawAgentAppToken as unknown as Handler)({ headers: {}, body: { appId: 'app-1', workspaceId: 'ws-1', botUserId: 'bot-1', ...(read === undefined ? {} : { read, forUser }) } });
 
   it('says "public" only with a public-only token', async () => {
     expect(await ask('public')).toMatchObject({ token: 'public', read: 'public' });
@@ -68,17 +71,38 @@ describe('POST /service/app-token', () => {
     expect(full).not.toHaveProperty('read');
   });
 
+  it('names the person it is for only when they are a guest, and refuses one who is not in the workspace', async () => {
+    await ask('public', 'member');
+    await ask('public', 'guest');
+    expect(mockMint.mock.calls.map(([, opts]) => opts)).toEqual([{ publicOnly: true, guest: undefined }, { publicOnly: true, guest: 'guest' }]);
+    for (const nobody of ['elsewhere', '']) await expect(ask('public', nobody)).rejects.toMatchObject({ status: 400 });
+  });
+
   it('refuses any other read instead of giving the full token', async () => {
     for (const read of ['Public', '', null, true]) await expect(ask(read)).rejects.toMatchObject({ status: 400 });
-    expect(mockMint).not.toHaveBeenCalledWith(expect.anything(), { publicOnly: false });
+    expect(mockMint).not.toHaveBeenCalled();
   });
 
   beforeEach(() => jest.clearAllMocks());
 });
 
+describe('POST /user-token', () => {
+  const ask = (user: object) => (clawAgentPersonUserToken as unknown as Handler)({ user });
+
+  it('gives the token of the person whose session it is', async () => {
+    const { token } = await ask({ id: 'u1', workspaceId: 'ws-1', memberId: 'm1', role: 'ADMIN' });
+    expect(JSON.parse(String(token))).toEqual({ sub: 'u1', workspaceId: 'ws-1', memberId: 'm1' });
+  });
+
+  it('answers 503 when Claw user access is off', async () => {
+    mockUserToken.mockReturnValueOnce(undefined);
+    await expect(ask({ id: 'u1', workspaceId: 'ws-1', memberId: 'm1' })).rejects.toMatchObject({ status: 503 });
+  });
+});
+
 describe('search for a public-only caller', () => {
   const search = (id: string, searchArea: string) =>
-    (clawAreaSearch as unknown as Handler)({ body: { searchArea, query: 'x' }, user: { id, workspaceId: 'ws-1' }, transitCaller: {} });
+    (clawAreaSearch as unknown as Handler)({ body: { searchArea, query: 'x' }, user: { id, workspaceId: 'ws-1', ...(id === PUBLIC_READER_ID ? { publicOnly: true } : {}) }, transitCaller: {} });
   const found = (sddocname: string, ...ids: string[]) =>
     mockSearch.mockResolvedValue({
       root: { fields: { totalCount: ids.length }, children: ids.map((docId) => ({ relevance: 1, fields: { docId, sddocname, workspaceId: 'ws-1' } })) },

@@ -104,19 +104,35 @@ describe("registerRunRecovery", () => {
 describe("whose access a recovery retry uses in Spaces", () => {
   const retry = () => m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
 
-  it("is that of the run it retries", async () => {
+  /** The state of an agent's own run, as `change` says it. */
+  const agentsOwn = (change: Record<string, unknown>) => {
+    const state = JSON.parse(m.redis.get("run-recovery:root-1")!) as { dispatchPayload: object };
+    m.redis.set("run-recovery:root-1", JSON.stringify({ ...state, dispatchPayload: { ...state.dispatchPayload, ...change } }));
+  };
+
+  it("is the person's, also when nothing recorded for their run is left", async () => {
     m.started = { ok: true, sessionId: "started" };
     await retry();
-    expect(m.who[0]).toMatchObject({ person: { from: "root-1" } });
+    expect(m.who[0]).toMatchObject({ person: { from: "root-1", only: true } });
   });
+
+  it.each([[{ eventType: "scheduled_job" }], [{ eventType: "automation" }], [{ experiment: { id: "e1" } }]])(
+    "stays the agent's own for %o",
+    async (change) => {
+      m.started = { ok: true, sessionId: "started" };
+      agentsOwn(change);
+      await retry();
+      expect(m.who[0]).toMatchObject({ person: { from: "root-1", only: false } });
+    },
+  );
 
   it("goes with a person's run that is queued behind another one, and only with a person's", async () => {
     m.started = { ok: false, status: 409, error: "session_locked" };
     const state = m.redis.get("run-recovery:root-1")!;
+    agentsOwn({ eventType: "automation" });
     await retry();
     expect(m.queued[0]).not.toHaveProperty("personFrom");
     m.redis.set("run-recovery:root-1", state);
-    m.redis.set("claw:run-person-only:root-1", "1");
     await retry();
     expect(m.queued[1]).toMatchObject({ personFrom: "root-1" });
   });

@@ -3,7 +3,7 @@ import { db } from '@/database/client';
 import { currentWorkspaceScope } from '@/database/tenant/context';
 import { inWorkspace } from '../base';
 import type { AgentInstall } from '@/claw/agentApps';
-import { directoryUser, groupsByAlias, usersByEmail, usersByHandle, usersByName, usersByOrgMember } from '@/claw/directory';
+import { directoryUser, directoryUserRole, groupsByAlias, usersByEmail, usersByHandle, usersByName, usersByOrgMember } from '@/claw/directory';
 
 /**
  * Installed-app rows of the active Claw agents whose bot user is among `userIds`: a recipient
@@ -51,6 +51,11 @@ export function findAgentBotInstall(claim: AgentBotClaim): Promise<AgentInstall 
 /** A directory user, read in the agent bot's workspace; null when the bot isn't the live install. */
 export function agentBotDirectoryUser(claim: AgentBotClaim, id: string) {
   return asCheckedAgentBot(claim, "claw-auth directory lookup in the agent bot's workspace", async () => ({ value: await directoryUser(id) }));
+}
+
+/** A user's role in the agent bot's workspace. */
+export function agentBotUserRole(claim: AgentBotClaim, id: string) {
+  return asCheckedAgentBot(claim, "claw-auth names the person a public-only token is for: their role in the bot's workspace", async () => ({ value: await directoryUserRole(id) }));
 }
 
 /** Users by exactly one of name, email, handle or org member, in the agent bot's workspace. */

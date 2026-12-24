@@ -119,6 +119,11 @@ describe("non-automation runs", () => {
     expect(filter).toContain("APP_ONLY_TOOL_NAMES.has(t.name)");
     expect(filter).not.toContain("userToolNames");
   });
+
+  it("refuses a call to a tool the listing hides, once the server that serves it is known", () => {
+    const call = mcpSrc.slice(mcpSrc.indexOf("The listing hides these outside an automation"));
+    expect(call.slice(0, 500)).toMatch(/serverType === "xyne-spaces-app-tools" &&\s*!APP_ONLY_TOOL_NAMES\.has\(tool\) &&\s*!\(await resolveAppModeSwap\([^)]*\)\)\.swap\s*\) \{\s*res\.status\(403\)/);
+  });
 });
 
 // Which Spaces tools are userOnly / app-capable is checked next to the tools,

@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
   sealed: [] as unknown[][],
   published: [] as Array<Record<string, unknown>>,
   bound: [] as unknown[],
+  /** An unsigned stand-in for the person's Claw user token: claw-auth only reads its claims. */
+  token: ["{}", JSON.stringify({ sub: "su-a", workspaceId: "ws-1" }), "sig"].map((p) => Buffer.from(p).toString("base64url")).join("."),
 }));
 
 vi.hoisted(async () => {
@@ -58,6 +60,10 @@ vi.mock("../lib/callback-binding.js", () => ({
   bindRun: async (_stream: string, run: unknown) => void state.bound.push(run),
   boundRun: async (_stream: string, sid: string) => ({ sid, userId: "user-a", orgId: "org-1", conversationId: "chat-a", agentSlug: "helper" }),
 }));
+vi.mock("../lib/spaces-agent-client.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  personClawUserToken: async (session: string) => (session === "their-session" ? state.token : undefined),
+}));
 vi.mock("../lib/run-control.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   runFor: async (_body: unknown, opts: Run) => (state.runs.push(opts), { ok: false, error: "stop here" }),
@@ -78,10 +84,10 @@ const { agentRepository, agentRunRepository } = await import("../repositories/in
 
 const A = { kind: "user" as const, userId: "user-a", ids: ["user-a"], orgId: "org-1" };
 
-function call(method: string, url: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+function call(method: string, url: string, body: Record<string, unknown> = {}, headers: Record<string, string> = {}): Promise<Record<string, unknown>> {
   return runAs(A, () => new Promise((resolve, reject) => {
     const parsed = new URL(url, "http://test");
-    const req = { method, url, originalUrl: url, path: parsed.pathname, headers: { "x-user-id": "user-a", "x-org-id": "org-1" }, body, query: Object.fromEntries(parsed.searchParams), on: vi.fn() } as unknown as Request;
+    const req = { method, url, originalUrl: url, path: parsed.pathname, headers: { "x-user-id": "user-a", "x-org-id": "org-1", ...headers }, body, query: Object.fromEntries(parsed.searchParams), on: vi.fn() } as unknown as Request;
     const res = {
       headersSent: false,
       locals: {},
@@ -162,6 +168,17 @@ describe("a sealed chat's title", () => {
     expect(state.opened.map(([scope, refs]) => [scope, refs])).toEqual(expect.arrayContaining([["scope:chat-a:ag-1:org-1", [ref("a")]], ["scope:chat-d:ag-1:org-1", [ref("d")]]]));
     expect(state.opened).toHaveLength(2);
     expect(await call("POST", "/conversations/open", { key, chats: [{ ...chats[1], ref: "nope" }] })).toMatchObject({ success: false });
+  });
+});
+
+describe("a chat run's access in Spaces", () => {
+  const kept = (what: string) => [...state.redis].filter(([k]) => k.startsWith(`claw:${what}:`)).map(([k, v]) => [k.slice(k.lastIndexOf(":") + 1), v]);
+
+  it.each([["the person's", "their-session", state.token], ["what is public, without theirs", "expired-session", undefined]])("is %s", async (_what, session, token) => {
+    await call("POST", "/helper/chat", { conversationId: "chat-a", message: "hi" }, { "x-xyne-claw-session": session });
+    const run = (state.bound[0] as { sid: string }).sid;
+    expect(kept("run-person-only")).toEqual([[run, expect.anything()]]);
+    expect(kept("run-user-token")).toEqual(token ? [[run, token]] : []);
   });
 });
 

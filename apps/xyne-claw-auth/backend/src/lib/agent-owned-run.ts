@@ -24,3 +24,28 @@ export function agentRunConversationId(sessionId: string): string {
 export function agentConversationId(conversationKey: string): string {
   return `agent-${createHash("sha256").update(conversationKey).digest("hex").slice(0, 32)}`;
 }
+
+/** What a run's session (session-context.ts) says about who started it. */
+export interface RunOwnership {
+  senderId?: string | undefined;
+  isAutomation?: boolean | undefined;
+  resolveMentions?: boolean | undefined;
+  externalResultCallback?: unknown;
+  isExperiment?: boolean | undefined;
+  triggerSource?: string | undefined;
+}
+
+/**
+ * Whether a run uses Spaces with the agent's own access: an automation, a schedule, an experiment's
+ * turn, an answer nobody asked for, or a request from outside Spaces. Any other run is a person's.
+ */
+export function usesAgentAccess(run: RunOwnership): boolean {
+  return (
+    isAgentRunUser(run.senderId) ||
+    run.isAutomation === true ||
+    run.resolveMentions === true ||
+    !!run.externalResultCallback ||
+    run.isExperiment === true ||
+    !["spaces", "chat", undefined].includes(run.triggerSource)
+  );
+}

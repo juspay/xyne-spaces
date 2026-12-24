@@ -1845,6 +1845,16 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     // runs against the server that serves it (app-tools for xyne-spaces under the swap).
     serverType = await backingServerType(serverType, userId, req.params.sessionId, spacesAppId);
 
+    // The listing hides these outside an automation (listSessionMcpTools); a call is refused too.
+    if (
+      serverType === "xyne-spaces-app-tools" &&
+      !APP_ONLY_TOOL_NAMES.has(tool) &&
+      !(await resolveAppModeSwap(userId, req.params.sessionId, spacesAppId)).swap
+    ) {
+      res.status(403).json({ success: false, error: "MCP tool is not enabled for this agent" });
+      return;
+    }
+
     if (!(await resolveConnectorDefinitionForUser(serverType, userId))) {
       res.status(400).json({ success: false, error: `No adapter for server type: ${serverType}` });
       return;

@@ -54,6 +54,7 @@ import { PUBLIC_READER_ID, publicRows } from './publicOnly';
 
 const full = mintAgentAppToken(install)!.token;
 const publicOnly = mintAgentAppToken(install, { publicOnly: true })!.token;
+const forGuest = mintAgentAppToken(install, { publicOnly: true, guest: 'guest-1' })!.token;
 
 /** A call to `contract` with `token`: who it is served as, or what it was refused with. */
 async function call(token: string, contract: unknown): Promise<{ user?: AuthenticatedUser; status?: number; body?: { code?: string } }> {
@@ -85,8 +86,15 @@ describe('a public-only agent token', () => {
   it("reads as someone in no channel with no role, where the full token reads as the agent's bot", async () => {
     expect((await call(full, api.messages.claw.list)).user).toMatchObject({ id: 'bot-1', role: 'ADMIN', orgRole: 'OWNER', memberId: 'member-1' });
     expect((await call(publicOnly, api.messages.claw.list)).user).toMatchObject({
-      id: PUBLIC_READER_ID, workspaceId: 'ws-1', role: 'MEMBER', orgRole: 'MEMBER', memberId: '',
+      id: PUBLIC_READER_ID, workspaceId: 'ws-1', role: 'MEMBER', orgRole: 'MEMBER', memberId: '', publicOnly: true,
     });
+  });
+
+  it('reads as the guest it is for, who sees less than the rest of the workspace', async () => {
+    const { user } = await call(forGuest, api.messages.claw.list);
+    expect(user).toMatchObject({ id: 'guest-1', workspaceId: 'ws-1', role: 'GUEST', orgRole: 'MEMBER', memberId: '', publicOnly: true });
+    const { AND } = (await clawReader(user).scope('channel', {})) as unknown as { AND: object[] };
+    expect(AND).toEqual([publicRows('channel'), { ownRule: 'channel:guest-1' }]);
   });
 
   it.each([
@@ -110,7 +118,7 @@ describe('a public-only agent token', () => {
 });
 
 describe('what a public-only caller reads', () => {
-  const user = { id: PUBLIC_READER_ID, workspaceId: 'ws-1' } as AuthenticatedUser;
+  const user = { id: PUBLIC_READER_ID, workspaceId: 'ws-1', publicOnly: true } as AuthenticatedUser;
   const bot = { id: 'bot-1', workspaceId: 'ws-1' } as AuthenticatedUser;
   const channel = { visibility: 'PUBLIC', scopeType: { notIn: ['DM', 'GROUP_DM'] } };
 

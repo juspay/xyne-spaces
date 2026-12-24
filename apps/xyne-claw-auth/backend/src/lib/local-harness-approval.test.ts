@@ -165,7 +165,7 @@ describe("resumeLocalHarnessRunForAction", () => {
     expect(String(body["context"])).toContain("prior");
     expect(String(body["context"])).toContain("XYNE-42 created");
     // The fallback is approved and encrypted like the browser's turn, never a plain run.
-    expect(state.runForWho[0]).toEqual({ userId: "user-1", browser });
+    expect(state.runForWho[0]).toEqual({ userId: "user-1", browser, person: { from: state.run!.sessionId, only: true } });
     expect(body).not.toHaveProperty("deviceSignature");
   });
 
@@ -177,6 +177,6 @@ describe("resumeLocalHarnessRunForAction", () => {
     });
     expect(outcome).toMatchObject({ handled: true, fellBackToServer: true });
     expect(state.dispatchArgs).toHaveLength(0);
-    expect(state.runForWho[0]).toEqual({ userId: "user-1", browser });
+    expect(state.runForWho[0]).toEqual({ userId: "user-1", browser, person: { from: state.run!.sessionId, only: true } });
   });
 });

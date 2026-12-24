@@ -227,7 +227,7 @@ async function resolveSession(
         // A person's run without it reads what is public in the workspace, not what the agent's bot can see.
         const publicOnly = !!userTokenKey && !clawUserToken && (await runIsPersonOnly(userTokenKey));
         const agentAuth = publicOnly
-          ? await resolveAgentSpacesAuth({ clawAgentId, userId, workspaceId: live.workspaceId, caller: "mcp-runner", publicOnly })
+          ? await resolveAgentSpacesAuth({ clawAgentId, userId, workspaceId: live.workspaceId, caller: "mcp-runner", publicFor: spacesUserId })
           : live;
         if (!agentAuth) throw new Error(SPACES_PERSON_REQUIRED);
         if (publicOnly) log.info(`[mcp/runner] public Spaces content only for run ${userTokenKey}: its person's token isn't there`);

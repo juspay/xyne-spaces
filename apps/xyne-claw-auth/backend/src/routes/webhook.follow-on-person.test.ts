@@ -102,7 +102,12 @@ vi.mock("../lib/message-queue.js", async (importOriginal) => ({
   dequeueMessage: vi.fn(async () => null),
   queueDepth: vi.fn(async () => 0),
 }));
-vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), dataPlaneRunFor: vi.fn(async () => undefined) }));
+vi.mock("../lib/data-plane.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  dataPlaneRunFor: vi.fn(async () => undefined),
+  // What the data plane keeps of these runs: a marker for the task.
+  runInputMarkers: vi.fn(async () => ({ task: "⟦ref:r_000000000000000000000001⟧" })),
+}));
 vi.mock("../surfaces/spaces/client.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   spacesBot: vi.fn(async () => ({ messageId: "card-1" })),
@@ -114,7 +119,6 @@ vi.mock("./tools.js", () => ({ buildAvailableToolsCatalog: vi.fn(() => ({})) }))
 vi.mock("../services/storageService.js", () => ({ gcsService: {} }));
 
 const { handleRunResult, setSession } = await import("./webhook.js");
-const { setRunPerson } = await import("../lib/spaces-request-auth.js");
 
 type Result = Parameters<typeof handleRunResult>[0];
 const RUN = "sess-1";
@@ -125,7 +129,8 @@ async function finish(result: Record<string, unknown>, ctx: Record<string, unkno
     task: "go", agentId: "ag-helper", agentOrgId: "org-1", agentSlug: "helper", responseMode: "conversation", workspaceId: "ws-1",
     bot: { clawAgentId: "ag-helper", workspaceId: "ws-1" }, spacesAppId: "app-helper", spacesAppUserId: "bot-1", ...ctx,
   } as Parameters<typeof setSession>[1]);
-  await handleRunResult({ sessionId: RUN, status: "completed", ...result } as Result);
+  const payload = { sessionId: RUN, status: "completed", ...result } as Result;
+  await handleRunResult(payload, payload);
 }
 
 beforeEach(() => {
@@ -133,7 +138,8 @@ beforeEach(() => {
 });
 
 describe("a run that follows a person's run", () => {
-  const theirs = { person: { from: RUN } };
+  // Nothing recorded for their run is left: it still never becomes the agent's own access.
+  const theirs = { person: { from: RUN, only: true } };
 
   it("as its goal's next turn has their access", async () => {
     m.goal = { kind: "continue", nextTurn: { turn: 2 }, replyToUser: "Turn 2", runPayload: { userId: "user-b", orgId: "org-1", agentSlug: "helper" } };
@@ -162,20 +168,24 @@ describe("a run that follows a person's run", () => {
   });
 });
 
+it("a run that follows an agent's own run keeps the agent's access", async () => {
+  m.goal = { kind: "continue", nextTurn: { turn: 2 }, replyToUser: "Turn 2", runPayload: { userId: "user-b", orgId: "org-1", agentSlug: "helper" } };
+  await finish({ result: "done so far" }, { senderId: "agent" });
+  expect(m.dispatched[0]?.who).toMatchObject({ person: { from: RUN, only: false } });
+});
+
 describe.each([["a person's run", true], ["an agent's own run", false]])("%s that couldn't finish", (_whose, person) => {
   const personFrom = (kept: Record<string, unknown> | undefined) => kept?.["personFrom"];
-  beforeEach(async () => {
-    if (person) await setRunPerson(RUN, { only: true });
-  });
+  const ctx = person ? {} : { senderId: "agent" };
 
   it("because the model was busy is tried again with the same access", async () => {
-    await finish({ status: "failed", error: "429 too many requests" });
+    await finish({ status: "failed", error: "429 too many requests" }, ctx);
     expect(m.retries).toHaveLength(1);
     expect(personFrom(m.retries[0]!.redispatch)).toBe(person ? RUN : undefined);
   });
 
   it("because the conversation was busy waits in the queue with the same access", async () => {
-    await finish({ status: "failed", error: "session_locked" });
+    await finish({ status: "failed", error: "session_locked" }, ctx);
     expect(m.queued).toHaveLength(1);
     expect(personFrom(m.queued[0])).toBe(person ? RUN : undefined);
   });

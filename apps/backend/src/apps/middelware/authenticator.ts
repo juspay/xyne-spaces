@@ -66,7 +66,7 @@ export async function authenticateApp(
       res.status(403).json({
         error: 'Forbidden',
         code: 'PERSON_ACCESS_REQUIRED',
-        message: "This needs the access of the person who asked, and this run doesn't have it. Ask them to send their message again.",
+        message: "This needs the access of the person who asked, and this run doesn't have it. Ask them to send their message again. If that doesn't help, an admin can check that Claw user access is set up.",
       });
       return;
     }
@@ -206,8 +206,10 @@ export async function authenticateApp(
       role: user.role,
       orgRole: orgMember?.role ?? 'MEMBER',
     };
-    // Whatever these routes read, they read as someone who is in no channel, not as the bot.
-    if (agent?.publicOnly) req.user = { ...req.user, id: PUBLIC_READER_ID, memberId: '', role: 'MEMBER', orgRole: 'MEMBER' };
+    // Whatever these routes read, they read as someone who is in no channel, or as the guest it is for, not as the bot.
+    if (agent?.publicOnly) {
+      req.user = { ...req.user, id: agent.guest ?? PUBLIC_READER_ID, memberId: '', role: agent.guest ? 'GUEST' : 'MEMBER', orgRole: 'MEMBER', publicOnly: true };
+    }
 
     // Only after the JWT verified: which Xyne transit proxy relayed the request. Infra lets only
     // the proxies reach /api/apps, and the proxies drop this header from bot requests.

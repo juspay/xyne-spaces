@@ -100,7 +100,7 @@ async function fallbackToServerRun(run: LocalHarnessRun, task: string, toolResul
   };
 
   try {
-    const started = await runFor(resumeBody, { userId: run.userId, browser });
+    const started = await runFor(resumeBody, { userId: run.userId, browser, person: { from: run.sessionId, only: true } });
     if (!started.ok) throw new Error(started.error);
     await carryOverSpacesSession(run, started.sessionId);
     log.info(`[local-harness] approval continuation ran on the server run=${run.id} newSession=${started.sessionId}`);

@@ -12,6 +12,7 @@ import { createLogger } from "../logger.js";
 import { redisService } from "../redis.js";
 import { SPACES_HOST_OPS, type SpacesHostOp } from "xyne-claw-shared/mcp/protocol";
 import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { usesAgentAccess, type RunOwnership } from "./agent-owned-run.js";
 import { getWorkspaceIdForUser } from "./spaces-db.js";
 
 const log = createLogger("spaces-request-auth");
@@ -28,7 +29,7 @@ const runTokenKey = (runId: string) => `claw:run-user-token:${runId}`;
 const PERSON_ONLY_TTL_SECONDS = 48 * 60 * 60;
 const personOnlyKey = (runId: string) => `claw:run-person-only:${runId}`;
 
-const ClawUserClaims = z.object({ sub: z.string().min(1), workspaceId: z.string().min(1) });
+const ClawUserClaims = z.object({ sub: z.string().min(1), workspaceId: z.string().min(1), exp: z.number().optional() });
 
 /** A Claw user token's claims, read without verifying: Spaces checks the signature when Claw calls with it. */
 function clawUserClaims(token: unknown): z.infer<typeof ClawUserClaims> | undefined {
@@ -80,7 +81,11 @@ export async function rememberRunClawUserToken(runId: string, token: string | un
   }
 }
 
-/** Run `runId`'s Claw user token when it is for `spacesUserId` in `workspaceId`; undefined otherwise. */
+/**
+ * Run `runId`'s Claw user token when it is for `spacesUserId` in `workspaceId`; undefined otherwise.
+ * An expired one counts as missing only for a run kept from the agent's access (RunPerson.only):
+ * for any other run Spaces refuses it, since without a token that run would use the agent's access.
+ */
 export async function runClawUserToken(runId: string, spacesUserId: string, workspaceId: string): Promise<string | undefined> {
   let token: string | null = null;
   try {
@@ -90,7 +95,9 @@ export async function runClawUserToken(runId: string, spacesUserId: string, work
     return undefined;
   }
   const claims = clawUserClaims(token);
-  return claims && claims.sub === spacesUserId && claims.workspaceId === workspaceId ? (token as string) : undefined;
+  if (!claims || claims.sub !== spacesUserId || claims.workspaceId !== workspaceId) return undefined;
+  const expired = claims.exp !== undefined && claims.exp <= Date.now() / 1000;
+  return expired && (await runIsPersonOnly(runId)) ? undefined : (token as string);
 }
 
 /** Whose access a run uses in Spaces. */
@@ -114,6 +121,14 @@ export async function setRunPerson(runId: string, person: RunPerson): Promise<vo
   }
   const token = person.token ?? (person.from ? await redis.get(runTokenKey(person.from)) : undefined);
   await rememberRunClawUserToken(runId, token ?? undefined);
+}
+
+/**
+ * Whose access a run that follows run `runId` uses: the same person's. It gets the agent's own access
+ * only when `ctx` says run `runId` had it, so a record of the person that is gone never widens it.
+ */
+export function personAfter(runId: string, ctx: RunOwnership): RunPerson {
+  return { from: runId, only: !usesAgentAccess(ctx) };
 }
 
 /** Whether run `runId` is kept from what the agent's bot can see (RunPerson.only). Throws when Redis can't say. */

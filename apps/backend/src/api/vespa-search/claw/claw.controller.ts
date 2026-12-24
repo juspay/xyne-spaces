@@ -154,7 +154,7 @@ export const clawVespaSchema = controller(api.vespaSearch.claw.schema, async ({ 
 const invalidVespaRequest = (issues: z.core.$ZodIssue[]) =>
   new ContractError(400, { error: `Invalid request: ${issues.map((i) => `${i.path.join('.')}: ${i.message}`).join(', ')}` });
 
-function principalOf(user: { id?: string; workspaceId?: string } | undefined): Principal {
+function principalOf(user: { id?: string; workspaceId?: string; publicOnly?: true } | undefined): Principal {
   if (!user?.id) throw new ContractError(401, { error: 'Unauthorized' });
   if (!user.workspaceId) throw new ContractError(403, { error: 'Forbidden: workspace context required' });
   return { userId: user.id, workspaceId: user.workspaceId, ...(isPublicReader(user) ? { publicOnly: true } : {}) };

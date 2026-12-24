@@ -10,7 +10,8 @@
  *   app JWT, so the app middlewares route it the same way.
  * - A public-only token (header typ "claw-app-public+jwt", same claims) reads only what is public in
  *   the workspace, on a few routes (claw/publicOnly.ts). Its own typ, so a Spaces version that
- *   doesn't know it refuses it instead of taking it for the agent's full token.
+ *   doesn't know it refuses it instead of taking it for the agent's full token. `guest` in it is the
+ *   guest it reads for, who sees less than the rest of the workspace.
  * - Events and card clicks reach claw-auth with Spaces-signed event tokens (claw/events.ts), not
  *   an HMAC with the app's signing secret.
  * - The token may ask for Claw's data plane's transit lane (`x-claw-transit-lane`).
@@ -73,8 +74,8 @@ export async function findAgentInstall(appId: string, workspaceId: string): Prom
   return row ? { appId, installedAppId: row.id, botUserId: row.userId, workspaceId } : null;
 }
 
-/** A 10-minute token for the agent install (`publicOnly`: for public content only), or undefined when Spaces has no signing key. */
-export function mintAgentAppToken(install: AgentInstall, { publicOnly = false } = {}): { token: string; expiresAt: number } | undefined {
+/** A 10-minute token for the agent install (`publicOnly`: for public content only, as `guest` when given), or undefined when Spaces has no signing key. */
+export function mintAgentAppToken(install: AgentInstall, { publicOnly = false, guest }: { publicOnly?: boolean; guest?: string | undefined } = {}): { token: string; expiresAt: number } | undefined {
   const now = Math.floor(Date.now() / 1000);
   const exp = now + TOKEN_LIFETIME_SECONDS;
   const token = signSpacesJwt(
@@ -85,6 +86,7 @@ export function mintAgentAppToken(install: AgentInstall, { publicOnly = false } 
       userId: install.botUserId,
       iid: install.installedAppId,
       ws: install.workspaceId,
+      ...(guest ? { guest } : {}),
       iat: now,
       exp,
       jti: randomUUID(),
@@ -99,13 +101,14 @@ const AgentClaims = z.object({
   userId: z.string().min(1),
   iid: z.string().min(1),
   ws: z.string().min(1),
+  guest: z.string().min(1).optional(),
 });
 
 /**
  * The agent install an agent app token is for: signature, expiry, and that the install still
  * exists with that bot, in that workspace, as an AGENT. Null otherwise.
  */
-export async function verifyAgentAppToken(token: string): Promise<(AgentInstall & { publicOnly: boolean }) | null> {
+export async function verifyAgentAppToken(token: string): Promise<(AgentInstall & { publicOnly: boolean; guest?: string }) | null> {
   const typ = agentAppTyp(token);
   if (!typ) return null;
   const result = verifyEs256(token, spacesPublicKey, {
@@ -117,9 +120,9 @@ export async function verifyAgentAppToken(token: string): Promise<(AgentInstall 
   if (typeof result === 'string') return null;
   const claims = AgentClaims.safeParse(result.payload);
   if (!claims.success) return null;
-  const { appId, userId, iid, ws } = claims.data;
+  const { appId, userId, iid, ws, guest } = claims.data;
   const install = await findAgentBotInstall({ appId, botUserId: userId, workspaceId: ws });
-  return install && install.installedAppId === iid ? { ...install, publicOnly: typ === CLAW_PUBLIC_APP_TYP } : null;
+  return install && install.installedAppId === iid ? { ...install, publicOnly: typ === CLAW_PUBLIC_APP_TYP, ...(guest ? { guest } : {}) } : null;
 }
 
 /** claw-auth's Spaces connectors ask for Claw's data plane's transit lane with this header. */

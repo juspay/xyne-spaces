@@ -133,7 +133,7 @@ export const SPACES_USER_TOKEN_REQUIRED = {
 
 /** A person's run (spaces-request-auth.ts RunPerson) has neither their token nor a public-only one. */
 export const SPACES_PERSON_REQUIRED =
-  "Not run: this uses Spaces with the access of the person who asked, and that access isn't available to this run. Ask them to send their message again.";
+  "Not run: this uses Spaces with the access of the person who asked, and that access isn't available to this run. Ask them to send their message again. If that doesn't help, an admin can check that Claw user access is set up.";
 
 /** claw-auth's own refusal (mcp/runner.ts) or the data plane's 403 (DataPlaneError.reason). */
 export const isSpacesUserTokenRequired = (err: unknown): boolean =>

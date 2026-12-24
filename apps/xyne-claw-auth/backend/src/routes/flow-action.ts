@@ -30,7 +30,7 @@ import { runFor } from "../lib/run-control.js";
 import { ActAsRefused } from "../lib/act-as.js";
 import { DeviceSignature, type BrowserRun } from "../lib/transit.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent } from "../lib/spaces-delegation.js";
-import { clawUserTokenFromRequest, rememberRunClawUserToken, setRunPerson, type RunPerson } from "../lib/spaces-request-auth.js";
+import { clawUserTokenFromRequest, rememberRunClawUserToken, type RunPerson } from "../lib/spaces-request-auth.js";
 import { claimEventJti } from "../lib/spaces-event-replay.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import type { FlowDefinition } from "xyne-claw-shared";
@@ -579,7 +579,7 @@ async function dispatchXyneAiWriteContinuation(opts: {
     browser: opts.browser,
     idempotencyKey: `write_continue_${opts.card.screenId}`,
     chatMessageId: opts.card.chatMessageId,
-    ...(opts.ownerCardApproved ? { ownerCardApproved: true } : {}),
+    ...(opts.ownerCardApproved ? { ownerCardApproved: true } : clickPerson()),
   });
   return started.started ? undefined : started.error;
 }
@@ -1731,6 +1731,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             ...(cardRun ? { browser: cardRun } : {}),
             idempotencyKey: `user_answer_${questionId}`,
             chatMessageId: answerChatMessageId,
+            ...clickPerson(),
           });
           // The card is already answered (and the response sent); the reason is only logged here.
           if (!continued.started) log.warn(`[flow-action] answer continuation not started conv=${answerConversationId}: ${continued.error}`);
@@ -2930,7 +2931,9 @@ async function actAsClicker(req: Request, res: Response, next: NextFunction): Pr
   }
 }
 
-router.post("/action", pinAgentSlugFromHeader, verifySpacesSignature, actAsClicker, guard({ who: ["user"], check: member }), handleFlowAction);
+// Its clicks carry no Claw user token, so what they start reads only what is public.
+router.post("/action", pinAgentSlugFromHeader, verifySpacesSignature, actAsClicker, guard({ who: ["user"], check: member }), (req: Request, res: Response) =>
+  flowPerson.run({ only: true }, () => handleFlowAction(req, res)));
 
 // ── Claw agents: clicks on cards an agent posted ────────────────────────────
 // Spaces sends these straight here (not via the app webhook proxy) with an

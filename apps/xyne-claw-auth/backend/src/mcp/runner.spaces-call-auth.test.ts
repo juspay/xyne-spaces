@@ -55,8 +55,8 @@ vi.mock("./connector-definitions.js", () => ({
 }));
 vi.mock("./static-adapters.js", () => ({ STATIC_ADAPTERS: {} }));
 vi.mock("../surfaces/spaces/user-auth.js", () => ({
-  resolveAgentSpacesAuth: vi.fn(async (args: { publicOnly?: boolean }) =>
-    args.publicOnly ? (state.publicToken ? { ...state.live, agentToken: state.publicToken } : null) : state.live),
+  resolveAgentSpacesAuth: vi.fn(async (args: { publicFor?: string }) =>
+    args.publicFor === "spaces-user" ? (state.publicToken ? { ...state.live, agentToken: state.publicToken } : null) : state.live),
 }));
 vi.mock("../lib/spaces-bot.js", () => ({
   getAgentBotAuth: vi.fn(async () => state.bot),

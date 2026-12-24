@@ -4,7 +4,8 @@
  * claw-auth asks for a public-only agent token (claw/agentApps.ts) and Spaces signs that into it, so
  * its holder can't widen it. authenticateApp then:
  *   - serves only PUBLIC_ONLY_ROUTES, whose reads all go through clawReader;
- *   - reads as PUBLIC_READER_ID, who is in no channel and owns nothing, never as the agent's bot.
+ *   - reads as PUBLIC_READER_ID, who is in no channel and owns nothing, never as the agent's bot;
+ *     for a guest, as that guest, who may read only the public channels they were given.
  * clawReader adds publicRows on top of each table's own access rule.
  */
 import type { Prisma } from '@prisma/client';
@@ -14,7 +15,7 @@ import { api } from '@xyne/spec';
 /** Not a real user: no row holds this id, so a rule that looks for the caller's own rows finds none. */
 export const PUBLIC_READER_ID = 'claw-public-reader';
 
-export const isPublicReader = (user: { id?: string } | undefined): boolean => user?.id === PUBLIC_READER_ID;
+export const isPublicReader = (user: { publicOnly?: true } | undefined): boolean => user?.publicOnly === true;
 
 /** Every route a public-only token is good for. */
 export const PUBLIC_ONLY_ROUTES: ReadonlySet<unknown> = new Set<unknown>([

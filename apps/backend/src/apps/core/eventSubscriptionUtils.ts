@@ -133,6 +133,13 @@ async function deliverViaEgressProxy(
     return { status, body: result.body, viaGateway: true };
 }
 
+/** `event` as a normal app gets it: a Claw user token is only for Claw's agents. */
+function withoutClawUserToken(event: BaseAppEvent): BaseAppEvent {
+    if (!('clawUserToken' in event.payload)) return event;
+    const { clawUserToken: _token, ...payload } = event.payload;
+    return { ...event, payload } as BaseAppEvent;
+}
+
 export async function handleEventSubscriptionsForUsers(
     event: BaseAppEvent,
     userIds: string[],
@@ -199,7 +206,7 @@ export async function handleEventSubscriptionsForUsers(
                 return { success: false, userId: app.userId, webhookUrl: app.webhookUrl };
             }
             const decryptedSigningSecret = decrypt(secretEnc);
-            await sendWebhookNotification(app.webhookUrl!, event, decryptedSigningSecret);
+            await sendWebhookNotification(app.webhookUrl!, withoutClawUserToken(event), decryptedSigningSecret);
             return { success: true, userId: app.userId, webhookUrl: app.webhookUrl };
         } catch (error) {
             logger.error(`Failed to send webhook notification`, {

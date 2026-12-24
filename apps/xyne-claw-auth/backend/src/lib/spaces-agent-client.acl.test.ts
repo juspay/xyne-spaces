@@ -23,7 +23,7 @@ const { memoryDb } = await import("../acl/memory-db.testkit.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { agentPrincipal, servicePrincipal } = await import("../acl/identity.js");
 const { appEventSender, beforeSender } = await import("../routes/webhook-acl.js");
-const { findAgentInstall, getAgentAuth, recordAgentInstall } = await import("./spaces-agent-client.js");
+const { findAgentInstall, getAgentAuth, personClawUserToken, recordAgentInstall } = await import("./spaces-agent-client.js");
 
 const install = { appId: "app-1", workspaceId: "ws-1", botUserId: "bot-1" };
 let db: ReturnType<typeof memoryDb>;
@@ -56,37 +56,50 @@ describe("the first message from someone with no Claw account", () => {
 });
 
 describe("an install's public-only token", () => {
-  const asked = () => m.fetch.mock.calls.map(([, init]) => (JSON.parse((init as { body: string }).body) as { read?: string }).read);
+  const asked = () => m.fetch.mock.calls.map(([, init]) => (({ read, forUser }) => read && `${read} ${forUser}`)(JSON.parse((init as { body: string }).body) as { read?: string; forUser?: string }));
   const spacesAnswers = (knowsPublic: boolean) =>
     m.fetch.mockImplementation(async (_url: string, init: { body: string }) => {
       const read = knowsPublic ? (JSON.parse(init.body) as { read?: string }).read : undefined;
-      return new Response(JSON.stringify({ token: read ? "public" : "full", expiresAt: Date.now() / 1000 + 600, botUserId: "bot-1", ...(read ? { read } : {}) }), { status: 200 });
+      return new Response(JSON.stringify({ token: read ? `public ${(JSON.parse(init.body) as { forUser?: string }).forUser}` : "full", expiresAt: Date.now() / 1000 + 600, botUserId: "bot-1", ...(read ? { read } : {}) }), { status: 200 });
     });
-  const tokenOf = async (publicOnly?: boolean) => (await getAgentAuth(install, publicOnly ? { publicOnly } : {})).agentToken;
+  const tokenOf = async (publicFor?: string) => (await getAgentAuth(install, { publicFor })).agentToken;
 
-  // Adding the agent again drops both tokens another test kept.
+  // Adding the agent again drops every token another test kept.
   beforeEach(() => runAs(agentPrincipal("org-1", "helper"), () => recordAgentInstall("agent-1", install)));
 
-  it("is asked for and kept apart from the full one", async () => {
+  it("is asked for per person and kept apart from the full one and from another person's", async () => {
     spacesAnswers(true);
-    expect([await tokenOf(), await tokenOf(true), await tokenOf(), await tokenOf(true)]).toEqual(["full", "public", "full", "public"]);
-    expect(asked()).toEqual([undefined, "public"]);
+    const twice = async () => [await tokenOf(), await tokenOf("u1"), await tokenOf("u2")];
+    expect([...(await twice()), ...(await twice())]).toEqual(["full", "public u1", "public u2", "full", "public u1", "public u2"]);
+    expect(asked()).toEqual([undefined, "public u1", "public u2"]);
   });
 
   it("is what a run gets that may read only public content", async () => {
     spacesAnswers(true);
     const { resolveAgentSpacesAuth } = await import("../surfaces/spaces/user-auth.js");
-    const authFor = (publicOnly?: boolean) =>
-      runAs(agentPrincipal("org-1", "helper"), () => resolveAgentSpacesAuth({ clawAgentId: "agent-1", userId: "claw-user-1", workspaceId: "ws-1", ...(publicOnly ? { publicOnly } : {}) }));
-    expect((await authFor(true))?.agentToken).toBe("public");
+    const authFor = (publicFor?: string) =>
+      runAs(agentPrincipal("org-1", "helper"), () => resolveAgentSpacesAuth({ clawAgentId: "agent-1", userId: "claw-user-1", workspaceId: "ws-1", publicFor }));
+    expect((await authFor("u1"))?.agentToken).toBe("public u1");
     expect((await authFor())?.agentToken).toBe("full");
   });
 
   it("is refused when Spaces answers with the full one, and that one is never kept as public", async () => {
     spacesAnswers(false);
-    await expect(tokenOf(true)).rejects.toMatchObject({ status: 501 });
+    await expect(tokenOf("u1")).rejects.toMatchObject({ status: 501 });
     spacesAnswers(true);
-    expect(await tokenOf(true)).toBe("public");
+    expect(await tokenOf("u1")).toBe("public u1");
+  });
+});
+
+describe("the Claw user token of a person on the chat page", () => {
+  it("is asked for with their Claw session token, and is missing when Spaces refuses", async () => {
+    m.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ token: "theirs" }), { status: 200 }));
+    expect(await personClawUserToken("their-session")).toBe("theirs");
+    const [url, init] = m.fetch.mock.calls[0] as [string, { method: string; headers: Record<string, string> }];
+    expect([init.method, new URL(url).pathname]).toEqual(["POST", "/api/claw-agents/user-token"]);
+    expect(Object.values(init.headers)).toContain("their-session");
+    m.fetch.mockResolvedValueOnce(new Response("{}", { status: 503 }));
+    expect(await personClawUserToken("their-session")).toBeUndefined();
   });
 });
 

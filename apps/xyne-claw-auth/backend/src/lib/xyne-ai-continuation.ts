@@ -13,6 +13,7 @@ import { currentPrincipal } from "../acl/principal.js";
 import { settle } from "../acl/guard.js";
 import * as conversationAcl from "../acl/policies/conversation.js";
 import { mintChatSessionId } from "./chat-run-record.js";
+import type { RunPerson } from "./spaces-request-auth.js";
 import { PLATFORM_TEXT, type BrowserRun } from "./transit.js";
 
 const log = createLogger("xyne-ai-continuation");
@@ -65,6 +66,8 @@ interface ContinuationInput {
   /** The click's signature (a card click): the data plane words the run from the click. */
   browser?: BrowserRun | undefined;
   idempotencyKey: string;
+  /** Whose access the run uses in Spaces (lib/run-control.ts RunFor). */
+  person?: RunPerson | undefined;
   /** Another person approved the card, which was verified as the card person's (lib/run-control.ts RunFor). */
   ownerCardApproved?: boolean | undefined;
   /** Assistant row the card sits on — this turn's tree parent. */
@@ -173,7 +176,7 @@ async function dispatchAsUser(input: ContinuationInput): Promise<void> {
         ? { providerOrder: providers.providerOrder }
         : {}),
       fastMode: fastModeEnabled,
-    }, { userId: input.userId, ...(input.browser ? { browser: input.browser } : {}), ...(input.ownerCardApproved ? { ownerCardApproved: true } : {}) });
+    }, { userId: input.userId, ...(input.browser ? { browser: input.browser } : {}), ...(input.person ? { person: input.person } : {}), ...(input.ownerCardApproved ? { ownerCardApproved: true } : {}) });
 
     if (!started.ok) {
       await chatMessageRepository
