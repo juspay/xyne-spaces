@@ -1115,12 +1115,10 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     log.info(`USER_MENTIONED Twin dispatch — running ${agent.slug}`);
   }
 
-  // Whose access the run uses in Spaces: the sender's. A direct message is always a person's; a
-  // mention may be another agent's, which carries no token. Kept under a name of its own, before
-  // the message can be queued, for whichever run answers it.
-  const person: RunPerson | undefined = !runAsTwin && (clawUserToken || eventType === "DIRECT_MESSAGE")
-    ? { token: clawUserToken, only: true }
-    : undefined;
+  // Whose access the run uses in Spaces: the sender's. Without their token (another agent's mention
+  // carries none) it reads only what is public. Kept under a name of its own, before the message
+  // can be queued, for whichever run answers it.
+  const person: RunPerson | undefined = runAsTwin ? undefined : { token: clawUserToken, only: true };
   const personFrom = `message:${crypto.randomUUID()}`;
 
   // Mid-run message-queue slot ownership token for this dispatch. Declared at

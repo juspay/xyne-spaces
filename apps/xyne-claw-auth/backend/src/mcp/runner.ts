@@ -224,15 +224,25 @@ async function resolveSession(
         // The person's own token, when Spaces gave this run one for this user and workspace:
         // the Spaces tools then call /internal/claw/user/... as them.
         const clawUserToken = userTokenKey ? await runClawUserToken(userTokenKey, spacesUserId, live.workspaceId) : undefined;
+        // A person's run without it reads what is public in the workspace, not what the agent's bot can see.
+        const publicOnly = !!userTokenKey && !clawUserToken && (await runIsPersonOnly(userTokenKey));
+        const agentAuth = publicOnly
+          ? await resolveAgentSpacesAuth({ clawAgentId, userId, workspaceId: live.workspaceId, caller: "mcp-runner", publicOnly })
+          : live;
+        if (!agentAuth) throw new Error(SPACES_PERSON_REQUIRED);
+        if (publicOnly) log.info(`[mcp/runner] public Spaces content only for run ${userTokenKey}: its person's token isn't there`);
         const { token: _t, sessionId: _s, ...rest } = credentials;
         credentials = {
           ...rest,
-          agentToken: live.agentToken,
+          agentToken: agentAuth.agentToken,
           agentAppId: live.appId,
           workspaceId: live.workspaceId,
           userId: spacesUserId,
           ...(clawUserToken ? { clawUserToken } : {}),
         };
+      } else if (userTokenKey && (await runIsPersonOnly(userTokenKey))) {
+        // The agent isn't in this workspace, and the ways below use what its bot can see.
+        throw new Error(SPACES_PERSON_REQUIRED);
       } else {
         // No person behind this userId: if it is the agent's own bot, run the
         // spaces tools in APP MODE on the bot API with a bot token.
@@ -248,9 +258,6 @@ async function resolveSession(
           credentials = { ...credentials, userId: spacesUserId };
         }
       }
-      // A person's run uses Spaces with their token or not at all, whichever way the credentials
-      // above were resolved: never with what the agent's bot can see.
-      if (userTokenKey && !credentials["clawUserToken"] && (await runIsPersonOnly(userTokenKey))) throw new Error(SPACES_PERSON_REQUIRED);
     }
   }
 

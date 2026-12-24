@@ -170,10 +170,11 @@ describe("a message without its sender's token", () => {
     expect(await runIsPersonOnly(String(m.started[0]!.body["sessionId"]))).toBe(true);
   });
 
-  it("as a mention, which another agent may have written, is not", async () => {
+  it("as a mention, which another agent may have written, doesn't get what the agent's bot can see either", async () => {
     await deliver("APP_MENTIONED");
     await vi.waitFor(() => expect(m.started).toHaveLength(1));
-    expect(m.started[0]!.body["sessionId"]).toBeUndefined();
-    expect([...m.redis.keys()].filter((k) => k.startsWith("claw:run-"))).toEqual([]);
+    const runId = String(m.started[0]!.body["sessionId"]);
+    expect(await runIsPersonOnly(runId)).toBe(true);
+    expect(await runClawUserToken(runId, "su-b", "ws-1")).toBeUndefined();
   });
 });

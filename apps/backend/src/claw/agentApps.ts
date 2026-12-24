@@ -8,6 +8,9 @@
  *   Header typ "claw-app+jwt", claims { iss "xyne-spaces", aud "xyne-spaces-api", appId,
  *   userId (the bot), iid (installed app), ws, iat, exp, jti }. Same appId / userId claims as an
  *   app JWT, so the app middlewares route it the same way.
+ * - A public-only token (header typ "claw-app-public+jwt", same claims) reads only what is public in
+ *   the workspace, on a few routes (claw/publicOnly.ts). Its own typ, so a Spaces version that
+ *   doesn't know it refuses it instead of taking it for the agent's full token.
  * - Events and card clicks reach claw-auth with Spaces-signed event tokens (claw/events.ts), not
  *   an HMAC with the app's signing secret.
  * - The token may ask for Claw's data plane's transit lane (`x-claw-transit-lane`).
@@ -23,6 +26,7 @@ import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { SPACES_API_AUDIENCE, SPACES_ISSUER, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
 
 export const CLAW_APP_TYP = 'claw-app+jwt';
+export const CLAW_PUBLIC_APP_TYP = 'claw-app-public+jwt';
 
 export class ClawAgentError extends Error {
   constructor(
@@ -41,14 +45,19 @@ export interface AgentInstall {
   workspaceId: string;
 }
 
-/** True when `token`'s header says it is an agent app token (not yet verified). */
-export function isAgentAppToken(token: string): boolean {
+/** The agent app token type `token`'s header names (not yet verified), or undefined for any other token. */
+function agentAppTyp(token: string): string | undefined {
   try {
     const header = JSON.parse(Buffer.from(token.split('.')[0] ?? '', 'base64url').toString('utf8')) as { typ?: unknown };
-    return header.typ === CLAW_APP_TYP;
+    return [CLAW_APP_TYP, CLAW_PUBLIC_APP_TYP].find((typ) => typ === header.typ);
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+/** True when `token`'s header says it is an agent app token (not yet verified). */
+export function isAgentAppToken(token: string): boolean {
+  return agentAppTyp(token) !== undefined;
 }
 
 /**
@@ -64,8 +73,8 @@ export async function findAgentInstall(appId: string, workspaceId: string): Prom
   return row ? { appId, installedAppId: row.id, botUserId: row.userId, workspaceId } : null;
 }
 
-/** A 10-minute token for the agent install, or undefined when Spaces has no signing key. */
-export function mintAgentAppToken(install: AgentInstall): { token: string; expiresAt: number } | undefined {
+/** A 10-minute token for the agent install (`publicOnly`: for public content only), or undefined when Spaces has no signing key. */
+export function mintAgentAppToken(install: AgentInstall, { publicOnly = false } = {}): { token: string; expiresAt: number } | undefined {
   const now = Math.floor(Date.now() / 1000);
   const exp = now + TOKEN_LIFETIME_SECONDS;
   const token = signSpacesJwt(
@@ -80,7 +89,7 @@ export function mintAgentAppToken(install: AgentInstall): { token: string; expir
       exp,
       jti: randomUUID(),
     },
-    CLAW_APP_TYP
+    publicOnly ? CLAW_PUBLIC_APP_TYP : CLAW_APP_TYP
   );
   return token ? { token, expiresAt: exp } : undefined;
 }
@@ -96,11 +105,13 @@ const AgentClaims = z.object({
  * The agent install an agent app token is for: signature, expiry, and that the install still
  * exists with that bot, in that workspace, as an AGENT. Null otherwise.
  */
-export async function verifyAgentAppToken(token: string): Promise<AgentInstall | null> {
+export async function verifyAgentAppToken(token: string): Promise<(AgentInstall & { publicOnly: boolean }) | null> {
+  const typ = agentAppTyp(token);
+  if (!typ) return null;
   const result = verifyEs256(token, spacesPublicKey, {
     issuer: SPACES_ISSUER,
     audience: SPACES_API_AUDIENCE,
-    typ: CLAW_APP_TYP,
+    typ,
     maxLifetimeSeconds: TOKEN_LIFETIME_SECONDS,
   });
   if (typeof result === 'string') return null;
@@ -108,7 +119,7 @@ export async function verifyAgentAppToken(token: string): Promise<AgentInstall |
   if (!claims.success) return null;
   const { appId, userId, iid, ws } = claims.data;
   const install = await findAgentBotInstall({ appId, botUserId: userId, workspaceId: ws });
-  return install && install.installedAppId === iid ? install : null;
+  return install && install.installedAppId === iid ? { ...install, publicOnly: typ === CLAW_PUBLIC_APP_TYP } : null;
 }
 
 /** claw-auth's Spaces connectors ask for Claw's data plane's transit lane with this header. */

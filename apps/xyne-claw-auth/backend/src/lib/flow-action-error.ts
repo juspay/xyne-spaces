@@ -131,7 +131,7 @@ export const SPACES_USER_TOKEN_REQUIRED = {
   message: "This Spaces action runs only as the person who approves it. Approve it from its card in the Spaces thread.",
 } as const;
 
-/** A run that uses Spaces only as its person (spaces-request-auth.ts RunPerson) has lost their token. */
+/** A person's run (spaces-request-auth.ts RunPerson) has neither their token nor a public-only one. */
 export const SPACES_PERSON_REQUIRED =
   "Not run: this uses Spaces with the access of the person who asked, and that access isn't available to this run. Ask them to send their message again.";
 

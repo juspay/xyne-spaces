@@ -7,6 +7,8 @@ const state = vi.hoisted(() => ({
     | { agentToken: string; workspaceId: string }
     | null,
   bot: null as { token: string; botUserId: string; workspaceId: string } | null,
+  // The agent's public-only token, when Spaces gives one.
+  publicToken: "public-1" as string | null,
   // The run's kept Claw user token (lib/spaces-request-auth.ts), and who asked for it.
   userToken: undefined as string | undefined,
   tokenLookups: [] as unknown[][],
@@ -53,7 +55,8 @@ vi.mock("./connector-definitions.js", () => ({
 }));
 vi.mock("./static-adapters.js", () => ({ STATIC_ADAPTERS: {} }));
 vi.mock("../surfaces/spaces/user-auth.js", () => ({
-  resolveAgentSpacesAuth: vi.fn(async () => state.live),
+  resolveAgentSpacesAuth: vi.fn(async (args: { publicOnly?: boolean }) =>
+    args.publicOnly ? (state.publicToken ? { ...state.live, agentToken: state.publicToken } : null) : state.live),
 }));
 vi.mock("../lib/spaces-bot.js", () => ({
   getAgentBotAuth: vi.fn(async () => state.bot),
@@ -89,6 +92,7 @@ describe("xyne-spaces per-call auth", () => {
     state.calls = [];
     state.live = { agentToken: "tok-1", workspaceId: "ws-1" };
     state.bot = null;
+    state.publicToken = "public-1";
     state.userToken = undefined;
     state.tokenLookups = [];
     state.personOnly.clear();
@@ -130,6 +134,12 @@ describe("xyne-spaces per-call auth", () => {
     expect(state.executed).toEqual([]);
   });
 
+  it("never makes an approved write with public-only access", async () => {
+    state.personOnly.add("run-1");
+    await expect(callTool(`u-${run}`, "xyne-spaces", CREDS, "spaces-create-ticket", {}, undefined, undefined, undefined, "run-1")).rejects.toMatchObject({ reason: "spaces-user-token-required" });
+    expect(state.executed).toEqual([]);
+  });
+
   it("throws a failed Spaces call with its upstream status only", async () => {
     state.userToken = "user-jwt";
     state.reply = { isError: true, httpStatus: 404 };
@@ -151,9 +161,14 @@ describe("xyne-spaces per-call auth", () => {
     expect(bot.meta).toEqual({ xyneSpacesAuth: { token: "app-tok" } });
   });
 
-  it("refuses a person's run without their token, instead of using the agent's access", async () => {
+  it("gives a person's run without their token public content only, never the agent's own access", async () => {
     state.personOnly.add("run-1");
     const dispatch = (runId: string) => prepareDispatch(`u-${run}`, "xyne-spaces", { credentials: CREDS }, "spaces-search", {}, undefined, undefined, {}, {}, runId);
+    const d = await dispatch("run-1");
+    expect(d.meta).toEqual({ xyneSpacesAuth: { agentToken: "public-1" } });
+    expect(JSON.stringify(d)).not.toContain("tok-1");
+    // Spaces gives no public-only token: refused.
+    state.publicToken = null;
     await expect(dispatch("run-1")).rejects.toThrow(/access of the person who asked/);
     // With their token it runs as them; a run that isn't a person's still uses the agent's access.
     expect((await dispatch("run-2")).meta).toEqual({ xyneSpacesAuth: { agentToken: "tok-1" } });

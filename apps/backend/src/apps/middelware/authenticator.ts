@@ -6,6 +6,7 @@ import { decrypt } from '@/services/encryptionService';
 import jwt from 'jsonwebtoken';
 import { UserType } from '@xyne/shared';
 import { CLAW_TRANSIT_LANE_HEADER, clawTransitLane, isAgentAppToken, verifyAgentAppToken } from '@/claw/agentApps';
+import { PUBLIC_ONLY_ROUTES, PUBLIC_READER_ID } from '@/claw/publicOnly';
 import {
   findAppForAppTokenData,
   findInstalledAppForAppTokenData,
@@ -58,6 +59,15 @@ export async function authenticateApp(
     if (agent === null) {
       logger.warn('[APP-AUTH] Agent app token rejected');
       sendError(res, 401);
+      return;
+    }
+    if (agent?.publicOnly && !PUBLIC_ONLY_ROUTES.has(req.apiContract)) {
+      logger.warn('[APP-AUTH] Public-only agent token refused', { route: req.apiContract?.key });
+      res.status(403).json({
+        error: 'Forbidden',
+        code: 'PERSON_ACCESS_REQUIRED',
+        message: "This needs the access of the person who asked, and this run doesn't have it. Ask them to send their message again.",
+      });
       return;
     }
     // Only an agent may ask for Claw's lane: a bot that sends it is refused, never served as plaintext.
@@ -196,6 +206,8 @@ export async function authenticateApp(
       role: user.role,
       orgRole: orgMember?.role ?? 'MEMBER',
     };
+    // Whatever these routes read, they read as someone who is in no channel, not as the bot.
+    if (agent?.publicOnly) req.user = { ...req.user, id: PUBLIC_READER_ID, memberId: '', role: 'MEMBER', orgRole: 'MEMBER' };
 
     // Only after the JWT verified: which Xyne transit proxy relayed the request. Infra lets only
     // the proxies reach /api/apps, and the proxies drop this header from bot requests.

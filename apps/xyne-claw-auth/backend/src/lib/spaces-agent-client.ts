@@ -8,7 +8,8 @@
  *    bound to one method + path.
  * 2. App token: a 10-minute ES256 token from Spaces for one agent install, named by workspace and
  *    bot (POST /api/claw-agents/service/app-token). Nothing long-lived is stored; Spaces refuses
- *    the app's old long-lived JWT for an agent.
+ *    the app's old long-lived JWT for an agent. Asked for as `publicOnly`, the token reads only what
+ *    is public in the workspace (Spaces claw/publicOnly.ts): a person's run without their access.
  *
  * claw-auth keeps its own list of installs (agent_spaces_installs, written when an agent is added),
  * so every Spaces call names the workspace and bot: Spaces reads as that bot, never across
@@ -47,6 +48,18 @@ export interface SpacesAgentAuth {
   appId: string;
   botUserId: string;
   expiresAt: number;
+}
+
+/** Which token of an install: its full one, or the one for public content only. */
+export interface AgentTokenOptions {
+  publicOnly?: boolean;
+}
+
+const tokenCacheKey = (install: SpacesAgentInstall, publicOnly: boolean) => `${install.appId}|${install.workspaceId}${publicOnly ? "|public" : ""}`;
+
+/** Drops both tokens of an install. */
+function forgetTokens(install: SpacesAgentInstall): void {
+  for (const publicOnly of [false, true]) tokenCache.delete(tokenCacheKey(install, publicOnly));
 }
 
 export class SpacesAgentError extends Error {
@@ -180,7 +193,7 @@ export async function recordAgentInstall(clawAgentId: string, install: SpacesAge
     create: { agentId: clawAgentId, ...install },
     update: { appId: install.appId, botUserId: install.botUserId },
   });
-  tokenCache.delete(`${install.appId}|${install.workspaceId}`);
+  forgetTokens(install);
 }
 
 /** Spaces says the install is gone (removed or disabled there): stop acting in that workspace. Done as the agent, whoever asked for the token. */
@@ -190,27 +203,30 @@ async function forgetAgentInstall(install: SpacesAgentInstall): Promise<void> {
     await runAs(agentPrincipal(agent.orgId, agent.slug), () =>
       prisma.agentSpacesInstall.deleteMany({ where: { appId: install.appId, workspaceId: install.workspaceId } }));
   }
-  tokenCache.delete(`${install.appId}|${install.workspaceId}`);
+  forgetTokens(install);
 }
 
 // ── App tokens ───────────────────────────────────────────────────────────────
 
 /** A 10-minute app token for the agent's install (cached until a minute before expiry). A 404 forgets the install. */
-export async function getAgentAuth(install: SpacesAgentInstall): Promise<SpacesAgentAuth> {
-  const cacheKey = `${install.appId}|${install.workspaceId}`;
+export async function getAgentAuth(install: SpacesAgentInstall, { publicOnly = false }: AgentTokenOptions = {}): Promise<SpacesAgentAuth> {
+  const cacheKey = tokenCacheKey(install, publicOnly);
   const hit = tokenCache.get(cacheKey);
   if (hit && hit.expiresAt - TOKEN_REFRESH_MARGIN_MS > Date.now()) return hit;
-  let r: { token: string; expiresAt: number; botUserId: string };
+  let r: { token: string; expiresAt: number; botUserId: string; read?: string };
   try {
     r = await installCall(install, "POST", "/api/claw-agents/service/app-token", {
       appId: install.appId,
       workspaceId: install.workspaceId,
       botUserId: install.botUserId,
+      ...(publicOnly ? { read: "public" } : {}),
     });
   } catch (err) {
     if (err instanceof SpacesAgentError && err.status === 404) await forgetAgentInstall(install);
     throw err;
   }
+  // A Spaces version that doesn't know public-only tokens answers with the full one: never use that here.
+  if (publicOnly && r.read !== "public") throw new SpacesAgentError("Spaces did not give a public-only token", 501);
   const auth: SpacesAgentAuth = {
     agentToken: r.token,
     workspaceId: install.workspaceId,
@@ -227,11 +243,11 @@ export async function getAgentAuth(install: SpacesAgentInstall): Promise<SpacesA
  * Spaces auth for `clawAgentId` in `workspaceId`: the agent's own app token (it never acts for a
  * user). Null when the agent isn't added to that workspace or Spaces refuses.
  */
-export async function getSpacesAuthForAgent(args: { clawAgentId: string; workspaceId: string }): Promise<SpacesAgentAuth | null> {
+export async function getSpacesAuthForAgent(args: { clawAgentId: string; workspaceId: string } & AgentTokenOptions): Promise<SpacesAgentAuth | null> {
   if (!args.clawAgentId || !args.workspaceId) return null;
   try {
     const install = await findAgentInstall(args.clawAgentId, args.workspaceId);
-    return install ? await getAgentAuth(install) : null;
+    return install ? await getAgentAuth(install, args) : null;
   } catch (err) {
     log.warn(`[spaces-agent-client] agent auth failed agent=${args.clawAgentId}:`, err instanceof Error ? err.message : err);
     return null;

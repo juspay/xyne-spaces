@@ -12,6 +12,7 @@ import { BOT_NOTE_HEADER, personBotNote, readBotNote } from '@/claw/botNote';
  *
  * Service routes (`claw-service` login: claw-auth's signed assertion, claw/serviceAuth.ts):
  *   POST /service/app-token { appId, workspaceId, botUserId }   a 10-minute token for that agent install
+ *                           (and `read: 'public'`: a token for public content only, claw/publicOnly.ts)
  *   GET  /service/users/:id?appId=&workspaceId=&botUserId=      one user of that workspace (minimal fields)
  *   GET  /service/users?appId=&workspaceId=&botUserId=&name= | email= | handle=   mention lookup (≤ 2 active users)
  *   GET  /service/groups?appId=&workspaceId=&botUserId=&alias=  mention lookup (≤ 2 active groups)
@@ -83,9 +84,11 @@ function found<T>(out: { value: T } | null): T {
 /** POST /api/claw-agents/service/app-token: a 10-minute app token for the agent's install. */
 export const clawAgentAppToken = controller(api.clawAgents.appToken, async ({ body, headers }) =>
   answering(async () => {
-    const install = await findAgentBotInstall(await installClaim(headers, (body ?? {}) as InstallNames));
+    const { read, ...names } = (body ?? {}) as InstallNames & { read?: unknown };
+    if (read !== undefined && read !== 'public') throw new ClawAgentError("read must be 'public' when given", 400);
+    const install = await findAgentBotInstall(await installClaim(headers, names));
     if (!install) throw new ClawAgentError('agent not active in this workspace', 404);
-    const issued = mintAgentAppToken(install);
+    const issued = mintAgentAppToken(install, { publicOnly: read === 'public' });
     if (!issued) throw new ClawAgentError('Spaces signing key not configured', 503);
     return {
       success: true as const,
@@ -93,6 +96,7 @@ export const clawAgentAppToken = controller(api.clawAgents.appToken, async ({ bo
       expiresAt: issued.expiresAt,
       botUserId: install.botUserId,
       installedAppId: install.installedAppId,
+      ...(read === 'public' ? { read: 'public' as const } : {}),
     };
   }),
 );

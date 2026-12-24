@@ -99,7 +99,7 @@ export interface RunPerson {
   token?: string | undefined;
   /** Else the run (or waiting message) this one continues: its token and its `only` carry over. */
   from?: string | undefined;
-  /** The run uses Spaces only as the person: without their token its Spaces calls are refused. */
+  /** The run never uses what the agent's bot can see: without the person's token it reads only what is public. */
   only?: boolean | undefined;
 }
 
@@ -116,7 +116,7 @@ export async function setRunPerson(runId: string, person: RunPerson): Promise<vo
   await rememberRunClawUserToken(runId, token ?? undefined);
 }
 
-/** Whether run `runId` uses Spaces only as its person (RunPerson.only). Throws when Redis can't say. */
+/** Whether run `runId` is kept from what the agent's bot can see (RunPerson.only). Throws when Redis can't say. */
 export async function runIsPersonOnly(runId: string): Promise<boolean> {
   return (await redisService.getConnection().get(personOnlyKey(runId))) !== null;
 }
