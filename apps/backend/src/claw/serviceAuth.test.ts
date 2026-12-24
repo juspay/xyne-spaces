@@ -82,7 +82,7 @@ describe('authenticateService', () => {
     const body = JSON.stringify({ userId: 'u1', workspaceId: 'w1' });
     const bh = createHash('sha256').update(body).digest('hex');
     const check = async (claims: Record<string, unknown>, received: string) =>
-      (await verifyServiceAssertion(assertion(claw.privateKey, 'claw-1', { htm: 'POST', htu: path, ...claims }), 'POST', path, ['xyne-claw-auth'], { signedBody: Buffer.from(received) })).ok;
+      (await verifyServiceAssertion(assertion(claw.privateKey, 'claw-1', { htm: 'POST', htu: path, ...claims }), 'POST', path, ['xyne-claw-auth'], { body: Buffer.from(received) })).ok;
     expect(await check({ bh }, body)).toBe(true);
     expect(await check({ bh }, body.replace('u1', 'u2'))).toBe(false);
     expect(await check({}, body)).toBe(false);

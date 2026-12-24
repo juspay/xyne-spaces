@@ -2,6 +2,7 @@ import { api } from '@xyne/spec';
 import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handler';
 import { config } from '@/config/env';
 import { ContractError, controller } from '@/framework/api';
+import { getEncryptionProvider } from '@/services/encryption';
 import { coerceTwinReplyDraft } from '@/services/twinReplyDraftService';
 import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
@@ -39,6 +40,17 @@ export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, cl
     logger.error('[twin-reply-draft] create failed', err);
     throw new ContractError(500, { error: 'Internal error' });
   }
+});
+
+/**
+ * POST /internal/claw-canvas-key: a canvas's key for claw-auth. The backend asks the encryption service (its own
+ * signed call) for a grant sealed to claw-auth's pinned key and relays it: the backend can't open it, and claw-auth
+ * never reaches the encryption service. The encryption service answers only for a canvas keyed under `workspaceId`.
+ */
+export const internalClawCanvasKey = controller(api.internal.clawCanvasKey, clawOptions, async ({ body }) => {
+  const grant = await getEncryptionProvider().grantCanvasKey({ workspaceId: body.workspaceId, canvasId: body.canvasId, role: 'claw-auth' });
+  if (!grant) throw new ContractError(404, { error: 'Canvas has no key', code: 'CANVAS_KEY_NOT_FOUND' });
+  return { grant: grant.grant, keyVersion: grant.keyVersion };
 });
 
 /**

@@ -162,7 +162,7 @@ export type SealCallStorageKeyInput = {
  * carries all three and can open none.
  */
 export type TranscriptionSession = {
-  /** The call key, for the media service's pinned key (PROXY_MEDIA_CLIENT_KEYS). */
+  /** The call key, for the media service's pinned key (`media` row of service_keys). */
   mediaKey: string;
   /** `STT_TARGET`, sealed for the egress proxy and this call. */
   sttTarget: string;
@@ -196,16 +196,19 @@ export type SealRecordingStorageKeyInput = {
   proxyClient: { role: 'recording' | 'stitch'; version: number };
 };
 
-/** LiveKit work done by the egress gateway with our LiveKit API key pair (a `livekit` SealEventTarget). */
+/** LiveKit work that needs our LiveKit API key pair, which only the encryption service opens (a `livekit` SealEventTarget). */
 export type LivekitOperation =
-  /** A server API call; the gateway signs it with the permission the method needs, and allows only the methods it knows. */
+  /** A server API call: sealed with its signed token, for the egress gateway to send. Only the methods @xyne/transform livekitToken knows. */
   | { type: 'api'; service: string; method: string; timeoutSecs?: number }
   /** Answers `{ token }`: to join one room. `canPublishSources` as LiveKit names them; absent: all. */
   | { type: 'join-token'; room: string; identity: string; name?: string; metadata?: string; ttlSecs: number; canPublishSources?: string[] }
   /** Answers `{ token }`: for the call agent to register as a worker. */
   | { type: 'agent-token' }
-  /** Answers `{ valid }`: whether LiveKit signed this webhook token over a body with this SHA-256 (base64). */
-  | { type: 'verify-webhook'; token: string; bodySha256: string };
+  /** Answers `{ signedBodySha256 }`: the SHA-256 (base64) of the body LiveKit signed this webhook token for; null when LiveKit did not sign it. */
+  | { type: 'verify-webhook'; token: string };
+
+/** What a LiveKit operation other than `api` answers. */
+export type LivekitAnswer = { token?: string; signedBodySha256?: string | null };
 
 /** Where a sealed request goes, and how (see EncryptionProvider.sealEvent). */
 export type SealEventTarget =
@@ -221,10 +224,11 @@ export type SealEventTarget =
   /** A desk mailbox's Gmail, People or OAuth token call, POST by default; a GET's or a token's answer is encrypted for this lane. */
   | { type: 'gmail'; path: string; authorization?: string; method?: 'GET'; encryptReply?: boolean }
   /**
-   * LiveKit work the egress gateway does with our LiveKit API key pair, given as KMS ciphertext (base64)
-   * that only the encryption service opens, inside the seal. `body`: an `api` operation's request, else `{}`.
+   * LiveKit work with our LiveKit API key pair, given as KMS ciphertext (base64) that only the encryption
+   * service opens. The transformer signs with it (livekitToken, livekitWebhook); the pair is in no seal. An `api`
+   * operation is sealed (sealEvent) for `url` (LiveKit's origin), with `body` as its request; any other is answered (answerLivekit).
    */
-  | { type: 'livekit'; apiKey: string; apiSecret: string; operation: LivekitOperation }
+  | { type: 'livekit'; url: string; apiKey: string; apiSecret: string; operation: LivekitOperation }
   /**
    * Any request the backend makes: its own https URL, method and headers (keys included). The
    * encryption service opens the workspace's sealed values inside the seal; every string of the
@@ -366,10 +370,10 @@ export type TransitKeyOwner =
 export type TransitCaller = {
   /**
    * A pinned client: the ingress or egress proxy (Xyne Apps traffic), the Xyne egress recording
-   * a call (PROXY_RECORDING_CLIENT_KEYS), the transcription agent (PROXY_TRANSCRIPTION_CLIENT_KEYS),
-   * the voice agent, Xyne Colleague (PROXY_VOICE_AGENT_CLIENT_KEYS), Claw's data plane for a
+   * a call (`recording` row of service_keys), the transcription agent (`transcription` row of service_keys),
+   * the voice agent, Xyne Colleague (`voice-agent` row of service_keys), Claw's data plane for a
    * Claw agent's token that asks (claw/agentApps.ts), or the Vespa encryption gateway as the
-   * recipient of index documents (PROXY_VESPA_GATEWAY_CLIENT_KEYS; `transformResponse`, and
+   * recipient of index documents (`vespa-gateway` row of service_keys; `transformResponse`, and
    * `transformRequest` with operation vespaGateway.twins for the twins it seals back).
    * The encryption service then uses its apps server keys and the key pinned for this role and
    * version, and refuses an `authToken` alongside it.
@@ -407,8 +411,9 @@ export type WrappedKey = { wrappedKey: string };
 /** CanvasContentKey `{"canvasId","key"}` transit-encrypted to the `authToken` session's key; `null`: the canvas has none. */
 export type OpenCanvasContentKeyResult = { wrappedKey: string | null };
 
-export type GrantCanvasKeyToIngressInput = { workspaceId: string; canvasId: string; version: number };
-/** Wrapped to the ingress proxy's pinned key: the backend relays it and cannot open it. */
+/** `role`: whose pinned key the grant is sealed to (the ingress proxy, or claw-auth); `version`: the ingress proxy's key version. */
+export type GrantCanvasKeyInput = { workspaceId: string; canvasId: string; role: 'ingress' | 'claw-auth'; version?: number };
+/** Wrapped to a pinned service's key (the ingress proxy, claw-auth): the backend relays it and cannot open it. */
 export type CanvasProxyGrant = { canvasId: string; grant: string; keyVersion: number };
 
 export type OpenCanvasContentKeyInput = {
@@ -728,6 +733,8 @@ export interface EncryptionProvider {
    * proxy can open it, and whoever relays it can't change where it goes or what it says.
    */
   sealEvent(input: SealEventInput): Promise<{ sealed: string }>;
+  /** A `livekit` target's token or webhook check: answered by the encryption service, nothing is sealed or sent. */
+  answerLivekit(input: SealEventInput): Promise<LivekitAnswer>;
   /**
    * Transit-encrypted fields the rule marks
    * `client: true` come back as workspace-DEK ciphertext (`transform: MASTER_DEK`, ready to
@@ -776,8 +783,11 @@ export interface EncryptionProvider {
    * `authToken`. The backend can't open it.
    */
   openCanvasContentKey(input: OpenCanvasContentKeyInput): Promise<OpenCanvasContentKeyResult>;
-  /** The ingress proxy's `canvas/service-key` grant, sent with `canvasRefs` in a reply; `null`: the canvas has no key. */
-  grantCanvasKeyToIngress(input: GrantCanvasKeyToIngressInput): Promise<CanvasProxyGrant | null>;
+  /**
+   * A `canvas/service-key` grant sealed to a pinned service's key: the ingress proxy's (sent with `canvasRefs` in a
+   * reply) or claw-auth's (`/internal/claw-canvas-key`). `null`: the canvas has no key.
+   */
+  grantCanvasKey(input: GrantCanvasKeyInput): Promise<CanvasProxyGrant | null>;
   /** Enc's compose-batch in canvas mode: all canvas content in and out, never plaintext back. Never makes a key. */
   composeCanvas<T extends ComposeCanvasItem>(input: ComposeCanvasInput<T>): Promise<ComposeCanvasAnswer<T>>;
   /** A keyed canvas's markdown as transit ciphertext for Claw (see CanvasMarkdownForClawInput). */

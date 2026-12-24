@@ -207,11 +207,12 @@ export const CONFIG = {
   // public ingress out of the path. Falls back to spacesBackendUrl so dev /
   // single-node deploys keep working without setting two envs.
   spacesInternalUrl: process.env["SPACES_INTERNAL_URL"] ?? process.env["SPACES_BACKEND_URL"] ?? "http://localhost:3001",
-  // Pinned role `claw`: `<version>:<64 hex P-256 scalar>` and Enc's PROXY_TRANSIT_SERVER_KEYS
-  // public halves `<version>:<base64 point>,...`. No ENC_S2S_KEY: Enc knows claw-auth by its mesh identity.
+  // claw-auth's own canvas key, pinned in the encryption service as its `claw-auth` row of
+  // service_keys: `<version>:<64 hex P-256 scalar>` (the version is not used), and Enc's
+  // PROXY_TRANSIT_SERVER_KEYS public halves `<version>:<base64 point>,...`. Canvas grants come from the
+  // backend (/api/internal/claw-canvas-key); claw-auth never calls the encryption service.
   canvasClientKey: process.env["CLAW_CANVAS_CLIENT_KEY"] ?? "",
   encProxyServerKeys: process.env["ENC_PROXY_SERVER_KEYS"] ?? "",
-  encryptionServiceUrl: (process.env["ENCRYPTION_SERVICE_URL"] ?? "").replace(/\/+$/, ""),
   // Public user-facing Spaces URL — used for citation links + ticket deep links
   // (anything a human will click). PUBLIC_SPACES_URL is the canonical env;
   // older deployments may still set SPACES_APP_URL / VITE_XYNE_BACKEND_URL /

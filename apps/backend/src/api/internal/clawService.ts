@@ -12,8 +12,8 @@ export const clawSignedBody = {
   checks: { clawService: (input: CheckInput<unknown>): Promise<void> => checkClaw(input, input.rawBody ?? Buffer.alloc(0)) },
 };
 
-async function checkClaw(input: CheckInput<unknown>, signedBody?: Buffer): Promise<void> {
-  const result = await verifyServiceAssertion(input.headers[SERVICE_ASSERTION_HEADER], input.route.method, input.route.path, ['xyne-claw-auth'], signedBody && { signedBody });
+async function checkClaw(input: CheckInput<unknown>, body?: Buffer): Promise<void> {
+  const result = await verifyServiceAssertion(input.headers[SERVICE_ASSERTION_HEADER], input.route.method, input.route.path, ['xyne-claw-auth'], body && { body });
   if (!result.ok) {
     throw new ContractError(result.status, { error: result.status === 503 ? 'Service unavailable' : 'Unauthorized' });
   }

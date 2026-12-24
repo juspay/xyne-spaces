@@ -25,6 +25,7 @@ import type {
   OpenFileChunksInput,
   ProvisionEntityInput,
   ProvisionEntityResult,
+  LivekitAnswer,
   SealEventInput,
   SealFileChunksInput,
   StorageObjectKey,
@@ -45,7 +46,7 @@ import type {
   SealRecordingStorageKeyInput,
   OpenCanvasContentKeyResult,
   OpenCanvasContentKeyInput,
-  GrantCanvasKeyToIngressInput,
+  GrantCanvasKeyInput,
   CanvasProxyGrant,
   ComposeCanvasAnswer,
   CanvasMarkdownForClawInput,
@@ -202,6 +203,9 @@ const provider: EncryptionProvider = {
   async sealEvent(_input: SealEventInput): Promise<{ sealed: string }> {
     return unsupported('sealEvent');
   },
+  async answerLivekit(_input: SealEventInput): Promise<LivekitAnswer> {
+    return unsupported('answerLivekit');
+  },
   async sealFileChunks(_input: SealFileChunksInput): Promise<FileChunksResult> {
     return unsupported('sealFileChunks');
   },
@@ -228,8 +232,8 @@ const provider: EncryptionProvider = {
     return unsupported('openCanvasContentKey');
   },
 
-  async grantCanvasKeyToIngress(_input: GrantCanvasKeyToIngressInput): Promise<CanvasProxyGrant | null> {
-    return unsupported('grantCanvasKeyToIngress');
+  async grantCanvasKey(_input: GrantCanvasKeyInput): Promise<CanvasProxyGrant | null> {
+    return unsupported('grantCanvasKey');
   },
 
   async composeCanvas<T extends ComposeCanvasItem>(_input: ComposeCanvasInput<T>): Promise<ComposeCanvasAnswer<T>> {
