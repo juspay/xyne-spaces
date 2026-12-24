@@ -19,7 +19,7 @@ import { actorOf, workflowIdOf, workspaceOf } from '../context';
 import { channelIssues } from '../validation';
 import { sealedText, sealedTextField } from '../../../encryption/sealedInput';
 import { holdsEmbeddedSealed } from '../../../encryption/embeddedSealed';
-import { isStorageCiphertext } from '../../../encryption/workflowTransit';
+import { isStorageCiphertext, storedOf } from '../../../encryption/workflowTransit';
 import type { Checked, ConfigIssue } from '../validation';
 
 const CreateCanvasConfigSchema = z.object({
@@ -35,7 +35,7 @@ type CreateCanvasConfig = z.infer<typeof CreateCanvasConfigSchema>;
 const CreateCanvasOutputSchema = z.object({
   canvasId: z.string(),
   canvasUrl: z.string(),
-  /** The title when it is plain text; left out when it is sealed (the worker cannot read it). */
+  /** The title: plain text, or the sealed text as it is stored, which a later step carries sealed. */
   title: z.string().optional(),
 });
 type CreateCanvasOutput = z.infer<typeof CreateCanvasOutputSchema>;
@@ -49,6 +49,12 @@ async function isBlankTitle(title: UnreadableString | string, workspaceId: strin
   if (typeof title === 'string') return title === '';
   const facts = await readRowFacts('Canvas', { title }, { title: { textIsEmpty: derive.textIsEmpty } }, workspaceId);
   return facts.title?.textIsEmpty !== false;
+}
+
+/** A sealed title as the output carries it: the ciphertext it holds (never read here). */
+function storedTitle(title: UnreadableString): { title?: string } {
+  const stored = storedOf(title);
+  return stored === null ? {} : { title: stored };
 }
 
 export class CreateCanvasStep extends BaseActionStep<typeof CreateCanvasConfigSchema, CreateCanvasOutput> {
@@ -134,7 +140,7 @@ export class CreateCanvasStep extends BaseActionStep<typeof CreateCanvasConfigSc
     return {
       canvasId,
       canvasUrl: buildWorkspaceCanvasUrl(workspaceId, canvasId),
-      ...(typeof title === 'string' ? { title } : {}),
+      ...(typeof title === 'string' ? { title } : storedTitle(title)),
     };
   }
 }

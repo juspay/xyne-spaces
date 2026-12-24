@@ -25,8 +25,12 @@
  *   - https, a public address, GET / POST / PUT / PATCH / DELETE.
  *   - the answer's status, body and headers come back, every string and header value as
  *     ciphertext. The gateway follows redirects itself (checking each hop as the first), so this
- *     worker never needs a readable `Location`; a step's `followRedirects: false` is not seen here.
+ *     worker never needs a readable `Location`; with the step's `followRedirects: false` it
+ *     follows none and the redirect comes back as the answer.
+ *   - a JSON or text body. A form-encoded or multipart body cannot carry a sealed value: the step
+ *     is refused before it sends anything (prepareSealedHttpRequests), never sent with ciphertext.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { DefaultApiAdapter, type ApiCallContext } from '@xyne/workflow-sdk';
 import { config } from '@/config/env';
 import {
@@ -73,6 +77,8 @@ const GATEWAY_METHODS: ReadonlySet<string> = new Set(['GET', 'POST', 'PUT', 'PAT
 const NO_BODY_STATUS: ReadonlySet<number> = new Set([204, 205, 304]);
 /** The redirects the gateway follows for a step (the HTTP step's own limit). */
 const GATEWAY_REDIRECTS = 5;
+/** The running HTTP step's `followRedirects`, set by prepareSealedHttpRequests around its request. */
+const stepRedirects = new AsyncLocalStorage<{ follow: boolean }>();
 /** Answer headers the step's Response does not take from the target: this adapter sets the content type, and the rest describe a body or a hop that is not the one handed on. */
 const DROPPED_ANSWER_HEADERS: ReadonlySet<string> = new Set([
   'content-type',
@@ -211,6 +217,9 @@ export class SpacesApiAdapter extends DefaultApiAdapter {
     const headers = new Headers(init.headers);
     const body = init.body;
     const sealedHeaders = [...headers.entries()].filter(([, value]) => sealedIn(value));
+    // A form-encoded body percent-encodes a sealed value; it cannot be sent through the gateway.
+    if (typeof body === 'string' && URL_CIPHERTEXT.test(body) && !sealedIn(body))
+      throw new SealedRequestError(FORM_BODY_REFUSAL);
     const sealedBody = typeof body === 'string' && sealedIn(body);
     const sealedUrl = sealedInUrl(url);
     if (!sealedUrl && sealedHeaders.length === 0 && !sealedBody)
@@ -270,7 +279,8 @@ export class SpacesApiAdapter extends DefaultApiAdapter {
       ...(sent.rawBody && { rawBody: true }),
       replyJson: true,
       replyHeaders: true,
-      followRedirects: GATEWAY_REDIRECTS,
+      // Absent, the gateway follows none.
+      ...(stepRedirects.getStore()?.follow !== false && { followRedirects: GATEWAY_REDIRECTS }),
     };
     let delivered: GatewayDelivery;
     try {
@@ -331,6 +341,24 @@ export class SpacesApiAdapter extends DefaultApiAdapter {
   }
 }
 
+const FORM_BODY_REFUSAL =
+  'A form-encoded or multipart body cannot carry encrypted content. Send it as a JSON body, or use the value in the URL or a header.';
+
+/** Whether any field of a form-encoded or multipart body holds a sealed value, in its key or its text. */
+function sealedInFormBody(body: unknown): boolean {
+  const { mode, fields } = (body ?? {}) as { mode?: unknown; fields?: unknown };
+  if ((mode !== 'urlencoded' && mode !== 'formdata') || !Array.isArray(fields)) return false;
+  return fields.some((field) => {
+    const { key, value, enabled } = (field ?? {}) as {
+      key?: unknown;
+      value?: unknown;
+      enabled?: unknown;
+    };
+    if (enabled === false) return false;
+    return [key, value].some((text) => typeof text === 'string' && sealedIn(text));
+  });
+}
+
 type HttpStep = { type?: unknown; execute?: (...args: unknown[]) => Promise<unknown> };
 type HttpStepContext = { runtime?: { attributes?: unknown } };
 
@@ -362,8 +390,21 @@ export function prepareSealedHttpRequests(steps: ReadonlyArray<object>): void {
     if (step.type !== 'HTTP_REQUEST' || typeof original !== 'function') continue;
     step.execute = async function (this: unknown, ...args: unknown[]): Promise<unknown> {
       const stepConfig = args[0] as
-        | { url?: unknown; headers?: Record<string, unknown> }
+        | {
+            url?: unknown;
+            headers?: Record<string, unknown>;
+            body?: unknown;
+            followRedirects?: unknown;
+          }
         | undefined;
+      // Decided from the step's inputs, not the built request: a multipart body is a stream
+      // that cannot be read here, and a form-encoded one hides the value's marks.
+      if (sealedInFormBody(stepConfig?.body))
+        throw new SealedRequestError(`HTTP_REQUEST: ${FORM_BODY_REFUSAL}`);
+      const run = (callArgs: unknown[]): Promise<unknown> =>
+        stepRedirects.run({ follow: stepConfig?.followRedirects !== false }, () =>
+          (original as (...a: unknown[]) => Promise<unknown>).apply(this, callArgs)
+        );
       if (typeof stepConfig?.url === 'string' && sealedInAddress(stepConfig.url)) {
         throw new SealedRequestError(
           "HTTP_REQUEST: the URL's address holds encrypted content. An encrypted value can be in the path or the query, not in the host."
@@ -372,7 +413,7 @@ export function prepareSealedHttpRequests(steps: ReadonlyArray<object>): void {
       const marked = Object.entries(stepConfig?.headers ?? {}).filter(
         (entry): entry is [string, string] => holdsEmbeddedSealed(entry[1])
       );
-      if (!stepConfig || marked.length === 0) return original.apply(this, args);
+      if (!stepConfig || marked.length === 0) return run(args);
       const workspaceId = attrsOf(
         (args[args.length - 1] as HttpStepContext | undefined)?.runtime?.attributes
       )?.workspaceId;
@@ -388,7 +429,7 @@ export function prepareSealedHttpRequests(steps: ReadonlyArray<object>): void {
         ...stepConfig.headers,
         ...Object.fromEntries(marked.map(([name], index) => [name, joined[index]])),
       };
-      return original.apply(this, [{ ...stepConfig, headers: joinedHeaders }, ...args.slice(1)]);
+      return run([{ ...stepConfig, headers: joinedHeaders }, ...args.slice(1)]);
     };
   }
 }

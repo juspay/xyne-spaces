@@ -115,10 +115,13 @@ export async function composeBatch(
       const { sealed, wrappedKey, stats } = result.container;
       return { unchanged: false, transcript: { sealed: true, object: Buffer.from(sealed, 'base64'), wrappedKey, stats } };
     }
-    // A workflow expression's number or true/false comes back readable beside its sealed text (ComposeResult).
+    // A workflow expression's number, true/false or nothing comes back readable beside its sealed
+    // text, and a list or an object in its shape (ComposeResult).
     const plain: unknown = 'plain' in result ? result.plain : undefined;
     const value = UnreadableString.make(result.value);
-    return typeof plain === 'number' || typeof plain === 'boolean' ? { unchanged: false, value, plain } : { unchanged: false, value };
+    if (typeof plain === 'number' || typeof plain === 'boolean' || plain === null || plain === '') return { unchanged: false, value, plain };
+    if ('json' in result && result.json !== null && typeof result.json === 'object') return { unchanged: false, value, json: result.json };
+    return { unchanged: false, value };
   });
 }
 

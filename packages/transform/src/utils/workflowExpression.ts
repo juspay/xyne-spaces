@@ -6,7 +6,12 @@
  * the values; here the values are put back, the expression is evaluated, and the result goes back
  * as `{"text": ...}` (which the encryption service seals) or, for a number or true/false,
  * `{"plain": ...}` (which it hands to the worker as it is: a count or a yes/no the run can use,
- * the same kind of answer a condition on sealed text gives).
+ * the same kind of answer a condition on sealed text gives). Nothing (no result, or empty text)
+ * is `{"plain": null}` or `{"plain": ""}`, so "exists" and "is empty" answer as they do on plain
+ * data. A list or an object is `{"json": ...}`, its shape kept and each text in it sealed by the
+ * encryption service, so a later step can go over it; only when every key in it is one the worker
+ * already holds (a key of the data it sent, or a name written in the expression): a key built
+ * from a value's text would hand that text back readable, so such a result is one sealed text.
  *
  * The rules are the workflow engine's own (@xyne/workflow-sdk, expression/parse.ts), kept the same
  * here because this is where an author's expression meets readable text:
@@ -81,24 +86,65 @@ function plain(value: unknown): unknown {
   return value;
 }
 
-/** A result as the encryption service takes it: plain for a finite number or true/false, text for everything else. */
-function answer(result: unknown): string {
+/** Every key of `data` (an object's own, at any depth). */
+function keysOf(data: unknown, into: Set<string>): Set<string> {
+  if (Array.isArray(data)) data.forEach((item) => keysOf(item, into));
+  else if (data !== null && typeof data === 'object') {
+    for (const [key, inner] of Object.entries(data)) {
+      into.add(key);
+      keysOf(inner, into);
+    }
+  }
+  return into;
+}
+
+/** Whether every key of `result` is in `known`. */
+function keysKnown(result: unknown, known: ReadonlySet<string>): boolean {
+  if (Array.isArray(result)) return result.every((item) => keysKnown(item, known));
+  if (result !== null && typeof result === 'object') {
+    return Object.entries(result).every(([key, inner]) => known.has(key) && keysKnown(inner, known));
+  }
+  return true;
+}
+
+/**
+ * A result as the encryption service takes it: plain for a finite number, true/false or nothing;
+ * its shape for a list or an object whose keys the worker holds; text for everything else.
+ */
+function answer(result: unknown, knownKeys: () => ReadonlySet<string>): string {
   if (typeof result === 'boolean' || (typeof result === 'number' && Number.isFinite(result))) return JSON.stringify({ plain: result });
-  if (result === undefined || result === null) return JSON.stringify({ text: '' });
+  if (result === undefined || result === null) return JSON.stringify({ plain: null });
+  if (result === '') return JSON.stringify({ plain: '' });
+  if (typeof result === 'object' && !(result instanceof Date) && keysKnown(result, knownKeys())) return JSON.stringify({ json: result });
   return JSON.stringify({ text: typeof result === 'string' ? result : JSON.stringify(result) });
+}
+
+/** The names written in an expression: its literal texts and the field names of its paths. */
+function namesIn(expression: Expression): Set<string> {
+  const names = new Set<string>();
+  walk(expression.ast(), (node) => {
+    if ((node.type === 'string' || node.type === 'name') && typeof node.value === 'string') names.add(node.value);
+  });
+  return names;
 }
 
 export async function evaluateWorkflowExpression(expression: string, input: string, values: readonly { name: string; value: string }[]): Promise<string> {
   const byName = new Map<string, string>();
   for (const { name, value } of values) if (!byName.has(name)) byName.set(name, value);
   let result: unknown;
+  let data: unknown;
+  let compiled: Expression;
   try {
-    result = plain(await compile(expression).evaluate(withValues(JSON.parse(input), byName)));
+    data = JSON.parse(input);
+    compiled = compile(expression);
+    result = plain(await compiled.evaluate(withValues(data, byName)));
   } catch (cause) {
     // JSONata throws plain objects carrying `code` and `message`; a message may quote a value, so only the code leaves.
     const code = (cause as { code?: unknown } | null)?.code;
     const message = cause instanceof Error ? cause.message : typeof code === 'string' ? `the expression failed (${code})` : 'the expression could not be evaluated';
     throw new Error(`workflowExpression: ${message}`);
   }
-  return answer(result);
+  // The keys the worker holds: those of the data it sent (with the values' marks in place of their
+  // text, so no value's text is among them) and the names in the expression.
+  return answer(result, () => keysOf(data, namesIn(compiled)));
 }

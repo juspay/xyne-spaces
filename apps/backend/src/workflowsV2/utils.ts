@@ -82,6 +82,26 @@ export const parseConfigOrNull = (config: string | null): unknown => {
   }
 };
 
+/** The step with id `stepId`, at any depth of the workflow's parsed config; null when there is none. */
+export const findStepNode = (parsedConfig: unknown, stepId: string): Record<string, unknown> | null => {
+  let found: Record<string, unknown> | null = null;
+  const walk = (node: unknown): void => {
+    if (found !== null || node === null || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const child of node) walk(child);
+      return;
+    }
+    const record = node as Record<string, unknown>;
+    if (record['id'] === stepId && typeof record['type'] === 'string') {
+      found = record;
+      return;
+    }
+    for (const value of Object.values(record)) walk(value);
+  };
+  walk(parsedConfig);
+  return found;
+};
+
 /**
  * The author's own title for a step, from the workflow's parsed config.
  *

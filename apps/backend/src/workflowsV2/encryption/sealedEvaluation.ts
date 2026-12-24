@@ -91,6 +91,15 @@ class SealedEvaluation extends DefaultEvaluationAdapter {
     attributes: WorkflowAttributes
   ): Promise<boolean> {
     const { operator, variable: held, value } = condition;
+    // Equality with sealed text on the right, or on a list or an object holding some: asked of the
+    // encryption service value by value, which answers only whether they are the same.
+    if (
+      (operator === ConditionOperator.EQ || operator === ConditionOperator.NEQ) &&
+      (holdsSealed(value) || (holdsSealed(held) && typeof held !== 'string'))
+    ) {
+      const same = await this.sameValues(held, value, attributes);
+      return operator === ConditionOperator.EQ ? same : !same;
+    }
     if (!holdsSealed(held)) {
       // A presence check never reads the comparison value; any other operator would compare plain
       // text with ciphertext.
@@ -107,12 +116,13 @@ class SealedEvaluation extends DefaultEvaluationAdapter {
     // Sealed text is never empty or absent: only non-empty text is sealed.
     if (operator === ConditionOperator.EXISTS) return true;
     if (operator === ConditionOperator.NOT_EXISTS) return false;
+    // A value with sealed text in it is not empty, whatever its shape: nothing is read.
+    if (operator === ConditionOperator.IS_EMPTY) return false;
     if (!isStorageCiphertext(variable)) {
       throw new SealedEvaluationError(
         `a condition cannot use "${operator}" on a value that holds sealed text; compare one sealed text field`
       );
     }
-    if (operator === ConditionOperator.IS_EMPTY) return false;
     const mode = MODES[operator];
     if (!mode)
       throw new SealedEvaluationError(`a condition cannot use "${operator}" on sealed text`);
@@ -139,12 +149,67 @@ class SealedEvaluation extends DefaultEvaluationAdapter {
   }
 
   /**
+   * Whether `a` and `b` hold the same: the same shape, plain values equal as a condition compares
+   * them, and each pair with sealed text in it the same text, as the encryption service answers in
+   * one expression (`$string(a0) = $string(b0) and …`): a yes or no, never the text. Two lists or
+   * objects compare by content, keys in any order.
+   */
+  private async sameValues(
+    a: unknown,
+    b: unknown,
+    attributes: WorkflowAttributes
+  ): Promise<boolean> {
+    const pairs: [unknown, unknown][] = [];
+    const plainPairs: [unknown, unknown][] = [];
+    const isRecord = (v: unknown): v is Record<string, unknown> =>
+      v !== null && typeof v === 'object' && !Array.isArray(v);
+    const walk = (x: unknown, y: unknown): boolean => {
+      if (Array.isArray(x) || Array.isArray(y)) {
+        return (
+          Array.isArray(x) &&
+          Array.isArray(y) &&
+          x.length === y.length &&
+          x.every((item, i) => walk(item, y[i]))
+        );
+      }
+      if (isRecord(x) || isRecord(y)) {
+        if (!isRecord(x) || !isRecord(y)) return false;
+        const keys = Object.keys(x).sort();
+        const other = Object.keys(y).sort();
+        return (
+          keys.length === other.length &&
+          keys.every((key, i) => key === other[i] && walk(x[key], y[key]))
+        );
+      }
+      (holdsSealed(x) || holdsSealed(y) ? pairs : plainPairs).push([x, y]);
+      return true;
+    };
+    if (!walk(a, b)) return false;
+    for (const [x, y] of plainPairs) {
+      const condition = { operator: ConditionOperator.EQ, variable: x, value: y };
+      if (!(await super.evaluateCondition(condition, attributes))) return false;
+    }
+    if (pairs.length === 0) return true;
+    const vars: Record<string, unknown> = {};
+    pairs.forEach(([x, y], i) => {
+      vars[`a${i}`] = x;
+      vars[`b${i}`] = y;
+    });
+    const expression = pairs
+      .map((_, i) => `$string(vars.a${i}) = $string(vars.b${i})`)
+      .join(' and ');
+    return (await this.evaluateExpression(expression, { vars }, attributes)) === true;
+  }
+
+  /**
    * An expression that reads no sealed value is the engine's to evaluate. One that only carries
    * a value along (a plain path) is too, and sealed text it gives is marked, so it can sit inside
    * the author's text. One that may compute on sealed text is evaluated by the encryption service
-   * (sealedExpression.ts, compose template `workflowExpression`). A number or true/false comes
-   * back as it is, so the run can count, compare and branch on it; any other result (text as it
-   * is, a list or an object as JSON) is one sealed text, so no text computed from sealed text is
+   * (sealedExpression.ts, compose template `workflowExpression`). A number, true/false or nothing
+   * (null, empty text) comes back as it is, so the run can count, compare and branch on it, and
+   * "exists" / "is empty" answer as on plain data. A list or an object comes back in its shape, each
+   * text in it sealed, so a later step can go over it (when its keys are ones the worker holds;
+   * otherwise it is one sealed text). Text is one sealed text: no text computed from sealed text is
    * readable here.
    */
   override async evaluateExpression(
@@ -202,12 +267,13 @@ class SealedEvaluation extends DefaultEvaluationAdapter {
           : `the expression could not be evaluated on encrypted text: ${cause instanceof Error ? cause.message : 'the encryption service did not answer'}`
       );
     }
+    if (!result.unchanged && result.plain !== undefined) return result.plain;
+    if (!result.unchanged && result.json !== undefined) return result.json;
     const stored = result.unchanged ? null : storedOf(result.value);
     if (stored === null)
       throw new SealedEvaluationError(
         'the encryption service gave no result for an expression on encrypted text'
       );
-    if (!result.unchanged && result.plain !== undefined) return result.plain;
     return markSealed(stored);
   }
 }

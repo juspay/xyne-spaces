@@ -46,7 +46,7 @@ export class EmbeddedSealedError extends Error {
 export const markSealed = (ciphertext: string): string => `${OPEN}${ciphertext}${CLOSE}`;
 
 /** A value as the SDK writes it into text (stringifyForTemplate), with each sealed value in it marked. */
-function textOf(value: unknown): string {
+export function textOf(value: unknown): string {
   if (value === undefined || value === null) return '';
   if (typeof value === 'string') return isStorageCiphertext(value) ? markSealed(value) : value;
   if (typeof value === 'object' && !(value instanceof Date)) {

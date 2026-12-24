@@ -331,7 +331,38 @@ type StepContext = { runtime?: { attributes?: unknown } };
  * start-up: the output goes through `sealRunJson`, the same rule a save applies, and the engine
  * keeps the sealed form. (A control-flow step returns nothing of its own: its result is built by
  * the engine from its children's outputs, which are sealed here.)
+ *
+ * The step's work is done by the time its output is sealed (a message posted, a call made), so a
+ * sealing failure never fails the step: that would make the engine run it again and repeat the
+ * work. Sealing is retried; if it still fails, the output is kept as the step returned it (this
+ * worker made it, so it holds nothing the worker had not), and the run's next save seals it.
  */
+/** Pauses between attempts to seal a step's output. */
+const SEAL_OUTPUT_RETRY_MS = [200, 1000, 3000];
+
+/** `json` sealed, trying again on failure; null when every attempt failed. */
+async function sealOutputWithRetry(
+  json: string,
+  workspaceId: string,
+  stepType: string
+): Promise<string | null> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await sealRunJson(json, workspaceId);
+    } catch (error) {
+      if (attempt >= SEAL_OUTPUT_RETRY_MS.length) {
+        // The reason only: never the output.
+        logger.error(
+          "[workflows] could not seal a step's output; kept as returned, the run's next save seals it",
+          { stepType, workspaceId, error: error instanceof Error ? error.message : String(error) }
+        );
+        return null;
+      }
+      await new Promise((resolve) => setTimeout(resolve, SEAL_OUTPUT_RETRY_MS[attempt]));
+    }
+  }
+}
+
 export function sealStepOutputs(steps: ReadonlyArray<object>): void {
   if (!runDataEncrypted()) return;
   for (const step of steps as ReadonlyArray<StepMethods>) {
@@ -350,8 +381,8 @@ export function sealStepOutputs(steps: ReadonlyArray<object>): void {
           );
         }
         const json = JSON.stringify(output);
-        const sealed = await sealRunJson(json, attributes.workspaceId);
-        return sealed === json ? output : (JSON.parse(sealed) as unknown);
+        const sealed = await sealOutputWithRetry(json, attributes.workspaceId, String(step.type));
+        return sealed === null || sealed === json ? output : (JSON.parse(sealed) as unknown);
       };
     }
   }

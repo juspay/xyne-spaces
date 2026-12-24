@@ -35,7 +35,7 @@ jest.mock('@xyne/shared', () => {
   };
 });
 
-import { sealRunJson } from './storedRunJson';
+import { sealRunJson, sealStepOutputs } from './storedRunJson';
 
 const CT = (n: string) => `ENC:v1|dek1|${Buffer.from(n.padEnd(32, '.')).toString('base64')}`;
 const piece = (n: string) => `%EE%80%80${encodeURIComponent(CT(n))}%EE%80%81`;
@@ -105,4 +105,30 @@ describe('sealRunJson', () => {
       link: `ENC:v1|dek1|sealed(${split})`,
     });
   });
+});
+
+describe('sealStepOutputs', () => {
+  const withOutput = () => {
+    const execute = jest.fn(async () => ({ note: 'refund please' }));
+    const step = { type: 'SEND', execute };
+    sealStepOutputs([step]);
+    const ctx = { runtime: { attributes: { workspaceId: 'ws1' } } };
+    return { execute, run: () => (step.execute as (...a: unknown[]) => Promise<unknown>)({}, ctx) };
+  };
+
+  it("retries sealing a step's output, and never runs the step again", async () => {
+    encryptBatch
+      .mockRejectedValueOnce(new Error('encryption service unavailable'))
+      .mockRejectedValueOnce(new Error('encryption service unavailable'));
+    const { execute, run } = withOutput();
+    await expect(run()).resolves.toEqual({ note: 'ENC:v1|dek1|sealed(refund please)' });
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the output as returned when sealing keeps failing, so the step does not fail', async () => {
+    encryptBatch.mockRejectedValue(new Error('encryption service unavailable'));
+    const { execute, run } = withOutput();
+    await expect(run()).resolves.toEqual({ note: 'refund please' });
+    expect(execute).toHaveBeenCalledTimes(1);
+  }, 10_000);
 });

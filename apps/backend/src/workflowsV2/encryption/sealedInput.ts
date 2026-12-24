@@ -21,7 +21,7 @@ import { z } from 'zod/v3';
 import { variableRef } from '@xyne/workflow-sdk';
 import { UnreadableString, workflowTextTemplate } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
-import { holdsEmbeddedSealed, holdsSealed, joinSealed } from './embeddedSealed';
+import { holdsEmbeddedSealed, holdsSealed, joinSealed, textOf } from './embeddedSealed';
 import { isStorageCiphertext, sealWorkspaceText } from './workflowTransit';
 
 /** `{ template, values }`: the author's sealed text and the run's value for each `{{ref}}` in it. */
@@ -85,15 +85,26 @@ export async function sealedText(
     return text === '' ? text : sealWorkspaceText(text, options.workspaceId);
   }
   if (isWorkflowText(input)) {
+    // A list or an object with sealed text in it goes into the text as the engine writes it (JSON),
+    // with its sealed values opened where the text is built, never as their ciphertext.
+    const values = await Promise.all(
+      Object.entries(input.values).map(async ([name, value]) => ({
+        name,
+        value:
+          value !== null &&
+          typeof value === 'object' &&
+          !(value instanceof UnreadableString) &&
+          holdsSealed(value)
+            ? UnreadableString.make(await joinSealed(textOf(value), options.workspaceId))
+            : composeValue(value),
+      }))
+    );
     const result = await composeSafe(
       {
         template: workflowTextTemplate,
         inputs: {
           template: UnreadableString.make(input.template),
-          values: Object.entries(input.values).map(([name, value]) => ({
-            name,
-            value: composeValue(value),
-          })),
+          values,
         },
       },
       { workspaceId: options.workspaceId }

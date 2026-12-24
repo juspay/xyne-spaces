@@ -42,6 +42,11 @@ export type ComposeResult =
   | {
       unchanged: false;
       value: UnreadableString;
-      /** Only `workflowExpression`: the result itself when it is a number or true/false (`value` is its text, sealed). */
-      plain?: number | boolean;
+      /**
+       * Only `workflowExpression`: the result itself when it is a number, true/false or nothing
+       * (`null`, or empty text); `value` is its text, sealed.
+       */
+      plain?: number | boolean | null | '';
+      /** Only `workflowExpression`: a list or an object result in its shape, each text in it stored ciphertext. */
+      json?: unknown;
     };
