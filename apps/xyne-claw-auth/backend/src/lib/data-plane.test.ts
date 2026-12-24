@@ -70,7 +70,7 @@ const fakeDb = new Proxy({} as Record<string, unknown>, { get: (_t, k: string) =
 vi.mock("../db.js", () => ({ prisma: fakeDb, asSealedImport: (fn: () => unknown) => fn() }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { textTarget, putText, copyText, deleteTexts, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld } = await import("./data-plane.js");
+const { textTarget, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -92,6 +92,10 @@ let nextRef = 0;
 let onTexts: (path: string, body: Record<string, unknown>) => unknown = () => ({});
 
 /** A data plane that mints ids and remembers what it was sent. */
+/** The leading /command of a task the data plane filled (a job's or an agent's has no text here). */
+let filledCommand: string | undefined;
+const withFilledCommand = <T extends { facts: object }>(task: T): T => (filledCommand ? { ...task, facts: { ...task.facts, command: filledCommand } } : task);
+
 function fakePlane(status = 200) {
   vi.stubGlobal(
     "fetch",
@@ -114,7 +118,7 @@ function fakePlane(status = 200) {
           claimTicket: "discarded",
           expiresAt: 1,
           // A /goal continuation and a card click have no task: the data plane writes it.
-          task: sealed((body["task"] as string | undefined) ?? (body["card"] ? "card click" : `goal turn ${String(body["turn"])}`)),
+          task: withFilledCommand(sealed((body["task"] as string | undefined) ?? (body["card"] ? "card click" : `goal turn ${String(body["turn"])}`))),
           ...(typeof body["context"] === "string" ? { context: sealed(body["context"]) } : {}),
           ...(files ? { files: files.map((f) => f.name) } : {}),
           ...(keys ? { streamKeys: keys.map((k) => ({ keyId: k.id, epk: "e", box: "b" })) } : {}),
@@ -173,7 +177,9 @@ describe("prepareDataPlaneRun", () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ path: "/v1/runs/start", headers: { "x-claw-scope-token": "scope-jwt" }, body: { task: "fix the login bug", context: "ticket text" } });
-    expect(JSON.parse(store.get("claw:data-plane-run:sess-1")!)).toEqual({ runId: "run_1", token: tokenScope, task: run.taskMeta });
+    expect(JSON.parse(store.get("claw:data-plane-run:sess-1")!)).toEqual({ runId: "run_1", token: tokenScope, task: run.taskMeta, context: run.context?.marker });
+    await expect(runInputMarkers("sess-1")).resolves.toEqual({ task: run.task.marker, context: run.context?.marker });
+    await expect(runInputMarkers("none")).resolves.toBeUndefined();
     expect(run.taskMeta.command).toBeUndefined();
     // The runtime reads the replied-to message; the data plane isn't told (that would make it message-bound).
     expect(run.taskMeta.message).toBe("msg-1");
@@ -303,13 +309,13 @@ describe("cancelDataPlaneRun", () => {
 });
 
 describe("a stopped reply's words", () => {
-  it("are kept per run at the stream's end and taken once by the session", async () => {
+  it("are kept per run at the stream's end, for the session and its retried result", async () => {
     fakePlane();
     await prepareDataPlaneRun({ sessionId: "sess-1", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() });
     await markReplyStreaming("run_1");
     await endReplyStream("run_1", [{ kind: "text", partId: "2:0", text: "Half of a sen" }]);
     expect(await takeUnfinished("sess-1")).toEqual([{ kind: "text", partId: "2:0", text: "Half of a sen" }]);
-    expect(await takeUnfinished("sess-1")).toEqual([]);
+    expect(await takeUnfinished("sess-1")).toEqual([{ kind: "text", partId: "2:0", text: "Half of a sen" }]);
   });
 
   it("wait for a stream still open to end", async () => {
@@ -381,6 +387,9 @@ describe("run approvals", () => {
     expect(calls[0]!.body).toEqual({ task: "a page ", transitKeys: [key], deviceSignature: "dev_1.p.s" });
     expect(await approvedRunIn("u1", "chat-1")).toEqual({ runId: "run_1", transitKey: key });
     expect(await approvedRunIn("u1", "chat-2")).toBeUndefined();
+    calls = [];
+    await prepareDataPlaneRun({ sessionId: "s2", scopeToken: "t", tokenScope: convScope(), task: "hi", signedTask: "hi", makeTitle: true, context: undefined, providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s" } });
+    expect(calls[0]!.body).toEqual({ task: "hi", title: true, deviceSignature: "dev_1.p.s" });
   });
 
   it("a sealed chat turn sends its box in place of any text; its command is only the one sent beside it", async () => {
@@ -410,6 +419,20 @@ describe("run approvals", () => {
     expect(calls.at(-1)).toMatchObject({ path: "/v1/runs/title", body: { runId: "run_1" } });
     titleMade = false;
     expect(await sealedTitleOf("s7")).toBeUndefined();
+  });
+
+  it("a scheduled job's run takes the command from the task the data plane filled", async () => {
+    fakePlane();
+    filledCommand = "/dashboard";
+    try {
+      const run = await prepareDataPlaneRun({
+        sessionId: "s8", scopeToken: "t", tokenScope: convScope(), task: "⟦text:t_000000000000000000000001⟧",
+        context: undefined, providerConfigs: undefined, approval: { delegation: { job: "job-1" } },
+      });
+      expect(run.taskMeta).toEqual({ ref: run.task.ref, facts: { chars: expect.any(Number), tokens: 1, empty: false }, command: "/dashboard" });
+    } finally {
+      filledCommand = undefined;
+    }
   });
 
   it("a thread message's run names the message", async () => {
@@ -656,6 +679,11 @@ describe("textTarget", () => {
     ["loop-instruction", { orgId: "o1", commandId: "l1" }, "loop_command_definitions/l1/instruction", { org: "o1", user: "org" }],
     ["loop-judge", { orgId: "o1", commandId: "l1" }, "loop_command_definitions/l1/judge", { org: "o1", user: "org" }],
     ["draft", { orgId: "o1", requestId: "r1", requesterId: "u1" }, "agent_requests/r1", { org: "o1", user: "u1" }],
+    ["request-note", { orgId: "o1", requestId: "r1" }, "agent_requests/r1/note", { org: "o1", user: "org" }],
+    ["schedule-task", { orgId: "o1", jobId: "j1", userId: "u1" }, "scheduled_jobs/j1/task", { org: "o1", user: "u1" }],
+    ["schedule-context", { orgId: "o1", jobId: "j1", userId: "u1" }, "scheduled_jobs/j1/context", { org: "o1", user: "u1" }],
+    ["schedule-label", { orgId: "o1", jobId: "j1", userId: "u1" }, "scheduled_jobs/j1/label", { org: "o1", user: "u1" }],
+    ["rating-comment", { orgId: "o1", agentId: "a1", userId: "u1", runId: "run1" }, "agents/a1/rating/u1/run1", { org: "o1", user: "agent", agent: "a1" }],
   ] as const)("%s → %s", (kind, row, slot, owner) => {
     expect(textTarget(kind, row as never)).toEqual({ kind, slot, owner });
   });
@@ -699,12 +727,41 @@ describe("texts client", () => {
   });
 });
 
+describe("isTextOf", () => {
+  const actor = { orgId: "o1", userId: "u1" };
+  const target = textTarget("memory-file", { orgId: "o1", agentSlug: "helper", userId: "u1", name: "notes.md" });
+  const ask = () => isTextOf(actor, "t_1", target);
+
+  it("is true only for the text of the target's own kind and slot", async () => {
+    fakePlane();
+    onTexts = () => ({ kind: target.kind, slot: target.slot, versions: [] });
+    expect(await ask()).toBe(true);
+    expect(calls.at(-1)).toMatchObject({ path: "/v1/texts/versions", body: { id: "t_1" } });
+    onTexts = () => ({ kind: target.kind, slot: "agent_memory_files/helper/u1/other.md", versions: [] });
+    expect(await ask()).toBe(false);
+    onTexts = () => ({ kind: "agent-prompt", slot: target.slot, versions: [] });
+    expect(await ask()).toBe(false);
+  });
+
+  it("is false for a text the actor may not read or that isn't there, and throws when the data plane can't say", async () => {
+    for (const status of [403, 404]) {
+      fakePlane(status);
+      expect(await ask()).toBe(false);
+    }
+    fakePlane(503);
+    await expect(ask()).rejects.toMatchObject({ status: 503 });
+    fakePlane();
+    onTexts = () => ({ versions: [] });
+    await expect(ask()).rejects.toBeInstanceOf(DataPlaneError);
+  });
+});
+
 describe("sealHeld", () => {
-  it("seals claw-auth's held text for the row's owner, encrypt only, with its reason; empty stays empty", async () => {
+  it("seals claw-auth's held text for the row's owner, encrypt only, with its reason; empty and markers stay", async () => {
     calls.length = 0;
     fakePlane();
-    const out = await sealHeld({ orgId: "o1", userId: "u1", agentId: "a1", conversationId: "c1" }, ["great answer", ""], "rating");
-    expect(out).toEqual([expect.stringMatching(/^⟦ref:r_\d{24}⟧$/), ""]);
+    const out = await sealHeld({ orgId: "o1", userId: "u1", agentId: "a1", conversationId: "c1" }, ["great answer", "", "⟦ref:r_000000000000000000000009⟧"], "rating");
+    expect(out).toEqual([expect.stringMatching(/^⟦ref:r_\d{24}⟧$/), "", "⟦ref:r_000000000000000000000009⟧"]);
     expect(calls).toEqual([expect.objectContaining({ path: "/v1/refs/seal", body: { items: [{ text: "great answer" }], reason: "rating" } })]);
     expect(mint).toHaveBeenLastCalledWith(expect.objectContaining({ orgId: "o1", userId: "u1", agentId: "a1", conversationId: "c1", ops: ["encrypt"] }));
     expect(await sealHeld({ orgId: "o1", userId: "u1" }, [""], "rating")).toEqual([""]);
@@ -797,6 +854,17 @@ describe("ensureText", () => {
       { template: "t", instruction: `⟦text:${ids(1)}@1⟧`, judgeQuestion: `⟦text:${ids(2)}@1⟧`, steps: [{ command: "/a", args: "" }] },
       { template: "t", instruction: `⟦text:${ids(1)}@2⟧`, judgeQuestion: null, steps: [{ command: "/a", args: "x" }] },
     ]);
+  });
+
+  it("finds a job's text and a request's note by the marker their column holds, and nothing in an empty one", async () => {
+    rows["scheduledJob"] = [{ id: "j1", orgId: "o1", task: `⟦text:${ids(1)}⟧`, context: null, label: "" }];
+    rows["agentRequest"] = [{ id: "r1", orgId: "o1", reviewNote: null }];
+    importingPlane();
+    expect(await ensureText("schedule-task", { orgId: "o1", jobId: "j1", userId: "u1" })).toEqual({ id: ids(1) });
+    expect(await ensureText("schedule-context", { orgId: "o1", jobId: "j1", userId: "u1" })).toBeUndefined();
+    expect(await ensureText("schedule-label", { orgId: "o1", jobId: "j1", userId: "u1" })).toBeUndefined();
+    expect(await ensureText("request-note", { orgId: "o1", requestId: "r1" })).toBeUndefined();
+    expect(calls).toHaveLength(0);
   });
 
   it("leaves an empty column and a missing row alone, and gives up when the row keeps changing", async () => {

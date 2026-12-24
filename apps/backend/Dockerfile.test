@@ -34,6 +34,7 @@ COPY packages/crypto/package.json           packages/crypto/
 COPY packages/storage/package.json          packages/storage/
 COPY packages/cache/package.json            packages/cache/
 COPY packages/brain-core/package.json       packages/brain-core/
+COPY packages/redis-iam/package.json        packages/redis-iam/
 COPY packages/litellm-client/package.json   packages/litellm-client/
 COPY packages/orchestrator/package.json     packages/orchestrator/
 COPY packages/file-extract/package.json     packages/file-extract/
@@ -52,10 +53,11 @@ COPY packages/crypto        packages/crypto
 COPY packages/storage       packages/storage
 COPY packages/cache         packages/cache
 COPY packages/brain-core    packages/brain-core
+COPY packages/redis-iam     packages/redis-iam
 COPY packages/litellm-client packages/litellm-client
 COPY packages/orchestrator  packages/orchestrator
 COPY packages/file-extract  packages/file-extract
-RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/crypto --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/brain-core --filter @xyne/litellm-client --filter @xyne/orchestrator --filter @xyne/file-extract run build
+RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/crypto --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/brain-core --filter @xyne/redis-iam --filter @xyne/litellm-client --filter @xyne/orchestrator --filter @xyne/file-extract run build
 COPY apps/backend apps/backend
 RUN ln -s /repo/apps/backend /app
 WORKDIR /repo/apps/backend

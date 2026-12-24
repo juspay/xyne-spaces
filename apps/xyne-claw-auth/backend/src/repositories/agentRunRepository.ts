@@ -3,12 +3,14 @@ import { z } from "zod";
 import type { MessagingChannelKey } from "../surfaces/messaging/plugin.js";
 import { prisma, type AppTransactionClient } from "../db.js";
 import { formatDayIST } from "../lib/ist-time.js";
+import { PLATFORM_TEXT } from "../lib/transit.js";
 import { persistRunStats, summarizeRun, type RunStatsTarget } from "../lib/tool-stats.js";
 import { createLogger } from "../logger.js";
 import { userIdFilter } from "./userIdFilter.js";
 import { rawScope } from "../acl/raw-scope.js";
 import { currentPrincipal, runAs, type Principal } from "../acl/principal.js";
-import { heldOwnerOfRun, sealHeld } from "../lib/data-plane.js";
+import { deleteNamedTexts, heldOwnerOfRun, sealHeld, storeText } from "../lib/data-plane.js";
+import { RUN_ERROR_CLASSES, runErrorClass } from "../lib/run-error-class.js";
 
 const log = createLogger("agent-run");
 
@@ -512,13 +514,39 @@ export function settleRunStatsWrites(): Promise<void> {
   return Promise.all([...inflightRunStats]).then(() => undefined);
 }
 
-/** A rating comment sealed for the run's owner (G4); empty stays null, no run stores nothing. */
-async function sealedRatingComment(where: Prisma.AgentRunWhereInput, comment: string | null | undefined): Promise<string | null> {
-  if (!comment?.trim()) return null;
-  const run = await prisma.agentRun.findFirst({ where, select: { orgId: true, userId: true, agentSlug: true, conversationId: true } });
+/** A rating comment as a stored text (G4) its rater and the agent's editors open; null for none, and a cleared one goes. */
+async function storedRatingComment(where: Prisma.AgentRunWhereInput, comment: string | null | undefined): Promise<string | null> {
+  const run = await prisma.agentRun.findFirst({ where, select: { id: true, orgId: true, userId: true, agentSlug: true, ratingComment: true } });
   if (!run) return null;
-  const [marker] = await sealHeld(await heldOwnerOfRun(run), [comment], "rating");
-  return marker!;
+  const actor = { orgId: run.orgId, userId: run.userId };
+  if (!comment?.trim()) {
+    // The thumb is saved even when the plane can't delete the old comment now.
+    await deleteNamedTexts(actor, [run.ratingComment]).catch((err: unknown) =>
+      log.warn(`[agent-run] old rating comment not deleted run=${run.id}: ${err instanceof Error ? err.message : String(err)}`),
+    );
+    return null;
+  }
+  const { agentId } = await heldOwnerOfRun(run);
+  if (!agentId) return null;
+  return (await storeText(actor, "rating-comment", { ...actor, agentId, runId: run.id }, { plain: comment, reason: "rating" })).marker;
+}
+
+/**
+ * The error and retry-reason texts of a run, sealed for its owner (G4); the columns hold only
+ * their class. A run with no conversation, or a plane that fails, keeps the class and no detail.
+ */
+async function sealedErrorDetails(sessionId: string, texts: Array<string | null | undefined>): Promise<Array<string | null>> {
+  const detail = texts.map((t) => (t && !RUN_ERROR_CLASSES.includes(t) ? t : null));
+  if (detail.every((t) => t === null)) return detail;
+  try {
+    const run = await prisma.agentRun.findFirst({ where: { sessionId }, select: { orgId: true, userId: true, agentSlug: true, conversationId: true } });
+    if (!run?.conversationId) return detail.map(() => null);
+    const markers = await sealHeld(await heldOwnerOfRun(run), detail.filter((t): t is string => t !== null), "held");
+    return detail.map((t) => (t === null ? null : markers.shift()!));
+  } catch (err) {
+    log.warn(`[agent-run] error detail not sealed session=${sessionId}: ${err instanceof Error ? err.message : String(err)}`);
+    return detail.map(() => null);
+  }
 }
 
 export const agentRunRepository = {
@@ -631,15 +659,19 @@ export const agentRunRepository = {
   failIfRunning: async (sessionId: string, error: string) => {
     const res = await prisma.agentRun.updateMany({
       where: { sessionId, status: "running" },
-      data: { status: "failed", error, completedAt: new Date(), currentToolLabel: null },
+      data: { status: "failed", error: runErrorClass(error), completedAt: new Date(), currentToolLabel: null },
     });
     return res.count;
   },
 
-  /** Set a run's task: a sealed chat turn's marker, written once the data plane holds the text
-   *  (lib/chat-run-record.ts recordSealedTask). Returns the rows updated. */
-  setTask: async (sessionId: string, task: string): Promise<number> =>
-    (await prisma.agentRun.updateMany({ where: { sessionId }, data: { task } })).count,
+  /** Set a run's task: its marker, written once the data plane holds the text
+   *  (StartRunInput.onTask), and the /command that text starts with (`metadata.command`).
+   *  Returns the rows updated. */
+  setTask: async (sessionId: string, task: string, command?: string): Promise<number> => {
+    const current = command ? (await prisma.agentRun.findFirst({ where: { sessionId }, select: { metadata: true } }))?.metadata : undefined;
+    const metadata = command ? { ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}), command } : undefined;
+    return (await prisma.agentRun.updateMany({ where: { sessionId }, data: { task, ...(metadata ? { metadata } : {}) } })).count;
+  },
 
   /** Hard-delete one run row. Used only when a chat turn pre-created its run and
    *  the dispatch was then DEFERRED — another worker already owned the
@@ -675,6 +707,10 @@ export const agentRunRepository = {
     // to commit before reading `existing`, guaranteeing finalize sees every
     // persisted invocation. All DB ops use `tx`.
     await flushToolInvocations(sessionId);
+    // Sealing is a network call, so it stays outside the session write lock.
+    const errorClass = input.error ? runErrorClass(input.error) : input.error;
+    const retryClass = input.latency?.lastRetryReason ? runErrorClass(input.latency.lastRetryReason) : null;
+    const [errorDetail, retryDetail] = await sealedErrorDetails(sessionId, [input.error, input.latency?.lastRetryReason]);
     const outcome = await withSessionWriteLock(sessionId, async (tx) => {
     let finalInvocations: unknown[] | undefined;
     // Always merge once the run is finalizing, even if the callback didn't
@@ -714,7 +750,7 @@ export const agentRunRepository = {
       for (const inv of merged) {
         if (inv["status"] === "running") {
           inv["status"] = "completed";
-          if (!inv["result"]) inv["result"] = "(no result — tool end event was not received)";
+          if (!inv["result"]) inv["result"] = PLATFORM_TEXT.toolEndDropped;
         }
       }
       finalInvocations = merged;
@@ -734,6 +770,8 @@ export const agentRunRepository = {
       ...(input.citationReflection ? { citationReflection: input.citationReflection } : {}),
       ...(input.citationTokens ? { citationTokens: input.citationTokens.slice(0, 2000) } : {}),
       ...(llm.dropped > 0 ? { llmCallsDropped: llm.dropped } : {}),
+      ...(errorDetail ? { errorDetail } : {}),
+      ...(retryDetail ? { retryDetail } : {}),
     };
     const existingMetadata = existingRow?.metadata;
     const mergedMetadata = Object.keys(metadataPatch).length > 0
@@ -752,7 +790,7 @@ export const agentRunRepository = {
         status: input.status,
         ...(mergedMetadata ? { metadata: mergedMetadata as Prisma.InputJsonValue } : {}),
         ...(input.result !== undefined ? { result: input.result } : {}),
-        ...(input.error !== undefined ? { error: input.error } : {}),
+        ...(errorClass !== undefined ? { error: errorClass } : {}),
         ...(input.reasoning !== undefined ? { reasoning: input.reasoning } : {}),
         ...(input.provider !== undefined ? { provider: input.provider } : {}),
         ...(modelBackstop ? { model: modelBackstop } : input.model !== undefined ? { model: input.model } : {}),
@@ -780,7 +818,7 @@ export const agentRunRepository = {
           ttftMs: input.latency.firstTurnTtftMs ?? null,
           tokensPerSec: input.latency.tokensPerSec ?? null,
           toolMs: input.latency.toolMs ?? null,
-          lastRetryReason: input.latency.lastRetryReason ?? null,
+          lastRetryReason: retryClass,
         } : {}),
         ...(input.chatMessageId !== undefined ? { chatMessageId: input.chatMessageId } : {}),
         completedAt,
@@ -795,7 +833,7 @@ export const agentRunRepository = {
             userId: existingRow.userId,
             agentSlug: existingRow.agentSlug,
             completedAt,
-            error: input.error ?? null,
+            error: errorClass ?? null,
             model: modelBackstop ?? input.model ?? existingRow.model ?? null,
           },
           invocations: cleanInvocations ?? [],
@@ -812,7 +850,7 @@ export const agentRunRepository = {
       ...(existingRow?.agentSlug ? { agentSlug: existingRow.agentSlug } : {}),
       ...(input.fastMode !== undefined ? { fastMode: input.fastMode === true } : {}),
       status: input.status,
-      ...(input.error ? { error: String(input.error).slice(0, 500) } : {}),
+      ...(errorClass ? { error: errorClass } : {}),
       toolsUsedCount: input.toolsUsed?.length ?? 0,
       totalMs: input.latency?.totalMs ?? null,
       llmTotalMs: input.latency?.llmTotalMs ?? null,
@@ -840,7 +878,7 @@ export const agentRunRepository = {
 
   rate: async (sessionId: string, userIds: string | string[], rating: "up" | "down", comment?: string | null) => {
     const where = { sessionId, ...userIdFilter(userIds) };
-    return prisma.agentRun.updateMany({ where, data: { rating, ratingComment: await sealedRatingComment(where, comment), ratedAt: new Date() } });
+    return prisma.agentRun.updateMany({ where, data: { rating, ratingComment: await storedRatingComment(where, comment), ratedAt: new Date() } });
   },
 
   // Rate by the assistant ChatMessage the run produced. Preferred by the Spaces
@@ -855,7 +893,7 @@ export const agentRunRepository = {
     comment?: string | null,
   ) => {
     const where = { chatMessageId, ...userIdFilter(userIds) };
-    return prisma.agentRun.updateMany({ where, data: { rating, ratingComment: await sealedRatingComment(where, comment), ratedAt: new Date() } });
+    return prisma.agentRun.updateMany({ where, data: { rating, ratingComment: await storedRatingComment(where, comment), ratedAt: new Date() } });
   },
 
   appendToolInvocation: (sessionId: string, invocation: unknown): Promise<void> =>

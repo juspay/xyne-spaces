@@ -6,37 +6,26 @@ import { getRequesterId, getOrgId, getAgentEditAccess, isAgentAdmin, requireRequ
 import { getRequesterAliases, matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
 import { userIdAliasesFor } from "../lib/users-jit.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
-import { requireAgentRun } from "../middleware/require-auth.js";
+import { requireAgentRun, verifiedUser } from "../middleware/require-auth.js";
+import { revealForDelivery } from "../lib/reveal-answer.js";
+import { citationTokensOf } from "../lib/data-plane.js";
 import { renderClaudeCodeJsonl, renderMarkdown, renderClaudeProjectZip, type SessionExportRun } from "../lib/session-export.js";
 import { prisma } from "../db.js";
-import { spacesBot } from "../surfaces/spaces/client.js";
-import { getDmChannelForUserAndAgent } from "../lib/spaces-db.js";
-import { gcsService } from "../services/storageService.js";
 import { withoutRunText } from "../lib/metric-sessions.js";
 import { asyncHandler, ok, badRequest, forbidden, notFound } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
-import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { guard } from "../acl/guard.js";
 import { addGrant, principalOf, type Principal } from "../acl/principal.js";
 import { edit, exportOf, see } from "../acl/policies/agent.js";
 import { agentView, orgView, own } from "../acl/policies/agent-run.js";
 import { read } from "../acl/policies/conversation.js";
-import { channel } from "../acl/policies/spaces-target.js";
 const log = createLogger("runs");
 const SEALED_IN_CLAW = "[sealed: open in Claw]";
 
 const router = Router();
 /** Routes a running agent calls for its user; mounted under /internal/runs. */
 const internalRouter = Router();
-
-function truncateForShare(value: string, maxChars: number, note: string): string {
-  return value.length <= maxChars ? value : `${value.slice(0, maxChars)}\n\n_${note}_`;
-}
-
-function quoteMarkdown(value: string): string {
-  return value.split(/\r?\n/).map((line) => `> ${line}`).join("\n");
-}
 
 /**
  * Run text is the run's own person's: other users' rows in a listing keep metadata only. An
@@ -500,150 +489,21 @@ router.get("/:sessionId", guard({ who: ["user"], params: { sessionId: own } }), 
       res.status(403).json({ success: false, error: "Forbidden" });
       return;
     }
-    res.json({ success: true, data: (await agentRunRepository.withOpenScope([run])).map(withChatLink)[0] });
-  } catch (err) {
-    log.error("[runs] get error:", err);
-    res.status(500).json({ success: false, error: "Internal server error" });
-  }
-});
-
-// POST /runs/:sessionId/share — promote an offline CLI session into Spaces.
-router.post("/:sessionId/share", guard({ who: ["user"], params: { sessionId: own }, body: { channelId: channel } }), async (req: Request<{ sessionId: string }>, res: Response) => {
-  const { sessionId } = req.params;
-  try {
-    const requesterId = getRequesterId(req);
-    if (!requesterId) {
-      res.status(401).json({ success: false, error: "Unauthorized" });
-      return;
-    }
-
-    const run = await prisma.agentRun.findUnique({ where: { sessionId } });
-    if (!run) {
-      res.status(404).json({ success: false, error: "Run not found" });
-      return;
-    }
-    if (!matchesAuthenticatedUserId(req, run.userId)) {
-      res.status(403).json({ success: false, error: "Forbidden" });
-      return;
-    }
-
-    const body = (req.body ?? {}) as { channelId?: unknown; deliverTo?: unknown; task?: unknown; result?: unknown };
-    // The run's text is markers (G4): the sharer's browser opens it and sends it here.
-    if (typeof body.task !== "string" || (body.result !== undefined && typeof body.result !== "string")) {
-      res.status(400).json({ success: false, error: "Open the run in the browser and send its task and result", code: "share-from-browser" });
-      return;
-    }
-    const channelId = typeof body.channelId === "string" && body.channelId.trim()
-      ? body.channelId.trim()
-      : undefined;
-    const deliverTo = body.deliverTo;
-    if (!channelId && deliverTo !== "dm") {
-      res.status(400).json({ success: false, error: "channelId or deliverTo='dm' is required" });
-      return;
-    }
-    if (deliverTo !== undefined && deliverTo !== "dm") {
-      res.status(400).json({ success: false, error: "deliverTo must be 'dm'" });
-      return;
-    }
-
-    const agent = await prisma.agent.findUnique({
-      where: { orgId_slug: { orgId: run.orgId, slug: run.agentSlug } },
-      select: {
-        id: true,
-        name: true,
-        spacesAppId: true,
-      },
-    });
-    // The run carries no Spaces workspace: post in the agent's only workspace.
-    const bot: BotRef | null = agent ? { clawAgentId: agent.id, workspaceId: null } : null;
-    const botAuth = bot ? await getAgentBotAuth(bot.clawAgentId, bot.workspaceId) : null;
-    if (!agent || !bot || !botAuth || !agent.spacesAppId) {
-      res.status(409).json({
-        success: false,
-        error: `Agent "${run.agentSlug}" is not added to a single Xyne Spaces workspace`,
-      });
-      return;
-    }
-
-    let targetChannelId = channelId;
-    if (!targetChannelId && deliverTo === "dm") {
-      targetChannelId = await getDmChannelForUserAndAgent(requesterId, agent.id) ?? undefined;
-      if (!targetChannelId) {
-        res.status(409).json({
-          success: false,
-          error: `Could not resolve an existing Xyne Spaces DM with agent "${run.agentSlug}"`,
-        });
+    const data = (await agentRunRepository.withOpenScope([run])).map(withChatLink)[0]!;
+    // Spaces (by its delegation token) can't open markers: its answer is revealed in memory.
+    if (verifiedUser(req)?.via === "delegation" && data.result) {
+      try {
+        data.result = (await revealForDelivery(run.sessionId, { result: data.result, citationTokens: citationTokensOf(run.metadata) })).result;
+      } catch (err) {
+        // Not the marker: Spaces would take it as the answer. A 503 has it poll again.
+        log.warn(`[runs] answer reveal failed for sessionId=${run.sessionId}:`, errMsg(err));
+        res.status(503).json({ success: false, error: "try again" });
         return;
       }
     }
-
-    const result = truncateForShare(body.result || "(Session completed with no result.)", 4_000, "Result truncated for sharing");
-    const originalTask = truncateForShare(body.task, 500, "Original task truncated");
-    const markdownText = [
-      `Continuing a session started offline with ${agent.name}`,
-      result,
-      quoteMarkdown(`Original task\n${originalTask}`),
-    ].join("\n\n");
-
-    const postResult = await spacesBot("chat/postMessage", { body: {
-      channelId: targetChannelId,
-      markdownText,
-      userId: botAuth.botUserId,
-      metadata: { contentFormat: "markdown" },
-    } }, bot);
-    const newConversationId = postResult.conversationId;
-    const messageId = postResult.messageId;
-    if (!newConversationId || !messageId) {
-      throw new Error("Spaces postMessage response did not include conversationId and messageId");
-    }
-
-    let continuity = false;
-    if (!run.conversationId) {
-      log.warn(`[runs/share] no source conversation sessionId=${sessionId} agent=${run.agentSlug}`);
-    } else {
-      const sourcePrefix = `claw-sessions/${run.conversationId}_${run.agentSlug}/`;
-      const destinationPrefix = `claw-sessions/${newConversationId}_${run.agentSlug}/`;
-      try {
-        const sourceObjects = (await gcsService.listFiles(sourcePrefix)).filter((name) => {
-          const relativePath = name.slice(sourcePrefix.length);
-          return relativePath.length > 0 && !relativePath.startsWith("debug/");
-        });
-        if (sourceObjects.length === 0) {
-          log.warn(`[runs/share] session archive missing sessionId=${sessionId} source=${sourcePrefix}`);
-        } else {
-          for (const sourceObject of sourceObjects) {
-            const relativePath = sourceObject.slice(sourcePrefix.length);
-            const content = await gcsService.getFileBuffer(sourceObject);
-            const metadata = await gcsService.getMetadata(sourceObject);
-            await gcsService.uploadFile(
-              content,
-              `${destinationPrefix}${relativePath}`,
-              metadata.contentType ?? "application/octet-stream",
-            );
-          }
-          continuity = true;
-        }
-      } catch (err) {
-        log.warn(
-          `[runs/share] continuity copy failed sessionId=${sessionId} agent=${run.agentSlug}: ${errMsg(err)}`,
-        );
-      }
-    }
-
-    log.info(
-      `[runs/share] shared sessionId=${sessionId} agent=${run.agentSlug} target=${deliverTo === "dm" && !channelId ? "dm:" : "channel:"}${targetChannelId} by-user=${requesterId} continuity=${continuity}`,
-    );
-    res.json({
-      success: true,
-      data: {
-        channelId: targetChannelId,
-        conversationId: newConversationId,
-        messageId,
-        continuity,
-      },
-    });
+    res.json({ success: true, data });
   } catch (err) {
-    log.error(`[runs/share] error sessionId=${sessionId}:`, err);
+    log.error("[runs] get error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
 });

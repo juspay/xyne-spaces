@@ -49,6 +49,15 @@ describe("listScheduledJobs", () => {
     expect(out).not.toContain("job_cancelled");
   });
 
+  it("never hands a sealed name or task to the model", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ success: true, data: [{ id: "job_1", label: "⟦text:t_0123456789abcdef01234567⟧", type: "cron", status: "active", cronExpression: "0 9 * * *", task: "⟦text:t_89abcdef0123456701234567⟧" }] }),
+    );
+    const out = await listScheduledJobs({ ...baseOpts, fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(out).toContain('jobId: job_1 | (name sealed) | active | cron "0 9 * * *"');
+    expect(out).not.toContain("⟦");
+  });
+
   it("includes inactive jobs when asked", async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse({ success: true, data: [{ id: "job_cancelled", status: "cancelled", type: "cron" }] }),

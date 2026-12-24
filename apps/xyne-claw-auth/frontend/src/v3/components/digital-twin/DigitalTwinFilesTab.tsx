@@ -15,6 +15,8 @@ import {
   synthesizeDigitalTwin,
   type DigitalTwinMemoryFile,
 } from "../../../lib/api";
+import { hasAnyMarker } from "../../../lib/transit";
+import { SealedText } from "../DevicesCard";
 
 const SERIF = { fontFamily: "var(--comp-font-serif)" } as const;
 
@@ -282,9 +284,11 @@ export function DigitalTwinFilesTab({ userId, onBack }: Props) {
               </div>
             </div>
 
+            <SealedText value={current.content} className="px-[24px] pt-[12px]" />
             <textarea
-              value={draft}
+              value={hasAnyMarker(draft) ? "" : draft}
               onChange={(e) => setDraft(e.target.value)}
+              readOnly={hasAnyMarker(current.content)}
               spellCheck={false}
               placeholder="Write this persona file in markdown…"
               className="min-h-0 flex-1 resize-none bg-xyne-surface px-[24px] py-[18px] font-mono text-[13px] leading-relaxed text-xyne-fg-primary outline-none placeholder:text-xyne-fg-muted"

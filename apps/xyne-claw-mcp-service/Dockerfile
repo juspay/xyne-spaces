@@ -36,6 +36,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY patches ./patches
 COPY packages/kata-sdk/package.json             packages/kata-sdk/
 COPY packages/icons/package.json                packages/icons/
+COPY packages/redis-iam/package.json            packages/redis-iam/
 COPY packages/xyne-claw-shared/package.json     packages/xyne-claw-shared/
 COPY packages/brain-core/package.json            packages/brain-core/
 COPY packages/xyne-claw-mcp-common/package.json packages/xyne-claw-mcp-common/
@@ -45,14 +46,15 @@ RUN pnpm install --frozen-lockfile --prod=false --ignore-scripts --filter xyne-c
 
 COPY packages/kata-sdk             packages/kata-sdk
 COPY packages/icons                packages/icons
+COPY packages/redis-iam            packages/redis-iam
 COPY packages/xyne-claw-shared     packages/xyne-claw-shared
 COPY packages/brain-core           packages/brain-core
 COPY packages/xyne-claw-mcp-common packages/xyne-claw-mcp-common
 COPY apps/xyne-claw-mcp-service    apps/xyne-claw-mcp-service
 
 # --ignore-scripts skipped its prepare build; the bundle and the typecheck read @xyne/icons
-# from dist/ (xyne-claw-shared no longer depends on @xyne/shared, spec or transform).
-RUN pnpm --filter @xyne/icons run build
+# and @xyne/redis-iam from dist/ (xyne-claw-shared no longer depends on @xyne/shared, spec or transform).
+RUN pnpm --filter @xyne/icons --filter @xyne/redis-iam run build
 RUN pnpm --filter @xyne/brain-core run build
 WORKDIR /repo/apps/xyne-claw-mcp-service
 RUN npx tsc --noEmit

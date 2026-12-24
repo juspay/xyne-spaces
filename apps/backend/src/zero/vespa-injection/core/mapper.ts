@@ -2,7 +2,7 @@ import { readCanvasContent } from '@/utils/canvasContentWriter';
 import type { CanvasBlob } from '@xyne/crypto/canvasBlob';
 import { extractMentionsFromContent } from '@/utils/mentionUtils';
 import { extractChannelMentions, extractGroupMentions } from '@/utils/mentionParser';
-import { appSchema, callSchema, channelSchema, InsertDocument, mailSchema, messageSchema, projectSchema, schemaToDocType, SubApp, ticketSchema, userSchema, VespaAppDocument, VespaCallDocument, VespaChatContainerDocument, VespaChatMessageDocument, VespaDocType, VespaFileDocument, VespaMailDocument, VespaProjectDocument, VespaSchema, VespaTicketDocument, samTranscriptSchema } from '@/vespa/src/types';
+import { appSchema, callSchema, channelSchema, InsertDocument, mailSchema, messageSchema, projectSchema, schemaToDocType, SubApp, ticketSchema, userSchema, VespaAppDocument, VespaCallDocument, VespaChatContainerDocument, VespaChatMessageDocument, VespaDocType, VespaFileDocument, VespaMailDocument, VespaProjectDocument, VespaSchema, VespaTicketDocument } from '@/vespa/src/types';
 import type { InsertValue } from '@rocicorp/zero';
 import {
   CallType,
@@ -1623,8 +1623,6 @@ export const mapBySchema = async (
         return mapEmail(args as unknown as Email, workspaceId, orgId);
       case appSchema:
         return mapApp(args as Apps);
-      case samTranscriptSchema:
-        throw new Error(`${schemaName}: SAM transcripts must be queued with pre-transformed data. Pass the document via vespaQueue.addJob({ data: vespaDocument }).`);
       default:
         throw new Error(`Unknown schema: ${schemaName}`);
     }
@@ -1749,9 +1747,6 @@ export const fetchDataBySchema = async (
       return await db.apps.findUnique({
         where: { id: docId },
       });
-
-    case samTranscriptSchema:
-      throw new Error(`${schema}: SAM transcripts have no DB table. Pass pre-transformed data via vespaQueue.addJob({ data: vespaDocument }).`);
 
     default:
       throw new Error(`Unknown schema: ${schema}`);

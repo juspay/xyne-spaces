@@ -27,7 +27,7 @@ import {
 } from "../lib/data-plane.js";
 import { getAgentEditAccess, getOrgId, getRequesterId, isAgentAdmin } from "../middleware/agent-acl.js";
 import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
-import { skillRepository, subagentDefinitionRepository } from "../repositories/index.js";
+import { agentRepository, agentRequestRepository, skillRepository, subagentDefinitionRepository } from "../repositories/index.js";
 import { normalizeSkillRelativePath } from "../repositories/skillRepository.js";
 import { MEMORY_FILE_NAME_RE } from "../services/agentMemoryFiles.js";
 import { guard } from "../acl/guard.js";
@@ -63,7 +63,7 @@ export function textSource(req: Request, input: TextInput, mobile = false): { so
 const Id = z.string().min(1).max(128);
 const IntakeBody = z
   .object({
-    kind: z.enum(TEXT_KINDS).exclude(["draft"]),
+    kind: z.enum(TEXT_KINDS).exclude(["draft", "rating-comment"]),
     for: z
       .object({
         agentSlug: Id.optional(),
@@ -76,6 +76,10 @@ const IntakeBody = z
         projectId: Id.optional(),
         memoryFile: z.object({ agentSlug: Id, name: z.string().regex(MEMORY_FILE_NAME_RE), shared: z.boolean() }).strict().optional(),
         loopCommandId: Id.optional(),
+        /** request-note: the pending request the note decides. */
+        requestId: Id.optional(),
+        /** schedule-*: the job (with `create`, the row id its first text was given: all three texts of a new job share it). */
+        scheduledJobId: Id.optional(),
       })
       .strict()
       .default({}),
@@ -85,7 +89,8 @@ const IntakeBody = z
 type IntakeBody = z.infer<typeof IntakeBody>;
 
 /** An id for a row a create call makes (Prisma's cuid shape is not required: any unique string). */
-const newRowId = () => `c${randomBytes(12).toString("hex")}`;
+export const newRowId = () => `c${randomBytes(12).toString("hex")}`;
+export const ROW_ID = /^c[0-9a-f]{24}$/;
 
 type Resolved = { target: TextTarget; current?: unknown; rowId?: string };
 
@@ -166,6 +171,23 @@ async function resolveIntake(body: IntakeBody, orgId: string, userId: string, al
       if (!access.canEdit && !(await isAgentAdmin(userId, orgId))) throw forbidden("Only the agent's owner, its editors or an agent admin can edit its shared files");
       const row = await prisma.agentMemoryFile.findFirst({ where: { orgId, agentSlug, userId: null, name }, select: { content: true } });
       return { target: textTarget(kind, { orgId, agentSlug, userId: null, name, agentId: access.agent.id }), current: row?.content };
+    }
+    case "request-note": {
+      const request = await agentRequestRepository.findById(need(f.requestId, "requestId", kind));
+      if (!request || request.orgId !== orgId || request.status !== "pending") throw notFound("Request not found");
+      // An admin decides any request; a clone request's source agent's owner decides that one.
+      const source = request.requestType === "clone" && request.agentId ? await agentRepository.findById(request.agentId) : null;
+      if (!aliases.includes(source?.ownerUserId ?? "") && !(await isAgentAdmin(userId, orgId))) throw forbidden("Only an agent admin, or the owner of a clone request's source agent, can decide it");
+      return { target: textTarget(kind, { orgId, requestId: request.id }), current: request.reviewNote };
+    }
+    case "schedule-task":
+    case "schedule-context":
+    case "schedule-label": {
+      const given = f.scheduledJobId;
+      if (create) return given && ROW_ID.test(given) ? { target: textTarget(kind, { orgId, jobId: given, userId }), rowId: given } : fresh((jobId) => textTarget(kind, { orgId, jobId, userId }));
+      const row = await prisma.scheduledJob.findFirst({ where: { id: need(given, "scheduledJobId", kind), orgId }, select: { id: true, userId: true, task: true, context: true, label: true } });
+      if (!row || !aliases.includes(row.userId)) throw notFound("Scheduled job not found");
+      return { target: textTarget(kind, { orgId, jobId: row.id, userId: row.userId }), current: row[kind.slice("schedule-".length) as "task" | "context" | "label"] };
     }
     case "loop-instruction":
     case "loop-judge": {

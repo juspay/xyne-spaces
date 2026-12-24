@@ -1,6 +1,6 @@
 import { detectStall, firstTokenLimitMs } from "./stall-check.js";
 import { hasMarker } from "./markers.js";
-import { checkReplyFormatAnywhere, extractToolCall, learnRefFacts, matchCounts, REPLY_STEP_HEADER, putTexts, requireRun, sealToolResults, takeToolCard } from "./data-plane.js";
+import { checkReplyFormatAnywhere, currentDataPlaneRun, extractToolCall, learnRefFacts, matchCounts, REPLY_STEP_HEADER, putTexts, requireRun, sealCardlessEnd, sealToolResults, takeToolCard } from "./data-plane.js";
 import {
   createAgentSession,
   AuthStorage,
@@ -2906,9 +2906,10 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       log.info(`[agent] Tool call: ${event.toolName} argCount=${Object.keys(event.args ?? {}).length} argKeys=[${Object.keys(event.args ?? {}).join(",")}]`);
       inflightCalls.set(event.toolCallId, { toolName: event.toolName, args: event.args, startedAt: Date.now() });
       turnParts.tool(event.toolCallId);
+      // No args here: the end event carries the sealed ones.
       pushDebugEvent("tool_execution_start", {
         toolName: event.toolName,
-        args: cloneForDebug(event.args),
+        args: {},
       }, {
         toolCallId: event.toolCallId,
         turn: latency.llmTurns + 1,
@@ -2970,9 +2971,9 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         // and MAX_TOOL_INVOCATIONS in agentRunRepository bounds the row count, so
         // the full invocation set is persisted verbatim.
         // The card is the sealed copy sealToolResults made at the tool's end: markers, sealed
-        // citations and debug, and facts. A tool it didn't wrap leaves only the history copy.
+        // citations and debug, and facts. A call without one is sealed below before it is sent.
         const card = takeToolCard(event.toolCallId);
-        const fullResult = coerceResult(card?.result ?? event.result);
+        const fullResult = card ? coerceResult(card.result) : "";
         takeCitations(event.toolCallId);
         takeDebug(event.toolCallId);
         const citations = card?.citations;
@@ -2998,26 +2999,37 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           ...(bgTask ? { background: true, backgroundState: "running" as const, backgroundTaskId: bgTask.taskId } : {}),
         };
         toolInvocations.push(inv);
-        // Stream the invocation to xyne-claw-auth so Control Center watchers see tools populate live
-        pushInvocation(progressUrl, sessionId ?? conversationId ?? "unknown", inv);
-        mirrorToCaller?.(inv);
-        pushDebugEvent("tool_execution_end", {
-          toolName: event.toolName,
-          args: cloneForDebug(started.args),
-          result: fullResult,
-          isError: event.isError,
-          durationMs: inv.durationMs,
-          // Out-of-band debug payload (currently kb-search / spaces-search YQL).
-          // Included here so the live debugger panel renders it alongside
-          // args/result without waiting for the persisted ToolInvocation row.
-          ...(debug ? { debug } : {}),
-        }, {
-          toolCallId: event.toolCallId,
-          turn: latency.llmTurns + 1,
-          ...((event as { subagentName?: string }).subagentName ? { subagentName: (event as { subagentName?: string }).subagentName } : {}),
-          ...((event as { parentToolCallId?: string }).parentToolCallId ? { parentToolCallId: (event as { parentToolCallId?: string }).parentToolCallId } : {}),
-        });
-        queueDebugPartialFlush();
+        const turn = latency.llmTurns + 1;
+        const publish = () => {
+          // Stream the invocation to xyne-claw-auth so Control Center watchers see tools populate live
+          pushInvocation(progressUrl, sessionId ?? conversationId ?? "unknown", inv);
+          mirrorToCaller?.(inv);
+          pushDebugEvent("tool_execution_end", {
+            toolName: event.toolName,
+            args: inv.args,
+            result: inv.result,
+            isError: event.isError,
+            durationMs: inv.durationMs,
+            // Out-of-band debug payload (currently kb-search / spaces-search YQL).
+            // Included here so the live debugger panel renders it alongside
+            // args/result without waiting for the persisted ToolInvocation row.
+            ...(debug ? { debug } : {}),
+          }, {
+            toolCallId: event.toolCallId,
+            turn,
+            ...((event as { subagentName?: string }).subagentName ? { subagentName: (event as { subagentName?: string }).subagentName } : {}),
+            ...((event as { parentToolCallId?: string }).parentToolCallId ? { parentToolCallId: (event as { parentToolCallId?: string }).parentToolCallId } : {}),
+          });
+          queueDebugPartialFlush();
+        };
+        if (card) publish();
+        else {
+          // Sent once sealed; if the seal fails, with no result rather than the plain one.
+          void sealCardlessEnd(event.toolName, event.toolCallId, started.args, event.result, event.isError)
+            .then((sealed) => Object.assign(inv, { args: sealed.args, result: coerceResult(sealed.result), facts: sealed.facts }))
+            .catch((err: unknown) => log.warn(`[agent] card-less tool result not sealed (${event.toolName}): ${err instanceof Error ? err.message : String(err)}`))
+            .finally(publish);
+        }
       }
       inflightCalls.delete(event.toolCallId);
       if (inflightCalls.size === 0) {
@@ -4081,6 +4093,9 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     }
     throw new ProviderTerminalError(provider ?? "spaces", lastTurnErrorDetail);
   }
+  // Card-less tool ends (also a subagent's) fill in their invocations once sealed: the result waits for them.
+  const held = currentDataPlaneRun()?.holds;
+  if (held?.size) await Promise.allSettled([...held]);
   const parts = turnParts.finish();
   const llmCallSeries = llmTurnRecorder.snapshot();
   return { text, toolsUsed, toolInvocations, tokenUsage, latency: latencyMetrics, sessionClfTokens, ...(streamedReasoning ? { reasoning: streamedReasoning } : {}), ...(parts.length > 0 ? { parts } : {}), ...(twinDeliverRef?.value !== undefined ? { twinDelivery: twinDeliverRef.value } : {}), ...(citationReflectionOutcome ? { citationReflection: citationReflectionOutcome } : {}), ...(llmCallSeries ? { llmCalls: llmCallSeries } : {}), ...(model.id ? { model: model.id } : {}) };

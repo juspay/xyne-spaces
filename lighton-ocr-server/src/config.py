@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +55,9 @@ def _bool_env(name: str, default: bool, aliases: Iterable[str] = ()) -> bool:
     return raw.lower() in {"1", "true", "yes", "on"}
 
 
+_REDIS_IAM_AUTH: bool = _bool_env("REDIS_IAM_AUTH", False)
+
+
 def _redis_url() -> str:
     explicit = _env("REDIS_URL")
     if explicit:
@@ -61,9 +65,9 @@ def _redis_url() -> str:
     host = _env("REDIS_HOST", "redis")
     port = _env("REDIS_PORT", "6379")
     password = _env("REDIS_PASSWORD")
-    tls = _bool_env("REDIS_TLS", False)
+    tls = _bool_env("REDIS_TLS", False) or _REDIS_IAM_AUTH
     scheme = "rediss" if tls else "redis"
-    auth = f":{password}@" if password else ""
+    auth = f":{password}@" if password and not _REDIS_IAM_AUTH else ""
     return f"{scheme}://{auth}{host}:{port}/0"
 
 
@@ -217,7 +221,16 @@ class Settings:
     @property
     def redis_client_kwargs(self) -> dict:
         kwargs: dict = {"decode_responses": True}
-        if _REDIS_TLS:
+        if _REDIS_IAM_AUTH:
+            from redis_iam import IamCredentialProvider
+
+            ca = base64.b64decode(_env("REDIS_TLS_CA")).decode(errors="replace")
+            if "BEGIN CERTIFICATE" not in ca or not self.redis_url.startswith("rediss://"):
+                raise ValueError("REDIS_IAM_AUTH needs REDIS_TLS_CA (base64 of the CA PEM) and a rediss:// server")
+            kwargs["credential_provider"] = IamCredentialProvider()
+            # The CA signs this one instance only, so its signature is the check; clients connect by IP.
+            kwargs.update(ssl_cert_reqs="required", ssl_ca_data=ca, ssl_check_hostname=False)
+        elif _REDIS_TLS:
             kwargs["ssl_cert_reqs"] = "none"
         return kwargs
 

@@ -1,5 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { PencilEditLine, Share01 } from '@xyne/icons';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import type { Skill } from '@/services/claw/clawSkillsTypes';
 import { Pill } from '../../../shared/primitives/Pill';
@@ -124,11 +125,23 @@ export function SkillOverviewTabV2({
         <DetailSection label='Sharing' info='Ask an admin to make this skill available to everyone'>
           <DetailCard>
             <div className='flex w-full items-center gap-3 p-4'>
-              <span className='min-w-0 flex-1 text-sm leading-5 text-foreground/60'>
-                {actions.declined
-                  ? `Not approved${actions.declined.note ? `: ${actions.declined.note}` : ''}`
-                  : 'This skill is personal. An admin can share it with the whole org.'}
-              </span>
+              <div className='min-w-0 flex-1 text-sm leading-5 text-foreground/60'>
+                {actions.declined ? (
+                  <>
+                    Not approved
+                    {actions.declined.note ? (
+                      <>
+                        :{' '}
+                        <ClawSealedText value={actions.declined.note}>
+                          {actions.declined.note}
+                        </ClawSealedText>
+                      </>
+                    ) : null}
+                  </>
+                ) : (
+                  'This skill is personal. An admin can share it with the whole org.'
+                )}
+              </div>
               {actions.requested ? (
                 <Pill tone='warning' size='md'>
                   Requested

@@ -10,6 +10,7 @@ import {
   CheckIcon,
 } from "@phosphor-icons/react";
 import type { AgentRunListItem } from "../../../lib/api";
+import { runTaskText } from "../../../lib/types";
 import { runOwnerLabel, triggerLabel, shortSessionId } from "../../lib/runFormat";
 import { formatTimeAgo, formatDuration, truncate } from "../home/homeUtils";
 
@@ -147,7 +148,7 @@ export function RunRow({
             </span>
           )}
           <span className="truncate text-[13px] font-medium text-xyne-fg-primary">
-            {truncate(run.task, 80)}
+            {truncate(runTaskText(run.task), 80)}
           </span>
         </div>
         <div className="flex items-center flex-wrap gap-x-1.5 text-[11px] text-xyne-fg-tertiary">

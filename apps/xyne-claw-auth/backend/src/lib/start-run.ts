@@ -433,12 +433,12 @@ export interface StartRunInput {
   headerOrgId?: string | undefined;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
   /**
-   * For a turn the browser sealed: called once the data plane has started the run and before it
-   * is dispatched, with the marker the text is kept under. The caller writes it where it wrote
-   * the text's place; a throw stops the run.
+   * Called once the data plane has started the run and before it is dispatched, with the marker
+   * the task is kept under and the /command its text starts with. The caller writes them into the
+   * rows it wrote before the start; a throw stops the run. Required for a turn the browser sealed.
    */
-  onTaskSealed?: ((marker: string) => Promise<void>) | undefined;
-  /** For a turn the browser sealed in a chat with no title: the data plane makes one from the text (services/chatTitleClient.ts). */
+  onTask?: ((marker: string, command?: string) => Promise<void>) | undefined;
+  /** For a device-signed turn in a chat with no title: the data plane makes one from the text (services/chatTitleClient.ts). */
   makeTitle?: boolean | undefined;
   /** The desk canvas the run generates (`desk-canvas-<id>`): its row, which binds the canvas, is
    *  written before the run is dispatched. */
@@ -446,7 +446,7 @@ export interface StartRunInput {
 }
 
 export type StartRunResult =
-  | { ok: true; sessionId: string; queued?: boolean; queuePosition?: number }
+  | { ok: true; sessionId: string; task: string; queued?: boolean; queuePosition?: number }
   | { ok: false; status: number; code?: string; error: string };
 
 export interface PreparedRun {
@@ -475,6 +475,8 @@ export interface PreparedRun {
   /** The workspace the run is in (its token's `ws`). */
   workspaceId: string | undefined;
   canvasConversationId: string | undefined;
+  /** The /command the task starts with, as the data plane read it from the text it filled. */
+  command: string | undefined;
 }
 
 export type PrepareRunResult =
@@ -495,11 +497,12 @@ function runRow(prepared: PreparedRun, sessionId: string): RunRowInput {
     ...(prepared.effectiveChannelId ? { channelId: prepared.effectiveChannelId } : {}),
     ...(prepared.projectId ? { projectId: prepared.projectId } : {}),
     ...(prepared.projectName ? { projectName: prepared.projectName } : {}),
-    ...(prepared.externalResultCallback || sdlcContext
+    ...(prepared.externalResultCallback || sdlcContext || prepared.command
       ? {
           metadata: {
             ...(prepared.externalResultCallback ? { externalResultCallback: prepared.externalResultCallback } : {}),
             ...(sdlcContext ? { sdlcContext } : {}),
+            ...(prepared.command ? { command: prepared.command } : {}),
           },
         }
       : {}),
@@ -1260,7 +1263,8 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         tokenScope,
         task: task.trim(),
         ...(signed && "task" in signed ? { signedTask: signed.task } : {}),
-        ...(sealedTask ? { sealedTask, makeTitle: input.makeTitle } : {}),
+        ...(sealedTask ? { sealedTask } : {}),
+        ...(input.makeTitle ? { makeTitle: true } : {}),
         ...(taskCommand ? { command: taskCommand } : {}),
         ...(input.replyToMessage ? { message: input.replyToMessage } : {}),
         context: mergedContext,
@@ -1293,19 +1297,18 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       }
       return { ok: false, status: 503, error: "Could not start the run" };
     }
-    // A sealed turn's rows hold no text yet: they get the marker before the run is dispatched,
-    // and a run whose rows weren't written doesn't run.
-    if (sealedTask) {
+    // Rows hold the run's marker, never its text: a caller's rows get it before the run is
+    // dispatched, and a run whose rows weren't written doesn't run.
+    if (sealedTask || input.onTask) {
       try {
-        if (!input.onTaskSealed) throw new Error("no rows to record the sealed task in");
-        await input.onTaskSealed(dataPlaneRun.task.marker);
+        if (!input.onTask) throw new Error("no rows to record the sealed task in");
+        await input.onTask(dataPlaneRun.task.marker, dataPlaneRun.taskMeta.command);
       } catch (err) {
-        log.error(`[run] sealed task not recorded session=${sessionId}: ${errMsg(err)}`);
+        log.error(`[run] task not recorded session=${sessionId}: ${errMsg(err)}`);
         await cancelDataPlaneRun(sessionId);
         return { ok: false, status: 500, error: "Could not start the run" };
       }
     }
-    const recordedTask = sealedTask ? dataPlaneRun.task.marker : task.trim();
 
     const acceptHeader = input.wantsSse ? "text/event-stream" : "";
     const hasExternalCallback = Boolean(
@@ -1365,7 +1368,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
           channelId: effectiveChannelId ?? "",
           channelName: effectiveChannelId ?? "",
           conversationId: conversationId ?? "",
-          task: recordedTask,
+          task: dataPlaneRun.task.marker,
           agentId: agent.id,
           agentOrgId: agent.orgId,
           agentSlug: agentSlug || "assistant",
@@ -1511,7 +1514,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ...(claimAttachments?.length ? { attachments: claimAttachments } : {}),
       ...(normalizedRecordingRefs.length ? { recordingRefs: normalizedRecordingRefs } : {}),
       ...(dataPlaneRun.files?.length ? { savedFiles: dataPlaneRun.files } : {}),
-      ...(attachedContext?.length ? { attachedContext } : {}),
       ...(ticketIds?.length ? { ticketIds } : {}),
       ...(canvasIds?.length ? { canvasIds } : {}),
       ...(callIds?.length ? { callIds } : {}),
@@ -1573,7 +1575,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         conversationId,
         agentSlug,
         eventType,
-        task: recordedTask,
+        task: dataPlaneRun.task.marker,
         userId: resolved.userId,
         orgId: agent.orgId,
         effectiveFastMode,
@@ -1585,6 +1587,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         sdlcAgentRunContext,
         workspaceId: runWorkspaceId ?? undefined,
         canvasConversationId: input.canvasConversationId,
+        command: dataPlaneRun.taskMeta.command,
       },
     };
   }
@@ -1670,6 +1673,7 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
     return {
       ok: true,
       sessionId: dispatched.sessionId,
+      task: prepared.task,
       ...(dispatched.queued ? { queued: true } : {}),
       ...(typeof dispatched.queuePosition === "number" ? { queuePosition: dispatched.queuePosition } : {}),
     };

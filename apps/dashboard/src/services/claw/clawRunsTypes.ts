@@ -15,14 +15,56 @@ export interface ToolInvocation {
   readonly toolCallId?: string;
 }
 
-import { isSealedText } from '../../../../../packages/xyne-claw-shared/browser/device';
+import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 
 /** Shown where the server left out run text (task, result, transcript): it is the person's own. */
 export const RUN_TEXT_HIDDEN = 'Only visible to the person who ran it';
 
-/** A run's task as shown: a task sealed for Claw's data plane is stored as a reference. */
+/** A run's task as shown: one this browser couldn't open still holds its sealed text's marker. */
 export const runTaskText = <T extends string | null | undefined>(task: T): T | string =>
-  isSealedText(task) ? 'Encrypted task' : task;
+  hasAnyMarker(task) ? 'Encrypted task' : task;
+
+/* eslint-disable @typescript-eslint/naming-convention -- the keys are claw-auth's error class names */
+/** A stored run error is one of these classes (claw-auth's run-error-class.ts), never raw text. */
+const RUN_ERROR_LABELS: Record<string, string> = {
+  'session-lock': 'The chat was busy with another run',
+  'no-result': 'The run ended without a result',
+  'model-stall': 'The model stopped responding',
+  'tool-call-format': 'The model sent a malformed tool call',
+  'unknown-tool': 'The agent called a tool it does not have',
+  'bad-arguments': 'A tool was called with bad arguments',
+  'missing-connection': 'A connection the run needs is missing',
+  credentials: 'A connection’s credentials were rejected',
+  permissions: 'Access was denied',
+  'wrong-path': 'The agent looked for something that does not exist',
+  'upstream-down': 'A service the run uses is down',
+  timeout: 'A call timed out',
+  'rate-limit': 'Rate limited by the provider',
+  connection: 'The connection dropped',
+  'upstream-error': 'A service returned an error',
+  'blocked-by-policy': 'Blocked by policy',
+  'tool-crash': 'A tool crashed',
+  'empty-result': 'A tool returned nothing',
+  'output-recorded-as-error': 'The answer was recorded as an error',
+  'user-cancel': 'Cancelled by the user',
+  'run-timeout': 'The run took too long',
+  'empty-output': 'The run finished without the expected output',
+  'model-refused': 'The model provider refused the request',
+  'context-unavailable': 'Part of the chat could no longer be opened',
+  'shutdown-drain': 'Interrupted by a deploy',
+  'run-interrupted': 'Cut off while a tool was running',
+  'sandbox-unavailable': 'No sandbox was available',
+  lost: 'The run was lost',
+  orphaned: 'The run was left without a worker',
+  'not-started': 'The run never started',
+  'conversation-held': 'The chat was held by another person',
+  other: 'Failed for an unclassified reason',
+};
+/* eslint-enable @typescript-eslint/naming-convention */
+
+/** A run's stored error class as a sentence; an older row's raw text as it is, unless it is sealed. */
+export const runErrorLabel = (error: string): string =>
+  RUN_ERROR_LABELS[error] ?? (hasAnyMarker(error) ? 'Encrypted error' : error);
 
 export interface AgentRun {
   readonly id: string;
@@ -55,6 +97,8 @@ export interface AgentRun {
   readonly tokensPerSec: number | null;
   readonly toolMs: number | null;
   readonly lastRetryReason: string | null;
+  /** `errorDetail` and `retryDetail` are the sealed text behind the error classes, opened with the run. */
+  readonly metadata?: { readonly errorDetail?: string; readonly retryDetail?: string } | null;
   readonly rating: 'up' | 'down' | null;
   readonly ratingComment: string | null;
   readonly ratedAt: string | null;

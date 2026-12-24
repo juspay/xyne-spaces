@@ -93,13 +93,11 @@ export async function judgeChainContinuation(
   sourceAgent: string,
   targetAgent: string,
   taskTemplate?: string,
-  userQuery?: string,
   judgeContext?: string,
   toolInvocations?: ChainJudgeToolInvocation[],
 ): Promise<{ action: "continue" | "stop"; reason: string }> {
   try {
     const contextParts: string[] = [];
-    if (userQuery) contextParts.push(`User's original request: "${userQuery}"`);
     if (taskTemplate) contextParts.push(`If continued, "${targetAgent}" will be asked: "${taskTemplate}"`);
     contextParts.push(`Agent "${sourceAgent}" just finished and produced the output below.`);
     contextParts.push(`You must decide: should "${targetAgent}" be triggered next?`);

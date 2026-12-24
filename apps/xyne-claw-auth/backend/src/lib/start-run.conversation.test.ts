@@ -2,7 +2,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 const SIGNED = "stop here: the token is all this test is about";
-const m = vi.hoisted(() => ({ mint: vi.fn(), prepareDataPlaneRun: vi.fn() }));
+const m = vi.hoisted(() => ({ mint: vi.fn(), prepareDataPlaneRun: vi.fn(), cancel: vi.fn() }));
 vi.mock("./session-tokens.js", () => ({ mintSessionToken: m.mint }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../config.js", () => ({ CONFIG: { internalUrl: "http://auth.local", defaultAgentSlug: "assistant" } }));
@@ -20,7 +20,7 @@ vi.mock("./sdlc-repository-context.js", () => ({ resolveSdlcHubContextForUser: a
 vi.mock("./session-context.js", () => ({ getSessionByConv: async () => null }));
 vi.mock("./fast-mode.js", () => ({ resolveFastMode: async () => false }));
 vi.mock("./spaces-db.js", () => ({ getWorkspaceIdForUser: async () => null, getDmChannelForUserAndAgent: async () => null }));
-vi.mock("./data-plane.js", async (original) => ({ ...(await original<typeof import("./data-plane.js")>()), prepareDataPlaneRun: m.prepareDataPlaneRun }));
+vi.mock("./data-plane.js", async (original) => ({ ...(await original<typeof import("./data-plane.js")>()), prepareDataPlaneRun: m.prepareDataPlaneRun, cancelDataPlaneRun: m.cancel }));
 vi.mock("../middleware/agent-acl.js", () => ({ isAgentAdmin: async () => false }));
 
 const { prepareRun } = await import("./start-run.js");
@@ -54,4 +54,23 @@ it("starts a sealed turn at the data plane with its box, command and title reque
   };
   expect(await start({ command: "/goal" }, true)).toMatchObject({ sealedTask, command: "/goal", makeTitle: true });
   expect((await start({})).makeTitle).toBeUndefined();
+});
+
+it("gives a plain signed turn's rows the data plane's marker before it runs, and keeps only that", async () => {
+  m.mint.mockReset().mockReturnValue("token");
+  const marker = `⟦ref:r_${"a".repeat(24)}⟧`;
+  m.prepareDataPlaneRun.mockResolvedValue({ runId: "run-1", task: { ref: "r_1", marker }, taskMeta: { command: "/dashboard" }, platformCredentialRef: "p", classifierCredentialRef: "c" });
+  const onTask = vi.fn(async (_marker: string, _command?: string) => {});
+  const start = () => prepareRun({
+    body: { userId: "u1", task: "hello", agentSlug: "helper", conversationId: "chat-1", providerConfigs: {} }, isInternalRun: true, wantsSse: false,
+    browser: { deviceSignature: "dev_1.p.s", signed: { task: "hello" } }, makeTitle: true, onTask,
+  } as never);
+  const started = await start();
+  expect(m.prepareDataPlaneRun.mock.lastCall![0]).toMatchObject({ signedTask: "hello", makeTitle: true });
+  expect(onTask).toHaveBeenCalledWith(marker, "/dashboard");
+  expect(started).toMatchObject({ ok: true, prepared: { task: marker, command: "/dashboard", forwardBody: { task: marker } } });
+
+  onTask.mockRejectedValueOnce(new Error("no row"));
+  expect(await start()).toMatchObject({ ok: false, status: 500 });
+  expect(m.cancel).toHaveBeenCalledTimes(1);
 });

@@ -520,7 +520,6 @@ import {
   revokeIncomingWebhook,
   rewriteEmail,
   reviewJoinRequestRoute,
-  samTranscript,
   saveConfig,
   saveCustomInstruction,
   saveSettings,
@@ -2160,9 +2159,6 @@ export const routes = implement(api, {
   },
   automationWebhooks: {
     trigger: automationWebhookTrigger,
-  },
-  sam: {
-    transcript: samTranscript,
   },
   joinRequests: {
     list: listJoinRequests,

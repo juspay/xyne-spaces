@@ -76,4 +76,14 @@ describe("redisOptionsFromEnv", () => {
     expect(redisOptionsFromEnv({ REDIS_HOST: "r", REDIS_USERNAME: "mcp", REDIS_TLS: "true" })).toMatchObject({ host: "r", port: 6379, username: "mcp", tls: {} });
     expect(redisOptionsFromEnv({ REDIS_HOST: "r", REDIS_TLS: "false" })).not.toHaveProperty("tls");
   });
+
+  it("leaves the login to the IAM hook, which needs a CA", () => {
+    const env = { REDIS_HOST: "r", REDIS_USERNAME: "mcp", REDIS_PASSWORD: "p", REDIS_TLS: "true" };
+    expect(redisOptionsFromEnv({ ...env, REDIS_IAM_AUTH: "false" })).toMatchObject({ username: "mcp", password: "p" });
+    expect(() => redisOptionsFromEnv({ ...env, REDIS_IAM_AUTH: "true" })).toThrow("REDIS_TLS_CA");
+    const iam = redisOptionsFromEnv({ ...env, REDIS_IAM_AUTH: "true", REDIS_TLS_CA: Buffer.from("-----BEGIN CERTIFICATE-----").toString("base64") });
+    expect(iam).toMatchObject({ host: "r" });
+    expect(iam).not.toHaveProperty("username");
+    expect(iam).not.toHaveProperty("password");
+  });
 });

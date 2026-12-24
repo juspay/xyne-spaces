@@ -6,7 +6,7 @@
  * This file provides the execution factory (pi-coding-agent session spawning).
  */
 
-import { sealToolResults, takeToolCard } from "./data-plane.js";
+import { sealCardlessEnd, sealToolResults, takeToolCard } from "./data-plane.js";
 import { Type } from "@sinclair/typebox";
 import {
   createAgentSession,
@@ -1168,13 +1168,8 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
             firstDeltaAt = null;
             log.info(`[${def.name}] Tool: ${event.toolName}`);
             childInflight.set(event.toolCallId, { toolName: event.toolName, args: event.args, startedAt: Date.now() });
-            pushDebugEvent("tool_execution_start", {
-              toolName: event.toolName,
-              args: (() => {
-                try { return JSON.parse(JSON.stringify(event.args ?? {})); }
-                catch { return event.args ?? {}; }
-              })(),
-            }, event.toolCallId);
+            // No args here: the end event carries the sealed ones.
+            pushDebugEvent("tool_execution_start", { toolName: event.toolName, args: {} }, event.toolCallId);
             // Overlay a punchy live label on the parent's spinner so chat
             // shows what's actually running. The sticky timer above keeps
             // re-pushing this label so it survives the parent's 10s keep-alive.
@@ -1257,65 +1252,59 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
 
             // Tier 2: stream nested child invocation up to the parent's progressUrl
             // so the frontend can render it under the subagent row.
-            if (progressCtx) {
-              const started = childInflight.get(event.toolCallId);
-              if (started) {
-                // Persist exactly what the child model saw. Subagent inner
-                // tools already go through capCustomToolOutput/promoteIfOversized
-                // (see the customTools wiring above), so the result is bounded
-                // in-execute. No second persist-only slice here — that re-cut the
-                // already-capped result, shrinking the DB/UI copy below what the
-                // model reasoned over and corrupting the MCP JSON envelope.
-                const returned = card?.result ?? event.result;
-                const resultStr = (() => {
-                  try {
-                    if (typeof returned === "string") return returned;
-                    return JSON.stringify(returned);
-                  } catch {
-                    return String(returned);
-                  }
-                })();
-                const childInv: ToolInvocation = {
-                  toolName: event.toolName,
-                  args: card?.args ?? {},
-                  result: resultStr,
-                  isError: event.isError,
-                  startedAt: new Date(started.startedAt).toISOString(),
-                  durationMs: Date.now() - started.startedAt,
-                  status: "completed",
-                  toolCallId: event.toolCallId,
-                  parentToolCallId: _toolCallId,
-                  subagentName: def.name,
-                  ...(card?.citations ? { citations: card.citations } : {}),
-                  ...(card?.debug ? { debug: card.debug } : {}),
-                  ...(card ? { facts: card.facts } : {}),
-                };
-                pushInvocation(progressCtx.progressUrl, progressCtx.parentSessionId, childInv);
-                // The stream push is fire-and-forget; this is the durable copy.
-                progressCtx.parentToolInvocations?.push(childInv);
-              }
-            }
+            // Persist exactly what the child model saw. Subagent inner
+            // tools already go through capCustomToolOutput/promoteIfOversized
+            // (see the customTools wiring above), so the result is bounded
+            // in-execute. No second persist-only slice here — that re-cut the
+            // already-capped result, shrinking the DB/UI copy below what the
+            // model reasoned over and corrupting the MCP JSON envelope.
+            // A call without a card is sealed below before it is sent.
             const started = childInflight.get(event.toolCallId);
             const childToolDurationMs = started ? Date.now() - started.startedAt : undefined;
+            const childInv: ToolInvocation | undefined = progressCtx && started ? {
+              toolName: event.toolName,
+              args: card?.args ?? {},
+              result: card ? JSON.stringify(card.result) : "",
+              isError: event.isError,
+              startedAt: new Date(started.startedAt).toISOString(),
+              durationMs: childToolDurationMs!,
+              status: "completed",
+              toolCallId: event.toolCallId,
+              parentToolCallId: _toolCallId,
+              subagentName: def.name,
+              ...(card?.citations ? { citations: card.citations } : {}),
+              ...(card?.debug ? { debug: card.debug } : {}),
+              ...(card ? { facts: card.facts } : {}),
+            } : undefined;
+            // The stream push is fire-and-forget; this is the durable copy.
+            if (childInv) progressCtx?.parentToolInvocations?.push(childInv);
             if (childToolDurationMs !== undefined) childToolMs += childToolDurationMs;
             turnStartedAt = Date.now();
             firstDeltaAt = null;
-            pushDebugEvent("tool_execution_end", {
-              toolName: event.toolName,
-              args: (() => {
-                try { return JSON.parse(JSON.stringify(started?.args ?? {})); }
-                catch { return started?.args ?? {}; }
-              })(),
-              result: (() => {
-                try {
-                  return typeof event.result === "string" ? event.result : JSON.stringify(event.result);
-                } catch {
-                  return String(event.result);
-                }
-              })(),
-              isError: event.isError,
-              durationMs: childToolDurationMs,
-            }, event.toolCallId);
+            const { toolName, toolCallId, isError } = event;
+            const publish = (sealed = card) => {
+              if (childInv && progressCtx) pushInvocation(progressCtx.progressUrl, progressCtx.parentSessionId, childInv);
+              pushDebugEvent("tool_execution_end", {
+                toolName,
+                args: sealed?.args ?? {},
+                result: sealed ? JSON.stringify(sealed.result) : "",
+                isError,
+                durationMs: childToolDurationMs,
+              }, toolCallId);
+            };
+            if (card) publish();
+            else {
+              void sealCardlessEnd(toolName, toolCallId, started?.args, event.result, isError).then(
+                (sealed) => {
+                  if (childInv) Object.assign(childInv, { args: sealed.args, result: JSON.stringify(sealed.result), facts: sealed.facts });
+                  publish(sealed);
+                },
+                (err: unknown) => {
+                  log.warn(`[${def.name}] card-less tool result not sealed (${toolName}): ${err instanceof Error ? err.message : String(err)}`);
+                  publish();
+                },
+              );
+            }
             childInflight.delete(event.toolCallId);
           }
           if (event.type === "message_update") {

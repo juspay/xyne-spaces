@@ -48,6 +48,7 @@ interface ForwardedDraft {
   workspaceId?: string;
   channelName?: string;
   incomingTask?: string;
+  agentSlug?: string;
 }
 
 twinDraftInternalRouter.post("/action", guard({ who: ["service:xyne-spaces"] }), actAsDraftOwner, async (req: Request, res: Response) => {
@@ -93,6 +94,7 @@ twinDraftInternalRouter.post("/action", guard({ who: ["service:xyne-spaces"] }),
     destinationKind: draft.destinationKind,
     channelName: draft.channelName,
     incomingTask: draft.incomingTask,
+    agentSlug: draft.agentSlug,
   };
 
   if (action === "decline") {

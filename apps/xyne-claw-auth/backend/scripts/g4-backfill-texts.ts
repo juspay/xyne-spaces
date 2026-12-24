@@ -18,6 +18,7 @@ import { userPrincipal } from "../src/acl/identity.js";
 import { runAs } from "../src/acl/principal.js";
 import { ensureText, type TextKind, type TextRows } from "../src/lib/data-plane.js";
 import { errMsg } from "../src/lib/errors.js";
+import { AGENT_RUN_USER } from "../src/lib/agent-owned-run.js";
 
 const args = process.argv.slice(2);
 const flag = (name: string) => {
@@ -134,6 +135,25 @@ const TABLES: Table[] = [
         items: plain(r.instruction) || plain(r.judgeQuestion) || (!r.instruction && !r.judgeQuestion && plainSnap.has(r.id)) ? [item("loop-instruction", { orgId: r.orgId, commandId: r.id })] : [],
       }));
     },
+  },
+  {
+    // A job of the agent's own run has no person to own its text: the data plane refuses it, so it stays plain (delete it).
+    name: "scheduled_jobs",
+    as: "person",
+    page: async (c) =>
+      (await prisma.scheduledJob.findMany({ ...page, ...after(c), select: { id: true, orgId: true, userId: true, task: true, context: true, label: true } })).map((r) => {
+        const row = { orgId: r.orgId, jobId: r.id, userId: r.userId };
+        return {
+          id: r.id,
+          items: r.userId === AGENT_RUN_USER
+            ? []
+            : [
+                ...(plain(r.task) ? [item("schedule-task", row)] : []),
+                ...(plain(r.context) ? [item("schedule-context", row)] : []),
+                ...(plain(r.label) ? [item("schedule-label", row)] : []),
+              ],
+        };
+      }),
   },
   {
     // A drafted agent's spec JSON: only its systemPrompt is a text (loadDraft skips the rest).

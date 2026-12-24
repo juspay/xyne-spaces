@@ -1,3 +1,5 @@
+import '@/services/redisFactory'
+import { registerQueueMetrics } from '@/services/otel/queueMetrics'
 import { config } from 'dotenv'
 import { config as appConfig } from '@/config/env'
 // Disabled (LLM)
@@ -83,6 +85,7 @@ class WorkerService {
     try {
       // Initialize metrics
       initializeOpenTelemetry();
+      registerQueueMetrics();
       initTextHashKey()
       initBrainNameHashing()
 

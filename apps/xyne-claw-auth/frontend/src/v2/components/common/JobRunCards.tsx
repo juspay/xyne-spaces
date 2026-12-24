@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Trash2 } from "lucide-react";
-import { RUN_TEXT_HIDDEN, type ScheduledJob, type ScheduledJobRun } from "../../../lib/types";
+import { RUN_TEXT_HIDDEN, runErrorText, runResultText, runTaskText, type ScheduledJob, type ScheduledJobRun } from "../../../lib/types";
 import { timeAgo, dur } from "../../utils";
 
 // ── StatusBadge ───────────────────────────────────────────────────────
@@ -32,7 +32,7 @@ export function JobCard({ job, deleting, onDelete }: JobCardProps) {
       <div className="flex items-start justify-between">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="font-medium text-zinc-800">{job.label || job.task?.slice(0, 60) || RUN_TEXT_HIDDEN}</span>
+            <span className="font-medium text-zinc-800">{runTaskText(job.label || job.task)?.slice(0, 60) || RUN_TEXT_HIDDEN}</span>
             <StatusBadge status={job.status} />
           </div>
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-400">
@@ -61,7 +61,7 @@ interface RunCardProps {
 }
 
 export function RunCard({ run, expanded, onToggle }: RunCardProps) {
-  const label = run.scheduledJob?.label || run.scheduledJob?.task?.slice(0, 40) || run.scheduledJobId;
+  const label = runTaskText(run.scheduledJob?.label || run.scheduledJob?.task)?.slice(0, 40) || run.scheduledJobId;
   const hasContent = !!(run.result || run.error);
   return (
     <div className="rounded-xl border border-zinc-200 bg-white">
@@ -84,10 +84,10 @@ export function RunCard({ run, expanded, onToggle }: RunCardProps) {
       {expanded && hasContent && (
         <div className="border-t border-zinc-100 p-4">
           {run.error && (
-            <pre className="mb-2 whitespace-pre-wrap rounded-lg bg-red-50 p-3 text-xs text-red-600">{run.error}</pre>
+            <pre className="mb-2 whitespace-pre-wrap rounded-lg bg-red-50 p-3 text-xs text-red-600">{runErrorText(run.error)}</pre>
           )}
           {run.result && (
-            <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-50 p-3 text-xs text-zinc-700">{run.result}</pre>
+            <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-50 p-3 text-xs text-zinc-700">{runResultText(run.result)}</pre>
           )}
         </div>
       )}

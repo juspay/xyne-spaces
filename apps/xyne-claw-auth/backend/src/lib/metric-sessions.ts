@@ -21,7 +21,6 @@ import { Prisma } from "@prisma/client";
 import { rawScope } from "../acl/raw-scope.js";
 import { WALL_MS, runAnalytics, statsWindowPredicate, windowPredicate, type AnalyticsWindow } from "./metrics-core.js";
 import { MetricsBadRequestError, fetchToolStatsCoverage } from "./tool-analytics.js";
-import { normalizeError } from "../mcp/adapters/fleet-stats.js";
 
 /** Tool-invocation keys that are metadata (name, timing, nesting); args and results are the run's person's text. */
 const INVOCATION_METADATA_KEYS = [
@@ -44,12 +43,16 @@ export function invocationsMetadataOnly(invocations: unknown): unknown {
 /**
  * A run as seen by anyone but its own person: same shape, text withheld. Task, result, reasoning and the
  * live tool label and the rating comment are nulled, tool invocations keep names and timings only, and the
- * error becomes its class. Callers decide ownership (alias-aware) and call this for everyone else.
+ * sealed error and retry detail beside the error class are dropped. Callers decide ownership (alias-aware) and call this for everyone else.
  */
 export function withoutRunText<T extends object>(run: T): T {
   const out: Record<string, unknown> = { ...(run as Record<string, unknown>) };
   for (const k of ["task", "result", "reasoning", "currentToolLabel", "ratingComment"]) if (k in out) out[k] = null;
-  if (typeof out["error"] === "string") out["error"] = normalizeError(out["error"]);
+  const metadata = out["metadata"];
+  if (metadata && typeof metadata === "object" && !Array.isArray(metadata)) {
+    const { errorDetail: _e, retryDetail: _r, ...rest } = metadata as Record<string, unknown>;
+    out["metadata"] = rest;
+  }
   if ("toolInvocations" in out) out["toolInvocations"] = invocationsMetadataOnly(out["toolInvocations"]);
   return out as T;
 }

@@ -23,6 +23,9 @@ const m = vi.hoisted(() => {
     agent: { id: "ag-1", orgId: "org-1", ownerUserId: "spaces-alias-a" },
     claim: vi.fn(async () => ({ count: 1 })),
     admins: new Set<string>(),
+    order: [] as string[],
+    store: vi.fn(async () => ({ marker: "⟦text:t_000000000000000000000001⟧" })),
+    audit: vi.fn(async () => undefined),
   };
 });
 
@@ -35,8 +38,8 @@ for (const path of [
   "../acl/guard.js", "../acl/policies/agent-run.js", "../acl/policies/agent.js", "../acl/policies/org.js", "../acl/policies/spaces-target.js",
   "../agent-proactivity/card.js", "../agent-proactivity/config.js", "../awakening/lifecycle.js", "../config.js", "../crypto.js", "../db.js",
   "../lib/admin-org-scope.js", "../lib/agent-config-validation.js", "../lib/agent-draft-card.js", "../lib/agent-grants.js",
-  "../lib/agent-run-health.js", "../lib/audit.js", "../lib/claude-creds.js", "../lib/claude-models-credential.js", "../lib/codex-creds.js",
-  "../lib/data-plane.js", "../lib/http.js", "../lib/llm-endpoints.js", "../lib/local-harness.js", "../lib/mcp-connection-relay.js",
+  "../lib/agent-run-health.js", "../lib/claude-creds.js", "../lib/claude-models-credential.js", "../lib/codex-creds.js",
+  "../lib/http.js", "../lib/llm-endpoints.js", "../lib/local-harness.js", "../lib/mcp-connection-relay.js",
   "../lib/mcp-credential-vault.js", "../lib/model-credential-flows.js", "../lib/model-settings-audit.js",
   "../lib/new-agent-tool-defaults.js", "../lib/org-scoped-slugs.js", "../lib/provider-credential-scope.js", "../lib/provider-credential-verify.js",
   "../lib/safe-fetch.js", "../lib/service-assertion.js", "../lib/spaces-agent-client.js", "../lib/spaces-api.js", "../lib/spaces-bot.js",
@@ -46,6 +49,8 @@ for (const path of [
 ]) {
   vi.doMock(path, () => m.stub());
 }
+vi.doMock("../lib/data-plane.js", () => m.stub({ storeText: m.store }));
+vi.doMock("../lib/audit.js", () => m.stub({ writeAuditLog: m.audit }));
 
 const { resolveCloneRequest } = await import("./agents.js");
 const { runAs } = await import("../acl/principal.js");
@@ -55,6 +60,7 @@ const person = (userId: string, ids: string[], orgId = "org-1") => ({ kind: "use
 beforeEach(() => {
   vi.clearAllMocks();
   m.admins.clear();
+  m.request = { id: "req-1", orgId: "org-1", requestType: "clone", agentId: "ag-1", status: "pending" };
 });
 
 describe("resolveCloneRequest", () => {
@@ -70,5 +76,23 @@ describe("resolveCloneRequest", () => {
       expect(result, p.userId).toMatchObject({ ok: false, code: 403 });
     }
     expect(m.claim).not.toHaveBeenCalled();
+  });
+
+  it("puts a reviewer's sealed note at the data plane before the claim, stores only its marker, and keeps it out of the audit line", async () => {
+    m.store.mockImplementationOnce(async () => (m.order.push("note"), { marker: "⟦text:t_000000000000000000000001⟧" }));
+    m.claim.mockImplementationOnce(async () => (m.order.push("claim"), { count: 1 }));
+    const note = { source: { box: { keyId: "k", epk: "e", sealed: "s" }, deviceSignature: "sig" }, base: undefined } as never;
+    const result = await runAs(person("user-a", ["user-a", "spaces-alias-a"]), () => resolveCloneRequest("req-1", "user-a", "reject", note));
+    expect(result).toEqual({ ok: true, status: "rejected" });
+    expect(m.order).toEqual(["note", "claim"]);
+    expect(m.store).toHaveBeenCalledWith({ orgId: "org-1", userId: "user-a" }, "request-note", { orgId: "org-1", requestId: "req-1" }, expect.objectContaining({ deviceSignature: "sig" }), { base: undefined });
+    expect(m.claim).toHaveBeenCalledWith("req-1", "rejected", "user-a", "⟦text:t_000000000000000000000001⟧");
+    expect(JSON.stringify(m.audit.mock.calls)).not.toContain("⟦");
+  });
+
+  it("stores no note for a reject without one", async () => {
+    await runAs(person("user-a", ["user-a", "spaces-alias-a"]), () => resolveCloneRequest("req-1", "user-a", "reject"));
+    expect(m.store).not.toHaveBeenCalled();
+    expect(m.claim).toHaveBeenCalledWith("req-1", "rejected", "user-a", null);
   });
 });

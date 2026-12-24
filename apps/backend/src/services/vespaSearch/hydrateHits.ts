@@ -35,7 +35,6 @@ const ADDED_WITH_HYDRATE_SUMMARY: Record<string, string[]> = {
   mail_attachment: ['filename'],
   memory: ['userQuery'],
   project: ['name', 'description'],
-  sam_transcript: ['meetCode', 'meetingSummary'],
   sdlc_container: ['name', 'description', 'repoName', 'repoUrl', 'path'],
   sdlc_repository: ['name', 'url'],
   ticket: ['description', 'xyneId', 'assignedTo', 'threadSenders', 'formFields', 'channelName'],
@@ -121,7 +120,7 @@ export async function hydrateHitsFromDb(
     }),
     ...[...bySchema].map(async ([schema, schemaHits]) => {
       const load = displayFieldLoader(schema);
-      if (!load) return;   // no Postgres source (memory, sam_transcript, ...): the hits keep their hashed values
+      if (!load) return;   // no Postgres source (memory, ...): the hits keep their hashed values
       try {
         loaded.set(schema, await load(schemaHits.map((h) => h.fields!)));
       } catch {

@@ -121,6 +121,7 @@ import { ToolsPanel } from "./metrics/panels/ToolsPanel";
 import { LlmCallsPanel } from "./metrics/panels/LlmCallsPanel";
 import { QualityPanel } from "./metrics/panels/QualityPanel";
 import { CoveragePanel } from "./metrics/panels/CoveragePanel";
+import { SealedText } from "./DevicesCard";
 
 interface MetricsPageV3Props {
   userId: string;
@@ -1738,7 +1739,7 @@ function SentimentCard({ scope }: { scope: MetricsScopeParams }): ReactElement {
                     {c.rating === "up" ? <ThumbsUp size={15} aria-label="Rated up" /> : <ThumbsDown size={15} aria-label="Rated down" />}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="whitespace-pre-wrap break-words text-[13px] text-xyne-fg-primary">{c.comment}</div>
+                    <div className="whitespace-pre-wrap break-words text-[13px] text-xyne-fg-primary"><SealedText value={c.comment}>{c.comment}</SealedText></div>
                     <div className="mt-1 text-[11px] text-xyne-fg-muted">{fmtDateTime(c.completedAt)}</div>
                   </div>
                 </div>

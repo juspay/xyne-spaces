@@ -10,6 +10,8 @@ export interface StoredQuestion {
   agentSlug: string;
   channelId: string;
   conversationId: string;
+  /** The asking run: its question texts are markers, which the data plane fills for that run's id. */
+  sessionId: string;
   questions: UserQuestion[];
 }
 

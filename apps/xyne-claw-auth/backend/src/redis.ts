@@ -3,13 +3,15 @@
  *
  * Follows the same pattern as the Spaces backend RedisService:
  * - Class-based singleton with getRedisConfig()
- * - Same env vars: REDIS_HOST, REDIS_PORT, REDIS_PASSWORD, REDIS_TLS
+ * - Same env vars: REDIS_HOST, REDIS_PORT, REDIS_PASSWORD, REDIS_TLS,
+ *   REDIS_IAM_AUTH with REDIS_TLS_CA
  * - Lazy connection with connect/disconnect lifecycle
  *
  * Only exposes a single connection (no pub/sub needed — BullMQ manages its own).
  */
 
-import { Redis } from "ioredis";
+import { Redis, type RedisOptions } from "ioredis";
+import { redisConnectionOptions } from "@xyne/redis-iam";
 import { CONFIG } from "./config.js";
 import { retryForever } from "./retry.js";
 
@@ -19,13 +21,22 @@ const log = createLogger("redis");
 class RedisService {
   private redis: Redis | null = null;
 
-  getRedisConfig() {
+  getRedisConfig(): RedisOptions & { maxRetriesPerRequest: null } {
+    const connection = redisConnectionOptions(
+      {
+        host: CONFIG.redisHost,
+        port: CONFIG.redisPort,
+        tls: CONFIG.redisTls,
+        password: CONFIG.redisPassword,
+        iamAuth: CONFIG.redisIamAuth,
+        tlsCa: CONFIG.redisTlsCa,
+      },
+      Redis,
+      log,
+    );
     return {
-      host: CONFIG.redisHost,
-      port: CONFIG.redisPort,
-      ...(CONFIG.redisPassword ? { password: CONFIG.redisPassword } : {}),
-      ...(CONFIG.redisTls ? { tls: { rejectUnauthorized: false } } : {}),
-      maxRetriesPerRequest: null as null, // required by BullMQ
+      ...connection,
+      maxRetriesPerRequest: null, // required by BullMQ
       lazyConnect: true,
       retryStrategy: (times: number) => Math.min(times * 200, 5_000),
       enableOfflineQueue: true,

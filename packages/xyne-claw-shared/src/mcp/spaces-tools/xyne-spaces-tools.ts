@@ -6211,7 +6211,6 @@ async function renderDirectResult(
     if (
       type === "user" ||
       type === "project" ||
-      type === "sam_transcript" ||
       type === "memory" ||
       type === "fact" ||
       type === "sop"

@@ -133,6 +133,11 @@ export interface ToolExecutionContext {
     change: { edits: Array<{ oldText: string; newText: string }> } | { content: string },
     summary?: string,
   ) => Promise<{ versionMarker: string; base: number; diff: { added: number; removed: number } }>;
+  /**
+   * The questions with their free text sealed as the run's reply text (markers in its place); set
+   * by the runtime inside a data-plane run, so ask-user-question hands claw-auth no plain question.
+   */
+  sealQuestions?: (questions: UserQuestion[]) => Promise<UserQuestion[]>;
 }
 
 export interface ToolDefinition {
