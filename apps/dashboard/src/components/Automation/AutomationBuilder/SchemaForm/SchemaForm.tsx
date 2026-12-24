@@ -792,7 +792,7 @@ function ArrayField({
               </div>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 type='button'
                 onClick={() => handleRemove(index)}
                 aria-label='Remove entry'
@@ -808,7 +808,7 @@ function ArrayField({
       )}
       <Button
         variant='outline'
-        size='sm'
+        size='default'
         onClick={handleAdd}
         data-track-category='automation-builder'
         data-track-name='ADD_SCHEMA_FIELD'
@@ -895,7 +895,7 @@ function RecordField({
       <Button
         type='button'
         variant='outline'
-        size='sm'
+        size='default'
         onClick={handleAdd}
         data-track-category='automation-builder'
         data-track-name='ADD_SCHEMA_FIELD'
@@ -954,7 +954,7 @@ function RecordRow({
       </div>
       <Button
         variant='ghost'
-        size='icon'
+        size='icon-lg'
         type='button'
         onClick={onDelete}
         aria-label='Remove row'

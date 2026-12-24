@@ -310,12 +310,12 @@ export const EntitySelector: React.FC<EntitySelectorProps> = ({
         {showClearButton && selectedOption ? (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             aria-label='Clear selection'
             onClick={handleClear}
             data-track-category={trackCategory}
             data-track-name={clearTrackName}
-            className='shrink-0 size-5'
+            className='shrink-0'
           >
             <X className='text-muted-foreground size-3' />
           </Button>
@@ -412,12 +412,12 @@ export const EntitySelector: React.FC<EntitySelectorProps> = ({
         {showClearButton && selectedOption ? (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             aria-label='Clear selection'
             onClick={handleClear}
             data-track-category={trackCategory}
             data-track-name={clearTrackName}
-            className='shrink-0 size-5'
+            className='shrink-0'
           >
             <X className='text-muted-foreground size-3' />
           </Button>
@@ -540,7 +540,7 @@ export const EntitySelector: React.FC<EntitySelectorProps> = ({
           {headerAction && (
             <div className='p-1 border-b border-border'>
               <Button
-                size='sm'
+                size='default'
                 variant='ghost'
                 type='button'
                 onClick={() => {

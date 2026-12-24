@@ -174,12 +174,12 @@ const getRedirection = (
     return (
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         onClick={handleClick}
         data-track-category='XYNE_AI_SIDEBAR'
         data-track-name='OPEN_ACTIVITY_ITEM'
-        className='shrink-0 size-6'
+        className='shrink-0'
         title={`Go to ${url}`}
         aria-label={`Go to ${url}`}
       >
@@ -326,7 +326,7 @@ export const UserActivityItem = ({
         {onConfigure && canConfigure && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             onClick={handleConfigure}
             data-track-category='XYNE_AI_SIDEBAR'
             data-track-name='CONFIGURE_ACTIVITY'

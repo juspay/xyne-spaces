@@ -134,7 +134,7 @@ export function SummaryTemplateBulkUpload({
         <Button
           type='button'
           variant='ghost'
-          size='iconSm'
+          size='icon'
           onClick={onClose}
           disabled={creating}
           className='rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground'
@@ -155,12 +155,13 @@ export function SummaryTemplateBulkUpload({
 
         <div className='mt-4 flex flex-wrap items-center gap-2.5'>
           <Button
+            size='lg'
             type='button'
             variant='outline'
             onClick={() =>
               downloadTextFile(SAMPLE_CSV_FILENAME, buildSampleCsv(), 'text/csv;charset=utf-8')
             }
-            className='h-9 gap-2 rounded-lg border-border px-3 shadow-none hover:bg-muted'
+            className='gap-2 rounded-lg border-border px-3 shadow-none hover:bg-muted'
             data-track-category='SummaryTemplates'
             data-track-name='DownloadSampleCsv'
           >
@@ -168,11 +169,12 @@ export function SummaryTemplateBulkUpload({
             Download sample CSV
           </Button>
           <Button
+            size='lg'
             type='button'
             variant='outline'
             onClick={() => fileInputRef.current?.click()}
             disabled={creating}
-            className='h-9 gap-2 rounded-lg border-border px-3 shadow-none hover:bg-muted'
+            className='gap-2 rounded-lg border-border px-3 shadow-none hover:bg-muted'
             data-track-category='SummaryTemplates'
             data-track-name='ChooseBulkUploadCsv'
           >
@@ -251,11 +253,11 @@ export function SummaryTemplateBulkUpload({
                 </span>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   type='button'
                   onClick={() => handleRemove(row.line)}
                   disabled={creating}
-                  className='flex items-center justify-center size-6'
+                  className='flex items-center justify-center'
                   aria-label={`Remove ${row.name || `line ${row.line}`}`}
                   data-track-category='SummaryTemplates'
                   data-track-name='RemoveBulkUploadRow'
@@ -276,19 +278,21 @@ export function SummaryTemplateBulkUpload({
         </p>
         <div className='flex shrink-0 items-center gap-2.5'>
           <Button
+            size='lg'
             type='button'
             variant='outline'
             onClick={onClose}
             disabled={creating}
-            className='h-9 rounded-lg px-4 text-sm font-medium text-muted-foreground'
+            className='rounded-lg px-4 text-sm font-medium text-muted-foreground'
           >
             Cancel
           </Button>
           <Button
+            size='lg'
             type='button'
             onClick={() => void handleCreate()}
             disabled={!canCreate}
-            className='h-9 rounded-lg px-4 text-sm font-semibold'
+            className='rounded-lg px-4 text-sm font-semibold'
             data-track-category='SummaryTemplates'
             data-track-name='BulkCreateTemplates'
           >

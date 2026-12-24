@@ -232,7 +232,7 @@ const ClawAgentDetailV2 = (): ReactElement => {
                     <Button
                       type='button'
                       variant='ghost'
-                      size='sm'
+                      size='default'
                       onClick={draft.cancel}
                       disabled={draft.saving}
                       className='rounded-lg'
@@ -245,7 +245,7 @@ const ClawAgentDetailV2 = (): ReactElement => {
                   <Button
                     type='button'
                     variant={draft.dirty ? 'default' : 'outline'}
-                    size='sm'
+                    size='default'
                     onClick={
                       draft.dirty ? (): void => void draft.save() : (): void => startEditing('name')
                     }

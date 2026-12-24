@@ -1650,6 +1650,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
             <h2 className='text-lg font-semibold text-foreground mb-3'>Remind me</h2>
             {MESSAGE_REMINDER_MENU_OPTIONS.map(option => (
               <Button
+                size='lg'
                 key={option.option}
                 variant='ghost'
                 className='w-full justify-start'
@@ -1730,6 +1731,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
 
             <div className='flex justify-end gap-2 pt-2'>
               <Button
+                size='lg'
                 variant='outline'
                 onClick={() => setIsCustomReminderModalOpen(false)}
                 data-track-category='CHAT_BUBBLE'
@@ -1738,6 +1740,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 onClick={handleSaveCustomReminder}
                 data-track-category='CHAT_BUBBLE'
                 data-track-name='SAVE_CUSTOM_REMINDER'
@@ -1848,6 +1851,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
 
               <div className='flex justify-end gap-3 pt-2'>
                 <Button
+                  size='lg'
                   variant='secondary'
                   onClick={() => setShowDeleteConfirm(false)}
                   disabled={isDeleting}
@@ -1858,6 +1862,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
                   Cancel
                 </Button>
                 <Button
+                  size='lg'
                   variant='destructive'
                   onClick={() => {
                     void handleConfirmDelete();

@@ -88,28 +88,28 @@ const CommandRow = ({
         <Button
           type='button'
           variant='ghost'
-          size='sm'
-          className='h-7 w-7 p-0'
+          size='icon-sm'
+          className='p-0'
           onClick={() => onEdit(command)}
           data-track-category='app-command'
           data-track-name='EDIT_COMMAND'
           title='Edit command'
           aria-label='Edit command'
         >
-          <Pencil className='' size={13} />
+          <Pencil size={13} />
         </Button>
         <Button
           type='button'
           variant='ghost'
-          size='sm'
-          className='h-7 w-7 p-0'
+          size='icon-sm'
+          className='p-0'
           onClick={() => onDelete(command.commandName)}
           data-track-category='app-command'
           data-track-name='DELETE_COMMAND'
           title='Delete command'
           aria-label='Delete command'
         >
-          <Trash2 className='' size={13} />
+          <Trash2 size={13} />
         </Button>
       </div>
     )}
@@ -256,7 +256,6 @@ const CommandFormInline = ({
           type='button'
           variant='ghost'
           size='sm'
-          className='h-7'
           onClick={onCancel}
           data-track-category='app-command'
           data-track-name='CANCEL_COMMAND_FORM'
@@ -267,7 +266,6 @@ const CommandFormInline = ({
         <Button
           type='button'
           size='sm'
-          className='h-7'
           onClick={() => void handleSave()}
           data-track-category='app-command'
           data-track-name='SAVE_COMMAND'
@@ -322,28 +320,28 @@ const ShortcutRow = ({
         <Button
           type='button'
           variant='ghost'
-          size='sm'
-          className='h-7 w-7 p-0'
+          size='icon-sm'
+          className='p-0'
           onClick={() => onEdit(shortcut)}
           data-track-category='app-shortcut'
           data-track-name='EDIT_SHORTCUT'
           title='Edit shortcut'
           aria-label='Edit shortcut'
         >
-          <Pencil className='' size={13} />
+          <Pencil size={13} />
         </Button>
         <Button
           type='button'
           variant='ghost'
-          size='sm'
-          className='h-7 w-7 p-0'
+          size='icon-sm'
+          className='p-0'
           onClick={() => onDelete(shortcut.commandName)}
           data-track-category='app-shortcut'
           data-track-name='DELETE_SHORTCUT'
           title='Delete shortcut'
           aria-label='Delete shortcut'
         >
-          <Trash2 className='' size={13} />
+          <Trash2 size={13} />
         </Button>
       </div>
     )}
@@ -473,7 +471,6 @@ const ShortcutFormInline = ({
           type='button'
           variant='ghost'
           size='sm'
-          className='h-7'
           onClick={onCancel}
           data-track-category='app-shortcut'
           data-track-name='CANCEL_SHORTCUT_FORM'
@@ -484,7 +481,6 @@ const ShortcutFormInline = ({
         <Button
           type='button'
           size='sm'
-          className='h-7'
           onClick={() => void handleSave()}
           data-track-category='app-shortcut'
           data-track-name='SAVE_SHORTCUT'
@@ -680,7 +676,7 @@ const PermissionsSection = ({
             type='button'
             size='sm'
             variant='ghost'
-            className='h-7 text-xs'
+            className='text-xs'
             onClick={handleToggleSelectAll}
             disabled={locked || !loaded || available.length === 0}
             data-track-category='Apps'
@@ -692,7 +688,7 @@ const PermissionsSection = ({
             type='button'
             size='sm'
             variant='outline'
-            className='h-7 text-xs'
+            className='text-xs'
             onClick={() => void handleSave()}
             data-track-category='Apps'
             data-track-name='SAVE_APP'
@@ -705,7 +701,7 @@ const PermissionsSection = ({
               type='button'
               size='sm'
               variant='default'
-              className='h-7 text-xs'
+              className='text-xs'
               onClick={() => void handleActivate()}
               data-track-category='Apps'
               data-track-name='ACTIVATE_APP_INSTALL'
@@ -1334,10 +1330,9 @@ export const EditAppForm = ({
         <p className='text-base font-semibold text-foreground truncate'>Edit {appName}</p>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={onCancel}
-          className='size-7'
           aria-label='Close'
           data-track-category='Apps'
           data-track-name='CloseEditApp'
@@ -1488,7 +1483,7 @@ export const EditAppForm = ({
                     <Button
                       type='button'
                       variant='outline'
-                      size='sm'
+                      size='default'
                       onClick={handleUploadClick}
                       data-track-category='Apps'
                       data-track-name='UPLOAD_BOT_AVATAR'
@@ -1519,7 +1514,7 @@ export const EditAppForm = ({
                   <Button
                     type='button'
                     variant='outline'
-                    size='sm'
+                    size='default'
                     onClick={() => setShowCreateForm(true)}
                     data-track-category='INCOMING_WEBHOOKS'
                     data-track-name='OPEN_CREATE_WEBHOOK_FORM'
@@ -1679,7 +1674,7 @@ export const EditAppForm = ({
                   <div className='flex gap-2'>
                     <Button
                       type='button'
-                      size='sm'
+                      size='default'
                       onClick={() => void handleCreateWebhook()}
                       data-track-category='INCOMING_WEBHOOKS'
                       data-track-name='CREATE_WEBHOOK'
@@ -1697,7 +1692,7 @@ export const EditAppForm = ({
                     <Button
                       type='button'
                       variant='ghost'
-                      size='sm'
+                      size='default'
                       onClick={() => {
                         setShowCreateForm(false);
                         setWebhookName('');
@@ -1745,10 +1740,10 @@ export const EditAppForm = ({
                         type='button'
                         aria-label='Confirm webhook name'
                         variant='ghost'
-                        size='sm'
+                        size='icon-sm'
                         onClick={() => void handleRenameWebhook(webhook.id)}
                         disabled={!editingName.trim()}
-                        className='h-7 w-7 p-0 shrink-0 text-muted-foreground hover:text-foreground'
+                        className='p-0 shrink-0 text-muted-foreground hover:text-foreground'
                         data-track-category='INCOMING_WEBHOOKS'
                         data-track-name='Confirm_Rename_Webhook'
                       >
@@ -1758,12 +1753,12 @@ export const EditAppForm = ({
                         type='button'
                         aria-label='Cancel renaming webhook'
                         variant='ghost'
-                        size='sm'
+                        size='icon-sm'
                         onClick={() => {
                           setEditingWebhookId(null);
                           setEditingName('');
                         }}
-                        className='h-7 w-7 p-0 shrink-0 text-muted-foreground hover:text-foreground'
+                        className='p-0 shrink-0 text-muted-foreground hover:text-foreground'
                         data-track-category='INCOMING_WEBHOOKS'
                         data-track-name='Cancel_Rename_Webhook'
                       >
@@ -1800,25 +1795,25 @@ export const EditAppForm = ({
                         <Button
                           type='button'
                           variant='ghost'
-                          size='sm'
+                          size='icon-sm'
                           onClick={() => {
                             setEditingWebhookId(webhook.id);
                             setEditingName(webhook.name);
                           }}
-                          className='h-7 w-7 p-0 text-muted-foreground hover:text-foreground'
+                          className='p-0 text-muted-foreground hover:text-foreground'
                           title='Rename'
                           aria-label='Rename'
                           data-track-category='INCOMING_WEBHOOKS'
                           data-track-name='Edit_Webhook_Name'
                         >
-                          <Pencil className='' size={11} />
+                          <Pencil size={11} />
                         </Button>
                         <Button
                           type='button'
                           variant='destructive'
-                          size='sm'
+                          size='icon-sm'
                           onClick={() => setRevokeTargetId(webhook.id)}
-                          className='h-7 w-7 p-0'
+                          className='p-0'
                           title='Revoke webhook'
                           aria-label='Revoke webhook'
                           data-track-category='INCOMING_WEBHOOKS'
@@ -1841,7 +1836,7 @@ export const EditAppForm = ({
                       type='button'
                       aria-label='Copy webhook URL'
                       variant='outline'
-                      size='sm'
+                      size='default'
                       onClick={() => handleCopyWebhookUrl(webhook.webhookUrl)}
                       data-track-category='INCOMING_WEBHOOKS'
                       data-track-name='COPY_WEBHOOK_URL'
@@ -1864,12 +1859,12 @@ export const EditAppForm = ({
                       type='button'
                       aria-label='Previous page'
                       variant='outline'
-                      size='sm'
+                      size='icon-sm'
                       disabled={!hasPrev}
                       onClick={() => fetchWebhooks(webhookOffset - WEBHOOK_PAGE_SIZE)}
                       data-track-category='INCOMING_WEBHOOKS'
                       data-track-name='WEBHOOKS_PREV_PAGE'
-                      className='h-7 w-7 p-0'
+                      className='p-0'
                     >
                       <ChevronLeft size={14} />
                     </Button>
@@ -1877,12 +1872,12 @@ export const EditAppForm = ({
                       type='button'
                       aria-label='Next page'
                       variant='outline'
-                      size='sm'
+                      size='icon-sm'
                       disabled={!hasNext}
                       onClick={() => fetchWebhooks(webhookOffset + WEBHOOK_PAGE_SIZE)}
                       data-track-category='INCOMING_WEBHOOKS'
                       data-track-name='WEBHOOKS_NEXT_PAGE'
-                      className='h-7 w-7 p-0'
+                      className='p-0'
                     >
                       <ChevronRight size={14} />
                     </Button>
@@ -1904,7 +1899,7 @@ export const EditAppForm = ({
                     type='button'
                     variant='outline'
                     size='sm'
-                    className='gap-1 h-7 text-xs'
+                    className='gap-1 text-xs'
                     onClick={() => {
                       setEditingCommand(null);
                       setShowCommandForm(true);
@@ -1967,7 +1962,7 @@ export const EditAppForm = ({
                     type='button'
                     variant='outline'
                     size='sm'
-                    className='gap-1 h-7 text-xs'
+                    className='gap-1 text-xs'
                     onClick={() => {
                       setEditingShortcut(null);
                       setShowShortcutForm(true);
@@ -2052,6 +2047,7 @@ export const EditAppForm = ({
 
       <div className='flex gap-2 justify-end p-4 border-t border-border bg-background shrink-0'>
         <Button
+          size='lg'
           variant='outline'
           onClick={onCancel}
           data-track-category='Apps'
@@ -2065,6 +2061,7 @@ export const EditAppForm = ({
             sections manage their own saves inline, so the button is scoped to Basic info. */}
         {activeSection === 'basic' && (
           <Button
+            size='lg'
             type='submit'
             disabled={isLoading || !canEditInstallSettings}
             data-track-category='Apps'
@@ -2093,7 +2090,7 @@ export const EditAppForm = ({
             <Button
               type='button'
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => setRevokeTargetId(null)}
               data-track-category='Apps'
               data-track-name='CANCEL_REVOKE_INSTALL'
@@ -2103,7 +2100,7 @@ export const EditAppForm = ({
             <Button
               type='button'
               variant='destructive'
-              size='sm'
+              size='default'
               onClick={() => void handleRevokeWebhook()}
               data-track-category='INCOMING_WEBHOOKS'
               data-track-name='Confirm_Revoke_Webhook'

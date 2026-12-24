@@ -232,6 +232,7 @@ export const SlideContent: React.FC<{
       <div className='flex flex-col items-center justify-center h-full gap-3'>
         <p className='text-gray-400'>Video cannot be streamed</p>
         <Button
+          size='lg'
           variant='default'
           onClick={() => {
             void downloadFile(file.fileUrl, file.fileName);
@@ -294,6 +295,7 @@ const ErrorState: React.FC<{
     </div>
     <div className='flex gap-2'>
       <Button
+        size='lg'
         className='bg-background/10 text-white hover:bg-background/20 hover:text-white dark:hover:bg-background/20 backdrop-blur-xs'
         variant='ghost'
         onClick={onRetry}
@@ -305,6 +307,7 @@ const ErrorState: React.FC<{
         Try Again
       </Button>
       <Button
+        size='lg'
         variant='ghost'
         onClick={onDownload}
         className='flex items-center gap-2 bg-background/10 text-white hover:bg-background/20 hover:text-white dark:hover:bg-background/20 backdrop-blur-xs'
@@ -331,6 +334,7 @@ const UnsupportedFileState: React.FC<{
       </p>
     </div>
     <Button
+      size='lg'
       variant='ghost'
       onClick={onDownload}
       className='flex items-center gap-2 bg-background/10 text-white hover:bg-background/20 hover:text-white dark:hover:bg-background/20 backdrop-blur-xs'
@@ -585,6 +589,7 @@ const FilePreviewModalInner: React.FC<FilePreviewModalProps> = ({
         <div className='flex flex-col items-center justify-center h-full gap-3'>
           <p className='text-muted-foreground'>Video cannot be streamed</p>
           <Button
+            size='lg'
             variant='default'
             onClick={() => void handleDownload()}
             className='flex items-center gap-2'
@@ -780,7 +785,7 @@ const FilePreviewModalInner: React.FC<FilePreviewModalProps> = ({
           {isImage && (
             <Button
               variant='ghost'
-              size='icon'
+              size='icon-lg'
               onClick={() => void handleCopyImage()}
               className='inline-flex items-center gap-2 justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
               data-track-category='FileViewer'
@@ -793,7 +798,7 @@ const FilePreviewModalInner: React.FC<FilePreviewModalProps> = ({
           )}
           <Button
             variant='ghost'
-            size='icon'
+            size='icon-lg'
             aria-label='Download file'
             onClick={() => void handleDownload()}
             className='inline-flex items-center gap-2 justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
@@ -806,7 +811,7 @@ const FilePreviewModalInner: React.FC<FilePreviewModalProps> = ({
             <Button
               className='inline-flex items-center justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
               variant='ghost'
-              size='icon'
+              size='icon-lg'
               type='button'
               onClick={onClose}
               data-track-category='FileViewer'
@@ -834,10 +839,10 @@ const FilePreviewModalInner: React.FC<FilePreviewModalProps> = ({
         {canGoPrevious && (
           <Button
             variant='outline'
-            size='iconLg'
+            size='icon-xl'
             onClick={handlePrevious}
             className={cn(
-              'size-[48px]',
+              '',
               NAV_ARROW_CLASS,
               'left-4',
               isMobile ? 'opacity-100' : isHovered ? 'opacity-100' : 'opacity-0',
@@ -856,10 +861,10 @@ const FilePreviewModalInner: React.FC<FilePreviewModalProps> = ({
         {canGoNext && (
           <Button
             variant='outline'
-            size='iconLg'
+            size='icon-xl'
             onClick={handleNext}
             className={cn(
-              'size-[48px]',
+              '',
               NAV_ARROW_CLASS,
               'right-4',
               isMobile ? 'opacity-100' : isHovered ? 'opacity-100' : 'opacity-0',
@@ -1305,6 +1310,7 @@ const AttachmentGalleryModalInner: React.FC = () => {
         <div className='flex flex-col items-center justify-center h-full gap-3'>
           <p className='text-gray-400'>Video cannot be streamed</p>
           <Button
+            size='lg'
             variant='default'
             onClick={() => void handleDownload()}
             data-track-category='FileViewer'
@@ -1537,7 +1543,7 @@ const AttachmentGalleryModalInner: React.FC = () => {
             <Button
               className='inline-flex items-center gap-2 justify-center text-white/90 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
               variant='ghost'
-              size='icon'
+              size='icon-lg'
               onClick={() => void handleCopyImageGallery()}
               data-track-category='FileViewer'
               data-track-name='CopyImageGallery'
@@ -1554,7 +1560,7 @@ const AttachmentGalleryModalInner: React.FC = () => {
           <Button
             className='inline-flex items-center gap-2 justify-center text-white/90 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
             variant='ghost'
-            size='icon'
+            size='icon-lg'
             aria-label='Download file'
             onClick={() => void handleDownload()}
             data-track-category='FileViewer'
@@ -1568,7 +1574,7 @@ const AttachmentGalleryModalInner: React.FC = () => {
                 <Button
                   className='inline-flex items-center justify-center text-white/90 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
                   variant='ghost'
-                  size='icon'
+                  size='icon-lg'
                   onClick={() => attachmentViewerActor.send({ type: 'CLOSE' })}
                   data-track-category='FileViewer'
                   data-track-name='Close'
@@ -1595,12 +1601,12 @@ const AttachmentGalleryModalInner: React.FC = () => {
         {canGoPrevious && (
           <Button
             variant='outline'
-            size='iconLg'
+            size='icon-xl'
             onClick={handlePrevious}
             data-track-category='FileViewer'
             data-track-name='NavigatePrevious'
             className={cn(
-              'size-[48px]',
+              '',
               NAV_ARROW_CLASS,
               'left-4',
               isMobile ? 'opacity-100' : isHovered ? 'opacity-100' : 'opacity-0',
@@ -1615,12 +1621,12 @@ const AttachmentGalleryModalInner: React.FC = () => {
         {canGoNext && (
           <Button
             variant='outline'
-            size='iconLg'
+            size='icon-xl'
             onClick={handleNext}
             data-track-category='FileViewer'
             data-track-name='NavigateNext'
             className={cn(
-              'size-[48px]',
+              '',
               NAV_ARROW_CLASS,
               'right-4',
               isMobile ? 'opacity-100' : isHovered ? 'opacity-100' : 'opacity-0',

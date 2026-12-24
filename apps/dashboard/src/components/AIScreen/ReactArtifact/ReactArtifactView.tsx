@@ -514,7 +514,7 @@ export const ReactArtifactView = ({
           {payload.dataRequirements?.some(r => r.source) && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               data-ph-capture-attribute-track-id='react_artifact_refresh_data'
               type='button'
               onClick={() => {
@@ -522,7 +522,7 @@ export const ReactArtifactView = ({
                 void refreshRef.current?.().finally(() => setRefreshingData(false));
               }}
               disabled={refreshingData}
-              className='shrink-0 size-6'
+              className='shrink-0'
               aria-label='Refresh data'
               title='Refresh data'
               data-track-category='AskAI'
@@ -560,10 +560,10 @@ export const ReactArtifactView = ({
           {onExpand && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={() => onExpand(artifact)}
-              className='shrink-0 size-6'
+              className='shrink-0'
               aria-label={expandLabel}
               title={expandLabel}
               data-track-category='AskAI'
@@ -575,10 +575,10 @@ export const ReactArtifactView = ({
           {onClose && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={onClose}
-              className='shrink-0 size-6'
+              className='shrink-0'
               aria-label='Close'
               data-track-category='AskAI'
               data-track-name='ReactArtifactClose'

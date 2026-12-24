@@ -305,11 +305,11 @@ export const InviteContactsStepPanel = ({
         )}
         <Button
           variant='default'
-          size='lg'
+          size='xl'
           type='button'
           onClick={handlePrimaryAction}
           disabled={isSending}
-          className='font-semibold text-[15px] inline-flex items-center gap-2.5 h-[48px]'
+          className='font-semibold text-[15px] inline-flex items-center gap-2.5'
           data-track-category='Questionnaire'
           data-track-name='InviteContactsPrimary'
         >

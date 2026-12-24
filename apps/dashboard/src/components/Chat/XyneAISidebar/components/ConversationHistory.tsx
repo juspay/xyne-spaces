@@ -76,13 +76,13 @@ export const ConversationHistory = ({
           <>
             <Button
               variant={isMobile ? 'outline' : 'ghost'}
-              size='iconSm'
+              size={isMobile ? 'icon' : 'icon-xs'}
               aria-label='Close search'
               onClick={() => {
                 setIsSearchExpanded(false);
                 setSearchQuery('');
               }}
-              className={isMobile ? 'shrink-0 rounded-full' : 'size-6 shrink-0'}
+              className={isMobile ? 'shrink-0 rounded-full' : 'shrink-0'}
               data-track-category='XyneAI'
               data-track-name='CloseSearch'
               data-track-metadata={JSON.stringify({ conversationId })}
@@ -107,7 +107,7 @@ export const ConversationHistory = ({
             {!isMobile && (
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 aria-label='Close chat history'
                 onClick={handleClose}
                 className='overflow-hidden flex justify-center items-center gap-2.5'
@@ -123,10 +123,10 @@ export const ConversationHistory = ({
             <div className='flex items-center gap-2'>
               <Button
                 variant={isMobile ? 'outline' : 'ghost'}
-                size='iconSm'
+                size={isMobile ? 'icon' : 'icon-xs'}
                 aria-label='Back to chat'
                 onClick={onBack}
-                className={isMobile ? 'shrink-0 rounded-full' : 'size-6'}
+                className={isMobile ? 'shrink-0 rounded-full' : undefined}
                 data-track-category='XyneAI'
                 data-track-name='BackFromHistory'
               >
@@ -144,7 +144,7 @@ export const ConversationHistory = ({
               )}
               <Button
                 variant='outline'
-                size='iconSm'
+                size='icon'
                 aria-label='Search chats'
                 onClick={() => setIsSearchExpanded(true)}
                 className={isMobile ? 'shrink-0 rounded-full' : undefined}
@@ -162,7 +162,7 @@ export const ConversationHistory = ({
               {!isMobile && (
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   aria-label='Close chat history'
                   onClick={handleClose}
                   className='overflow-hidden flex justify-center items-center gap-2.5'
@@ -520,10 +520,10 @@ const ConversationItem = ({
           trigger={
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               aria-label={`More actions for ${conversation.title}`}
               onClick={e => e.stopPropagation()}
-              className='opacity-0 group-hover:opacity-100 size-6'
+              className='opacity-0 group-hover:opacity-100'
               data-track-category='XyneAI'
               data-track-name='OPEN_CONVERSATION_MENU'
             >

@@ -51,11 +51,11 @@ export const CardHeader: React.FC<{
     {onExpand && (
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         onClick={onExpand}
         aria-label={expandAriaLabel}
-        className='shrink-0 size-5'
+        className='shrink-0'
         data-track-category={trackCategory}
         data-track-name='EXPAND_ARTIFACT'
       >

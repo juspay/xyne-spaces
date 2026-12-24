@@ -60,11 +60,11 @@ function ReviewButtons({
     <div className='flex shrink-0 items-center gap-1'>
       <Button
         variant='ghost'
-        size='sm'
+        size='default'
         disabled={disabled}
         aria-label={`Approve ${label}`}
         onClick={() => onDecide('approve')}
-        className='h-8 gap-1 px-2 text-sm'
+        className='gap-1 px-2 text-sm'
         data-track-category='Claw Agents'
         data-track-name='Agent detail v2: approve memory'
       >
@@ -73,11 +73,11 @@ function ReviewButtons({
       </Button>
       <Button
         variant='ghost'
-        size='sm'
+        size='default'
         disabled={disabled}
         aria-label={`Reject ${label}`}
         onClick={() => onDecide('reject')}
-        className='h-8 gap-1 px-2 text-sm text-muted-foreground'
+        className='gap-1 px-2 text-sm text-muted-foreground'
         data-track-category='Claw Agents'
         data-track-name='Agent detail v2: reject memory'
       >
@@ -231,7 +231,7 @@ export function PendingView({
         <p className='text-sm text-destructive'>Could not load pending memories.</p>
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => {
             void batches.refetch();
             void candidates.refetch();
@@ -302,10 +302,10 @@ export function PendingView({
                   <Button
                     key={action}
                     variant='ghost'
-                    size='sm'
+                    size='default'
                     disabled={bulkBusy}
                     onClick={() => setConfirmAll(action)}
-                    className='h-8 px-2 text-sm'
+                    className='px-2 text-sm'
                     data-track-category='Claw Agents'
                     data-track-name={`Agent detail v2: ${action} all memories`}
                   >

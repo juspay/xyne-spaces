@@ -26,7 +26,7 @@ export function ProgressLabelsField({ labels, onChange }: ProgressLabelsFieldPro
         </div>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={() => onChange([...labels, ''])}
           disabled={atMax}
@@ -34,7 +34,7 @@ export function ProgressLabelsField({ labels, onChange }: ProgressLabelsFieldPro
           title={atMax ? `Up to ${MAX_LABELS} labels` : 'Add label'}
           data-track-category='Claw Agents'
           data-track-name='Create subagent v2: add progress label'
-          className='flex shrink-0 items-center justify-center size-7'
+          className='flex shrink-0 items-center justify-center'
         >
           <PlusDefault className='size-4' aria-hidden />
         </Button>
@@ -61,7 +61,7 @@ export function ProgressLabelsField({ labels, onChange }: ProgressLabelsFieldPro
             />
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={() => onChange(labels.filter((_, i) => i !== index))}
               // At least one label must survive — the runtime always shows one.
@@ -70,7 +70,7 @@ export function ProgressLabelsField({ labels, onChange }: ProgressLabelsFieldPro
               title={isOnly ? 'At least one label is required' : 'Remove label'}
               data-track-category='Claw Agents'
               data-track-name='Create subagent v2: remove progress label'
-              className='flex shrink-0 items-center justify-center size-7'
+              className='flex shrink-0 items-center justify-center'
             >
               <MultipleCrossCancelDefault className='size-4' aria-hidden />
             </Button>

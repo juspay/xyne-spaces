@@ -93,7 +93,7 @@ function VersionRow({
             {isActive ? 'Revoke — nothing will replace it' : `Roll back to v${version.version}?`}
           </span>
           <Button
-            size='sm'
+            size='default'
             variant='destructive'
             loading={isPending}
             onClick={() => (isActive ? revokeMutation.mutate() : rollbackMutation.mutate())}
@@ -102,7 +102,7 @@ function VersionRow({
             Confirm
           </Button>
           <Button
-            size='sm'
+            size='default'
             variant='outline'
             onClick={() => setConfirming(false)}
             trackId='secrets_version_action_cancel'
@@ -112,7 +112,7 @@ function VersionRow({
         </div>
       ) : isActive ? (
         <Button
-          size='sm'
+          size='default'
           variant='destructive'
           onClick={() => setConfirming(true)}
           trackId='secrets_revoke_open'
@@ -121,7 +121,7 @@ function VersionRow({
         </Button>
       ) : (
         <Button
-          size='sm'
+          size='default'
           variant='outline'
           onClick={() => setConfirming(true)}
           trackId='secrets_rollback_open'
@@ -173,7 +173,7 @@ function RotateForm({ name }: { name: string }): ReactElement {
       <div>
         <Button
           type='submit'
-          size='sm'
+          size='default'
           disabled={!value.trim()}
           loading={rotateMutation.isPending}
           trackId='secrets_rotate_submit'
@@ -200,7 +200,7 @@ export function SecretDetailDialog({ name }: { name: string }): ReactElement {
       onOpenChange={setOpen}
       title={`Manage ${name}`}
       trigger={
-        <Button size='sm' variant='outline' trackId='secrets_manage_open'>
+        <Button size='default' variant='outline' trackId='secrets_manage_open'>
           Manage
         </Button>
       }

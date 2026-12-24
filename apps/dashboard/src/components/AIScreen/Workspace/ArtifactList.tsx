@@ -101,12 +101,12 @@ function ArtifactRow({ artifact, onOpen, onPatch }: ArtifactRowProps): ReactElem
       <Button
         type='button'
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         aria-label={artifact.pinned ? `Unpin ${artifact.title}` : `Pin ${artifact.title}`}
         title={artifact.pinned ? 'Unpin' : 'Pin'}
         onClick={() => onPatch(artifact.id, { pinned: !artifact.pinned })}
         className={cn(
-          'size-7',
+          '',
           !artifact.pinned && 'opacity-0 group-hover:opacity-100 focus:opacity-100',
         )}
         data-track-category='AskAI'
@@ -117,7 +117,7 @@ function ArtifactRow({ artifact, onOpen, onPatch }: ArtifactRowProps): ReactElem
 
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         aria-label={`Rename ${artifact.title}`}
         title='Rename'
@@ -125,7 +125,7 @@ function ArtifactRow({ artifact, onOpen, onPatch }: ArtifactRowProps): ReactElem
           setDraft(artifact.title);
           setEditing(true);
         }}
-        className='grid shrink-0 place-items-center opacity-0 group-hover:opacity-100 focus:opacity-100 size-7'
+        className='grid shrink-0 place-items-center opacity-0 group-hover:opacity-100 focus:opacity-100'
         data-track-category='AskAI'
         data-track-name='workspace-artifact-rename'
       >

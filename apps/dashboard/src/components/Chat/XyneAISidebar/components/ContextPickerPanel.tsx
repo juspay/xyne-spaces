@@ -808,10 +808,10 @@ export const ContextPickerPanel = ({
             </span>
             <Button
               variant='outline'
-              size='sm'
+              size='xs'
               type='button'
               onClick={chooseFolder}
-              className='text-xs flex shrink-0 items-center gap-1 h-6'
+              className='text-xs flex shrink-0 items-center gap-1'
               data-track-category='XyneAI'
               data-track-name='CONTEXT_PICKER_CHOOSE_LOCAL_FOLDER'
             >
@@ -835,7 +835,7 @@ export const ContextPickerPanel = ({
               )}
               <Button
                 variant='ghost'
-                size='sm'
+                size='default'
                 type='button'
                 onClick={() => setSelectedLocalFolder(null)}
                 className='text-[11px] ml-auto shrink-0'
@@ -852,7 +852,7 @@ export const ContextPickerPanel = ({
               {recentFolders.map(folder => (
                 <Button
                   variant='ghost'
-                  size='sm'
+                  size='default'
                   key={folder.path}
                   type='button'
                   onClick={() => setSelectedLocalFolder({ path: folder.path, name: folder.name })}

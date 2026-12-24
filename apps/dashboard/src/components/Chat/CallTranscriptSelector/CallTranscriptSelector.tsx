@@ -227,6 +227,7 @@ export const CallTranscriptSelector: React.FC<CallTranscriptSelectorProps> = ({
               <div className='flex items-center gap-2 shrink-0'>
                 {/* Message Button */}
                 <Button
+                  size='lg'
                   variant='outline'
                   onClick={() => {
                     const content = getCallContent();
@@ -245,6 +246,7 @@ export const CallTranscriptSelector: React.FC<CallTranscriptSelectorProps> = ({
                 </Button>
                 {/* Attachment Button */}
                 <Button
+                  size='lg'
                   onClick={() => {
                     if (!onAttach || !selectedCall) return;
                     const content = getCallContent();

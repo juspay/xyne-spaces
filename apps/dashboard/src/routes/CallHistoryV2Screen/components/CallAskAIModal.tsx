@@ -199,7 +199,7 @@ const CallAskAIModal = ({
           <Button
             type='button'
             variant='ghost'
-            size='iconSm'
+            size='icon'
             onClick={handleClose}
             aria-label='Close'
             className='shrink-0 text-muted-foreground hover:text-foreground'
@@ -326,21 +326,23 @@ const CallAskAIModal = ({
             </AnimatePresence>
           </span>
           <Button
+            size='default'
             type='button'
             variant='outline'
             onClick={handleClose}
-            className='h-8 shrink-0 rounded-lg px-3 text-xs font-semibold'
+            className='shrink-0 rounded-lg px-3 text-xs font-semibold'
             data-track-category='CALLS'
             data-track-name='cancel_ask_ai_context'
           >
             Cancel
           </Button>
           <Button
+            size='default'
             variant='secondary'
             type='button'
             onClick={handleConfirm}
             disabled={selectedCount === 0}
-            className='h-8 shrink-0 gap-2.5 rounded-lg px-5 text-xs font-semibold bg-foreground text-background hover:bg-foreground/80 transition-opacity duration-300'
+            className='shrink-0 gap-2.5 rounded-lg px-5 text-xs font-semibold bg-foreground text-background hover:bg-foreground/80 transition-opacity duration-300'
             data-track-category='CALLS'
             data-track-name='send_calls_to_ask_ai'
             data-track-metadata={JSON.stringify({ callCount: selectedCount })}

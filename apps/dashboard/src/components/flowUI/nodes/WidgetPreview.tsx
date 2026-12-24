@@ -71,11 +71,10 @@ export const WidgetPreview: React.FC<WidgetPreviewProps> = ({
           {!hasThread && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={close}
               aria-label='Close'
-              className='size-6'
               data-track-category={tracking.category}
               data-track-name={tracking.closeName}
             >

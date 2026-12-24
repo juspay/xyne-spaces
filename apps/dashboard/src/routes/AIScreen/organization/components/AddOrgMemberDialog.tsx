@@ -94,6 +94,7 @@ export function AddOrgMemberDialog({
       className='p-4'
       footer={
         <Button
+          size='lg'
           onClick={() => void commit()}
           disabled={selected.length === 0}
           loading={saving}

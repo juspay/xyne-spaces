@@ -230,9 +230,9 @@ export const CanvasLabelManager = ({
             {canEdit && (
               <Button
                 variant='ghost'
-                size='sm'
+                size='icon-xs'
                 type='button'
-                className='ml-0.5 flex shrink-0 items-center justify-center h-5 size-4'
+                className='ml-0.5 flex shrink-0 items-center justify-center'
                 title='Remove label'
                 aria-label={`Remove ${label.name}`}
                 disabled={isRemoving}
@@ -268,10 +268,10 @@ export const CanvasLabelManager = ({
             <Button
               type='button'
               variant='outline'
-              size='sm'
+              size='xs'
               className={cn(
                 'text-xs',
-                'h-6 shrink-0',
+                'shrink-0',
                 revealTriggerOnParentHover &&
                   !pickerOpen &&
                   'pointer-events-none opacity-0 group-hover/canvas-editor-title:pointer-events-auto group-hover/canvas-editor-title:opacity-100',
@@ -306,7 +306,7 @@ export const CanvasLabelManager = ({
               {canCreateLabel && normalizedSearch && (
                 <Button
                   variant='ghost'
-                  size='sm'
+                  size='default'
                   type='button'
                   className='justify-start flex min-w-0 items-center gap-2 text-left'
                   disabled={Boolean(pendingLabelKey)}

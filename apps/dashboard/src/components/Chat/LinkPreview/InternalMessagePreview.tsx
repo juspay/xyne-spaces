@@ -49,9 +49,9 @@ const PreviewCloseButton: React.FC<{ onClose?: () => void }> = ({ onClose }) => 
   return (
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon-xs'
       type='button'
-      className='rounded-full opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 size-5'
+      className='rounded-full opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100'
       onClick={e => {
         e.stopPropagation();
         onClose();

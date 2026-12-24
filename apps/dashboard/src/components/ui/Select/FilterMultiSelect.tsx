@@ -110,7 +110,7 @@ export const FilterMultiSelect: React.FC<FilterMultiSelectProps> = ({
       <Popover.Trigger asChild>
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           type='button'
           disabled={disabled}
           data-slot='filter-multi-select-trigger'

@@ -140,13 +140,12 @@ export const LinkPopover: React.FC<LinkPopoverProps> = ({ editor }) => {
                 </div>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   type='button'
                   onClick={() => setActiveLink(null)}
                   aria-label='Close'
                   data-track-category='EDITOR_TOOLBAR'
                   data-track-name='CLOSE_LINK_POPOVER'
-                  className='size-6'
                 >
                   <MultipleCrossCancelDefault className='size-4 h-4 w-4' />
                 </Button>
@@ -154,7 +153,7 @@ export const LinkPopover: React.FC<LinkPopoverProps> = ({ editor }) => {
               <div className='mt-3 flex justify-end gap-2'>
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   onClick={() => {
                     setActiveLink(null);
                     openDialog();
@@ -166,7 +165,7 @@ export const LinkPopover: React.FC<LinkPopoverProps> = ({ editor }) => {
                 </Button>
                 <Button
                   variant='destructive'
-                  size='sm'
+                  size='default'
                   onClick={() => {
                     setActiveLink(null);
                     removeLink();

@@ -92,12 +92,11 @@ export const ActivityConfigDialog = ({
           </h2>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             aria-label='Close activity alias dialog'
             onClick={onClose}
             data-track-category='XYNE_AI_SIDEBAR'
             data-track-name='CLOSE_ACTIVITY_CONFIG'
-            className='size-6'
             type='button'
           >
             <X className='text-muted-foreground size-5' />
@@ -218,6 +217,7 @@ export const ActivityConfigDialog = ({
         {/* Footer */}
         <div className='flex justify-end gap-2 px-4 py-3 border-t border-border bg-muted'>
           <Button
+            size='lg'
             variant='outline'
             onClick={onClose}
             data-track-category='XYNE_AI_SIDEBAR'
@@ -227,6 +227,7 @@ export const ActivityConfigDialog = ({
             Cancel
           </Button>
           <Button
+            size='lg'
             variant='default'
             onClick={handleSave}
             data-ph-capture-attribute-track-id='save_activity_config'

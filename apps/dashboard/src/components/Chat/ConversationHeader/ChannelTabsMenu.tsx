@@ -101,13 +101,13 @@ export const ChannelTabsMenu = ({
             <Button
               ref={buttonRef}
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               aria-label='Add a tab'
               data-testid='channel-tab-add'
               data-track-category='CHANNELS'
               data-track-name='OPEN_ADD_TAB_MENU'
-              className='size-7 group-data-drop-target/add:scale-105 group-data-drop-target/add:bg-muted group-data-drop-target/add:text-foreground'
+              className='group-data-drop-target/add:scale-105 group-data-drop-target/add:bg-muted group-data-drop-target/add:text-foreground'
             >
               <PlusDefault
                 size={14}

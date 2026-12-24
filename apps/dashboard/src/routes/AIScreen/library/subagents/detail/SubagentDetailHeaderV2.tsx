@@ -34,7 +34,7 @@ const Action = ({
     disabled={busy}
     data-track-category='Claw Agents'
     data-track-name={`Subagent detail v2: ${label}`}
-    className='h-7 shrink-0'
+    className='shrink-0'
   >
     {busy ? <Loader2 className='size-3.5 animate-spin' aria-hidden /> : icon}
     {label}
@@ -121,12 +121,12 @@ export function SubagentDetailHeaderV2({
             trigger={
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 type='button'
                 aria-label='More actions'
                 data-track-category='Claw Agents'
                 data-track-name='Subagent detail v2: more actions'
-                className='flex shrink-0 items-center justify-center size-7'
+                className='flex shrink-0 items-center justify-center'
               >
                 <ThreeDotsMenuHorizontal className='size-4' aria-hidden />
               </Button>

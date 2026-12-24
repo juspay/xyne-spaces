@@ -56,7 +56,7 @@ export function SubagentToolGroupPanel({
           }
           data-track-category='Claw Agents'
           data-track-name='Create subagent v2: toggle tool group from detail'
-          className='h-7 shrink-0'
+          className='shrink-0'
         >
           {enabled ? 'Remove' : 'Add'}
         </Button>

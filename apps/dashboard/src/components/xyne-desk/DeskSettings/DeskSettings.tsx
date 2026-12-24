@@ -147,7 +147,7 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
         <div className='relative h-full w-full'>
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon'
             type='button'
             aria-label='Close desk settings'
             onClick={requestClose}
@@ -248,6 +248,7 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
               <div className='shrink-0 border-t border-desk-border px-6 md:px-12 lg:px-[86px] py-[12px] dark:border-border'>
                 <div className='flex items-center justify-end gap-[8px]'>
                   <Button
+                    size='lg'
                     variant='outline'
                     type='button'
                     onClick={cancel}
@@ -258,6 +259,7 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
                     Cancel
                   </Button>
                   <Button
+                    size='lg'
                     variant='default'
                     type='button'
                     onClick={() => void save(activeTab)}
@@ -292,6 +294,7 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
           </div>
           <div className='mt-[12px] flex items-center justify-end gap-[8px]'>
             <Button
+              size='lg'
               variant='outline'
               type='button'
               onClick={() => setConfirmDiscardOpen(false)}
@@ -301,6 +304,7 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
               Keep editing
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               type='button'
               onClick={() => {

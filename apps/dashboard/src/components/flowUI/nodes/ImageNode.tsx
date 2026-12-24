@@ -125,6 +125,7 @@ export const ImageNode: React.FC<ImageNodeProps> = ({ node }) => {
     >
       {xyne_file_id ? (
         <Button
+          size='lg'
           variant='outline'
           type='button'
           onClick={handleClick}
@@ -172,6 +173,7 @@ export const ImageNode: React.FC<ImageNodeProps> = ({ node }) => {
           <div className='flex items-center gap-0.5 bg-background/90 backdrop-blur-xs rounded-lg p-1 shadow-lg border border-border'>
             {imageBlobUrl && (
               <Button
+                size='lg'
                 variant='ghost'
                 onClick={e => {
                   e.stopPropagation();

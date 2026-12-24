@@ -352,6 +352,7 @@ const ClawAgentCreateV2 = ({
           </div>
           {isEdit ? (
             <Button
+              size='lg'
               onClick={() => void navigate(`${libraryPath}/agent/${agent.slug}?tab=persona`)}
               className='shrink-0 rounded-xl'
               data-track-category='Claw Agents'
@@ -362,6 +363,7 @@ const ClawAgentCreateV2 = ({
           ) : (
             <>
               <Button
+                size='lg'
                 variant='ghost'
                 onClick={cancel}
                 className='shrink-0 rounded-xl'
@@ -371,6 +373,7 @@ const ClawAgentCreateV2 = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 onClick={handleSubmit}
                 disabled={busy}
                 loading={createMutation.isPending}
@@ -607,7 +610,7 @@ const ClawAgentCreateV2 = ({
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button
-                  size='sm'
+                  size='default'
                   variant='ghost'
                   type='button'
                   data-track-category='Claw Agents'
@@ -656,7 +659,7 @@ const ClawAgentCreateV2 = ({
                 <Button
                   type='button'
                   variant='ghost'
-                  size='sm'
+                  size='default'
                   disabled={busy}
                   onClick={() =>
                     onAskAi(
@@ -708,6 +711,7 @@ const ClawAgentCreateV2 = ({
           {edited && !hideSubmit && !pageBar && (
             <div className='flex w-full items-center justify-end gap-3 pt-8'>
               <Button
+                size='lg'
                 onClick={handleSubmit}
                 disabled={busy || Object.keys(errors).length > 0}
                 loading={isEdit ? saveMutation.saving : createMutation.isPending}

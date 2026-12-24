@@ -41,7 +41,7 @@ export const DeskFilterTrigger = ({
   return (
     <Button
       variant='outline'
-      size='sm'
+      size='default'
       className={cn('rounded-[10px] border-border hover:bg-muted text-muted-foreground', className)}
       {...props}
     >

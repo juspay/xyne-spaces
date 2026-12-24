@@ -78,7 +78,7 @@ export function McpConnectForm({
           onClick={onCancel}
           data-track-category='Claw Agents'
           data-track-name='Create agent v2: cancel MCP connect'
-          className='flex items-center justify-center h-7'
+          className='flex items-center justify-center'
         >
           Cancel
         </Button>
@@ -89,7 +89,6 @@ export function McpConnectForm({
           disabled={missingRequired || isPending}
           data-track-category='Claw Agents'
           data-track-name='Create agent v2: submit MCP connect'
-          className='h-7'
         >
           {isPending && <Loader2 className='size-3.5 animate-spin' aria-hidden />}
           {isPending ? 'Verifying…' : submitLabel}

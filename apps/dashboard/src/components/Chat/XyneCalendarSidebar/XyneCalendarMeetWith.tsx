@@ -142,7 +142,7 @@ export const XyneCalendarMeetWith = memo(
                 )}
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   type='button'
                   aria-label={`Remove ${displayName}`}
                   onClick={event => {
@@ -151,7 +151,7 @@ export const XyneCalendarMeetWith = memo(
                   }}
                   data-track-category='Calendar'
                   data-track-name='MEET_WITH_REMOVE'
-                  className='flex shrink-0 items-center justify-center rounded-full size-4'
+                  className='flex shrink-0 items-center justify-center rounded-full'
                 >
                   <MultipleCrossCancelDefault className='size-2.5' size={10} aria-hidden='true' />
                 </Button>

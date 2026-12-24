@@ -310,7 +310,7 @@ function StepEditor({
         <span className='flex-1' />
         <Button
           variant='ghost'
-          size='sm'
+          size='default'
           aria-label='Move up'
           disabled={index === 0}
           onClick={() => onMove(index - 1)}
@@ -319,14 +319,14 @@ function StepEditor({
         </Button>
         <Button
           variant='ghost'
-          size='sm'
+          size='default'
           aria-label='Move down'
           disabled={index === count - 1}
           onClick={() => onMove(index + 1)}
         >
           <ArrowDown className='size-4' />
         </Button>
-        <Button variant='ghost' size='sm' aria-label='Remove step' onClick={onRemove}>
+        <Button variant='ghost' size='default' aria-label='Remove step' onClick={onRemove}>
           <Trash2 className='size-4' />
         </Button>
       </div>
@@ -866,7 +866,7 @@ function Form({
                 )}
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   className='self-start'
                   onClick={() => setSteps([...steps, EMPTY_STEP.run])}
                 >
@@ -903,7 +903,7 @@ function Form({
                     />
                     <Button
                       variant='ghost'
-                      size='sm'
+                      size='default'
                       aria-label='Remove port'
                       onClick={() => setPorts(ports.filter((_, i) => i !== index))}
                     >
@@ -913,7 +913,7 @@ function Form({
                 ))}
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   className='self-start'
                   onClick={() => setPorts([...ports, [`port${ports.length + 1}`, 3000]])}
                 >
@@ -958,7 +958,7 @@ function Form({
                     ))}
                     <Button
                       variant='ghost'
-                      size='sm'
+                      size='default'
                       className='self-start'
                       onClick={() => setAux(auxRepos.filter((_, i) => i !== index))}
                     >
@@ -969,7 +969,7 @@ function Form({
                 ))}
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   className='self-start'
                   onClick={() =>
                     setAux([...auxRepos, { name: '', url: '', defaultBranch: 'main', workDir: '' }])
@@ -991,6 +991,7 @@ function Form({
           </p>
           {onReset && (
             <Button
+              size='lg'
               variant='ghost'
               disabled={saving}
               onClick={() => {
@@ -1012,10 +1013,11 @@ function Form({
               Reset to built-in
             </Button>
           )}
-          <Button variant='outline' onClick={onDone} disabled={saving}>
+          <Button size='lg' variant='outline' onClick={onDone} disabled={saving}>
             Cancel
           </Button>
           <Button
+            size='lg'
             onClick={() => void submit()}
             disabled={saving || !!jsonError}
             data-track-category='Environments'

@@ -247,7 +247,7 @@ export const AppsTable = ({
             {botUserId && (
               <Button
                 variant='ghost'
-                size='sm'
+                size='icon-xs'
                 onClick={e => {
                   e.stopPropagation();
                   void handleCopyBotUserId(app);
@@ -256,7 +256,7 @@ export const AppsTable = ({
                 data-track-name='COPY_BOT_USER_ID'
                 title='Copy bot user ID'
                 aria-label='Copy bot user ID'
-                className='h-6 w-6 p-0'
+                className='p-0'
               >
                 <Copy size={14} />
               </Button>
@@ -327,12 +327,12 @@ export const AppsTable = ({
             </code>
             <Button
               variant='ghost'
-              size='sm'
+              size='icon-xs'
               onClick={() => void handleCopyToken(app.id)}
               data-track-category='Apps'
               data-track-name='COPY_APP_TOKEN'
               disabled={!canCopy}
-              className='h-6 w-6 p-0'
+              className='p-0'
               title={
                 canCopy ? 'Copy JWT to clipboard' : "You don't have permission to copy this token"
               }
@@ -360,12 +360,12 @@ export const AppsTable = ({
             </code>
             <Button
               variant='ghost'
-              size='sm'
+              size='icon-xs'
               onClick={() => void handleCopySigningSecret(app.id)}
               data-track-category='Apps'
               data-track-name='COPY_APP_SIGNING_SECRET'
               disabled={!canCopy}
-              className='h-6 w-6 p-0'
+              className='p-0'
               title={
                 canCopy
                   ? 'Copy signing secret to clipboard'
@@ -399,10 +399,10 @@ export const AppsTable = ({
         <div className='flex gap-2'>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={() => handleStartEdit(app)}
             disabled={isDisabledEdit}
-            className='gap-1 h-8'
+            className='gap-1'
             title={isDisabledEdit ? 'Only creator or admin can edit' : 'Edit app'}
             data-track-category='Apps'
             data-track-name='OpenEditAppModal'
@@ -413,10 +413,10 @@ export const AppsTable = ({
           {hasAdminAccess && !isInstalled && (
             <Button
               variant='default'
-              size='sm'
+              size='default'
               disabled={isInstalling}
               onClick={() => onInstall(app.id)}
-              className='gap-1 h-8'
+              className='gap-1'
               data-track-category='Apps'
               data-track-name='InstallApp'
             >
@@ -427,10 +427,10 @@ export const AppsTable = ({
           {hasAdminAccess && showUpdate && (
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               disabled={isInstalling}
               onClick={() => onReinstall(app.id)}
-              className='gap-1 h-8'
+              className='gap-1'
               title='Update to the latest app version (the creator changed commands or permissions)'
               data-track-category='Apps'
               data-track-name='UpdateApp'
@@ -442,10 +442,10 @@ export const AppsTable = ({
           {onPromote && canPromote && (
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               disabled={isPromoting}
               onClick={() => onPromote(app.id)}
-              className='gap-1 h-8'
+              className='gap-1'
               title='Promote to the cross-org marketplace (make this app global)'
               data-track-category='Apps'
               data-track-name='PromoteApp'

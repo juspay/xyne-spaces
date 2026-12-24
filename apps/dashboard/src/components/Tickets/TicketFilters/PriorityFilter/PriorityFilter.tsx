@@ -32,6 +32,7 @@ export const PriorityFilter = ({
     <div className={`relative ${className}`}>
       {/* Trigger Button */}
       <Button
+        size='lg'
         className={`flex items-center gap-2 px-3 py-2 text-sm border rounded-lg transition-colors ${
           hasSelection
             ? 'border-blue-200 bg-blue-50 text-blue-700'
@@ -62,7 +63,7 @@ export const PriorityFilter = ({
           className='absolute -top-1 -right-1 p-1'
           title='Clear priority filter'
           aria-label='Clear priority filter'
-          size='icon'
+          size='icon-lg'
           variant='ghost'
         >
           <X className='w-3 h-3 text-muted-foreground' />
@@ -101,6 +102,7 @@ export const PriorityFilter = ({
           {selectedPriorities.length > 0 && (
             <div className='mt-2 pt-2 border-t border-border'>
               <Button
+                size='lg'
                 onClick={handleClear}
                 data-track-category='TicketFilters'
                 data-track-name='ClearAllPriorityFilter'

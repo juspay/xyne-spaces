@@ -153,11 +153,11 @@ export function AgentCallGraphTabV2({ agent }: { agent: Agent }): ReactElement {
                       <Button
                         type='button'
                         variant='ghost'
-                        size='icon'
+                        size='icon-sm'
                         aria-label='Approve request'
                         disabled={busyId !== null}
                         onClick={() => void decide(grant, true)}
-                        className='size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
+                        className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                         data-track-category='Claw Agents'
                         data-track-name='ApproveDelegation'
                       >
@@ -169,11 +169,11 @@ export function AgentCallGraphTabV2({ agent }: { agent: Agent }): ReactElement {
                       <Button
                         type='button'
                         variant='destructive'
-                        size='icon'
+                        size='icon-sm'
                         aria-label='Decline request'
                         disabled={busyId !== null}
                         onClick={() => void decide(grant, false)}
-                        className='size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
+                        className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                         data-track-category='Claw Agents'
                         data-track-name='DeclineDelegation'
                       >
@@ -213,11 +213,11 @@ export function AgentCallGraphTabV2({ agent }: { agent: Agent }): ReactElement {
                     <Button
                       type='button'
                       variant='destructive'
-                      size='icon'
+                      size='icon-sm'
                       aria-label='Revoke access'
                       disabled={busyId !== null}
                       onClick={() => void revoke(grant)}
-                      className='size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
+                      className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                       data-track-category='Claw Agents'
                       data-track-name='RevokeDelegation'
                     >

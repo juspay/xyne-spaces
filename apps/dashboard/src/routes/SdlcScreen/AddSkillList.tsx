@@ -301,7 +301,7 @@ export function AddSkillList(props: {
         ) : (
           <Button
             type='button'
-            size='sm'
+            size='default'
             variant='outline'
             aria-label={`${action} ${row.name}`}
             onClick={() => void addRow(row)}

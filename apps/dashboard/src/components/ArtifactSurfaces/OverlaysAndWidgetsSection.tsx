@@ -101,10 +101,10 @@ export const OverlaysAndWidgetsSection = (_props: { state?: unknown }): ReactEle
                   {!overlayRunning && !surfaces.pending && !plain && (
                     <Button
                       variant='outline'
-                      size='sm'
+                      size='xs'
                       type='button'
                       onClick={resumeOverlay}
-                      className='text-xs h-6'
+                      className='text-xs'
                       data-track-category={TRACK}
                       data-track-name='ResumeOverlay'
                     >
@@ -113,10 +113,10 @@ export const OverlaysAndWidgetsSection = (_props: { state?: unknown }): ReactEle
                   )}
                   <Button
                     variant='outline'
-                    size='sm'
+                    size='xs'
                     type='button'
                     onClick={() => setPicking('overlay')}
-                    className='text-xs h-6'
+                    className='text-xs'
                     data-track-category={TRACK}
                     data-track-name='ChangeOverlay'
                   >
@@ -124,10 +124,10 @@ export const OverlaysAndWidgetsSection = (_props: { state?: unknown }): ReactEle
                   </Button>
                   <Button
                     variant='outline'
-                    size='sm'
+                    size='xs'
                     type='button'
                     onClick={turnOffOverlay}
-                    className='text-xs h-6'
+                    className='text-xs'
                     data-track-category={TRACK}
                     data-track-name='TurnOffOverlay'
                   >
@@ -139,7 +139,7 @@ export const OverlaysAndWidgetsSection = (_props: { state?: unknown }): ReactEle
           ) : (
             <Button
               variant='ghost'
-              size='lg'
+              size='xl'
               type='button'
               onClick={() => setPicking('overlay')}
               className='justify-start flex w-full items-center gap-2 text-muted-foreground hover:text-foreground'
@@ -169,10 +169,10 @@ export const OverlaysAndWidgetsSection = (_props: { state?: unknown }): ReactEle
               action={
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='xs'
                   type='button'
                   onClick={() => removeWidget(appId)}
-                  className='text-xs h-6'
+                  className='text-xs'
                   data-track-category={TRACK}
                   data-track-name='RemoveWidget'
                 >
@@ -184,7 +184,7 @@ export const OverlaysAndWidgetsSection = (_props: { state?: unknown }): ReactEle
           {surfaces.widgets.length < MAX_WIDGETS && (
             <Button
               variant='ghost'
-              size='lg'
+              size='xl'
               type='button'
               onClick={() => setPicking('widgets')}
               className='justify-start flex w-full items-center gap-2 text-muted-foreground hover:text-foreground'

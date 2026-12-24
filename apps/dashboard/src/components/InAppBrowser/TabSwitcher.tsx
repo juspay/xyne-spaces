@@ -41,7 +41,7 @@ function RowAction(props: {
   return (
     <Button
       variant='ghost'
-      size='sm'
+      size='icon-sm'
       type='button'
       title={props.label}
       aria-label={props.label}
@@ -51,7 +51,7 @@ function RowAction(props: {
         event.stopPropagation();
         props.onClick();
       }}
-      className='hidden shrink-0 place-items-center h-7 group-hover:grid group-aria-selected:grid size-7'
+      className='hidden shrink-0 place-items-center group-hover:grid group-aria-selected:grid'
       data-track-category={props.trackCategory}
       data-track-name={props.trackName}
     >

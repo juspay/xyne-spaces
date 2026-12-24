@@ -715,10 +715,10 @@ const MetricsAgentTable = ({
         <div className='flex items-center gap-2'>
           <Button
             variant='outline'
-            size='sm'
+            size='xs'
             type='button'
             onClick={onDownload}
-            className={cn('text-xs', 'h-6', !canDownload && 'hidden')}
+            className={cn('text-xs', '', !canDownload && 'hidden')}
             data-track-category='DeskMetrics'
             data-track-name='DownloadAgentCsv'
             data-track-metadata={trackMetadata}
@@ -730,12 +730,12 @@ const MetricsAgentTable = ({
             <div className='flex items-center gap-1 text-xs text-muted-foreground'>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 aria-label='Previous page'
                 onClick={() => setPage(p => Math.max(0, p - 1))}
                 disabled={safePage === 0}
-                className='flex items-center justify-center size-6'
+                className='flex items-center justify-center'
                 data-track-category='DeskMetrics'
                 data-track-name='AgentTablePrev'
               >
@@ -746,12 +746,12 @@ const MetricsAgentTable = ({
               </span>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 aria-label='Next page'
                 onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
                 disabled={safePage === totalPages - 1}
-                className='flex items-center justify-center size-6'
+                className='flex items-center justify-center'
                 data-track-category='DeskMetrics'
                 data-track-name='AgentTableNext'
               >
@@ -943,10 +943,10 @@ const MetricsTicketTable = ({
         <div className='flex items-center gap-2'>
           <Button
             variant='outline'
-            size='sm'
+            size='xs'
             type='button'
             onClick={onDownload}
-            className={cn('text-xs', 'h-6', !canSee('csvDownload') && 'hidden')}
+            className={cn('text-xs', '', !canSee('csvDownload') && 'hidden')}
             data-track-category='DeskMetrics'
             data-track-name='DownloadCsv'
             data-track-metadata={trackMetadata}
@@ -958,12 +958,12 @@ const MetricsTicketTable = ({
             <div className='flex items-center gap-1 text-xs text-muted-foreground'>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 aria-label='Previous page'
                 onClick={() => setPage(p => Math.max(0, p - 1))}
                 disabled={page === 0}
-                className='flex items-center justify-center size-6'
+                className='flex items-center justify-center'
                 data-track-category='DeskMetrics'
                 data-track-name='TicketTablePrev'
               >
@@ -974,12 +974,12 @@ const MetricsTicketTable = ({
               </span>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 aria-label='Next page'
                 onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
                 disabled={page === totalPages - 1}
-                className='flex items-center justify-center size-6'
+                className='flex items-center justify-center'
                 data-track-category='DeskMetrics'
                 data-track-name='TicketTableNext'
               >
@@ -1327,7 +1327,7 @@ const FixedTrendCard = ({
       <div className='text-sm font-medium text-foreground'>{title}</div>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         onClick={onExpand}
         title='Expand'
@@ -1335,7 +1335,7 @@ const FixedTrendCard = ({
         data-track-category='DeskMetrics'
         data-track-name='ExpandChart'
         data-track-metadata={trackMetadata}
-        className='flex items-center justify-center size-7'
+        className='flex items-center justify-center'
       >
         <Maximize2 className='size-[13px]' size={13} />
       </Button>
@@ -2055,16 +2055,13 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
       open={open}
       onOpenChange={handleOpenChange}
       title='Desk Metrics'
-      className={cn(
-        'left-auto right-0 top-0 bottom-0 h-screen w-[85vw] max-h-none max-w-none translate-x-0 translate-y-0 rounded-l-[16px] rounded-r-none bg-transparent shadow-none',
-        'data-[state=open]:zoom-in-100! data-[state=open]:slide-in-from-top-[0%]! data-[state=open]:slide-in-from-right-full!',
-        'data-[state=closed]:zoom-out-100! data-[state=closed]:slide-out-to-top-[0%]! data-[state=closed]:slide-out-to-right-full!',
-      )}
+      width='85vw'
+      className='bg-transparent data-[swipe-direction=right]:rounded-l-[16px] data-[swipe-direction=right]:border-l-0'
     >
       <div className='relative h-full w-full'>
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={onClose}
           className='absolute right-6 top-4 z-20 flex items-center justify-center'
@@ -2145,7 +2142,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                     trigger={
                       <Button
                         variant='outline'
-                        size='sm'
+                        size='default'
                         type='button'
                         className='justify-start flex w-[150px] max-w-[150px] items-center gap-1.5 shadow-none'
                         data-track-category='DeskMetrics'
@@ -2272,7 +2269,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                   trigger={
                     <Button
                       variant='outline'
-                      size='sm'
+                      size='default'
                       type='button'
                       className={cn('justify-start', 'min-w-[140px]', isGuest && 'hidden')}
                       data-track-category='DeskMetrics'
@@ -2332,7 +2329,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                     trigger={
                       <Button
                         variant='outline'
-                        size='sm'
+                        size='default'
                         type='button'
                         className={cn(!canSee('moreFilters') && 'hidden')}
                         data-track-category='DeskMetrics'
@@ -2802,7 +2799,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                   {hasAnyFiltersActive && (
                     <Button
                       variant='outline'
-                      size='sm'
+                      size='default'
                       type='button'
                       onClick={() => {
                         setSelectedAssigneeIds([]);
@@ -2835,11 +2832,10 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
 
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   type='button'
                   onClick={() => void refetch()}
                   disabled={isFetching}
-                  className='size-7'
                   title='Refresh metrics'
                   aria-label='Refresh metrics'
                   data-track-category='DeskMetrics'
@@ -2914,6 +2910,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                   Metrics may not be enabled for this desk, or something went wrong.
                 </p>
                 <Button
+                  size='lg'
                   variant='default'
                   type='button'
                   onClick={() => void refetch()}
@@ -3210,7 +3207,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                           </Select>
                           <Button
                             variant='ghost'
-                            size='iconSm'
+                            size='icon-sm'
                             type='button'
                             onClick={() => setExpandedChart(chartView)}
                             title='Expand'
@@ -3218,7 +3215,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                             data-track-category='DeskMetrics'
                             data-track-name='ExpandChart'
                             data-track-metadata={metricsClickMetadata}
-                            className='flex items-center justify-center size-7'
+                            className='flex items-center justify-center'
                           >
                             <Maximize2 className='size-[13px]' size={13} />
                           </Button>
@@ -3455,13 +3452,13 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
               </h2>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 type='button'
                 aria-label='Close expanded chart'
                 onClick={() => setExpandedChart(null)}
                 data-track-category='DeskMetrics'
                 data-track-name='CloseExpandedChart'
-                className='flex items-center justify-center size-7'
+                className='flex items-center justify-center'
               >
                 <X size={16} />
               </Button>

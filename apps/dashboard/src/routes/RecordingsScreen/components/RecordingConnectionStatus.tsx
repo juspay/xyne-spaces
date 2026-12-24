@@ -88,6 +88,7 @@ export function RecordingConnectionWarningModal({
 
         <div className='mt-5 flex justify-end'>
           <Button
+            size='lg'
             variant='secondary'
             type='button'
             onClick={onDismiss}

@@ -148,6 +148,7 @@ export const PrNode: React.FC<PrNodeProps> = ({ node }) => {
       <div className='flex items-center gap-2 border-t border-border bg-foreground/3 px-4 py-3'>
         {!insidePreview && (
           <Button
+            size='lg'
             variant='outline'
             type='button'
             onClick={() => setDetailsOpen(true)}

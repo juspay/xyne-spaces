@@ -93,11 +93,11 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
             >
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 type='button'
                 onClick={star.onToggle}
                 aria-label={star.isStarred ? 'Remove from starred' : 'Add to starred'}
-                className={cn('size-7 shrink-0', star.isStarred && 'text-status-pending')}
+                className={cn('shrink-0', star.isStarred && 'text-status-pending')}
                 data-track-category='Projects'
                 data-track-name='StarView'
               >
@@ -134,7 +134,7 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
           >
             <Button
               variant='outline'
-              size='iconSm'
+              size='icon'
               type='button'
               onClick={onOpenSearch}
               aria-label={`Search ${noun.plural}`}
@@ -167,7 +167,7 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
           {onLinkBoards && (
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               type='button'
               onClick={onLinkBoards}
               data-testid='kanban-link-boards-button'
@@ -175,7 +175,7 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
               data-track-category='Channel'
               data-track-name='OPEN_LINK_BOARDS'
               data-track-metadata={linkBoardsMetadata}
-              className='h-[30px] font-semibold text-[12.5px] ml-0.5 flex shrink-0 items-center gap-1.5 whitespace-nowrap'
+              className='font-semibold text-[12.5px] ml-0.5 flex shrink-0 items-center gap-1.5 whitespace-nowrap'
             >
               <Layers className='size-[14px]' strokeWidth={2} />
               Link boards
@@ -185,7 +185,7 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
           {onCreateTicket && (
             <Button
               variant='secondary'
-              size='sm'
+              size='default'
               type='button'
               onClick={onCreateTicket}
               data-testid='kanban-create-ticket-button'
@@ -193,7 +193,7 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
               data-track-category='Tickets'
               data-track-name='CREATE_TICKET_KANBAN'
               data-track-metadata={createTicketMetadata}
-              className='h-[30px] font-semibold ml-0.5 flex shrink-0 items-center gap-1.5 whitespace-nowrap transition-opacity bg-foreground text-[12.5px] text-background'
+              className='font-semibold ml-0.5 flex shrink-0 items-center gap-1.5 whitespace-nowrap transition-opacity bg-foreground text-[12.5px] text-background'
             >
               <Plus className='size-[14px]' strokeWidth={2} />
               New {noun.singular}
@@ -280,7 +280,7 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
                     <div className='flex justify-end gap-2 pt-1'>
                       <Button
                         variant='ghost'
-                        size='sm'
+                        size='default'
                         onClick={() => viewSave.onNamePopoverOpenChange(false)}
                         data-track-category='Tickets'
                         data-track-name='CANCEL_SAVE_WORKSPACE_VIEW'
@@ -288,7 +288,7 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
                         Cancel
                       </Button>
                       <Button
-                        size='sm'
+                        size='default'
                         onClick={viewSave.onConfirmSave}
                         data-track-category='Tickets'
                         data-track-name='CONFIRM_SAVE_WORKSPACE_VIEW'
@@ -314,9 +314,9 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
               <PopoverPrimitive.Trigger asChild>
                 <Button
                   variant='ghost'
-                  size='sm'
+                  size='xs'
                   type='button'
-                  className='text-[12px] h-[26px] shrink-0 gap-[5px] px-2 rounded-[7px] text-muted-foreground hover:text-foreground aria-expanded:border-muted-foreground/40 aria-expanded:text-foreground'
+                  className='text-[12px] shrink-0 gap-[5px] px-2 rounded-[7px] text-muted-foreground hover:text-foreground aria-expanded:border-muted-foreground/40 aria-expanded:text-foreground'
                   data-testid='group-by-dropdown'
                   data-track-category='Tickets'
                   data-track-name='OpenGroupByMenu'
@@ -428,9 +428,9 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
               <PopoverPrimitive.Trigger asChild>
                 <Button
                   variant='ghost'
-                  size='sm'
+                  size='xs'
                   type='button'
-                  className='text-[12px] h-[26px] shrink-0 gap-[5px] px-2 rounded-[7px] text-muted-foreground hover:text-foreground aria-expanded:border-muted-foreground/40 aria-expanded:text-foreground'
+                  className='text-[12px] shrink-0 gap-[5px] px-2 rounded-[7px] text-muted-foreground hover:text-foreground aria-expanded:border-muted-foreground/40 aria-expanded:text-foreground'
                   data-track-category='Tickets'
                   data-track-name='OpenTableExportMenu'
                 >

@@ -208,6 +208,7 @@ const ClawSkillCreateV2 = (props: {
 
         <div className='flex w-full items-center justify-end gap-3'>
           <Button
+            size='lg'
             variant={hub ? 'outline' : 'ghost'}
             onClick={() => (hub ? hub.onClose() : void navigate(libraryPath))}
             className={hub ? undefined : 'h-auto rounded-xl px-3 py-2.5 text-[15px]'}
@@ -217,6 +218,7 @@ const ClawSkillCreateV2 = (props: {
             Cancel
           </Button>
           <Button
+            size='lg'
             onClick={handleCreate}
             loading={create.isPending}
             className={

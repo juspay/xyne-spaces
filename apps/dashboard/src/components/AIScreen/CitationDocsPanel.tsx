@@ -393,12 +393,12 @@ export function CitationDocsPanel({ embedded }: { embedded?: boolean } = {}): Re
       <div className='flex h-full w-full flex-col items-center border-l border-border bg-background pt-2'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={() => setCollapsed(false)}
           aria-label='Expand documents panel'
           title='Expand'
-          className='grid shrink-0 place-items-center size-7'
+          className='grid shrink-0 place-items-center'
           data-track-category='AskAI'
           data-track-name='citation-docs-expand'
         >
@@ -419,7 +419,7 @@ export function CitationDocsPanel({ embedded }: { embedded?: boolean } = {}): Re
               variant='ghost'
               size='sm'
               type='button'
-              className='text-[12px] flex shrink-0 items-center gap-0.5 h-7'
+              className='text-[12px] flex shrink-0 items-center gap-0.5'
               aria-label='List open documents'
               data-track-category='AskAI'
               data-track-name='citation-docs-list-open'
@@ -478,11 +478,11 @@ export function CitationDocsPanel({ embedded }: { embedded?: boolean } = {}): Re
                 </button>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   type='button'
                   aria-label={`Close ${doc.title}`}
                   onClick={() => closeDoc(doc.id)}
-                  className='grid shrink-0 place-items-center size-4'
+                  className='grid shrink-0 place-items-center'
                   data-track-category='AskAI'
                   data-track-name='citation-doc-tab-close'
                 >
@@ -497,12 +497,12 @@ export function CitationDocsPanel({ embedded }: { embedded?: boolean } = {}): Re
           {activeDoc?.sourceUrl && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={openActiveSource}
               aria-label='Jump to Source'
               title='Jump to Source'
-              className='grid shrink-0 place-items-center size-7'
+              className='grid shrink-0 place-items-center'
               data-track-category='AskAI'
               data-track-name='citation-docs-open-source'
             >
@@ -512,12 +512,12 @@ export function CitationDocsPanel({ embedded }: { embedded?: boolean } = {}): Re
           {!embedded && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={() => setCollapsed(true)}
               aria-label='Collapse panel'
               title='Collapse'
-              className='grid shrink-0 place-items-center size-7'
+              className='grid shrink-0 place-items-center'
               data-track-category='AskAI'
               data-track-name='citation-docs-collapse'
             >
@@ -526,12 +526,12 @@ export function CitationDocsPanel({ embedded }: { embedded?: boolean } = {}): Re
           )}
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={closeAll}
             aria-label='Close all documents'
             title='Close all'
-            className='grid shrink-0 place-items-center size-7'
+            className='grid shrink-0 place-items-center'
             data-track-category='AskAI'
             data-track-name='citation-docs-close-all'
           >

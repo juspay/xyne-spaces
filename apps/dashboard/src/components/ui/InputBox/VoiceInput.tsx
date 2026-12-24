@@ -544,10 +544,10 @@ export const VoiceInput = forwardRef<VoiceInputHandle, VoiceInputProps>(
       >
         <Button
           variant={isVoiceRecording ? 'destructive' : 'ghost'}
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={handleVoiceToggle}
-          className='duration-200 ease-in-out size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
+          className='duration-200 ease-in-out disabled:pointer-events-auto disabled:cursor-not-allowed'
           aria-label={isVoiceRecording ? 'Stop voice input' : 'Start voice input'}
           aria-keyshortcuts={ariaKeyShortcuts('composer.voiceInput')}
           disabled={disabled || isSending || isVoiceTranscribing}

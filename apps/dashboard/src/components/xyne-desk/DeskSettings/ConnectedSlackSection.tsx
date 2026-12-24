@@ -192,7 +192,7 @@ export const ConnectedSlackSection: React.FC<ConnectedSlackSectionProps> = ({
           </Select>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             type='button'
             onClick={() => selected && connectMutation.mutate(selected)}
             disabled={!selected || connectMutation.isPending}

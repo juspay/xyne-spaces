@@ -49,7 +49,7 @@ const RefreshStatus = ({ updatedAt }: { updatedAt: number }): ReactElement => {
       </span>
       <Button
         variant='outline'
-        size='iconSm'
+        size='icon'
         aria-label='Refresh usage'
         title='Refresh'
         disabled={fetching}
@@ -125,7 +125,7 @@ const ControlPanelScreen = (): ReactElement => {
             {isAdmin && (
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 onClick={openSettings}
                 data-track-category={TRACK}
                 data-track-name='open-settings'

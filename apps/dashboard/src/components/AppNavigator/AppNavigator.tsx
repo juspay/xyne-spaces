@@ -70,12 +70,12 @@ const AppNavigator = (): ReactElement => {
         <ShortcutTooltip label='Back' shortcut='global.goBack' side='bottom'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             aria-label='Back'
             onClick={handleGoBack}
             disabled={!canGoBack}
-            className='size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
+            className='disabled:pointer-events-auto disabled:cursor-not-allowed'
             data-track-category='APP_NAVIGATOR'
             data-track-name='GO_BACK'
           >
@@ -85,12 +85,12 @@ const AppNavigator = (): ReactElement => {
         <ShortcutTooltip label='Forward' shortcut='global.goForward' side='bottom'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             aria-label='Forward'
             onClick={handleGoForward}
             disabled={!canGoForward}
-            className='size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
+            className='disabled:pointer-events-auto disabled:cursor-not-allowed'
             data-track-category='APP_NAVIGATOR'
             data-track-name='GO_FORWARD'
           >
@@ -102,11 +102,10 @@ const AppNavigator = (): ReactElement => {
         <ShortcutTooltip label='Search' shortcut='global.search' side='bottom'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             aria-label='Search'
             onClick={() => invokeShortcut('mod+k')}
-            className='size-7'
             data-track-category='APP_NAVIGATOR'
             data-track-name='OPEN_SEARCH'
           >

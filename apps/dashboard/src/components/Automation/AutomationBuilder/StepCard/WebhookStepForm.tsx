@@ -653,7 +653,7 @@ function HeadersEditor({
             </div>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon'
               type='button'
               onClick={() => removeAt(i)}
               aria-label={`Remove header ${i + 1}`}
@@ -668,7 +668,7 @@ function HeadersEditor({
       <Button
         type='button'
         variant='outline'
-        size='sm'
+        size='default'
         onClick={addRow}
         data-track-category='automation-builder'
         data-track-name='ADD_WEBHOOK_ROW'

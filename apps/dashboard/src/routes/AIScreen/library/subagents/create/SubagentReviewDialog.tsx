@@ -92,6 +92,7 @@ export function SubagentReviewDialog({
 
       <div className='flex shrink-0 items-center justify-end gap-3 px-[22px] pb-3'>
         <Button
+          size='lg'
           variant='ghost'
           onClick={() => onOpenChange(false)}
           disabled={isPending}
@@ -102,6 +103,7 @@ export function SubagentReviewDialog({
           Cancel
         </Button>
         <Button
+          size='lg'
           onClick={onConfirm}
           loading={isPending}
           className='h-auto rounded-xl bg-foreground px-3 py-2.5 text-[15px] text-background hover:bg-foreground/90'

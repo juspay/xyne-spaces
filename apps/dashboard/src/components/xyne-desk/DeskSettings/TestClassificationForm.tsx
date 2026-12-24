@@ -78,6 +78,7 @@ export const TestClassificationForm: React.FC<TestClassificationFormProps> = ({
         />
       </div>
       <Button
+        size='lg'
         variant='default'
         type='button'
         data-ph-capture-attribute-track-id='run_classification_preview'

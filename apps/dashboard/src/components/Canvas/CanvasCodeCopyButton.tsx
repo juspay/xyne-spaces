@@ -191,13 +191,13 @@ export const CanvasCodeCopyButton = ({
       )}
       <Button
         variant='ghost'
-        size='sm'
+        size='icon-sm'
         type='button'
         onMouseDown={event => event.preventDefault()}
         onClick={handleCopy}
         title={copied ? 'Copied' : 'Copy'}
         aria-label={copied ? 'Copied' : 'Copy'}
-        className='flex w-7 items-center justify-center h-7'
+        className='flex items-center justify-center'
         data-track-category='CANVAS'
         data-track-name='Copy_Code_Block'
       >
@@ -212,13 +212,13 @@ export const CanvasCodeCopyButton = ({
       {editor.isEditable && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onMouseDown={event => event.preventDefault()}
           onClick={handleDelete}
           title='Delete'
           aria-label='Delete'
-          className='flex w-7 items-center justify-center size-7'
+          className='flex w-7 items-center justify-center'
           data-track-category='CANVAS'
           data-track-name='Delete_Code_Block'
         >

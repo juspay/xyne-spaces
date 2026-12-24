@@ -356,14 +356,13 @@ export function AgentPeopleTabV2({
                       <Button
                         type='button'
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-sm'
                         onClick={() => void removeInvoker(id)}
                         disabled={savingPrivacy}
                         aria-label={`Remove ${whitelistName(id)} from who can use this agent`}
                         title='Remove'
                         data-track-category='Claw Agents'
                         data-track-name='Agent detail v2: remove invoker'
-                        className='size-7'
                       >
                         <MultipleCrossCancelDefault className='size-4' aria-hidden />
                       </Button>
@@ -374,7 +373,7 @@ export function AgentPeopleTabV2({
               {canEdit && (
                 <div className='p-3'>
                   <Button
-                    size='sm'
+                    size='default'
                     variant='ghost'
                     type='button'
                     onClick={() => setInvokeAddOpen(true)}
@@ -400,13 +399,12 @@ export function AgentPeopleTabV2({
             <Button
               type='button'
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               onClick={toggleSearch}
               aria-label={searchOpen ? 'Hide search' : 'Search members'}
               aria-expanded={searchOpen}
               data-track-category='Claw Agents'
               data-track-name='Agent detail v2: toggle member search'
-              className='size-7'
             >
               <SearchDefault className='size-4' aria-hidden />
             </Button>
@@ -414,12 +412,11 @@ export function AgentPeopleTabV2({
               <Button
                 type='button'
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 onClick={() => setAddOpen(true)}
                 aria-label='Add people'
                 data-track-category='Claw Agents'
                 data-track-name='Agent detail v2: open add member'
-                className='size-7'
               >
                 <PlusDefault className='size-4' aria-hidden />
               </Button>
@@ -502,12 +499,11 @@ export function AgentPeopleTabV2({
                             <Button
                               type='button'
                               variant='ghost'
-                              size='iconSm'
+                              size='icon-sm'
                               disabled={busyUserId !== null}
                               aria-label={`More actions for ${row.name}`}
                               data-track-category='Claw Agents'
                               data-track-name='Agent detail v2: open member menu'
-                              className='size-7'
                             >
                               <ThreeDotsMenuHorizontal className='size-4' aria-hidden />
                             </Button>
@@ -529,14 +525,13 @@ export function AgentPeopleTabV2({
                         <Button
                           type='button'
                           variant='ghost'
-                          size='iconSm'
+                          size='icon-sm'
                           onClick={() => void removeMember(row.userId, row.name)}
                           disabled={busyUserId !== null}
                           aria-label={`Remove ${row.name}`}
                           title={`Remove ${row.name}`}
                           data-track-category='Claw Agents'
                           data-track-name='Agent detail v2: remove member'
-                          className='size-7'
                         >
                           <MultipleCrossCancelDefault className='size-4' aria-hidden />
                         </Button>
@@ -569,28 +564,26 @@ export function AgentPeopleTabV2({
                       <Button
                         type='button'
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-sm'
                         onClick={() => cloneRequests.approve.mutate(request)}
                         disabled={resolving}
                         aria-label='Approve request'
                         title='Approve request'
                         data-track-category='Claw Agents'
                         data-track-name='Agent detail v2: approve clone request'
-                        className='size-7'
                       >
                         <CheckTickSingle className='size-4' aria-hidden />
                       </Button>
                       <Button
                         type='button'
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-sm'
                         onClick={() => cloneRequests.reject.mutate(request)}
                         disabled={resolving}
                         aria-label='Reject request'
                         title='Reject request'
                         data-track-category='Claw Agents'
                         data-track-name='Agent detail v2: reject clone request'
-                        className='size-7'
                       >
                         <MultipleCrossCancelDefault className='size-4' aria-hidden />
                       </Button>

@@ -48,7 +48,7 @@ export function AutomationRichTextField({
           type='button'
           aria-label='Insert variable'
           title='Insert variable'
-          className='text-xs h-7'
+          className='text-xs'
         >
           <Variable className='size-3.5' />
           <span>Variable</span>

@@ -483,9 +483,8 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
         <Popover.Trigger asChild>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
-            className='size-6'
             title='Text Color'
             aria-label='Text Color'
             data-track-category='email-editor'
@@ -500,11 +499,11 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
               {TEXT_COLORS.map(color => (
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='icon-xs'
                   key={color}
                   type='button'
                   onClick={() => handleTextColor(color)}
-                  className='transition-transform h-5 w-5'
+                  className='transition-transform w-5'
                   style={{ backgroundColor: color }}
                   title={color}
                   data-track-category='email-editor'
@@ -522,9 +521,8 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
         <Popover.Trigger asChild>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
-            className='size-6'
             title='Highlight Color'
             aria-label='Highlight Color'
             data-track-category='email-editor'
@@ -539,11 +537,11 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
               {HIGHLIGHT_COLORS.map(color => (
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='icon-xs'
                   key={color}
                   type='button'
                   onClick={() => handleHighlightColor(color)}
-                  className='transition-transform h-6 w-6'
+                  className='transition-transform'
                   style={{ backgroundColor: color }}
                   title={color}
                   data-track-category='email-editor'
@@ -676,10 +674,9 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
             </h2>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               aria-label='Close link dialog'
               onClick={() => setLinkDialogOpen(false)}
-              className='size-6'
               data-track-category='email-editor'
               data-track-name='close-link-dialog'
             >
@@ -716,6 +713,7 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
           <div className='flex items-center justify-between pt-2'>
             {isActive.link && (
               <Button
+                size='lg'
                 onClick={removeLink}
                 data-track-category='email-editor'
                 data-track-name='REMOVE_LINK'
@@ -727,6 +725,7 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
             )}
             <div className='flex gap-2 ml-auto'>
               <Button
+                size='lg'
                 onClick={() => setLinkDialogOpen(false)}
                 data-track-category='email-editor'
                 data-track-name='CANCEL_LINK'
@@ -736,6 +735,7 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 variant='default'
                 onClick={applyLink}
                 data-track-category='email-editor'
@@ -756,10 +756,9 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
       <Tooltip content='Clear Formatting'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={clearFormatting}
-          className='size-6'
           aria-label='Clear formatting'
           data-track-category='email-editor'
           data-track-name='clear-formatting'

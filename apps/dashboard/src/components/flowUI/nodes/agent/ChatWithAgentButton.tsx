@@ -24,7 +24,7 @@ export const ChatWithAgentButton: React.FC<{
         event.stopPropagation();
         openAgentChat(slug);
       }}
-      className={cn('h-7', 'shrink-0', className)}
+      className={cn('', 'shrink-0', className)}
       data-track-category='AGENT_ARTIFACT'
       data-track-name='CLICK_CHAT_WITH_AGENT'
     >

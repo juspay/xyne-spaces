@@ -33,7 +33,7 @@ export const MemoryCard = ({
             <Button
               type='button'
               variant='ghost'
-              size='icon'
+              size='icon-lg'
               onClick={() => onDelete(memory.hindsightMemoryId)}
               aria-label='Delete memory'
               data-track-category='Claw Agents'

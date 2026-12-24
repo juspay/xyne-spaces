@@ -433,7 +433,7 @@ export const CustomField = ({
           <div className='relative w-[140px] shrink-0' ref={fieldTypeDropdownRef}>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               type='button'
               onClick={e => {
                 e.stopPropagation();
@@ -504,8 +504,7 @@ export const CustomField = ({
             aria-label='Delete field'
             onClick={onCancel}
             variant='ghost'
-            size='iconSm'
-            className='w-8 h-8'
+            size='icon'
             data-track-category='form'
             data-track-name='cancel-field'
           >
@@ -605,13 +604,13 @@ export const CustomField = ({
                       {supportsBranching && (
                         <Button
                           variant={branchFields.length > 0 ? 'secondary' : 'outline'}
-                          size='sm'
+                          size='xs'
                           type='button'
                           onClick={e => {
                             e.stopPropagation();
                             toggleBranchPanel(option.id);
                           }}
-                          className='whitespace-nowrap h-5 shrink-0 rounded-full font-mono'
+                          className='whitespace-nowrap shrink-0 rounded-full font-mono'
                           data-track-category='form'
                           data-track-name='toggle-option-branch-panel'
                         >
@@ -624,8 +623,8 @@ export const CustomField = ({
                         aria-label={`Remove ${option.value || 'option'}`}
                         onClick={() => handleRemoveOption(option.id)}
                         variant='ghost'
-                        size='iconSm'
-                        className='w-6 h-6 opacity-0 group-hover:opacity-100'
+                        size='icon-xs'
+                        className='opacity-0 group-hover:opacity-100'
                         data-track-category='form'
                         data-track-name='remove-option'
                       >
@@ -753,8 +752,7 @@ export const CustomField = ({
                                   onDeleteBranchField?.(childField.id);
                                 }}
                                 variant='ghost'
-                                size='iconSm'
-                                className='w-6 h-6'
+                                size='icon-xs'
                                 data-track-category='form'
                                 data-track-name='delete-branch-field'
                               >
@@ -779,7 +777,7 @@ export const CustomField = ({
                         ) : (
                           <Button
                             variant='ghost'
-                            size='sm'
+                            size='default'
                             type='button'
                             onClick={() => setBranchEditor({ kind: 'add', optionId: option.id })}
                             className='justify-start text-[12px] w-full flex items-center gap-1.5'
@@ -817,8 +815,8 @@ export const CustomField = ({
                     onClick={handleAddOption}
                     disabled={!optionInput.trim()}
                     variant='ghost'
-                    size='iconSm'
-                    className='w-6 h-6 disabled:opacity-50'
+                    size='icon-xs'
+                    className='disabled:opacity-50'
                     data-track-category='form'
                     data-track-name='add-option'
                   >
@@ -879,7 +877,7 @@ export const CustomField = ({
                       <Button
                         onClick={() => resolveDecision(index, 'rename')}
                         variant={decision.resolution === 'rename' ? 'default' : 'secondary'}
-                        size='sm'
+                        size='default'
                         data-track-category='form'
                         data-track-name='confirm-rename-option'
                       >
@@ -890,7 +888,7 @@ export const CustomField = ({
                   <Button
                     onClick={() => resolveDecision(index, 'replace')}
                     variant={decision.resolution === 'replace' ? 'default' : 'ghost'}
-                    size='sm'
+                    size='default'
                     className={
                       decision.resolution === 'replace'
                         ? ''
@@ -911,7 +909,7 @@ export const CustomField = ({
             <Button
               onClick={() => setPendingDecisions(null)}
               variant='ghost'
-              size='sm'
+              size='default'
               data-track-category='form'
               data-track-name='cancel-option-decisions'
             >
@@ -920,7 +918,7 @@ export const CustomField = ({
             <Button
               onClick={finalizePendingDecisions}
               disabled={pendingDecisions.some(decision => decision.resolution === null)}
-              size='sm'
+              size='default'
               data-track-category='form'
               data-track-name='apply-option-decisions'
             >

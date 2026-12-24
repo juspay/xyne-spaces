@@ -79,6 +79,7 @@ export const InlineCsvFile: React.FC<{
     <div ref={containerRef} className='w-full max-w-2xl' data-testid='inline-csv-preview'>
       <div className='flex items-center gap-2 mb-1'>
         <Button
+          size='lg'
           variant='ghost'
           type='button'
           onClick={() => setIsExpanded(v => !v)}
@@ -96,7 +97,7 @@ export const InlineCsvFile: React.FC<{
         </Button>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={onOpen}
           title='Open full view'
@@ -109,7 +110,7 @@ export const InlineCsvFile: React.FC<{
         </Button>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={e => {
             e.stopPropagation();

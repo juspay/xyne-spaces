@@ -34,7 +34,7 @@ export const DisableModal = ({
         <>
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={onClose}
             disabled={disableMutation.isPending}
             data-track-category='Claw Agents'
@@ -44,7 +44,7 @@ export const DisableModal = ({
           </Button>
           <Button
             variant='destructive'
-            size='sm'
+            size='default'
             onClick={submit}
             loading={disableMutation.isPending}
             data-track-category='Claw Agents'

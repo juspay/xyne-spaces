@@ -115,7 +115,7 @@ export function AddHubAgentDialog({
               </div>
               <Button
                 type='button'
-                size='sm'
+                size='default'
                 variant='outline'
                 aria-label={`Add ${agent.name}`}
                 disabled={add.isPending}

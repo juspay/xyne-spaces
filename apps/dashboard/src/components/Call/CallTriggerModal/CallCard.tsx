@@ -233,6 +233,7 @@ export const CallCard: React.FC<CallCardProps> = ({
                 <div className='text-xs text-muted-foreground'>{callDuration}</div>
               )}
               <Button
+                size='lg'
                 variant='ghost'
                 onClick={handleLeaveCall}
                 data-track-category='CALLS'

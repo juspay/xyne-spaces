@@ -152,7 +152,7 @@ function PendingActionItem({
       <div className='flex items-center gap-2'>
         <Button
           variant='default'
-          size='sm'
+          size='xs'
           onClick={() => void handleApprove()}
           data-ph-capture-attribute-track-id='approve_pending_action'
           disabled={busy}
@@ -172,7 +172,7 @@ function PendingActionItem({
         {onApproveAndContinue && (
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={() => void handleApproveAndContinue()}
             data-ph-capture-attribute-track-id='approve_continue_pending_action'
             disabled={busy}
@@ -196,7 +196,7 @@ function PendingActionItem({
         )}
         <Button
           variant='secondary'
-          size='sm'
+          size='xs'
           onClick={() => void handleDecline()}
           data-ph-capture-attribute-track-id='decline_pending_action'
           disabled={busy}

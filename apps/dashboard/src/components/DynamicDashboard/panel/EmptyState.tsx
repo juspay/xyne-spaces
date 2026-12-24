@@ -10,6 +10,7 @@ export const EmptyState = ({ onCreate }: { onCreate: () => void }): ReactElement
       No dashboard created yet!
     </h3>
     <Button
+      size='lg'
       variant='default'
       type='button'
       onClick={onCreate}

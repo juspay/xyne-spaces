@@ -43,13 +43,13 @@ const RowAction = ({
     <Button
       type='button'
       variant='ghost'
-      size='icon'
+      size='icon-sm'
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
       data-track-category='Claw Agents'
       data-track-name={trackName}
-      className={cn('size-7 focus-visible:bg-muted focus-visible:ring-0', TONE_CLASS[tone])}
+      className={cn('focus-visible:bg-muted focus-visible:ring-0', TONE_CLASS[tone])}
     >
       {icon}
     </Button>

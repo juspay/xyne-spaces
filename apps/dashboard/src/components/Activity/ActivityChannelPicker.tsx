@@ -78,7 +78,7 @@ export const ActivityChannelPicker = ({
       <div className='flex items-center justify-between gap-2'>
         <Button
           variant='ghost'
-          size='sm'
+          size='default'
           type='button'
           onClick={onBack}
           className='flex items-center gap-1'
@@ -92,7 +92,7 @@ export const ActivityChannelPicker = ({
         </Button>
         <Button
           variant='ghost'
-          size='sm'
+          size='default'
           type='button'
           onClick={() => onChange([])}
           tabIndex={selectedChannelIds.length > 0 ? 0 : -1}

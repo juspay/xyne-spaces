@@ -777,9 +777,9 @@ const CanvasTableFilterWidget: FC<TableFilterWidgetProps> = ({ blockContent, tab
             >
               <Button
                 variant='outline'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
-                className='inline-flex items-center justify-center shadow-none size-6 disabled:pointer-events-auto disabled:cursor-not-allowed'
+                className='inline-flex items-center justify-center shadow-none disabled:pointer-events-auto disabled:cursor-not-allowed'
                 data-track-category='CANVAS'
                 data-track-name='table_filter_add'
                 aria-label='Add table filter'
@@ -793,9 +793,9 @@ const CanvasTableFilterWidget: FC<TableFilterWidgetProps> = ({ blockContent, tab
             </span>
             <Button
               variant='outline'
-              size='iconSm'
+              size='icon-xs'
               type='button'
-              className='inline-flex shrink-0 items-center justify-center shadow-none size-6'
+              className='inline-flex shrink-0 items-center justify-center shadow-none'
               data-track-category='CANVAS'
               data-track-name='table_filter_close'
               aria-label={
@@ -848,7 +848,7 @@ const CanvasTableFilterWidget: FC<TableFilterWidgetProps> = ({ blockContent, tab
                             variant='outline'
                             size='sm'
                             type='button'
-                            className='text-xs inline-flex min-w-36 max-w-36 items-center justify-between gap-1 text-left shadow-none h-7'
+                            className='text-xs inline-flex min-w-36 max-w-36 items-center justify-between gap-1 text-left shadow-none'
                             data-track-category='CANVAS'
                             data-track-name='table_filter_column_menu_open'
                             aria-label='Filter table column'
@@ -934,9 +934,9 @@ const CanvasTableFilterWidget: FC<TableFilterWidgetProps> = ({ blockContent, tab
                           </div>
                           <Button
                             variant='outline'
-                            size='iconSm'
+                            size='icon-xs'
                             type='button'
-                            className='inline-flex shrink-0 items-center justify-center shadow-none size-6'
+                            className='inline-flex shrink-0 items-center justify-center shadow-none'
                             data-track-category='CANVAS'
                             data-track-name='table_filter_remove'
                             aria-label='Remove table filter'

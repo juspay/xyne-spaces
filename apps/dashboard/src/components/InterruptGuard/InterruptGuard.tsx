@@ -307,6 +307,7 @@ export function InterruptGuard(): ReactElement | null {
         className='flex flex-col-reverse gap-2 border-t border-border/60 bg-muted/30 px-5 py-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between'
       >
         <Button
+          size='lg'
           variant='ghost'
           onClick={(): void => settle(false)}
           data-track-category={trackCategory}
@@ -320,6 +321,7 @@ export function InterruptGuard(): ReactElement | null {
 
         <div className='flex flex-col gap-2 sm:flex-row sm:items-center'>
           <Button
+            size='lg'
             variant='destructive'
             onClick={handleStop}
             data-track-category={trackCategory}

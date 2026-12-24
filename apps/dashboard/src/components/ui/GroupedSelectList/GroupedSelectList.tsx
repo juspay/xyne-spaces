@@ -82,7 +82,7 @@ export function GroupedSelectGroupHeader({
     <div className='flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-muted'>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon'
         type='button'
         onClick={onToggleExpand}
         aria-label={expanded ? 'Collapse' : 'Expand'}

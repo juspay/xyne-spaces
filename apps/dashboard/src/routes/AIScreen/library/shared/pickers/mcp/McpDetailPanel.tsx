@@ -85,14 +85,14 @@ const CopyEndpointButton = ({ value }: { value: string }): ReactElement => {
   return (
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon-sm'
       type='button'
       onClick={() => void copy()}
       aria-label='Copy endpoint'
       title='Copy endpoint'
       data-track-category='Claw Agents'
       data-track-name='Create agent v2: copy MCP endpoint'
-      className='flex shrink-0 items-center justify-center size-7'
+      className='flex shrink-0 items-center justify-center'
     >
       {copied ? (
         <CopyCopied className='size-4' aria-hidden />
@@ -187,7 +187,7 @@ export function McpDetailPanel({
               }
               data-track-category='Claw Agents'
               data-track-name='Create agent v2: connect MCP from detail'
-              className={cn('h-7 shrink-0', authOpen && 'opacity-50')}
+              className={cn('shrink-0', authOpen && 'opacity-50')}
             >
               {authOpen ? 'Connecting' : orgCovered ? 'Use your own key' : 'Connect'}
             </Button>
@@ -222,7 +222,7 @@ export function McpDetailPanel({
                       onClick={() => setAuthOpen(false)}
                       data-track-category='Claw Agents'
                       data-track-name='Create agent v2: cancel MCP oauth'
-                      className='flex items-center justify-center h-7'
+                      className='flex items-center justify-center'
                     >
                       Cancel
                     </Button>
@@ -234,7 +234,7 @@ export function McpDetailPanel({
                       onClick={() => connect.connect({})}
                       data-track-category='Claw Agents'
                       data-track-name='Create agent v2: start MCP oauth'
-                      className='flex items-center justify-center h-7'
+                      className='flex items-center justify-center'
                     >
                       {connect.isPending ? 'Redirecting…' : 'Continue'}
                     </Button>

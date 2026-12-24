@@ -127,10 +127,11 @@ export function CallHistorySearchPanel(props: CallHistorySearchPanelProps): Reac
             </h1>
             <div className='flex items-center gap-2'>
               <Button
+                size='lg'
                 type='button'
                 variant='outline'
                 onClick={onOpenAskAI}
-                className='h-9 gap-1.5 whitespace-nowrap rounded-xl border-border px-4 font-semibold hover:bg-muted/70'
+                className='gap-1.5 whitespace-nowrap rounded-xl border-border px-4 font-semibold hover:bg-muted/70'
                 data-track-category='CALLS'
                 data-track-name='open_ask_ai'
               >
@@ -138,11 +139,12 @@ export function CallHistorySearchPanel(props: CallHistorySearchPanelProps): Reac
                 Ask AI
               </Button>
               <Button
+                size='lg'
                 type='button'
                 variant='outline'
                 onClick={() => void navigate('/calls/admin')}
                 className={cn(
-                  'h-9 gap-1.5 whitespace-nowrap rounded-xl border-border px-4 font-semibold',
+                  'gap-1.5 whitespace-nowrap rounded-xl border-border px-4 font-semibold',
                   !isMobile && 'hover:bg-muted/70',
                 )}
                 data-track-category='CALLS'
@@ -152,6 +154,7 @@ export function CallHistorySearchPanel(props: CallHistorySearchPanelProps): Reac
                 Manage calls
               </Button>
               <Button
+                size='icon-lg'
                 type='button'
                 variant='outline'
                 onClick={() => {
@@ -159,7 +162,7 @@ export function CallHistorySearchPanel(props: CallHistorySearchPanelProps): Reac
                     type: xyneCalendarActor.getSnapshot().matches('open') ? 'CLOSE' : 'OPEN',
                   });
                 }}
-                className='h-9 w-9 rounded-xl border-border p-0'
+                className='rounded-xl border-border p-0'
                 aria-label='Toggle calendar sidebar'
                 data-track-category='CALLS'
                 data-track-name='toggle_calendar_sidebar'
@@ -176,7 +179,7 @@ export function CallHistorySearchPanel(props: CallHistorySearchPanelProps): Reac
                 <Button
                   className="[&_svg:not([class*='size-'])]:size-3.5"
                   variant={syncMessage?.reauth ? 'destructive' : 'outline'}
-                  size='sm'
+                  size='default'
                   onClick={onCalendarSync}
                   disabled={isSyncing}
                   data-track-category='CALLS'
@@ -212,7 +215,7 @@ export function CallHistorySearchPanel(props: CallHistorySearchPanelProps): Reac
               {isScribeAdmin && (
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   type='button'
                   onClick={() => void navigate('/calls/admin')}
                   data-track-category='CALLS'
@@ -393,7 +396,7 @@ export function CallHistorySearchPanel(props: CallHistorySearchPanelProps): Reac
             >
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 aria-label='About channel calls filter'
                 className='md:hidden flex items-center'
               >

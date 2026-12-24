@@ -41,7 +41,7 @@ export const FlowPlanEdge: FC<EdgeProps<FlowPlanEdgeData>> = ({
         <EdgeLabelRenderer>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             data-track-category='flow_plan_editor'
             data-track-name='delete_edge'
@@ -51,7 +51,7 @@ export const FlowPlanEdge: FC<EdgeProps<FlowPlanEdgeData>> = ({
               event.stopPropagation();
               data.onDelete?.();
             }}
-            className='flex items-center justify-center rounded-full size-4'
+            className='flex items-center justify-center rounded-full'
             style={{
               position: 'absolute',
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,

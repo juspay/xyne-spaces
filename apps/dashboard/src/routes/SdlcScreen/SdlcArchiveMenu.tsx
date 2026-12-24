@@ -28,7 +28,7 @@ export function SdlcArchiveMenu(props: {
       <DropdownMenuTrigger asChild>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           // The row and the card both open the document on click.
           onClick={event => event.stopPropagation()}

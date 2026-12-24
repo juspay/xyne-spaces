@@ -346,14 +346,14 @@ export const SearchParticipants: React.FC<SearchParticipantsProps> = ({
       {!lockedValues?.has(option.value) && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           aria-label={`Remove ${option.label}`}
           onClick={e => {
             e.stopPropagation();
             toggleValue(option.value);
           }}
-          className='ml-0.5 size-5'
+          className='ml-0.5'
           data-track-category='CALLS'
           data-track-name='remove-participant'
         >
@@ -446,14 +446,14 @@ export const SearchParticipants: React.FC<SearchParticipantsProps> = ({
               )}
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               aria-label={`Remove ${selectedGroupOrChannel.label}`}
               onClick={e => {
                 e.stopPropagation();
                 toggleValue(selectedGroupOrChannel.value);
               }}
-              className='ml-0.5 shrink-0 size-5'
+              className='ml-0.5 shrink-0'
               data-track-category='CALLS'
               data-track-name='remove-participant'
             >

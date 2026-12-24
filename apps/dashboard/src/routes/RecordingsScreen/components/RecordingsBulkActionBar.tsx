@@ -28,7 +28,7 @@ export function RecordingsBulkActionBar({
 }: RecordingsBulkActionBarProps): ReactElement {
   const askAIButton = (
     <Button
-      size='sm'
+      size='default'
       variant='ghost'
       onClick={onAskAI}
       disabled={isPreparingAskAI || !!askAIDisabledReason}
@@ -56,9 +56,8 @@ export function RecordingsBulkActionBar({
       <div className='flex items-center gap-2'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           onClick={onClear}
-          className='size-6'
           aria-label='Clear selection'
           data-track-category='RecordingsScreen'
           data-track-name='clear_selection'
@@ -81,7 +80,7 @@ export function RecordingsBulkActionBar({
           askAIButton
         )}
         <Button
-          size='sm'
+          size='default'
           variant='destructive'
           onClick={onDelete}
           className='flex items-center gap-1.5'

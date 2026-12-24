@@ -141,9 +141,9 @@ export function MinimizedTranscriptView({
         {/* Expand Transcript — bottom right */}
         <Button
           variant='ghost'
-          size='sm'
+          size='default'
           onClick={onMaximize}
-          className='absolute right-4 bottom-2.5 h-8 gap-1 px-8 text-sm font-semibold text-muted-foreground rounded-lg bg-accent hover:bg-muted hover:text-foreground border border-input z-10'
+          className='absolute right-4 bottom-2.5 gap-1 px-8 text-sm font-semibold text-muted-foreground rounded-lg bg-accent hover:bg-muted hover:text-foreground border border-input z-10'
           title='Expand transcript'
           data-track-category='MinimizedTranscriptView'
           data-track-name='maximize_transcript'

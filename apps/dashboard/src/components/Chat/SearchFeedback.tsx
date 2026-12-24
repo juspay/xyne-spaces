@@ -187,6 +187,7 @@ const SearchFeedbackForm = ({
 
   const postButton = (
     <Button
+      size='lg'
       type='button'
       onClick={post}
       disabled={!canPost}
@@ -265,11 +266,10 @@ export const CmdkFeedbackView = ({
           <div className='flex items-center gap-3 px-6 py-4 border-b border-border shrink-0'>
             <Button
               variant='secondary'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={onBack}
               aria-label='Back to results'
-              className='size-7'
               data-track-category='COMMAND_MENU'
               data-track-name='SEARCH_FEEDBACK_BACK'
             >

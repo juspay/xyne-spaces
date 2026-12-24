@@ -327,7 +327,7 @@ const AppsV2 = ({ query }: { query: string }): ReactElement => {
                   <Button
                     type='button'
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     onClick={() => unarchive.mutate({ app })}
                     disabled={pendingIds.has(app.id)}
                     aria-label={`Unarchive ${app.title}`}
@@ -379,7 +379,7 @@ const AppsV2 = ({ query }: { query: string }): ReactElement => {
                     <Button
                       type='button'
                       variant='ghost'
-                      size='iconSm'
+                      size='icon'
                       onClick={e => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -399,7 +399,7 @@ const AppsV2 = ({ query }: { query: string }): ReactElement => {
                   <Button
                     type='button'
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     onClick={e => {
                       e.preventDefault();
                       e.stopPropagation();

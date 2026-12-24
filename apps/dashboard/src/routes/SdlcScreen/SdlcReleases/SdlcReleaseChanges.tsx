@@ -283,9 +283,9 @@ function CodeViewer({ row }: { row: ReleaseChangeRow }): ReactElement {
         <span className='px-2.5 text-xs text-muted-foreground'>{row.language}</span>
         <Button
           variant='outline'
-          size='sm'
+          size='xs'
           onClick={() => copy(row.source)}
-          className='h-[26px] px-2.5 text-[12.5px]'
+          className='px-2.5 text-[12.5px]'
           data-track-category={TRACK_CATEGORY}
           data-track-name='ReleaseChangeCopied'
         >

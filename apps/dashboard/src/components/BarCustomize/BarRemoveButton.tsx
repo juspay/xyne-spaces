@@ -30,7 +30,7 @@ export const BarRemoveButton = ({
   return (
     <Button
       variant='outline'
-      size='iconSm'
+      size='icon'
       type='button'
       aria-label={`Remove ${label}`}
       onClick={(event: MouseEvent<HTMLButtonElement>) => {

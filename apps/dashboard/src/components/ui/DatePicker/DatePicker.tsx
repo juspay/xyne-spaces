@@ -399,10 +399,10 @@ export const DatePicker: React.FC<DatePickerProps> = ({
           {showClearButton && selectedDate && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               aria-label='Clear selected date'
               onClick={handleClear}
-              className='ml-1 size-4 shrink-0'
+              className='ml-1 shrink-0'
               data-track-category='Tickets'
               data-track-name='ClearSelectedDate'
             >
@@ -468,18 +468,20 @@ export const DatePicker: React.FC<DatePickerProps> = ({
           {/* Footer with action buttons */}
           <div className='border-t border-border flex items-center justify-end gap-3 p-3 h-14 '>
             <Button
+              size='default'
               variant='outline'
               onClick={handleCancel}
-              className='h-8 px-3 text-sm text-muted-foreground font-semibold rounded-lg border border-border hover:bg-muted transition-colors'
+              className='px-3 text-sm text-muted-foreground font-semibold rounded-lg border border-border hover:bg-muted transition-colors'
               data-track-category='Tickets'
               data-track-name='CancelDatePicker'
             >
               Cancel
             </Button>
             <Button
+              size='default'
               variant='default'
               onClick={handleApply}
-              className='h-8 px-3 text-sm font-semibold rounded-lg transition-colors'
+              className='px-3 text-sm font-semibold rounded-lg transition-colors'
               data-track-category='Tickets'
               data-track-name='ApplyDatePicker'
             >

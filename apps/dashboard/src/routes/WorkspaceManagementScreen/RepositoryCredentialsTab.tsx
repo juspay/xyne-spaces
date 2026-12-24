@@ -77,6 +77,7 @@ export function RepositoryCredentialsTab({ isActive }: { isActive: boolean }): R
         </div>
         {canManage && !adding && (
           <Button
+            size='lg'
             variant='outline'
             onClick={() => setAdding(true)}
             data-track-category='workspace-management'
@@ -253,16 +254,17 @@ function CredentialCard(props: {
                 required
               />
             </label>
-            <Button type='submit' loading={busy === 'replace'} disabled={!token.trim()}>
+            <Button size='lg' type='submit' loading={busy === 'replace'} disabled={!token.trim()}>
               Validate and replace
             </Button>
-            <Button type='button' variant='outline' onClick={() => setReplacing(false)}>
+            <Button size='lg' type='button' variant='outline' onClick={() => setReplacing(false)}>
               Cancel
             </Button>
           </form>
         ) : (
           <div className='mt-4 flex flex-wrap gap-2'>
             <Button
+              size='lg'
               variant='outline'
               onClick={() => setReplacing(true)}
               data-track-category='workspace-management'
@@ -271,6 +273,7 @@ function CredentialCard(props: {
               <KeyRound className='h-4 w-4' /> Replace token
             </Button>
             <Button
+              size='lg'
               variant='outline'
               loading={busy === 'validate'}
               onClick={() => void revalidate()}
@@ -280,6 +283,7 @@ function CredentialCard(props: {
               <CheckCircle2 className='h-4 w-4' /> Revalidate
             </Button>
             <Button
+              size='lg'
               variant='outline'
               loading={busy === 'delete'}
               onClick={() => void remove()}
@@ -396,6 +400,7 @@ function AddCredentialForm(props: { onCancel: () => void; onSaved: () => void })
       </div>
       <div className='flex gap-2'>
         <Button
+          size='lg'
           type='submit'
           loading={busy}
           disabled={
@@ -406,7 +411,7 @@ function AddCredentialForm(props: { onCancel: () => void; onSaved: () => void })
         >
           Validate and save
         </Button>
-        <Button type='button' variant='outline' onClick={props.onCancel}>
+        <Button size='lg' type='button' variant='outline' onClick={props.onCancel}>
           Cancel
         </Button>
       </div>

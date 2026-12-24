@@ -133,7 +133,7 @@ const EmailInviteForm = ({ workspaceId, onDone }: EmailInviteFormProps): ReactEl
         )}
         <Button
           variant='default'
-          size='lg'
+          size='xl'
           type='submit'
           data-ph-capture-attribute-track-id='invite_workspace_member'
           disabled={invite.isInviting}
@@ -406,7 +406,7 @@ export const WorkspaceInviteDialog = ({
           </div>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             type='button'
             onClick={() => setContactsStep('default')}
             className='font-semibold text-[13px] shrink-0'
@@ -426,6 +426,7 @@ export const WorkspaceInviteDialog = ({
             <p className='text-[14px] text-muted-foreground'>{contactsError}</p>
             <div className='flex gap-3'>
               <Button
+                size='lg'
                 className='font-semibold text-[13px]'
                 variant='outline'
                 type='button'
@@ -436,6 +437,7 @@ export const WorkspaceInviteDialog = ({
                 Try again
               </Button>
               <Button
+                size='lg'
                 className='font-semibold text-[13px]'
                 variant='default'
                 type='button'
@@ -529,7 +531,7 @@ export const WorkspaceInviteDialog = ({
               <Button
                 className='font-semibold text-[14px]'
                 variant='default'
-                size='lg'
+                size='xl'
                 type='button'
                 onClick={() => void handleSendContactInvites()}
                 disabled={selectedEmails.size === 0 || isSendingInvites}
@@ -562,11 +564,11 @@ export const WorkspaceInviteDialog = ({
           </h2>
           <Button
             variant='ghost'
-            size='sm'
+            size='icon-xs'
             type='button'
             aria-label='Close invite dialog'
             onClick={() => handleOpenChange(false)}
-            className='text-[30px] -mr-1 flex items-center justify-center h-6 size-6'
+            className='text-[30px] -mr-1 flex items-center justify-center'
             data-track-category='WorkspaceInviteDialog'
             data-track-name='Close'
           >
@@ -588,7 +590,7 @@ export const WorkspaceInviteDialog = ({
                 </p>
                 <Button
                   variant='outline'
-                  size='lg'
+                  size='xl'
                   type='button'
                   onClick={() => void handleOpenContactsImport()}
                   disabled={isLoadingContacts}

@@ -162,10 +162,10 @@ export const AddToStreamButton = ({
         <DropdownMenuTrigger asChild>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             aria-label='Add to Stream'
-            className={cn('size-7', className)}
+            className={cn('', className)}
             data-track-category='Streams'
             data-track-name='OpenAddToStreamMenu'
           >

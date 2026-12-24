@@ -153,7 +153,7 @@ export const XyneAIHeader = ({
               <DropdownMenuTrigger asChild>
                 <Button
                   variant='outline'
-                  size='iconSm'
+                  size='icon'
                   className={mwebActionPillClass}
                   title='More'
                   aria-label='More'
@@ -173,7 +173,7 @@ export const XyneAIHeader = ({
             </DropdownMenu>
             <Button
               variant='outline'
-              size='iconSm'
+              size='icon'
               onClick={onNewChat}
               className={mwebActionPillClass}
               title='New chat'
@@ -187,7 +187,7 @@ export const XyneAIHeader = ({
             {!hideClose && (
               <Button
                 variant='outline'
-                size='iconSm'
+                size='icon'
                 onClick={handleClose}
                 className={mwebActionPillClass}
                 title='Close'
@@ -248,7 +248,7 @@ export const XyneAIHeader = ({
           {/* New Chat */}
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={onNewChat}
             className={headerButtonClass}
             title='New chat'
@@ -263,7 +263,7 @@ export const XyneAIHeader = ({
           {!hideHistory && (
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               onClick={onShowHistory}
               className={headerButtonClass}
               title='Chat history'
@@ -279,7 +279,7 @@ export const XyneAIHeader = ({
             <DropdownMenuTrigger asChild>
               <Button
                 variant='ghost'
-                size='sm'
+                size='default'
                 className={headerButtonClass}
                 title='More'
                 aria-label='More'
@@ -301,7 +301,7 @@ export const XyneAIHeader = ({
           {!hideClose && (
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               onClick={handleClose}
               className={headerButtonClass}
               title='Close'

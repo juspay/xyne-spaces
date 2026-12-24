@@ -447,7 +447,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
         {canCloseArtifact && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={event => {
               event.preventDefault();
@@ -456,7 +456,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
             }}
             disabled={isClosing}
             data-ph-capture-attribute-track-id='close_slash_command_artifact'
-            className='-mr-1 ml-auto flex shrink-0 items-center justify-center size-6'
+            className='-mr-1 ml-auto flex shrink-0 items-center justify-center'
             aria-label={`Close this ${definition.bodyNoun}`}
             title={`Close this ${definition.bodyNoun}`}
             data-prevent-thread
@@ -487,7 +487,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
             </div>
             <Button
               variant='outline'
-              size='lg'
+              size='xl'
               type='button'
               onClick={event => {
                 event.preventDefault();
@@ -521,7 +521,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
             </div>
             <Button
               variant='outline'
-              size='lg'
+              size='xl'
               type='button'
               onClick={event => {
                 event.preventDefault();
@@ -542,7 +542,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
         ) : (
           <Button
             variant='secondary'
-            size='lg'
+            size='xl'
             type='button'
             onClick={event => {
               event.preventDefault();

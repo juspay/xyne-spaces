@@ -139,7 +139,7 @@ export const ConnectedAppsSection: React.FC<ConnectedAppsSectionProps> = ({
                 {canManage && (
                   <Button
                     variant={app.isActive ? 'destructive' : 'ghost'}
-                    size='sm'
+                    size='default'
                     type='button'
                     onClick={() =>
                       app.isActive
@@ -210,7 +210,7 @@ export const ConnectedAppsSection: React.FC<ConnectedAppsSectionProps> = ({
             </Select>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               type='button'
               onClick={() => {
                 if (selectedInstalledAppId) connectMutation.mutate(selectedInstalledAppId);

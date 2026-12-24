@@ -162,25 +162,23 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
           <div className='flex gap-0.5'>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               aria-label='Previous year'
               onClick={() =>
                 setViewDate(new Date(viewDate.setFullYear(viewDate.getFullYear() - 1)))
               }
               data-track-category='DATE_TIME_PICKER'
               data-track-name='PREV_YEAR'
-              className='size-6'
             >
               <ChevronsLeft className='size-4 w-4 h-4' />
             </Button>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               aria-label='Previous month'
               onClick={() => setViewDate(new Date(viewDate.setMonth(viewDate.getMonth() - 1)))}
               data-track-category='DATE_TIME_PICKER'
               data-track-name='PREV_MONTH'
-              className='size-6'
             >
               <ChevronLeft className='size-4 w-4 h-4' />
             </Button>
@@ -191,25 +189,23 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
           <div className='flex gap-0.5'>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               aria-label='Next month'
               onClick={() => setViewDate(new Date(viewDate.setMonth(viewDate.getMonth() + 1)))}
               data-track-category='DATE_TIME_PICKER'
               data-track-name='NEXT_MONTH'
-              className='size-6'
             >
               <ChevronRight className='size-4 w-4 h-4' />
             </Button>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               aria-label='Next year'
               onClick={() =>
                 setViewDate(new Date(viewDate.setFullYear(viewDate.getFullYear() + 1)))
               }
               data-track-category='DATE_TIME_PICKER'
               data-track-name='NEXT_YEAR'
-              className='size-6'
             >
               <ChevronsRight className='size-4 w-4 h-4' />
             </Button>
@@ -320,6 +316,7 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
         </div>
 
         <Button
+          size='lg'
           variant='secondary'
           onClick={handleConfirm}
           data-track-category='DATE_TIME_PICKER'

@@ -74,6 +74,7 @@ export function SdlcReleases({
           description='Connect a repository to this hub to start tracking releases.'
           action={
             <Button
+              size='lg'
               onClick={onConnectRepository}
               data-track-category={TRACK_CATEGORY}
               data-track-name='ConnectRepositoryFromReleases'
@@ -93,6 +94,7 @@ export function SdlcReleases({
           description='Configure a repository and release channel to start tracking releases.'
           action={
             <Button
+              size='lg'
               onClick={() => setConfigOpen(true)}
               data-track-category={TRACK_CATEGORY}
               data-track-name='ConfigureReleaseManager'
@@ -250,6 +252,7 @@ function ReleaseList({
   const releaseChannelId = releaseChannelIds[0] ?? null;
   const newReleaseButton = (
     <Button
+      size='lg'
       onClick={() => setCreatingRelease(true)}
       disabled={!canCreateRelease || !releaseChannelId || !projectId}
       data-track-category={TRACK_CATEGORY}
@@ -289,7 +292,7 @@ function ReleaseList({
           <Tooltip content='Release configuration'>
             <Button
               variant='outline'
-              size='icon'
+              size='icon-lg'
               aria-label='Release configuration'
               onClick={onConfigure}
               data-track-category={TRACK_CATEGORY}
@@ -462,7 +465,7 @@ function RepoFilter({
       trigger={
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           data-track-category={TRACK_CATEGORY}
           data-track-name='RepoFilterOpened'
         >

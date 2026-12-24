@@ -189,10 +189,10 @@ export function BackgroundPicker({ callId, className }: BackgroundPickerProps): 
             {imageTile(custom.id, 'Your background', custom.url, custom.url)}
             <Button
               variant='outline'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={() => removeCustom(custom.id)}
-              className='absolute right-1 top-1 rounded-full opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 border-transparent bg-black/60 text-white hover:bg-black/80 hover:text-white dark:border-transparent dark:bg-black/60 dark:hover:bg-black/80 size-5'
+              className='absolute right-1 top-1 rounded-full opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 border-transparent bg-black/60 text-white hover:bg-black/80 hover:text-white dark:border-transparent dark:bg-black/60 dark:hover:bg-black/80'
               title='Remove background'
               aria-label='Remove background'
               data-track-category='CALLS'

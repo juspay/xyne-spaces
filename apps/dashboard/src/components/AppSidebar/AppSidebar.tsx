@@ -1161,6 +1161,7 @@ const SidebarSupportMenu = ({
       <ul className='flex flex-col'>
         <li>
           <Button
+            size='lg'
             variant='ghost'
             type='button'
             onClick={onReportIssue}
@@ -1177,6 +1178,7 @@ const SidebarSupportMenu = ({
         </li>
         <li>
           <Button
+            size='lg'
             variant='ghost'
             type='button'
             onClick={onViewMyTickets}

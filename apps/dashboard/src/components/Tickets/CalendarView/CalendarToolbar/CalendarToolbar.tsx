@@ -36,7 +36,7 @@ export function CalendarToolbar({
           <Button
             className='duration-200'
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={() => onNavigate('prev')}
             aria-label='Previous period'
@@ -47,7 +47,7 @@ export function CalendarToolbar({
           </Button>
           <Button
             className='duration-200'
-            size='sm'
+            size='default'
             variant='ghost'
             type='button'
             onClick={() => onNavigate('today')}
@@ -59,7 +59,7 @@ export function CalendarToolbar({
           <Button
             className='duration-200'
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={() => onNavigate('next')}
             aria-label='Next period'

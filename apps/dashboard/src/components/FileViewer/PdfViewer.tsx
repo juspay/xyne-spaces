@@ -564,7 +564,7 @@ export const PdfViewer: React.FC<BaseViewerProps> = ({
 
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   onClick={(): void => zoom(-ZOOM_STEP)}
                   disabled={scalePct / 100 <= MIN_SCALE}
                   className='inline-flex items-center justify-center'
@@ -582,7 +582,7 @@ export const PdfViewer: React.FC<BaseViewerProps> = ({
 
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   onClick={(): void => zoom(ZOOM_STEP)}
                   disabled={scalePct / 100 >= MAX_SCALE}
                   className='inline-flex items-center justify-center'
@@ -596,7 +596,7 @@ export const PdfViewer: React.FC<BaseViewerProps> = ({
 
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   onClick={resetZoom}
                   className='inline-flex items-center justify-center'
                   title='Fit to width'

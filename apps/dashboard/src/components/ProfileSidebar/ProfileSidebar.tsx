@@ -52,6 +52,7 @@ export const ProfileSidebar: React.FC<ProfileSidebarProps> = ({ className }) => 
         <div className='text-center text-muted-foreground'>
           <div className='mb-4'>User not found</div>
           <Button
+            size='lg'
             onClick={handleClose}
             variant='outline'
             data-track-category='PROFILE'
@@ -85,7 +86,7 @@ export const ProfileSidebar: React.FC<ProfileSidebarProps> = ({ className }) => 
           </div>
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={handleClose}
             className='p-2! border border-border rounded-md hover:bg-accent'
             title='Close'
@@ -114,7 +115,7 @@ export const ProfileSidebar: React.FC<ProfileSidebarProps> = ({ className }) => 
           <div>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => setIsProfileModalOpen(true)}
               data-track-category='PROFILE'
               data-track-name='ViewDeactivatedProfile'
@@ -156,7 +157,7 @@ export const ProfileSidebar: React.FC<ProfileSidebarProps> = ({ className }) => 
           </div>
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={handleClose}
             className='p-2! border border-border rounded-md hover:bg-accent'
             title='Close'

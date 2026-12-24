@@ -186,13 +186,13 @@ export function BrowseDialog({
         )}
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={() => onOpenChange(false)}
           aria-label='Close'
           data-track-category='Claw Agents'
           data-track-name='Create agent v2: close browse dialog'
-          className='flex shrink-0 items-center justify-center size-7'
+          className='flex shrink-0 items-center justify-center'
         >
           <MultipleCrossCancelDefault className='size-4' aria-hidden />
         </Button>

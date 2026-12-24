@@ -370,7 +370,7 @@ export function SdlcWikiExplorer(props: {
         {props.canManage && (
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             type='button'
             onClick={props.onCreatePage}
             className='justify-start flex items-center gap-2 text-left'
@@ -613,7 +613,7 @@ export function SdlcWikiEmpty(props: {
           <div className='mt-5 flex justify-center'>
             <Button
               type='button'
-              size='sm'
+              size='default'
               variant='outline'
               onClick={props.onCreatePage}
               data-track-category='SdlcHub'

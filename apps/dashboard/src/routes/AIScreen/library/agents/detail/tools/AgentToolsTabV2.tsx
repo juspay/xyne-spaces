@@ -59,13 +59,13 @@ function ManageButton({ label, onClick }: { label: string; onClick: () => void }
   return (
     <Button
       variant='secondary'
-      size='sm'
+      size='xs'
       type='button'
       onClick={onClick}
       aria-label={label}
       data-track-category='Claw Agents'
       data-track-name='Agent detail v2: manage tools'
-      className='flex shrink-0 items-center h-6'
+      className='flex shrink-0 items-center'
     >
       Manage
     </Button>

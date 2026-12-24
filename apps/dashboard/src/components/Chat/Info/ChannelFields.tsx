@@ -194,7 +194,7 @@ export function ChannelFields({
               <Button
                 key={field.id}
                 variant='outline'
-                size='sm'
+                size='default'
                 onClick={() => {
                   setAdded(prev => new Set(prev).add(field.id));
                   setPicking(false);

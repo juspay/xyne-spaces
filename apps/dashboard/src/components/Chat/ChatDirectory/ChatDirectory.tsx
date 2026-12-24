@@ -226,9 +226,9 @@ const GroupSettingsMenu = ({
       <DropdownMenuTrigger asChild>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           className={cn(
-            'group/child size-6 shrink-0 transition-opacity ease-in-out duration-300',
+            'group/child shrink-0 transition-opacity ease-in-out duration-300',
             alwaysVisible || menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
           )}
           onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
@@ -1231,7 +1231,7 @@ const ChatDirectory = ({
             <div className='flex items-center gap-2'>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 onClick={() => setIsCommandMenuOpen(true)}
                 className='flex items-center justify-center'
                 aria-label='Search'
@@ -1534,8 +1534,8 @@ const ChatDirectory = ({
                       >
                         <Button
                           variant='ghost'
-                          size='iconSm'
-                          className='group/child size-6'
+                          size='icon-xs'
+                          className='group/child'
                           onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
                             e.preventDefault();
                             e.stopPropagation();
@@ -1561,8 +1561,8 @@ const ChatDirectory = ({
                       >
                         <Button
                           variant='ghost'
-                          size='iconSm'
-                          className='group/child size-6'
+                          size='icon-xs'
+                          className='group/child'
                           onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
                             e.preventDefault();
                             e.stopPropagation();
@@ -1668,9 +1668,9 @@ const ChatDirectory = ({
                     >
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xs'
                         id='sidebar-add-dm-btn'
-                        className='ease-in-out duration-300 group/child opacity-100 md:opacity-0 group-hover:opacity-100 transition-opacity mr-0.5 size-6'
+                        className='ease-in-out duration-300 group/child opacity-100 md:opacity-0 group-hover:opacity-100 transition-opacity mr-0.5'
                         onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
                           e.preventDefault();
                           e.stopPropagation();
@@ -1888,13 +1888,13 @@ const ChatDirectory = ({
                 </div>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   type='button'
                   onClick={() => setConfirmUndoOrganize(false)}
                   aria-label='Close'
                   data-track-category='CHAT_SIDEBAR'
                   data-track-name='CLOSE_UNDO_ORGANIZE'
-                  className='-mr-1 -mt-1 shrink-0 size-6'
+                  className='-mr-1 -mt-1 shrink-0'
                 >
                   <MultipleCrossCancelDefault className='size-5' size={20} />
                 </Button>
@@ -1925,6 +1925,7 @@ const ChatDirectory = ({
               </div>
               <div className='flex justify-end gap-3 pt-2'>
                 <Button
+                  size='lg'
                   variant='outline'
                   onClick={() => setConfirmUndoOrganize(false)}
                   disabled={undoingOrganize}
@@ -1937,7 +1938,7 @@ const ChatDirectory = ({
                 <Button
                   type='button'
                   variant='default'
-                  size='default'
+                  size='lg'
                   disabled={undoingOrganize}
                   onClick={() => void revertOrganize(organizeRecord)}
                   data-track-category='CHAT_SIDEBAR'
@@ -1962,13 +1963,13 @@ const ChatDirectory = ({
               <div className='text-xl font-medium text-foreground'>Delete this section?</div>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 onClick={() => setSectionToDelete(null)}
                 aria-label='Close'
                 data-track-category='CHAT_SIDEBAR'
                 data-track-name='CLOSE_DELETE_SECTION'
-                className='-mr-1 -mt-1 shrink-0 size-6'
+                className='-mr-1 -mt-1 shrink-0'
               >
                 <MultipleCrossCancelDefault className='size-5' size={20} />
               </Button>
@@ -1988,6 +1989,7 @@ const ChatDirectory = ({
             </div>
             <div className='flex justify-end gap-3 pt-2'>
               <Button
+                size='lg'
                 variant='outline'
                 onClick={() => setSectionToDelete(null)}
                 data-track-category='CHAT_SIDEBAR'
@@ -1997,6 +1999,7 @@ const ChatDirectory = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 variant='destructive'
                 onClick={handleConfirmDeleteSection}
                 data-ph-capture-attribute-track-id='delete_channel_section'

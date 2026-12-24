@@ -55,9 +55,9 @@ export function ReleaseRepositoriesSection({
         {selectedCount > 0 && (
           <Button
             variant='ghost'
-            size='sm'
+            size='xs'
             onClick={onClear}
-            className='h-[26px] px-2 font-normal text-muted-foreground'
+            className='px-2 font-normal text-muted-foreground'
             data-track-category={TRACK_CATEGORY}
             data-track-name='ClearReleaseRepos'
           >
@@ -123,9 +123,9 @@ export function ReleaseRepositoriesSection({
                 {repo.selected && !repo.primary && (
                   <Button
                     variant='ghost'
-                    size='sm'
+                    size='xs'
                     onClick={() => onMakePrimary(repo.id)}
-                    className='h-[26px] px-2 font-normal text-muted-foreground'
+                    className='px-2 font-normal text-muted-foreground'
                     data-track-category={TRACK_CATEGORY}
                     data-track-name='MakeReleaseRepoPrimary'
                   >

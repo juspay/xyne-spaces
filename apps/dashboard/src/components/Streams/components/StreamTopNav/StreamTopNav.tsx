@@ -736,7 +736,7 @@ const StreamTopNav = ({
         <Tooltip content='Add a column'>
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={onAdd}
             aria-label='Add a column'
             // The stream header's own icon button, not a hand-rolled one. This

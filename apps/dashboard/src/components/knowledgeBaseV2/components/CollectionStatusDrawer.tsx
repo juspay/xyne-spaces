@@ -171,13 +171,13 @@ export const CollectionStatusDrawer: React.FC<CollectionStatusDrawerProps> = ({
               </span>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 type='button'
                 aria-label='Close'
                 onClick={onClose}
                 data-track-category='knowledge-base'
                 data-track-name='close-collection-status'
-                className='grid place-items-center size-7'
+                className='grid place-items-center'
               >
                 <X className='size-4 h-4 w-4' strokeWidth={1.75} />
               </Button>

@@ -53,11 +53,11 @@ export function DataSourceChip({
       trigger={
         <Button
           variant='secondary'
-          size='sm'
+          size='xs'
           type='button'
           data-track-category='DYNAMIC_DASHBOARD'
           data-track-name={trackName}
-          className='text-[12px] group inline-flex items-center gap-1 h-6'
+          className='text-[12px] group inline-flex items-center gap-1'
         >
           <Database size={11} className='shrink-0 text-muted-foreground size-[11px]' />
           <span className='truncate max-w-[130px]'>{selected?.name ?? 'Pick data source'}</span>

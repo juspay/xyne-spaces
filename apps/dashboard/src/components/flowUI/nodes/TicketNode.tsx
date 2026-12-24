@@ -228,7 +228,7 @@ export const TicketNode: React.FC<{ node: FlowComponent; children?: React.ReactN
           {props.declineAction && (
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               disabled={isSubmitting}
               loading={pending === 'decline'}
               onClick={() => run(props.declineAction, 'decline')}
@@ -241,7 +241,7 @@ export const TicketNode: React.FC<{ node: FlowComponent; children?: React.ReactN
           {props.approveAction && (
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               disabled={isSubmitting}
               loading={pending === 'approve'}
               onClick={() => run(props.approveAction, 'approve')}
@@ -254,7 +254,7 @@ export const TicketNode: React.FC<{ node: FlowComponent; children?: React.ReactN
           {props.approveContinueAction && (
             <Button
               variant='default'
-              size='sm'
+              size='default'
               style={{ backgroundColor: ACCENT }}
               disabled={isSubmitting}
               loading={pending === 'approve-continue'}

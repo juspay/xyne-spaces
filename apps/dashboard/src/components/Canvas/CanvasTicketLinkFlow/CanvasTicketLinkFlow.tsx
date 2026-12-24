@@ -62,10 +62,9 @@ export function CanvasTicketLinkFlow({
         <h2 className='text-sm font-semibold'>Link existing ticket</h2>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={onClose}
-          className='size-6'
           aria-label='Close'
           data-track-category='CANVAS'
           data-track-name='Selection_Link_Ticket_Close'

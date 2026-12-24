@@ -235,6 +235,7 @@ export const TagsListContent = ({
         {canCreate && (
           <div className='border-t border-border mt-1 pt-1'>
             <Button
+              size='lg'
               variant='ghost'
               type='button'
               onClick={handleCreateTag}

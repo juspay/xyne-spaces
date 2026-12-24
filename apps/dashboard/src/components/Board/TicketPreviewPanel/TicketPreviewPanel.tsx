@@ -24,8 +24,8 @@ export const TicketPreviewPanel = ({
           aria-label='Close preview'
           onClick={onClose}
           variant='ghost'
-          size='iconSm'
-          className='w-[24px] h-[24px] border border-border rounded-[4px] hover:bg-muted'
+          size='icon-xs'
+          className='border border-border rounded-[4px] hover:bg-muted'
           data-track-category={trackCategory}
           data-track-name='CLOSE_PREVIEW'
         >

@@ -121,7 +121,7 @@ export const ReplyPill: React.FC<ReplyPillProps> = ({
             <DropdownMenuTrigger asChild>
               <Button
                 variant='ghost'
-                size='sm'
+                size='default'
                 type='button'
                 onClick={handleStopPropagation}
                 onKeyDown={handleStopPropagation}

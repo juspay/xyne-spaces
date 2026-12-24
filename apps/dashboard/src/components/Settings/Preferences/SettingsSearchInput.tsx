@@ -54,12 +54,12 @@ export const SettingsSearchInput: FC<SettingsSearchInputProps> = ({
       {value && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onMouseDown={e => e.preventDefault()}
           onClick={() => onChange('')}
           aria-label='Clear search'
-          className='absolute right-1.5 top-1/2 flex items-center justify-center size-5'
+          className='absolute right-1.5 top-1/2 flex items-center justify-center'
           data-track-category='PREFERENCES'
           data-track-name='ClearSearchSettings'
         >

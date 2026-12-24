@@ -376,7 +376,7 @@ export function SdlcRegisterRepositoryForm(props: {
                 <Button
                   key={credential.id}
                   type='button'
-                  size='sm'
+                  size='default'
                   variant={credentialId === credential.id ? 'default' : 'outline'}
                   onClick={() => setCredentialId(credential.id)}
                 >
@@ -390,10 +390,11 @@ export function SdlcRegisterRepositoryForm(props: {
       </div>
 
       <div className='mt-7 flex justify-end gap-2'>
-        <Button type='button' variant='outline' onClick={props.onCancel}>
+        <Button size='lg' type='button' variant='outline' onClick={props.onCancel}>
           {props.cancelLabel ?? 'Back'}
         </Button>
         <Button
+          size='lg'
           type='submit'
           loading={busy}
           disabled={

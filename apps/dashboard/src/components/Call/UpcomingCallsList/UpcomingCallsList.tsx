@@ -81,7 +81,7 @@ export function UpcomingCallsList({
 
             <Button
               variant={isActive ? 'default' : 'outline'}
-              size='sm'
+              size='default'
               onClick={() => onJoinCall(call)}
               data-track-category='CALLS'
               data-track-name='JOIN_UPCOMING_CALL'

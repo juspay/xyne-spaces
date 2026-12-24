@@ -114,6 +114,7 @@ function CredentialsForm({
 
       <div className='mt-4 flex items-center justify-end gap-2'>
         <Button
+          size='lg'
           type='button'
           variant='ghost'
           disabled={save.isPending}
@@ -124,6 +125,7 @@ function CredentialsForm({
           Cancel
         </Button>
         <Button
+          size='lg'
           type='button'
           disabled={save.isPending || fields.length === 0}
           onClick={submit}
@@ -260,7 +262,7 @@ export function GlobalMcpTab({ userId }: { userId: string }): ReactElement {
                   <Button
                     type='button'
                     variant='ghost'
-                    size='sm'
+                    size='default'
                     className='text-muted-foreground hover:text-foreground focus-visible:bg-muted focus-visible:ring-0'
                     onClick={() => setOpenForm(formOpen ? null : server.type)}
                     data-track-category='Claw Admin'
@@ -274,7 +276,7 @@ export function GlobalMcpTab({ userId }: { userId: string }): ReactElement {
                     <Button
                       type='button'
                       variant='ghost'
-                      size='sm'
+                      size='default'
                       aria-label='Delete global credentials'
                       className='text-muted-foreground hover:text-foreground focus-visible:bg-muted focus-visible:ring-0'
                       onClick={() => setDeleteTarget(server)}

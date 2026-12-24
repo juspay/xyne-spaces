@@ -249,10 +249,10 @@ export const StageFormModal: React.FC<StageFormModalProps> = ({
             </div>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={onClose}
-              className='rounded-full size-6'
+              className='rounded-full'
               aria-label='Close'
               data-track-category='Tickets'
               data-track-name='CloseStageFormModal'
@@ -340,6 +340,7 @@ export const StageFormModal: React.FC<StageFormModalProps> = ({
             {showReviewButtons ? (
               <>
                 <Button
+                  size='lg'
                   variant='secondary'
                   onClick={() => {
                     void handleReviewerDecision(TicketStageRequestStatus.REJECTED);
@@ -351,6 +352,7 @@ export const StageFormModal: React.FC<StageFormModalProps> = ({
                   {isSubmitting ? 'Rejecting...' : 'Reject'}
                 </Button>
                 <Button
+                  size='lg'
                   onClick={() => {
                     void handleReviewerDecision(TicketStageRequestStatus.APPROVED);
                   }}
@@ -362,7 +364,9 @@ export const StageFormModal: React.FC<StageFormModalProps> = ({
                 </Button>
               </>
             ) : hasApprovers && isApproved ? (
-              <Button disabled>Form approved</Button>
+              <Button size='lg' disabled>
+                Form approved
+              </Button>
             ) : (
               <Tooltip
                 content={
@@ -372,6 +376,7 @@ export const StageFormModal: React.FC<StageFormModalProps> = ({
                 }
               >
                 <Button
+                  size='lg'
                   onClick={() => {
                     void handleSubmitterSubmit();
                   }}

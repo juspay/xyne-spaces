@@ -123,9 +123,9 @@ const ActiveCallEntry = ({ call, isCurrent }: ActiveCallEntryProps): ReactElemen
 
       <Button
         variant='default'
-        size='sm'
+        size='default'
         onClick={handleAction}
-        className='group/cta h-8 w-full justify-center gap-1.5 text-xs font-medium active:scale-[0.985]'
+        className='group/cta w-full justify-center gap-1.5 text-xs font-medium active:scale-[0.985]'
         data-track-category='App_Sidebar'
         data-track-name={isCurrent ? 'Rail_Return_To_Call' : 'Rail_Join_Call'}
         data-track-metadata={JSON.stringify({

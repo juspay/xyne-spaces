@@ -190,7 +190,7 @@ export function SeriesTab({ scope }: { scope: CallAdminListScope }): ReactElemen
                     <Button
                       type='button'
                       variant='ghost'
-                      size='iconSm'
+                      size='icon'
                       disabled={cancelSeries.isPending}
                       onClick={() => setCancelTarget(series)}
                       className={cn(

@@ -7,7 +7,8 @@ import { type EventProperties } from '../../../services/Analytics/posthogService
  * Dashboard Button: logic only. The look (variants, sizes, corners, colours) is the `@xyne/ui` Button's,
  * and a look change is made there. This file keeps the dashboard's own API on top of it:
  *
- * - the dashboard size names (`default` 36px, `sm` 32px, `lg` 40px, `icon*`, `inline`) mapped to the package's
+ * - the package's size names, passed straight through (`xs` 24px, `sm` 28px, `default` 32px, `lg` 36px, `xl` 40px,
+ *   the `icon-*` squares and `inline`)
  * - `loading` and `trackAction` (a pending spinner that blocks double submits)
  * - `trackId` / `trackProps` as PostHog capture attributes
  * - the icon-only accessible-name typing
@@ -35,23 +36,10 @@ function buildCaptureAttributes(
 }
 
 type ButtonVariant = 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | 'link';
-type ButtonSize = 'default' | 'sm' | 'lg' | 'icon' | 'iconSm' | 'iconLg' | 'inline';
-type IconButtonSize = 'icon' | 'iconSm' | 'iconLg';
 type PackageSize = NonNullable<Parameters<typeof xButtonVariants>[0]>['size'];
-
-/**
- * The dashboard's size names are one step off the package's (dashboard `sm` is 32px = package `default`).
- * `inline` is the package's own size: no height or padding, and the text size and weight of its context.
- */
-const SIZE_MAP: Record<ButtonSize, PackageSize> = {
-  default: 'lg',
-  sm: 'default',
-  lg: 'xl',
-  icon: 'icon-lg',
-  iconSm: 'icon',
-  iconLg: 'icon-xl',
-  inline: 'inline',
-};
+/** The package's own size names, with no mapping. */
+type ButtonSize = NonNullable<PackageSize>;
+type IconButtonSize = Extract<ButtonSize, `icon${string}`>;
 
 /** Icon-sized buttons have no visible text, so they must carry a name (an `asChild` button is exempt). */
 type AccessibleName =
@@ -95,7 +83,7 @@ type ButtonProps = React.ComponentProps<'button'> & ButtonSizing & ButtonExtraPr
 
 /**
  * For the few places that give a non-button element (a link, a label) the look of a button.
- * Takes the dashboard's size names, like `Button`.
+ * Takes the package's size names, like `Button`.
  */
 function buttonVariants({
   variant,
@@ -106,10 +94,9 @@ function buttonVariants({
   size?: ButtonSize | null;
   className?: string;
 } = {}): string {
-  const resolved = size ?? 'default';
   return xButtonVariants({
     variant,
-    size: SIZE_MAP[resolved],
+    size,
     className,
   });
 }
@@ -136,9 +123,7 @@ function Button({
   // miss every render anyway — just build the attributes directly.
   const captureAttributes = buildCaptureAttributes(trackId, trackProps);
 
-  const resolvedSize = size ?? 'default';
-  const isIconSize =
-    resolvedSize === 'icon' || resolvedSize === 'iconSm' || resolvedSize === 'iconLg';
+  const isIconSize = typeof size === 'string' && size.startsWith('icon');
   const titleName = isIconSize && !props['aria-labelledby'] ? props.title : undefined;
 
   const handleClick = React.useCallback(
@@ -174,7 +159,7 @@ function Button({
   return (
     <XButton
       variant={variant ?? undefined}
-      size={SIZE_MAP[resolvedSize]}
+      size={size}
       className={classes}
       disabled={isDisabled}
       onClick={handleClick as React.MouseEventHandler<HTMLElement>}

@@ -112,6 +112,7 @@ const CanvasCreationFallback = ({
       </div>
       <div className='flex items-center gap-2'>
         <Button
+          size='lg'
           variant='default'
           onClick={onRetry}
           data-track-category='RecordingsScreen'
@@ -120,6 +121,7 @@ const CanvasCreationFallback = ({
           Try Again
         </Button>
         <Button
+          size='lg'
           variant='outline'
           onClick={onSwitchToTranscript}
           data-track-category='RecordingsScreen'
@@ -512,6 +514,7 @@ export default function RecordingsScreen(): ReactElement {
           <h3 className='text-lg font-semibold text-foreground '>Error</h3>
           <p className='text-sm text-muted-foreground '>{error}</p>
           <Button
+            size='lg'
             variant='default'
             onClick={() => setError(null)}
             className='mt-4'
@@ -555,6 +558,7 @@ export default function RecordingsScreen(): ReactElement {
                 {/* STT Model Picker */}
                 <div className='relative'>
                   <Button
+                    size='lg'
                     variant='outline'
                     onClick={() => !isActive && setShowSttPicker(!showSttPicker)}
                     disabled={isActive}

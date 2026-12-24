@@ -281,12 +281,11 @@ export const SlaSettings: React.FC<SlaSettingsProps> = ({ boardId, disabled = fa
                 {isActive && (
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-sm'
                     type='button'
                     title='Configure'
                     aria-label='Configure'
                     onClick={() => setExpandedPriority(isExpanded ? null : priority)}
-                    className='size-7'
                     data-track-category='BOARD_SLA_SETTINGS'
                     data-track-name='CONFIGURE_SLA_PRIORITY'
                     data-track-metadata={JSON.stringify({ priority })}
@@ -521,7 +520,7 @@ export const SlaSettings: React.FC<SlaSettingsProps> = ({ boardId, disabled = fa
                   {/* Save */}
                   <div className='flex justify-end'>
                     <Button
-                      size='sm'
+                      size='default'
                       variant='default'
                       type='button'
                       onClick={() => handleSave(priority)}

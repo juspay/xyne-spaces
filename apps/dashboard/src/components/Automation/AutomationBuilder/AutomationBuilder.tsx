@@ -823,7 +823,7 @@ export function AutomationBuilder({
               <Button
                 type='button'
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 onClick={onBack}
                 aria-label='Back to automations list'
                 data-track-category='automation-builder'
@@ -868,12 +868,12 @@ export function AutomationBuilder({
               <Button
                 type='button'
                 variant='outline'
-                size='sm'
+                size='xs'
                 onClick={() => savedId && onShowVersionHistory?.(savedId)}
                 disabled={!onShowVersionHistory}
                 data-track-category='automation-builder'
                 data-track-name='header-version-indicator'
-                className='text-[11px] h-5 rounded-full'
+                className='text-[11px] rounded-full'
               >
                 v{versionPosition.number}
                 {versionPosition.total > 1 ? ` / ${versionPosition.total}` : ''}
@@ -888,7 +888,7 @@ export function AutomationBuilder({
               <Button
                 type='button'
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 onClick={() => setDeleteDialogOpen(true)}
                 aria-label={`Delete draft automation ${name || 'Untitled automation'}`}
                 data-track-category='automation-builder'
@@ -902,6 +902,7 @@ export function AutomationBuilder({
           {readOnlyPreview ? null : editMode ? (
             <>
               <Button
+                size='lg'
                 variant='outline'
                 onClick={() => {
                   if (automation) {
@@ -930,6 +931,7 @@ export function AutomationBuilder({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 onClick={handleSaveNow}
                 loading={saveMutation.isPending}
                 disabled={saveMutation.isPending || !!nameError}
@@ -947,7 +949,7 @@ export function AutomationBuilder({
               {savedId && onShowRuns ? (
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   onClick={() => onShowRuns(savedId)}
                   data-track-category='automation-builder'
                   data-track-name='header-runs'
@@ -959,7 +961,7 @@ export function AutomationBuilder({
               {savedId && onShowVersionHistory ? (
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   onClick={() => onShowVersionHistory(savedId)}
                   data-track-category='automation-builder'
                   data-track-name='header-version-history'
@@ -971,7 +973,7 @@ export function AutomationBuilder({
               {savedId ? (
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   onClick={() => void navigate(`/automations/new?fork=${savedId}&clone=1`)}
                   data-track-category='automation-builder'
                   data-track-name='header-clone'
@@ -988,7 +990,7 @@ export function AutomationBuilder({
                   isAutomationsAdmin ? (
                     <Button
                       variant='outline'
-                      size='sm'
+                      size='default'
                       onClick={handleDisable}
                       disabled={disableMutation.isPending}
                       data-track-category='automation-builder'
@@ -1001,7 +1003,7 @@ export function AutomationBuilder({
                 ) : (
                   <Button
                     variant='outline'
-                    size='sm'
+                    size='default'
                     onClick={handleActivate}
                     disabled={activateMutation.isPending}
                     trackId='activate_automation'
@@ -1018,7 +1020,7 @@ export function AutomationBuilder({
               {savedId && isAutomationsAdmin && savedStatus === AutomationStatusValues.DISABLED ? (
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   onClick={handleArchive}
                   disabled={archiveMutation.isPending}
                   trackId='archive_automation'
@@ -1032,6 +1034,7 @@ export function AutomationBuilder({
               {/* DRAFT proposals can be sent for approval. */}
               {savedId && savedStatus === AutomationStatusValues.DRAFT && !isLiveRow ? (
                 <Button
+                  size='lg'
                   onClick={() => submitForApprovalMutation.mutate(savedId)}
                   loading={submitForApprovalMutation.isPending}
                   disabled={submitForApprovalMutation.isPending}
@@ -1051,7 +1054,7 @@ export function AutomationBuilder({
               automation?.createdById === me?.id ? (
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   onClick={() => revokeMutation.mutate(savedId)}
                   disabled={revokeMutation.isPending}
                   trackId='revoke_automation_proposal'
@@ -1067,6 +1070,7 @@ export function AutomationBuilder({
                   — the body differs per case. */}
               {canEdit ? (
                 <Button
+                  size='lg'
                   onClick={() => {
                     if (forksOnEdit) setProposeChangeConfirmOpen(true);
                     else setEditConfirmOpen(true);
@@ -1090,6 +1094,7 @@ export function AutomationBuilder({
               automation?.createdById !== me?.id ? (
                 <>
                   <Button
+                    size='lg'
                     variant='outline'
                     onClick={() => {
                       setRejectNote('');
@@ -1103,6 +1108,7 @@ export function AutomationBuilder({
                     Reject
                   </Button>
                   <Button
+                    size='lg'
                     onClick={() => approveMutation.mutate(savedId)}
                     loading={approveMutation.isPending}
                     disabled={rejectMutation.isPending || approveMutation.isPending}
@@ -1361,7 +1367,7 @@ export function AutomationBuilder({
           <div className='flex justify-end gap-2 pt-2'>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => setDeleteDialogOpen(false)}
               data-track-category='automation-builder'
               data-track-name='delete-draft-cancel'
@@ -1370,7 +1376,7 @@ export function AutomationBuilder({
             </Button>
             <Button
               variant='destructive'
-              size='sm'
+              size='default'
               disabled={deleteMutation.isPending}
               loading={deleteMutation.isPending}
               onClick={() => {
@@ -1401,7 +1407,7 @@ export function AutomationBuilder({
           <div className='flex justify-end gap-2 pt-2'>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => setEditConfirmOpen(false)}
               data-track-category='automation-builder'
               data-track-name='edit-confirm-cancel'
@@ -1409,7 +1415,7 @@ export function AutomationBuilder({
               Cancel
             </Button>
             <Button
-              size='sm'
+              size='default'
               onClick={() => {
                 setEditMode(true);
                 setEditConfirmOpen(false);
@@ -1438,7 +1444,7 @@ export function AutomationBuilder({
           <div className='flex justify-end gap-2 pt-2'>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => setProposeChangeConfirmOpen(false)}
               data-track-category='automation-builder'
               data-track-name='propose-change-confirm-cancel'
@@ -1446,7 +1452,7 @@ export function AutomationBuilder({
               Cancel
             </Button>
             <Button
-              size='sm'
+              size='default'
               onClick={() => {
                 setProposeChangeConfirmOpen(false);
                 handleProposeChangeNavigate();
@@ -1487,7 +1493,7 @@ export function AutomationBuilder({
           <div className='flex justify-end gap-2'>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => {
                 setRejectDialogOpen(false);
                 setRejectNote('');
@@ -1499,7 +1505,7 @@ export function AutomationBuilder({
             </Button>
             <Button
               variant='destructive'
-              size='sm'
+              size='default'
               disabled={rejectNote.trim().length === 0 || rejectMutation.isPending}
               loading={rejectMutation.isPending}
               onClick={() => {
@@ -1531,7 +1537,7 @@ export function AutomationBuilder({
           <div className='flex flex-wrap items-center justify-end gap-2 pt-4'>
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               onClick={() => setDisableDialogOpen(false)}
               data-track-category='automation-builder'
               data-track-name='disable-cancel'
@@ -1540,7 +1546,7 @@ export function AutomationBuilder({
             </Button>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               disabled={disableMutation.isPending}
               onClick={() => {
                 if (savedId) disableMutation.mutate({ id: savedId, cancelQueued: false });
@@ -1554,7 +1560,7 @@ export function AutomationBuilder({
             </Button>
             <Button
               variant='destructive'
-              size='sm'
+              size='default'
               disabled={disableMutation.isPending}
               loading={disableMutation.isPending}
               onClick={() => {

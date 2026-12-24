@@ -89,9 +89,9 @@ export const AgentSelector = ({
   const trigger = (
     <Button
       variant='secondary'
-      size={isMobileCompact || compact ? 'sm' : null}
+      size={isMobileCompact || compact ? 'sm' : 'lg'}
       disabled={disabled}
-      className={cn('gap-1', (isMobileCompact || compact) && 'h-7')}
+      className='gap-1'
       data-track-category='XyneAI'
       data-track-name='OPEN_AGENT_SELECTOR'
     >

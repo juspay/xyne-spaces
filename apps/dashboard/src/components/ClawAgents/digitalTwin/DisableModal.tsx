@@ -27,7 +27,7 @@ export const DisableModal = ({
         <>
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={onClose}
             data-track-category='Claw Agents'
             data-track-name='CANCEL_DISABLE_DIGITAL_TWIN'
@@ -37,7 +37,7 @@ export const DisableModal = ({
           </Button>
           <Button
             variant='destructive'
-            size='sm'
+            size='default'
             onClick={submit}
             data-track-category='Claw Agents'
             data-track-name='DISABLE_DIGITAL_TWIN'

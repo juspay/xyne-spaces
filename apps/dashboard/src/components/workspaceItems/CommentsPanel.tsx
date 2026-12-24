@@ -190,7 +190,7 @@ export function CommentsPanel({
             {sink && draftAnchor?.quote ? (
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 type='button'
                 onClick={() => {
                   sink.send({
@@ -214,7 +214,7 @@ export function CommentsPanel({
             ) : null}
             <Button
               variant='default'
-              size='sm'
+              size='xs'
               type='button'
               onClick={submit}
               disabled={!draft.trim() || busy}

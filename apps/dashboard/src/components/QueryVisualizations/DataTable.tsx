@@ -345,7 +345,7 @@ export const DataTable: React.FC<DataTableProps> = ({
           <div className='flex gap-2'>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => setCurrentPage(Math.max(0, currentPage - 1))}
               disabled={currentPage === 0}
               data-track-category='ANALYTICS'
@@ -355,7 +355,7 @@ export const DataTable: React.FC<DataTableProps> = ({
             </Button>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => setCurrentPage(Math.min(totalPages - 1, currentPage + 1))}
               disabled={currentPage === totalPages - 1}
               data-track-category='ANALYTICS'

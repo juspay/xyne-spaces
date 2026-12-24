@@ -186,10 +186,9 @@ export function CallChatPanel({
         <h3 className='text-sm font-semibold text-foreground'>External Chat</h3>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           aria-label='Close external chat'
           onClick={onClose}
-          className='size-6'
           data-track-category='CALLS'
           data-track-name='CLOSE_CALL_CHAT'
         >
@@ -247,7 +246,7 @@ export function CallChatPanel({
           />
           <Button
             variant={input.trim() && !isSending ? 'default' : 'secondary'}
-            size='iconSm'
+            size='icon'
             aria-label='Send message'
             onClick={() => void handleSend()}
             disabled={!input.trim() || isSending}

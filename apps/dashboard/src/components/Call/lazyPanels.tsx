@@ -185,6 +185,7 @@ export class PanelBoundary extends Component<PanelBoundaryProps, { failed: boole
         <div className='flex h-full w-full flex-col items-center justify-center gap-3 p-4 text-center'>
           <p className='text-sm text-muted-foreground'>Could not load this panel.</p>
           <Button
+            size='lg'
             variant='outline'
             type='button'
             data-track-category='CALLS'

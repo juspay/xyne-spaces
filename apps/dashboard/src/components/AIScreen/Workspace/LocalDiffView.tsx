@@ -114,13 +114,13 @@ export function LocalDiffActions({ artifact }: { artifact: ConversationArtifact 
     <span className='flex shrink-0 items-center gap-0.5'>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         onClick={copy}
         disabled={!patch}
         aria-label='Copy patch'
         title={copied ? 'Copied' : 'Copy patch'}
-        className='grid place-items-center size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
+        className='grid place-items-center disabled:pointer-events-auto disabled:cursor-not-allowed'
         data-track-category='AskAI'
         data-track-name='workspace-local-diff-copy'
       >
@@ -128,13 +128,13 @@ export function LocalDiffActions({ artifact }: { artifact: ConversationArtifact 
       </Button>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         onClick={download}
         disabled={!patch}
         aria-label='Download .patch'
         title='Download .patch'
-        className='grid place-items-center size-7'
+        className='grid place-items-center'
         data-track-category='AskAI'
         data-track-name='workspace-local-diff-download'
       >
@@ -357,25 +357,25 @@ function CommentNav({ comments }: { comments: AnchoredComment[] }): ReactElement
       </span>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         onClick={() => go(index - 1)}
         aria-label='Previous comment'
         data-track-category='AskAI'
         data-track-name='review-comment-prev'
-        className='grid shrink-0 place-items-center size-6'
+        className='grid shrink-0 place-items-center'
       >
         <ChevronLeft className='size-3.5' />
       </Button>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         onClick={() => go(index + 1)}
         aria-label='Next comment'
         data-track-category='AskAI'
         data-track-name='review-comment-next'
-        className='grid shrink-0 place-items-center size-6'
+        className='grid shrink-0 place-items-center'
       >
         <ChevronRight className='size-3.5' />
       </Button>

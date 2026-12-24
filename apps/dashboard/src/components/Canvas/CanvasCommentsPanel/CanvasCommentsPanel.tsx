@@ -467,7 +467,7 @@ function CanvasCommentThreadSection({
                 actions={
                   <Button
                     variant='ghost'
-                    size='sm'
+                    size='default'
                     disabled={pendingCommentId !== null}
                     onClick={() => onSetEditingCommentId(null)}
                     data-track-category='CANVAS'
@@ -506,11 +506,11 @@ function CanvasCommentThreadSection({
       <div className='flex items-center gap-1.5 pt-0.5'>
         <Button
           variant='outline'
-          size='sm'
+          size='xs'
           onClick={() => onSelectBlock(thread.blockId)}
           data-track-category='CANVAS'
           data-track-name='go_to_comment_anchor'
-          className='h-[26px] gap-1.5 rounded-[7px] px-2.5 text-xs font-medium'
+          className='gap-1.5 rounded-[7px] px-2.5 text-xs font-medium'
         >
           <ArrowRight className='size-3.5' />
           Go to text
@@ -519,11 +519,11 @@ function CanvasCommentThreadSection({
         {editable && !isResolved && (
           <Button
             variant='outline'
-            size='sm'
+            size='xs'
             onClick={() => onSetThreadStatus(thread.id, CanvasCommentThreadStatus.RESOLVED)}
             data-track-category='CANVAS'
             data-track-name='resolve_comment_thread'
-            className='h-[26px] gap-1.5 rounded-[7px] px-2.5 text-xs font-medium active:scale-[0.96]'
+            className='gap-1.5 rounded-[7px] px-2.5 text-xs font-medium active:scale-[0.96]'
           >
             <Check className='size-3.5' />
             Resolve
@@ -532,11 +532,11 @@ function CanvasCommentThreadSection({
         {editable && isResolved && (
           <Button
             variant='outline'
-            size='sm'
+            size='xs'
             onClick={() => onSetThreadStatus(thread.id, CanvasCommentThreadStatus.OPEN)}
             data-track-category='CANVAS'
             data-track-name='reopen_comment_thread'
-            className='h-[26px] gap-1.5 rounded-[7px] px-2.5 text-xs font-medium active:scale-[0.96]'
+            className='gap-1.5 rounded-[7px] px-2.5 text-xs font-medium active:scale-[0.96]'
           >
             <RotateCcw className='size-3.5' />
             Reopen
@@ -759,12 +759,12 @@ export function CanvasCommentsPanel({
         <Tooltip content='Close comments'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             onClick={onClose}
             data-track-category='CANVAS'
             data-track-name='close_comments_panel'
             aria-label='Close comments'
-            className='size-7 shrink-0 text-muted-foreground'
+            className='shrink-0 text-muted-foreground'
           >
             <X className='size-4' />
           </Button>

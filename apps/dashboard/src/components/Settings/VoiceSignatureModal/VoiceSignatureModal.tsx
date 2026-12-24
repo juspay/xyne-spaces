@@ -186,12 +186,11 @@ export const VoiceSignatureModal: React.FC<VoiceSignatureModalProps> = ({
         </div>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           aria-label='Close voice signature dialog'
           onClick={handleClose}
           data-track-category='voice-signature'
           data-track-name='close-modal'
-          className='size-6'
         >
           <X className='size-4' />
         </Button>
@@ -303,12 +302,12 @@ export const VoiceSignatureModal: React.FC<VoiceSignatureModalProps> = ({
                         <span className='absolute inline-flex h-10 w-10 rounded-full bg-destructive/30 animate-ping [animation-delay:150ms]' />
                         <Button
                           variant='destructive'
-                          size='iconLg'
+                          size='icon-xl'
                           aria-label='Stop recording'
                           onClick={handleStopRecording}
                           data-track-category='voice-signature'
                           data-track-name='stop-recording'
-                          className='relative z-10 flex items-center justify-center rounded-full shadow-lg w-12 h-12'
+                          className='relative z-10 flex items-center justify-center rounded-full shadow-lg w-12'
                         >
                           <Square className='size-4 fill-white' />
                         </Button>
@@ -343,7 +342,7 @@ export const VoiceSignatureModal: React.FC<VoiceSignatureModalProps> = ({
                     <>
                       <Button
                         variant='default'
-                        size='iconLg'
+                        size='icon-xl'
                         aria-label='Start recording'
                         onClick={() => void handleStartRecording()}
                         data-track-category='voice-signature'
@@ -418,7 +417,7 @@ export const VoiceSignatureModal: React.FC<VoiceSignatureModalProps> = ({
       <div className='flex justify-end border-t border-border px-5 py-3.5'>
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           onClick={handleClose}
           data-track-category='voice-signature'
           data-track-name='CLOSE_VOICE_SIGNATURE_MODAL'

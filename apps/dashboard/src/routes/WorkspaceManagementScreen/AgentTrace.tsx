@@ -645,10 +645,10 @@ const XorRequest = ({
             <Mono>{original}</Mono>
             <Button
               variant='outline'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={() => setEditing(true)}
-              className='absolute right-2 top-2 size-7'
+              className='absolute right-2 top-2'
               aria-label='Edit and run again'
               title='Edit and run again'
               data-track-category='workspace-management'
@@ -676,13 +676,13 @@ const XorRequest = ({
           </Button>
           <Button
             variant='outline'
-            size='sm'
+            size='xs'
             type='button'
             onClick={() => {
               setText(original);
               setResult(null);
             }}
-            className='text-xs h-6'
+            className='text-xs'
             data-track-category='workspace-management'
             data-track-name='AGENT_TRACE_XOR_RESET'
           >
@@ -690,14 +690,14 @@ const XorRequest = ({
           </Button>
           <Button
             variant='outline'
-            size='sm'
+            size='xs'
             type='button'
             onClick={() => {
               setEditing(false);
               setText(original);
               setResult(null);
             }}
-            className='text-xs h-6'
+            className='text-xs'
             data-track-category='workspace-management'
             data-track-name='AGENT_TRACE_XOR_CANCEL'
           >

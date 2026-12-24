@@ -62,13 +62,12 @@ export const MetricsDrillDrawer = ({
         </div>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={onClose}
           aria-label='Close'
           data-track-category='Claw Agents'
           data-track-name='Close metrics drill drawer'
-          className='size-6'
         >
           <MultipleCrossCancelDefault className='size-4' />
         </Button>
@@ -135,6 +134,7 @@ export const MetricsDrillDrawer = ({
         {query.hasNextPage && (
           <div className='p-4'>
             <Button
+              size='lg'
               variant='outline'
               type='button'
               disabled={query.isFetchingNextPage}

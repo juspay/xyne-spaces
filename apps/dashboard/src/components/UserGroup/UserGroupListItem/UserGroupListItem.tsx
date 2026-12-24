@@ -111,8 +111,8 @@ export const UserGroupListItem = ({
           </code>
           <Button
             variant='ghost'
-            size='iconSm'
-            className='size-5 p-0 text-muted-foreground hover:text-foreground'
+            size='icon-xs'
+            className='p-0 text-muted-foreground hover:text-foreground'
             onClick={handleCopyId}
             data-track-category='UserGroups'
             data-track-name='COPY_USER_GROUP_ID'
@@ -128,8 +128,9 @@ export const UserGroupListItem = ({
         {isActive ? (
           <>
             <Button
+              size='xs'
               variant='outline'
-              className='h-[26px] rounded-[10px] px-3 text-xs'
+              className='rounded-[10px] px-3 text-xs'
               onClick={() =>
                 void navigate(`/organisations/user-groups/${userGroup.id}/assignment-config`)
               }
@@ -145,8 +146,8 @@ export const UserGroupListItem = ({
             <Tooltip content='Edit'>
               <Button
                 variant='ghost'
-                size='iconSm'
-                className='size-6 rounded-md p-1 text-muted-foreground hover:text-foreground'
+                size='icon-xs'
+                className='rounded-md p-1 text-muted-foreground hover:text-foreground'
                 onClick={() => onEdit(userGroup)}
                 aria-label='Edit user group'
                 data-track-category='UserGroups'
@@ -162,8 +163,8 @@ export const UserGroupListItem = ({
             <Tooltip content='Deactivate'>
               <Button
                 variant='ghost'
-                size='iconSm'
-                className='size-6 rounded-md p-1 text-muted-foreground hover:text-foreground'
+                size='icon-xs'
+                className='rounded-md p-1 text-muted-foreground hover:text-foreground'
                 onClick={() => void onDeactivate(userGroup.id)}
                 aria-label='Deactivate user group'
                 data-track-category='UserGroups'
@@ -179,8 +180,9 @@ export const UserGroupListItem = ({
           </>
         ) : (
           <Button
+            size='xs'
             variant='outline'
-            className='h-[26px] gap-1.5 rounded-[10px] px-3 text-xs'
+            className='gap-1.5 rounded-[10px] px-3 text-xs'
             onClick={() => void onReactivate(userGroup.id)}
             data-track-category='UserGroups'
             data-track-name='ReactivateUserGroup'

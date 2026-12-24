@@ -181,7 +181,7 @@ export function PreviewMessage(props: {
           <Button
             key={action.label}
             variant={action.primary ? 'secondary' : 'outline'}
-            size='sm'
+            size='default'
             type='button'
             onClick={action.onClick}
             className={cn(

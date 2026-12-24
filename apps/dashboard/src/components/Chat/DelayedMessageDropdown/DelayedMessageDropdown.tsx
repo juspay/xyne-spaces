@@ -47,11 +47,10 @@ export const DelayedMessageDropdown = ({
     <div className={cn('flex items-center gap-0.5', className)}>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         disabled={isDisabled}
         onClick={() => onEdit?.()}
-        className='size-7'
         aria-label='Edit scheduled message'
         data-track-category='delayed-messages'
         data-track-name='edit-scheduled-message'
@@ -61,11 +60,10 @@ export const DelayedMessageDropdown = ({
 
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         disabled={isDisabled}
         onClick={() => onReschedule?.()}
-        className='size-7'
         aria-label='Reschedule message'
         data-track-category='delayed-messages'
         data-track-name='reschedule-scheduled-message'
@@ -75,11 +73,10 @@ export const DelayedMessageDropdown = ({
 
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         disabled={isDisabled}
         onClick={() => onSendNow?.()}
-        className='size-7'
         aria-label='Send message now'
         data-track-category='delayed-messages'
         data-track-name='send-now-scheduled-message'
@@ -95,10 +92,9 @@ export const DelayedMessageDropdown = ({
         <Popover.Trigger asChild>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             disabled={isDisabled}
-            className='size-7'
             aria-label='More scheduled message actions'
             data-track-category='delayed-messages'
             data-track-name='more-options-scheduled-message'

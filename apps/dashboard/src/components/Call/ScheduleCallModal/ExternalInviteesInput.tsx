@@ -122,14 +122,14 @@ export const ExternalInviteesInput: React.FC<ExternalInviteesInputProps> = ({
             <span className='select-none'>{email}</span>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onMouseDown={e => {
                 e.preventDefault();
                 e.stopPropagation();
                 remove(email);
               }}
-              className='inline-flex items-center justify-center size-4'
+              className='inline-flex items-center justify-center'
               aria-label={`Remove ${email}`}
               data-track-category='CALLS'
               data-track-name='remove-external-invitee'
@@ -160,14 +160,14 @@ export const ExternalInviteesInput: React.FC<ExternalInviteesInputProps> = ({
             </button>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onMouseDown={e => {
                 e.preventDefault();
                 e.stopPropagation();
                 removeInvalid(entry);
               }}
-              className='inline-flex items-center justify-center size-4'
+              className='inline-flex items-center justify-center'
               aria-label={`Remove ${entry}`}
               data-track-category='CALLS'
               data-track-name='remove-invalid-external-invitee'

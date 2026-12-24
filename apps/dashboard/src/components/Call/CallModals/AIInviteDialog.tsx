@@ -226,7 +226,7 @@ export function AIInviteDialog({
         <div className='flex justify-end gap-3 pt-4 border-t border-border'>
           <Button
             variant='ghost'
-            size='default'
+            size='lg'
             onClick={handleClose}
             disabled={isInviting}
             data-track-category='CALLS'
@@ -237,7 +237,7 @@ export function AIInviteDialog({
           </Button>
           <Button
             variant='default'
-            size='default'
+            size='lg'
             onClick={handleSend}
             disabled={selectedUserIds.size === 0 || isInviting}
             loading={isInviting}

@@ -33,6 +33,7 @@ export const CanvasDeleteModal: React.FC<CanvasDeleteModalProps> = ({
       </p>
       <div className='flex justify-end gap-3'>
         <Button
+          size='lg'
           variant='secondary'
           onClick={onClose}
           data-track-category='CANVAS'
@@ -42,6 +43,7 @@ export const CanvasDeleteModal: React.FC<CanvasDeleteModalProps> = ({
           Cancel
         </Button>
         <Button
+          size='lg'
           variant='destructive'
           onClick={onConfirm}
           data-track-category='CANVAS'

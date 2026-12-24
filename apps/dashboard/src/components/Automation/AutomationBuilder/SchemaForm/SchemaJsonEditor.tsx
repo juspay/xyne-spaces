@@ -119,7 +119,7 @@ export function SchemaJsonEditor({
           <Button
             type='button'
             variant='outline'
-            size='sm'
+            size='default'
             onClick={insertExample}
             data-track-category='automation-builder'
             data-track-name='INSERT_SCHEMA_EXAMPLE'

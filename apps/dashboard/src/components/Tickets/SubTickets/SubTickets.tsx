@@ -92,13 +92,13 @@ export function SubTicketsTree(props: SubTicketsTreeProps): ReactElement | null 
   const collapseButton = (
     <Button
       variant='ghost'
-      size='sm'
+      size='xs'
       type='button'
       onClick={event => {
         event.stopPropagation();
         setSubTicketsShown(ticketId, 0);
       }}
-      className='text-xs h-6'
+      className='text-xs'
       data-track-category='Tickets'
       data-track-name='SubTicketsCollapsed'
       data-track-metadata={JSON.stringify({ ticketId })}
@@ -113,7 +113,7 @@ export function SubTicketsTree(props: SubTicketsTreeProps): ReactElement | null 
       <>
         <Button
           variant='ghost'
-          size='sm'
+          size='xs'
           type='button'
           aria-busy={isLoading}
           onClick={event => {
@@ -121,7 +121,7 @@ export function SubTicketsTree(props: SubTicketsTreeProps): ReactElement | null 
             if (isLoading) return;
             setSubTicketsShown(ticketId, Math.min(shown + SUB_TICKETS_PAGE_SIZE, total));
           }}
-          className='text-xs h-6'
+          className='text-xs'
           data-track-category='Tickets'
           data-track-name='SubTicketsShowMore'
           data-track-metadata={JSON.stringify({ ticketId })}

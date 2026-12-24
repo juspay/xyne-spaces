@@ -53,11 +53,11 @@ export const ChartNode: React.FC<{ node: FlowComponent; children?: React.ReactNo
         {!insidePreview && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={() => setExpanded(true)}
             aria-label='Expand chart'
-            className='shrink-0 size-5'
+            className='shrink-0'
             data-track-category='CHART_ARTIFACT'
             data-track-name='EXPAND_CHART'
           >

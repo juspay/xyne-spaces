@@ -97,7 +97,7 @@ export const AssignmentTab: React.FC<AssignmentTabProps> = ({ form }) => {
           <Button
             type='button'
             variant='outline'
-            size='sm'
+            size='default'
             loading={isAutoAssigning}
             disabled={!canManage || isAutoAssigning || !channelId || !dateRange}
             onClick={() => void handleAutoAssign()}

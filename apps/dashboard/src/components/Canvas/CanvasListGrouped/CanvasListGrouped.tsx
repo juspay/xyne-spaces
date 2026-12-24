@@ -650,6 +650,7 @@ export const CanvasListGrouped: React.FC<CanvasListGroupedProps> = ({
                 className='flex-1'
               />
               <Button
+                size='lg'
                 variant='secondary'
                 className='inline-flex items-center justify-center bg-foreground text-sm text-background'
                 onClick={handleCreateChannelFolder}

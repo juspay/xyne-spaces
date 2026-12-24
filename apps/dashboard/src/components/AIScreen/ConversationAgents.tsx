@@ -239,11 +239,11 @@ export function ConversationAgentFilter({
   ) : (
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon-xs'
       type='button'
       aria-label='Filter chats by agent'
       title='Filter by agent'
-      className='flex items-center justify-center size-6'
+      className='flex items-center justify-center'
       data-track-category='XyneAI'
       data-track-name='OPEN_AGENT_FILTER'
     >
@@ -286,11 +286,11 @@ export function ConversationAgentFilter({
       {active && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={() => onChange(null)}
           aria-label='Clear agent filter'
-          className='absolute right-1 flex items-center justify-center rounded-full size-4'
+          className='absolute right-1 flex items-center justify-center rounded-full'
           data-track-category='XyneAI'
           data-track-name='CLEAR_AGENT_FILTER'
         >

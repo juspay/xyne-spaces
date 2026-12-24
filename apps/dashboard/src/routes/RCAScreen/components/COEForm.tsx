@@ -491,7 +491,7 @@ export const COEForm = ({
           </h4>
           <Button
             type='button'
-            size={isExisting ? 'iconSm' : 'sm'}
+            size={isExisting ? 'icon' : 'default'}
             variant='ghost'
             className={
               isExisting
@@ -664,7 +664,7 @@ export const COEForm = ({
           </div>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={() => onPhaseChange('impact')}
             data-track-category='RCA'
             data-track-name='GO_TO_IMPACT_PHASE'
@@ -772,6 +772,7 @@ export const COEForm = ({
           {!isLocked && (
             <div className='pt-4'>
               <Button
+                size='lg'
                 type='button'
                 variant='outline'
                 className='gap-1'
@@ -809,6 +810,7 @@ export const COEForm = ({
               </div>
               <div className='flex flex-wrap gap-2'>
                 <Button
+                  size='lg'
                   type='button'
                   variant='outline'
                   onClick={() => onPhaseChange('impact')}
@@ -819,6 +821,7 @@ export const COEForm = ({
                   Go Back
                 </Button>
                 <Button
+                  size='lg'
                   type='button'
                   onClick={() => void handleSaveAll()}
                   data-track-category='RCA'

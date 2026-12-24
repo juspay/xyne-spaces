@@ -52,12 +52,11 @@ export const AliasManager = ({
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             aria-label='Close alias manager'
             onClick={onClose}
             data-track-category='XYNE_AI_SIDEBAR'
             data-track-name='CLOSE_ALIAS_MANAGER'
-            className='size-6'
             type='button'
           >
             <X className='text-muted-foreground size-5' />
@@ -129,11 +128,10 @@ export const AliasManager = ({
                         <div className='flex items-center justify-end gap-2'>
                           <Button
                             variant='ghost'
-                            size='iconSm'
+                            size='icon-sm'
                             onClick={() => onEdit(alias)}
                             data-track-category='XYNE_AI_SIDEBAR'
                             data-track-name='EDIT_ACTIVITY_ALIAS'
-                            className='size-7'
                             title='Edit alias'
                             aria-label='Edit alias'
                             type='button'
@@ -169,11 +167,10 @@ export const AliasManager = ({
                           ) : (
                             <Button
                               variant='ghost'
-                              size='iconSm'
+                              size='icon-sm'
                               onClick={() => handleDeleteClick(alias.id)}
                               data-track-category='XYNE_AI_SIDEBAR'
                               data-track-name='START_DELETE_ALIAS'
-                              className='size-7'
                               title='Delete alias'
                               aria-label='Delete alias'
                               type='button'
@@ -194,6 +191,7 @@ export const AliasManager = ({
         {/* Footer */}
         <div className='flex justify-end px-4 py-3 border-t border-border bg-muted shrink-0'>
           <Button
+            size='lg'
             variant='outline'
             onClick={onClose}
             data-track-category='XYNE_AI_SIDEBAR'

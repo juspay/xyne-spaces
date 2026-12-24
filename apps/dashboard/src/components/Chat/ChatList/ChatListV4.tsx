@@ -2152,6 +2152,7 @@ const ChatListV4: React.FC<ChatListProps> = ({
       {/* New messages pill */}
       {newConversationBoundary !== null && newConversationBoundary.seenConvId === null && (
         <Button
+          size='lg'
           variant='default'
           data-track-category='CHAT_LIST'
           data-track-name='CLICK_NEW_MESSAGES_PILL'
@@ -2168,6 +2169,7 @@ const ChatListV4: React.FC<ChatListProps> = ({
       {/* Latest messages floating pill */}
       {latestConversationsList.length > 0 && (
         <Button
+          size='lg'
           variant='default'
           data-track-category='CHAT_LIST'
           data-track-name='CLICK_LATEST_MESSAGES_PILL'

@@ -40,7 +40,12 @@ const CompactActionsMenu = ({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant='ghost' size='sm' aria-label='More actions' className={triggerClassName}>
+        <Button
+          variant='ghost'
+          size='default'
+          aria-label='More actions'
+          className={triggerClassName}
+        >
           <EllipsisVertical size={20} />
         </Button>
       </DropdownMenuTrigger>

@@ -349,6 +349,7 @@ export const IngestionProgressDialog = ({
               return (
                 <div key={g.schema}>
                   <Button
+                    size='lg'
                     variant='ghost'
                     type='button'
                     onClick={() => toggleGroup(g.schema)}
@@ -390,7 +391,7 @@ export const IngestionProgressDialog = ({
           {running ? (
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               type='button'
               onClick={onMinimize}
               data-track-category='DYNAMIC_DASHBOARD'
@@ -403,7 +404,7 @@ export const IngestionProgressDialog = ({
           ) : (
             <Button
               variant='secondary'
-              size='sm'
+              size='default'
               type='button'
               onClick={onDismiss}
               data-track-category='DYNAMIC_DASHBOARD'

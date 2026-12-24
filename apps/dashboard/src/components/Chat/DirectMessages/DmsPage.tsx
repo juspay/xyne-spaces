@@ -348,9 +348,9 @@ const DmsPage = (): ReactElement => {
             <div className='flex items-center gap-3'>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 onClick={() => startWalkthrough(true)}
-                className='rounded-full size-7'
+                className='rounded-full'
                 aria-label='Replay Tour'
                 title='Replay Tour'
                 data-track-category='DM'
@@ -425,7 +425,7 @@ const DmsPage = (): ReactElement => {
         {/* Floating Create DM Button */}
         <Button
           variant='default'
-          size='iconLg'
+          size='icon-xl'
           id='dm-create-btn'
           className='fixed bottom-[85px] right-4 z-40 flex items-center justify-center rounded-full shadow-lg size-14'
           onClick={handleAddDirectMessage}

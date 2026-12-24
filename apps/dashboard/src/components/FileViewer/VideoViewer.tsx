@@ -718,7 +718,7 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
                 {/* Play/Pause */}
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   onClick={togglePlay}
                   className={controlButtonClass}
                   title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
@@ -742,7 +742,7 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
                 <div className={cn('relative group/volume flex items-center gap-2')}>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     onClick={toggleMute}
                     className={controlButtonClass}
                     title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
@@ -828,7 +828,7 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
                   <Menu.Trigger>
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon'
                       type='button'
                       className={controlButtonClass}
                       title='Playback speed'
@@ -869,7 +869,7 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
                 {(isImmersiveMode || !isMobile) && (
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     aria-label={isImmersiveMode ? 'Exit full screen' : 'Enter full screen'}
                     onClick={onExpand}
                     className={controlButtonClass}

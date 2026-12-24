@@ -78,7 +78,7 @@ const FileColumn = ({
     <Button
       className='text-[12px]'
       variant='outline'
-      size='sm'
+      size='default'
       type='button'
       onClick={download}
       data-track-category='Streams'

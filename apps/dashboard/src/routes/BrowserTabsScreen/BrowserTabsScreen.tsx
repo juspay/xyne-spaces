@@ -67,7 +67,7 @@ function TabSound(props: { tab: BrowserTab }): ReactElement {
   return (
     <Button
       variant='ghost'
-      size='sm'
+      size='icon-xs'
       type='button'
       tabIndex={-1}
       // A press here is for the speaker, not the start of dragging the tab.
@@ -82,7 +82,7 @@ function TabSound(props: { tab: BrowserTab }): ReactElement {
       }}
       title={tab.muted ? 'Unmute this tab' : 'Mute this tab'}
       aria-label={tab.muted ? 'Unmute this tab' : 'Mute this tab'}
-      className='flex shrink-0 items-center justify-center rounded-full h-5 size-5'
+      className='flex shrink-0 items-center justify-center rounded-full'
       data-track-category='BROWSER'
       data-track-name='TabMuteToggled'
     >
@@ -572,7 +572,7 @@ function BrowserTabsView({
                     </ToolbarButton>
                     <Button
                       variant='ghost'
-                      size='sm'
+                      size='xs'
                       type='button'
                       disabled={!web}
                       onClick={() => zoom('reset')}

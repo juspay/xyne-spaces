@@ -122,7 +122,7 @@ export const DateRangeSubmenu = ({
             <Button
               onClick={() => handlePresetClick('today')}
               variant='outline'
-              size='sm'
+              size='default'
               data-track-category='Tickets'
               data-track-name='SelectDatePresetToday'
             >
@@ -131,7 +131,7 @@ export const DateRangeSubmenu = ({
             <Button
               onClick={() => handlePresetClick('week')}
               variant='outline'
-              size='sm'
+              size='default'
               data-track-category='Tickets'
               data-track-name='SelectDatePresetWeek'
             >
@@ -140,7 +140,7 @@ export const DateRangeSubmenu = ({
             <Button
               onClick={() => handlePresetClick('month')}
               variant='outline'
-              size='sm'
+              size='default'
               data-track-category='Tickets'
               data-track-name='SelectDatePresetMonth'
             >
@@ -203,7 +203,7 @@ export const DateRangeSubmenu = ({
             <Button
               onClick={handleClear}
               variant='ghost'
-              size='sm'
+              size='default'
               className='w-full'
               data-track-category='Tickets'
               data-track-name='ClearDateRangeFilter'

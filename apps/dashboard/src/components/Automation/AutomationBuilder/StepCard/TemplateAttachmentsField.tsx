@@ -259,12 +259,13 @@ export function TemplateAttachmentsField({
       {!readOnly && value.length < MAX_FILES ? (
         <div className='grid grid-cols-1 gap-2 sm:grid-cols-2'>
           <Button
+            size='lg'
             variant='outline'
             type='button'
             data-track-category='automation-builder'
             data-track-name='send-message-create-template'
             onClick={openNewFileEditor}
-            className='flex items-center justify-center gap-3 text-left'
+            className='h-auto min-h-20 flex items-center justify-center gap-3 text-left'
           >
             <FileCode2 className='size-4' />
             <span className='flex flex-col'>
@@ -417,7 +418,7 @@ export function TemplateAttachmentsField({
               trigger={
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   type='button'
                   data-track-category='automation-builder'
                   data-track-name='template-editor-insert-variable'
@@ -474,6 +475,7 @@ export function TemplateAttachmentsField({
           </div>
           <div className='flex items-center justify-end gap-2 border-t border-border px-5 py-3'>
             <Button
+              size='lg'
               variant='outline'
               type='button'
               data-track-category='automation-builder'
@@ -484,6 +486,7 @@ export function TemplateAttachmentsField({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='secondary'
               type='button'
               data-track-category='automation-builder'
@@ -642,7 +645,7 @@ function IconButton({
     <Button
       type='button'
       variant='ghost'
-      size='iconSm'
+      size='icon'
       data-track-category='automation-builder'
       data-track-name='template-attachment-action'
       aria-label={label}

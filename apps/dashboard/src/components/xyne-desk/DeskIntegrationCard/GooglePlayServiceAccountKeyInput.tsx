@@ -90,11 +90,11 @@ export const GooglePlayServiceAccountKeyInput: React.FC<GooglePlayServiceAccount
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={clear}
             aria-label='Remove key'
-            className='shrink-0 size-6'
+            className='shrink-0'
             data-track-category={trackCategory}
             data-track-name='REMOVE_GOOGLE_PLAY_SERVICE_ACCOUNT_KEY'
           >

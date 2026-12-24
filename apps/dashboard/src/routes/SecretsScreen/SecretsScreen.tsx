@@ -45,7 +45,11 @@ function AddSecretDialog(): ReactElement {
       open={open}
       onOpenChange={setOpen}
       title='Add secret'
-      trigger={<Button trackId='secrets_add_open'>Add secret</Button>}
+      trigger={
+        <Button size='lg' trackId='secrets_add_open'>
+          Add secret
+        </Button>
+      }
     >
       <form
         className='flex flex-col gap-4 p-6'
@@ -86,6 +90,7 @@ function AddSecretDialog(): ReactElement {
         </div>
         <div className='flex justify-end gap-2'>
           <Button
+            size='lg'
             type='button'
             variant='outline'
             onClick={() => setOpen(false)}
@@ -94,6 +99,7 @@ function AddSecretDialog(): ReactElement {
             Cancel
           </Button>
           <Button
+            size='lg'
             type='submit'
             disabled={!canSubmit}
             loading={createMutation.isPending}

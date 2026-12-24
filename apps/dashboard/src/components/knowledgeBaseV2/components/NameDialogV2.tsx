@@ -96,6 +96,7 @@ export const NameDialogV2: React.FC<NameDialogV2Props> = ({
 
           <div className='mt-5 flex justify-end gap-2'>
             <Button
+              size='lg'
               variant='outline'
               type='button'
               onClick={onClose}
@@ -106,6 +107,7 @@ export const NameDialogV2: React.FC<NameDialogV2Props> = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='secondary'
               type='submit'
               disabled={!name.trim() || submitting}

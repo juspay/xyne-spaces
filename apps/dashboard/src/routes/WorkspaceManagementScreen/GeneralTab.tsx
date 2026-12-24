@@ -192,6 +192,7 @@ export const GeneralTab = ({ isActive = false }: GeneralTabProps): ReactElement 
             {/* Save Button */}
             <div className='flex items-center gap-4 pt-2'>
               <Button
+                size='lg'
                 onClick={() => void handleSaveGeneral()}
                 data-track-category='workspace-management'
                 data-track-name='SAVE_WORKSPACE_GENERAL'

@@ -39,7 +39,7 @@ export function DesignShareButton({
       disabled={!shareable}
       aria-label='Share design'
       title={shareable ? 'Share a public link' : 'Only saved versions can be shared'}
-      className='text-xs inline-flex items-center gap-1 h-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
+      className='text-xs inline-flex items-center gap-1 disabled:pointer-events-auto disabled:cursor-not-allowed'
       data-track-category='AskAI'
       data-track-name='design-share-open'
       data-testid='design-share'
@@ -186,7 +186,7 @@ function DesignSharePanel({
               size='sm'
               type='button'
               onClick={copy}
-              className='text-xs h-7'
+              className='text-xs'
               data-track-category='AskAI'
               data-track-name='design-share-copy'
               data-testid='design-share-copy'
@@ -219,7 +219,7 @@ function DesignSharePanel({
                 type='button'
                 disabled={busy !== null}
                 onClick={() => void publish()}
-                className='text-xs h-7 bg-foreground text-background hover:bg-foreground/90'
+                className='text-xs bg-foreground text-background hover:bg-foreground/90'
                 data-track-category='AskAI'
                 data-track-name='design-share-update'
                 data-testid='design-share-update'
@@ -238,7 +238,7 @@ function DesignSharePanel({
                   size='sm'
                   type='button'
                   onClick={() => setConfirmRevoke(false)}
-                  className='text-xs h-7'
+                  className='text-xs'
                   data-track-category='AskAI'
                   data-track-name='design-share-revoke-cancel'
                 >
@@ -250,7 +250,7 @@ function DesignSharePanel({
                   type='button'
                   disabled={busy !== null}
                   onClick={() => void revoke()}
-                  className='text-xs h-7'
+                  className='text-xs'
                   data-track-category='AskAI'
                   data-track-name='design-share-revoke-confirm'
                   data-testid='design-share-revoke-confirm'
@@ -266,7 +266,7 @@ function DesignSharePanel({
               size='sm'
               type='button'
               onClick={() => setConfirmRevoke(true)}
-              className='text-xs h-7 w-fit'
+              className='text-xs w-fit'
               data-track-category='AskAI'
               data-track-name='design-share-revoke'
               data-testid='design-share-revoke'
@@ -282,7 +282,7 @@ function DesignSharePanel({
           type='button'
           disabled={busy !== null}
           onClick={() => void publish()}
-          className='h-7 text-xs w-fit bg-foreground text-background hover:bg-foreground/90'
+          className='text-xs w-fit bg-foreground text-background hover:bg-foreground/90'
           data-track-category='AskAI'
           data-track-name='design-share-publish'
           data-testid='design-share-publish'

@@ -455,7 +455,7 @@ const TicketReportsScreen = ({
                 </p>
               </div>
             </div>
-            <Button type='button' variant='ghost' size='sm' onClick={resetFilters}>
+            <Button type='button' variant='ghost' size='default' onClick={resetFilters}>
               <RotateCcw className='size-4' />
               Reset filters
             </Button>
@@ -628,7 +628,7 @@ const TicketReportsScreen = ({
                                 <Button
                                   type='button'
                                   variant='outline'
-                                  size='sm'
+                                  size='default'
                                   onClick={() => selectAllBoardColumns(board.id)}
                                   data-track-category='TicketReports'
                                   data-track-name='SelectAllBoardColumns'
@@ -638,7 +638,7 @@ const TicketReportsScreen = ({
                                 <Button
                                   type='button'
                                   variant='ghost'
-                                  size='sm'
+                                  size='default'
                                   onClick={() => selectCoreBoardColumns(board.id)}
                                   data-track-category='TicketReports'
                                   data-track-name='SelectCoreBoardColumns'
@@ -720,6 +720,7 @@ const TicketReportsScreen = ({
 
             <div className='mt-5 flex flex-wrap items-center gap-3 border-t border-border pt-5'>
               <Button
+                size='lg'
                 type='button'
                 onClick={() => {
                   void handleRequest();

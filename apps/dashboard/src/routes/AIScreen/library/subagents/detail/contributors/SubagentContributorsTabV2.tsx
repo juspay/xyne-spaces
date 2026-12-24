@@ -129,13 +129,12 @@ export function SubagentContributorsTabV2({
             <Button
               type='button'
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               onClick={toggleSearch}
               aria-label={searchOpen ? 'Hide search' : 'Search contributors'}
               aria-expanded={searchOpen}
               data-track-category='Claw Agents'
               data-track-name='Subagent detail v2: toggle contributor search'
-              className='size-7'
             >
               <SearchDefault className='size-4' aria-hidden />
             </Button>
@@ -143,12 +142,11 @@ export function SubagentContributorsTabV2({
               <Button
                 type='button'
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 onClick={() => setAddOpen(true)}
                 aria-label='Add contributors'
                 data-track-category='Claw Agents'
                 data-track-name='Subagent detail v2: open add contributor'
-                className='size-7'
               >
                 <PlusDefault className='size-4' aria-hidden />
               </Button>
@@ -205,14 +203,13 @@ export function SubagentContributorsTabV2({
                         <Button
                           type='button'
                           variant='ghost'
-                          size='iconSm'
+                          size='icon-sm'
                           onClick={() => void removeContributor(row.userId, row.name)}
                           disabled={busyUserId !== null}
                           aria-label={`Remove ${row.name}`}
                           title={`Remove ${row.name}`}
                           data-track-category='Claw Agents'
                           data-track-name='Subagent detail v2: remove contributor'
-                          className='size-7'
                         >
                           <MultipleCrossCancelDefault className='size-4' aria-hidden />
                         </Button>

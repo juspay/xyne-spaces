@@ -157,7 +157,7 @@ export const TopicsFilterBar = ({
         trigger={
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             type='button'
             className='flex items-center gap-1.5'
             aria-label={`Filter${activeChips.length ? `, ${activeChips.length} active` : ''}`}
@@ -192,7 +192,7 @@ export const TopicsFilterBar = ({
             const Icon = item.icon;
             return (
               <Button
-                size='sm'
+                size='default'
                 variant='ghost'
                 key={item.id}
                 type='button'
@@ -226,7 +226,7 @@ export const TopicsFilterBar = ({
             <span className='max-w-[160px] truncate font-medium'>{summary}</span>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon'
               type='button'
               onClick={() => clear(item.id)}
               aria-label={`Clear ${item.label} filter`}

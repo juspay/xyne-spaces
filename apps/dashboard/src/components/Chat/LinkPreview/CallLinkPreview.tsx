@@ -204,9 +204,9 @@ const CallLinkPreviewComponent: React.FC<CallLinkPreviewProps> = ({ metadata, on
     <div className='absolute -right-2 -top-2 z-10 flex items-center gap-1 opacity-0 transition-opacity group-hover/call-card:opacity-100 group-focus-within/call-card:opacity-100'>
       <Button
         variant='outline'
-        size='iconSm'
+        size='icon-xs'
         type='button'
-        className='rounded-full size-5'
+        className='rounded-full'
         onClick={handleCopy}
         aria-label='Copy call link'
         title='Copy call link'
@@ -218,9 +218,9 @@ const CallLinkPreviewComponent: React.FC<CallLinkPreviewProps> = ({ metadata, on
       {onClose && (
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon-xs'
           type='button'
-          className='rounded-full size-5'
+          className='rounded-full'
           onClick={handleClose}
           aria-label='Close call preview'
           data-track-category='MESSAGE'
@@ -356,7 +356,7 @@ const CallLinkPreviewComponent: React.FC<CallLinkPreviewProps> = ({ metadata, on
         {isEnded && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={openDetail}
             className='shrink-0'

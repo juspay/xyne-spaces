@@ -163,6 +163,7 @@ export const CreateDashboardModal = ({ onClose }: CreateDashboardModalProps): Re
       </div>
       <div className='flex items-center justify-end gap-2 mt-5'>
         <Button
+          size='lg'
           variant='ghost'
           onClick={onClose}
           data-track-category='DYNAMIC_DASHBOARD'
@@ -171,6 +172,7 @@ export const CreateDashboardModal = ({ onClose }: CreateDashboardModalProps): Re
           Cancel
         </Button>
         <Button
+          size='lg'
           onClick={handleCreateClick}
           trackId='create_dashboard'
           data-track-category='DYNAMIC_DASHBOARD'

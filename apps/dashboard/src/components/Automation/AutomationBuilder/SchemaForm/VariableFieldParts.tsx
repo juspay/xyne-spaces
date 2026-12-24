@@ -56,12 +56,12 @@ export function ReferenceChip({
       <span className='font-medium'>{label}</span>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         onClick={onClear}
         data-track-category='automation-builder'
         data-track-name='schema-form-detach-variable'
-        className='ml-1 size-5'
+        className='ml-1'
         aria-label='Detach variable'
       >
         <X className='size-3' />
@@ -93,7 +93,7 @@ export function UseVariableButton({
   const triggerButton = (
     <Button
       variant='outline'
-      size='iconSm'
+      size='icon'
       type='button'
       aria-label='Use variable'
       data-track-category='automation-builder'

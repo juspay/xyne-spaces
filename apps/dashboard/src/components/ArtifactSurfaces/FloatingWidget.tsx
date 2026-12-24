@@ -221,9 +221,9 @@ export const FloatingWidget = ({
     >
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
-        className='flex shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing size-6'
+        className='flex shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing'
         aria-label={`Move ${title}. Arrow keys move it up, down or to the other side.`}
         title='Drag to move'
         onPointerDown={onGripPointerDown}
@@ -241,9 +241,9 @@ export const FloatingWidget = ({
         <DropdownMenuTrigger asChild>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
-            className='flex shrink-0 items-center justify-center size-6'
+            className='flex shrink-0 items-center justify-center'
             aria-label={`${title} widget actions`}
             data-track-category={TRACK}
             data-track-name='OpenWidgetMenu'

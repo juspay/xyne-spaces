@@ -733,7 +733,7 @@ const ThreadList = ({
         {showScrollToTopFab && (
           <Button
             variant='outline'
-            size='iconLg'
+            size='icon-xl'
             onClick={handleScrollToTop}
             className={`absolute ${showFab ? 'bottom-20' : 'bottom-6'} right-6 z-50 rounded-full shadow-lg transition-all duration-200 hover:shadow-xl`}
             aria-label='Scroll to top'
@@ -883,7 +883,7 @@ const ThreadList = ({
       {showScrollToTopFab && (
         <Button
           variant='outline'
-          size='iconLg'
+          size='icon-xl'
           onClick={handleScrollToTop}
           className={`absolute ${showFab ? 'bottom-20' : 'bottom-6'} right-6 z-50 rounded-full shadow-lg transition-all duration-200 hover:shadow-xl`}
           aria-label='Scroll to top'

@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { X, Download, RefreshCw, FileText } from 'lucide-react';
 import { toast } from '@/utils/toast';
 import { DeskInsightsShell } from '../DeskInsights/DeskInsightsPanel';
-import { cn } from '../../../utils/classNames';
 import { apiInstance, BASE_URL } from '../../../services/clients/apiClient';
 import { showDownloadCompleteToast } from '../../../utils/downloadToast';
 import { globalClickTracker } from '../../../services/Analytics/globalClickTracker';
@@ -180,16 +179,13 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
         if (!next) onClose();
       }}
       title='Desk Report'
-      className={cn(
-        'left-auto right-0 top-0 bottom-0 h-screen w-[85vw] max-h-none max-w-none translate-x-0 translate-y-0 rounded-l-[16px] rounded-r-none bg-transparent shadow-none',
-        'data-[state=open]:zoom-in-100! data-[state=open]:slide-in-from-top-[0%]! data-[state=open]:slide-in-from-right-full!',
-        'data-[state=closed]:zoom-out-100! data-[state=closed]:slide-out-to-top-[0%]! data-[state=closed]:slide-out-to-right-full!',
-      )}
+      width='85vw'
+      className='bg-transparent data-[swipe-direction=right]:rounded-l-[16px] data-[swipe-direction=right]:border-l-0'
     >
       <div className='relative h-full w-full'>
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={onClose}
           className='absolute right-6 top-4 z-20 flex items-center justify-center'
@@ -226,6 +222,7 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
             <div className='flex shrink-0 items-center gap-2 pr-12'>
               {report?.status === 'completed' && report.url && (
                 <Button
+                  size='lg'
                   variant='outline'
                   type='button'
                   onClick={() => void handleDownload()}
@@ -245,7 +242,7 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
               )}
               {canGenerate && (
                 <Button
-                  size='sm'
+                  size='default'
                   variant='default'
                   type='button'
                   onClick={() => void handleGenerateNow()}

@@ -41,7 +41,7 @@ const DigitalTwinRecallTab = (): ReactElement => {
           />
           <div className='flex justify-end'>
             <Button
-              size='sm'
+              size='default'
               disabled={!query.trim()}
               loading={recall.isPending}
               onClick={submit}

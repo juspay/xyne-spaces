@@ -157,6 +157,7 @@ const ComponentGrid = ({
       <div className='flex flex-col items-center justify-center h-full'>
         {onAddComponent ? (
           <Button
+            size='lg'
             variant='outline'
             type='button'
             onClick={onAddComponent}

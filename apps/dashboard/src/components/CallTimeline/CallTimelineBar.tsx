@@ -179,7 +179,7 @@ export function CallTimelineBar({
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     type='button'
                     title='Choose what to play'
                     aria-label='Choose what to play'

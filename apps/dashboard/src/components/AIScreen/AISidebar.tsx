@@ -445,13 +445,13 @@ function SessionHistory({
                   <Button
                     type='button'
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-xs'
                     onClick={e => {
                       e.stopPropagation();
                       void onTogglePin(session, !session.isStarred);
                     }}
                     className={cn(
-                      'size-[22px] opacity-0 focus-visible:opacity-100 group-hover:opacity-100',
+                      'opacity-0 focus-visible:opacity-100 group-hover:opacity-100',
                       openDropdownId === session.id && 'opacity-100',
                     )}
                     aria-label={session.isStarred ? 'Unpin chat' : 'Pin chat'}
@@ -481,9 +481,9 @@ function SessionHistory({
                       <Button
                         type='button'
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xs'
                         className={cn(
-                          'size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100',
+                          'opacity-0 focus-visible:opacity-100 group-hover:opacity-100',
                           openDropdownId === session.id && 'opacity-100',
                         )}
                         aria-label='Chat options'
@@ -651,10 +651,10 @@ function SessionHistory({
               </h2>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 onClick={closeDeleteDialog}
-                className='shrink-0 size-6'
+                className='shrink-0'
                 aria-label='Close'
                 data-track-category='XyneAI'
                 data-track-name='CLOSE_DELETE_SESSION_DIALOG'
@@ -668,6 +668,7 @@ function SessionHistory({
             </p>
             <div className='flex justify-end gap-2 px-5 pb-4'>
               <Button
+                size='lg'
                 variant='outline'
                 onClick={closeDeleteDialog}
                 disabled={isDeleting}
@@ -677,6 +678,7 @@ function SessionHistory({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 variant='destructive'
                 trackId='ai_delete_session'
                 loading={isDeleting}
@@ -834,13 +836,13 @@ export function AISidebar({
           {onToggleCollapse && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={onToggleCollapse}
               aria-label='Collapse sidebar'
               aria-controls='ai-sidebar'
               title='Collapse sidebar'
-              className='hidden shrink-0 place-items-center md:grid size-7'
+              className='hidden shrink-0 place-items-center md:grid'
               data-track-category='XyneAI'
               data-track-name='TOGGLE_DESKTOP_SIDEBAR'
             >
@@ -1018,12 +1020,12 @@ export function AISidebar({
               <div className='flex shrink-0 items-center gap-0.5'>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   type='button'
                   onClick={() => onCreateChat()}
                   aria-label='New chat'
                   title='New chat'
-                  className='flex items-center justify-center size-6'
+                  className='flex items-center justify-center'
                   data-track-category='XyneAI'
                   data-track-name='NEW_CHAT_FROM_RECENTS'
                 >

@@ -66,8 +66,8 @@ export const LinkHoverCard: React.FC<LinkHoverCardProps> = ({ href, children }) 
             <Tooltip content='Open link' side='top'>
               <Button
                 variant='ghost'
-                size='iconSm'
-                className='size-7 text-muted-foreground'
+                size='icon-sm'
+                className='text-muted-foreground'
                 aria-label='Open link'
                 onClick={handleOpen}
                 data-track-category='MESSAGE'
@@ -80,8 +80,8 @@ export const LinkHoverCard: React.FC<LinkHoverCardProps> = ({ href, children }) 
             <Tooltip content={copied ? 'Copied' : 'Copy link'} side='top'>
               <Button
                 variant='ghost'
-                size='iconSm'
-                className='size-7 text-muted-foreground'
+                size='icon-sm'
+                className='text-muted-foreground'
                 aria-label='Copy link'
                 onClick={handleCopy}
                 data-track-category='MESSAGE'

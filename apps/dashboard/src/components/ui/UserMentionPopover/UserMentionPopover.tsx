@@ -236,7 +236,7 @@ const UserHoverWrapperInner: React.FC<UserHoverWrapperProps> = ({
           <div className='flex items-center justify-end p-4 gap-3 border-t border-muted-foreground/20'>
             <Button
               variant='secondary'
-              size='default'
+              size='lg'
               onClick={e => {
                 // The hover card floats over a clickable result card — stop the click from
                 // bubbling (via the portal) to the card, which would open the message pane too.
@@ -252,7 +252,7 @@ const UserHoverWrapperInner: React.FC<UserHoverWrapperProps> = ({
             </Button>
             <Button
               variant='secondary'
-              size='default'
+              size='lg'
               onClick={e => {
                 e.stopPropagation();
                 handleHuddleClick();

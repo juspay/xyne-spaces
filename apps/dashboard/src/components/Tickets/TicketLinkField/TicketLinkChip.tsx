@@ -78,13 +78,13 @@ export const TicketLinkChip: React.FC<TicketLinkChipProps> = ({
       {removable && onClear ? (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={e => {
             e.stopPropagation();
             onClear();
           }}
-          className='rounded-full size-5'
+          className='rounded-full'
           aria-label='Clear linked ticket'
           data-track-category='Tickets'
           data-track-name='ClearTicketLink'

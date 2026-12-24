@@ -46,12 +46,12 @@ export function MessageList({ messages, onRetry }: MessageListProps): ReactEleme
         <Button
           type='button'
           variant='outline'
-          size='iconSm'
+          size='icon-sm'
           onClick={scrollToBottom}
           aria-label='Scroll to latest message'
           data-track-category='CLAW_CHAT'
           data-track-name='SCROLL_TO_BOTTOM'
-          className='absolute bottom-3 left-1/2 size-7 -translate-x-1/2 rounded-full shadow-xs'
+          className='absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full shadow-xs'
         >
           <ArrowDown className='size-3.5' />
         </Button>

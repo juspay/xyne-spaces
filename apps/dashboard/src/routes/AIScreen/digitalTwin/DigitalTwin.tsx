@@ -116,7 +116,7 @@ const DigitalTwin = (): ReactElement => {
                   <Button
                     type='button'
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     onClick={() => setShowBackfill(true)}
                     aria-label='Backfill history'
                     data-track-category={TRACK_CATEGORY}
@@ -130,7 +130,7 @@ const DigitalTwin = (): ReactElement => {
                   <Button
                     type='button'
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     onClick={() => setShowUpload(true)}
                     aria-label='Upload markdown'
                     data-track-category={TRACK_CATEGORY}
@@ -144,7 +144,7 @@ const DigitalTwin = (): ReactElement => {
                   <Button
                     type='button'
                     variant='destructive'
-                    size='iconSm'
+                    size='icon'
                     onClick={() => setShowDisable(true)}
                     aria-label='Disable Twin'
                     data-track-category={TRACK_CATEGORY}

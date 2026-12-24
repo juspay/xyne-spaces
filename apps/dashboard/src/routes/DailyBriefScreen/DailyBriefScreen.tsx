@@ -511,7 +511,7 @@ const DailyBriefScreen = (): ReactElement => {
               disabled={briefEnabling}
               data-track-category='DailyBrief'
               data-track-name='daily-brief-empty-enable'
-              className='font-semibold flex items-center transition-opacity bg-foreground text-[14px] text-background shadow-xs h-7'
+              className='font-semibold flex items-center transition-opacity bg-foreground text-[14px] text-background shadow-xs'
             >
               {briefEnabling ? 'Turning on…' : 'Turn on morning brief'}
             </Button>
@@ -606,7 +606,7 @@ const DailyBriefScreen = (): ReactElement => {
           )}
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             type='button'
             onClick={() => void handleRegenerate()}
             disabled={isBusy}
@@ -620,7 +620,7 @@ const DailyBriefScreen = (): ReactElement => {
           </Button>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             aria-label='Brief settings'
             aria-haspopup='dialog'
@@ -640,7 +640,7 @@ const DailyBriefScreen = (): ReactElement => {
           />
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             aria-label='About the daily brief'
             aria-haspopup='dialog'

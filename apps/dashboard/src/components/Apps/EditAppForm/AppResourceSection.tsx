@@ -116,7 +116,7 @@ export const AppResourceSection = ({
               type='button'
               size='sm'
               variant='outline'
-              className='h-7 text-xs'
+              className='text-xs'
               onClick={() => void handleSave()}
               disabled={saving || !loaded || !dirty}
               data-track-category='Apps'

@@ -58,7 +58,7 @@ export const BoardTableRow = ({
         <Button
           onClick={() => onPreview(board)}
           variant='secondary'
-          size='sm'
+          size='default'
           className='shrink-0 whitespace-nowrap bg-background border border-border'
           data-track-category='BOARD_CREATE'
           data-track-name='PREVIEW_BOARD'
@@ -68,7 +68,7 @@ export const BoardTableRow = ({
         <Button
           variant='secondary'
           onClick={() => onDuplicate(board)}
-          size='sm'
+          size='default'
           className='shrink-0 whitespace-nowrap'
           data-track-category='BOARD_CREATE'
           data-track-name='CLONE_BOARD'

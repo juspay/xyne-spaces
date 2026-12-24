@@ -151,10 +151,10 @@ export const ArtifactErrorOverlay = ({
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={() => setDismissed(true)}
-            className='-mr-1 -mt-1 shrink-0 size-6'
+            className='-mr-1 -mt-1 shrink-0'
             aria-label='Dismiss'
             title='Dismiss and show the app anyway'
             data-track-category='AskAI'
@@ -195,7 +195,7 @@ export const ArtifactErrorOverlay = ({
           )}
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             type='button'
             onClick={() => {
               void navigator.clipboard.writeText(text).then(() => setCopied(true));

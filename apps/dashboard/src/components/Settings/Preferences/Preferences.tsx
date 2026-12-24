@@ -211,7 +211,7 @@ const QualitySelect: FC<{
           <DropdownMenuTrigger asChild disabled={disabled}>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               id={id}
               type='button'
               disabled={disabled}
@@ -338,11 +338,11 @@ const NotificationKeywordsCard: FC = () => {
               <span className='text-xs'>{keyword}</span>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 onClick={() => removeKeyword(keyword)}
                 data-ph-capture-attribute-track-id='remove_notification_keyword'
-                className='size-4 rounded-full border-0 text-inherit hover:bg-transparent hover:text-inherit dark:hover:bg-transparent'
+                className='rounded-full border-0 text-inherit hover:bg-transparent hover:text-inherit dark:hover:bg-transparent'
                 aria-label={`Remove ${keyword}`}
                 data-track-category='PREFERENCES'
                 data-track-name='RemoveNotificationKeyword'
@@ -528,7 +528,7 @@ const AvailabilitySection: FC<{ state: PreferencesState }> = ({ state }) => (
           {state.isCurrentlyUnavailable && (
             <Button
               variant='ghost'
-              size='lg'
+              size='xl'
               className='shrink-0 p-1 h-auto hover:bg-accent'
               title='Resume assignment'
               aria-label='Resume assignment'
@@ -578,7 +578,7 @@ const VoiceSection: FC<{ state: PreferencesState }> = ({ state }) => (
       <Button
         className='text-xs'
         variant='secondary'
-        size='sm'
+        size='default'
         type='button'
         onClick={() => state.setIsVoiceModalOpen(true)}
         data-track-category='PREFERENCES'
@@ -701,7 +701,7 @@ const CallsSection: FC<{ state: PreferencesState }> = ({ state }) => {
                   className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                   type='button'
                   variant='outline'
-                  size='iconSm'
+                  size='icon'
                   disabled={isDetecting}
                   onClick={detectCameraQuality}
                   aria-label='Detect camera quality'
@@ -764,7 +764,7 @@ const CallsSection: FC<{ state: PreferencesState }> = ({ state }) => {
         </div>
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           disabled={isDisconnecting}
           onClick={() => void handleDisconnectCalendar()}
           trackId='disconnect_calendar'
@@ -1244,6 +1244,7 @@ const PasswordSection: FC = () => {
         </div>
 
         <Button
+          size='lg'
           onClick={() => void handleSubmit()}
           disabled={isSubmitting || !currentPassword || !newPassword || !confirmPassword}
           className='w-full'
@@ -1317,9 +1318,10 @@ const DeveloperSection: FC<{ state: PreferencesState }> = ({ state }) => {
 
         {detectReactNativeWebView() && (
           <Button
+            size='xl'
             type='button'
             variant='outline'
-            className='w-full rounded-3xl h-[44px] border-border'
+            className='w-full rounded-3xl border-border'
             onClick={() => reactNativeBridge.requestNativeShell('profile_menu')}
             data-track-category='PREFERENCES'
             data-track-name='RequestNativeShell'
@@ -1778,9 +1780,8 @@ const Preferences = ({ open, onClose, initialSection }: PreferencesProps): React
               {activeSection !== null ? (
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   onClick={() => setActiveSection(null)}
-                  className='size-6'
                   aria-label='Back to preferences list'
                   data-track-category='PREFERENCES'
                   data-track-name='BackToList'
@@ -1792,7 +1793,7 @@ const Preferences = ({ open, onClose, initialSection }: PreferencesProps): React
               )}
               <Button
                 variant='ghost'
-                size='sm'
+                size='default'
                 onClick={onClose}
                 className='p-2! border border-border rounded-md hover:bg-accent'
                 title='Close'
@@ -1861,9 +1862,8 @@ const Preferences = ({ open, onClose, initialSection }: PreferencesProps): React
               <p className='text-base font-semibold text-foreground'>Preferences</p>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 onClick={onClose}
-                className='size-7'
                 aria-label='Close preferences'
                 data-track-category='PREFERENCES'
                 data-track-name='Close'

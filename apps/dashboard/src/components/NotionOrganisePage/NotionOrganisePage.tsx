@@ -379,12 +379,11 @@ export function NotionOrganisePage({
                     {isTop && kids.length > 0 ? (
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-sm'
                         type='button'
                         aria-label={open ? 'Collapse' : 'Expand'}
                         aria-expanded={open}
                         onClick={() => toggleExpand(page.key)}
-                        className='size-7'
                         data-track-category='NOTION_MIGRATION'
                         data-track-name='ORGANISE_EXPAND'
                       >
@@ -478,6 +477,7 @@ export function NotionOrganisePage({
               className='w-[300px] p-1.5'
               trigger={
                 <Button
+                  size='lg'
                   variant='outline'
                   disabled={selected.size === 0 || scope.kind === 'blocked'}
                   aria-haspopup='menu'
@@ -541,6 +541,7 @@ export function NotionOrganisePage({
           </div>
           <div className='flex gap-2'>
             <Button
+              size='lg'
               variant='outline'
               onClick={onClose}
               data-track-category='NOTION_MIGRATION'
@@ -549,6 +550,7 @@ export function NotionOrganisePage({
               Cancel
             </Button>
             <Button
+              size='lg'
               disabled={busy || notMember.size > 0}
               loading={busy}
               trackId='notion_migration_organise_import'
@@ -572,7 +574,7 @@ export function NotionOrganisePage({
           <Button
             className='font-semibold'
             variant='ghost'
-            size='sm'
+            size='default'
             type='button'
             onClick={undoMove}
             data-track-category='NOTION_MIGRATION'
@@ -583,7 +585,7 @@ export function NotionOrganisePage({
           <Button
             className='h-[24px] w-[28px]'
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             aria-label='Dismiss'
             onClick={dismissToast}
@@ -785,7 +787,7 @@ function FolderStep({
         <div className='flex justify-end gap-2'>
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={() => onPicker({ ...picker, creating: false })}
             data-track-category='NOTION_MIGRATION'
             data-track-name='ORGANISE_NEW_FOLDER_BACK'
@@ -793,7 +795,7 @@ function FolderStep({
             Back
           </Button>
           <Button
-            size='sm'
+            size='default'
             disabled={!picker.name.trim()}
             onClick={() => onCreate(picker.name)}
             data-track-category='NOTION_MIGRATION'

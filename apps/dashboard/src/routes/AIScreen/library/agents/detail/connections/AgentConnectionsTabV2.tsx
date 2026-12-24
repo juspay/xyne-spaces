@@ -84,13 +84,12 @@ function ConnectionTestAction({
       <Button
         type='button'
         variant='secondary'
-        size='sm'
+        size='xs'
         onClick={() => void run()}
         disabled={busy}
         aria-label={`Test ${connection.displayName} connection`}
         data-track-category='Claw Agents'
         data-track-name='Agent detail v2: test MCP connection'
-        className='h-6'
       >
         {busy && <Loader2 className='size-3 animate-spin' aria-hidden />}
         Test
@@ -221,7 +220,7 @@ function ServerConnectionsDialog({
                   <Button
                     type='button'
                     variant='secondary'
-                    size='sm'
+                    size='xs'
                     onClick={() => {
                       pinned.save.reset();
                       setDraft(null);
@@ -230,21 +229,20 @@ function ServerConnectionsDialog({
                     aria-label={`Edit ${connection.displayName} credentials`}
                     data-track-category='Claw Agents'
                     data-track-name='Agent detail v2: edit agent MCP connection'
-                    className='h-6'
                   >
                     Edit
                   </Button>
                 )}
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   type='button'
                   onClick={() => setRemoving(connection)}
                   aria-label={`Remove ${connection.displayName}`}
                   title={`Remove ${connection.displayName}`}
                   data-track-category='Claw Agents'
                   data-track-name='Agent detail v2: remove agent MCP connection'
-                  className='flex shrink-0 items-center justify-center size-6'
+                  className='flex shrink-0 items-center justify-center'
                 >
                   <MultipleCrossCancelDefault className='size-4' aria-hidden />
                 </Button>
@@ -339,11 +337,11 @@ function ServerConnectionsDialog({
             <Button
               type='button'
               variant='secondary'
-              size='sm'
+              size='xs'
               onClick={startDraft}
               data-track-category='Claw Agents'
               data-track-name='Agent detail v2: add another agent MCP instance'
-              className='h-6 self-start'
+              className='self-start'
             >
               Add another
             </Button>

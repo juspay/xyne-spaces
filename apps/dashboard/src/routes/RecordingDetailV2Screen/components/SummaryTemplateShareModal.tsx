@@ -171,7 +171,7 @@ export function SummaryTemplateShareModal({
             <Button
               type='button'
               variant='outline'
-              size='sm'
+              size='default'
               className={`mt-2 ${INLINE_ACTION_CLASS} text-muted-foreground`}
               loading={publicationAction === (isAdmin ? 'publish' : 'request')}
               disabled={loading || (!isAdmin && admins.length === 0)}
@@ -219,7 +219,7 @@ export function SummaryTemplateShareModal({
                 <Button
                   type='button'
                   variant='outline'
-                  size='sm'
+                  size='default'
                   onClick={() => setShowAdmins(value => !value)}
                   data-track-category='SummaryTemplates'
                   data-track-name='ToggleTemplateAdmins'
@@ -235,7 +235,7 @@ export function SummaryTemplateShareModal({
                   size='sm'
                   loading={publicationAction === 'withdraw'}
                   onClick={() => void handlePublication('withdraw')}
-                  className='h-7 px-0 text-xs font-medium'
+                  className='px-0 text-xs font-medium'
                   data-track-category='SummaryTemplates'
                   data-track-name='WithdrawTemplatePublication'
                 >
@@ -247,7 +247,7 @@ export function SummaryTemplateShareModal({
                   <Button
                     type='button'
                     variant='outline'
-                    size='sm'
+                    size='default'
                     loading={publicationAction === 'deny'}
                     onClick={() => void handlePublication('deny')}
                     className={`${INLINE_ACTION_CLASS} text-muted-foreground`}
@@ -259,7 +259,7 @@ export function SummaryTemplateShareModal({
                   <Button
                     variant='secondary'
                     type='button'
-                    size='sm'
+                    size='default'
                     loading={publicationAction === 'approve'}
                     onClick={() => void handlePublication('approve')}
                     className={`${INLINE_ACTION_CLASS} bg-foreground text-background hover:bg-foreground/90`}
@@ -290,7 +290,7 @@ export function SummaryTemplateShareModal({
                 <Button
                   type='button'
                   variant='outline'
-                  size='sm'
+                  size='default'
                   className={`mt-2 ${INLINE_ACTION_CLASS} text-muted-foreground`}
                   loading={publicationAction === 'unpublish'}
                   disabled={loading}

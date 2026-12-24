@@ -179,7 +179,7 @@ const DigitalTwinMemoriesTab = (): ReactElement => {
         <Button
           type='button'
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => setRecallOpen(true)}
           data-track-category='Claw Digital Twin'
           data-track-name='Digital Twin: open test recall'

@@ -110,13 +110,13 @@ export function RunDetailDialog({
         </div>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={onClose}
           aria-label='Close'
           data-track-category='Claw Agents'
           data-track-name='Agent detail v2: close run detail'
-          className='grid shrink-0 place-items-center size-7'
+          className='grid shrink-0 place-items-center'
         >
           <X className='size-4' aria-hidden />
         </Button>
@@ -145,7 +145,7 @@ export function RunDetailDialog({
             </span>
             <Button
               variant='destructive'
-              size='sm'
+              size='default'
               type='button'
               disabled={closing}
               onClick={() => void closeAsFailed()}

@@ -826,11 +826,11 @@ export const CollaborativeCanvasEditor = forwardRef<
                 {isReconnecting ? 'Reconnecting…' : 'Connection failed'}
               </span>
               <Button
-                size='sm'
+                size='xs'
                 variant='outline'
                 onClick={reconnect}
                 disabled={isReconnecting}
-                className='h-6 shrink-0 px-2 py-0 text-xs'
+                className='shrink-0 px-2 py-0 text-xs'
               >
                 {isReconnecting ? (
                   <span className='flex items-center gap-1'>

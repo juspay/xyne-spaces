@@ -1421,7 +1421,7 @@ export const FlowPlanEditor: React.FC<FlowPlanEditorProps> = ({
               <div className='flex flex-col items-start gap-2'>
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   type='button'
                   onClick={handleRearrange}
                   data-track-category='flow_plan_editor'

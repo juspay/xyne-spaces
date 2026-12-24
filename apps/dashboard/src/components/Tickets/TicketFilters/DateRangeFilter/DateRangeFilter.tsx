@@ -193,8 +193,8 @@ export const DateRangeFilter = ({
                   data-track-name='PresetDateRangeToday'
                   data-track-metadata={JSON.stringify({ filterType: 'dateRange', preset: 'today' })}
                   variant='ghost'
-                  size='sm'
-                  className='border text-xs py-1 h-6'
+                  size='xs'
+                  className='border text-xs py-1'
                 >
                   Today
                 </Button>
@@ -204,8 +204,8 @@ export const DateRangeFilter = ({
                   data-track-name='PresetDateRangeWeek'
                   data-track-metadata={JSON.stringify({ filterType: 'dateRange', preset: 'week' })}
                   variant='ghost'
-                  size='sm'
-                  className='border text-xs py-1 h-6'
+                  size='xs'
+                  className='border text-xs py-1'
                 >
                   Last 7 days
                 </Button>
@@ -215,8 +215,8 @@ export const DateRangeFilter = ({
                   data-track-name='PresetDateRangeMonth'
                   data-track-metadata={JSON.stringify({ filterType: 'dateRange', preset: 'month' })}
                   variant='ghost'
-                  size='sm'
-                  className='border text-xs py-1 h-6'
+                  size='xs'
+                  className='border text-xs py-1'
                 >
                   Last 30 days
                 </Button>

@@ -147,7 +147,7 @@ export function TokenBox({
             <span className='truncate'>{labelFor(id)}</span>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon'
               type='button'
               onClick={() => onChange(selected.filter(s => s !== id))}
               className='shrink-0'

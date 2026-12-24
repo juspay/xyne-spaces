@@ -127,13 +127,14 @@ export const CanvasParticipantsTray: React.FC<CanvasParticipantsTrayProps> = ({
                 </div>
               </div>
               <Button
+                size='xs'
                 role='switch'
                 aria-checked={false}
                 aria-label='Enable collaborative mode'
                 onClick={() => {
                   setShowCollaborativeWarning(true);
                 }}
-                className='relative w-12 h-6 rounded-full transition-all duration-200 bg-muted cursor-pointer'
+                className='relative w-12 rounded-full transition-all duration-200 bg-muted cursor-pointer'
                 data-track-category='CANVAS'
                 data-track-name='Open_Collaborative_Mode_Warning'
                 data-track-metadata={JSON.stringify({ canvasId })}
@@ -235,6 +236,7 @@ export const CanvasParticipantsTray: React.FC<CanvasParticipantsTrayProps> = ({
             </div>
             <div className='flex justify-end gap-3 mt-6'>
               <Button
+                size='lg'
                 variant='secondary'
                 onClick={() => setShowCollaborativeWarning(false)}
                 data-track-category='CANVAS'
@@ -244,6 +246,7 @@ export const CanvasParticipantsTray: React.FC<CanvasParticipantsTrayProps> = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 variant='default'
                 onClick={() => {
                   void handleToggleCollaborative(true);

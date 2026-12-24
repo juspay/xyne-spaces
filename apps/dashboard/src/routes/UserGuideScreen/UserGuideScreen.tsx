@@ -160,6 +160,7 @@ const UserGuideScreen = (): ReactElement => {
               {['create ticket', 'Xyne AI', 'channels', 'thread panel', 'analytics'].map(
                 suggestion => (
                   <Button
+                    size='lg'
                     variant='secondary'
                     key={suggestion}
                     type='button'
@@ -236,7 +237,7 @@ const UserGuideScreen = (): ReactElement => {
       {showBackToTop && (
         <Button
           variant='default'
-          size='icon'
+          size='icon-lg'
           type='button'
           onClick={() => contentRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
           data-track-category='USER_GUIDE'

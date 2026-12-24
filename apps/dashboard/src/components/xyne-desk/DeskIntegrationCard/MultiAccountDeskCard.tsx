@@ -217,7 +217,7 @@ export const MultiAccountDeskCard = ({
                   <Button
                     type='button'
                     variant='outline'
-                    size='sm'
+                    size='default'
                     loading={busyKey === toggleKey}
                     disabled={busyKey !== null}
                     onClick={() => handleToggle(account)}
@@ -239,7 +239,7 @@ export const MultiAccountDeskCard = ({
           <Button
             type='button'
             variant='outline'
-            size='sm'
+            size='default'
             loading={isAdding}
             onClick={() => void handleAdd()}
             data-track-category={trackCategory}

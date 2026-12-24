@@ -63,6 +63,7 @@ export const TimeRangePicker = ({ value, onChange }: TimeRangePickerProps): Reac
       onOpenChange={setIsOpen}
       trigger={
         <Button
+          size='lg'
           variant='outline'
           className='gap-2'
           data-track-category='DYNAMIC_DASHBOARD'
@@ -186,10 +187,9 @@ const RangeCalendar = ({ initial, onSelect }: RangeCalendarProps): ReactElement 
       <div className='flex items-center justify-between mb-2'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={() => setViewDate(new Date(year, month - 1, 1))}
-          className='size-6'
           aria-label='Previous month'
           data-track-category='DYNAMIC_DASHBOARD'
           data-track-name='Calendar_Prev_Month'
@@ -199,10 +199,9 @@ const RangeCalendar = ({ initial, onSelect }: RangeCalendarProps): ReactElement 
         <span className='text-sm font-medium text-foreground'>{monthLabel}</span>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={() => setViewDate(new Date(year, month + 1, 1))}
-          className='size-6'
           aria-label='Next month'
           data-track-category='DYNAMIC_DASHBOARD'
           data-track-name='Calendar_Next_Month'
@@ -293,6 +292,7 @@ export const AutoRefreshPicker = ({ value, onChange }: AutoRefreshPickerProps): 
       onOpenChange={setIsOpen}
       trigger={
         <Button
+          size='lg'
           variant='outline'
           className='gap-2'
           data-track-category='DYNAMIC_DASHBOARD'

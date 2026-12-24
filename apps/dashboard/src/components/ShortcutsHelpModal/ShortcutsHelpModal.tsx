@@ -72,7 +72,7 @@ export const ShortcutsHelpModal = ({ isOpen, onClose }: ShortcutsHelpModalProps)
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             onClick={() => onClose()}
             aria-label='Close'
             data-track-category='Help'

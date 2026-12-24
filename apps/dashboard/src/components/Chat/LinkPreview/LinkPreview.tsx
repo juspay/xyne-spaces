@@ -183,9 +183,9 @@ const LinkPreviewComponent: React.FC<LinkPreviewProps> = ({ metadata, onClose })
       <div className='absolute top-1 right-1 z-10 flex items-center gap-1'>
         <Button
           variant='secondary'
-          size='iconSm'
+          size='icon-xs'
           type='button'
-          className='rounded-full size-5'
+          className='rounded-full'
           onClick={handleCopy}
           aria-label='Copy link'
           title='Copy link'
@@ -198,9 +198,9 @@ const LinkPreviewComponent: React.FC<LinkPreviewProps> = ({ metadata, onClose })
         {onClose && (
           <Button
             variant='secondary'
-            size='iconSm'
+            size='icon-xs'
             type='button'
-            className='rounded-full size-5'
+            className='rounded-full'
             onClick={handleClose}
             aria-label='Close link preview'
             data-track-category='MESSAGE'

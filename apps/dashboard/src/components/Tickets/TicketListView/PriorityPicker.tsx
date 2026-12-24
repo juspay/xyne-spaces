@@ -64,7 +64,7 @@ export function PriorityPicker({
   const trigger = (
     <Button
       variant={compact ? 'ghost' : 'secondary'}
-      size={compact ? 'iconSm' : 'inline'}
+      size={compact ? 'icon' : 'inline'}
       type='button'
       onClick={e => {
         e.stopPropagation();

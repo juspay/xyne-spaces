@@ -139,7 +139,7 @@ export function UpcomingCallsListV2({
           {extraCalls.length > 0 && (
             <Button
               variant='secondary'
-              size='sm'
+              size='lg'
               type='button'
               onClick={() => setIsExpanded(prev => !prev)}
               data-track-category='CALLS'

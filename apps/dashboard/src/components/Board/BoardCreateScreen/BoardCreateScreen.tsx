@@ -160,8 +160,8 @@ const BoardCreateScreen = ({
               aria-label='Go back'
               onClick={handleClose}
               variant='ghost'
-              size='iconSm'
-              className='w-[16px] h-[16px] text-foreground hover:opacity-70'
+              size='icon-xs'
+              className='w-[16px] text-foreground hover:opacity-70'
               data-track-category='BOARD_CREATE'
               data-track-name='NAVIGATE_BACK'
             >
@@ -175,6 +175,7 @@ const BoardCreateScreen = ({
           {/* Right Section */}
           <div className='flex items-center gap-3'>
             <Button
+              size='lg'
               variant='secondary'
               onClick={onClose}
               data-track-category='BOARD_CREATE'
@@ -183,6 +184,7 @@ const BoardCreateScreen = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               onClick={handleCreateNew}
               data-track-category='BOARD_CREATE'
               data-track-name='CREATE_BOARD'

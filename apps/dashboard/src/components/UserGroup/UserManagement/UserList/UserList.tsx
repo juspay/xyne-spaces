@@ -262,9 +262,9 @@ export const UserList = ({
                               type='button'
                               aria-label={`Remove ${user.email} from group`}
                               variant='destructive'
-                              size='sm'
+                              size='icon-sm'
                               onClick={() => handleRemoveUser(user)}
-                              className='shrink-0 h-7 w-7 p-0 opacity-0 group-hover:opacity-100 transition-opacity'
+                              className='shrink-0 p-0 opacity-0 group-hover:opacity-100 transition-opacity'
                               data-track-category='UserGroups'
                               data-track-name='RemoveUserFromGroup'
                               data-track-metadata={JSON.stringify({ userId: user.id })}
@@ -332,7 +332,7 @@ export const UserList = ({
                           variant='outline'
                           size='sm'
                           onClick={() => void handleAddUser(user)}
-                          className='shrink-0 h-7 w-[140px] text-xs'
+                          className='shrink-0 w-[140px] text-xs'
                           data-track-category='UserGroups'
                           data-track-name='AddUserToChannel'
                           data-track-metadata={JSON.stringify({ userId: user.id })}

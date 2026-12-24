@@ -76,7 +76,7 @@ export const DownloadButton = memo<DownloadButtonProps>(
     return (
       <Button
         variant={variant === 'overlay' ? 'outline' : 'ghost'}
-        size={showLabel ? 'sm' : 'iconSm'}
+        size={showLabel ? 'default' : 'icon'}
         type='button'
         onClick={e => void handleDownload(e)}
         disabled={isDownloading}

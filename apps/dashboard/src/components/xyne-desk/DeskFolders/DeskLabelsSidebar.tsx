@@ -165,13 +165,12 @@ export const DeskLabelsSidebar = ({
         <span className='text-xs font-medium text-sidebar-foreground'>Labels</span>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={() => {
             setNewName('');
             setCreateOpen(true);
           }}
-          className='size-6'
           aria-label='Create new label'
           title='Create new label'
           data-track-category='Support'
@@ -267,10 +266,10 @@ export const DeskLabelsSidebar = ({
             <h2 className='text-base font-semibold text-foreground leading-tight'>New label</h2>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={() => setCreateOpen(false)}
-              className='shrink-0 size-6'
+              className='shrink-0'
               aria-label='Close'
               data-track-category='Support'
               data-track-name='CloseCreateLabel'
@@ -301,6 +300,7 @@ export const DeskLabelsSidebar = ({
           </div>
           <div className='flex justify-end gap-2 px-5 py-4'>
             <Button
+              size='lg'
               variant='outline'
               type='button'
               onClick={() => setCreateOpen(false)}
@@ -310,6 +310,7 @@ export const DeskLabelsSidebar = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='default'
               type='button'
               onClick={() => void handleCreate()}
@@ -348,6 +349,7 @@ export const DeskLabelsSidebar = ({
             </div>
             <div className='flex justify-end gap-2 px-5 py-4 border-t border-border'>
               <Button
+                size='lg'
                 variant='outline'
                 type='button'
                 onClick={() => setDeleteImpact(null)}
@@ -358,6 +360,7 @@ export const DeskLabelsSidebar = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 variant='destructive'
                 type='button'
                 onClick={() => void confirmDelete()}

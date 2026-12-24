@@ -62,13 +62,13 @@ export function ProjectRow({
 
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         onClick={onNewChat}
         aria-label={`New chat in ${project.name}`}
         title={`New chat in ${project.name}`}
         className={cn(
-          'size-7 shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 max-md:opacity-100',
+          'shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 max-md:opacity-100',
           menuOpen && 'opacity-100',
         )}
         data-track-category='XyneAI'
@@ -87,10 +87,10 @@ export function ProjectRow({
         trigger={
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             className={cn(
-              'size-7 shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 max-md:opacity-100',
+              'shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 max-md:opacity-100',
               menuOpen && 'opacity-100',
             )}
             aria-label={`Options for ${project.name}`}

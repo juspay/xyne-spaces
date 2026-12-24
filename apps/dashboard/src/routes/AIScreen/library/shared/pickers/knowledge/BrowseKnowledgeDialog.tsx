@@ -140,7 +140,7 @@ export function BrowseKnowledgeDialog({
                       </button>
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon'
                         type='button'
                         onClick={() => removeRoot(entry.keys)}
                         title={`Remove ${entry.root.name}`}

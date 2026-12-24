@@ -177,6 +177,7 @@ const LibraryV2 = ({
           </div>
           {activeTab.id === 'skills' && (
             <Button
+              size='lg'
               type='button'
               variant='outline'
               className='shrink-0'
@@ -194,6 +195,7 @@ const LibraryV2 = ({
                 {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- its tooltip must open from the keyboard */}
                 <span className='shrink-0' tabIndex={0}>
                   <Button
+                    size='lg'
                     className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                     type='button'
                     variant='outline'
@@ -205,6 +207,7 @@ const LibraryV2 = ({
               </Tooltip>
             ) : (
               <Button
+                size='lg'
                 type='button'
                 variant='outline'
                 className='shrink-0'
@@ -217,6 +220,7 @@ const LibraryV2 = ({
             ))}
           {activeTab.create && (
             <Button
+              size='lg'
               type='button'
               className='shrink-0'
               onClick={() => {
@@ -348,13 +352,13 @@ const LibraryV2 = ({
             </div>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               aria-label='Close'
               onClick={() => setImportSkillOpen(false)}
               data-track-category='Claw Agents'
               data-track-name='Import skill closed'
-              className='grid shrink-0 place-items-center size-7'
+              className='grid shrink-0 place-items-center'
             >
               <X className='size-[15px]' size={15} />
             </Button>

@@ -328,7 +328,7 @@ export function SearchQueryInput({
           <span className='max-w-[160px] truncate'>{token.label}</span>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             // Keep the caret in the box: without this the button takes focus on mousedown
             // and the next prefix can't be typed without clicking back in.
@@ -365,12 +365,12 @@ export function SearchQueryInput({
       {value.length > 0 && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={handleClear}
           aria-label='Clear search'
           title='Clear search'
-          className='shrink-0 size-6'
+          className='shrink-0'
           data-track-category='SEARCH_RESULTS'
           data-track-name='CLEAR_QUERY'
         >

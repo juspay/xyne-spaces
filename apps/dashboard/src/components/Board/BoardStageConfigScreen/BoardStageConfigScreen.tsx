@@ -247,7 +247,7 @@ const LinearStageCard = ({
             data-track-category='board_config'
             data-track-name='add_stage_before_first'
             variant='ghost'
-            size='iconSm'
+            size='icon'
             className='bg-background border border-border rounded-[6px] p-[4px] flex items-center justify-center hover:bg-muted transition-colors shadow-xs h-auto w-auto'
           >
             <Plus size={12} className='text-foreground' />
@@ -298,7 +298,7 @@ const LinearStageCard = ({
               <Button
                 onClick={() => handleStartEditEta(stage)}
                 variant='ghost'
-                size='sm'
+                size='default'
                 className='flex items-center gap-[4px] text-[12px] text-foreground hover:text-foreground/80 p-[4px] rounded-[6px] h-auto'
                 data-track-category='board_config'
                 data-track-name='start_edit_eta'
@@ -334,7 +334,7 @@ const LinearStageCard = ({
                 aria-label={`Delete stage ${stage.name || index + 1}`}
                 onClick={() => handleDeleteStage(stage.tempId)}
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 className='shrink-0'
                 data-track-category='board_config'
                 data-track-name='delete_stage'
@@ -372,6 +372,7 @@ const LinearStageCard = ({
               <div className='flex flex-col gap-2 mb-3'>
                 {stage.conditions.map((condition, condIdx) => (
                   <Button
+                    size='lg'
                     key={condition.id}
                     onClick={() => handleOpenConditionModal(stage.tempId, condition)}
                     variant='ghost'
@@ -392,7 +393,7 @@ const LinearStageCard = ({
             <Button
               onClick={() => handleOpenConditionModal(stage.tempId)}
               variant='ghost'
-              size='sm'
+              size='default'
               className='flex items-center gap-[6px] text-[14px] font-medium p-[4px] rounded-[6px] h-auto'
               data-track-category='board_config'
               data-track-name='add_condition'
@@ -420,8 +421,8 @@ const LinearStageCard = ({
                         aria-label='Edit stage form'
                         onClick={() => void handleOpenEditForm(stage.tempId, stage.formId!)}
                         variant='ghost'
-                        size='iconSm'
-                        className='text-muted-foreground hover:text-foreground shrink-0 h-5 w-5 p-0.5'
+                        size='icon-xs'
+                        className='text-muted-foreground hover:text-foreground shrink-0 w-5 p-0.5'
                         data-track-category='board_config'
                         data-track-name='edit_stage_form'
                       >
@@ -431,7 +432,7 @@ const LinearStageCard = ({
                         aria-label='Remove stage form'
                         onClick={() => handleRemoveStageForm(stage.tempId)}
                         variant='ghost'
-                        size='iconSm'
+                        size='icon'
                         className='shrink-0'
                         data-track-category='board_config'
                         data-track-name='remove_stage_form'
@@ -495,7 +496,7 @@ const LinearStageCard = ({
           data-track-category='board_config'
           data-track-name='add_stage_between'
           variant='ghost'
-          size='iconSm'
+          size='icon'
           className='bg-background border border-border rounded-[6px] p-[4px] flex items-center justify-center hover:bg-muted transition-colors shadow-xs h-auto w-auto'
         >
           <Plus size={12} className='text-foreground' />
@@ -2611,6 +2612,7 @@ const BoardStageConfigScreen = ({
         <div className='bg-background rounded-lg p-8 text-center'>
           <p className='text-xyne-gray-600 mb-4'>Board not found</p>
           <Button
+            size='lg'
             onClick={onClose}
             data-track-category='board_config'
             data-track-name='CLOSE_STAGE_CONFIG'
@@ -2633,8 +2635,8 @@ const BoardStageConfigScreen = ({
               aria-label='Go back'
               onClick={() => (onBack ? onBack() : onClose())}
               variant='ghost'
-              size='iconSm'
-              className='w-[16px] h-[16px] text-foreground hover:opacity-70'
+              size='icon-xs'
+              className='w-[16px] text-foreground hover:opacity-70'
               data-track-category='board_config'
               data-track-name='NAVIGATE_BACK'
             >
@@ -2647,6 +2649,7 @@ const BoardStageConfigScreen = ({
 
           <div className='flex items-center gap-3'>
             <Button
+              size='lg'
               variant='secondary'
               onClick={onClose}
               data-track-category='board_config'
@@ -2655,6 +2658,7 @@ const BoardStageConfigScreen = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               onClick={() => void handleSave()}
               data-track-category='board_config'
               data-track-name='SAVE_STAGE_CONFIG'
@@ -2898,6 +2902,7 @@ const BoardStageConfigScreen = ({
                   {/* Final Add Stage Card (when no stages or as last option) */}
                   {stages.length === 0 && (
                     <Button
+                      size='lg'
                       onClick={() => handleAddStageAt(0)}
                       data-track-category='board_config'
                       data-track-name='add_first_stage'
@@ -2997,6 +3002,7 @@ const BoardStageConfigScreen = ({
                   </p>
                   <div className='mt-5 flex justify-end gap-2'>
                     <Button
+                      size='lg'
                       variant='secondary'
                       onClick={() => setConditionDeleteDialog(null)}
                       data-track-category='board_config'
@@ -3010,6 +3016,7 @@ const BoardStageConfigScreen = ({
                     </Button>
                     {conditionDeleteDialog.kind === 'confirm' && (
                       <Button
+                        size='lg'
                         variant='destructive'
                         onClick={handleConfirmDeleteCondition}
                         disabled={isCheckingConditionDelete}
@@ -3038,6 +3045,7 @@ const BoardStageConfigScreen = ({
           </p>
           <div className='flex justify-end'>
             <Button
+              size='lg'
               type='button'
               onClick={() => setShowTransitionsLoadingNotice(false)}
               data-track-category='board_config'

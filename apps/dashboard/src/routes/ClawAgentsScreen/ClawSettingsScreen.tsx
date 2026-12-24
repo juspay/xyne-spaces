@@ -219,7 +219,7 @@ const ProviderCard = ({
 
       <div className='mt-auto flex justify-end'>
         <Button
-          size='sm'
+          size='default'
           variant={isConnected ? 'secondary' : 'default'}
           onClick={onOpenDialog}
           data-track-category='claw-settings'
@@ -480,6 +480,7 @@ const CopilotConfigForm = ({
             Connect your GitHub account to use Copilot-powered code suggestions across all agents.
           </p>
           <Button
+            size='lg'
             onClick={() => void startLogin()}
             data-track-category='claw-settings'
             data-track-name='START_GITHUB_LOGIN'
@@ -511,6 +512,7 @@ const CopilotConfigForm = ({
 
           <div className='flex gap-2'>
             <Button
+              size='lg'
               variant='secondary'
               onClick={() => void startLogin()}
               data-track-category='claw-settings'
@@ -521,6 +523,7 @@ const CopilotConfigForm = ({
               Reconnect
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               onClick={() => void handleDisconnect()}
               data-track-category='claw-settings'
@@ -542,7 +545,7 @@ const CopilotConfigForm = ({
               {device.userCode}
             </code>
             <Button
-              size='iconSm'
+              size='icon'
               variant='ghost'
               aria-label='Copy GitHub authorization code'
               onClick={() => void navigator.clipboard.writeText(device.userCode)}
@@ -820,7 +823,11 @@ const GenericProviderConfigForm = ({
                     Sign in with your Claude account. This captures a refreshable token, so it
                     won&apos;t silently expire like a pasted one.
                   </p>
-                  <Button size='sm' onClick={() => void startClaudeOAuth()} disabled={claudeBusy}>
+                  <Button
+                    size='default'
+                    onClick={() => void startClaudeOAuth()}
+                    disabled={claudeBusy}
+                  >
                     {claudeBusy ? (
                       <Loader2 className='size-4 animate-spin' />
                     ) : (
@@ -854,14 +861,14 @@ const GenericProviderConfigForm = ({
                   />
                   <div className='flex gap-2'>
                     <Button
-                      size='sm'
+                      size='default'
                       onClick={() => void completeClaudeOAuth()}
                       disabled={claudeBusy || !claudeCode.trim()}
                     >
                       {claudeBusy ? 'Verifying...' : 'Complete sign-in'}
                     </Button>
                     <Button
-                      size='sm'
+                      size='default'
                       variant='ghost'
                       onClick={() => {
                         setClaudeFlow(null);
@@ -880,7 +887,7 @@ const GenericProviderConfigForm = ({
             <div className='mt-2 flex flex-col gap-2 rounded-lg border border-(--claw-ai-border) bg-(--claw-ai-surface) px-3 py-2.5 text-xs text-(--claw-ai-fg)'>
               {!codexFlow ? (
                 <Button
-                  size='sm'
+                  size='default'
                   onClick={() => void startCodexOAuth()}
                   data-track-category='claw-settings'
                   data-track-name='START_CODEX_OAUTH'
@@ -914,7 +921,7 @@ const GenericProviderConfigForm = ({
                   />
                   <div className='flex gap-2'>
                     <Button
-                      size='sm'
+                      size='default'
                       onClick={() => void completeCodexOAuth()}
                       data-track-category='claw-settings'
                       data-track-name='COMPLETE_CODEX_OAUTH'
@@ -923,7 +930,7 @@ const GenericProviderConfigForm = ({
                       {codexBusy ? 'Verifying...' : 'Complete sign-in'}
                     </Button>
                     <Button
-                      size='sm'
+                      size='default'
                       variant='ghost'
                       onClick={() => {
                         setCodexFlow(null);
@@ -1019,6 +1026,7 @@ const GenericProviderConfigForm = ({
       <div className='flex items-center justify-end gap-2 pt-2'>
         {hasKey && (
           <Button
+            size='lg'
             variant='ghost'
             onClick={() => void handleDelete()}
             data-track-category='claw-settings'
@@ -1029,6 +1037,7 @@ const GenericProviderConfigForm = ({
           </Button>
         )}
         <Button
+          size='lg'
           onClick={() => void handleSave()}
           data-track-category='claw-settings'
           data-track-name='SAVE_MODEL_PROVIDER'

@@ -149,7 +149,7 @@ export const FormFieldEditor = ({ field, nested, ctx }: FormFieldEditorProps): R
         {!ctx.readOnly && (
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             type='button'
             onClick={() => ctx.onAddBranchField(option.id)}
             disabled={ctx.disabled}
@@ -270,7 +270,7 @@ export const FormFieldEditor = ({ field, nested, ctx }: FormFieldEditorProps): R
               onClick={() => ctx.onDelete(field.rowId)}
               disabled={ctx.disabled}
               variant='ghost'
-              size='iconSm'
+              size='icon'
               aria-label='Delete field'
               data-track-category={track}
               data-track-name='delete_field'
@@ -280,7 +280,7 @@ export const FormFieldEditor = ({ field, nested, ctx }: FormFieldEditorProps): R
             <Button
               onClick={() => ctx.onCollapse(field)}
               variant='ghost'
-              size='iconSm'
+              size='icon'
               aria-label='Collapse field'
               className='flex items-center justify-center'
               data-track-category={track}
@@ -349,11 +349,11 @@ export const FormFieldEditor = ({ field, nested, ctx }: FormFieldEditorProps): R
                       return (
                         <Button
                           variant={count > 0 ? 'secondary' : 'outline'}
-                          size='sm'
+                          size='xs'
                           type='button'
                           onClick={() => ctx.onToggleOptionPanel(option.id)}
                           aria-expanded={ctx.isOptionPanelOpen(option.id)}
-                          className='text-[11px] h-5 shrink-0 rounded-full font-mono'
+                          className='text-[11px] shrink-0 rounded-full font-mono'
                           data-track-category={track}
                           data-track-name='toggle_option_branch_panel'
                         >

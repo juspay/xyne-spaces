@@ -214,12 +214,12 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
           </h2>
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={onClose}
             data-track-category='DATA_SOURCE'
             data-track-name='Close_Modal_Click'
-            className='inline-flex items-center justify-center size-7'
+            className='inline-flex items-center justify-center'
             aria-label='Close'
           >
             <X className='size-3.5' size={14} />
@@ -241,6 +241,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
                     value={st.id}
                     disabled={st.disabled}
                     title={st.disabled ? 'Coming soon' : undefined}
+                    className='disabled:pointer-events-auto disabled:cursor-default disabled:hover:bg-transparent aria-disabled:pointer-events-auto aria-disabled:cursor-default aria-disabled:hover:bg-transparent'
                     data-track-category='DATA_SOURCE'
                     data-track-name={`Source_Type_${st.id}_Click`}
                   >
@@ -400,6 +401,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
 
         <div className='px-6 py-4 border-t border-xyne-gray-200 flex items-center justify-end shrink-0'>
           <Button
+            size='lg'
             type='button'
             onClick={handleNextFromStep1}
             disabled={!canAdvance}
@@ -433,12 +435,12 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
         </h3>
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={onClose}
           data-track-category='DATA_SOURCE'
           data-track-name='Close_Modal_Click'
-          className='inline-flex items-center justify-center size-7'
+          className='inline-flex items-center justify-center'
           aria-label='Close'
         >
           <X className='size-3.5' size={14} />
@@ -466,7 +468,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
               onClick={() => {
                 void runDiscoverTables();
               }}
-              className='text-[11px] inline-flex items-center gap-1 shrink-0 h-7'
+              className='text-[11px] inline-flex items-center gap-1 shrink-0'
               data-track-category='DATA_SOURCE'
               data-track-name='Discovery_Retry'
             >
@@ -488,6 +490,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
               </div>
               <div className='flex items-center gap-2'>
                 <Button
+                  size='lg'
                   variant='outline'
                   type='button'
                   onClick={selectAll}
@@ -499,6 +502,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
                   Select all
                 </Button>
                 <Button
+                  size='lg'
                   variant='outline'
                   type='button'
                   onClick={clearAll}
@@ -580,6 +584,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
 
       <div className='px-6 py-4 border-t border-xyne-gray-200 flex items-center justify-between shrink-0'>
         <Button
+          size='lg'
           variant='outline'
           type='button'
           onClick={handlePrevious}
@@ -590,6 +595,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
           Previous
         </Button>
         <Button
+          size='lg'
           type='button'
           onClick={() => void handleSave()}
           disabled={!canSave}

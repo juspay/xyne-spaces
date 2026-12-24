@@ -728,7 +728,7 @@ export function ParticipantsSidebar({
                 trigger={
                   <Button
                     variant='ghost'
-                    size='iconLg'
+                    size='icon-xl'
                     type='button'
                     className='relative rounded-full'
                     title='Host controls'
@@ -759,7 +759,7 @@ export function ParticipantsSidebar({
             )}
             <Button
               variant='ghost'
-              size='iconLg'
+              size='icon-xl'
               type='button'
               onClick={onClose}
               className='flex items-center justify-center rounded-full'
@@ -779,6 +779,7 @@ export function ParticipantsSidebar({
             <div className='flex items-center gap-2'>
               {!hideInvite && (
                 <Button
+                  size='lg'
                   variant='secondary'
                   type='button'
                   onClick={() => setShowInviteModal(true)}
@@ -795,6 +796,7 @@ export function ParticipantsSidebar({
               )}
               {canMuteAll && (
                 <Button
+                  size='lg'
                   variant='outline'
                   type='button'
                   onClick={() => void handleMuteAll()}
@@ -829,7 +831,7 @@ export function ParticipantsSidebar({
             {searchQuery && (
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 type='button'
                 onClick={() => setSearchQuery('')}
                 aria-label='Clear search'

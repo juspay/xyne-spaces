@@ -194,10 +194,10 @@ export function DuplicateSuggestions({
                   {sameAs ? (
                     <Button
                       variant='ghost'
-                      size='sm'
+                      size='xs'
                       type='button'
                       onClick={onUndoSame}
-                      className='duration-150 text-[12px] flex items-center h-6'
+                      className='duration-150 text-[12px] flex items-center'
                       data-track-category='Tickets'
                       data-track-name='DUPLICATE_SUGGESTION_UNDO'
                       data-track-label={lead.tier}
@@ -209,11 +209,11 @@ export function DuplicateSuggestions({
                     <>
                       <Button
                         variant='ghost'
-                        size='sm'
+                        size='xs'
                         type='button'
                         disabled={checking}
                         onClick={() => onSame(lead)}
-                        className='duration-150 text-[12px] flex items-center gap-1 h-6'
+                        className='duration-150 text-[12px] flex items-center gap-1'
                         data-track-category='Tickets'
                         data-track-name='DUPLICATE_SUGGESTION_SAME'
                         data-track-label={lead.tier}
@@ -224,11 +224,11 @@ export function DuplicateSuggestions({
                       </Button>
                       <Button
                         variant='ghost'
-                        size='sm'
+                        size='xs'
                         type='button'
                         disabled={checking}
                         onClick={() => onNotSame(lead)}
-                        className='duration-150 text-[12px] flex items-center h-6'
+                        className='duration-150 text-[12px] flex items-center'
                         data-track-category='Tickets'
                         data-track-name='DUPLICATE_SUGGESTION_NOT_SAME'
                         data-track-label={lead.tier}
@@ -246,11 +246,11 @@ export function DuplicateSuggestions({
               <div className='pl-3'>
                 <Button
                   variant='ghost'
-                  size='sm'
+                  size='xs'
                   type='button'
                   onClick={() => setSimilarOpen(value => !value)}
                   aria-expanded={similarOpen}
-                  className='duration-150 text-[12px] flex items-center gap-1 h-6'
+                  className='duration-150 text-[12px] flex items-center gap-1'
                   data-track-category='Tickets'
                   data-track-name='DUPLICATE_SIMILAR_TOGGLE'
                   data-track-label={similarOpen ? 'close' : 'open'}
@@ -293,11 +293,11 @@ export function DuplicateSuggestions({
                             {!sameAs && (
                               <Button
                                 variant='ghost'
-                                size='sm'
+                                size='xs'
                                 type='button'
                                 disabled={checking}
                                 onClick={() => onSame(suggestion)}
-                                className='transition-[opacity,background-color,color] duration-150 text-[12px] flex shrink-0 items-center opacity-0 h-6 focus-visible:opacity-100 group-hover/similar:opacity-100 [@media(hover:none)]:opacity-100'
+                                className='transition-[opacity,background-color,color] duration-150 text-[12px] flex shrink-0 items-center opacity-0 focus-visible:opacity-100 group-hover/similar:opacity-100 [@media(hover:none)]:opacity-100'
                                 data-track-category='Tickets'
                                 data-track-name='DUPLICATE_SUGGESTION_SAME'
                                 data-track-label={suggestion.tier}

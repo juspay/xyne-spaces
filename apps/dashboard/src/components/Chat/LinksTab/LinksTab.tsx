@@ -186,9 +186,9 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
           <div className='flex items-center gap-1 opacity-0 group-hover:opacity-100'>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               onClick={e => handleEditLink(link, e)}
-              className='transition-opacity size-7'
+              className='transition-opacity'
               title='Edit link'
               aria-label='Edit link'
               data-track-category='CHANNEL_LINKS'
@@ -203,12 +203,12 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
             </Button>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               onClick={e => {
                 e.stopPropagation();
                 handleDeleteLink(link);
               }}
-              className='transition-opacity size-7'
+              className='transition-opacity'
               title='Delete link'
               aria-label='Delete link'
               data-track-category='CHANNEL_LINKS'
@@ -246,6 +246,7 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
           }}
           trigger={
             <Button
+              size='lg'
               variant='default'
               className='flex items-center gap-2'
               data-track-category='CHANNEL_LINKS'
@@ -389,6 +390,7 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
               </fieldset>
               <div className='flex gap-3 pt-2'>
                 <Button
+                  size='lg'
                   variant='outline'
                   type='button'
                   onClick={() => {
@@ -404,6 +406,7 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
                   Cancel
                 </Button>
                 <Button
+                  size='lg'
                   variant='default'
                   type='submit'
                   className='flex-1'
@@ -516,6 +519,7 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
 
           <div className='flex gap-3'>
             <Button
+              size='lg'
               variant='outline'
               type='button'
               onClick={() => setIsDeleteDialogOpen(false)}
@@ -526,6 +530,7 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               type='button'
               onClick={confirmDelete}

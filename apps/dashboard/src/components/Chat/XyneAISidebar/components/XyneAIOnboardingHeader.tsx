@@ -14,7 +14,7 @@ export const XyneAIOnboardingHeader = ({ onClose }: XyneAIOnboardingHeaderProps)
       </div>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon'
         onClick={onClose}
         className='overflow-hidden flex justify-center items-center gap-2.5'
         title='Skip onboarding'

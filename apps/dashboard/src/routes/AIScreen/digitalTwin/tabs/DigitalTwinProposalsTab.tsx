@@ -120,7 +120,7 @@ const DigitalTwinProposalsTab = (): ReactElement => {
           {visible.length > 0 && (
             <Button
               type='button'
-              size='sm'
+              size='default'
               onClick={() => void approveVisible()}
               loading={bulkActing}
               disabled={bulkActing}

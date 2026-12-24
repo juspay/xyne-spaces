@@ -231,6 +231,7 @@ export function SdlcHubRepositoriesDialog(props: {
 
           <div className='mt-7 flex justify-end gap-2'>
             <Button
+              size='lg'
               type='button'
               variant='outline'
               onClick={() => {
@@ -243,6 +244,7 @@ export function SdlcHubRepositoriesDialog(props: {
               Back
             </Button>
             <Button
+              size='lg'
               type='button'
               loading={busy}
               disabled={picked.length === 0}
@@ -282,7 +284,7 @@ export function SdlcHubRepositoriesDialog(props: {
                 <Button
                   type='button'
                   variant='ghost'
-                  size='sm'
+                  size='default'
                   trackAction={() => disconnect(repository.id)}
                   data-track-category='SdlcHub'
                   data-track-name='HubRepositoryDisconnected'
@@ -300,6 +302,7 @@ export function SdlcHubRepositoriesDialog(props: {
         <div className='mt-7 flex justify-end gap-2'>
           {canManage && (
             <Button
+              size='lg'
               type='button'
               variant='outline'
               className='mr-auto'
@@ -312,6 +315,7 @@ export function SdlcHubRepositoriesDialog(props: {
             </Button>
           )}
           <Button
+            size='lg'
             type='button'
             onClick={() => onOpenChange(false)}
             data-track-category='SdlcHub'

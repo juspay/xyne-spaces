@@ -291,7 +291,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
                   <div className='flex items-center gap-2'>
                     {canEditDefinition && (
                       <Button
-                        size='sm'
+                        size='default'
                         variant='ghost'
                         onClick={(): void => setDefinitionOpen(true)}
                         data-track-category='Claw MCP'
@@ -302,7 +302,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
                     )}
                     {canRequestPublish && (
                       <Button
-                        size='sm'
+                        size='default'
                         variant='outline'
                         onClick={(): void => void handleRequestPublish()}
                         disabled={publishing}
@@ -319,7 +319,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
                     )}
                     {connected && canEditCredentials && (
                       <Button
-                        size='sm'
+                        size='default'
                         variant='outline'
                         onClick={(): void => setCredentialsOpen(true)}
                         disabled={connecting}
@@ -331,7 +331,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
                     )}
                     {connected ? (
                       <Button
-                        size='sm'
+                        size='default'
                         variant='outline'
                         onClick={(): void => void handleDisconnect()}
                         disabled={connecting || !connection}
@@ -342,7 +342,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
                       </Button>
                     ) : (
                       <Button
-                        size='sm'
+                        size='default'
                         onClick={(): void => void handleConnect()}
                         disabled={connecting || server.enabled === false}
                         data-track-category='Claw MCP'
@@ -389,7 +389,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
                   </span>
                 ) : null}
                 <Button
-                  size='sm'
+                  size='default'
                   variant='ghost'
                   onClick={(): void => void health.refetch()}
                   disabled={health.isFetching}
@@ -401,7 +401,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
                 </Button>
                 {health.data?.healthy === false && canEditCredentials && (
                   <Button
-                    size='sm'
+                    size='default'
                     variant='outline'
                     onClick={(): void => setCredentialsOpen(true)}
                     data-track-category='Claw MCP'
@@ -512,7 +512,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
                   </span>
                 </div>
                 <Button
-                  size='sm'
+                  size='default'
                   variant='destructive'
                   onClick={(): void => setDeleteOpen(true)}
                   data-track-category='Claw MCP'

@@ -122,6 +122,7 @@ export function SdlcItemInfoDialog(props: {
           </dl>
           <div className='mt-7 flex justify-end'>
             <Button
+              size='lg'
               variant='outline'
               onClick={props.onClose}
               data-track-category='SdlcHub'

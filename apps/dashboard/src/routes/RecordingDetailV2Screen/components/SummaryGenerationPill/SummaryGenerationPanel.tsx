@@ -172,7 +172,7 @@ export const SummaryGenerationPanel = ({
                   <div className='mt-3 flex flex-wrap items-center gap-2.5'>
                     <Button
                       variant='default'
-                      size={null}
+                      size='lg'
                       onClick={onRetry}
                       className='shrink-0 gap-1.5 bg-foreground py-2 px-3 text-sm rounded-xl font-medium text-background transition-opacity duration-150 hover:bg-foreground hover:opacity-90'
                       data-track-category='RecordingDetailV2'
@@ -184,7 +184,7 @@ export const SummaryGenerationPanel = ({
                     {onReadTranscript && (
                       <Button
                         type='button'
-                        size={null}
+                        size='lg'
                         variant='outline'
                         onClick={onReadTranscript}
                         className='shrink-0 rounded-xl border-border bg-background px-3 py-2 text-sm font-semibold text-foreground shadow-none transition-[border-color,color] duration-150 hover:bg-background hover:text-foreground'
@@ -227,10 +227,10 @@ export const SummaryGenerationPanel = ({
               </div>
               <Button
                 variant='default'
-                size='sm'
+                size='default'
                 onClick={onGenerate}
                 disabled={!canGenerate}
-                className='h-8 shrink-0 gap-2 rounded-xl px-3 text-xs font-medium bg-foreground text-background hover:bg-foreground/80 hover:text-background disabled:bg-muted disabled:text-muted-foreground disabled:cursor-not-allowed'
+                className='shrink-0 gap-2 rounded-xl px-3 text-xs font-medium bg-foreground text-background hover:bg-foreground/80 hover:text-background disabled:bg-muted disabled:text-muted-foreground disabled:cursor-not-allowed'
                 data-track-category='RecordingDetailV2'
                 data-track-name='generate_summary'
               >

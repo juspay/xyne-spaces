@@ -488,7 +488,7 @@ export const CanvasShareModal: React.FC<CanvasShareModalProps> = ({
         {onClose ? (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={onClose}
             aria-label='Close'
@@ -520,7 +520,7 @@ export const CanvasShareModal: React.FC<CanvasShareModalProps> = ({
                   <span className='max-w-[140px] truncate'>{c.name}</span>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     type='button'
                     onClick={() => removePending(c)}
                     aria-label={`Remove ${c.name}`}
@@ -620,7 +620,7 @@ export const CanvasShareModal: React.FC<CanvasShareModalProps> = ({
                 className='flex-1'
               />
               <Button
-                size='sm'
+                size='default'
                 disabled={guestInvite.isLoading || !guestInvite.email.trim()}
                 onClick={() => void guestInvite.sendInvite()}
                 data-track-category='CANVAS'
@@ -722,7 +722,7 @@ export const CanvasShareModal: React.FC<CanvasShareModalProps> = ({
       {/* Footer */}
       <div className='flex items-center justify-between gap-3 px-5 py-3.5 border-t border-border'>
         <Button
-          size='sm'
+          size='default'
           variant='ghost'
           type='button'
           onClick={handleCopyLink}
@@ -739,7 +739,7 @@ export const CanvasShareModal: React.FC<CanvasShareModalProps> = ({
             <span className='text-xs italic text-muted-foreground'>Unsaved changes</span>
           ) : null}
           <Button
-            size='sm'
+            size='default'
             onClick={handleDone}
             data-track-category='CANVAS'
             data-track-name='DONE_CANVAS_SHARE'

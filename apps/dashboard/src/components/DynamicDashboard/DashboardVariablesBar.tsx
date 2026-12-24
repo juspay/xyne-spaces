@@ -121,6 +121,7 @@ export const DashboardVariablesBar = ({
           </p>
           <div className='flex justify-end gap-3'>
             <Button
+              size='lg'
               variant='secondary'
               onClick={() => setDeletingName(null)}
               data-track-category='DYNAMIC_DASHBOARD'
@@ -129,6 +130,7 @@ export const DashboardVariablesBar = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               onClick={confirmDelete}
               trackId='delete_dashboard_variable'
@@ -211,7 +213,7 @@ const VariableChip = ({
               <Button
                 className='text-[10px]'
                 variant='ghost'
-                size='sm'
+                size='default'
                 onClick={clearAll}
                 data-track-category='DYNAMIC_DASHBOARD'
                 data-track-name='Clear_Variable_Selection'
@@ -271,10 +273,9 @@ const IconAction = ({
 }): ReactElement => (
   <Button
     variant='ghost'
-    size='iconSm'
+    size='icon-xs'
     type='button'
     onClick={onClick}
-    className='size-6'
     data-track-category='DYNAMIC_DASHBOARD'
     data-track-name='Variable_Icon_Action'
     {...rest}
@@ -406,6 +407,7 @@ const VariableEditor = ({
       </p>
       <div className='flex justify-end gap-2 pt-1'>
         <Button
+          size='lg'
           variant='ghost'
           onClick={onCancel}
           data-track-category='DYNAMIC_DASHBOARD'
@@ -414,6 +416,7 @@ const VariableEditor = ({
           Cancel
         </Button>
         <Button
+          size='lg'
           onClick={handleSave}
           trackId='save_dashboard_variable'
           data-track-category='DYNAMIC_DASHBOARD'

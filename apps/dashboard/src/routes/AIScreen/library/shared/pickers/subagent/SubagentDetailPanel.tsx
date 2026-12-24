@@ -127,7 +127,7 @@ export function SubagentDetailPanel({
             }
             data-track-category='Claw Agents'
             data-track-name='Create agent v2: toggle subagent from detail'
-            className='h-7 shrink-0'
+            className='shrink-0'
           >
             {selected ? 'Remove' : 'Add'}
           </Button>

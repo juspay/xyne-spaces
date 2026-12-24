@@ -1069,10 +1069,10 @@ export const ForwardMessageForm: React.FC<ForwardMessageFormProps> = ({
                   )}
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-xs'
                     type='button'
                     onClick={() => handleRemoveTarget(target.id)}
-                    className='rounded-full size-5'
+                    className='rounded-full'
                     aria-label={`Remove ${target.name}`}
                     data-track-category='FORWARD_MESSAGE_MODAL'
                     data-track-name='REMOVE_FORWARD_TARGET'
@@ -1357,6 +1357,7 @@ export const ForwardMessageForm: React.FC<ForwardMessageFormProps> = ({
         {/* Action buttons */}
         <div className='flex justify-end gap-3 pt-2'>
           <Button
+            size='lg'
             variant='secondary'
             type='button'
             onClick={onCancel}
@@ -1367,6 +1368,7 @@ export const ForwardMessageForm: React.FC<ForwardMessageFormProps> = ({
             Cancel
           </Button>
           <Button
+            size='lg'
             type='submit'
             loading={form.state.isSubmitting}
             disabled={

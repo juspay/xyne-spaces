@@ -129,7 +129,6 @@ export function SandboxModeSwitch({
             aria-label='Sandbox location'
             data-track-category='XyneAI'
             data-track-name='OPEN_SANDBOX_MODE_SELECTOR'
-            className='h-7'
           >
             <Icon
               className={cn(

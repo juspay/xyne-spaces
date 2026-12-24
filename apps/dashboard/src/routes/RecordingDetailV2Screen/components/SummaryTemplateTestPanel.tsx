@@ -188,7 +188,7 @@ export function SummaryTemplateTestPanel({
         <Button
           type='button'
           variant='ghost'
-          size='iconSm'
+          size='icon'
           onClick={onClose}
           className='rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground'
           aria-label={`Close ${config.title.toLowerCase()}`}
@@ -264,6 +264,7 @@ export function SummaryTemplateTestPanel({
               }}
             />
             <Button
+              size='lg'
               type='button'
               variant='outline'
               onClick={() => fileInputRef.current?.click()}
@@ -282,10 +283,11 @@ export function SummaryTemplateTestPanel({
         )}
 
         <Button
+          size='lg'
           type='button'
           onClick={() => void runTest()}
           disabled={!transcript || isBlocked || runningMode !== null}
-          className='h-9 gap-1.5 rounded-lg text-sm font-semibold'
+          className='gap-1.5 rounded-lg text-sm font-semibold'
           data-track-category='SummaryTemplates'
           data-track-name={`Run${config.trackPrefix}Test`}
           data-track-metadata={JSON.stringify({ templateId: draft.id, inputMode: mode })}

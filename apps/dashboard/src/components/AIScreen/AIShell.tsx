@@ -415,7 +415,7 @@ export function AIShell({
             >
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 type='button'
                 onClick={() => {
                   setDrawerOpen(false);
@@ -423,7 +423,7 @@ export function AIShell({
                 }}
                 aria-label='Close workspace'
                 title='Close workspace'
-                className='absolute right-2 top-2 z-10 grid place-items-center size-7'
+                className='absolute right-2 top-2 z-10 grid place-items-center'
                 data-track-category='AskAI'
                 data-track-name='workspace-drawer-close'
               >

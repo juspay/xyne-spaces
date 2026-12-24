@@ -44,7 +44,7 @@ export const SurfaceNudgeResult: React.FC<SurfaceNudgeResultProps> = ({
     return (
       <div className='mt-2 flex items-center justify-end'>
         <Button
-          size='sm'
+          size='default'
           onClick={() =>
             standaloneNavigate(
               navigate,
@@ -76,7 +76,7 @@ export const SurfaceNudgeResult: React.FC<SurfaceNudgeResultProps> = ({
     return (
       <div className='mt-2 flex items-center justify-end'>
         <Button
-          size='sm'
+          size='default'
           onClick={() =>
             standaloneNavigate(
               navigate,
@@ -108,7 +108,7 @@ export const SurfaceNudgeResult: React.FC<SurfaceNudgeResultProps> = ({
     return (
       <div className='mt-2 flex items-center justify-end'>
         <Button
-          size='sm'
+          size='default'
           onClick={() =>
             standaloneNavigate(
               navigate,

@@ -53,7 +53,7 @@ export const EnableModal = ({
         <>
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={onClose}
             data-track-category='Claw Agents'
             data-track-name='CANCEL_ENABLE_DIGITAL_TWIN'
@@ -62,7 +62,7 @@ export const EnableModal = ({
             Cancel
           </Button>
           <Button
-            size='sm'
+            size='default'
             onClick={submit}
             data-track-category='Claw Agents'
             data-track-name='ENABLE_DIGITAL_TWIN'

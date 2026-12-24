@@ -35,7 +35,7 @@ export const ComponentEditorHeader = ({
     <div className='flex items-center gap-1.5'>
       <Button
         variant='outline'
-        size='sm'
+        size='default'
         type='button'
         onClick={onRefresh}
         disabled={isPreviewing || !planIsValid}
@@ -52,7 +52,7 @@ export const ComponentEditorHeader = ({
       </Button>
       <Button
         variant='outline'
-        size='sm'
+        size='default'
         type='button'
         onClick={onCancel}
         className='text-[13px] inline-flex items-center'
@@ -63,7 +63,7 @@ export const ComponentEditorHeader = ({
       </Button>
       <Button
         variant='default'
-        size='sm'
+        size='default'
         type='button'
         onClick={onSave}
         disabled={isSaving || !planIsValid || hasPreviewError}

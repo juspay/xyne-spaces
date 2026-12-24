@@ -191,6 +191,7 @@ export function AutomationApprovalsList(): React.ReactElement {
           />
           <div className='flex justify-end gap-2'>
             <Button
+              size='lg'
               variant='outline'
               onClick={() => {
                 setRejectingId(null);
@@ -202,6 +203,7 @@ export function AutomationApprovalsList(): React.ReactElement {
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               disabled={rejectNote.trim().length === 0 || rejectMutation.isPending}
               loading={rejectMutation.isPending}
@@ -301,7 +303,7 @@ function PendingRow({
           <div data-row-stop className='flex shrink-0 items-center gap-2'>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={onReject}
               data-track-category='automation-approvals'
               data-track-name='reject-open'
@@ -310,7 +312,7 @@ function PendingRow({
               Reject
             </Button>
             <Button
-              size='sm'
+              size='default'
               disabled={isSelfAuthored || approveLoading}
               loading={approveLoading}
               title={isSelfAuthored ? 'Authors cannot approve their own proposals' : ''}

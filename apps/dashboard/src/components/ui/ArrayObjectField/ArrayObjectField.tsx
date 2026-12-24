@@ -117,7 +117,7 @@ export const ArrayObjectField: React.FC<ArrayObjectFieldProps> = ({
               onClick={() => handleRemove(index)}
               data-track-category='form'
               data-track-name='REMOVE_ARRAY_ITEM'
-              className='h-8 w-8 text-muted-foreground hover:text-destructive transition-colors shrink-0'
+              className='text-muted-foreground hover:text-destructive transition-colors shrink-0'
               title='Remove item'
               aria-label='Remove item'
             >
@@ -135,7 +135,7 @@ export const ArrayObjectField: React.FC<ArrayObjectFieldProps> = ({
         data-track-category='form'
         data-track-name='ADD_ARRAY_ITEM'
         className={cn(
-          'flex items-center self-start gap-1.5 text-[10px] h-7 px-2 font-semibold uppercase tracking-wider transition-all',
+          'flex items-center self-start gap-1.5 text-[10px] px-2 font-semibold uppercase tracking-wider transition-all',
           error &&
             items.length === 0 &&
             'border-destructive/50 text-destructive hover:bg-destructive/10',

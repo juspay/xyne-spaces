@@ -87,7 +87,7 @@ export const AgentInfoModal = ({
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             aria-label='Close agent info'
             onClick={onClose}
             data-track-category='XyneAI'

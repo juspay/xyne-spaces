@@ -182,7 +182,7 @@ export const RCADetailsView = ({
             {onEdit && (
               <Button
                 type='button'
-                size='sm'
+                size='default'
                 variant='outline'
                 onClick={onEdit}
                 data-track-category='RCA'

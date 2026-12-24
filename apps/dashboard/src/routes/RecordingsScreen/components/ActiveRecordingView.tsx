@@ -103,11 +103,10 @@ function TranscriptSearchBar({
           <div className='flex items-center gap-1'>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={onPrevious}
               disabled={matchCount === 0}
-              className='size-6'
               aria-label='Previous match'
               data-track-category='RecordingsScreen'
               data-track-name='transcript_search_previous'
@@ -116,11 +115,10 @@ function TranscriptSearchBar({
             </Button>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={onNext}
               disabled={matchCount === 0}
-              className='size-6'
               aria-label='Next match'
               data-track-category='RecordingsScreen'
               data-track-name='transcript_search_next'
@@ -130,10 +128,9 @@ function TranscriptSearchBar({
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={onClose}
-            className='size-6'
             aria-label='Close search'
             data-track-category='RecordingsScreen'
             data-track-name='transcript_search_close'

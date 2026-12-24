@@ -131,7 +131,7 @@ export const RCASidebar = ({
           <div className='flex items-center justify-between px-4 py-3 border-t border-border bg-muted'>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={onPreviousPage}
               data-track-category='RCA'
               data-track-name='RCA_PREV_PAGE'
@@ -143,7 +143,7 @@ export const RCASidebar = ({
             </Button>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={onNextPage}
               data-track-category='RCA'
               data-track-name='RCA_NEXT_PAGE'

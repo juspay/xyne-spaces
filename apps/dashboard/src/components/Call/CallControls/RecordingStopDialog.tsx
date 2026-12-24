@@ -75,7 +75,7 @@ export function RecordingStopDialog({
         />
         <div className='mt-4 flex justify-end gap-2'>
           <Button
-            size='sm'
+            size='default'
             variant='ghost'
             onClick={onDismiss}
             disabled={saving}
@@ -86,7 +86,7 @@ export function RecordingStopDialog({
             Skip
           </Button>
           <Button
-            size='sm'
+            size='default'
             variant='default'
             onClick={() => void handleConfirm()}
             disabled={saving}

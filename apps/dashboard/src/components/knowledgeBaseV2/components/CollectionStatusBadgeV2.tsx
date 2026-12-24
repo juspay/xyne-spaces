@@ -57,7 +57,7 @@ export const CollectionStatusBadgeV2: React.FC<CollectionStatusBadgeV2Props> = (
       {onOpenStatus ? (
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           aria-label={tooltip}
           onClick={ev => {
@@ -75,7 +75,7 @@ export const CollectionStatusBadgeV2: React.FC<CollectionStatusBadgeV2Props> = (
           }}
           data-track-category='knowledge-base'
           data-track-name='open-collection-status'
-          className="size-5 rounded-full p-0 [&_svg:not([class*='size-'])]:size-3.5"
+          className="rounded-full p-0 [&_svg:not([class*='size-'])]:size-3.5"
         >
           {icon}
         </Button>

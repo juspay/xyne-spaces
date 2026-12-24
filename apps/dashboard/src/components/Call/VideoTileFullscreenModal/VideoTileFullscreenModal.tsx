@@ -107,7 +107,7 @@ export function VideoTileFullscreenModal({
     >
       <Button
         variant='outline'
-        size='iconLg'
+        size='icon-xl'
         ref={closeButtonRef}
         onClick={onClose}
         className={cn(

@@ -65,6 +65,7 @@ export const GeneratePRDButton: React.FC<{
   return (
     <>
       <Button
+        size='lg'
         variant='ghost'
         type='button'
         onClick={() => setIsModalOpen(true)}
@@ -187,6 +188,7 @@ const ChatWithAskAIButton: React.FC<{
 
   return (
     <Button
+      size='lg'
       variant='ghost'
       type='button'
       onClick={handleClick}

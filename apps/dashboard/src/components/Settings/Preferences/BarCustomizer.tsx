@@ -153,7 +153,7 @@ export const BarCustomizer = ({
               <Button
                 variant='destructive'
                 size='sm'
-                className='h-7 px-2 text-xs'
+                className='px-2 text-xs'
                 onClick={() => {
                   store.reset();
                   setConfirmingReset(false);
@@ -166,7 +166,7 @@ export const BarCustomizer = ({
               <Button
                 variant='ghost'
                 size='sm'
-                className='h-7 px-2 text-xs'
+                className='px-2 text-xs'
                 onClick={() => setConfirmingReset(false)}
                 data-track-category={trackCategory}
                 data-track-name='CancelResetBarLayout'
@@ -178,7 +178,7 @@ export const BarCustomizer = ({
             <Button
               variant='ghost'
               size='sm'
-              className='mt-2 h-7 px-2 text-xs text-muted-foreground'
+              className='mt-2 px-2 text-xs text-muted-foreground'
               onClick={() => setConfirmingReset(true)}
               data-track-category={trackCategory}
               data-track-name='StartResetBarLayout'
@@ -248,7 +248,7 @@ export const BarCustomizer = ({
                 </div>
                 <Button
                   variant='ghost'
-                  size='sm'
+                  size='default'
                   disabled={full}
                   onClick={() => store.add(item.id)}
                   data-track-category={trackCategory}
@@ -272,7 +272,7 @@ export const BarCustomizer = ({
             </p>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => setPickerOpen(true)}
               data-track-category={trackCategory}
               data-track-name='OpenAppPicker'

@@ -200,6 +200,7 @@ const XyneCalendarSidebarComponent = (): ReactElement => {
       />
       {calendarProvider && (
         <Button
+          size='lg'
           variant={syncMessage?.reauth ? 'destructive' : 'ghost'}
           onClick={syncCalendar}
           disabled={isSyncing}
@@ -312,12 +313,12 @@ const XyneCalendarSidebarHeader = memo(
             <DropdownMenuTrigger asChild>
               <Button
                 variant='ghost'
-                size='sm'
+                size='icon-sm'
                 title='Calendar view'
                 aria-label='Calendar view options'
                 data-track-category='Calendar'
                 data-track-name='CALENDAR_VIEW_MENU'
-                className='h-7 w-7 rounded-lg shrink-0 text-muted-foreground hover:text-foreground'
+                className='rounded-lg shrink-0 text-muted-foreground hover:text-foreground'
               >
                 <ThreeDotsMenuVertical size={16} aria-hidden='true' />
               </Button>
@@ -341,13 +342,13 @@ const XyneCalendarSidebarHeader = memo(
           </DropdownMenu>
           <Button
             variant='ghost'
-            size='sm'
+            size='icon-sm'
             title='Close'
             aria-label='Close Calendar sidebar'
             onClick={() => xyneCalendarActor.send({ type: 'CLOSE' })}
             data-track-category='Calendar'
             data-track-name='CLOSE_CALENDAR_SIDEBAR'
-            className='h-7 w-7 rounded-lg shrink-0 text-muted-foreground hover:text-foreground'
+            className='rounded-lg shrink-0 text-muted-foreground hover:text-foreground'
           >
             <MultipleCrossCancelDefault size={16} aria-hidden='true' />
           </Button>
@@ -356,25 +357,25 @@ const XyneCalendarSidebarHeader = memo(
         <div className='relative z-10 flex h-14 items-center gap-1.5 border-b border-border px-3 shadow-xs '>
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon-sm'
             title={`Previous ${viewMode}`}
             aria-label={`Previous ${viewMode}`}
             onClick={onPreviousDay}
             data-track-category='Calendar'
             data-track-name='PREVIOUS_DAY'
-            className='size-7 rounded-lg'
+            className='rounded-lg'
           >
             <ChevronLeft className='size-4' strokeWidth={2} aria-hidden='true' />
           </Button>
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon-sm'
             title={`Next ${viewMode}`}
             aria-label={`Next ${viewMode}`}
             onClick={onNextDay}
             data-track-category='Calendar'
             data-track-name='NEXT_DAY'
-            className='size-7 rounded-lg'
+            className='rounded-lg'
           >
             <ChevronRight className='size-4' strokeWidth={2} aria-hidden='true' />
           </Button>
@@ -395,7 +396,7 @@ const XyneCalendarSidebarHeader = memo(
 
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={onToday}
             disabled={isViewingCurrentPeriod}
             data-track-category='Calendar'

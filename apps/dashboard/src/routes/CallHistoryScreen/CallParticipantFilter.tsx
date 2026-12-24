@@ -65,6 +65,7 @@ export function CallParticipantFilter({
   if (options.length === 0) {
     return (
       <Button
+        size='lg'
         type='button'
         variant='outline'
         disabled
@@ -92,6 +93,7 @@ export function CallParticipantFilter({
       trackName='toggle_participant_filter'
       trigger={
         <Button
+          size='lg'
           type='button'
           variant='outline'
           className={cn(

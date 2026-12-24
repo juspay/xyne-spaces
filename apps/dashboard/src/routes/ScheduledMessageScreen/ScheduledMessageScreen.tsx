@@ -153,6 +153,7 @@ const ScheduledMessageScreen = (): ReactElement => {
               </p>
             </div>
             <Button
+              size='lg'
               onClick={handleCreateClick}
               data-track-category='scheduled-message'
               data-track-name='CreateScheduledMessage'

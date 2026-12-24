@@ -69,10 +69,10 @@ function CanvasMathBlock(props: {
               <div className='flex items-center gap-1 rounded-lg border border-border bg-background/90 p-1 shadow-xs backdrop-blur-xs'>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   type='button'
                   onClick={toggleEditing}
-                  className='flex items-center size-7'
+                  className='flex items-center'
                   title='Edit source'
                   aria-label='Edit source'
                   data-track-category='CANVAS'
@@ -82,10 +82,10 @@ function CanvasMathBlock(props: {
                 </Button>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   type='button'
                   onClick={props.onRemove}
-                  className='flex items-center size-7'
+                  className='flex items-center'
                   title='Delete'
                   aria-label='Delete'
                   data-track-category='CANVAS'
@@ -114,10 +114,10 @@ function CanvasMathBlock(props: {
         {renderable && (
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={() => setEditing(false)}
-            className='absolute right-2 top-2 z-10 flex items-center size-6'
+            className='absolute right-2 top-2 z-10 flex items-center'
             title='Done editing'
             aria-label='Done editing'
             data-track-category='CANVAS'

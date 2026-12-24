@@ -167,6 +167,7 @@ export function AgentKeysDialog({
       footer={
         form === null ? (
           <Button
+            size='lg'
             variant='ghost'
             onClick={() => onOpenChange(false)}
             className='h-auto rounded-xl px-3 py-2.5 text-[15px]'
@@ -178,6 +179,7 @@ export function AgentKeysDialog({
         ) : (
           <>
             <Button
+              size='lg'
               variant='ghost'
               onClick={reset}
               disabled={saving}
@@ -188,6 +190,7 @@ export function AgentKeysDialog({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='secondary'
               onClick={() => void submit()}
               loading={saving}
@@ -245,7 +248,7 @@ export function AgentKeysDialog({
                       <Button
                         type='button'
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-sm'
                         onClick={() => {
                           setEditingProvider(entry.provider);
                           setForm(formFromCredential(entry));
@@ -253,20 +256,18 @@ export function AgentKeysDialog({
                         aria-label={`Edit ${label(entry.provider)} credential`}
                         data-track-category='Claw Agents'
                         data-track-name='Agent detail v2: edit agent key'
-                        className='size-7'
                       >
                         <PencilEditLine className='size-4' aria-hidden />
                       </Button>
                       <Button
                         type='button'
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-sm'
                         onClick={() => void remove(entry.provider)}
                         disabled={removing}
                         aria-label={`Remove ${label(entry.provider)} credential`}
                         data-track-category='Claw Agents'
                         data-track-name='Agent detail v2: remove agent key'
-                        className='size-7'
                       >
                         {removing ? (
                           <Loader2 className='size-4 animate-spin' aria-hidden />
@@ -299,7 +300,7 @@ export function AgentKeysDialog({
                 }}
                 data-track-category='Claw Agents'
                 data-track-name='Agent detail v2: add agent key'
-                className='overflow-hidden flex shrink-0 items-center gap-1.5 h-7'
+                className='overflow-hidden flex shrink-0 items-center gap-1.5'
               >
                 <span className='max-w-[200px] truncate text-sm font-medium leading-5 text-foreground/80'>
                   {label(provider)}

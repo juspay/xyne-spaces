@@ -170,6 +170,7 @@ export function SdlcHubDialog({
 
         <div className='flex justify-end gap-2 border-t border-border px-6 py-3.5'>
           <Button
+            size='lg'
             type='button'
             variant='outline'
             onClick={() => onOpenChange(false)}
@@ -179,6 +180,7 @@ export function SdlcHubDialog({
             Cancel
           </Button>
           <Button
+            size='lg'
             type='submit'
             loading={busy}
             disabled={!name || nameError !== null || !activeProjectId}

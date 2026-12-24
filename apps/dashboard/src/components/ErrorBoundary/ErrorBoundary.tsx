@@ -84,6 +84,7 @@ const ErrorUI = ({ error, errorInfo }: ErrorFallbackProps): ReactElement => {
         )}
 
         <Button
+          size='lg'
           variant='secondary'
           onClick={handleBackToHome}
           className='flex items-center gap-2 shrink-0 text-sm text-white bg-gray-900 hover:bg-gray-800'

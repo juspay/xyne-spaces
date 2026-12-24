@@ -24,6 +24,7 @@ export function CursorPager({
       <span>Page {pages.page}</span>
       <div className='flex items-center gap-2'>
         <Button
+          size='lg'
           type='button'
           variant='outline'
           onClick={pages.prev}
@@ -36,6 +37,7 @@ export function CursorPager({
           Prev
         </Button>
         <Button
+          size='lg'
           type='button'
           variant='outline'
           onClick={() => {

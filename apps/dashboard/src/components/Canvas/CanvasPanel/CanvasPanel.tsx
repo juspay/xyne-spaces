@@ -362,9 +362,9 @@ const CanvasPanel = (): ReactElement => {
         <Tooltip content='Show canvases' side='bottom' delayDuration={300}>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
-            className='flex shrink-0 items-center justify-center size-7'
+            className='flex shrink-0 items-center justify-center'
             style={APP_NO_DRAG_STYLE}
             onClick={expandCanvasSidebar}
             aria-label='Show canvases panel'
@@ -397,9 +397,9 @@ const CanvasPanel = (): ReactElement => {
               <Tooltip content='Hide canvases' side='bottom' delayDuration={300}>
                 <Button
                   variant='ghost'
-                  size='inline'
+                  size='icon-sm'
                   type='button'
-                  className='dark:hover:bg-sidebar-accent size-7 flex items-center justify-center rounded-lg border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-40 disabled:pointer-events-auto disabled:cursor-not-allowed'
+                  className='dark:hover:bg-sidebar-accent flex items-center justify-center rounded-lg border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-40 disabled:pointer-events-auto disabled:cursor-not-allowed'
                   onClick={collapseCanvasSidebar}
                   aria-label='Hide canvases panel'
                   data-track-category='CANVAS'
@@ -411,9 +411,9 @@ const CanvasPanel = (): ReactElement => {
               <Tooltip content='New canvas' side='bottom' delayDuration={300}>
                 <Button
                   variant='ghost'
-                  size='inline'
+                  size='icon-sm'
                   type='button'
-                  className='dark:hover:bg-sidebar-accent size-7 flex items-center justify-center rounded-lg border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-40 disabled:pointer-events-auto disabled:cursor-not-allowed'
+                  className='dark:hover:bg-sidebar-accent flex items-center justify-center rounded-lg border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-40 disabled:pointer-events-auto disabled:cursor-not-allowed'
                   onClick={() => void handleCreateCanvas()}
                   disabled={isCreatingCanvas}
                   aria-label='New Canvas'
@@ -431,9 +431,9 @@ const CanvasPanel = (): ReactElement => {
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-sm'
                     type='button'
-                    className='flex items-center justify-center size-7'
+                    className='flex items-center justify-center'
                     aria-label='Canvas list options'
                     data-track-category='CANVAS'
                     data-track-name='CANVAS_LIST_OPTIONS_MENU'

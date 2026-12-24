@@ -236,7 +236,7 @@ export const HtmlPreviewCard: React.FC<HtmlPreviewCardProps> = ({
         </div>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={e => {
             e.stopPropagation();
@@ -244,7 +244,7 @@ export const HtmlPreviewCard: React.FC<HtmlPreviewCardProps> = ({
           }}
           data-track-category='MESSAGE_ATTACHMENT'
           data-track-name='OPEN_HTML_PREVIEW'
-          className='flex shrink-0 items-center justify-center size-6'
+          className='flex shrink-0 items-center justify-center'
           title='Open preview'
           aria-label={`Open ${fileName}`}
         >

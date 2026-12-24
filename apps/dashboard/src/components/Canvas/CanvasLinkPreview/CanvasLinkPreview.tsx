@@ -42,9 +42,9 @@ export const CanvasLinkPreview: React.FC<CanvasLinkPreviewProps> = ({ canvas, on
       {/* Remove Button */}
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         onClick={onRemove}
-        className='shrink-0 size-6'
+        className='shrink-0'
         aria-label='Remove canvas attachment'
         data-testid='canvas-link-preview-remove'
         data-track-category='CANVAS'

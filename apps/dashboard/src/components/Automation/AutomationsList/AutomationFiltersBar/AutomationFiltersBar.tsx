@@ -392,7 +392,7 @@ export function AutomationFiltersBar({
       {active && (
         <Button
           variant='ghost'
-          size='sm'
+          size='default'
           onClick={() => {
             onChange(DEFAULT_AUTOMATION_FILTERS);
             onClearQuery();

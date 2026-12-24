@@ -969,12 +969,11 @@ export const TicketListView = function TicketListView({
               trigger={
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   type='button'
                   aria-label='Selection options'
                   data-track-category='Support'
                   data-track-name='SelectAllMenu'
-                  className='size-5'
                 >
                   <ChevronDown className='size-3.5' size={14} />
                 </Button>
@@ -1011,27 +1010,27 @@ export const TicketListView = function TicketListView({
           <span className='text-sm text-muted-foreground px-1'>{rangeLabel}</span>
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={goToPrevPage}
             disabled={pageIndex === 0}
             aria-label='Previous page'
             data-track-category='Support'
             data-track-name='PaginationPrev'
-            className='rounded-full size-7'
+            className='rounded-full'
           >
             <ChevronLeft className='size-3.5' size={14} />
           </Button>
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={goToNextPage}
             disabled={isLastPage}
             aria-label='Next page'
             data-track-category='Support'
             data-track-name='PaginationNext'
-            className='rounded-full size-7'
+            className='rounded-full'
           >
             <ChevronRight className='size-3.5' size={14} />
           </Button>

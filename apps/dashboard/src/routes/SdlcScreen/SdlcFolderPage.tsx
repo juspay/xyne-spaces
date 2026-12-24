@@ -715,11 +715,11 @@ function AddMenu(props: {
       trigger={
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           title='Add to this folder'
           aria-label='Add to this folder'
-          className='flex shrink-0 items-center justify-center size-6'
+          className='flex shrink-0 items-center justify-center'
           data-track-category='SdlcHub'
           data-track-name='FolderPageAddOpened'
         >
@@ -1521,12 +1521,12 @@ export function SdlcFolderPage(props: {
           {canBrowse && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               title='New browsing tab — look things up without saving them'
               aria-label='New browsing tab'
               onClick={openBrowsingTab}
-              className='flex shrink-0 items-center justify-center size-7'
+              className='flex shrink-0 items-center justify-center'
               data-track-category='SdlcHub'
               data-track-name='ScratchBrowserOpened'
             >
@@ -2037,13 +2037,13 @@ export function SdlcFolderPage(props: {
             {/* Leads, for the same reason the hub sidebar's does. */}
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               title={explorerCollapsed ? 'Show explorer' : 'Hide explorer'}
               aria-label={explorerCollapsed ? 'Show explorer' : 'Hide explorer'}
               aria-expanded={!explorerCollapsed}
               onClick={() => setUserPreference('sdlcExplorerCollapsed', !explorerCollapsed)}
-              className='-ml-1 flex shrink-0 items-center justify-center size-6'
+              className='-ml-1 flex shrink-0 items-center justify-center'
               data-track-category='SdlcHub'
               data-track-name='ExplorerCollapsed'
             >
@@ -2210,6 +2210,7 @@ function LinkCard({ link }: { link: SdlcLinkItem }): ReactElement {
         </p>
       )}
       <Button
+        size='lg'
         variant='default'
         type='button'
         onClick={event => openFromTab(link.url, event)}
@@ -2344,6 +2345,7 @@ function HomePageSetting(props: {
         </span>
         <span aria-hidden='true'> · </span>
         <Button
+          size='lg'
           variant='ghost'
           type='button'
           onClick={() => {
@@ -2399,7 +2401,7 @@ function HomePageSetting(props: {
         />
         <Button
           variant='secondary'
-          size='sm'
+          size='default'
           type='submit'
           className='transition-opacity bg-foreground text-[12.5px] text-background'
           data-track-category='SdlcHub'
@@ -2410,7 +2412,7 @@ function HomePageSetting(props: {
         <Button
           className='text-[12.5px]'
           variant='ghost'
-          size='sm'
+          size='default'
           type='button'
           onClick={() => setEditing(null)}
           data-track-category='SdlcHub'
@@ -2538,6 +2540,7 @@ function BrowserStartPage(props: {
               const host = hostOf(tab.url);
               return (
                 <Button
+                  size='lg'
                   variant='ghost'
                   key={tab.id}
                   type='button'

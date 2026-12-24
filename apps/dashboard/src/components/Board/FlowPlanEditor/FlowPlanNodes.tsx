@@ -282,12 +282,11 @@ const PlanNodeCard: React.FC<NodeProps<PlanNodeData>> = ({ data, selected }) => 
                 </button>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   type='button'
                   onClick={onDelete}
                   data-track-category='flow_plan_editor'
                   data-track-name='delete_step'
-                  className='size-6'
                   title='Delete step'
                   aria-label='Delete step'
                 >
@@ -464,25 +463,23 @@ const DecisionNodeCard: React.FC<NodeProps<DecisionNodeData>> = ({ data, selecte
           <>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               aria-label='Configure decision'
               onClick={data.onConfigure}
               data-track-category='flow_plan_editor'
               data-track-name='configure_decision'
-              className='size-6'
             >
               <Settings2 className='size-3' size={12} />
             </Button>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               aria-label='Delete decision'
               onClick={data.onDelete}
               data-track-category='flow_plan_editor'
               data-track-name='delete_decision'
-              className='size-6'
             >
               <Trash2 className='size-3' size={12} />
             </Button>

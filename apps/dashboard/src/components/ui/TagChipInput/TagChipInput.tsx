@@ -57,12 +57,11 @@ export const TagChipInput: React.FC<TagChipInputProps> = ({
           {!disabled && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={() => removeTag(index)}
               data-track-category='ENTITY_PICKER'
               data-track-name='REMOVE_TAG_CHIP'
-              className='size-5'
               aria-label={`Remove ${tag}`}
             >
               <X className='size-3' size={12} />

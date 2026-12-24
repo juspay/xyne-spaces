@@ -499,6 +499,7 @@ const ConfluenceMigrationScreen = (): ReactElement => {
             <div className='border-t border-border/70 px-5 py-4'>
               <div className='flex flex-wrap items-center gap-2'>
                 <Button
+                  size='lg'
                   onClick={() => void handlePreview()}
                   data-track-category='confluence_migration'
                   data-track-name='PREVIEW_MIGRATION'
@@ -511,6 +512,7 @@ const ConfluenceMigrationScreen = (): ReactElement => {
                       : 'Load Preview'}
                 </Button>
                 <Button
+                  size='lg'
                   variant='outline'
                   onClick={() => setIsHistoryModalOpen(true)}
                   data-track-category='confluence_migration'
@@ -652,6 +654,7 @@ const ConfluenceMigrationScreen = (): ReactElement => {
                     canvases.
                   </p>
                   <Button
+                    size='lg'
                     onClick={() => {
                       setMigrationPhase('migrate');
                       void handleImport();

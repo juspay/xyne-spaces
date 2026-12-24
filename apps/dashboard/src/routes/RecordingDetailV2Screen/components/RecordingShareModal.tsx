@@ -260,7 +260,7 @@ export const RecordingShareModal: React.FC<RecordingShareModalProps> = ({
           controls WHO the URL works for, not whether a URL exists. */}
       <div className='flex justify-end'>
         <Button
-          size='sm'
+          size='default'
           variant='ghost'
           type='button'
           onClick={() => void handleCopyLink()}

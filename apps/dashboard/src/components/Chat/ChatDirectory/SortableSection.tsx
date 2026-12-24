@@ -121,9 +121,9 @@ const SortableSection = ({
           <DropdownMenuTrigger asChild>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               className={cn(
-                'mr-0.5 size-6 shrink-0 transition-opacity ease-in-out duration-300',
+                'mr-0.5 shrink-0 transition-opacity ease-in-out duration-300',
                 menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
               )}
               aria-label={`${section.name} section options`}

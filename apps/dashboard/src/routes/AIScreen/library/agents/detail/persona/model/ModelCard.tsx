@@ -178,13 +178,13 @@ export function ModelCard({ agent, canEdit }: { agent: Agent; canEdit: boolean }
           {canEdit && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={() => setOrderOpen(true)}
               aria-label='Edit provider order'
               data-track-category='Claw Agents'
               data-track-name='Agent detail v2: edit provider order'
-              className='flex shrink-0 items-center justify-center size-7'
+              className='flex shrink-0 items-center justify-center'
             >
               <PencilEditLine className='size-4' aria-hidden />
             </Button>

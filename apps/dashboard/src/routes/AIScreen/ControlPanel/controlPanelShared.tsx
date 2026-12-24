@@ -315,7 +315,7 @@ export const CopyableId = ({ id, what }: { id: string; what: string }): ReactEle
     <span className='truncate font-mono text-[11px] text-muted-foreground'>{id}</span>
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon-xs'
       type='button'
       aria-label={`Copy ${what}`}
       title={`Copy ${what}`}
@@ -328,7 +328,7 @@ export const CopyableId = ({ id, what }: { id: string; what: string }): ReactEle
       }}
       data-track-category={TRACK}
       data-track-name='copy-id'
-      className='-my-1 inline-flex shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/name:opacity-100 focus-visible:opacity-100 size-6'
+      className='-my-1 inline-flex shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/name:opacity-100 focus-visible:opacity-100'
     >
       <CopyDefault className='size-3' aria-hidden />
     </Button>
@@ -761,7 +761,7 @@ export const EmptyState = ({
     {onClear && (
       <Button
         variant='outline'
-        size='sm'
+        size='default'
         onClick={onClear}
         data-track-category={TRACK}
         data-track-name='empty-clear-filters'
@@ -787,7 +787,7 @@ export const ErrorState = ({
     {error?.message && <p className='max-w-md text-xs text-muted-foreground'>{error.message}</p>}
     <Button
       variant='outline'
-      size='sm'
+      size='default'
       onClick={onRetry}
       data-track-category={TRACK}
       data-track-name='retry-query'

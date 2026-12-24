@@ -1181,8 +1181,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                       {googlePlayApplications.length > 1 && (
                         <Button
                           variant='ghost'
-                          size='iconSm'
-                          className='size-4'
+                          size='icon-xs'
                           type='button'
                           onClick={() =>
                             setGooglePlayApplications(applications =>
@@ -1368,7 +1367,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                     {appStoreApplications.length > 1 && (
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xs'
                         type='button'
                         onClick={() =>
                           setAppStoreApplications(applications =>
@@ -1377,7 +1376,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                             ),
                           )
                         }
-                        className='mt-2 size-4'
+                        className='mt-2'
                         aria-label={`Remove application ${index + 1}`}
                         data-track-category='ADD_CHANNEL_FORM'
                         data-track-name='REMOVE_APP_STORE_APPLICATION'
@@ -1781,7 +1780,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
         {onCancel && (
           <Button
             variant='outline'
-            size='default'
+            size='lg'
             type='button'
             onClick={e => {
               e.preventDefault();
@@ -1801,7 +1800,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
           <span className={cn('inline-flex', isSubmitDisabled && 'cursor-not-allowed')}>
             <Button
               variant='default'
-              size='default'
+              size='lg'
               loading={loading || false}
               type='submit'
               disabled={isSubmitDisabled}

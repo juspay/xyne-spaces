@@ -228,6 +228,7 @@ const CreateCollectionModal = ({
         {/* Submit Button */}
         <div className='flex justify-end gap-2 mt-3'>
           <Button
+            size='lg'
             type='submit'
             disabled={!canSubmit}
             loading={isCreating}

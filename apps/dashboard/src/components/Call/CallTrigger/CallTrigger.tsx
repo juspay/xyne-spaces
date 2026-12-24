@@ -137,7 +137,7 @@ export const CallTrigger: React.FC<CallTriggerProps> = ({
                 ? 'outline'
                 : 'ghost'
           }
-          size='iconSm'
+          size={!isMobile && !usesCustomTriggerStyle ? 'icon-sm' : 'icon'}
           onClick={handleButtonClick}
           disabled={isAlone || isNotMember}
           aria-label={tooltipContent}
@@ -155,8 +155,6 @@ export const CallTrigger: React.FC<CallTriggerProps> = ({
             participantCount,
           })}
           className={cn(
-            // Desktop default: matches the other header action buttons (28px ghost)
-            !isMobile && !usesCustomTriggerStyle && 'size-7',
             // Desktop custom trigger: keep the bordered pill
             !isMobile && usesCustomTriggerStyle && 'h-full w-full p-2',
             // Mobile: floating rounded button

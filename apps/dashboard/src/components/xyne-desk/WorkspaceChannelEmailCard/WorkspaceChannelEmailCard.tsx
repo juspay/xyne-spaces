@@ -73,7 +73,7 @@ export const WorkspaceChannelEmailCard = (): ReactElement => {
             {isConfigured ? (
               <Button
                 variant='secondary'
-                size='sm'
+                size='default'
                 onClick={() => handleConnect(provider)}
                 data-track-category='workspace-channel-email'
                 data-track-name='reconnect'
@@ -84,7 +84,7 @@ export const WorkspaceChannelEmailCard = (): ReactElement => {
               <>
                 <Button
                   variant='secondary'
-                  size='sm'
+                  size='default'
                   onClick={() => handleConnect('google')}
                   data-track-category='workspace-channel-email'
                   data-track-name='setup-google'
@@ -100,7 +100,7 @@ export const WorkspaceChannelEmailCard = (): ReactElement => {
                 </Button>
                 <Button
                   variant='secondary'
-                  size='sm'
+                  size='default'
                   onClick={() => handleConnect('microsoft')}
                   data-track-category='workspace-channel-email'
                   data-track-name='setup-microsoft'

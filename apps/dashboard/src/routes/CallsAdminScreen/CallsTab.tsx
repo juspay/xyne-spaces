@@ -380,7 +380,7 @@ export function CallsTab({ scope }: { scope: CallAdminListScope }): ReactElement
                     <Button
                       type='button'
                       variant='ghost'
-                      size='iconSm'
+                      size='icon'
                       disabled={runAction.isPending}
                       aria-label={`Actions for ${call.title || 'untitled call'}`}
                       className={cn(

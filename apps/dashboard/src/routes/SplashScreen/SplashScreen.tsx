@@ -64,6 +64,7 @@ const SplashLoadingScreen = ({
                   Finish Google sign-in in your browser, then return to the app. If the browser
                   didn&apos;t open or was closed,{' '}
                   <Button
+                    size='lg'
                     variant='link'
                     onClick={onRetry}
                     className='inline'

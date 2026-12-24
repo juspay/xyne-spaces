@@ -894,7 +894,7 @@ export function SdlcFileList(props: {
       trigger={
         <Button
           variant='secondary'
-          size='iconSm'
+          size='icon'
           type='button'
           aria-label='New'
           className='transition-opacity size-[30px] bg-foreground text-background hover:bg-foreground/90'
@@ -1115,11 +1115,10 @@ export function SdlcFileList(props: {
       <DropdownMenuTrigger asChild>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           title='More'
           aria-label={`More for ${row.name}`}
-          className='size-7'
           data-track-category='SdlcHub'
           data-track-name='FilesRowMenuOpened'
         >
@@ -1173,7 +1172,7 @@ export function SdlcFileList(props: {
           <Button
             className='size-[30px]'
             variant='outline'
-            size='iconSm'
+            size='icon'
             type='button'
             aria-label={`Open ${here.name} in the editor`}
             onClick={event => props.onOpenFolderPage({ id: here.id, name: here.name }, event)}
@@ -1211,7 +1210,7 @@ export function SdlcFileList(props: {
           <div className='flex h-[30px] shrink-0 items-center rounded-lg border border-border'>
             <Button
               variant='ghost'
-              size='lg'
+              size='xl'
               type='button'
               onClick={paste}
               disabled={pasteBlocked !== null}
@@ -1226,7 +1225,7 @@ export function SdlcFileList(props: {
             </Button>
             <Button
               variant='outline'
-              size='iconLg'
+              size='icon-xl'
               type='button'
               onClick={() => setClipboard(null)}
               title='Cancel the cut'
@@ -1626,7 +1625,7 @@ export function SdlcFileList(props: {
             <span className='h-5 w-px bg-border' aria-hidden='true' />
             {selectedRows.length === 1 && selectedRows[0] && (
               <Button
-                size='sm'
+                size='default'
                 variant='ghost'
                 onClick={() => {
                   const [only] = selectedRows;
@@ -1640,7 +1639,7 @@ export function SdlcFileList(props: {
               </Button>
             )}
             <Button
-              size='sm'
+              size='default'
               variant='ghost'
               onClick={() => cut(selectedRows)}
               title='Cut, then paste in another folder'
@@ -1654,7 +1653,7 @@ export function SdlcFileList(props: {
             </Button>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon'
               type='button'
               onClick={clearSelection}
               title='Clear selection (Esc)'

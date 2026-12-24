@@ -188,13 +188,13 @@ export function AgentPreviewPersonaTab({ agent, editor }: AgentPreviewEditablePr
             {editable && (
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 type='button'
                 onClick={(): void => setOrderOpen(true)}
                 aria-label='Edit provider order'
                 data-track-category='AGENT_ARTIFACT'
                 data-track-name='EDIT_DRAFT_PROVIDER_ORDER'
-                className='flex shrink-0 items-center justify-center size-7'
+                className='flex shrink-0 items-center justify-center'
               >
                 <PencilEditLine className='size-4' aria-hidden />
               </Button>

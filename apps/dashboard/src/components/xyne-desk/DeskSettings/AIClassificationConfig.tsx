@@ -209,7 +209,7 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
           </label>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             aria-label='Prompt guide'
             aria-expanded={showPromptGuide}
@@ -455,7 +455,7 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
                     </Button>
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon'
                       type='button'
                       onClick={() => handleDeleteRule(mapping.id)}
                       title='Delete rule'
@@ -538,6 +538,7 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
 
             <div className='flex items-center justify-end gap-2'>
               <Button
+                size='lg'
                 variant='outline'
                 type='button'
                 onClick={() => {
@@ -552,7 +553,7 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
                 Cancel
               </Button>
               <Button
-                size='sm'
+                size='default'
                 variant='default'
                 type='button'
                 onClick={handleAddRule}

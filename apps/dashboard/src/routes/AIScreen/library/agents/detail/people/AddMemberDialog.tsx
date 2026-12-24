@@ -70,6 +70,7 @@ export function AddMemberDialog({
       testId='add-member-dialog'
       footer={
         <Button
+          size='lg'
           variant='ghost'
           onClick={() => onOpenChange(false)}
           className='h-auto rounded-xl px-3 py-2.5 text-[15px]'
@@ -129,6 +130,7 @@ export function AddMemberDialog({
               detail={candidate.email}
               trailing={
                 <Button
+                  size='lg'
                   variant='secondary'
                   onClick={() => onAdd(candidate, role)}
                   disabled={saving}

@@ -73,7 +73,7 @@ export function MobileCallHeader({
             onToggleMic();
           }}
           variant='ghost'
-          size='icon'
+          size='icon-lg'
           className={cn(
             'shrink-0 hover:bg-muted rounded-full',
             isMicEnabled ? 'bg-muted' : 'bg-destructive/10 hover:bg-destructive/20',
@@ -93,6 +93,7 @@ export function MobileCallHeader({
 
         {/* Center: Call Info */}
         <Button
+          size='lg'
           onClick={onExpand}
           variant='ghost'
           className='flex flex-col items-center justify-center flex-1 min-w-0 mx-3 h-auto py-0 hover:bg-muted rounded-full'
@@ -112,7 +113,7 @@ export function MobileCallHeader({
             onDisconnect();
           }}
           variant='destructive'
-          size='icon'
+          size='icon-lg'
           className='shrink-0 rounded-full'
           title='End call'
           aria-label='End call'

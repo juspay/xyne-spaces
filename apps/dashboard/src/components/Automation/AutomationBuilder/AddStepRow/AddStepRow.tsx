@@ -55,13 +55,13 @@ export function AddStepRow({
           <Button
             type='button'
             variant='outline'
-            size='iconSm'
+            size={variant === 'full' ? 'icon' : 'icon-xs'}
             aria-label='Add step'
             aria-haspopup='listbox'
             aria-expanded={open}
             data-track-category='automation-builder'
             data-track-name='add-step-open'
-            className={cn('rounded-full', variant === 'full' ? 'size-8' : 'size-6')}
+            className='rounded-full'
           >
             <Plus className={variant === 'full' ? 'size-4' : 'size-3'} aria-hidden='true' />
           </Button>

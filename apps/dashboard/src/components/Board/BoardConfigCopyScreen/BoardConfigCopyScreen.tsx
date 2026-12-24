@@ -365,7 +365,7 @@ const BoardConfigCopyScreen = ({
             {step === 'remap' && (
               <Button
                 variant='ghost'
-                size='sm'
+                size='default'
                 onClick={() => setStep('select')}
                 data-track-category='BOARD_CONFIG_COPY'
                 data-track-name='BACK_TO_SELECT_STEP'
@@ -380,7 +380,7 @@ const BoardConfigCopyScreen = ({
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             onClick={handleClose}
             data-track-category='BOARD_CONFIG_COPY'
             data-track-name='CLOSE_MODAL'
@@ -510,6 +510,7 @@ const BoardConfigCopyScreen = ({
         <footer className='flex items-center justify-end gap-2 px-4 py-3 border-t border-border shrink-0'>
           {step === 'result' ? (
             <Button
+              size='lg'
               variant='secondary'
               onClick={() => {
                 onDone?.();
@@ -523,6 +524,7 @@ const BoardConfigCopyScreen = ({
           ) : (
             <>
               <Button
+                size='lg'
                 variant='secondary'
                 onClick={handleClose}
                 data-track-category='BOARD_CONFIG_COPY'
@@ -532,6 +534,7 @@ const BoardConfigCopyScreen = ({
               </Button>
               {step === 'select' && (
                 <Button
+                  size='lg'
                   onClick={() => void handleContinueFromSelect()}
                   data-track-category='BOARD_CONFIG_COPY'
                   data-track-name='CONTINUE_FROM_SELECT'
@@ -542,6 +545,7 @@ const BoardConfigCopyScreen = ({
               )}
               {step === 'remap' && (
                 <Button
+                  size='lg'
                   onClick={() => void handleContinueFromRemap()}
                   data-track-category='BOARD_CONFIG_COPY'
                   data-track-name='CONFIRM_COPY_CONFIG'

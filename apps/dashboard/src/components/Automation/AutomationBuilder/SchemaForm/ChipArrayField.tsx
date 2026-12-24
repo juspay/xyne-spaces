@@ -57,7 +57,7 @@ export function ChipArrayField({
           <span className='break-all'>{item}</span>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={e => {
               e.stopPropagation();
@@ -65,7 +65,7 @@ export function ChipArrayField({
             }}
             data-track-category='automation-builder'
             data-track-name='chip-array-remove'
-            className='ml-0.5 size-4 rounded-full'
+            className='ml-0.5 rounded-full'
             aria-label={`Remove ${item}`}
           >
             <X className='size-3' />

@@ -193,9 +193,9 @@ export const FlowScreenManager: React.FC<FlowScreenManagerProps> = ({
                   {hasMultiplePopups && (
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon-xs'
                       onClick={goBack}
-                      className='mr-1 size-5'
+                      className='mr-1'
                       aria-label='Back'
                       data-track-category='flow'
                       data-track-name='back-popup'
@@ -209,9 +209,8 @@ export const FlowScreenManager: React.FC<FlowScreenManagerProps> = ({
                 </div>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   onClick={closePopup}
-                  className='size-5'
                   aria-label='Close'
                   data-track-category='flow'
                   data-track-name='close-popup'

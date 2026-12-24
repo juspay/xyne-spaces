@@ -31,6 +31,7 @@ export function CanvasCommentDeleteDialog({
         </p>
         <div className='flex justify-end gap-3'>
           <Button
+            size='lg'
             variant='secondary'
             onClick={onCancel}
             data-track-category='CANVAS'
@@ -39,6 +40,7 @@ export function CanvasCommentDeleteDialog({
             Cancel
           </Button>
           <Button
+            size='lg'
             variant='destructive'
             onClick={onConfirm}
             data-track-category='CANVAS'

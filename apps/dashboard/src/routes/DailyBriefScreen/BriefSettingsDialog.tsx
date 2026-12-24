@@ -178,6 +178,7 @@ export function BriefSettingsDialog({
           )}
           <div className='flex items-center justify-end gap-3 pt-2'>
             <Button
+              size='lg'
               type='button'
               variant='outline'
               onClick={() => onOpenChange(false)}
@@ -189,6 +190,7 @@ export function BriefSettingsDialog({
               Cancel
             </Button>
             <Button
+              size='lg'
               type='button'
               variant='outline'
               onClick={() => void handleSaveAndRegenerate()}
@@ -200,6 +202,7 @@ export function BriefSettingsDialog({
               Save & regenerate
             </Button>
             <Button
+              size='lg'
               type='button'
               onClick={() => void handleSave()}
               disabled={loading || saving || overLimit}

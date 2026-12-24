@@ -119,6 +119,7 @@ const LaunchScreen = (): ReactElement => {
             <span className='text-slate-600 text-sm'>
               or{' '}
               <Button
+                size='lg'
                 variant='link'
                 onClick={() => {
                   void navigate(targetPath, { replace: true });

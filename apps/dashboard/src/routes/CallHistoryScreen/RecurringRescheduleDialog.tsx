@@ -151,6 +151,7 @@ const RecurringRescheduleDialog = ({
 
           <div className='mt-4 flex justify-end gap-2'>
             <Button
+              size='lg'
               variant='outline'
               onClick={onCancel}
               data-track-category='CALLS'
@@ -159,6 +160,7 @@ const RecurringRescheduleDialog = ({
               Keep original
             </Button>
             <Button
+              size='lg'
               onClick={() => onConfirm(notifyByEmail)}
               data-track-category='CALLS'
               data-track-name='recurring-reschedule-confirm'

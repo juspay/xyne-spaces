@@ -126,7 +126,7 @@ export function SdlcReleaseServices({
             {/* {detectButton('default')} */}
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={addService}
               data-track-category={TRACK_CATEGORY}
               data-track-name='ServiceAddedManually'
@@ -149,7 +149,7 @@ export function SdlcReleaseServices({
         {/* {detectButton('ghost')} */}
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           onClick={addService}
           data-track-category={TRACK_CATEGORY}
           data-track-name='ServiceAdded'
@@ -345,7 +345,7 @@ function ServiceRow({
             {!service.showPaths && (
               <Button
                 variant='ghost'
-                size='sm'
+                size='default'
                 onClick={() => onChange({ showPaths: true })}
                 className='-ml-2 font-normal text-foreground/70'
                 data-track-category={TRACK_CATEGORY}
@@ -357,7 +357,7 @@ function ServiceRow({
             <span className='flex-1' />
             <Button
               variant='destructive'
-              size='sm'
+              size='default'
               onClick={onRemove}
               className='font-normal'
               data-track-category={TRACK_CATEGORY}
@@ -367,7 +367,7 @@ function ServiceRow({
             </Button>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={onToggle}
               data-track-category={TRACK_CATEGORY}
               data-track-name='ServiceDone'
@@ -418,11 +418,11 @@ function PathTagsInput({
             {value}
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               aria-label={`Remove ${value}`}
               onClick={() => onChange(values.filter(item => item !== value))}
-              className='flex items-center justify-center size-5'
+              className='flex items-center justify-center'
               data-track-category={TRACK_CATEGORY}
               data-track-name={`${trackName}Removed`}
             >

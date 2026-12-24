@@ -73,14 +73,14 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
               {tag}
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 aria-label={`Remove ${tag}`}
                 onClick={e => {
                   e.stopPropagation();
                   toggle(tag);
                 }}
-                className='rounded-full size-5'
+                className='rounded-full'
                 data-track-category='Tickets'
                 data-track-name='RemoveTag'
                 data-track-metadata={JSON.stringify({ tag })}

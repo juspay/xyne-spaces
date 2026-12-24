@@ -73,6 +73,7 @@ export const OverlayConfirm = ({ appId }: { appId: string }): ReactElement => {
         </p>
       </div>
       <Button
+        size='lg'
         variant='outline'
         type='button'
         onClick={revertOverlay}
@@ -82,7 +83,7 @@ export const OverlayConfirm = ({ appId }: { appId: string }): ReactElement => {
         Revert
       </Button>
       <Button
-        size='sm'
+        size='default'
         variant='default'
         type='button'
         onClick={keepOverlay}
@@ -121,7 +122,7 @@ export const OverlayControl = ({
         <DropdownMenuTrigger asChild>
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon'
             type='button'
             className={`rounded-full shadow-md ${running ? '' : 'opacity-60'}`}
             aria-label={`Overlay controls: ${title}${running ? '' : ' (paused)'}`}

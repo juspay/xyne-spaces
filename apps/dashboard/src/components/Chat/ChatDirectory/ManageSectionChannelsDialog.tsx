@@ -122,13 +122,13 @@ export const ManageSectionChannelsDialog = ({
         </div>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={onClose}
           aria-label='Close'
           data-track-category='CHAT_SIDEBAR'
           data-track-name='CLOSE_MANAGE_SECTION'
-          className='-mr-1 -mt-1 shrink-0 size-6'
+          className='-mr-1 -mt-1 shrink-0'
         >
           <X className='size-5' />
         </Button>
@@ -148,7 +148,7 @@ export const ManageSectionChannelsDialog = ({
         {filter && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={() => setFilter('')}
             className='shrink-0'
@@ -198,7 +198,7 @@ export const ManageSectionChannelsDialog = ({
         <Button
           type='button'
           variant='outline'
-          size='default'
+          size='lg'
           onClick={onClose}
           data-track-category='CHAT_SIDEBAR'
           data-track-name='CANCEL_MANAGE_SECTION_CHANNELS'
@@ -208,7 +208,7 @@ export const ManageSectionChannelsDialog = ({
         <Button
           type='button'
           variant='default'
-          size='default'
+          size='lg'
           onClick={handleSave}
           data-track-category='CHAT_SIDEBAR'
           data-track-name='SAVE_MANAGE_SECTION_CHANNELS'

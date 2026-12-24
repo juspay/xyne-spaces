@@ -156,12 +156,12 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({
                     {!disabled && (
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xs'
                         type='button'
                         onClick={e => handleRemovePill(option.value, e)}
                         data-track-category='ENTITY_PICKER'
                         data-track-name='REMOVE_SELECTED_PILL'
-                        className='ml-0.5 size-4 rounded-full'
+                        className='ml-0.5 rounded-full'
                         aria-label={`Remove ${option.label}`}
                       >
                         <svg

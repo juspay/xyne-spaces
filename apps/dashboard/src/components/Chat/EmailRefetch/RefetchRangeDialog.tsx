@@ -281,6 +281,7 @@ export const RefetchRangeDialog: React.FC<RefetchRangeDialogProps> = ({
         {/* Footer */}
         <div className='flex justify-end gap-2 pt-1'>
           <Button
+            size='lg'
             variant='outline'
             type='button'
             onClick={() => onOpenChange(false)}
@@ -291,6 +292,7 @@ export const RefetchRangeDialog: React.FC<RefetchRangeDialogProps> = ({
             Cancel
           </Button>
           <Button
+            size='lg'
             type='button'
             onClick={handleConfirm}
             disabled={isConfirmDisabled}

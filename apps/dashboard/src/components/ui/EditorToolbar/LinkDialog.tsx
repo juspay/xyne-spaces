@@ -125,12 +125,11 @@ export const LinkDialog: React.FC<LinkDialogProps> = ({
         </h2>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           aria-label='Close link dialog'
           onClick={() => setOpen(false)}
           data-track-category='EDITOR_TOOLBAR'
           data-track-name='CLOSE_LINK_DIALOG'
-          className='size-6'
         >
           <MultipleCrossCancelDefault className='size-4 h-4 w-4' />
         </Button>
@@ -161,6 +160,7 @@ export const LinkDialog: React.FC<LinkDialogProps> = ({
       <div className='flex items-center justify-between pt-2'>
         {isExistingLink && (
           <Button
+            size='lg'
             onClick={removeLink}
             data-track-category='EDITOR_TOOLBAR'
             data-track-name='REMOVE_LINK'
@@ -172,6 +172,7 @@ export const LinkDialog: React.FC<LinkDialogProps> = ({
         )}
         <div className='flex gap-2 ml-auto'>
           <Button
+            size='lg'
             onClick={() => setOpen(false)}
             data-track-category='EDITOR_TOOLBAR'
             data-track-name='CANCEL_LINK'
@@ -181,6 +182,7 @@ export const LinkDialog: React.FC<LinkDialogProps> = ({
             Cancel
           </Button>
           <Button
+            size='lg'
             variant='default'
             onClick={applyLink}
             data-track-category='EDITOR_TOOLBAR'

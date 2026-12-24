@@ -49,7 +49,7 @@ export function AboutAgentPanel({
       trigger={
         <Button
           variant='ghost'
-          size='sm'
+          size='default'
           type='button'
           aria-label={`About ${identity.name}`}
           title='About this agent'

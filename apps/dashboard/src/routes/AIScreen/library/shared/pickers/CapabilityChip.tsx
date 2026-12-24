@@ -81,7 +81,7 @@ export function CapabilityChip({
       </button>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon'
         type='button'
         onClick={onToggle}
         title={`Remove ${label}`}

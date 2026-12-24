@@ -22,7 +22,7 @@ export const CallButton = ({ channelId }: { channelId: string }): ReactElement |
     <Tooltip side='bottom' delayDuration={300} content='Call customer and log it to this ticket'>
       <Button
         variant='outline'
-        size='iconSm'
+        size='icon'
         type='button'
         className='flex shrink-0 items-center justify-center rounded-full shadow-md'
         aria-label='Call customer'

@@ -298,7 +298,7 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                     {onAskAI ? (
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-sm'
                         type='button'
                         aria-label={`Ask AI about ${e.name}`}
                         title='Ask AI'
@@ -306,7 +306,7 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                           ev.stopPropagation();
                           onAskAI(e);
                         }}
-                        className="focus-visible:opacity-100 [&_svg:not([class*='size-'])]:size-3.5 grid place-items-center opacity-0 group-hover:opacity-100 size-7"
+                        className="focus-visible:opacity-100 [&_svg:not([class*='size-'])]:size-3.5 grid place-items-center opacity-0 group-hover:opacity-100"
                         data-track-category='knowledge-base'
                         data-track-name='ask-ai-entry'
                       >
@@ -316,7 +316,7 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                     {onShare ? (
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-sm'
                         type='button'
                         aria-label={`Share ${e.name}`}
                         title='Share'
@@ -324,7 +324,7 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                           ev.stopPropagation();
                           onShare(e);
                         }}
-                        className='focus-visible:opacity-100 grid place-items-center opacity-0 group-hover:opacity-100 size-7'
+                        className='focus-visible:opacity-100 grid place-items-center opacity-0 group-hover:opacity-100'
                         data-track-category='knowledge-base'
                         data-track-name='share-entry'
                       >
@@ -334,7 +334,7 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                     {onRename ? (
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-sm'
                         type='button'
                         aria-label={`Rename ${e.name}`}
                         title='Rename'
@@ -342,7 +342,7 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                           ev.stopPropagation();
                           onRename(e);
                         }}
-                        className='focus-visible:opacity-100 grid place-items-center opacity-0 group-hover:opacity-100 size-7'
+                        className='focus-visible:opacity-100 grid place-items-center opacity-0 group-hover:opacity-100'
                         data-track-category='knowledge-base'
                         data-track-name='rename-entry'
                       >
@@ -352,7 +352,7 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                     {onDelete ? (
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-sm'
                         type='button'
                         aria-label={`Delete ${e.name}`}
                         title='Delete'
@@ -360,7 +360,7 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                           ev.stopPropagation();
                           onDelete(e);
                         }}
-                        className='focus-visible:opacity-100 grid place-items-center opacity-0 group-hover:opacity-100 size-7'
+                        className='focus-visible:opacity-100 grid place-items-center opacity-0 group-hover:opacity-100'
                         data-track-category='knowledge-base'
                         data-track-name='delete-entry'
                       >

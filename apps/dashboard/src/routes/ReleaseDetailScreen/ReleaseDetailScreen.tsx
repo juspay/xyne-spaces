@@ -566,6 +566,7 @@ const ReleaseDetailScreen = (): ReactElement => {
               <div className='flex items-center gap-2 shrink-0'>
                 {canGoToTicket && (
                   <Button
+                    size='lg'
                     variant='outline'
                     type='button'
                     onClick={goToReleaseTicket}
@@ -582,7 +583,7 @@ const ReleaseDetailScreen = (): ReactElement => {
                 )}
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   type='button'
                   onClick={() => {
                     const w = window.open(window.location.href, '_blank');
@@ -590,7 +591,6 @@ const ReleaseDetailScreen = (): ReactElement => {
                   }}
                   data-track-category='Release'
                   data-track-name='OPEN_RELEASE_IN_NEW_WINDOW'
-                  className='size-7'
                   title='Open in new window'
                   aria-label='Open in new window'
                 >
@@ -656,6 +656,7 @@ const ReleaseDetailScreen = (): ReactElement => {
                     <DropdownMenu.Root>
                       <DropdownMenu.Trigger asChild>
                         <Button
+                          size='lg'
                           variant='outline'
                           type='button'
                           data-testid='release-dev-tickets-add-column'
@@ -736,6 +737,7 @@ const ReleaseDetailScreen = (): ReactElement => {
                     </DropdownMenu.Root>
                   )}
                   <Button
+                    size='lg'
                     variant='outline'
                     type='button'
                     onClick={() => void exportDevTickets()}
@@ -949,6 +951,7 @@ const ReleaseDetailScreen = (): ReactElement => {
           />
           <div className='flex justify-end gap-2'>
             <Button
+              size='lg'
               variant='outline'
               type='button'
               onClick={failureDialog.close}
@@ -958,7 +961,7 @@ const ReleaseDetailScreen = (): ReactElement => {
               Cancel
             </Button>
             <Button
-              size='sm'
+              size='default'
               variant='destructive'
               type='button'
               disabled={

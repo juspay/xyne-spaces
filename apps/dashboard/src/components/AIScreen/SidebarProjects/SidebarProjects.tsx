@@ -75,12 +75,12 @@ export function SidebarProjects({
         </button>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={() => openDialog('create', null)}
           aria-label='New project'
           title='New project'
-          className='flex shrink-0 items-center justify-center size-7'
+          className='flex shrink-0 items-center justify-center'
           data-track-category='XyneAI'
           data-track-name='CREATE_CHAT_PROJECT'
         >

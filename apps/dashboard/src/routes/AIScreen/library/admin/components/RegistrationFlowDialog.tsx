@@ -77,7 +77,7 @@ function StepRow({
           )}
           <Button
             type='button'
-            size='sm'
+            size='default'
             loading={state === 'loading'}
             onClick={onRun}
             data-track-category='Claw Admin'
@@ -137,7 +137,7 @@ export function RegistrationFlowDialog({
         finished ? (
           <Button
             type='button'
-            size='sm'
+            size='default'
             onClick={onDismiss}
             data-track-category='Claw Admin'
             data-track-name='Dismiss registration'

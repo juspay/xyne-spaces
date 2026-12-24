@@ -118,12 +118,12 @@ export function TwinReasoningPopover({
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             onClick={() => onOpenChange(false)}
             aria-label='Close'
             data-track-category='twin-reasoning'
             data-track-name='close'
-            className='flex shrink-0 items-center justify-center size-7'
+            className='flex shrink-0 items-center justify-center'
           >
             <MultipleCrossCancelDefault size={16} />
           </Button>

@@ -49,9 +49,8 @@ export const YouTubeThumbnail: React.FC<YouTubeThumbnailProps> = ({
       <div className='absolute top-0 right-0 z-10 flex items-center gap-1 bg-card/80 backdrop-blur-xs rounded-full p-0.5'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
-          className='size-6'
           onClick={handleCopy}
           aria-label='Copy link'
           title='Copy link'
@@ -64,9 +63,8 @@ export const YouTubeThumbnail: React.FC<YouTubeThumbnailProps> = ({
         {onClose && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
-            className='size-6'
             onClick={e => {
               e.stopPropagation();
               onClose();
@@ -125,11 +123,11 @@ export const YouTubeThumbnail: React.FC<YouTubeThumbnailProps> = ({
               <div className='flex items-center gap-1 md:gap-1.5 lg:gap-2 rounded-xl md:rounded-2xl lg:rounded-3xl bg-black/40 shadow-lg p-1.5 md:p-2 lg:py-3 lg:px-6'>
                 <Button
                   variant='ghost'
-                  size='iconLg'
+                  size='icon-xl'
                   type='button'
                   onClick={() => setShowPlayer(true)}
                   aria-label='Play video'
-                  className='group flex items-center justify-center md:w-14 lg:w-20 h-12 md:h-14 lg:h-20 w-12'
+                  className='group flex items-center justify-center md:w-14 lg:w-20 md:h-14 lg:h-20 w-12'
                   data-track-category='LINK_PREVIEW'
                   data-track-name='PlayYouTubeVideo'
                   data-track-metadata={JSON.stringify({ title, watchUrl })}

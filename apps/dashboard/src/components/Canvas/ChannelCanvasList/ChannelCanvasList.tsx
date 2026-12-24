@@ -425,8 +425,8 @@ export const ChannelCanvasList: React.FC<ChannelCanvasListProps> = ({
                             {onCreateCanvasInFolder && (
                               <Button
                                 variant='ghost'
-                                size='iconSm'
-                                className='opacity-70 group-hover:opacity-100 size-6'
+                                size='icon-xs'
+                                className='opacity-70 group-hover:opacity-100'
                                 onClick={() => onCreateCanvasInFolder(folderGroup.folder)}
                                 disabled={isCreatingCanvas}
                                 title='Create canvas in folder'
@@ -442,9 +442,9 @@ export const ChannelCanvasList: React.FC<ChannelCanvasListProps> = ({
                             {canDeleteFolder && (
                               <Button
                                 variant='destructive'
-                                size='iconSm'
+                                size='icon-xs'
                                 type='button'
-                                className='opacity-70 group-hover:opacity-100 size-6'
+                                className='opacity-70 group-hover:opacity-100'
                                 onClick={event => {
                                   event.stopPropagation();
                                   onDeleteFolder(folderGroup.folder, folderCanvasCount);

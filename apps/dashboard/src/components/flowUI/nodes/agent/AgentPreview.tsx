@@ -69,11 +69,10 @@ const PanelHeader: React.FC<{ label: string; onClose?: (() => void) | undefined 
     {onClose && (
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         onClick={onClose}
         aria-label='Close'
-        className='size-6'
         data-track-category='AGENT_ARTIFACT'
         data-track-name='CLOSE_AGENT_PREVIEW'
       >

@@ -259,7 +259,7 @@ const DynamicDashboardScreen = (): ReactElement => {
               {canShare && (
                 <Button
                   variant='secondary'
-                  size='sm'
+                  size='default'
                   type='button'
                   onClick={() => setAddComponentOpen(true)}
                   className='text-[13px] inline-flex items-center gap-1.5'
@@ -273,7 +273,7 @@ const DynamicDashboardScreen = (): ReactElement => {
               {canShare && (
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   type='button'
                   onClick={() => setShareOpen(true)}
                   className='text-[13px] inline-flex items-center gap-1.5'
@@ -297,7 +297,7 @@ const DynamicDashboardScreen = (): ReactElement => {
               )}
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 type='button'
                 className='inline-flex items-center justify-center'
                 aria-label='Dashboard options'

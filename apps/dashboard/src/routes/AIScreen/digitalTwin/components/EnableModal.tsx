@@ -57,7 +57,7 @@ export const EnableModal = ({
         <>
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={onClose}
             disabled={enabling}
             data-track-category='Claw Agents'
@@ -66,7 +66,7 @@ export const EnableModal = ({
             Cancel
           </Button>
           <Button
-            size='sm'
+            size='default'
             onClick={submit}
             loading={enabling}
             data-track-category='Claw Agents'

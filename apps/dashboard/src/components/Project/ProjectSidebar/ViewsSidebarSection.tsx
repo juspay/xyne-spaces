@@ -449,7 +449,7 @@ const ViewsSidebarSection = ({ searchQuery = '' }: ViewsSidebarSectionProps): Re
 
             {hiddenCount > 0 && (
               <Button
-                size='sm'
+                size='default'
                 variant='ghost'
                 onClick={() => setVisibleCount(c => c + PAGE_SIZE)}
                 className='justify-start w-full flex items-center gap-2 group'
@@ -536,7 +536,7 @@ const ViewsSidebarSection = ({ searchQuery = '' }: ViewsSidebarSectionProps): Re
           <div className='flex justify-end gap-2'>
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               onClick={() => setDeleteTarget(null)}
               data-track-category='Projects'
               data-track-name='CANCEL_DELETE_VIEW'
@@ -545,7 +545,7 @@ const ViewsSidebarSection = ({ searchQuery = '' }: ViewsSidebarSectionProps): Re
             </Button>
             <Button
               variant='destructive'
-              size='sm'
+              size='default'
               onClick={() => void confirmDelete()}
               data-track-category='Projects'
               data-track-name='CONFIRM_DELETE_VIEW'

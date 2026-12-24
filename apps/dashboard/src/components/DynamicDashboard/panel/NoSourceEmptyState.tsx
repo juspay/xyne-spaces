@@ -11,7 +11,7 @@ export const NoSourceEmptyState = ({ onConnect }: { onConnect: () => void }): Re
     </p>
     <Button
       variant='default'
-      size='sm'
+      size='default'
       type='button'
       onClick={onConnect}
       className='text-[13px] inline-flex items-center gap-1.5'

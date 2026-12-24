@@ -226,8 +226,8 @@ export const FlowBoardCreateScreen: React.FC<FlowBoardCreateScreenProps> = ({
               aria-label='Go back'
               onClick={onClose}
               variant='ghost'
-              size='iconSm'
-              className='w-[16px] h-[16px] text-foreground hover:opacity-70'
+              size='icon-xs'
+              className='w-[16px] text-foreground hover:opacity-70'
               data-track-category={trackCategory}
               data-track-name='navigate_back'
             >
@@ -248,6 +248,7 @@ export const FlowBoardCreateScreen: React.FC<FlowBoardCreateScreenProps> = ({
           </div>
           <div className='flex items-center gap-3'>
             <Button
+              size='lg'
               variant='secondary'
               onClick={onClose}
               data-track-category={trackCategory}
@@ -256,6 +257,7 @@ export const FlowBoardCreateScreen: React.FC<FlowBoardCreateScreenProps> = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               onClick={() => void handleSubmit()}
               disabled={isSaving || nameCollision}
               data-track-category={trackCategory}

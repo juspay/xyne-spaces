@@ -134,11 +134,11 @@ export function RecordingTicketLink({
           {canEdit && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={() => onChange(null)}
               disabled={isUpdating}
-              className='shrink-0 size-5'
+              className='shrink-0'
               aria-label='Unlink ticket'
               data-track-category='RecordingDetailV2'
               data-track-name='unlink_ticket'
@@ -178,11 +178,11 @@ export function RecordingTicketLink({
         {canEdit && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={() => onChange(null)}
             disabled={isUpdating}
-            className='shrink-0 size-5'
+            className='shrink-0'
             aria-label={`Unlink ticket ${label}`}
             data-track-category='RecordingDetailV2'
             data-track-name='unlink_ticket'

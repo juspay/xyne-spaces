@@ -4763,9 +4763,9 @@ const ChannelCommandMenuContent = ({
         <div className='relative flex-1 flex items-center gap-2 p-3'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             onClick={() => onOpenChange(false)}
-            className='duration-200 sm:hidden size-6'
+            className='duration-200 sm:hidden'
             aria-label='Go back'
             data-track-category='CHANNEL_SEARCH'
             data-track-name='CLOSE_SEARCH_MENU`'
@@ -4831,7 +4831,7 @@ const ChannelCommandMenuContent = ({
           {/* Search/Close Icon */}
           {isMobile && (
             <Button
-              size='sm'
+              size='default'
               variant='ghost'
               onClick={() => {
                 if (search.trim() || searchText.trim() || selectedMentions.length > 0) {
@@ -4903,7 +4903,7 @@ const ChannelCommandMenuContent = ({
               <div className='relative group/expandtip shrink-0'>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   type='button'
                   aria-label='Expand to full page'
                   onMouseDown={event => event.preventDefault()}
@@ -4995,13 +4995,13 @@ const ChannelCommandMenuContent = ({
               </span>
               <Button
                 variant='secondary'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 onMouseDown={event => event.preventDefault()}
                 onClick={onRemoveTicketView}
                 aria-label='Remove view'
                 title='Remove view'
-                className='flex shrink-0 items-center justify-center rounded-full size-4'
+                className='flex shrink-0 items-center justify-center rounded-full'
                 data-track-category='SEARCH'
                 data-track-name='REMOVE_TICKET_VIEW'
               >
@@ -5926,7 +5926,7 @@ const ChannelCommandMenuContent = ({
                   </span>
                   <Button
                     variant='secondary'
-                    size='sm'
+                    size='default'
                     onClick={toggleDeskMergeMode}
                     data-track-category='SEARCH'
                     data-track-name='TOGGLE_DESK_MERGE_MODE'
@@ -5944,7 +5944,7 @@ const ChannelCommandMenuContent = ({
                   <div className='flex items-center gap-2'>
                     <Button
                       variant='ghost'
-                      size='sm'
+                      size='default'
                       onClick={clearDeskMergeSelection}
                       data-track-category='SEARCH'
                       data-track-name='CLEAR_DESK_MERGE_SELECTION'
@@ -5954,7 +5954,7 @@ const ChannelCommandMenuContent = ({
                     </Button>
                     <Button
                       variant='secondary'
-                      size='sm'
+                      size='default'
                       onClick={toggleDeskMergeMode}
                       data-track-category='SEARCH'
                       data-track-name='TOGGLE_DESK_MERGE_MODE'
@@ -5963,7 +5963,7 @@ const ChannelCommandMenuContent = ({
                       Cancel
                     </Button>
                     <Button
-                      size='sm'
+                      size='default'
                       disabled={selectedMergeTickets.size < 2}
                       onClick={() => setShowMergeDialog(true)}
                       data-track-category='SEARCH'

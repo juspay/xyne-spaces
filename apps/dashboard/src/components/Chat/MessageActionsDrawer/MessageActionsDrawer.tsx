@@ -189,7 +189,7 @@ export const MessageActionsDrawer: React.FC<MessageActionsDrawerProps> = ({
                 <div className='h-[75dvh]'>
                   <Button
                     variant='ghost'
-                    size='sm'
+                    size='default'
                     className='ml-3 flex items-center gap-1'
                     onClick={() => setView('default')}
                     data-track-category='MESSAGE'

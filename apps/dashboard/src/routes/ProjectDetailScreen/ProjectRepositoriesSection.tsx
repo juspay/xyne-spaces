@@ -87,6 +87,7 @@ export function ProjectRepositoriesSection(props: {
       <div className='rounded-lg border border-destructive/30 p-6 text-center'>
         <p className='text-sm text-destructive'>{error}</p>
         <Button
+          size='lg'
           className='mt-3'
           variant='outline'
           onClick={() => void load()}
@@ -107,6 +108,7 @@ export function ProjectRepositoriesSection(props: {
           Attach a public or private GitHub.com repository.
         </p>
         <Button
+          size='lg'
           className='mt-4'
           onClick={props.onAdd}
           data-track-category='ProjectRepos'
@@ -175,6 +177,7 @@ function RepositoryCard(props: {
         </div>
         <div className='flex flex-wrap gap-2'>
           <Button
+            size='lg'
             variant='outline'
             loading={props.checking}
             onClick={props.onCheck}

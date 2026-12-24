@@ -195,7 +195,7 @@ export const CustomiseViewPopover = (props: CustomiseViewPopoverProps): ReactEle
         <PopoverPrimitive.Trigger asChild>
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon'
             type='button'
             aria-label='Customise view'
             className='size-[30px] shrink-0'
@@ -389,7 +389,7 @@ export const CustomiseViewPopover = (props: CustomiseViewPopoverProps): ReactEle
                         {item.isOwn && (
                           <Button
                             variant='ghost'
-                            size='iconSm'
+                            size='icon-xs'
                             type='button'
                             title='Delete saved filter'
                             aria-label='Delete saved filter'
@@ -399,7 +399,7 @@ export const CustomiseViewPopover = (props: CustomiseViewPopoverProps): ReactEle
                               setOpen(false);
                               props.savedFilters?.onDelete(item);
                             }}
-                            className='ml-1 hidden items-center justify-center size-5 group-hover:flex'
+                            className='ml-1 hidden items-center justify-center group-hover:flex'
                             data-track-category='saved-views'
                             data-track-name='delete-saved-view'
                           >
@@ -417,12 +417,12 @@ export const CustomiseViewPopover = (props: CustomiseViewPopoverProps): ReactEle
               <div className='flex h-[38px] items-center gap-2 border-b border-border/60 px-[10px]'>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   type='button'
                   title='Back'
                   aria-label='Back'
                   onClick={() => setStep('main')}
-                  className='flex items-center justify-center size-6'
+                  className='flex items-center justify-center'
                   data-track-category='Tickets'
                   data-track-name='CloseColumnsStep'
                 >

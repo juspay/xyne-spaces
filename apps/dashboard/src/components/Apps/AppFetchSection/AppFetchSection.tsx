@@ -267,7 +267,7 @@ export const AppFetchSection = ({
             type='button'
             size='sm'
             variant='ghost'
-            className='h-7 text-xs'
+            className='text-xs'
             onClick={handleClear}
             disabled={saving || (blank && !invalid)}
           >
@@ -287,7 +287,7 @@ export const AppFetchSection = ({
               type='button'
               size='sm'
               variant='outline'
-              className='h-7 text-xs'
+              className='text-xs'
               onClick={() => void handleTest()}
               disabled={testing || Boolean(error)}
               data-track-category='Apps'
@@ -299,7 +299,7 @@ export const AppFetchSection = ({
               type='button'
               size='sm'
               variant='outline'
-              className={cn('h-7 text-xs', willRemove && 'text-destructive')}
+              className={cn('text-xs', willRemove && 'text-destructive')}
               onClick={() => void handleSave()}
               disabled={saving || !canSave}
               data-track-category='Apps'

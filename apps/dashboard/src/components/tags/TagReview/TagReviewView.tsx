@@ -126,7 +126,7 @@ export const TagReviewView = (): JSX.Element => {
               </p>
             </div>
             <Button
-              size='sm'
+              size='default'
               onClick={seed}
               loading={isDeciding}
               data-track-category='TagReview'
@@ -214,7 +214,7 @@ export const TagReviewView = (): JSX.Element => {
             </span>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               disabled={!hasPrev || isFetching}
               onClick={() => setOffset(current => Math.max(current - PAGE_SIZE, 0))}
               data-track-category='TagReview'
@@ -225,7 +225,7 @@ export const TagReviewView = (): JSX.Element => {
             </Button>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               disabled={!hasNext || isFetching}
               onClick={() => setOffset(current => current + PAGE_SIZE)}
               data-track-category='TagReview'

@@ -199,7 +199,7 @@ export const EntityMultiSelector: React.FC<EntityMultiSelectorProps> = ({
             </span>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon'
               type='button'
               aria-label={`Remove ${opt.label}`}
               onClick={e => {
@@ -231,7 +231,7 @@ export const EntityMultiSelector: React.FC<EntityMultiSelectorProps> = ({
               </span>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 type='button'
                 aria-label='Clear all selected'
                 onClick={e => {
@@ -370,7 +370,7 @@ export const EntityMultiSelector: React.FC<EntityMultiSelectorProps> = ({
                   ) && (
                     <div className='p-1 border-t border-border'>
                       <Button
-                        size='sm'
+                        size='default'
                         variant='ghost'
                         type='button'
                         className='justify-start flex w-full items-center gap-1.5'

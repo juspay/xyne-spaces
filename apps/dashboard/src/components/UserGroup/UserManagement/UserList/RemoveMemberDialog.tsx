@@ -75,6 +75,7 @@ export const RemoveMemberDialog = ({
 
         <div className='mt-6 flex justify-end gap-3'>
           <Button
+            size='lg'
             type='button'
             variant='secondary'
             onClick={onCancel}
@@ -85,6 +86,7 @@ export const RemoveMemberDialog = ({
             Cancel
           </Button>
           <Button
+            size='lg'
             type='button'
             variant='destructive'
             loading={isRemoving}

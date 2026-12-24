@@ -887,7 +887,7 @@ const AIScreen = (): ReactElement => {
                   {sidebarCollapsed && (
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon'
                       type='button'
                       onClick={handleToggleSidebar}
                       aria-label='Expand sidebar'

@@ -111,10 +111,10 @@ const TicketListRowBase: React.FC<TicketListRowProps> = ({
         {isSelected ? (
           <Button
             variant='default'
-            size='iconSm'
+            size='icon-xs'
             aria-label={`Deselect ${ticket.title}`}
             // The app's checkbox colours (see ui/Checkbox): primary fill, primary-foreground tick.
-            className='flex items-center justify-center size-4'
+            className='flex items-center justify-center'
             onClick={e => {
               e.stopPropagation();
               onToggleSelect(ticket);
@@ -127,9 +127,9 @@ const TicketListRowBase: React.FC<TicketListRowProps> = ({
         ) : (
           <Button
             variant='outline'
-            size='sm'
+            size='xs'
             aria-label={`Select ${noun.singular}`}
-            className='h-5 w-4'
+            className='w-4'
             onClick={e => {
               e.stopPropagation();
               onToggleSelect(ticket);

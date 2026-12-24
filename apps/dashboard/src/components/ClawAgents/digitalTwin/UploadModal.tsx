@@ -86,7 +86,7 @@ export const UploadModal = ({
         <>
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={close}
             data-track-category='Claw Agents'
             data-track-name='CANCEL_DIGITAL_TWIN_UPLOAD'
@@ -95,7 +95,7 @@ export const UploadModal = ({
             Cancel
           </Button>
           <Button
-            size='sm'
+            size='default'
             onClick={submit}
             data-track-category='Claw Agents'
             data-track-name='UPLOAD_DIGITAL_TWIN_FILE'

@@ -34,22 +34,26 @@ afterEach(() => {
 const has = (el: Element, ...classes: string[]): boolean =>
   classes.every(c => el.classList.contains(c));
 
-describe('Button size names map one step up to the package sizes', () => {
+describe('Button takes the package size names as they are', () => {
   it.each([
-    ['default', 'h-9'],
-    ['sm', 'h-8'],
-    ['lg', 'h-10'],
-    ['icon', 'size-9'],
-    ['iconSm', 'size-8'],
-    ['iconLg', 'size-10'],
+    ['xs', 'h-6'],
+    ['sm', 'h-7'],
+    ['default', 'h-8'],
+    ['lg', 'h-9'],
+    ['xl', 'h-10'],
+    ['icon-xs', 'size-6'],
+    ['icon-sm', 'size-7'],
+    ['icon', 'size-8'],
+    ['icon-lg', 'size-9'],
+    ['icon-xl', 'size-10'],
   ] as const)('size %s renders %s', async (size, cls) => {
     const el = await mount(createElement(Button, { size, 'aria-label': 'x' } as never, 'Go'));
     expect(has(el, cls)).toBe(true);
   });
 
-  it('with no size is the 36px button the dashboard always had', async () => {
+  it('with no size is the package default, 32px', async () => {
     const el = await mount(createElement(Button, null, 'Go'));
-    expect(has(el, 'h-9')).toBe(true);
+    expect(has(el, 'h-8')).toBe(true);
   });
 
   it('inline carries no height or padding, and follows its context text', async () => {
@@ -62,9 +66,9 @@ describe('Button size names map one step up to the package sizes', () => {
   });
 
   it('lets a call-site className override the package class', async () => {
-    const el = await mount(createElement(Button, { size: 'sm', className: 'h-7' }, 'Go'));
-    expect(has(el, 'h-7')).toBe(true);
-    expect(el.classList.contains('h-8')).toBe(false);
+    const el = await mount(createElement(Button, { size: 'sm', className: 'h-5' }, 'Go'));
+    expect(has(el, 'h-5')).toBe(true);
+    expect(el.classList.contains('h-7')).toBe(false);
   });
 
   it('lets a call-site colour override a variant colour', async () => {
@@ -87,9 +91,9 @@ describe('Button variants are the package ones', () => {
     expect(el.classList.contains('bg-destructive')).toBe(false);
   });
 
-  it('buttonVariants takes the dashboard size names for non-button elements', () => {
+  it('buttonVariants takes the package size names for non-button elements', () => {
     const cls = buttonVariants({ variant: 'ghost', size: 'sm' }).split(/\s+/);
-    expect(cls).toContain('h-8');
+    expect(cls).toContain('h-7');
     expect(buttonVariants({ size: 'inline' }).split(/\s+/)).toContain('h-auto');
   });
 });
@@ -162,7 +166,7 @@ describe('Button logic', () => {
   });
 
   it('names an icon button from its title', async () => {
-    const el = await mount(createElement(Button, { size: 'icon', title: 'Close' }, 'x'));
+    const el = await mount(createElement(Button, { size: 'icon-lg', title: 'Close' }, 'x'));
     expect(el.getAttribute('aria-label')).toBe('Close');
   });
 

@@ -68,14 +68,14 @@ const CallableAgentCard = ({
       {(selected || !entry.needsApproval) && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={onToggle}
           aria-label={`${selected ? 'Remove' : 'Add'} ${entry.name}`}
           title={`${selected ? 'Remove' : 'Add'} ${entry.name}`}
           data-track-category='Claw Agents'
           data-track-name='Create agent v2: quick toggle callable agent'
-          className='absolute right-4 top-4 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 size-7'
+          className='absolute right-4 top-4 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100'
         >
           {selected ? (
             <MultipleCrossCancelDefault className='size-4' aria-hidden />

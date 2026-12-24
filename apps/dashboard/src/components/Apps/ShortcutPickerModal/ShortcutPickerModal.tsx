@@ -109,8 +109,8 @@ export const ShortcutPickerModal: React.FC<ShortcutPickerModalProps> = ({
           <Button
             aria-label='Close shortcut picker'
             variant='ghost'
-            size='sm'
-            className='h-7 w-7 p-0'
+            size='icon-sm'
+            className='p-0'
             onClick={onClose}
             data-track-category='shortcut-picker'
             data-track-name='close-modal-button'

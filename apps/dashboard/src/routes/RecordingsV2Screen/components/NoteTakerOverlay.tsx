@@ -209,7 +209,7 @@ const RecordingPanelHeader = ({
         <Button
           type='button'
           variant='ghost'
-          size='iconSm'
+          size='icon'
           onClick={onMinimize}
           onMouseDown={stopPointerPropagation}
           onTouchStart={stopPointerPropagation}
@@ -272,7 +272,7 @@ const MarkMomentButton = ({
       <Button
         type='button'
         variant='ghost'
-        size='iconSm'
+        size='icon'
         onClick={onMarkMoment}
         className={cn(
           'relative rounded-xl border transition-colors',
@@ -343,7 +343,7 @@ const MediaToggleButton = ({
     <Button
       type='button'
       variant='ghost'
-      size='iconSm'
+      size='icon'
       onClick={onClick}
       disabled={disabled}
       className={cn(
@@ -391,7 +391,7 @@ const RecordingControlBar = ({
       <Button
         type='button'
         variant='ghost'
-        size='sm'
+        size='default'
         onClick={handleOpenDetails}
         disabled={!recordingId}
         className='h-auto rounded-lg px-2 py-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-35 gap-2'
@@ -431,9 +431,9 @@ const RecordingControlBar = ({
         <Button
           type='button'
           variant='outline'
-          size='icon'
+          size='icon-lg'
           onClick={isPaused ? onResume : onPause}
-          className='size-9 rounded-xl shadow-xs transition-transform active:scale-95 motion-reduce:transform-none'
+          className='rounded-xl shadow-xs transition-transform active:scale-95 motion-reduce:transform-none'
           aria-label={isPaused ? 'Resume recording' : 'Pause recording'}
           title={isPaused ? 'Resume recording' : 'Pause recording'}
           data-track-category={TRACK_CATEGORY}
@@ -449,9 +449,9 @@ const RecordingControlBar = ({
         <Button
           type='button'
           variant='destructive'
-          size='icon'
+          size='icon-lg'
           onClick={onStop}
-          className='size-9 rounded-xl shadow-xs transition-transform active:scale-95 motion-reduce:transform-none'
+          className='rounded-xl shadow-xs transition-transform active:scale-95 motion-reduce:transform-none'
           aria-label='Stop recording'
           title='Stop recording'
           data-track-category={TRACK_CATEGORY}
@@ -597,7 +597,7 @@ const RecordingMiniPill = ({
 
       <Button
         variant='ghost'
-        size='sm'
+        size='xs'
         type='button'
         onClick={event => {
           event.stopPropagation();
@@ -605,7 +605,7 @@ const RecordingMiniPill = ({
         }}
         onMouseDown={stopPointerPropagation}
         onTouchStart={stopPointerPropagation}
-        className='transition-[background-color,transform] flex shrink-0 items-center h-6'
+        className='transition-[background-color,transform] flex shrink-0 items-center'
         aria-label={isPaused ? 'Resume recording' : 'Pause recording'}
         title={isPaused ? 'Resume recording' : 'Pause recording'}
         data-track-category={TRACK_CATEGORY}
@@ -636,7 +636,7 @@ const RecordingMiniPill = ({
         }}
         onMouseDown={stopPointerPropagation}
         onTouchStart={stopPointerPropagation}
-        className='h-7 shrink-0 gap-0 px-0'
+        className='shrink-0 gap-0 px-0'
         aria-label='Stop recording'
         title='Stop recording'
         data-track-category={TRACK_CATEGORY}

@@ -121,7 +121,7 @@ function HeaderActionButton({
     <Tooltip content={label} side='bottom'>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon'
         type='button'
         aria-label={label}
         onClick={onClick}

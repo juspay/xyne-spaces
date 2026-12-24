@@ -173,13 +173,13 @@ export const FlowGroupNode: React.FC<NodeProps<FlowGroupNodeData>> = ({ data, se
         <DropdownMenu.Trigger asChild>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             title='Group actions'
             aria-label={`Actions for ${name || 'group'}`}
             data-track-category='flow_board'
             data-track-name='open_group_actions'
-            className='shrink-0 size-5'
+            className='shrink-0'
             onClick={event => event.stopPropagation()}
             onPointerDown={event => event.stopPropagation()}
           >
@@ -372,7 +372,7 @@ export const FlowGroupNode: React.FC<NodeProps<FlowGroupNodeData>> = ({ data, se
         {onToggleCollapse && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={event => {
               event.stopPropagation();
@@ -382,7 +382,7 @@ export const FlowGroupNode: React.FC<NodeProps<FlowGroupNodeData>> = ({ data, se
             aria-label='Collapse group'
             data-track-category='flow_board'
             data-track-name='toggle_group_collapse'
-            className='shrink-0 size-5'
+            className='shrink-0'
             style={{ color: displayColor }}
             onPointerDown={e => e.stopPropagation()}
           >
@@ -392,14 +392,14 @@ export const FlowGroupNode: React.FC<NodeProps<FlowGroupNodeData>> = ({ data, se
         {onUngroup && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={onUngroup}
             title='Ungroup steps'
             aria-label='Ungroup steps'
             data-track-category='flow_plan_editor'
             data-track-name='ungroup'
-            className='hover:opacity-100 shrink-0 opacity-70 transition-opacity size-5'
+            className='hover:opacity-100 shrink-0 opacity-70 transition-opacity'
             style={{ color: displayColor }}
             onPointerDown={e => e.stopPropagation()}
           >

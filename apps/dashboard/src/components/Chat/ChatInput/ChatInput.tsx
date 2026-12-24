@@ -1486,11 +1486,11 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
                 </div>
                 <Button
                   variant='secondary'
-                  size='sm'
+                  size='xs'
                   type='button'
                   onClick={refreshConnection}
                   disabled={isReconnecting}
-                  className='ml-2 h-6 shrink-0'
+                  className='ml-2 shrink-0'
                   data-ph-capture-attribute-track-id='reconnect_zero'
                   data-track-category='CHAT_INPUT'
                   data-track-name='RECONNECT_ZERO'
@@ -1734,10 +1734,10 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
                       <Tooltip content='Shortcuts' side='top'>
                         <Button
                           variant='ghost'
-                          size='iconSm'
+                          size='icon-sm'
                           type='button'
                           onClick={() => setShortcutModalOpen(true)}
-                          className='duration-200 ease-in-out size-7'
+                          className='duration-200 ease-in-out'
                           aria-label='Open shortcuts'
                           data-track-category='CHAT_INPUT'
                           data-track-name='open-global-shortcuts'

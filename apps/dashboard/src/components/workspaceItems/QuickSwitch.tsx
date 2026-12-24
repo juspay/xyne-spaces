@@ -71,11 +71,11 @@ export function QuickSwitch({
       trigger={
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           aria-label='Jump to an item'
           title='Jump to an item'
-          className='grid shrink-0 place-items-center size-7'
+          className='grid shrink-0 place-items-center'
           data-track-category='Workspace'
           data-track-name='quick-switch-open'
         >

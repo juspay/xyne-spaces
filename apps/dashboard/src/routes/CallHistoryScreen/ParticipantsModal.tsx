@@ -57,6 +57,7 @@ function CallParticipantsContent({
       </div>
 
       <Button
+        size='lg'
         onClick={onClose}
         variant='secondary'
         className='mt-4 w-full'

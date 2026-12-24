@@ -167,7 +167,7 @@ export const McpSuggestNode: React.FC<{ node: FlowComponent; children?: React.Re
                   <Button
                     size='sm'
                     variant='outline'
-                    className='h-7 shrink-0 rounded-lg px-2.5 text-sm font-medium'
+                    className='shrink-0 rounded-lg px-2.5 text-sm font-medium'
                     disabled={!server || busyType === item.serverType}
                     onClick={(): void => void handleConnect(item.serverType)}
                     data-track-category='Claw MCP'

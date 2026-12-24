@@ -89,11 +89,11 @@ const ReleaseRepoConfigModal = ({
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={onClose}
             aria-label='Close'
-            className='shrink-0 size-6'
+            className='shrink-0'
             data-track-category='ReleaseRepoConfig'
             data-track-name='CloseModal'
           >
@@ -132,7 +132,7 @@ const ReleaseRepoConfigModal = ({
                 </span>
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   onClick={() => setFlow({ kind: 'edit-main', mainBoardId: repo.mainBoardId })}
                 >
                   Edit
@@ -159,10 +159,12 @@ const ReleaseRepoConfigModal = ({
             {repositories.length} repositor{repositories.length === 1 ? 'y' : 'ies'}
           </span>
           <div className='flex gap-2'>
-            <Button variant='secondary' onClick={onClose}>
+            <Button size='lg' variant='secondary' onClick={onClose}>
               Cancel
             </Button>
-            <Button onClick={onClose}>Done</Button>
+            <Button size='lg' onClick={onClose}>
+              Done
+            </Button>
           </div>
         </div>
       </Dialog>

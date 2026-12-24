@@ -1480,6 +1480,7 @@ const BoardEditScreen = ({
         <div className='bg-background rounded-lg p-8 text-center'>
           <p className='text-xyne-gray-600 mb-4'>Board not found</p>
           <Button
+            size='lg'
             onClick={onClose}
             data-track-category='form'
             data-track-name='CLOSE_BOARD_NOT_FOUND'
@@ -1497,6 +1498,7 @@ const BoardEditScreen = ({
         <div className='bg-background rounded-lg p-8 text-center'>
           <p className='text-xyne-gray-600 mb-4'>Project not found</p>
           <Button
+            size='lg'
             onClick={onClose}
             data-track-category='form'
             data-track-name='CLOSE_PROJECT_NOT_FOUND'
@@ -1517,8 +1519,8 @@ const BoardEditScreen = ({
               aria-label='Go back'
               onClick={() => (onBack ? onBack() : onClose())}
               variant='ghost'
-              size='iconSm'
-              className='w-[16px] h-[16px] text-foreground hover:opacity-70'
+              size='icon-xs'
+              className='w-[16px] text-foreground hover:opacity-70'
               data-track-category='board_edit'
               data-track-name='NAVIGATE_BACK'
             >
@@ -1530,6 +1532,7 @@ const BoardEditScreen = ({
           </div>
           <div className='flex items-center gap-3'>
             <Button
+              size='lg'
               variant='secondary'
               onClick={onClose}
               data-track-category='form'
@@ -1538,6 +1541,7 @@ const BoardEditScreen = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='default'
               className='disabled:opacity-50'
               onClick={() => void handleSave()}
@@ -1725,7 +1729,7 @@ const BoardEditScreen = ({
                                       <div className='absolute top-full left-0 mt-1 w-[140px] bg-background border border-input rounded-md shadow-lg z-50 overflow-hidden'>
                                         <Button
                                           variant='ghost'
-                                          size='sm'
+                                          size='default'
                                           onClick={e => {
                                             e.stopPropagation();
                                             setAssigneeType('user');
@@ -1742,7 +1746,7 @@ const BoardEditScreen = ({
                                         </Button>
                                         <Button
                                           variant='ghost'
-                                          size='sm'
+                                          size='default'
                                           onClick={e => {
                                             e.stopPropagation();
                                             setAssigneeType('userGroup');
@@ -1818,8 +1822,8 @@ const BoardEditScreen = ({
                                             : 'Copy field ID'
                                         }
                                         variant='ghost'
-                                        size='iconSm'
-                                        className='h-6 w-6 p-0 text-muted-foreground hover:text-foreground'
+                                        size='icon-xs'
+                                        className='p-0 text-muted-foreground hover:text-foreground'
                                         onClick={e => handleCopyFieldId(e, field.id)}
                                         data-track-category='board_edit'
                                         data-track-name='copy_field_id'
@@ -1836,8 +1840,8 @@ const BoardEditScreen = ({
                                       type='button'
                                       aria-label='Copy field ID'
                                       variant='ghost'
-                                      size='iconSm'
-                                      className='h-6 w-6 p-0 text-muted-foreground'
+                                      size='icon-xs'
+                                      className='p-0 text-muted-foreground'
                                       tabIndex={-1}
                                       data-track-category='board_edit'
                                       data-track-name='copy_field_id'
@@ -2021,8 +2025,7 @@ const BoardEditScreen = ({
                                         });
                                       }}
                                       variant='ghost'
-                                      size='iconSm'
-                                      className='w-6 h-6'
+                                      size='icon-xs'
                                       data-track-category='form'
                                       data-track-name='delete-field-hover'
                                     >
@@ -2071,7 +2074,7 @@ const BoardEditScreen = ({
                       <Button
                         onClick={() => setIsAddingField(true)}
                         variant='ghost'
-                        size='sm'
+                        size='default'
                         className='flex items-center gap-2 font-medium'
                         data-track-category='form'
                         data-track-name='add-custom-field'
@@ -2152,6 +2155,7 @@ const BoardEditScreen = ({
                 </p>
                 <div className='flex justify-end gap-2'>
                   <Button
+                    size='lg'
                     variant='outline'
                     onClick={() => setPendingCascadeDecision(null)}
                     data-track-category='form'
@@ -2160,6 +2164,7 @@ const BoardEditScreen = ({
                     Cancel
                   </Button>
                   <Button
+                    size='lg'
                     variant='default'
                     onClick={() => pendingCascadeDecision.onConfirm()}
                     data-track-category='form'

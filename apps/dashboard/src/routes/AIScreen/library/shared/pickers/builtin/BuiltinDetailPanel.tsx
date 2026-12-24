@@ -66,7 +66,7 @@ export function BuiltinDetailPanel({
             }
             data-track-category='Claw Agents'
             data-track-name='Create agent v2: toggle built-in group from detail'
-            className='h-7 shrink-0'
+            className='shrink-0'
           >
             {enabled ? 'Remove' : 'Add'}
           </Button>

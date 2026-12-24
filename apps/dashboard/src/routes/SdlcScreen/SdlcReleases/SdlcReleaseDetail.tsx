@@ -262,7 +262,7 @@ export function SdlcReleaseBreadcrumb({
       <Tooltip content={backLabel}>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           aria-label={backLabel}
           onClick={canvasId ? onOpenRelease : onBack}
           className='-ml-1.5 text-muted-foreground'
@@ -472,7 +472,7 @@ function ReleaseDescription({
         />
         <div className='flex items-center gap-[9px] border-t border-border/60 px-2.5 py-2'>
           <Button
-            size='sm'
+            size='default'
             onMouseDown={e => e.preventDefault()}
             onClick={finish}
             data-track-category={TRACK_CATEGORY}

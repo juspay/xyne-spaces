@@ -219,6 +219,7 @@
     "remark-rehype": "11.1.2",
     "reveal.js": "5.2.1",
     "rrule": "2.8.1",
+    "shiki": "4.3.1",
     "socket.io-client": "4.8.3",
     "stopword": "3.1.5",
     "tailwind-merge": "3.6.0",

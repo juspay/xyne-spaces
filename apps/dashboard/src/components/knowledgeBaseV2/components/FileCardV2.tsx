@@ -79,7 +79,7 @@ const HoverAction: React.FC<HoverActionProps> = ({
 }) => (
   <Button
     variant={intent === 'danger' ? 'destructive' : 'outline'}
-    size='iconSm'
+    size='icon-sm'
     type='button'
     aria-label={label}
     title={label}
@@ -87,7 +87,7 @@ const HoverAction: React.FC<HoverActionProps> = ({
     data-track-category='knowledge-base'
     data-track-name={trackName}
     className={cn(
-      'size-7 opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+      'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
       intent !== 'danger' && 'bg-background/80 backdrop-blur-xs',
     )}
   >

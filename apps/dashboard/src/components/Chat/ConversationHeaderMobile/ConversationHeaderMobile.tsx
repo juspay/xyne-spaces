@@ -321,7 +321,7 @@ const ConversationHeaderMobile = ({
         </div>
         <Button
           variant='outline'
-          size='iconLg'
+          size='icon-xl'
           aria-label='Ask AI'
           onClick={() => {
             xyneAIActor.send({

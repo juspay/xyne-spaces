@@ -2063,9 +2063,9 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                         <DropdownMenuTrigger asChild>
                           <Button
                             variant='ghost'
-                            size='iconSm'
+                            size='icon-sm'
                             type='button'
-                            className='duration-200 ease-in-out size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
+                            className='duration-200 ease-in-out disabled:pointer-events-auto disabled:cursor-not-allowed'
                             aria-label='Add content'
                             disabled={disabled || isSending}
                           >
@@ -2151,14 +2151,14 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                     >
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-sm'
                         type='button'
                         onClick={() => {
                           editor?.chain().focus().insertContent('@').run();
                         }}
                         data-track-category='CHAT_INPUT'
                         data-track-name='INSERT_USER_MENTION'
-                        className='duration-200 ease-in-out size-7'
+                        className='duration-200 ease-in-out'
                         aria-label='Mention user'
                         data-testid='mention-user-btn'
                         disabled={disabled || isSending}
@@ -2177,14 +2177,14 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                     >
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-sm'
                         type='button'
                         onClick={() => {
                           editor?.chain().focus().insertContent('#').run();
                         }}
                         data-track-category='CHAT_INPUT'
                         data-track-name='INSERT_CHANNEL_MENTION'
-                        className='duration-200 ease-in-out size-7'
+                        className='duration-200 ease-in-out'
                         aria-label='Mention channel'
                         disabled={disabled || isSending}
                       >
@@ -2241,7 +2241,7 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                       <Button
                         className='duration-200 ease-in-out'
                         variant='secondary'
-                        size='iconSm'
+                        size='icon'
                         type='button'
                         onClick={onCancel}
                         data-track-category='CHAT_INPUT'
@@ -2478,7 +2478,7 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                                 ? 'default'
                                 : 'secondary'
                             }
-                            size='iconSm'
+                            size='icon'
                             type='button'
                             onClick={() => void handleSend('send_button')}
                             disabled={disabled || sendDisabled || isSending || !hasSendableContent}

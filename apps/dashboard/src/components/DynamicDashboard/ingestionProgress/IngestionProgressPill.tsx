@@ -72,13 +72,13 @@ export const IngestionProgressPill = ({
         {!running && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={e => {
               e.stopPropagation();
               onDismiss();
             }}
-            className='shrink-0 size-5'
+            className='shrink-0'
             aria-label='Dismiss'
             data-track-category='DYNAMIC_DASHBOARD'
             data-track-name='Dismiss_Ingestion_Progress'

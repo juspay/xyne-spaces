@@ -139,7 +139,7 @@ export function DrawingToolbar(): React.ReactElement {
       {/* ── Exit ── */}
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon'
         onClick={() => sendDrawEvent({ type: 'disableDrawMode' })}
         className='flex items-center justify-center text-white/40 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
         title='Exit drawing mode'

@@ -275,8 +275,8 @@ const UnreadsInbox = (): ReactElement => {
                           <Tooltip content='Mark as read' side='top' sideOffset={6}>
                             <Button
                               variant='secondary'
-                              size='sm'
-                              className='h-7 w-7 p-0 pointer-events-auto rounded-md opacity-80 hover:opacity-100 shadow-xs'
+                              size='icon-sm'
+                              className='p-0 pointer-events-auto rounded-md opacity-80 hover:opacity-100 shadow-xs'
                               aria-label='Mark as read'
                               onClick={e => {
                                 e.stopPropagation();

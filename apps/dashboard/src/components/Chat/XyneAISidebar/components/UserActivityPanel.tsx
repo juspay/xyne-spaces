@@ -241,12 +241,12 @@ export const UserActivityPanel = ({
         <div className='flex items-center gap-2'>
           <Button
             variant={isMobile ? 'outline' : 'ghost'}
-            size='iconSm'
+            size={isMobile ? 'icon' : 'icon-xs'}
             aria-label='Close activity panel'
             onClick={handleClose}
             data-track-category='XYNE_AI_SIDEBAR'
             data-track-name='CLOSE_ACTIVITY_PANEL'
-            className={isMobile ? 'size-12 rounded-full' : 'size-6'}
+            className={isMobile ? 'size-12 rounded-full' : undefined}
           >
             <ArrowLeft
               className={isMobile ? 'size-4 w-4 h-4 text-foreground' : 'w-4 h-4 text-foreground'}
@@ -260,7 +260,7 @@ export const UserActivityPanel = ({
           {canManageUserActivity && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon'
               onClick={() => setAliasManagerOpen(true)}
               data-track-category='XYNE_AI_SIDEBAR'
               data-track-name='OPEN_ALIAS_MANAGER'
@@ -275,7 +275,7 @@ export const UserActivityPanel = ({
           {!isMobile && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon'
               aria-label='Close Xyne AI'
               onClick={handleXyneAIClose}
               data-track-category='XYNE_AI_SIDEBAR'
@@ -346,6 +346,7 @@ export const UserActivityPanel = ({
       {selectedCount > 0 && (
         <div className='p-4 border-t border-border shrink-0'>
           <Button
+            size='xl'
             variant='default'
             onClick={handleAddToChat}
             data-track-category='XYNE_AI_SIDEBAR'

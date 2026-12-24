@@ -192,7 +192,7 @@ const DigitalTwinPersonaTab = ({ onDirtyChange }: Props): ReactElement => {
         </p>
         <Button
           type='button'
-          size='sm'
+          size='default'
           loading={create.isPending}
           onClick={() => create.mutate({ name: 'soul.md', content: '# Soul\n' })}
           data-track-category={TRACK_CATEGORY}
@@ -219,7 +219,7 @@ const DigitalTwinPersonaTab = ({ onDirtyChange }: Props): ReactElement => {
           <Button
             type='button'
             variant='outline'
-            size='sm'
+            size='default'
             loading={rebuilding}
             onClick={() => setConfirmRebuild(true)}
             data-track-category={TRACK_CATEGORY}
@@ -284,7 +284,7 @@ const DigitalTwinPersonaTab = ({ onDirtyChange }: Props): ReactElement => {
               <Button
                 type='button'
                 variant='ghost'
-                size='sm'
+                size='default'
                 onClick={() => setNewName('')}
                 data-track-category={TRACK_CATEGORY}
                 data-track-name='Digital Twin persona: new file'
@@ -311,7 +311,7 @@ const DigitalTwinPersonaTab = ({ onDirtyChange }: Props): ReactElement => {
                 />
                 <Button
                   type='submit'
-                  size='sm'
+                  size='default'
                   loading={create.isPending}
                   data-track-category={TRACK_CATEGORY}
                   data-track-name='Digital Twin persona: create file'
@@ -340,7 +340,7 @@ const DigitalTwinPersonaTab = ({ onDirtyChange }: Props): ReactElement => {
                   <Button
                     type='button'
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     aria-label='File actions'
                     data-track-category={TRACK_CATEGORY}
                     data-track-name='Digital Twin persona: file menu'
@@ -379,7 +379,7 @@ const DigitalTwinPersonaTab = ({ onDirtyChange }: Props): ReactElement => {
               <Button
                 type='button'
                 variant='outline'
-                size='sm'
+                size='default'
                 disabled={!dirty}
                 onClick={() => setDraft(current.content)}
                 data-track-category={TRACK_CATEGORY}
@@ -389,7 +389,7 @@ const DigitalTwinPersonaTab = ({ onDirtyChange }: Props): ReactElement => {
               </Button>
               <Button
                 type='button'
-                size='sm'
+                size='default'
                 disabled={!dirty}
                 loading={save.isPending}
                 onClick={() => save.mutate({ name: current.name, content: draft })}

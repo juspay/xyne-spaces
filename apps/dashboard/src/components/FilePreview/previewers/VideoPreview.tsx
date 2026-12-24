@@ -250,7 +250,7 @@ export default function VideoPreview(props: PreviewerProps): ReactElement {
           type='button'
           title={zoom === 'fit' ? 'Actual size' : 'Fit to the pane'}
           onClick={() => setZoom(zoom === 'fit' ? 1 : 'fit')}
-          className='text-xs min-w-[52px] h-7'
+          className='text-xs min-w-[52px]'
           data-track-category='FilePreview'
           data-track-name='PreviewZoomReset'
         >
@@ -502,7 +502,7 @@ function VideoButton(props: {
   return (
     <Button
       variant='ghost'
-      size='sm'
+      size='default'
       type='button'
       title={props.title}
       aria-label={props.title}

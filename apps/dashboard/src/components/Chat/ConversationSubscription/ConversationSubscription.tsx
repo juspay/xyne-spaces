@@ -140,7 +140,7 @@ export const ConversationSubscription = React.forwardRef<
         <Button
           ref={ref}
           variant='ghost'
-          size='iconSm'
+          size='icon'
           onClick={handleClick}
           className={className}
           title={

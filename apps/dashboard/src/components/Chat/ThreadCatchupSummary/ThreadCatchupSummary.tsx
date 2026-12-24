@@ -35,7 +35,7 @@ export function ThreadCatchupSummaryButton({
   return (
     <Tooltip content={loading ? 'Generating summary…' : 'Thread summary'}>
       <Button
-        size='sm'
+        size='default'
         variant='outline'
         onClick={onClick}
         disabled={loading}
@@ -93,9 +93,9 @@ export function ThreadCatchupSummaryPanel({
           </div>
         </div>
         <Button
-          size='sm'
+          size='icon-xs'
           variant='ghost'
-          className='h-6 w-6 p-0 shrink-0 text-muted-foreground hover:text-muted-foreground'
+          className='p-0 shrink-0 text-muted-foreground hover:text-muted-foreground'
           onClick={onClose}
           data-track-category='THREAD_PANEL'
           data-track-name='DISMISS_CATCHUP_SUMMARY'

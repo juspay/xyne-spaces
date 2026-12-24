@@ -264,10 +264,10 @@ export function RelatedContextStrip({
                             trigger={
                               <Button
                                 variant='secondary'
-                                size='sm'
+                                size='xs'
                                 type='button'
                                 onClick={event => onOpen(item, event)}
-                                className='duration-150 justify-start text-xs group flex max-w-[20rem] items-center gap-1 h-6'
+                                className='duration-150 justify-start text-xs group flex max-w-[20rem] items-center gap-1'
                                 data-track-category='CHAT_INPUT'
                                 data-track-name='RELATED_CONTEXT_OPEN'
                                 data-track-label={item.label}
@@ -304,10 +304,10 @@ export function RelatedContextStrip({
               <Tooltip content='Hide for this message' side='top' delayDuration={350}>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   type='button'
                   onClick={onDismiss}
-                  className='duration-150 shrink-0 size-6'
+                  className='duration-150 shrink-0'
                   aria-label='Hide related conversations'
                   data-track-category='CHAT_INPUT'
                   data-track-name='RELATED_CONTEXT_DISMISS'

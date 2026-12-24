@@ -40,7 +40,7 @@ export const ChannelNoBoardsEmptyState = ({
       {canLinkBoards && (
         <>
           <Button
-            size='sm'
+            size='default'
             className='mt-3'
             onClick={() => setIsLinkBoardsOpen(true)}
             data-testid='channel-tickets-empty-link-boards-button'

@@ -55,13 +55,13 @@ export function SubagentToolSectionRow({
 
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={() => setBrowseOpen(true)}
           aria-label={`Browse ${section.title}`}
           data-track-category='Claw Agents'
           data-track-name='Create subagent v2: browse tools'
-          className='flex shrink-0 items-center justify-center size-7'
+          className='flex shrink-0 items-center justify-center'
         >
           <PlusDefault className='size-4' aria-hidden />
         </Button>

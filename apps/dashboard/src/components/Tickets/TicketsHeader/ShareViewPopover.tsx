@@ -206,7 +206,7 @@ export const ShareViewPopover = ({ viewId, viewName }: ShareViewPopoverProps): R
         <PopoverPrimitive.Trigger asChild>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             aria-label='Share view'
             className='size-[30px] shrink-0'
@@ -266,12 +266,12 @@ export const ShareViewPopover = ({ viewId, viewName }: ShareViewPopoverProps): R
                   return (
                     <Button
                       variant='ghost'
-                      size='sm'
+                      size='default'
                       key={key}
                       type='button'
                       disabled={already || pendingId === key}
                       onClick={() => void grant(candidate)}
-                      className='justify-start flex items-center gap-[9px] text-left'
+                      className='h-auto min-h-[38px] justify-start flex items-center gap-[9px] text-left'
                       data-track-category='Projects'
                       data-track-name='ShareViewWithEntity'
                     >
@@ -404,13 +404,13 @@ export const ShareViewPopover = ({ viewId, viewName }: ShareViewPopoverProps): R
                           </span>
                           <Button
                             variant='ghost'
-                            size='iconSm'
+                            size='icon-xs'
                             type='button'
                             title='Remove access'
                             aria-label='Remove access'
                             disabled={pendingId === candidateKey(row.entityType, row.entityId)}
                             onClick={() => void revoke(row)}
-                            className='flex shrink-0 items-center justify-center size-6'
+                            className='flex shrink-0 items-center justify-center'
                             data-track-category='Projects'
                             data-track-name='RevokeViewAccess'
                           >

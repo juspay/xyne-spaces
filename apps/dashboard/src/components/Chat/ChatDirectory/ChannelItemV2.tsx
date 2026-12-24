@@ -249,10 +249,10 @@ const ChannelItemV2 = memo(
               <DropdownMenuTrigger asChild>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   type='button'
                   className={cn(
-                    'size-6 shrink-0',
+                    'shrink-0',
                     // Use display (not opacity) so the hidden trigger reserves no
                     // width — otherwise it shrinks the name and truncates early.
                     sectionMenuOpen ? 'flex' : 'hidden group-hover:flex',
@@ -332,9 +332,9 @@ const ChannelItemV2 = memo(
           {shouldShowCloseButton && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
-              className='hidden size-6 group-hover:flex'
+              className='hidden group-hover:flex'
               onClick={handleCloseDm}
               aria-label={`Close ${displayName}`}
               data-ph-capture-attribute-track-id='close_dm_channel'

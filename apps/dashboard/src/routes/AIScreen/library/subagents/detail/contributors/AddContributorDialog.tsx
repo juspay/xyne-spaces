@@ -56,6 +56,7 @@ export function AddContributorDialog({
       testId='add-contributor-dialog'
       footer={
         <Button
+          size='lg'
           variant='ghost'
           onClick={() => onOpenChange(false)}
           className='h-auto rounded-xl px-3 py-2.5 text-[15px]'
@@ -102,6 +103,7 @@ export function AddContributorDialog({
               detail={candidate.email}
               trailing={
                 <Button
+                  size='lg'
                   variant='secondary'
                   onClick={() => onAdd(candidate)}
                   disabled={saving}

@@ -49,7 +49,7 @@ export function HolidaysField({
             type='button'
             data-track-category='automation-builder'
             data-track-name='business-hours-holidays-open'
-            className='text-xs flex items-center gap-1.5 h-7'
+            className='text-xs flex items-center gap-1.5'
           >
             <CalendarDays className='size-3.5' />
             {keys.length === 0 ? 'Add holidays' : `Holidays · ${keys.length}`}
@@ -91,7 +91,7 @@ export function HolidaysField({
           data-track-category='automation-builder'
           data-track-name='business-hours-holiday-remove'
           onClick={() => onChange(keys.filter(k => k !== key))}
-          className='text-xs flex items-center gap-1 h-7'
+          className='text-xs flex items-center gap-1'
         >
           {holidayLabel(key)}
           <X className='size-3 text-muted-foreground' />

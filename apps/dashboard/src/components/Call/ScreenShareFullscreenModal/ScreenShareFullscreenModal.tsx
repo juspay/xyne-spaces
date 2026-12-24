@@ -165,7 +165,7 @@ export function ScreenShareFullscreenModal({
       <Button
         ref={closeButtonRef}
         variant='outline'
-        size='iconLg'
+        size='icon-xl'
         onClick={onClose}
         className={cn(
           'absolute top-4 right-4 z-10 rounded-full',

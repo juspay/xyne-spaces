@@ -83,7 +83,7 @@ export function CallRow({
       {!isEnded && (
         <Button
           variant={isActive ? 'default' : 'outline'}
-          size='sm'
+          size='default'
           onClick={e => {
             e.stopPropagation();
             onJoinCall(call);
@@ -106,8 +106,9 @@ export function CallRow({
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
+            size='icon-xs'
             variant='ghost'
-            className='shrink-0 size-6 p-0 text-muted-foreground hover:text-foreground'
+            className='shrink-0 p-0 text-muted-foreground hover:text-foreground'
             data-track-category='CALLS'
             data-track-name='upcoming-call-more-options'
             onClick={e => e.stopPropagation()}

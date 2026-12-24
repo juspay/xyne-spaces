@@ -172,7 +172,7 @@ function BrowserRow(props: { browser: BrowserImportBrowser }): ReactElement {
     control = (
       <Button
         variant='outline'
-        size='sm'
+        size='default'
         onClick={() => {
           openBrowserAccessSettings(browser.browser);
           setSettingsOpened(true);
@@ -188,7 +188,7 @@ function BrowserRow(props: { browser: BrowserImportBrowser }): ReactElement {
     control = (
       <Button
         variant='outline'
-        size='sm'
+        size='default'
         onClick={() => {
           setSettingsOpened(false);
           void start();
@@ -206,7 +206,7 @@ function BrowserRow(props: { browser: BrowserImportBrowser }): ReactElement {
         <DropdownMenuTrigger asChild>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             loading={busy}
             disabled={busy}
             data-track-category='PREFERENCES'
@@ -263,7 +263,7 @@ function BrowserRow(props: { browser: BrowserImportBrowser }): ReactElement {
     control = (
       <Button
         variant='outline'
-        size='sm'
+        size='default'
         loading={busy}
         disabled={busy}
         onClick={() => void (profiles?.length === 1 ? importProfiles(profiles) : start())}
@@ -393,7 +393,7 @@ function HomePageCard(): ReactElement {
         <Button
           type='submit'
           variant='outline'
-          size='sm'
+          size='default'
           disabled={!changed}
           data-track-category='PREFERENCES'
           data-track-name='BrowserHomePageSaved'
@@ -434,7 +434,7 @@ function ClearSiteDataCard(): ReactElement {
         <div className='flex shrink-0 items-center gap-2'>
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={() => setConfirming(false)}
             data-track-category='PREFERENCES'
             data-track-name='BrowserClearSiteDataCancelled'
@@ -443,7 +443,7 @@ function ClearSiteDataCard(): ReactElement {
           </Button>
           <Button
             variant='destructive'
-            size='sm'
+            size='default'
             loading={clearing}
             disabled={clearing}
             onClick={() => void clear()}
@@ -456,7 +456,7 @@ function ClearSiteDataCard(): ReactElement {
       ) : (
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => setConfirming(true)}
           data-track-category='PREFERENCES'
           data-track-name='BrowserClearSiteDataOpened'
@@ -500,7 +500,7 @@ function ClearHistoryCard(): ReactElement | null {
         <div className='flex shrink-0 items-center gap-2'>
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={() => setConfirming(false)}
             data-track-category='PREFERENCES'
             data-track-name='BrowserClearHistoryCancelled'
@@ -509,7 +509,7 @@ function ClearHistoryCard(): ReactElement | null {
           </Button>
           <Button
             variant='destructive'
-            size='sm'
+            size='default'
             loading={clearing}
             disabled={clearing}
             onClick={() => void clear()}
@@ -522,7 +522,7 @@ function ClearHistoryCard(): ReactElement | null {
       ) : (
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => setConfirming(true)}
           data-track-category='PREFERENCES'
           data-track-name='BrowserClearHistoryOpened'
@@ -571,7 +571,7 @@ export function BrowserSection(): ReactElement {
             <Tooltip content='Find browsers installed since this opened'>
               <Button
                 variant='ghost'
-                size='sm'
+                size='default'
                 loading={checking}
                 disabled={checking}
                 onClick={find}

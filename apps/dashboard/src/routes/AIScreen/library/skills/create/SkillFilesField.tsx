@@ -59,27 +59,27 @@ export function SkillFilesField({
           />
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={() => dirRef.current?.click()}
             aria-label='Upload folder'
             title='Upload folder'
             data-track-category='Claw Agents'
             data-track-name='Create skill v2: upload folder'
-            className='flex shrink-0 items-center justify-center size-7'
+            className='flex shrink-0 items-center justify-center'
           >
             <FolderDefault className='size-4' aria-hidden />
           </Button>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={() => fileRef.current?.click()}
             aria-label='Upload files'
             title='Upload files'
             data-track-category='Claw Agents'
             data-track-name='Create skill v2: upload files'
-            className='flex shrink-0 items-center justify-center size-7'
+            className='flex shrink-0 items-center justify-center'
           >
             <PlusDefault className='size-4' aria-hidden />
           </Button>
@@ -103,14 +103,14 @@ export function SkillFilesField({
               </span>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 onClick={() => onRemove(file.relativePath)}
                 aria-label={`Remove ${file.relativePath}`}
                 title={`Remove ${file.relativePath}`}
                 data-track-category='Claw Agents'
                 data-track-name='Create skill v2: remove file'
-                className='flex shrink-0 items-center justify-center size-5'
+                className='flex shrink-0 items-center justify-center'
               >
                 <MultipleCrossCancelDefault className='size-3' aria-hidden />
               </Button>

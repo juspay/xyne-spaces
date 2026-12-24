@@ -138,7 +138,7 @@ const BrowseChannels = (): ReactElement => {
       <div className='flex items-center gap-3 p-4 border-b border-border'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           onClick={handleBack}
           aria-label='Back to chat'
           data-track-category='CHANNEL_SEARCH'
@@ -170,7 +170,7 @@ const BrowseChannels = (): ReactElement => {
             </div>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               type='button'
               onClick={() =>
                 handleSortChange(sortBy === 'alphabetical' ? 'memberCount' : 'alphabetical')
@@ -256,11 +256,10 @@ const BrowseChannels = (): ReactElement => {
               <div className='flex items-center gap-2'>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   aria-label='Previous page'
                   onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
                   disabled={currentPage === 1}
-                  className='size-6'
                   data-track-category='CHANNEL_SEARCH'
                   data-track-name='CHANNELS_PREV_PAGE'
                   data-track-metadata={JSON.stringify({ currentPage })}
@@ -272,11 +271,10 @@ const BrowseChannels = (): ReactElement => {
                 </span>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   aria-label='Next page'
                   onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
                   disabled={currentPage === totalPages}
-                  className='size-6'
                   data-track-category='CHANNEL_SEARCH'
                   data-track-name='CHANNELS_NEXT_PAGE'
                   data-track-metadata={JSON.stringify({ currentPage })}

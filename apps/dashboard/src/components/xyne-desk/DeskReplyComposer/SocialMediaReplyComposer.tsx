@@ -106,7 +106,7 @@ export const SocialMediaReplyComposer = ({
           )}
           <Button
             variant='default'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={() => void handleSend()}
             disabled={!canSend}

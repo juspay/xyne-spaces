@@ -72,7 +72,7 @@ const TeamIntelligenceHeader = ({
       {!isSidebarOpen && (
         <Button
           variant='ghost'
-          size='iconLg'
+          size='icon-xl'
           onClick={() => setIsSidebarOpen(true)}
           data-track-category='team-intelligence'
           data-track-name='open-team-intelligence-sidebar'

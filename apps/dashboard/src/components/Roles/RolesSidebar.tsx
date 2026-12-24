@@ -40,11 +40,11 @@ const RolesSidebar = ({
           </h2>
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={onCreate}
             aria-label='Create role'
-            className='flex items-center justify-center size-7'
+            className='flex items-center justify-center'
             data-track-category='ROLES'
             data-track-name='OpenCreateRole'
           >
@@ -101,6 +101,7 @@ const RolesSidebar = ({
 
           {roles.length > 0 && hasMore && (
             <Button
+              size='lg'
               variant='outline'
               type='button'
               onClick={onLoadMore}

@@ -74,14 +74,14 @@ export function ClawPill({ isOpen, onOpen, onClose }: ClawPillProps): React.Reac
             <span className='truncate text-sm font-semibold text-foreground'>Claw</span>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={onClose}
               aria-label='Minimize Claw'
               title='Minimize Claw'
               data-track-category='CLAW_OVERLAY'
               data-track-name='MINIMIZE_PANEL'
-              className='flex shrink-0 items-center justify-center rounded-full size-7'
+              className='flex shrink-0 items-center justify-center rounded-full'
             >
               <Minus className='size-4' strokeWidth={2.25} />
             </Button>

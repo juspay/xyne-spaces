@@ -198,7 +198,7 @@ export const InvitationScreen = (): ReactElement => {
                       </div>
                     </div>
                     <Button
-                      size='sm'
+                      size='default'
                       onClick={() => void handleSendInvitation(member.email)}
                       disabled={isSubmitting === member.email}
                       className='gap-2 bg-foreground text-background hover:bg-foreground/90'
@@ -255,7 +255,7 @@ export const InvitationScreen = (): ReactElement => {
                     ) : isInvitationRevocable(invitation) ? (
                       <Button
                         variant='ghost'
-                        size='sm'
+                        size='default'
                         onClick={() => void handleRevokeInvitation(invitation.id)}
                         className='text-destructive hover:text-destructive hover:bg-destructive/10'
                         data-track-category='Invitations'

@@ -138,7 +138,7 @@ function PasswordPrompt(props: {
         )}
         <Button
           variant='secondary'
-          size='sm'
+          size='default'
           type='submit'
           disabled={!password}
           className='mt-4 w-full transition-opacity bg-foreground text-[13px] text-background'
@@ -452,7 +452,7 @@ export function PdfDocumentView({ source }: { source: PdfSource }): ReactElement
                   type='button'
                   title='Zoom'
                   aria-label={`Zoom level, ${Math.round(scale * 100)}%`}
-                  className='text-xs flex min-w-[64px] items-center justify-center gap-0.5 h-7'
+                  className='text-xs flex min-w-[64px] items-center justify-center gap-0.5'
                   data-track-category='FilePreview'
                   data-track-name='PdfZoomMenuOpened'
                 >

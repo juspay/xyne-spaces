@@ -360,12 +360,11 @@ const CalendarCallPopup = ({
             </span>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               aria-label='Close call details'
               onClick={onClose}
               data-track-category='CALLS'
               data-track-name='calendar-popup-close'
-              className='size-5'
             >
               <X className='size-4' />
             </Button>
@@ -441,6 +440,7 @@ const CalendarCallPopup = ({
           )}
           {/* The meeting's own page: shows its Google Meet transcript once Xyne has fetched it. */}
           <Button
+            size='lg'
             variant='outline'
             type='button'
             onClick={() => {
@@ -493,6 +493,7 @@ const CalendarCallPopup = ({
         {/* Buttons — right-aligned */}
         <div className='flex justify-end gap-2'>
           <Button
+            size='lg'
             variant='outline'
             disabled={isLoading}
             onClick={() => void submitRsvp(seriesPrompt, false)}
@@ -502,6 +503,7 @@ const CalendarCallPopup = ({
             This Call
           </Button>
           <Button
+            size='lg'
             variant='default'
             disabled={isLoading}
             onClick={() => void submitRsvp(seriesPrompt, true)}
@@ -531,6 +533,7 @@ const CalendarCallPopup = ({
         </p>
         <div className='flex justify-end gap-2'>
           <Button
+            size='lg'
             variant='outline'
             onClick={() => {
               onHideClick?.();
@@ -542,6 +545,7 @@ const CalendarCallPopup = ({
             This Call
           </Button>
           <Button
+            size='lg'
             variant='default'
             onClick={() => {
               onHideClick?.({ isSeries: true });
@@ -628,7 +632,7 @@ const CalendarCallPopup = ({
             title='Edit call'
             aria-label='Edit call'
             variant='ghost'
-            size='iconSm'
+            size='icon'
             data-track-category='CALLS'
             data-track-name='popup-edit-call'
             className='text-muted-foreground'
@@ -642,7 +646,7 @@ const CalendarCallPopup = ({
             title='Delete call'
             aria-label='Delete call'
             variant='destructive'
-            size='iconSm'
+            size='icon'
             data-track-category='CALLS'
             data-track-name='popup-delete-call'
           >
@@ -655,7 +659,7 @@ const CalendarCallPopup = ({
             title='Hide call'
             aria-label='Hide call'
             variant='destructive'
-            size='iconSm'
+            size='icon'
             data-track-category='CALLS'
             data-track-name='popup-hide-call'
           >
@@ -668,7 +672,7 @@ const CalendarCallPopup = ({
             title='Go to message'
             aria-label='Go to message'
             variant='ghost'
-            size='iconSm'
+            size='icon'
             data-track-category='CALLS'
             data-track-name='popup-goto-message'
             className='text-muted-foreground'
@@ -681,7 +685,7 @@ const CalendarCallPopup = ({
           title='Close'
           aria-label='Close'
           variant='ghost'
-          size='iconSm'
+          size='icon'
           data-track-category='CALLS'
           data-track-name='popup-close'
           className='text-muted-foreground'
@@ -872,7 +876,7 @@ const CalendarCallPopup = ({
         ? onDownloadTranscript && (
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={onDownloadTranscript}
               data-track-category='CALLS'
               data-track-name='popup-download-transcript'
@@ -886,7 +890,7 @@ const CalendarCallPopup = ({
           hydratedCurrentParticipant && (
             <Button
               variant={shouldUsePrimaryJoinStyle ? 'default' : 'outline'}
-              size='lg'
+              size='xl'
               onClick={onJoinCall}
               disabled={isJoinDisabled}
               data-track-category='CALLS'

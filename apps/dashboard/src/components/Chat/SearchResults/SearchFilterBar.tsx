@@ -477,7 +477,7 @@ export function SearchFilterBar({
           <Popover.Trigger asChild>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               className={cn(CHIP_BASE, isTypeActive && CHIP_ACTIVE)}
               onKeyDown={openOnArrowDown(typeOpen, setTypeOpen)}
             >
@@ -534,7 +534,7 @@ export function SearchFilterBar({
             <Popover.Trigger asChild>
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 className={cn(CHIP_BASE, isFromActive && CHIP_ACTIVE)}
                 onKeyDown={openOnArrowDown(fromOpen, setFromOpen)}
               >
@@ -637,7 +637,7 @@ export function SearchFilterBar({
             <Popover.Trigger asChild>
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 className={cn(CHIP_BASE, isInActive && CHIP_ACTIVE)}
                 onKeyDown={openOnArrowDown(inOpen, setInOpen)}
               >
@@ -723,7 +723,7 @@ export function SearchFilterBar({
             <Button
               key={entry.id}
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() =>
                 isExact
                   ? onQueryChange(
@@ -766,7 +766,7 @@ export function SearchFilterBar({
           <Popover.Trigger asChild>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               className={cn(CHIP_BASE, isRankActive && CHIP_ACTIVE)}
               onKeyDown={openOnArrowDown(rankOpen, setRankOpen)}
             >
@@ -833,7 +833,7 @@ export function SearchFilterBar({
           <Popover.Trigger asChild>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               className={cn(CHIP_BASE, filters.alpha !== '' && CHIP_ACTIVE)}
               onKeyDown={openOnArrowDown(alphaOpen, setAlphaOpen)}
             >
@@ -890,7 +890,7 @@ export function SearchFilterBar({
         <Popover.Trigger asChild>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             className={cn(CHIP_BASE, isSortActive && CHIP_ACTIVE)}
             onKeyDown={openOnArrowDown(sortOpen, setSortOpen)}
           >

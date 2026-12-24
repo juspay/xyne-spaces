@@ -565,6 +565,7 @@ export const RCAForm = ({
             </div>
             <div className='flex flex-wrap gap-2'>
               <Button
+                size='lg'
                 type='button'
                 variant='outline'
                 onClick={() => void handleSaveDraftClick()}
@@ -575,7 +576,7 @@ export const RCAForm = ({
               >
                 Save Draft
               </Button>
-              <Button type='submit' loading={isSubmitting} disabled={isSubmitting}>
+              <Button size='lg' type='submit' loading={isSubmitting} disabled={isSubmitting}>
                 Next
               </Button>
             </div>

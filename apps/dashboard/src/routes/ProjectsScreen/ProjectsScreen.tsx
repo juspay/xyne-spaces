@@ -86,7 +86,7 @@ const ProjectsScreen = (): ReactElement => {
         <Tooltip content='Show ticket views' side='bottom' delayDuration={300}>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={toggleSidebar}
             aria-label='Expand sidebar'

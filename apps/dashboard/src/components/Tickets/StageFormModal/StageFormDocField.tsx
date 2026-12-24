@@ -126,7 +126,7 @@ export const StageFormDocField: React.FC<StageFormDocFieldProps> = ({
             <Button
               type='button'
               variant='outline'
-              size='sm'
+              size='default'
               onClick={openPicker}
               data-track-category='Tickets'
               data-track-name='StageFormDocFieldReplace'
@@ -137,7 +137,7 @@ export const StageFormDocField: React.FC<StageFormDocFieldProps> = ({
             <Button
               type='button'
               variant='outline'
-              size='sm'
+              size='default'
               onClick={handleRemove}
               data-track-category='Tickets'
               data-track-name='StageFormDocFieldRemoveLocal'
@@ -187,7 +187,7 @@ export const StageFormDocField: React.FC<StageFormDocFieldProps> = ({
             <Button
               type='button'
               variant='outline'
-              size='sm'
+              size='default'
               onClick={openPicker}
               data-track-category='Tickets'
               data-track-name='StageFormDocFieldReplace'
@@ -198,7 +198,7 @@ export const StageFormDocField: React.FC<StageFormDocFieldProps> = ({
             <Button
               type='button'
               variant='outline'
-              size='sm'
+              size='default'
               onClick={handleRemove}
               data-track-category='Tickets'
               data-track-name='StageFormDocFieldRemovePersisted'
@@ -234,7 +234,7 @@ export const StageFormDocField: React.FC<StageFormDocFieldProps> = ({
             <Button
               type='button'
               variant='outline'
-              size='sm'
+              size='default'
               onClick={openPicker}
               data-track-category='Tickets'
               data-track-name='StageFormDocFieldReplace'
@@ -245,7 +245,7 @@ export const StageFormDocField: React.FC<StageFormDocFieldProps> = ({
             <Button
               type='button'
               variant='outline'
-              size='sm'
+              size='default'
               onClick={handleRemove}
               data-track-category='Tickets'
               data-track-name='StageFormDocFieldRemovePersisted'

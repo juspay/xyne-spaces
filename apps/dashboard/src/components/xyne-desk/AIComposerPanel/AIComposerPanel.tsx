@@ -88,10 +88,9 @@ export const AIComposerPanel = ({
           {onOpenAskAISidebar && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={onOpenAskAISidebar}
-              className='size-6'
               aria-label='Open Ask AI sidebar'
               title='Open Ask AI sidebar'
               data-track-category='Support'
@@ -115,10 +114,10 @@ export const AIComposerPanel = ({
           )}
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={onClose}
-            className='flex items-center justify-center size-6'
+            className='flex items-center justify-center'
             aria-label='Close'
             data-track-category='Support'
             data-track-name='CloseAIComposerPanel'
@@ -161,12 +160,12 @@ export const AIComposerPanel = ({
             />
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={submitInput}
               disabled={disabled || !value.trim()}
               data-ph-capture-attribute-track-id='submit_ask_ai_instruction'
-              className='rounded-full shrink-0 mb-0.5 size-6'
+              className='rounded-full shrink-0 mb-0.5'
               aria-label='Submit'
               data-track-category='Support'
               data-track-name='SubmitAskAIInstruction'
@@ -257,7 +256,7 @@ export const AIRefineDropdown = ({
                 </div>
                 {QUICK_REWRITE_ACTIONS.map(action => (
                   <Button
-                    size='sm'
+                    size='default'
                     variant='ghost'
                     key={action.id}
                     type='button'
@@ -288,6 +287,7 @@ export const AIRefineDropdown = ({
               </p>
             </div>
             <Button
+              size='lg'
               variant='ghost'
               type='button'
               disabled={disabled}
@@ -306,6 +306,7 @@ export const AIRefineDropdown = ({
             </Button>
             {onRerunDraft && (
               <Button
+                size='lg'
                 variant='ghost'
                 type='button'
                 disabled={disabled}
@@ -327,6 +328,7 @@ export const AIRefineDropdown = ({
             )}
             {showSeeSources && onSeeSources && (
               <Button
+                size='lg'
                 variant='ghost'
                 type='button'
                 disabled={disabled}

@@ -73,7 +73,7 @@ export function RecentSearches(props: RecentSearchesProps): ReactElement | null 
               )}
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 type='button'
                 aria-label='Remove recent search'
                 onClick={event => handleRemove(event, identityKey, onRemove)}

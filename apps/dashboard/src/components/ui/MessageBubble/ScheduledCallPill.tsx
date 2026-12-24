@@ -180,10 +180,10 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
 
         <Button
           variant={isActive ? 'default' : 'outline'}
-          size='sm'
+          size='default'
           type='button'
           onClick={isReschedule ? openInCalls : isOpenSummary ? openSummary : handleJoin}
-          className='h-[30px] font-semibold text-[13px] shrink-0'
+          className='font-semibold text-[13px] shrink-0'
           data-track-category='CALLS'
           data-track-name={
             isReschedule

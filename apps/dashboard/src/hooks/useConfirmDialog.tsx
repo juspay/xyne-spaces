@@ -59,6 +59,7 @@ export const useConfirmDialog = (): UseConfirmDialogResult => {
           <p className='text-[14px] leading-6 text-muted-foreground mb-6'>{state.description}</p>
           <div className='flex justify-end gap-3'>
             <Button
+              size='lg'
               type='button'
               variant='secondary'
               onClick={() => close(false)}
@@ -68,6 +69,7 @@ export const useConfirmDialog = (): UseConfirmDialogResult => {
               {state.cancelLabel}
             </Button>
             <Button
+              size='lg'
               type='button'
               variant={state.variant === 'destructive' ? 'destructive' : 'default'}
               onClick={() => close(true)}

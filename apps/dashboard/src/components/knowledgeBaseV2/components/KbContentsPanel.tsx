@@ -443,13 +443,13 @@ export const KbContentsPanel: React.FC<KbContentsPanelProps> = ({
         <Tooltip content='Show contents panel' side='right'>
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={onToggleCollapsed}
             aria-label='Show contents panel'
             data-track-category='knowledge-base'
             data-track-name='kb-show-contents'
-            className='grid shrink-0 place-items-center size-7'
+            className='grid shrink-0 place-items-center'
           >
             <PanelLeftOpenIcon className='size-4' strokeWidth={2.1} />
           </Button>
@@ -471,13 +471,13 @@ export const KbContentsPanel: React.FC<KbContentsPanelProps> = ({
           <Tooltip content='Hide contents panel' side='bottom' delayDuration={300}>
             <Button
               variant='outline'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={onToggleCollapsed}
               aria-label='Hide contents panel'
               data-track-category='knowledge-base'
               data-track-name='kb-hide-contents'
-              className='flex items-center justify-center size-7'
+              className='flex items-center justify-center'
             >
               <PanelLeftCloseIcon className='size-4' strokeWidth={2.1} />
             </Button>

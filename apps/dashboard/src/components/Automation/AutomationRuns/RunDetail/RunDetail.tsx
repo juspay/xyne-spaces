@@ -54,7 +54,7 @@ export function RunDetail({ runId, onBack }: RunDetailProps): React.ReactElement
       <div className='flex items-center gap-3 border-b border-border px-6 py-4'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={onBack}
           aria-label='Back'

@@ -318,9 +318,9 @@ const SortableTemplateSection = ({
       {isEditable && canRemove && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           onClick={() => onRemove(section.id)}
-          className='absolute right-2 top-2 size-6 rounded-lg opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100'
+          className='absolute right-2 top-2 rounded-lg opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100'
           title='Remove section'
           aria-label='Remove section'
           data-track-category='SummaryTemplates'
@@ -862,7 +862,7 @@ export function SummaryTemplatesModal({
         <Button
           type='button'
           variant='ghost'
-          size='iconSm'
+          size='icon'
           onClick={onClose}
           className='rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground'
           aria-label='Close templates'
@@ -877,10 +877,11 @@ export function SummaryTemplatesModal({
         <aside className='flex w-72 shrink-0 flex-col border-r border-border bg-muted/20'>
           <div className='flex shrink-0 flex-col gap-2.5 px-3.5 py-3.5'>
             <Button
+              size='lg'
               type='button'
               variant='outline'
               onClick={startNewTemplate}
-              className='h-9 w-full gap-2.5 rounded-lg border-border px-3 shadow-none hover:bg-muted'
+              className='w-full gap-2.5 rounded-lg border-border px-3 shadow-none hover:bg-muted'
               data-track-category='SummaryTemplates'
               data-track-name='NewTemplate'
             >
@@ -890,10 +891,11 @@ export function SummaryTemplatesModal({
 
             {isScribeAdmin && (
               <Button
+                size='lg'
                 type='button'
                 variant='outline'
                 onClick={() => setIsBulkUploadOpen(true)}
-                className='h-9 w-full gap-2.5 rounded-lg border-border px-3 shadow-none hover:bg-muted'
+                className='w-full gap-2.5 rounded-lg border-border px-3 shadow-none hover:bg-muted'
                 data-track-category='SummaryTemplates'
                 data-track-name='OpenBulkUpload'
               >
@@ -929,6 +931,7 @@ export function SummaryTemplatesModal({
                       const active = draft?.id === template.id;
                       return (
                         <Button
+                          size='lg'
                           key={template.id}
                           type='button'
                           variant='ghost'
@@ -997,24 +1000,26 @@ export function SummaryTemplatesModal({
                   </div>
                   <div className='flex shrink-0 items-center gap-2 self-end sm:self-auto'>
                     <Button
+                      size='default'
                       type='button'
                       variant='outline'
                       disabled={publicationAction !== null}
                       loading={publicationAction === 'deny'}
                       onClick={() => void handleAdminPublicationReview('deny')}
-                      className='h-8 rounded-lg px-3 text-xs font-medium text-muted-foreground'
+                      className='rounded-lg px-3 text-xs font-medium text-muted-foreground'
                       data-track-category='SummaryTemplates'
                       data-track-name='DeclineTemplatePublication'
                     >
                       Decline
                     </Button>
                     <Button
+                      size='default'
                       variant='secondary'
                       type='button'
                       disabled={publicationAction !== null}
                       loading={publicationAction === 'approve'}
                       onClick={() => void handleAdminPublicationReview('approve')}
-                      className='h-8 rounded-lg bg-foreground px-3 text-xs font-semibold text-background hover:bg-foreground/90'
+                      className='rounded-lg bg-foreground px-3 text-xs font-semibold text-background hover:bg-foreground/90'
                       data-track-category='SummaryTemplates'
                       data-track-name='MakeTemplatePublic'
                     >
@@ -1095,7 +1100,7 @@ export function SummaryTemplatesModal({
                             disabled={
                               saving || (draft.canEdit && isDirty && !draftRequirements.isComplete)
                             }
-                            className='h-7 gap-1.5 rounded-lg border-border bg-muted/40 px-2.5 text-xs font-medium shadow-none'
+                            className='gap-1.5 rounded-lg border-border bg-muted/40 px-2.5 text-xs font-medium shadow-none'
                             aria-label={`Sharing: ${shareTrigger.label}`}
                             data-track-category='SummaryTemplates'
                             data-track-name='OpenShareTemplate'
@@ -1122,7 +1127,7 @@ export function SummaryTemplatesModal({
                     <Button
                       type='button'
                       variant='outline'
-                      size='iconSm'
+                      size='icon'
                       className='rounded-lg border-border text-muted-foreground shadow-none hover:bg-muted hover:text-foreground'
                       aria-label='Template actions'
                       data-track-category='SummaryTemplates'
@@ -1164,7 +1169,7 @@ export function SummaryTemplatesModal({
                     <Button
                       type='button'
                       variant='outline'
-                      size='sm'
+                      size='default'
                       onClick={() => setTestPanel('selection')}
                       className={AI_ACTION_BUTTON_CLASS}
                       data-track-category='SummaryTemplates'
@@ -1176,7 +1181,7 @@ export function SummaryTemplatesModal({
                   <Button
                     type='button'
                     variant='outline'
-                    size='sm'
+                    size='default'
                     disabled={!isEditable || aiAction !== null || !draftRequirements.hasTitle}
                     onClick={() => void handleDraftContext()}
                     className={AI_ACTION_BUTTON_CLASS}
@@ -1214,7 +1219,7 @@ export function SummaryTemplatesModal({
                   <Button
                     type='button'
                     variant='outline'
-                    size='sm'
+                    size='default'
                     disabled={
                       !isEditable ||
                       aiAction !== null ||
@@ -1261,6 +1266,7 @@ export function SummaryTemplatesModal({
 
                 {isEditable && (
                   <Button
+                    size='lg'
                     variant='link'
                     onClick={() =>
                       setDraft(current =>
@@ -1366,7 +1372,7 @@ export function SummaryTemplatesModal({
                   <Button
                     type='button'
                     variant='outline'
-                    size='sm'
+                    size='default'
                     disabled={
                       !isEditable ||
                       aiAction !== null ||
@@ -1431,6 +1437,7 @@ export function SummaryTemplatesModal({
                     const Icon = option.icon;
                     return (
                       <Button
+                        size='lg'
                         aria-current={selected ? 'true' : undefined}
                         key={option.value}
                         type='button'
@@ -1512,15 +1519,17 @@ export function SummaryTemplatesModal({
         </p>
         <div className='flex shrink-0 items-center gap-2.5'>
           <Button
+            size='lg'
             type='button'
             variant='outline'
             onClick={onClose}
             disabled={saving}
-            className='h-9 rounded-lg px-4 text-sm font-medium text-muted-foreground'
+            className='rounded-lg px-4 text-sm font-medium text-muted-foreground'
           >
             Cancel
           </Button>
           <Button
+            size='lg'
             type='button'
             onClick={() => void handleApply()}
             disabled={
@@ -1529,7 +1538,7 @@ export function SummaryTemplatesModal({
               aiAction !== null ||
               (willSaveDraft && !draftRequirements.isComplete)
             }
-            className='h-9 rounded-lg px-4 text-sm font-semibold'
+            className='rounded-lg px-4 text-sm font-semibold'
             data-tour='summary-template-save'
           >
             {saving

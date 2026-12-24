@@ -112,7 +112,7 @@ export function RecordingCameraBubble(): ReactElement | null {
 
       <Button
         variant='outline'
-        size={isMaximized ? 'iconLg' : 'iconSm'}
+        size={isMaximized ? 'icon-xl' : 'icon-sm'}
         type='button'
         onMouseDown={event => event.stopPropagation()}
         onTouchStart={event => event.stopPropagation()}
@@ -120,8 +120,8 @@ export function RecordingCameraBubble(): ReactElement | null {
         className={cn(
           'absolute border-transparent bg-black/60 text-white backdrop-blur-xs hover:bg-black/80 hover:text-white focus-visible:opacity-100 dark:border-transparent dark:bg-black/60 dark:hover:bg-black/80',
           isMaximized
-            ? 'right-4 top-4 size-10'
-            : 'right-2 top-2 size-7 min-[700px]:opacity-0 min-[700px]:group-hover:opacity-100',
+            ? 'right-4 top-4'
+            : 'right-2 top-2 min-[700px]:opacity-0 min-[700px]:group-hover:opacity-100',
         )}
         aria-label={isMaximized ? 'Exit full screen camera preview' : 'Full screen camera preview'}
         title={isMaximized ? 'Exit full screen (Esc)' : 'Full screen'}

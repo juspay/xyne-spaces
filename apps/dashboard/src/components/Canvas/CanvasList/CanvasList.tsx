@@ -862,9 +862,9 @@ const ChannelScopeFolderGroupSection: React.FC<{
             {onCreateCanvasInFolder && (
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
-                className='flex shrink-0 items-center justify-center size-6'
+                className='flex shrink-0 items-center justify-center'
                 onClick={() => void onCreateCanvasInFolder(folder)}
                 aria-label={`Create canvas in ${folder.name}`}
                 title='Create canvas in folder'
@@ -2120,9 +2120,9 @@ export const CanvasList: React.FC<CanvasListProps> = ({
             <DropdownMenuTrigger asChild>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 onClick={e => e.stopPropagation()}
-                className='flex items-center justify-center size-6'
+                className='flex items-center justify-center'
                 data-track-category='CANVAS'
                 data-track-name='Open_Canvas_Menu'
                 data-track-metadata={JSON.stringify({ canvasId: canvas.id })}
@@ -2347,9 +2347,9 @@ export const CanvasList: React.FC<CanvasListProps> = ({
                     <div className='mb-1 flex h-8 items-center gap-1 px-1 text-[11px] font-semibold uppercase tracking-[0.14em]'>
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xs'
                         type='button'
-                        className='flex items-center justify-center size-6'
+                        className='flex items-center justify-center'
                         onClick={event => {
                           event.preventDefault();
                           event.stopPropagation();
@@ -2719,7 +2719,7 @@ export const CanvasList: React.FC<CanvasListProps> = ({
           {hiddenStarredCount > 0 && (
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               type='button'
               onClick={() => setIsStarredSectionExpanded(true)}
               className='justify-start text-[12px] flex w-full items-center gap-2'
@@ -2733,7 +2733,7 @@ export const CanvasList: React.FC<CanvasListProps> = ({
           {isStarredSectionExpanded && starredCanvases.length > STARRED_SECTION_PAGE_SIZE && (
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               type='button'
               onClick={() => setIsStarredSectionExpanded(false)}
               className='justify-start text-[12px] flex w-full items-center gap-2'

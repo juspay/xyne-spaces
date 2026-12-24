@@ -35,6 +35,7 @@ export const ClearChatConfirmOverlay = ({
       </div>
       <div className='flex items-center justify-end gap-2 mt-5'>
         <Button
+          size='lg'
           variant='secondary'
           onClick={onCancel}
           data-track-category='DYNAMIC_DASHBOARD'
@@ -43,6 +44,7 @@ export const ClearChatConfirmOverlay = ({
           Cancel
         </Button>
         <Button
+          size='lg'
           variant='destructive'
           onClick={onConfirm}
           trackId='clear_ai_chat_history'

@@ -142,21 +142,21 @@ export const ActivityCalendarWeekView = (): ReactElement => {
           <div className='relative z-10 flex h-14 items-center gap-3'>
             <Button
               variant='outline'
-              size='iconSm'
+              size='icon-sm'
               title='Previous week'
               aria-label='Previous week'
               onClick={() => goToWeek(addDays(currentWeekStart, -7))}
-              className='size-7 rounded-lg'
+              className='rounded-lg'
             >
               <ChevronLeft className='size-4' strokeWidth={2} aria-hidden='true' />
             </Button>
             <Button
               variant='outline'
-              size='iconSm'
+              size='icon-sm'
               title='Next week'
               aria-label='Next week'
               onClick={() => goToWeek(addDays(currentWeekStart, 7))}
-              className='size-7 rounded-lg'
+              className='rounded-lg'
             >
               <ChevronRight className='size-4' strokeWidth={2} aria-hidden='true' />
             </Button>
@@ -177,7 +177,7 @@ export const ActivityCalendarWeekView = (): ReactElement => {
 
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => goToWeek(startOfDay(new Date()))}
               disabled={isSameWeek(currentWeekStart, new Date(), { weekStartsOn: 0 })}
               className='rounded-full'

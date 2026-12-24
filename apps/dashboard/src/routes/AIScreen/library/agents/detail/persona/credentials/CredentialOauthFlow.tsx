@@ -145,12 +145,13 @@ export function CredentialOauthFlow({
             Waiting for authorization…
           </span>
           <Button
+            size='default'
             variant='ghost'
             onClick={() => {
               setDevice(null);
               setError(null);
             }}
-            className='h-8 w-fit rounded-lg text-sm'
+            className='w-fit rounded-lg text-sm'
             data-track-category='Claw Agents'
             data-track-name='Agent detail v2: cancel copilot oauth'
           >
@@ -159,11 +160,12 @@ export function CredentialOauthFlow({
         </>
       ) : !flow ? (
         <Button
+          size='default'
           variant='outline'
           onClick={() => void start()}
           loading={busy}
           disabled={busy}
-          className='h-8 w-fit rounded-lg text-sm'
+          className='w-fit rounded-lg text-sm'
           data-track-category='Claw Agents'
           data-track-name={`Agent detail v2: start ${provider} oauth`}
         >
@@ -191,16 +193,18 @@ export function CredentialOauthFlow({
           />
           <div className='flex items-center gap-2'>
             <Button
+              size='default'
               onClick={() => void complete()}
               loading={busy}
               disabled={busy || !code.trim()}
-              className='h-8 rounded-lg text-sm'
+              className='rounded-lg text-sm'
               data-track-category='Claw Agents'
               data-track-name={`Agent detail v2: complete ${provider} oauth`}
             >
               {busy ? 'Verifying…' : 'Complete sign-in'}
             </Button>
             <Button
+              size='default'
               variant='ghost'
               onClick={() => {
                 setFlow(null);
@@ -208,7 +212,7 @@ export function CredentialOauthFlow({
                 setError(null);
               }}
               disabled={busy}
-              className='h-8 rounded-lg text-sm'
+              className='rounded-lg text-sm'
               data-track-category='Claw Agents'
               data-track-name={`Agent detail v2: cancel ${provider} oauth`}
             >

@@ -26,7 +26,7 @@ function CopyBlock({ label, text }: { label: string; text: string }): ReactEleme
         <Button
           type='button'
           variant='ghost'
-          size='sm'
+          size='default'
           onClick={() => copy(text)}
           data-track-category={CALLS_ADMIN_TRACK}
           data-track-name='Calls admin: copy background snippet'
@@ -81,6 +81,7 @@ export function BackgroundsTab(): ReactElement {
         </p>
         <div className='flex flex-wrap items-center gap-2'>
           <Button
+            size='lg'
             type='button'
             variant='outline'
             onClick={() => fileInputRef.current?.click()}
@@ -103,6 +104,7 @@ export function BackgroundsTab(): ReactElement {
         />
         <div>
           <Button
+            size='lg'
             type='button'
             disabled={!canUpload}
             onClick={() => file && upload.mutate({ source: file, name: label.trim() })}

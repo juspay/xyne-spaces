@@ -82,7 +82,7 @@ export function SkillOverviewTabV2({
                   disabled={saving}
                   data-track-category='Claw Agents'
                   data-track-name='Skill detail v2: cancel edit'
-                  className='flex items-center h-7'
+                  className='flex items-center'
                 >
                   Cancel
                 </Button>
@@ -94,7 +94,7 @@ export function SkillOverviewTabV2({
                   disabled={saving || !name.trim()}
                   data-track-category='Claw Agents'
                   data-track-name='Skill detail v2: save edit'
-                  className='flex items-center bg-foreground text-sm text-background hover:bg-foreground/90 h-7'
+                  className='flex items-center bg-foreground text-sm text-background hover:bg-foreground/90'
                 >
                   {saving ? 'Saving…' : 'Save'}
                 </Button>
@@ -112,13 +112,13 @@ export function SkillOverviewTabV2({
               {canEdit && (
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   type='button'
                   onClick={startEdit}
                   aria-label='Edit name and description'
                   data-track-category='Claw Agents'
                   data-track-name='Skill detail v2: edit details'
-                  className='m-3 flex shrink-0 items-center justify-center size-7'
+                  className='m-3 flex shrink-0 items-center justify-center'
                 >
                   <PencilEditLine className='size-4' aria-hidden />
                 </Button>
@@ -150,7 +150,7 @@ export function SkillOverviewTabV2({
                   disabled={actions.busy.requesting}
                   data-track-category='Claw Agents'
                   data-track-name='Skill detail v2: request global'
-                  className='flex shrink-0 items-center gap-1.5 h-7'
+                  className='flex shrink-0 items-center gap-1.5'
                 >
                   <Share01 className='size-3.5' aria-hidden />
                   {actions.declined ? 'Request again' : 'Request to share with org'}
@@ -184,7 +184,7 @@ export function SkillOverviewTabV2({
                 disabled={actions.busy.deleting}
                 data-track-category='Claw Agents'
                 data-track-name='Skill detail v2: delete skill'
-                className='flex shrink-0 items-center h-7'
+                className='flex shrink-0 items-center'
               >
                 Delete this skill
               </Button>

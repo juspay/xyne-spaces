@@ -51,7 +51,7 @@ export const DisconnectConfirmDialog = ({
       <div className='flex justify-end gap-2 pt-2'>
         <Button
           variant='secondary'
-          size='sm'
+          size='default'
           onClick={() => onOpenChange(false)}
           disabled={isPending}
           data-track-category='desk-integration'
@@ -61,7 +61,7 @@ export const DisconnectConfirmDialog = ({
         </Button>
         <Button
           variant='destructive'
-          size='sm'
+          size='default'
           trackId='desk_disconnect_integration'
           trackAction={onConfirm}
           disabled={isPending}

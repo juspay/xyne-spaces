@@ -243,6 +243,7 @@ export const AcceptInvitation = (): ReactElement => {
             You are not supposed to access this invitation
           </h1>
           <Button
+            size='lg'
             onClick={handleGoHome}
             data-track-category='Invitations'
             data-track-name='GO_HOME_FROM_INVITE'
@@ -268,6 +269,7 @@ export const AcceptInvitation = (): ReactElement => {
             email once it&apos;s approved.
           </p>
           <Button
+            size='lg'
             onClick={handleGoHome}
             data-track-category='Invitations'
             data-track-name='GO_HOME_FROM_INVITE'
@@ -290,6 +292,7 @@ export const AcceptInvitation = (): ReactElement => {
           <h1 className='text-2xl font-semibold text-foreground mb-2'>Invitation Expired</h1>
           <p className='text-muted-foreground mb-6'>{state.message}</p>
           <Button
+            size='lg'
             onClick={handleGoHome}
             data-track-category='Invitations'
             data-track-name='GO_HOME_FROM_INVITE'
@@ -312,6 +315,7 @@ export const AcceptInvitation = (): ReactElement => {
           <h1 className='text-2xl font-semibold text-foreground mb-2'>Invalid Invitation</h1>
           <p className='text-muted-foreground mb-6'>{state.message}</p>
           <Button
+            size='lg'
             onClick={handleGoHome}
             data-track-category='Invitations'
             data-track-name='GO_HOME_FROM_INVITE'
@@ -431,6 +435,7 @@ export const AcceptInvitation = (): ReactElement => {
         </div>
 
         <Button
+          size='lg'
           onClick={() => void handleAccept()}
           data-track-category='Invitations'
           data-track-name='ACCEPT_INVITATION'

@@ -137,10 +137,10 @@ export function AgentProgressIndicator({
       {myAgent && (
         <Button
           variant='destructive'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={() => void handleAbortAgent()}
-          className='rounded-full shrink-0 size-6'
+          className='rounded-full shrink-0'
           aria-label='Stop agent'
           data-ph-capture-attribute-track-id='stop_agent'
           data-track-category='CHAT_INPUT'

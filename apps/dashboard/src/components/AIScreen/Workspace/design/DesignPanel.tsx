@@ -434,14 +434,14 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
           <div className='flex items-center gap-0.5 rounded border border-border px-1'>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               aria-label='Previous version'
               data-track-category='AskAI'
               data-track-name='design-version-prev'
               disabled={activeIndex <= 0}
               onClick={() => setPinnedIndex(Math.max(0, activeIndex - 1))}
-              className='grid place-items-center size-6'
+              className='grid place-items-center'
             >
               <ChevronLeft className='size-3.5' />
             </Button>
@@ -450,7 +450,7 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
             </span>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               aria-label='Next version'
               data-track-category='AskAI'
@@ -459,7 +459,7 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
               onClick={() =>
                 setPinnedIndex(activeIndex + 1 >= entries.length - 1 ? null : activeIndex + 1)
               }
-              className='grid place-items-center size-6'
+              className='grid place-items-center'
             >
               <ChevronRight className='size-3.5' />
             </Button>
@@ -474,12 +474,12 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
         {fullscreen && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={() => setFullscreen(false)}
             aria-label='Exit fullscreen'
             title='Exit fullscreen (Esc)'
-            className='grid place-items-center size-7'
+            className='grid place-items-center'
             data-track-category='AskAI'
             data-track-name='design-fullscreen-exit'
           >
@@ -490,11 +490,11 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
           <DropdownMenuTrigger asChild>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               aria-label='More design options'
               title='More options'
-              className='relative grid place-items-center size-7'
+              className='relative grid place-items-center'
               data-track-category='AskAI'
               data-track-name='design-more-menu'
               data-testid='design-more-menu'
@@ -608,7 +608,7 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
               size='sm'
               type='button'
               onClick={copySource}
-              className='text-[11px] absolute right-3 top-3 z-10 flex items-center gap-1.5 h-7'
+              className='text-[11px] absolute right-3 top-3 z-10 flex items-center gap-1.5'
               data-track-category='AskAI'
               data-track-name='design-copy-source'
             >
@@ -683,12 +683,11 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
           ))}
           <Button
             variant='ghost'
-            size='sm'
+            size='xs'
             type='button'
             onClick={() => setSelection(null)}
             data-track-category='AskAI'
             data-track-name='design-selection-clear'
-            className='h-6'
           >
             Clear
           </Button>
@@ -703,10 +702,10 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
             </span>
             <Button
               variant='ghost'
-              size='sm'
+              size='xs'
               type='button'
               onClick={() => setManualEdits([])}
-              className='text-[11px] ml-auto flex items-center gap-1 h-6'
+              className='text-[11px] ml-auto flex items-center gap-1'
               data-track-category='AskAI'
               data-track-name='design-edits-reset'
             >
@@ -728,12 +727,11 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
                 </span>
                 <Button
                   variant='ghost'
-                  size='sm'
+                  size='xs'
                   type='button'
                   onClick={() => undoEdit(index)}
                   data-track-category='AskAI'
                   data-track-name='design-edit-undo'
-                  className='h-5'
                 >
                   Undo
                 </Button>

@@ -296,9 +296,9 @@ export const RecordingDetailV2Header = ({
               <Button
                 type='button'
                 variant='outline'
-                size='iconSm'
+                size='icon-sm'
                 onClick={onMinimize}
-                className='size-7 rounded-lg text-muted-foreground hover:border-foreground/30 hover:text-foreground'
+                className='rounded-lg text-muted-foreground hover:border-foreground/30 hover:text-foreground'
                 aria-label='Minimize to floating overlay'
                 data-track-category='RecordingDetailV2'
                 data-track-name='minimize_to_overlay'

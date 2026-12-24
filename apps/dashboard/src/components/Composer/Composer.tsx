@@ -831,7 +831,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 <div className='relative size-8 shrink-0'>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     type='button'
                     onClick={onEnterVoiceMode}
                     aria-label='Voice mode'
@@ -851,7 +851,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   </Button>
                   <Button
                     variant={isStreaming || canSend ? 'default' : 'secondary'}
-                    size='iconSm'
+                    size='icon'
                     type='button'
                     onClick={isStreaming ? onStop : (): void => submit('button')}
                     disabled={!isStreaming && !canSend}

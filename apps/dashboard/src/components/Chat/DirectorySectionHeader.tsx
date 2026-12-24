@@ -54,10 +54,9 @@ const DirectorySectionHeader = ({
       ) : onAdd ? (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           aria-label={`Add to ${title}`}
           onClick={onAdd}
-          className='size-6'
           data-track-category='CHAT_DIRECTORY'
           data-track-name='Add_Section'
           data-track-metadata={JSON.stringify({ section: title })}

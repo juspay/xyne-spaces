@@ -488,7 +488,7 @@ const ActionTray: React.FC<{
           {imageBlob && (
             <Button
               variant='outline'
-              size='iconSm'
+              size='icon'
               className='size-[34px] text-foreground hover:bg-muted border-transparent bg-transparent shadow-none dark:border-transparent dark:bg-transparent dark:hover:bg-muted'
               onClick={e => {
                 e.stopPropagation();
@@ -646,6 +646,7 @@ const InlineTextFile: React.FC<{
       <div className='w-full max-w-2xl'>
         <div className='flex items-center gap-2'>
           <Button
+            size='lg'
             variant='ghost'
             type='button'
             onClick={openLargeTextFile}
@@ -660,7 +661,7 @@ const InlineTextFile: React.FC<{
           </Button>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={e => {
               e.stopPropagation();
@@ -686,6 +687,7 @@ const InlineTextFile: React.FC<{
       {/* Collapsible Header */}
       <div className='flex items-center gap-2 mb-2'>
         <Button
+          size='lg'
           variant='ghost'
           type='button'
           onClick={() => setIsExpanded(!isExpanded)}
@@ -702,7 +704,7 @@ const InlineTextFile: React.FC<{
         </Button>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={e => {
             e.stopPropagation();
@@ -816,6 +818,7 @@ const InlineCodeFile: React.FC<{
     <div className='w-full max-w-2xl'>
       <div className='flex items-center gap-2'>
         <Button
+          size='lg'
           variant='ghost'
           type='button'
           onClick={openCodeFile}
@@ -830,7 +833,7 @@ const InlineCodeFile: React.FC<{
         </Button>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={e => {
             e.stopPropagation();
@@ -1043,9 +1046,9 @@ const InlineVideoPlayer: React.FC<{
       <Menu.Trigger>
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon-sm'
           type='button'
-          className='opacity-0 group-hover:opacity-100 size-7'
+          className='opacity-0 group-hover:opacity-100'
           title='More options'
           aria-label={`More options for ${fileName}`}
         >
@@ -1213,12 +1216,12 @@ const InlineVideoPlayer: React.FC<{
                 <div className='absolute bottom-4 right-3 opacity-0 group-hover:opacity-100 transition-opacity'>
                   <Button
                     variant='outline'
-                    size='iconSm'
+                    size='icon-sm'
                     onClick={e => {
                       e.stopPropagation();
                       openModal();
                     }}
-                    className='bg-black/60 backdrop-blur-xs text-white hover:bg-black/80 size-7'
+                    className='bg-black/60 backdrop-blur-xs text-white hover:bg-black/80'
                     title='Expand video'
                     aria-label='Expand video'
                     data-track-category='MESSAGE_ATTACHMENT'
