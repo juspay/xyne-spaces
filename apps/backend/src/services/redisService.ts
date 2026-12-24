@@ -4,6 +4,11 @@ import { orgMemberNotificationEvent, type EventPayload } from '@xyne/spec';
 import { createRedisClient, getBaseRedisOptions, connectWithRetryForever } from './redisFactory';
 import { eventForWire, eventFromWire } from '@/framework/unreadableEvent';
 
+/** Revoked auth session ids, one entry per revocation; every pod reads it to close their sockets. */
+const AUTH_SESSIONS_REVOKED_STREAM = 'auth:revoked-sessions';
+// Approximate trim: a pod only needs the entries since its last read.
+const AUTH_SESSIONS_REVOKED_STREAM_MAXLEN = 10_000;
+
 export interface ChatMessage {
   messageId: string;
   conversationId: string;
@@ -84,6 +89,8 @@ class RedisService {
   private redis: Redis | null = null;
   private publisher: Redis | null = null;
   private subscriber: Redis | null = null;
+  // Blocking XREAD on the revoked-sessions stream; created by consumeAuthSessionsRevoked.
+  private revocationReader: Redis | null = null;
 
   // Track active subscriptions to prevent duplicate handlers
   private activeSubscriptions = new Set<string>();
@@ -134,8 +141,73 @@ class RedisService {
     });
   }
 
+  /**
+   * Record that these auth sessions were revoked, for every backend pod to close their open
+   * sockets. A stream rather than pub/sub: a pod whose reader was reconnecting resumes from the
+   * last entry it read instead of losing the ones in between.
+   */
+  async publishAuthSessionsRevoked(sessionIds: string[]): Promise<void> {
+    if (!this.redis) throw new Error('Redis not initialized');
+    if (sessionIds.length === 0) return;
+    await this.redis.xadd(
+      AUTH_SESSIONS_REVOKED_STREAM,
+      'MAXLEN',
+      '~',
+      String(AUTH_SESSIONS_REVOKED_STREAM_MAXLEN),
+      '*',
+      'sids',
+      JSON.stringify(sessionIds),
+    );
+  }
+
+  /**
+   * Read every revoked-sessions entry on its own connection (XREAD blocks it) and hand the sids
+   * to `callback`. No consumer group: each pod reads every entry, since each holds its own
+   * sockets. Starts after the newest entry; older revocations are refused at the handshake.
+   */
+  async consumeAuthSessionsRevoked(callback: (sessionIds: string[]) => void): Promise<void> {
+    if (this.revocationReader) return;
+    const reader = createRedisClient('auth-revocations');
+    this.revocationReader = reader;
+    await connectWithRetryForever(reader, 'auth-revocations');
+
+    let lastId: string | null = null;
+    while (this.revocationReader === reader) {
+      try {
+        if (lastId === null) {
+          const [newest] = await reader.xrevrange(AUTH_SESSIONS_REVOKED_STREAM, '+', '-', 'COUNT', 1);
+          lastId = newest?.[0] ?? '0-0';
+        }
+        const result: [stream: string, entries: [id: string, fields: string[]][]][] | null = await reader.xread('COUNT', 100, 'BLOCK', 10_000, 'STREAMS', AUTH_SESSIONS_REVOKED_STREAM, lastId);
+        for (const [, entries] of result ?? []) {
+          for (const [id, fields] of entries) {
+            lastId = id;
+            const raw = fields[fields.indexOf('sids') + 1];
+            try {
+              const sessionIds: unknown = JSON.parse(raw ?? '[]');
+              if (Array.isArray(sessionIds)) callback(sessionIds.filter((sid): sid is string => typeof sid === 'string'));
+            } catch {
+              logger.warn(`[redis:auth-revocations] Skipping malformed entry ${id}`);
+            }
+          }
+        }
+      } catch (error) {
+        if (this.revocationReader !== reader) break;
+        logger.error('[redis:auth-revocations] Read failed; retrying', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+      }
+    }
+  }
+
   async disconnect(): Promise<void> {
     try {
+      if (this.revocationReader) {
+        const reader = this.revocationReader;
+        this.revocationReader = null;
+        reader.disconnect();
+      }
       if (this.redis) await this.redis.disconnect();
       if (this.publisher) await this.publisher.disconnect();
       if (this.subscriber) await this.subscriber.disconnect();
@@ -1122,13 +1194,6 @@ class RedisService {
   async get(key: string): Promise<string | null> {
     if (!this.redis) throw new Error('Redis not initialized');
     return await this.redis.get(key);
-  }
-
-  /** Values of several keys in one round trip, in the order given; null where a key is missing. */
-  async mget(keys: string[]): Promise<(string | null)[]> {
-    if (!this.redis) throw new Error('Redis not initialized');
-    if (keys.length === 0) return [];
-    return await this.redis.mget(...keys);
   }
 
   async setHashField(key: string, field: string, value: string, ttlSeconds: number): Promise<void> {

@@ -121,9 +121,8 @@ class WebSocketService {
 
   private io: SocketIOServer | null = null;
   // Every send to a client goes through the gate, which checks the socket is authenticated in
-  // the workspace the data belongs to and that its auth session was not revoked since the
-  // handshake (see websocketWorkspaceGate.ts).
-  private gate = new WebSocketWorkspaceGate(() => this.io, (ids) => authSessionService.revokedSessions(ids));
+  // the workspace the data belongs to (see websocketWorkspaceGate.ts).
+  private gate = new WebSocketWorkspaceGate(() => this.io);
   // sessionId -> the workspace it was authorized in (the channel's own workspace, checked against
   // the socket's in canAccessChannel); deliveries to the session are scoped to it.
   private sessionWorkspaces = new Map<string, string>();
@@ -297,7 +296,7 @@ class WebSocketService {
 
     void redisService
       .subscribeToSdlcResourceChanged(({ workspaceId, kind }: SdlcResourceChangedEvent) => {
-        void this.gate.sendToRoom(`sdlc-resources:${workspaceId}`, workspaceId, 'sdlc_resource_changed', { kind });
+        this.gate.sendToRoom(`sdlc-resources:${workspaceId}`, workspaceId, 'sdlc_resource_changed', { kind });
       })
       .catch((error) => logger.error('[SDLC-RESOURCES] Subscription setup failed:', error));
 
@@ -310,6 +309,11 @@ class WebSocketService {
         }
       })
       .catch((error) => logger.error('[USER-DISCONNECT] Subscription setup failed:', error));
+
+    // The token is only verified at the handshake, so a logout closes the session's open sockets.
+    void redisService
+      .consumeAuthSessionsRevoked((sessionIds) => this.disconnectRevokedSessions(sessionIds))
+      .catch((error) => logger.error('[AUTH-REVOKED] Revoked-sessions reader failed:', error));
 
     logger.info('WebSocket server initialized');
   }
@@ -378,6 +382,21 @@ class WebSocketService {
     socket.on('unsubscribe_from_sdlc_resources', afterSetup(async () => {
       if (socket.workspaceId) socket.leave(`sdlc-resources:${socket.workspaceId}`);
     }));
+
+    // A revoked auth session's sockets are closed through this room (disconnectRevokedSessions).
+    // Checked once more after joining: a logout between the handshake's check and the join was
+    // published before this socket was in the room.
+    if (socket.authSessionId) {
+      const authSessionId = socket.authSessionId;
+      socket.join(this.authSessionRoom(authSessionId));
+      if (await authSessionService.isSessionRevoked(authSessionId)) {
+        logger.warn(`🔌 [CONNECT] Auth session ${authSessionId} was revoked during the handshake; disconnecting socket ${socket.id}`);
+        socket.disconnect(true);
+        // Nothing was set up yet; release the queued handlers, which see the socket is gone.
+        markSetupDone();
+        return;
+      }
+    }
 
     // Cancel any pending offline job (user reconnected within grace period)
     const wasPendingOffline = await presenceCleanupQueue.cancelOfflineJob(userId);
@@ -474,7 +493,7 @@ class WebSocketService {
             UserPresenceStatus.ONLINE
           );
           // Send initial state directly to connecting socket (broadcast may race with socket setup)
-          await this.gate.sendToSocket(socket, presenceWorkspaceId, 'user_status_sync', {
+          this.gate.sendToSocket(socket, presenceWorkspaceId, 'user_status_sync', {
             onlineUsers,
           });
 
@@ -482,7 +501,7 @@ class WebSocketService {
         } else {
           // User is AWAY - don't change status, but still send them the current state
           const onlineUsers = await userStatusService.getOnlineUsers(presenceWorkspaceId);
-          await this.gate.sendToSocket(socket, presenceWorkspaceId, 'user_status_sync', {
+          this.gate.sendToSocket(socket, presenceWorkspaceId, 'user_status_sync', {
             onlineUsers,
           });
           logger.info(`👤 [USER-STATUS] User ${userName || userEmail} remains AWAY on connect, sent current state`);
@@ -581,7 +600,7 @@ class WebSocketService {
       try {
         if (!socket.workspaceId) return;
         const onlineUsers = await userStatusService.getOnlineUsers(socket.workspaceId);
-        await this.gate.sendToSocket(socket, socket.workspaceId, 'user_status_sync', {
+        this.gate.sendToSocket(socket, socket.workspaceId, 'user_status_sync', {
           onlineUsers,
         });
       } catch (error) {
@@ -902,7 +921,7 @@ class WebSocketService {
       await userStatusService.setUserStatus(userId, workspaceId, status as UserPresenceStatus);
       
       // Send confirmation directly to the user who changed their status
-      await this.gate.sendToSocket(socket, workspaceId, 'user_status_updated', {
+      this.gate.sendToSocket(socket, workspaceId, 'user_status_updated', {
         userId,
         status,
         onlineUsers: [], // Fallback for backwards compatibility with old frontend clients
@@ -1018,7 +1037,7 @@ class WebSocketService {
             ? await typingService.getTypingUsersInChannel(sessionId)
             : await typingService.getTypingUsersInConversation(sessionId);
 
-          await this.gate.sendToRoom(room, this.sessionWorkspaces.get(sessionId), 'typing_updated', {
+          this.gate.sendToRoom(room, this.sessionWorkspaces.get(sessionId), 'typing_updated', {
             sessionId,
             typingUsers,
             isChannel,
@@ -1068,7 +1087,7 @@ class WebSocketService {
       logger.info(`[SOS-ACK] User ${userId} acknowledged alert ${alertId}, forwarding to ${others.length} other connection(s)`);
       const sessionLogins = await this.workspaceSessionLogins(others, notification.workspaceId);
       for (const socketId of others) {
-        await this.gate.sendToSocketId(socketId, notification.workspaceId, 'sos_alert_acknowledged', { alertId }, sessionLogins);
+        this.gate.sendToSocketId(socketId, notification.workspaceId, 'sos_alert_acknowledged', { alertId }, sessionLogins);
       }
     } catch (error) {
       logger.error(`[SOS-ACK] Error handling SOS acknowledgment for alert ${data?.alertId}`, error);
@@ -1103,7 +1122,7 @@ class WebSocketService {
       logger.info(`[SOS-SYNC] User ${userId}: ${dismissed.length}/${alertIds.length} stored alert(s) already dismissed elsewhere`);
       for (const { id, workspaceId } of dismissed) {
         const sessionLogins = await this.workspaceSessionLogins([socket.id], workspaceId);
-        await this.gate.sendToSocket(socket, workspaceId, 'sos_alert_acknowledged', { alertId: id }, sessionLogins);
+        this.gate.sendToSocket(socket, workspaceId, 'sos_alert_acknowledged', { alertId: id }, sessionLogins);
       }
     } catch (error) {
       logger.error('[SOS-SYNC] Error reconciling SOS alerts:', error);
@@ -1172,7 +1191,7 @@ class WebSocketService {
       }
 
       // Confirm subscription (only the sessions the user is actually allowed on).
-      await this.gate.sendToSocket(socket, socket.workspaceId, 'subscriptions_updated', {
+      this.gate.sendToSocket(socket, socket.workspaceId, 'subscriptions_updated', {
         subscribed: authorizedSessions,
         total: authorizedSessions.length,
         timestamp: new Date()
@@ -1274,7 +1293,7 @@ class WebSocketService {
       }),
     );
     // The ids were authorized by canAccessConversation, which only passes the socket's own workspace.
-    await this.gate.sendToSocket(socket, socket.workspaceId, 'agent_progress_snapshot', { entries });
+    this.gate.sendToSocket(socket, socket.workspaceId, 'agent_progress_snapshot', { entries });
   }
 
   /** Replay snapshots to every socket on this pod — used after the Redis subscriber reconnects. */
@@ -1373,6 +1392,23 @@ class WebSocketService {
     return user.workspaceId;
   }
 
+  /** Every socket with an auth session joins that session's room, so a logout can close it. */
+  private authSessionRoom(authSessionId: string): string {
+    return `auth-session:${authSessionId}`;
+  }
+
+  /** Close this pod's sockets of these revoked auth sessions; the client reconnects and is refused. */
+  private disconnectRevokedSessions(sessionIds: string[]): void {
+    if (!this.io) return;
+    for (const sessionId of sessionIds) {
+      const room = this.authSessionRoom(sessionId);
+      const count = this.io.sockets.adapter.rooms.get(room)?.size ?? 0;
+      if (count === 0) continue;
+      logger.info(`[AUTH-REVOKED] Auth session ${sessionId} was revoked; disconnecting ${count} socket(s)`);
+      this.io.in(room).disconnectSockets(true);
+    }
+  }
+
   /** Every socket joins its own workspace's room, so presence only reaches that workspace. */
   private presenceRoom(workspaceId: string): string {
     return `presence:${workspaceId}`;
@@ -1406,7 +1442,7 @@ class WebSocketService {
         onlineUsers: [], // Fallback for backwards compatibility with old frontend clients
       };
 
-      await this.gate.sendToRoom(this.presenceRoom(workspaceId), workspaceId, 'user_status_updated', broadcastPayload);
+      this.gate.sendToRoom(this.presenceRoom(workspaceId), workspaceId, 'user_status_updated', broadcastPayload);
 
       logger.debug(`[PRESENCE] Broadcast complete for user_status_updated`);
     } catch (error) {
@@ -1532,7 +1568,7 @@ class WebSocketService {
         return;
       }
 
-      await this.gate.sendToRoom(roomName, workspaceId, event.type, payload);
+      this.gate.sendToRoom(roomName, workspaceId, event.type, payload);
 
       logger.info(`✅ [USER-EVENT] Broadcasted ${event.type} to room user:${userId}`);
     } catch (error) {
@@ -1584,7 +1620,7 @@ class WebSocketService {
       );
       
       // Emit with the new specific ID
-      await this.gate.sendToSocketId(
+      this.gate.sendToSocketId(
         socketId,
         workspaceId,
         notificationReceivedSocketEvent.name,
@@ -1696,7 +1732,7 @@ class WebSocketService {
 
         // Send to each subscribed socket
         for (const socketId of subscribedSockets) {
-          void this.gate.sendToSocketId(socketId, workspaceId, 'session_activity', {
+          this.gate.sendToSocketId(socketId, workspaceId, 'session_activity', {
             sessionId,
             message,
             type: 'new_message',
@@ -1730,7 +1766,7 @@ class WebSocketService {
       return;
     }
 
-    await this.gate.sendToRoom(roomName, workspaceId, event, data);
+    this.gate.sendToRoom(roomName, workspaceId, event, data);
   }
 
   /**
@@ -1781,7 +1817,7 @@ class WebSocketService {
             return;
           }
           const { body } = await transformPayloadForClient(data, caller, socket.workspaceId);
-          await this.gate.sendToSocket(socket, workspaceId, event, wrap(body));
+          this.gate.sendToSocket(socket, workspaceId, event, wrap(body));
         } catch (error) {
           logger.warn(`[WS-ENC] DEK to transit transform failed for socket ${socketId}; not sending ${event}`, {
             error: error instanceof Error ? error.message : String(error),
@@ -1907,7 +1943,7 @@ class WebSocketService {
         const socketIds = Array.from(io.sockets.adapter.rooms.get(room) ?? []);
         void this.emitPerRecipient(socketIds, event.ticket.workspaceId, 'ticket_counts_room_updated', event, (recipientEvent) => recipientEvent);
       } else {
-        void this.gate.sendToRoom(room, event.ticket.workspaceId, 'ticket_counts_room_updated', event);
+        this.gate.sendToRoom(room, event.ticket.workspaceId, 'ticket_counts_room_updated', event);
       }
     }
 
@@ -1933,7 +1969,7 @@ class WebSocketService {
     const connections = await redisService.getUserConnections(userId);
     const workspaceId = await this.userWorkspaceId(userId);
     for (const socketId of connections) {
-      await this.gate.sendToSocketId(socketId, workspaceId, event, data);
+      this.gate.sendToSocketId(socketId, workspaceId, event, data);
     }
   }
 
@@ -2125,7 +2161,7 @@ class WebSocketService {
       logger.info('[LABEL-UNREAD-COUNTS] Setting up global label unread counts subscription...');
 
       await redisService.subscribeToLabelUnreadCountsEvents((event: LabelUnreadCountsEvent) => {
-        void this.handleLabelUnreadCountsEvent(event);
+        this.handleLabelUnreadCountsEvent(event);
       });
 
       logger.info('[LABEL-UNREAD-COUNTS] Global label unread counts subscription active');
@@ -2134,7 +2170,7 @@ class WebSocketService {
     }
   }
 
-  private async handleLabelUnreadCountsEvent(event: LabelUnreadCountsEvent): Promise<void> {
+  private handleLabelUnreadCountsEvent(event: LabelUnreadCountsEvent): void {
     // Worker processes subscribe too but hold no sockets — nothing to deliver to.
     if (!this.io) {
       logger.debug(
@@ -2147,7 +2183,7 @@ class WebSocketService {
 
     // Counted before emitting, so the log says how many sockets actually
     // received it (mirrors handleTicketCountsEvent).
-    const recipients = await this.gate.sendToRoom(room, this.labelUnreadCountsRoomWorkspaces.get(room), 'label_unread_counts_updated', event);
+    const recipients = this.gate.sendToRoom(room, this.labelUnreadCountsRoomWorkspaces.get(room), 'label_unread_counts_updated', event);
 
     if (recipients > 0) {
       logger.debug(

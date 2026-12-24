@@ -514,7 +514,23 @@ export class AuthSessionService {
   /** Deny access JWTs carrying these sids until the longest-lived one has expired. Never throws. */
   private async markSessionsRevoked(sessionIds: string[]): Promise<void> {
     await Promise.all(sessionIds.map(sessionId => this.markSessionRevoked(sessionId)));
+    this.closeAppSockets(sessionIds);
     this.closeCanvasSockets(sessionIds);
+  }
+
+  /**
+   * Open app sockets also outlive the JWT check: every pod closes its sockets of these sessions.
+   * Called after the revoked keys are set, so a socket reconnecting meanwhile is refused at the
+   * handshake. Never throws.
+   */
+  private closeAppSockets(sessionIds: string[]): void {
+    if (sessionIds.length === 0) return;
+    redisService.publishAuthSessionsRevoked(sessionIds).catch(error => {
+      logger.error('[AUTH-SESSION] Failed to publish revoked sessions to websocket pods', {
+        sessionIds,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
   }
 
   /** Open canvas sockets outlive the JWT check, so y-sweet closes those of these sessions. Never throws. */
@@ -552,16 +568,6 @@ export class AuthSessionService {
       });
       return false;
     }
-  }
-
-  /**
-   * Which of these sids were logged out within the last access-token lifetime, in one read.
-   * Throws on Redis errors so the caller decides (the websocket gate then sends nothing).
-   */
-  async revokedSessions(sessionIds: string[]): Promise<Set<string>> {
-    if (sessionIds.length === 0) return new Set();
-    const values = await redisService.mget(sessionIds.map(sessionId => `${REVOKED_SESSION_KEY_PREFIX}${sessionId}`));
-    return new Set(sessionIds.filter((_, index) => values[index] !== null));
   }
 }
 
