@@ -16,7 +16,7 @@
 import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, verify, type KeyObject } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { CONFIG } from "../config.js";
-import { redisService } from "../redis.js";
+import { claimOnce, type Claim } from "./claim-once.js";
 import { createLogger } from "../logger.js";
 import { enterAs } from "../acl/principal.js";
 import { servicePrincipal } from "../acl/identity.js";
@@ -144,7 +144,7 @@ const CALLER_KEYS: Record<CallerService, () => Record<string, string>> = {
 };
 
 /** Any other issuer (claw-auth itself, the MCP service) has no keys: its assertions verify nothing. */
-function issuerKey(iss: string, kid: string): KeyObject | null {
+export function issuerKey(iss: string, kid: string): KeyObject | null {
   const pem = (CALLER_KEYS as Partial<Record<string, () => Record<string, string>>>)[iss]?.()[kid];
   return pem ? toPublicKey(pem) : null;
 }
@@ -217,15 +217,9 @@ export function verifyServiceAssertion(
   return { iss: iss as CallerService, jti, queryBound: qh !== undefined };
 }
 
-/** Accept each assertion once (shared across replicas). Fails closed when Redis is down. */
-export async function claimAssertionJti(jti: string): Promise<"fresh" | "replay" | "unavailable"> {
-  try {
-    const set = await redisService.getConnection().set(`service-assertion:${jti}`, "1", "EX", JTI_TTL_SECONDS, "NX");
-    return set === "OK" ? "fresh" : "replay";
-  } catch (err) {
-    log.error("[service-assertion] replay check unavailable (Redis):", err instanceof Error ? err.message : err);
-    return "unavailable";
-  }
+/** Accept each assertion once (shared across replicas). "unavailable" when Redis can't say. */
+export function claimAssertionJti(jti: string, waitMs?: number): Promise<Claim> {
+  return claimOnce(`service-assertion:${jti}`, JTI_TTL_SECONDS, waitMs);
 }
 
 function requestPath(req: Request): string {
@@ -259,6 +253,7 @@ export function signedQuery(req: Request): boolean {
 export async function authenticateCaller(
   req: Request,
   allow: readonly CallerService[],
+  waitMs?: number,
 ): Promise<CallerService | "missing" | "rejected" | "unavailable"> {
   const known = callerService(req);
   if (known) return allow.includes(known) ? known : "rejected";
@@ -269,7 +264,7 @@ export async function authenticateCaller(
     log.warn(`[service-assertion] rejected (${result}) ${req.method} ${requestPath(req)}`);
     return "rejected";
   }
-  const claim = await claimAssertionJti(result.jti);
+  const claim = await claimAssertionJti(result.jti, waitMs);
   if (claim === "unavailable") return "unavailable";
   if (claim === "replay") {
     log.warn(`[service-assertion] replayed (${result.iss}) ${req.method} ${requestPath(req)}`);
@@ -284,9 +279,11 @@ export async function authenticateCaller(
  * Only the listed services may call this route. Sets req.callerService.
  * 401 for a missing/invalid assertion, 503 when the replay check can't run.
  */
-export function requireService(...allow: CallerService[]) {
+export const requireService = (...allow: CallerService[]) => serviceGate(allow);
+
+function serviceGate(allow: readonly CallerService[], waitMs?: number) {
   return async function requireServiceMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
-    const caller = await authenticateCaller(req, allow);
+    const caller = await authenticateCaller(req, allow, waitMs);
     if (caller === "unavailable") {
       res.status(503).json({ success: false, error: "Service authentication unavailable" });
       return;
@@ -299,6 +296,13 @@ export function requireService(...allow: CallerService[]) {
   };
 }
 
+/** How long the save below waits for Redis. */
+const SAVE_CLAIM_WAIT_MS = 2 * 60_000;
+/**
+ * Routes where the data plane saves a credential it refreshed. It sends it once, and the provider
+ * may have retired the stored one already, so the save waits for Redis rather than being refused.
+ */
+export const requireDataPlaneSave = serviceGate(["xyne-claw-data-plane"], SAVE_CLAIM_WAIT_MS);
 /** Routes the xyne-claw runtime calls. */
 export const requireRuntime = requireService("xyne-claw");
 /** Routes the Spaces backend calls. */

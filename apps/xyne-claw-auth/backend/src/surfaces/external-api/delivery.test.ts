@@ -99,7 +99,7 @@ describe("external result delivery", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(sendExternalResultCallback(
-      { url: "https://qa.example.com/callback", secret: "caller-secret" },
+      { url: "https://93.184.216.34/callback", secret: "caller-secret" },
       { sessionId: "session-1", status: "completed", result: "done" },
     )).resolves.toBe("delivered");
 
@@ -121,7 +121,7 @@ describe("external result delivery", () => {
 
     await expect(sendStoredExternalResultCallback(
       {
-        url: "https://qa.example.com/callback",
+        url: "https://93.184.216.34/callback",
         encryptedSecret: encryptSurfaceSecret("stored-caller-secret"),
       },
       { sessionId: "session-stored", status: "failed", result: "", error: "agent failed" },
@@ -141,7 +141,7 @@ describe("external result delivery", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const delivery = sendExternalResultCallback(
-      { url: "https://qa.example.com/callback" },
+      { url: "https://93.184.216.34/callback" },
       { sessionId: "session-2", status: "completed", result: "done" },
     );
     await vi.advanceTimersByTimeAsync(1_000);

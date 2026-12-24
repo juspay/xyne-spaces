@@ -198,6 +198,8 @@ const askAiRunBody = z.object({
 
 /** A chat project's fields, as claw-auth's parseProjectBody reads them (it checks them itself). */
 const chatProjectBody = z.object({
+  /** A create with sealed instructions: the row id texts/intake named. */
+  id: anyField,
   name: anyField,
   icon: anyField,
   instructions: anyField,

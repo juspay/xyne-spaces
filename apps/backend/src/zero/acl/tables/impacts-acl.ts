@@ -34,6 +34,12 @@ export class ImpactsACL extends BaseACL<'impacts'> {
   async canInsert(args: InsertValue<TableSchema<'impacts'>>, tx: Transaction<Schema>): Promise<void> {
     assertWorkspaceMatch(this.ctx, args.workspaceId as string, 'impacts');
     await this.verifyTicketAccess(args.ticketId, tx);
+    if (args.rcaId) {
+      const rca = await tx.run(zql.rcas.where('id', args.rcaId).where('workspaceId', this.ctx.workspaceId).one());
+      if (!rca) {
+        throw new MutationACLError('Impact failed: RCA not found in this workspace', 'impacts');
+      }
+    }
   }
 
   async canUpdate(args: UpdateValue<TableSchema<'impacts'>>, tx: Transaction<Schema>): Promise<void> {

@@ -22,7 +22,6 @@ Charts:
 - [xyne-claw](#xyne-claw)
 - [xyne-claw-auth](#xyne-claw-auth)
 - [xyne-claw-auth-frontend](#xyne-claw-auth-frontend)
-- [xyne-transcription-agent](#xyne-transcription-agent)
 - [xyne-lighton-ocr](#xyne-lighton-ocr)
 - [xyne-lighton-model](#xyne-lighton-model)
 - [xyne-vespa](#xyne-vespa)
@@ -585,48 +584,6 @@ dropped. `runAsUser: 101` / `fsGroup: 101` is the `nginx` user of the image's ba
 The auth backend must exist as Service `xyne-claw-auth` in the same namespace, and first: nginx
 exits at start if the name does not resolve. It serves only `/claw/`.
 
-## xyne-transcription-agent
-
-The LiveKit agent worker that transcribes calls, plus the voice-input HTTP endpoints.
-
-**Image.** `ghcr.io/juspay/xyne-spaces-transcription-agent`, release-stamped, built from
-`apps/backend/python-agent/Dockerfile` (user `appuser`; the chart runs it as uid 1001).
-
-**Ports.** Container `http` 8080; Service `http` 80 -> 8080 and `http-app` 8080 -> 8080. The
-worker dials out to LiveKit; the only listener is the aiohttp server on 8080 (`/health`,
-`/transcribe-audio`, `/embed-voice`, `/transcribe-stream`).
-
-**Health.** Liveness and readiness `GET /health` (initial 60 s / 20 s, timeout 5 s). `/health`
-shows the process is up, not that the worker registered with LiveKit.
-
-**Secrets.** `xyne-transcription-agent-secrets`. Required: `LIVEKIT_API_KEY`,
-`LIVEKIT_API_SECRET`, `TRANSCRIPTION_AGENT_API_KEY`. Optional: `REDIS_PASSWORD`,
-`AZURE_OPENAI_STT_API_KEY`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_TTS_API_KEY`,
-`DEEPGRAM_API_KEY`, `CHUTES_STT_API_KEY`, `GOOGLE_VOICE_CREDENTIALS_JSON`, `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`. Only the keys of the selected providers are needed.
-
-**Environment.** `HEALTH_PORT` (`"8080"`), `LIVEKIT_URL` (`ws://livekit:7880`, a placeholder),
-`LIVEKIT_TRANSCRIPTION_AGENT_NAME` (`xyne-automatic`; must match the name the backend dispatches
-to), `BACKEND_URL` (`http://xyne-backend`), `REDIS_HOST` / `REDIS_PORT` / `REDIS_TLS`, the
-provider selection `STT_PROVIDER` / `STT_MODEL` (`azure`) and `VOICE_INPUT_STT_MODEL` (`google`),
-the per-provider settings (`AZURE_OPENAI_STT_*`, `GOOGLE_STT_*`, `DEEPGRAM_*`, `AZURE_OPENAI_*`,
-`AZURE_OPENAI_TTS_*`), VAD tuning (`VAD_*`), `AI_VOICE_ENABLED_DEFAULT` (`"false"`),
-`DIARIZATION_ENABLED` (`"false"`), `STORAGE_PROVIDER` (`s3`), `GCS_PROJECT_ID` and
-`TRANSCRIPTION_BUCKET_NAME` (both `""`; set the bucket).
-
-**Scaling and disruption.** 1 replica, HPA 1-1, PDB `maxUnavailable: 1`. Scale-down is
-deliberately slow (600 s window, one pod per 10 minutes) and `terminationGracePeriodSeconds` is
-600: removing a worker kills the transcription it is running. Requests 1 CPU / 2 GiB, limit 4 GiB.
-
-**Storage.** EmptyDir `transcriptions` at `/app/transcriptions`.
-
-**Security.** uid 1001, capabilities dropped.
-
-**Networking defaults.** Ingress host `transcription.example.com`, path `/`.
-
-**Gotchas.** `DIARIZATION_ENABLED=true` only works with an image built with
-`--build-arg DIARIZATION_ENABLED=true`.
-
 ## xyne-lighton-ocr
 
 A CPU-only OCR wrapper: rasterises documents and calls an external LightOnOCR model endpoint.
@@ -1018,9 +975,16 @@ calls it; nothing routes it outside the cluster.
 
 **Health.** Liveness and readiness `GET /healthz` (initial 10 s / 5 s).
 
-**Secrets.** None.
+**Secrets.** `xyne-claw-auth-secrets`: `CLAW_RUNTIME_PUBLIC_KEYS`, the map claw-auth already holds.
+`xyne-claw-mcp-service-secrets`: `CLAW_DATA_PLANE_PUBLIC_KEYS`, the MCP service's map. `xyne-sandbox-router-secrets`:
+`SANDBOX_ROUTER_PRIVATE_KEY`, the router's own P-256 key; the data plane holds its public half as
+`CLAW_SANDBOX_ROUTER_PUBLIC_KEY` and seals sandbox tool calls to it. The router doesn't start without
+all three. Each call carries `X-Sandbox-Token`, which the runtime signs for
+one port of one sandbox; any other call is refused.
 
-**Environment.** `PROXY_TIMEOUT_SECONDS` (`"300"`; 180 in code).
+**Environment.** `PROXY_TIMEOUT_SECONDS` (`"300"`; 180 in code). `SANDBOX_NAMESPACES`: comma-separated
+namespaces calls may go to (empty: any the runtime signed for). `SANDBOX_PORTS`: ports calls may go to
+(`8888,9223,8931` in code).
 
 **Scaling and disruption.** 1 replica, HPA 1-3 on CPU/memory, PDB off, `RollingUpdate`
 `maxSurge: 1`. Requests 100m CPU / 256 MiB, limit 2 GiB (connections are long-lived WebSockets).
@@ -1034,7 +998,8 @@ capabilities dropped, `runAsNonRoot`.
 `serviceAccount.automount: false`.
 
 **Networking defaults.** Ingress host `sandbox.spaces.example.com`, path `/`; Istio VirtualService
-`timeout: 0s`.
+`timeout: 0s`. `networkPolicy` is off; when on, only pods labelled `app: xyne-claw` in the same
+namespace connect in.
 
 **Gotchas.**
 
@@ -1122,7 +1087,6 @@ replication-manager overrides and the three Vespa role overrides. `global.imageR
 | `xyne-claw` | xyne-claw | off | |
 | `xyne-claw-auth` | xyne-claw-auth | off | |
 | `xyne-claw-auth-frontend` | xyne-claw-auth-frontend | off | needs `xyne-claw-auth` |
-| `xyne-transcription-agent` | xyne-transcription-agent | off | needs a LiveKit server |
 | `xyne-lighton-ocr` | xyne-lighton-ocr | off | |
 | `xyne-lighton-model` | xyne-lighton-model | off | needs a GPU node and the NVIDIA device plugin |
 | `xyne-vespa` | xyne-vespa | off | the configserver; needs `image.tag` |

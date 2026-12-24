@@ -1,9 +1,4 @@
 import type { RepoSetupConfig } from "./tools.js";
-import { createLogger } from "../../logger.js";
-
-const log = createLogger("repo-configs");
-const BITBUCKET_SSH_HOST = (process.env["BITBUCKET_SSH_HOST"] ?? "").trim();
-const bitbucketSshUrl = (projectRepo: string): string => `ssh://git@${BITBUCKET_SSH_HOST}/${projectRepo}.git`;
 
 /**
  * Centralized repository setup configurations.
@@ -34,14 +29,14 @@ export const REPO_CONFIGS: Record<string, RepoSetupConfig> = {
   // Lightweight browser sandbox with NO repository. Pin a browser-only agent
   // (e.g. one that drives external sites via sandbox-pw-*) to this in the agent
   // UI; the pin routes sandbox-create / sandbox-run / sandbox-pw to the
-  // browser-only template (headless chromium + CDP + noVNC), without cloning a
+  // browser-only template (headless chromium + CDP), without cloning a
   // repo or starting dev servers. No repoUrl ⇒ the no-repo branch in
   // makeRepoSetupTool just provisions the template. See tools.ts.
   "browser": {
     slug: "sandbox-browser-setup",
     name: "Browser (no repo)",
     description:
-      "Provision a lightweight browser sandbox (headless chromium + CDP + noVNC) with NO repository. " +
+      "Provision a lightweight browser sandbox (headless chromium + CDP) with NO repository. " +
       "Use for web automation against external sites via the sandbox-pw-* tools. No clone, no dev servers.",
     defaultBranch: "",
     workDir: "/workspace",
@@ -142,89 +137,6 @@ export const REPO_CONFIGS: Record<string, RepoSetupConfig> = {
   },
 };
 
-const BITBUCKET_REPO_CONFIGS: Record<string, RepoSetupConfig> = {
-  lotus: {
-    slug: "sandbox-lotus-setup",
-    name: "LotusPay Doctor Sandbox Setup",
-    description:
-      "Bring up the LotusPay Doctor stack (LP project) in a sandbox " +
-      "(lotus-workspace-template, cloning from lotus-golden-snap-v1). " +
-      "The snapshot bakes 3 repos: pluto (LP, master, nix flake), torana " +
-      "(LP, master, Ruby on Rails on Ruby 2.7.4 via nixpkgs-23.11), " +
-      "ashfall (LP, develop, Node frontend). Bundled gems land at " +
-      "$BUNDLE_PATH (/workspace/.bundle/gems); ashfall node_modules + " +
-      "pluto nix-store closure + rails deps are all warmed on the PVC. " +
-      "No services auto-start; agent runs `rails s` (torana → :3000), " +
-      "`npm run dev` (ashfall → :3001 / :5173 Vite), or `nix run ./#<x>` " +
-      "(pluto) on demand.",
-    repoUrl: bitbucketSshUrl("lp/torana"),
-    defaultBranch: "master",
-    cloneDepth: 1,
-    workDir: "/workspace/torana",
-    template: "lotus-workspace-template",
-    sessionTimeoutMs: 2 * 60 * 60 * 1000,
-    idleTimeoutMs: 60 * 60 * 1000,
-    readyTimeoutMs: 10 * 60 * 1000,
-    auxRepos: [
-      { name: "pluto",   url: bitbucketSshUrl("lp/pluto"),   defaultBranch: "master",  workDir: "/workspace/pluto" },
-      { name: "ashfall", url: bitbucketSshUrl("lp/ashfall"), defaultBranch: "develop", workDir: "/workspace/ashfall" },
-    ],
-    steps: [],
-    ports: {
-      torana: 3000,
-      ashfall: 3001,
-      ashfallVite: 5173,
-      pluto: 8080,
-    },
-  },
-
-  lamf: {
-    slug: "sandbox-lamf-setup",
-    name: "LAMF Sandbox Setup",
-    description:
-      "Bring up the LAMF (AX) stack in a sandbox " +
-      "(lamf-workspace-template, cloning from lamf-golden-snap-v1). " +
-      "The snapshot bakes 3 AX repos: lamf-dashboard (npm), clms-corp " +
-      "(npm), clms-retail (yarn + ReScript, `yarn re:build` finished at " +
-      "bake time producing ~1906 .cmj files). node_modules for all 3 " +
-      "are warmed on the PVC. No services auto-start; agent runs the " +
-      "sandbox dev commands on demand:\n" +
-      "  - cd lamf-dashboard && npm run dev:sandbox\n" +
-      "  - cd clms-corp      && npm run dev:sandbox\n" +
-      "  - cd clms-retail    && yarn start:sandbox\n" +
-      "(npm install / yarn install / yarn re:build are already baked; " +
-      "re-run only if package.json or .res files change.)",
-    repoUrl: bitbucketSshUrl("ax/lamf-dashboard"),
-    defaultBranch: "master",
-    cloneDepth: 1,
-    workDir: "/workspace/lamf-dashboard",
-    template: "lamf-workspace-template",
-    sessionTimeoutMs: 2 * 60 * 60 * 1000,
-    idleTimeoutMs: 60 * 60 * 1000,
-    readyTimeoutMs: 10 * 60 * 1000,
-    // Default branches confirmed from the builder Job clone: lamf-dashboard
-    // is master, clms-corp is main, clms-retail is master. Override per-claim
-    // via auxBranches if needed.
-    auxRepos: [
-      { name: "clms-corp",   url: bitbucketSshUrl("ax/clms-corp"),   defaultBranch: "main",   workDir: "/workspace/clms-corp" },
-      { name: "clms-retail", url: bitbucketSshUrl("ax/clms-retail"), defaultBranch: "master", workDir: "/workspace/clms-retail" },
-    ],
-    steps: [],
-    ports: {
-      lamfDashboard: 3000,
-      clmsAlt: 3001,
-      vite: 5173,
-      rescript: 8080,
-    },
-  },
-};
-
-if (!BITBUCKET_SSH_HOST) {
-  log.warn(`BITBUCKET_SSH_HOST is not set — skipping Bitbucket-hosted sandbox repo configs: ${Object.keys(BITBUCKET_REPO_CONFIGS).join(", ")}`);
-} else {
-  Object.assign(REPO_CONFIGS, BITBUCKET_REPO_CONFIGS);
-}
- 
 // ───────────────────────────────────────────────────────────────────────────
 // sbx-git — the SHARED, READ-ONLY, multi-repo sandbox.
 //
@@ -324,12 +236,12 @@ export function sbxGitResultMessage(requestedRepo: string, sessionId: string, fo
     repoLine,
     scopeLine,
     "",
-    "You CAN: read files, grep/ripgrep, find, and query Bitbucket / Grafana via their tools.",
-    "You CANNOT: start services, build, run `npm`, edit/write files, or commit/push — those tools are disabled here. Do code inspection only.",
+    "You CAN: search, list and read any branch with `git-read`, read files in /workspace with `sandbox-read-file`, and query Bitbucket / Grafana via their tools.",
+    "You CANNOT: run commands (`sandbox-run` is refused here), start services, build, run `npm`, edit/write files, or commit/push — those tools are disabled here. Do code inspection only.",
     "",
     "READING A SPECIFIC BRANCH (do NOT `git checkout` — this sandbox is shared & read-only; checkout would corrupt other runs):",
     "• For a PR's diff / files on its source branch, use the Bitbucket tools (get_pull_request_diff, file-at-ref) — they serve any branch live, no local checkout.",
-    "• To grep a branch locally, read it by ref (never checkout): `git-read -C /workspace/<repo> fetch --depth 1 origin <branch>` then `git-read -C /workspace/<repo> grep origin/<branch> <pattern>` / `... show origin/<branch>:<path>`.",
+    "• To grep a branch locally, read it by ref (never checkout): `git-read` with args `fetch --depth 1 origin <branch>`, then `grep -n <pattern> origin/<branch>` or `show origin/<branch>:<path>`.",
     "• The local clones default to each repo's main branch (for broad code context).",
     "",
     `sessionId: ${sessionId}`,

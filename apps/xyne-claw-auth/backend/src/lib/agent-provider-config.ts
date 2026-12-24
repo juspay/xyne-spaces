@@ -295,7 +295,7 @@ export async function resolveAgentProviderConfigs(
   const rawProvider = cfg?.["provider"];
   const agentLevelProvider = typeof rawProvider === "string" ? rawProvider : undefined;
 
-  const agentCreds = await agentProviderCredentialsRepository.listByAgent(agent.id).catch(() => []);
+  const agentCreds = await agentProviderCredentialsRepository.listByAgent(agent.id);
   const agentCredsByProvider = new Map(agentCreds.map((c) => [c.provider, c] as const));
 
   const providerConfigs: Record<string, ProviderConfig> = {};

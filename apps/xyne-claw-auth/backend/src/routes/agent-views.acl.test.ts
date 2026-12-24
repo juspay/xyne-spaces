@@ -18,7 +18,7 @@ const state = vi.hoisted(() => ({
   detail: vi.fn(async () => ({ status: { agentId: "ag-1" } })),
 }));
 
-vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
+vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }), createTraceId: () => "trace" }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
 vi.mock("../middleware/agent-acl.js", () => ({
   isAgentAdmin: vi.fn(async (userId: string, orgId: string) => state.agentAdmins.has(`${orgId}|${userId}`)),
@@ -42,13 +42,15 @@ vi.mock("xyne-claw-shared/mcp/spaces-api/channels", () => ({
   }),
 }));
 vi.mock("../surfaces/spaces/user-auth.js", () => ({
+  requestSpacesAccess: () => ({}),
   clawAgentIdForSlug: async (slug: string | undefined, orgId: string | undefined) =>
     (state.tables["Agent"] ?? []).find((a) => a["slug"] === slug && a["orgId"] === orgId)?.["id"] ?? null,
   resolveSpacesAccess: async (_userId: string, _ws: unknown, access: { clawAgentId?: string | null }) =>
     access.clawAgentId ? { agentToken: `bot-of-${access.clawAgentId}` } : null,
 }));
-vi.mock("../lib/spaces-api.js", () => ({
-  spacesAppFetch: vi.fn(async (_path: string, body: unknown) => { state.posted.push(body); return { conversationId: "c2", messageId: "m2" }; }),
+vi.mock("../surfaces/spaces/client.js", () => ({
+  spacesBot: vi.fn(async (_route: string, input: { body: unknown }) => { state.posted.push(input.body); return { conversationId: "c2", messageId: "m2" }; }),
+  spacesAppFetch: vi.fn(async () => ({})),
   spacesAppFetchGet: vi.fn(async () => ({ items: [{ id: "chan-bot", name: "bot-only", scopeType: "DEFAULT" }] })),
 }));
 vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: vi.fn(async () => ({ botUserId: "bot" })) }));
@@ -220,7 +222,7 @@ describe("POST /runs/:sessionId/share (runs.ts:550)", () => {
     expect((await call(runsRouter, A, "POST", "/sess-a/share", { channelId: "chan-a" })).status).toBe(404);
     expect((await call(runsRouter, B, "POST", "/sess-a/share", { channelId: "chan-a" }, session)).status).toBe(404);
     expect(state.posted).toEqual([]);
-    expect((await call(runsRouter, A, "POST", "/sess-a/share", { channelId: "chan-a" }, session)).status).toBe(200);
+    expect((await call(runsRouter, A, "POST", "/sess-a/share", { channelId: "chan-a", task: "the task", result: "done" }, session)).status).toBe(200);
     expect(state.posted).toHaveLength(1);
   });
 });

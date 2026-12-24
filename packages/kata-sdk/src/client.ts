@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { CustomObjectsApi, KubeConfig } from "@kubernetes/client-node";
 import { Session } from "./session.js";
-import type { CreateSessionOptions, ExecResult, KataClientOptions } from "./types.js";
+import type { CreateSessionOptions, ExecResult, KataClientOptions, SandboxCallSigner } from "./types.js";
 
 const GROUP = "extensions.agents.x-k8s.io";
 const SANDBOXES_GROUP = "agents.x-k8s.io";
@@ -80,6 +80,7 @@ export class KataClient {
   private readonly namespace: string;
   private readonly template: string;
   private readonly k8sClient: CustomObjectsApi;
+  private readonly signCall: SandboxCallSigner | undefined;
   private readonly minCreateSpacingMs: number;
   // Wall-clock time (ms since epoch) at which the NEXT createSession call
   // is allowed to actually issue its CreateNamespacedCustomObject. Each
@@ -94,6 +95,7 @@ export class KataClient {
     this.minCreateSpacingMs =
       options.minCreateSpacingMs ?? DEFAULT_MIN_CREATE_SPACING_MS;
     this.k8sClient = options.k8sClient ?? createKubeClient();
+    this.signCall = options.signCall;
   }
 
   private async claimCreateSlot(): Promise<void> {
@@ -175,11 +177,17 @@ export class KataClient {
       namespace,
       routerUrl: this.routerUrl,
       k8sClient: this.k8sClient,
+      ...(this.signCall && { signCall: this.signCall }),
       ...(options.idleTimeoutMs !== undefined && { idleTimeoutMs: options.idleTimeoutMs }),
     });
   }
 
   async exec(cmd: string, options: CreateSessionOptions = {}): Promise<ExecResult> {
+    return this.withSession(options, (session) => session.commands.run(cmd, options.timeoutMs ?? ONE_SHOT_SESSION_TIMEOUT_MS));
+  }
+
+  /** `use` a sandbox made for it, destroyed after. */
+  async withSession<T>(options: CreateSessionOptions, use: (session: Session) => Promise<T>): Promise<T> {
     const session = await this.createSession({
       ...options,
       timeoutMs: ONE_SHOT_SESSION_TIMEOUT_MS,
@@ -187,7 +195,7 @@ export class KataClient {
 
     try {
       await session.waitUntilReady(options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
-      return await session.commands.run(cmd, options.timeoutMs ?? ONE_SHOT_SESSION_TIMEOUT_MS);
+      return await use(session);
     } finally {
       await session.destroy();
     }

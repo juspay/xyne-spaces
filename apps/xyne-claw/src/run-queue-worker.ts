@@ -1,4 +1,5 @@
 import { DelayedError, Worker, type Job } from "bullmq";
+import { toolErrorClass } from "xyne-claw-shared";
 import { executeRunFromPayload, type InternalRunPayload, type RunOutcome } from "./run-execution.js";
 import { abortRunForOwnershipLoss, getActiveRunCount, sendCallback } from "./routes/run.js";
 import { gcsDownloadResultMarker } from "./storage.js";
@@ -17,6 +18,7 @@ import {
 import { startRunControlSubscriber } from "./run-control.js";
 import { RUN_TIMED_OUT, maxRunMs, raceRunDeadline } from "./run-deadline.js";
 import { createLogger } from "./logger.js";
+import { redisConnectionOptions, type RedisConnectionOptions } from "./redis.js";
 import { metric } from "./metrics.js";
 import { isAllowedCallbackUrl } from "./config.js";
 import {
@@ -116,7 +118,7 @@ async function notifyTerminalFailure(job: Job<InternalRunPayload> | undefined, e
     status: "failed",
     error: stalled
       ? "run_interrupted: the run's executor was lost twice — please retry"
-      : `run_interrupted: ${err.message}`,
+      : `run_interrupted: ${toolErrorClass(err.message)}`,
   });
 }
 
@@ -221,22 +223,9 @@ async function runClaimedJob(
 
 export const RUN_EXECUTION_QUEUE_NAME = "run-execution";
 
-export function runQueueConnectionOptions(): {
-  host: string;
-  port: number;
-  password?: string;
-  tls?: { rejectUnauthorized: boolean };
-  maxRetriesPerRequest: null;
-} | null {
-  const host = process.env["REDIS_HOST"];
-  if (!host) return null;
-  return {
-    host,
-    port: Number(process.env["REDIS_PORT"] ?? 6379),
-    ...(process.env["REDIS_PASSWORD"] ? { password: process.env["REDIS_PASSWORD"] } : {}),
-    ...(process.env["REDIS_TLS"] ? { tls: { rejectUnauthorized: false } } : {}),
-    maxRetriesPerRequest: null,
-  };
+export function runQueueConnectionOptions(): (RedisConnectionOptions & { maxRetriesPerRequest: null }) | null {
+  const connection = redisConnectionOptions();
+  return connection ? { ...connection, maxRetriesPerRequest: null } : null;
 }
 
 export function startRunQueueWorker(): Worker<InternalRunPayload> | null {

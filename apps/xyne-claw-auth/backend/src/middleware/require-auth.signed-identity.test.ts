@@ -29,8 +29,9 @@ const state = vi.hoisted(() => ({
 
 vi.mock("../config.js", () => ({ CONFIG: state.config }));
 const seenJti = vi.hoisted(() => new Set<string>());
+const redisDown = vi.hoisted(() => ({ value: false }));
 vi.mock("../redis.js", () => ({
-  redisService: { getConnection: () => ({ set: async (k: string) => (seenJti.has(k) ? null : (seenJti.add(k), "OK")) }) },
+  redisService: { getConnection: () => ({ set: async (k: string) => redisDown.value ? Promise.reject(new Error("down")) : (seenJti.has(k) ? null : (seenJti.add(k), "OK")), get: async () => "another call's value" }) },
 }));
 vi.mock("../lib/users-jit.js", () => ({
   ensureUserExists: vi.fn(async () => undefined),
@@ -115,6 +116,8 @@ describe("requireAuth: Spaces delegation token", () => {
     expect(req.headers["x-user-id"]).toBe("claw-canonical-1");
     expect(req.headers["x-spaces-user-id"]).toBe("spaces-user-1");
     expect(req.headers["x-spaces-workspace-id"]).toBe("ws-1");
+    const { ensureUserExists } = await import("../lib/users-jit.js");
+    expect(ensureUserExists).toHaveBeenCalledWith("spaces-user-1", "require-auth", undefined, { signedInTo: "ws-1" });
   });
 
   it.each([
@@ -171,6 +174,19 @@ describe("requireAuth: delegation bound to one request", () => {
     await requireAuth(again.req, again.res, again.next);
     expect(again.next).not.toHaveBeenCalled();
     expect(again.res.status).toHaveBeenCalledWith(401);
+  });
+
+  it("answers 503 when Redis can't say whether the token was used", async () => {
+    const { requireAuth } = await import("./require-auth.js");
+    const { req, res, next } = call({ "x-spaces-delegation": await delegation() });
+    redisDown.value = true;
+    try {
+      await requireAuth(req, res, next);
+    } finally {
+      redisDown.value = false;
+    }
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(503);
   });
 
   it("stacked auth on one request claims the token once", async () => {

@@ -124,9 +124,9 @@ export const sdlcListSandboxProfiles = controller(api.sdlc.listSandboxProfiles, 
   ...(await listSandboxProfiles(prisma, actorOf(user))),
 }));
 
-export const sdlcListSandboxTemplates = controller(api.sdlc.listSandboxTemplates, { ...options }, async () => ({
+export const sdlcListSandboxTemplates = controller(api.sdlc.listSandboxTemplates, { ...options }, async ({ user }) => ({
   success: true as const,
-  templates: await listClawSandboxTemplates(),
+  templates: await listClawSandboxTemplates(actorOf(user).workspaceId),
 }));
 
 export const sdlcCreateSandboxProfile = controller(api.sdlc.createSandboxProfile, { ...options }, async ({ body, user }, reply) => {

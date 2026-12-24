@@ -1,4 +1,4 @@
-import { agentIdentity, buildAgentUpdateApprovalFlow, type AgentChange, type FlowDefinition } from "xyne-claw-shared";
+import { agentIdentity, buildAgentUpdateApprovalFlow, promptOnCard, type AgentChange, type FlowDefinition } from "xyne-claw-shared";
 import { agentRepository } from "../repositories/index.js";
 import { buildAvailableToolsCatalog } from "../routes/tools.js";
 import {
@@ -8,7 +8,6 @@ import {
   toolIdsFromConfig,
   unknownToolsNote,
 } from "./agent-card.js";
-import { resolvePromptChange } from "./prompt-edits.js";
 import type { WriteCardAction } from "./write-card-render.js";
 
 export const UPDATE_AGENT_TOOL = "update-agent";
@@ -82,17 +81,16 @@ export function describeAgentUpdate(
     changes.push({ field, label, ...(before ? { before } : {}), after });
   }
 
-  const currentPrompt = row.systemPrompt ?? "";
-  const prompt = resolvePromptChange(params, currentPrompt);
-  if (prompt.error) {
-    notes.push(`The system prompt change can't be applied: ${prompt.error}`);
-  } else if (prompt.prompt !== undefined && prompt.prompt !== currentPrompt) {
-    changes.push({
-      field: "systemPrompt",
-      label: "System prompt",
-      ...(currentPrompt.trim() ? { before: currentPrompt } : {}),
-      after: prompt.prompt,
-    });
+  // The card shows the whole prompt that Apply stores. The current one is a stored text (G4) and
+  // stays off the card.
+  const edits = Array.isArray(params["promptEdits"]) ? params["promptEdits"].length : 0;
+  if (edits > 0) {
+    changes.push({ field: "systemPrompt", label: "System prompt", after: `changed (${edits} edit${edits === 1 ? "" : "s"})` });
+    notes.push("Prompt edits are approved in Claw on the web.");
+  } else if (text(params["systemPrompt"])) {
+    const prompt = promptOnCard(text(params["systemPrompt"]));
+    changes.push({ field: "systemPrompt", label: "New system prompt (replaces the current one)", after: prompt ?? "too long to show here" });
+    if (prompt === undefined) notes.push("This prompt is too long to approve here. Change it in Claw on the web.");
   }
 
   if (tools) {
@@ -112,7 +110,7 @@ async function resolveToolsChange(
   userId: string,
   slug: string,
 ): Promise<AgentToolsChange> {
-  const catalog = await buildAvailableToolsCatalog(undefined, orgId);
+  const catalog = await buildAvailableToolsCatalog(orgId);
   const beforeIds = toolIdsFromConfig(config);
   const current = await resolveAgentCapabilities(
     beforeIds,

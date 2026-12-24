@@ -106,10 +106,9 @@ export function matchesDirectPick(tool: ToolDefinition, allowedDirect: readonly 
  *  - def-less servers: allowed iff `tools.subagents` names the serverType
  *    (its coherent grant unit — fixes the old fast-mode path where these
  *    tools were dumped into directTools and killed by the name-gate),
- *    OR the individual tool is direct/custom/gateway-picked;
- *  - individual picks (direct 5-way match, custom selectionKey, gateway
- *    serviceName) admit a tool regardless of wrapper grant, matching the
- *    main filter's historical directTools branch.
+ *    OR the agent selected the tool directly or by custom slug.
+ *  - individual picks (direct 5-way match, custom selectionKey) admit a tool
+ *    regardless of wrapper grant.
  */
 function authorize(
   tool: ToolDefinition,
@@ -120,7 +119,6 @@ function authorize(
   if (!cfg) return { allowed: true, reason: "no tools config (all tools)" };
   const subagents = new Set(cfg.subagents ?? []);
   const custom = new Set(cfg.custom ?? []);
-  const gateway = new Set(cfg.gateway ?? []);
 
   const grantUnit = server.wrapper?.name ?? server.serverType;
   if (subagents.has(grantUnit)) {
@@ -133,10 +131,6 @@ function authorize(
   if (selectionKey && custom.has(selectionKey)) {
     return { allowed: true, reason: `custom pick "${selectionKey}"` };
   }
-  const serviceName = (tool as { serviceName?: string }).serviceName;
-  if (serviceName && gateway.has(serviceName)) {
-    return { allowed: true, reason: `gateway grant "${serviceName}"` };
-  }
   // Last, below every explicit grant, so a granted tool's verdict still
   // reports the real reason — the run log reads this string.
   const mode = openPaletteModeFromTools(cfg);
@@ -146,7 +140,7 @@ function authorize(
 
   return {
     allowed: false,
-    reason: `not granted (needs tools.subagents:"${grantUnit}" or a direct/custom/gateway pick)`,
+    reason: `not granted (needs tools.subagents:"${grantUnit}" or a direct/custom pick)`,
   };
 }
 

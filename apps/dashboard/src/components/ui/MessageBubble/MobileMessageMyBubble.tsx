@@ -24,6 +24,7 @@ import { ChannelScopeType } from '@xyne/shared';
 import UserAvatar from '../../UserAvatar/UserAvatar';
 import { PostedInLink } from './PostedInLink';
 import { hasMessageContent } from '../../../utils/chatUtils';
+import { isTicketCardOnlyMessage } from '../../../utils/conversationMessageHelpers';
 // Disabled (LLM)
 // import { SurfaceNudgeList } from '../../Chat/Nudges/SurfaceNudgeList';
 import { MobileAttachmentsGrid } from './MobileAttachmentsGrid';
@@ -94,6 +95,7 @@ export const MobileMessageMyBubble: React.FC<MobileMessageMyBubbleProps> = ({
   const metadata = message.metadata as MessageMetadata | null;
   const isTicketCardMessage =
     !!conversation?.ticket_md && conversation?.initialMessageId === message.messageId;
+  const isCardOnly = isTicketCardOnlyMessage(message, conversation);
   const ticketAttachments = isTicketCardMessage ? (conversation?.ticket?.attachments ?? []) : [];
   const isActiveCall = useIsCallActive(metadata?.callId);
   const { isMobile } = usePlatform();
@@ -180,7 +182,8 @@ export const MobileMessageMyBubble: React.FC<MobileMessageMyBubbleProps> = ({
           {/* Bubble / Message Content */}
           <div
             className={cn(
-              'relative p-2 mobile-my-bubble rounded-tl-2xl rounded-bl-2xl rounded-br-2xl rounded-tr-[4px] text-foreground flex',
+              'relative p-2 rounded-tl-2xl rounded-bl-2xl rounded-br-2xl rounded-tr-[4px] text-foreground flex',
+              !isCardOnly && 'mobile-my-bubble',
               isMobile ? 'flex-col-reverse gap-1' : 'flex-col',
             )}
             onClick={onClick}
@@ -321,6 +324,7 @@ export const MobileMessageMyBubble: React.FC<MobileMessageMyBubbleProps> = ({
                 </div>
               </div>
             ) : (
+              !isCardOnly &&
               hasMessageContent(message.content) && (
                 <div
                   className={cn(

@@ -41,6 +41,11 @@ vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
   createTraceId: () => "t",
 }));
+// The curators are paused (G4 step 1): the pause guard passes here so the routes' access rules stay covered.
+vi.mock("../lib/http.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/http.js")>()),
+  pausedFor: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
 vi.mock("../middleware/require-auth.js", () => ({
   requireUserAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
   requireAgentRun: (_req: unknown, _res: unknown, next: () => void) => next(),
@@ -50,6 +55,8 @@ vi.mock("../middleware/agent-acl.js", () => ({
   isOrgAdmin: vi.fn(async () => false),
   getRequesterId: () => undefined,
 }));
+const { isTextOf } = vi.hoisted(() => ({ isTextOf: vi.fn(async (_actor: unknown, _id: string, _target: unknown) => true) }));
+vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), isTextOf }));
 vi.mock("../lib/users-jit.js", () => ({ resolveClawUserIdForSpacesIdentity: vi.fn(async () => undefined) }));
 // Agent visibility is acl/policies/agent.ts's (its relation filters are beyond the testkit):
 // global agents are seen by the org, shares say who edits.
@@ -329,6 +336,17 @@ describe("internal routes for a running agent", () => {
     const res = await call(run, "POST", "/agent-file", { userId: "user-a", agentSlug: "digital-twin", name: "soul.md", content: "injected", mode: "replace" }, "internal");
     expect(res.status).toBe(404);
     expect(JSON.stringify(state.tables["AgentMemoryFile"])).toBe(before);
+  });
+
+  it("keeps a file's marker only when the data plane says it is that file's text", async () => {
+    const run = runOf("user-a", "helper");
+    const before = JSON.stringify(state.tables["AgentMemoryFile"]);
+    const save = () => call(run, "POST", "/agent-file", { userId: "user-a", agentSlug: "helper", name: "notes.md", ref: "⟦text:t_0123456789abcdef01234567⟧", chars: 3 }, "internal");
+    isTextOf.mockResolvedValueOnce(false);
+    expect((await save()).status).toBe(400);
+    expect(JSON.stringify(state.tables["AgentMemoryFile"])).toBe(before);
+    expect(isTextOf).toHaveBeenCalledWith({ orgId: ORG1, userId: "user-a" }, "t_0123456789abcdef01234567", expect.objectContaining({ kind: "memory-file", slot: "agent_memory_files/helper/user-a/notes.md" }));
+    expect((await save()).status).toBe(200);
   });
 
   it("records recall hits as the run's own user, agent, session and org", async () => {

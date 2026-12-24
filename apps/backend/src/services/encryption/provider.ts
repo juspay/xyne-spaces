@@ -23,7 +23,6 @@ import type {
   CanvasIndexChunksInput,
   CanvasIndexChunksResult,
   OpenFileChunksInput,
-  OpenPlaintextFileChunksInput,
   ProvisionEntityInput,
   ProvisionEntityResult,
   SealEventInput,
@@ -49,6 +48,7 @@ import type {
   GrantCanvasKeyToIngressInput,
   CanvasProxyGrant,
   ComposeCanvasAnswer,
+  CanvasMarkdownForClawInput,
   ComposeCanvasInput,
   ComposeCanvasItem,
 } from './types';
@@ -210,10 +210,6 @@ const provider: EncryptionProvider = {
     return unsupported('openFileChunksForTransit');
   },
 
-  async decryptFileChunks(_input: OpenPlaintextFileChunksInput): Promise<FileChunksResult> {
-    return unsupported('decryptFileChunks');
-  },
-
   async extractFile(_input: ExtractFileInput): Promise<ExtractFileResult> {
     return unsupported('extractFile');
   },
@@ -238,6 +234,10 @@ const provider: EncryptionProvider = {
 
   async composeCanvas<T extends ComposeCanvasItem>(_input: ComposeCanvasInput<T>): Promise<ComposeCanvasAnswer<T>> {
     return unsupported('composeCanvas');
+  },
+
+  async canvasMarkdownForClaw(_input: CanvasMarkdownForClawInput): Promise<string> {
+    return unsupported('canvasMarkdownForClaw');
   },
 
   async getTransitClientManifest(

@@ -138,7 +138,7 @@ export const createVideoExplainer: ToolDefinition = {
       }
       return JSON.stringify({ error: "Invalid storyboard" });
     }
-    const session = currentSandbox(context);
+    const session = await currentSandbox(context);
     if (!session) {
       return JSON.stringify({
         error:

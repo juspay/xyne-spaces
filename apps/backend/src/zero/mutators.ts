@@ -6,7 +6,9 @@ import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { AutomationStatus } from '../automations/types/status';
 import { toDisplayFilename } from '@/utils/filename';
 import { buildAutomationMetadata, parseAutomationMetadata } from '../automations/types/workflow-adapter';
+import { prepareConfigJsonForSave } from '../automations/engine/webhook-step-encryption';
 import {
+  UserType,
   ChannelRole,
   ChannelType,
   ChannelVisibility,
@@ -188,6 +190,7 @@ import { keepRunApproval } from '@/claw/runApproval';
 import { addChannelParticipant, removeChannelParticipant } from '@/zero/utils/channelParticipantUtils';
 import { typingService } from '@/services/typingService';
 import { logger } from '@/utils/logger';
+import { redisService } from '@/services/redisService';
 import { queueScheduledCallPillSync } from '@/services/scheduledCallPillSync';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import type { CallEncryptionState } from '@/database/repositories/callRepository';
@@ -196,7 +199,7 @@ import { processMeetLinksFromChatMessage } from '@/services/meetLinkService';
 import { bookmarkReminderService } from '@/services/bookmarkReminderService';
 import { releaseDevTicketNotifyService } from '@/services/release/releaseDevTicketNotifyService';
 import { EntitySequenceService } from '@/services/entitySequenceService';
-import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob } from '@xyne/crypto/canvasBlob';
 import { dropCanvasVersionObjects } from '@/services/canvasMigration/sweep';
 import { syncCanvasVersionObject } from '@/services/canvasVersions';
 
@@ -1120,6 +1123,18 @@ async function createNonParticipantSystemMessages(
   } catch (error) {
     logger.error('❌ [NON-PARTICIPANT] Error creating non-participant system messages:', error);
     // Don't throw - let the message creation succeed even if system message fails
+  }
+}
+
+/**
+ * Close a removed member's open sockets on every pod: a socket is only checked when it opens.
+ * Best-effort, after commit, as bulkUpdateUserStatus does for a deactivation.
+ */
+async function disconnectRemovedUsers(userIds: string[]): Promise<void> {
+  try {
+    await redisService.broadcastUserDisconnect(userIds);
+  } catch (error) {
+    logger.error('[Mutator] Failed to broadcast socket disconnect for removed users:', error);
   }
 }
 
@@ -15135,6 +15150,7 @@ export function createMutators(
             leftAt: timestamp,
             updatedAt: timestamp,
           });
+          asyncTasks.push(() => disconnectRemovedUsers([userId]));
         }
       ),
     },
@@ -15360,6 +15376,11 @@ export function createMutators(
             memberId,
             leftAt: timestamp,
           });
+          // People only: an app or bot keeps working after the person who made it leaves.
+          const accounts = await tx.run(
+            zql.users.where('orgMemberId', memberId).where('userType', UserType.USER),
+          );
+          asyncTasks.push(() => disconnectRemovedUsers(accounts.map(account => account.id)));
         },
       ),
     },
@@ -16766,7 +16787,8 @@ export function createMutators(
             eventType,
             status: 'DRAFT',
             automationSeriesId: automationSeriesId ?? id,
-            context: configJson,
+            // A draft is stored as an active automation is: see prepareConfigJsonForSave.
+            context: prepareConfigJsonForSave(configJson, automationSeriesId ?? id),
             metadata: metadata,
             ticketId: null,
             workspaceId: ctx.workspaceId,
@@ -16809,7 +16831,9 @@ export function createMutators(
             updatedAt: timestamp,
             ...(name !== undefined && { workflowName: name }),
             ...(metadata !== undefined && { metadata }),
-            ...(configJson !== undefined && { context: configJson }),
+            ...(configJson !== undefined && {
+              context: prepareConfigJsonForSave(configJson, existing.automationSeriesId ?? existing.id),
+            }),
             ...(configJson !== undefined && eventType !== undefined && { eventType }),
           });
           logger.info(`[Mutator] automations.update OK id=${id}`);

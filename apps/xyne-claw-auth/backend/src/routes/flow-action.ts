@@ -8,8 +8,7 @@
  *
  * Three patterns handled:
  *   1. approve-write / decline-write  — HITL write tool approval
- *   2. twin-approve / twin-decline    — Digital Twin draft approve/decline
- *   2b. schedule-approve / schedule-decline — Scheduled-job channel-broadcast approval
+ *   2. schedule-approve / schedule-decline — Scheduled-job channel-broadcast approval
  *   3. user-answer                    — Agent question answered via radio/select
  *
  * A click that starts an agent run (cardClickStartsRun: a write approved and continued, answers,
@@ -24,9 +23,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { errMsg } from "../lib/errors.js";
 import { classifyToolError, flowActionError } from "../lib/flow-action-error.js";
 import { CONFIG } from "../config.js";
-import { internalFetch } from "../lib/safe-fetch.js";
 import { prisma } from "../db.js";
-import { executeTwinApprovalDelivery, twinDeliveryContextFromFlowData } from "../lib/twin-approval-delivery.js";
 import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
 import { runFor } from "../lib/run-control.js";
 import { ActAsRefused } from "../lib/act-as.js";
@@ -34,9 +31,7 @@ import { DeviceSignature, type BrowserRun } from "../lib/transit.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent } from "../lib/spaces-delegation.js";
 import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
 import { claimEventJti } from "../lib/spaces-event-replay.js";
-import { findAgentInstall } from "../lib/spaces-agent-client.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
-import { recordTwinApprovalOutcome } from "../services/twinResponseFeedback.js";
 import type { FlowDefinition } from "xyne-claw-shared";
 import { FORK_TO_CONVERSATION_TOOL, cardClickStartsRun } from "xyne-claw-shared";
 import { mdToMrkdwn, FlowBuilder, buildWriteResultFlow, buildPlanFlow, buildUserQuestionFlow, buildAgentCardFlow, userQuestionOptionLabel, PLAN_COMPONENT_ID, AGENT_COMPONENT_ID, AGENT_EDITS_STATE_KEY } from "xyne-claw-shared";
@@ -47,13 +42,6 @@ import {
   clearPlanExecMeta,
   normalizePlanTitle,
 } from "../lib/session-context.js";
-import { executeTool as executeGatewayTool } from "../mcpgateway/services/execution.js";
-import {
-  defaultGatewayTenant,
-  formatGatewayApprovalExecutionError,
-  parseGatewayServerTypeForApproval,
-  sanitizeApprovalToolError,
-} from "../lib/gateway-approval.js";
 import { redisService } from "../redis.js";
 import {
   findPlanBindingByMessageId,
@@ -69,7 +57,7 @@ import {
   type QueuedMessage,
 } from "../lib/message-queue.js";
 import { visibleAgentWhereForRunningUser } from "../lib/callable-agent-resolver.js";
-import { emitAgentWorkingSignal } from "../surfaces/spaces/client.js";
+import { emitAgentWorkingSignal, spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
 import { resolveFastMode } from "../lib/fast-mode.js";
 import { dispatchXyneAiContinuationRun } from "../lib/xyne-ai-continuation.js";
 import { applyCreateSkill, isCreateSkillAction } from "../lib/skill-apply.js";
@@ -78,12 +66,12 @@ import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { applyAgentToolAction, AGENT_TOOL_SLUGS } from "../lib/agent-tools-apply.js";
 import { applyConversationFork } from "../lib/conversation-fork.js";
 import { registerRunRecovery } from "../queue/run-recovery-worker.js";
-import { enqueueDelayedJob, enqueueCronJob, type ScheduledJobData } from "../queue/scheduled-jobs-queue.js";
+import { cancelCronJob, cancelJob, enqueueDelayedJob, enqueueCronJob, type ScheduledJobData } from "../queue/scheduled-jobs-queue.js";
 import { retryNowByToken, cancelRetryByToken } from "../queue/provider-retry-worker.js";
 import { resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 
 import { createLogger } from "../logger.js";
-import { botBearer, getAgentBotAuth, spacesBotUrl, type BotRef } from "../lib/spaces-bot.js";
+import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isBotSend, sendAsBot } from "../lib/bot-send.js";
 import { checkConversationAccess } from "../lib/conversation-access.js";
@@ -92,9 +80,10 @@ import { isAgentInvocableBy } from "xyne-claw-shared";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { guard } from "../acl/guard.js";
 import { member } from "../acl/policies/org.js";
-import { currentPrincipal, enterAs, isSelf, principalOf, type PersonPrincipal } from "../acl/principal.js";
+import * as job from "../acl/policies/scheduled-job.js";
+import { currentPrincipal, enterAs, isSelf, personInOrg, principalOf, type PersonPrincipal } from "../acl/principal.js";
 import { cardSealed, hasCardSignature } from "../lib/card-signing.js";
-import { userPrincipal } from "../acl/identity.js";
+import { agentOfAppIn, userPrincipal } from "../acl/identity.js";
 import { unregisteredUserTemplate } from "../constants.js";
 const log = createLogger("flow-action");
 
@@ -103,7 +92,6 @@ function sanitizeForLog(value: unknown): string {
 }
 
 const router = Router();
-const resolveGatewayTenantForApproval = defaultGatewayTenant;
 
 /**
  * Flag a conversation's most-recent run as having touched a user-scoped
@@ -128,6 +116,8 @@ const GOAL_ACTION_TTL_SEC = 24 * 60 * 60;
 const LEGACY_WRITE_CARD_TTL_SEC = 24 * 60 * 60;
 const PLAN_ACTION_CONSUMED_TTL_SEC = 24 * 60 * 60;
 const SEALED_CARD_CLAIM_TTL_SEC = 30 * 24 * 60 * 60;
+
+const ONLY_THE_CHANNEL = "Only people in this channel can approve this action.";
 
 /** The answer to a click on a card with no signature of ours: Spaces keeps cards for good. */
 const CARD_EXPIRED: AppActionResponse = { type: "error", message: "This card has expired — ask again." };
@@ -251,11 +241,8 @@ async function replaceFlowCardWithText(
     return;
   }
   try {
-    const spacesBase = spacesBotUrl("");
-    const res = await internalFetch(`${spacesBase}/chat/updateMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${agent.token}` },
-      body: JSON.stringify({
+    await spacesBot("chat/updateMessage", {
+      body: {
         messageId,
         // Spaces renders this replacement text as mrkdwn (*bold*), NOT Markdown
         // (**bold**). Convert so **bold** in the handler strings doesn't render
@@ -265,13 +252,9 @@ async function replaceFlowCardWithText(
         // validateChannelAccessForPost middleware requires one of channelId/conversationId.
         // Prefer channelId (direct) over conversationId (requires a DB lookup).
         ...(channelId ? { channelId } : conversationId ? { conversationId } : {}),
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      log.warn(`[flow-action] updateMessage HTTP ${res.status} for message ${messageId}: ${body.slice(0, 200)}`);
-    }
+      },
+      quick: true,
+    }, agent.bot);
   } catch (err) {
     log.warn(`[flow-action] Failed to replace flow card for message ${messageId}:`, errMsg(err));
   }
@@ -330,17 +313,6 @@ function flowBot(agentId: string): BotRef {
   return { clawAgentId: agentId, workspaceId: flowWorkspace.getStore() ?? null };
 }
 
-async function postAsSpacesApp(bot: BotRef, path: string, body: Record<string, unknown>): Promise<unknown> {
-  const r = await internalFetch(spacesBotUrl(path), {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${await botBearer(bot)}` },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!r.ok) throw new Error(`Spaces ${r.status}: ${(await r.text().catch(() => "")).slice(0, 300)}`);
-  return r.json();
-}
-
 /** The org a click acts in: the clicking person's (actAsClicker). */
 function clickOrg(): string | undefined {
   return currentPrincipal()?.kind === "user" ? (currentPrincipal() as PersonPrincipal).orgId : undefined;
@@ -387,42 +359,19 @@ async function findAgentForFlow(agentSlug: string | undefined, spacesAppId: stri
 }
 
 /** The agent's bot for this click: a current token and its bot user, or null when it can't post here. */
-async function getAgentTokenAndUserId(agentSlug: string | undefined, spacesAppId?: string): Promise<{ bot: BotRef; token: string; userId: string } | null> {
+async function getAgentTokenAndUserId(agentSlug: string | undefined, spacesAppId?: string): Promise<{ bot: BotRef; userId: string } | null> {
   const agent = await findAgentForFlow(agentSlug, spacesAppId, clickOrg());
   if (!agent) return null;
   const bot = flowBot(agent.id);
   const auth = await getAgentBotAuth(bot.clawAgentId, bot.workspaceId);
   if (!auth) return null;
-  return { bot, token: auth.token, userId: auth.botUserId };
+  return { bot, userId: auth.botUserId };
 }
 
 // ── Route ─────────────────────────────────────────────────────────────────────
 
 
 // ── Write-approval result helpers ─────────────────────────────────────────────
-
-/** Coerce any tool return (string | object | MCP content) into a string. */
-function safeResultString(x: unknown): string {
-  if (x === undefined || x === null) return "";
-  if (typeof x === "string") return x;
-  // Unwrap MCP content blocks ({ content: [{ type: "text", text }] }) so the
-  // card/continuation prompt shows the human-readable text, not raw JSON.
-  if (typeof x === "object" && Array.isArray((x as { content?: unknown }).content)) {
-    const parts = ((x as { content: unknown[] }).content)
-      .map((p) =>
-        p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string"
-          ? (p as { text: string }).text
-          : "",
-      )
-      .filter(Boolean);
-    if (parts.length > 0) return parts.join("\n");
-  }
-  try {
-    return JSON.stringify(x);
-  } catch {
-    return String(x);
-  }
-}
 
 /** Trim a tool result for injection into a continuation-run prompt. */
 function trimForPrompt(text: string, n = 1500): string {
@@ -481,24 +430,18 @@ async function replaceFlowCardWithFlow(
     return "failed";
   }
   try {
-    const spacesBase = spacesBotUrl("");
-    const res = await internalFetch(`${spacesBase}/chat/updateMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${agent.token}` },
-      body: JSON.stringify({
+    await spacesBot("chat/updateMessage", {
+      body: {
         messageId,
         flowJSON,
         userId: agent.userId,
         // appId wires data-flow-appid so retry buttons route back to this app.
         ...(spacesAppId ? { appId: spacesAppId } : {}),
         ...(channelId ? { channelId } : conversationId ? { conversationId } : {}),
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (res.ok) return "ok";
-    const body = await res.text().catch(() => "");
-    log.warn(`[flow-action] updateMessage(flowJSON) HTTP ${res.status} for message ${messageId}: ${body.slice(0, 200)}`);
-    return "failed";
+      },
+      quick: true,
+    }, agent.bot);
+    return "ok";
   } catch (err) {
     log.warn(`[flow-action] Failed to replace flow card (flowJSON) for message ${messageId}:`, errMsg(err));
     return "failed";
@@ -917,6 +860,18 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       .catch(() => null);
     res.status(403).json({ type: "error", message: `Only ${owner?.name?.trim() || "the person who asked"} can ${what}.` } satisfies AppActionResponse);
   };
+  // A card of an agent's own run: no person asked for it, so anyone who can see its thread (signed on
+  // the card) and may use the agent decides. Null when the clicker may, else what to tell them.
+  const agentCardDenial = async (agent: { orgId: string; config?: unknown }, callerOrgId: string | null, cardConversationId: string | undefined): Promise<string | null> => {
+    // Spaces answers for the thread. No answer is a no.
+    const inThread = callerOrgId === agent.orgId && !!rawCallerUserId && !!cardConversationId && conversationId === cardConversationId
+      && (await checkConversationAccess(cardConversationId, rawCallerUserId)) === "ok";
+    if (!inThread) return ONLY_THE_CHANNEL;
+    // As for starting it: a restricted agent acts only for the people it is shared with.
+    return isAgentInvocableBy((agent.config ?? null) as Record<string, unknown> | null, callerUserId!)
+      ? null
+      : "Only people who can use this agent can approve its actions.";
+  };
   const data = (flowJSON.data ?? {}) as Record<string, unknown>;
   const actionType = data["actionType"] as string | undefined;
 
@@ -1046,18 +1001,12 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       }
       if (agentCard) {
         const caller = await prisma.user.findUnique({ where: { id: callerUserId }, select: { orgId: true, name: true, email: true } });
-        // Spaces answers for the thread the card was posted in (signed). No answer is a no.
-        const inThread = !!cardId && !!rawCallerUserId && !!cardConversationId && conversationId === cardConversationId
-          && (await checkConversationAccess(cardConversationId, rawCallerUserId)) === "ok";
-        if (legacyWriteCard || caller?.orgId !== writeUser.orgId || !inThread) {
-          log.error(`[flow-action] agent write approval denied: caller ${callerUserId} tool=${tool} conversationId=${sanitizeForLog(conversationId)}`);
-          res.status(403).json({ type: "error", message: "Only people in this channel can approve this action." } satisfies AppActionResponse);
-          return;
-        }
-        // As for starting it: a restricted agent acts only for the people it is shared with.
-        if (!isAgentInvocableBy((writeUser as { config?: unknown }).config as Record<string, unknown> | null, callerUserId)) {
-          log.warn(`[flow-action] agent write approval denied: caller ${callerUserId} may not use agent=${agentSlug}`);
-          res.status(403).json({ type: "error", message: "Only people who can use this agent can approve its actions." } satisfies AppActionResponse);
+        const denied = legacyWriteCard || !cardId || !caller
+          ? ONLY_THE_CHANNEL
+          : await agentCardDenial({ orgId: writeUser.orgId, config: (writeUser as { config?: unknown }).config }, caller.orgId, cardConversationId);
+        if (denied || !caller) {
+          log.error(`[flow-action] agent write approval denied: caller ${callerUserId} agent=${agentSlug} tool=${tool} conversationId=${sanitizeForLog(conversationId)}`);
+          res.status(403).json({ type: "error", message: denied ?? ONLY_THE_CHANNEL } satisfies AppActionResponse);
           return;
         }
         decidedBy = caller.name?.trim() || caller.email;
@@ -1157,68 +1106,6 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         return;
       }
 
-      const gatewayTarget = parseGatewayServerTypeForApproval(serverType);
-      if (gatewayTarget) {
-        const tenantUniqueId = resolveGatewayTenantForApproval();
-        if (!tenantUniqueId) {
-          log.error("[flow-action] Gateway tenant is not configured");
-          res.json(flowActionError("MISCONFIGURED") satisfies AppActionResponse);
-          return;
-        }
-
-        const user = await prisma.user.findUnique({
-          where: { id: writeClawUserId },
-          select: { email: true },
-        });
-        if (!user?.email) {
-          log.error(`[flow-action] No user email found for ${writeUserId}`);
-          res.json(flowActionError("MISCONFIGURED", "Your account has no email address, so this integration cannot run as you.") satisfies AppActionResponse);
-          return;
-        }
-
-        const execution = await executeGatewayTool(tenantUniqueId, user.email, {
-          serviceName: gatewayTarget.serviceName,
-          toolName: tool,
-          arguments: params,
-          ...(gatewayTarget.backendId ? { backendId: gatewayTarget.backendId } : {}),
-        });
-
-        if (!execution.success) {
-          const errText = sanitizeApprovalToolError(
-            formatGatewayApprovalExecutionError(execution, gatewayTarget.serviceName, tool),
-          );
-          const backendStatus = (execution as { backendStatus?: number }).backendStatus;
-          const failureResponse = classifyToolError(
-            new Error(execution.error ?? errText),
-            { tool, ...(typeof backendStatus === "number" ? { status: backendStatus } : {}) },
-          ) satisfies AppActionResponse;
-          const userMessage = failureResponse.message;
-          log.error(
-            `[flow-action] gateway approval tool failed code=${failureResponse.code} server=${serverType} tool=${tool} conversationId=${conversationId} userId=${writeUserId} spacesAppId=${spacesAppId ?? ""} status=${backendStatus ?? ""} err=${errText}`,
-          );
-          // Same ordering rule as the success path.
-          if (!xyneAiCard) res.status(422).json(failureResponse);
-          await finishWriteFailure({
-            tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId, subagentId,
-            messageId, conversationId, channelId: continueChannelId, cardId, cardConversationId, queuedBy, errorText: userMessage,
-            xyneAi: xyneAiCard,
-          });
-          if (xyneAiCard) res.status(422).json(failureResponse);
-          return;
-        }
-
-        log.info(
-          `[flow-action] Gateway write action approved: ${serverType}/${tool} backend=${execution.backendId} duration=${execution.duration}ms`,
-        );
-        resp = { type: "close_screen", finalMessage: `${tool} ran successfully.` };
-        await completeWriteSuccess({
-          actionId, tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId,
-          messageId, conversationId, channelId: continueChannelId, resultText: safeResultString(execution.result),
-          xyneAi: xyneAiCard,
-        }, resp);
-        return;
-      }
-
       // ── agent-authoring writes: agents, subagents, MCP servers ─────────────
       // serverType "agent-tools" has no MCP connector — the row is written
       // directly, by the approving user (writeUserId — authorized above either
@@ -1253,7 +1140,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             owner: { orgId: agent.orgId, agentId: agent.id, clawUserId: writeClawUserId },
             forkSignature: deviceSignature,
           },
-          { post: (body) => postAsSpacesApp(forkBot, "/chat/postMessage", body) as Promise<{ conversationId?: string }> },
+          { post: (body) => spacesBot("chat/postMessage", { body }, forkBot) },
         );
         const text = outcome.ok ? outcome.message : `Fork failed: ${outcome.error}`;
         resp = { type: "close_screen", finalMessage: text };
@@ -1478,8 +1365,6 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           res.status(403).json({ type: "error", code: proofReason, message } satisfies AppActionResponse);
           return;
         }
-        // Classify from the RAW error: sanitizeApprovalToolError collapses JSON
-        // bodies to `{...}`, which is what users used to see. Raw text goes to logs only.
         const failureResponse = classifyToolError(err, { tool }) satisfies AppActionResponse;
         const userMessage = failureResponse.message;
         log.error(
@@ -1494,7 +1379,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         if (xyneAiCard) res.status(422).json(failureResponse);
         return;
       }
-      log.info(`[flow-action] Write action approved: ${tool} → ${toolResult.content.slice(0, 100)}`);
+      log.info(`[flow-action] Write action approved: ${tool} chars=${toolResult.content.length}`);
       resp = { type: "close_screen", finalMessage: `${tool} ran successfully.` };
       await completeWriteSuccess({
         actionId, tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId,
@@ -1504,89 +1389,15 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    // ── 2. Digital Twin approval ───────────────────────────────────────────────
-    // Executes the Twin's STRUCTURED delivery on approve: react AS the user on the
-    // triggering message and/or post a reply AS the user to the chosen destination.
-    // Decline posts nothing. Either way, the outcome is captured for the DAILY
-    // learning loop (P4) — NOT fed back immediately (that old fire-and-forget
-    // curator call fired on every accept and was too eager).
-    if (actionType === "twin-approval") {
-      const ctx = twinDeliveryContextFromFlowData(data);
-
-      if (!ctx.mentionedUserId || !ctx.workspaceId) {
-        res.status(400).json({ type: "error", message: "Missing twin-approval fields in flowJSON.data" } satisfies AppActionResponse);
-        return;
-      }
-      // The delivery (where to post or react, and what) is exactly what claw-auth put on the card.
-      if (!hasCardSignature(data)) {
-        res.status(422).json(CARD_EXPIRED);
-        return;
-      }
-      if (!cardSealed(data)) {
-        log.error("[flow-action] twin-approval card signature verification failed");
-        res.status(422).json({ type: "error", message: "Approval card verification failed" } satisfies AppActionResponse);
-        return;
-      }
-
-      // Verify caller is the intended user. Fail closed on missing callerUserId.
-      if (!callerUserId || !matchesCallerUserId(ctx.mentionedUserId)) {
-        log.error(`[flow-action] Unauthorized: caller ${callerUserId ?? "(none)"} != expected ${ctx.mentionedUserId}`);
-        res.status(403).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
-        return;
-      }
-
-      // Approve or decline, once.
-      if (!(await claimSealedCard(data))) {
-        res.json({ type: "close_screen", finalMessage: "This approval was already handled." } satisfies AppActionResponse);
-        return;
-      }
-
-      // Feedback rows (twinResponseFeedback) are Claw-owned and keyed by the
-      // CANONICAL Claw user (matching recordTwinApprovalPending's producer-side
-      // keying); the card's baked mentionedUserId is raw for Spaces delivery.
-      const feedbackData = { ...data, mentionedUserId: await resolveCardUserId(ctx.mentionedUserId) };
-
-      if (actionId === "twin-decline") {
-        resp = { type: "close_screen", finalMessage: "Response declined." };
-        res.json(resp);
-        void replaceFlowCardWithText(messageId, data["agentSlug"] as string | undefined, "**Response declined.**", conversationId, data["dmChannelId"] as string | undefined, data["spacesAppId"] as string | undefined);
-        void recordTwinApprovalOutcome(feedbackData, "declined");
-        return;
-      }
-
-      // actionId === "twin-approve". Deliver via the shared implementation
-      // (react + post as the user); on success replace the flow card and record
-      // the outcome for the daily learning loop.
-      const editedContent = (values["editedContent"] as string | undefined)?.trim();
-      try {
-        const result = await executeTwinApprovalDelivery(ctx, { editedContent });
-        if (!result.ok) {
-          await releaseSealedCard(data);
-          resp = { type: "error", message: result.error };
-          res.json(resp);
-          return;
-        }
-        resp = { type: "close_screen", finalMessage: result.doneMsg };
-        res.json(resp);
-        void replaceFlowCardWithText(messageId, data["agentSlug"] as string | undefined, `**${result.doneMsg}**`, conversationId, data["dmChannelId"] as string | undefined, data["spacesAppId"] as string | undefined);
-        void recordTwinApprovalOutcome(feedbackData, result.wasEdited ? "accepted_edited" : "accepted", result.finalContent);
-      } catch (err) {
-        log.error("[flow-action] Twin approval error:", err);
-        await releaseSealedCard(data);
-        resp = { type: "error", message: "Failed to deliver response" };
-        res.json(resp);
-      }
-      return;
-    }
-
-    // ── 2b. Scheduled-job channel-broadcast approval ──────────────────────────
-    // A scheduled job whose result posts as a NEW message into a shared channel
-    // is created inert (`pending_approval`) by claw-auth; only the creator may
-    // arm it. Approve → enqueue in BullMQ + flip to `active`. Decline → cancel.
+    // ── 2. Scheduled-job approval ────────────────────────────────────────────
+    // A job an agent set up, or one that posts to a channel, is created inert
+    // (`pending_approval`). Approve → keep the clicking browser's signed approval at
+    // the data plane, make the job the approver's and enqueue it. Decline → cancel.
     if (actionType === "schedule-approval") {
       const scheduledJobId = data["scheduledJobId"] as string | undefined;
       const creatorUserId = data["creatorUserId"] as string | undefined;
       const cardAgentSlug = data["agentSlug"] as string | undefined;
+      const cardConversationId = data["conversationId"] as string | undefined;
       const cardSpacesAppId = data["spacesAppId"] as string | undefined;
 
       if (!scheduledJobId || !creatorUserId) {
@@ -1603,74 +1414,112 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         return;
       }
 
-      // Only the job's creator (signed on the card) may arm or cancel it; anyone else in the
-      // thread is told so, and the card stays for the creator. The row must be the creator's too.
-      if (!isSelf(principalOf(req), creatorUserId)) {
-        log.warn(`[flow-action] schedule-approval click by ${callerUserId ?? "(none)"}, not the job's creator`);
-        await onlyCardOwner(creatorUserId, "approve or decline this channel post");
+      const me = personInOrg(req)!;
+      const agent = await findAgentForFlow(cardAgentSlug, cardSpacesAppId, me.orgId);
+      if (isAgentRunUser(creatorUserId)) {
+        const denied = agent ? await agentCardDenial(agent, me.orgId, cardConversationId) : ONLY_THE_CHANNEL;
+        if (denied) {
+          log.warn(`[flow-action] schedule-approval click by ${me.userId} denied agent=${sanitizeForLog(cardAgentSlug)}`);
+          res.status(403).json({ type: "error", message: denied } satisfies AppActionResponse);
+          return;
+        }
+        job.takeOver(me, scheduledJobId);
+      } else if (!isSelf(me, creatorUserId)) {
+        // Set up for one person (signed on the card): anyone else in the thread is told so.
+        log.warn(`[flow-action] schedule-approval click by ${me.userId}, not the job's creator`);
+        await onlyCardOwner(creatorUserId, "approve or decline this scheduled job");
         return;
       }
+
+      const finish = (finalMessage: string, card: string): void => {
+        res.json({ type: "close_screen", finalMessage } satisfies AppActionResponse);
+        void replaceFlowCardWithText(messageId, cardAgentSlug, card, conversationId, undefined, cardSpacesAppId);
+      };
       const row = await prisma.scheduledJob.findUnique({ where: { id: scheduledJobId } });
-      if (row && !isSelf(principalOf(req), row.userId)) {
-        res.status(404).json({ type: "error", message: "Not found" } satisfies AppActionResponse);
+      if (!row || !agent) {
+        finish("This scheduled job no longer exists.", "**This scheduled job no longer exists.**");
         return;
       }
-      if (!row) {
-        resp = { type: "close_screen", finalMessage: "This scheduled job no longer exists." };
-        res.json(resp);
-        void replaceFlowCardWithText(messageId, cardAgentSlug, "**This scheduled job no longer exists.**", conversationId, undefined, cardSpacesAppId);
+      // Someone took it over already (it runs as them), so it is theirs to finish.
+      if (!isAgentRunUser(row.userId) && !isSelf(me, row.userId)) {
+        await onlyCardOwner(row.userId, "approve or decline this scheduled job");
         return;
       }
+      // Only a job still waiting changes, once: a second click, or a replayed card, finds none.
+      const waiting = { id: row.id, status: "pending_approval" };
 
       if (actionId === "schedule-decline") {
-        if (row.status === "pending_approval") {
-          await prisma.scheduledJob.update({ where: { id: row.id }, data: { status: "cancelled" } });
-        }
-        resp = { type: "close_screen", finalMessage: "Channel post declined." };
-        res.json(resp);
-        void replaceFlowCardWithText(messageId, cardAgentSlug, "**Channel post declined — the job was not scheduled.**", conversationId, undefined, cardSpacesAppId);
+        const { count } = await prisma.scheduledJob.updateMany({ where: waiting, data: { status: "cancelled" } });
+        if (count) finish("Declined.", "**Declined. The job was not scheduled.**");
+        else finish("This job was already handled.", "✓ **Already handled.**");
         return;
       }
-
-      // actionId === "schedule-approve". Idempotent: only arm a row that is still
-      // awaiting approval (guards against a double-tap or a replayed card).
+      if (actionId !== "schedule-approve") {
+        res.status(400).json({ type: "error", message: "Unknown action" } satisfies AppActionResponse);
+        return;
+      }
       if (row.status !== "pending_approval") {
-        resp = { type: "close_screen", finalMessage: "This job was already handled." };
-        res.json(resp);
-        void replaceFlowCardWithText(messageId, cardAgentSlug, "✓ **Already handled.**", conversationId, undefined, cardSpacesAppId);
+        finish("This job was already handled.", "✓ **Already handled.**");
         return;
       }
 
+      const { keepJobApproval, namesJob } = await import("../lib/scheduled-job-approval.js");
+      const signed = DeviceSignature.safeParse(deviceSignature);
+      if (!signed.success) {
+        res.status(403).json({ type: "error", code: "device-signature-required", message: "Approve this from a browser you've approved." } satisfies AppActionResponse);
+        return;
+      }
+      if (!(await namesJob(signed.data, { ...row, agentId: agent.id }))) {
+        log.warn(`[flow-action] schedule-approval of ${row.id}: the signature is for something else`);
+        res.status(409).json({ type: "error", message: "This card doesn't match the job, or you're in another workspace. Decline it and ask the agent again." } satisfies AppActionResponse);
+        return;
+      }
+      const refused = await keepJobApproval({ orgId: me.orgId, userId: me.userId }, signed.data);
+      if (refused) {
+        res.status(403).json({ type: "error", message: refused } satisfies AppActionResponse);
+        return;
+      }
+
+      // It runs as whoever approved it: the first approval takes a job that had no person.
+      const owner = isAgentRunUser(row.userId) ? me.userId : row.userId;
       const jobData: ScheduledJobData = {
         scheduledJobId: row.id,
-        userId: row.userId,
+        userId: owner,
         agentSlug: row.agentSlug,
-        task: row.task,
-        ...(row.context ? { context: row.context } : {}),
         ...(row.channelId ? { channelId: row.channelId } : {}),
         ...(row.conversationId ? { conversationId: row.conversationId } : {}),
       };
-
+      // Queued before it is active, under an id of the job's own: the worker skips a job that isn't
+      // active, so a click that stops anywhere here leaves the job waiting and the card usable.
+      const queued: { bullJobId?: string; bullSchedulerId?: string } = {};
       try {
         if (row.type === "once") {
-          // Preserve the originally intended fire time; if it has already passed
-          // (approval came late), fire almost immediately.
-          const delay = row.nextRunAt ? Math.max(1000, row.nextRunAt.getTime() - Date.now()) : Number(row.delayMs ?? 0n);
-          const bullJobId = await enqueueDelayedJob(jobData, delay);
-          await prisma.scheduledJob.update({ where: { id: row.id }, data: { status: "active", bullJobId } });
+          // At the time asked for, or right away (once it is active) when the approval came later than that.
+          const delay = row.nextRunAt ? Math.max(10_000, row.nextRunAt.getTime() - Date.now()) : Number(row.delayMs ?? 0n);
+          queued.bullJobId = await enqueueDelayedJob(jobData, delay);
         } else {
-          const schedulerId = `cron-${row.id}`;
-          await enqueueCronJob(schedulerId, jobData, row.cronExpression!);
-          await prisma.scheduledJob.update({ where: { id: row.id }, data: { status: "active", bullSchedulerId: schedulerId } });
+          queued.bullSchedulerId = await enqueueCronJob(`cron-${row.id}`, jobData, row.cronExpression!);
         }
-        resp = { type: "close_screen", finalMessage: "✓ Scheduled." };
-        res.json(resp);
-        void replaceFlowCardWithText(messageId, cardAgentSlug, "✓ **Approved — this job is now scheduled to post to the channel.**", conversationId, undefined, cardSpacesAppId);
       } catch (err) {
         log.error("[flow-action] schedule-approval enqueue error:", err);
-        resp = { type: "error", message: "Failed to schedule the job" } satisfies AppActionResponse;
-        res.json(resp);
+        res.json({ type: "error", message: "Failed to schedule the job. Try again." } satisfies AppActionResponse);
+        return;
       }
+      const { count } = await prisma.scheduledJob.updateMany({ where: waiting, data: { status: "active", userId: owner, ...queued } });
+      if (!count) {
+        // Another click was first. Its queue entry is the same one: removed only for a job that was cancelled.
+        const now = await prisma.scheduledJob.findUnique({ where: { id: row.id }, select: { status: true } });
+        if (now?.status === "cancelled") {
+          if (queued.bullJobId) await cancelJob(queued.bullJobId);
+          if (queued.bullSchedulerId) await cancelCronJob(queued.bullSchedulerId);
+        }
+        res.json({ type: "close_screen", finalMessage: "This job was already handled. If that wasn't you, your own approval of it is still listed in Settings → Devices, where you can remove it." } satisfies AppActionResponse);
+        return;
+      }
+      const approver = isAgentRunUser(row.userId)
+        ? (await prisma.user.findUnique({ where: { id: me.userId }, select: { name: true } }).catch(() => null))?.name?.trim()
+        : undefined;
+      finish("✓ Scheduled.", approver ? `✓ **Approved by ${approver}. The job is scheduled and runs as them.**` : "✓ **Approved. The job is scheduled.**");
       return;
     }
 
@@ -2227,10 +2076,10 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
     }
 
     // ── Skill update approval ─────────────────────────────────────
-    // The skill's owner (or an admin) approves/declines a proposed update from
-    // the DM card. Authorized twice: (1) fail-closed callerUserId === the
-    // approverUserId baked into the card, and (2) resolveSkillUpdateRequest
-    // re-reads the LIVE skill to confirm owner/admin + base-hash (no drift).
+    // An older card's Approve/Decline buttons (a card now links to Claw's Requests
+    // tab). Authorized twice: (1) fail-closed callerUserId === the approverUserId
+    // baked into the card, and (2) resolveSkillUpdateRequest, which takes only an
+    // admin and, with no device signature, sends them to Claw on the web.
     if (actionType === "skill-update") {
       const requestId = data["requestId"] as string | undefined;
       const approverUserId = data["approverUserId"] as string | undefined;
@@ -2249,7 +2098,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
 
       const { resolveSkillUpdateRequest } = await import("./skills.js");
       const decision = actionId === "skill-update-approve" ? "approve" : "reject";
-      const result = await resolveSkillUpdateRequest(requestId, callerUserId, decision);
+      const result = await resolveSkillUpdateRequest(requestId, callerUserId, decision, undefined);
 
       if (!result.ok) {
         resp = { type: "close_screen", finalMessage: result.error };
@@ -2699,7 +2548,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
     // reads routing from flowJSON.data, authz callerUserId === userId, closes the
     // card, then fire-and-forget dispatches a fresh run (runFor) in AUTO mode
     // (Turn 2) with the subset of todos the user kept selected. Never twin (twin
-    // uses the approval DM card, not plan mode).
+    // leaves a reply draft, not plan mode).
     if (actionType === "plan-approval") {
       // Flow JSON is a signed transport envelope, but it is still user-visible
       // mutable state. Use it only to locate the server-side pending plan; all
@@ -3094,7 +2943,12 @@ async function verifyAgentFlowClick(req: Request, res: Response, next: NextFunct
     res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
     return;
   }
-  if (!(await claimEventJti(ev.jti))) {
+  const claim = await claimEventJti(ev.jti);
+  if (claim === "unavailable") {
+    res.status(503).json({ type: "error", message: "Please try again in a moment." } satisfies AppActionResponse);
+    return;
+  }
+  if (claim === "replay") {
     log.warn(`[flow-action/agent] click token replayed app=${sanitizeForLog(appId)}`);
     res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
     return;
@@ -3106,8 +2960,9 @@ async function verifyAgentFlowClick(req: Request, res: Response, next: NextFunct
     res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
     return;
   }
-  const agent = await prisma.agent.findUnique({ where: { spacesAppId: appId }, select: { id: true, slug: true } });
-  if (!agent || !(await findAgentInstall(agent.id, ev.workspaceId).catch(() => null))) {
+  // Spaces' signed token names the app; the clicker acts from the next step on (actAsClicker).
+  const agent = await agentOfAppIn(appId, ev.workspaceId);
+  if (!agent) {
     res.status(404).json({ type: "error", message: "This agent is no longer available." } satisfies AppActionResponse);
     return;
   }

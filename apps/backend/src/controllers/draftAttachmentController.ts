@@ -47,18 +47,6 @@ export class DraftAttachmentController {
     this.uploadForDraft(user, body, filesOf(files, 'files'), filesOf(files, 'thumbnails')),
   );
 
-  // DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-  // /** The SDK's draft attachment upload (Express): the typed route's step, answered on Express. */
-  // uploadDraftAttachment = async (req: Request, res: Response): Promise<void> => {
-  //   try {
-  //     const reqFiles = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
-  //     res.status(200).json(await this.uploadForDraft(req.user, req.body ?? {}, reqFiles?.['files'], reqFiles?.['thumbnails']));
-  //   } catch (error) {
-  //     if (!(error instanceof ContractError)) throw error;
-  //     res.status(error.status).json(error.body);
-  //   }
-  // };
-
   /**
    * The draft attachment upload: the stored files written to the draft's attachment rows. Each
    * refusal is a ContractError; when any file failed, the answer's body goes with a 500.

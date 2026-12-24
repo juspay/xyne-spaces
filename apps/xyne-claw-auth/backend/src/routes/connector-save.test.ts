@@ -10,14 +10,18 @@ const server = { id: "srv-1", type: "asana", name: "Asana", enabled: true, isOau
 const pass = vi.hoisted(() => (_req: unknown, _res: unknown, next: () => void) => next());
 
 vi.mock("../acl/guard.js", async (original) => ({ ...(await original<object>()), guard: () => pass }));
-vi.mock("../middleware/agent-acl.js", async (original) => ({
-  ...(await original<object>()),
-  requireAgentAdmin: pass,
-  requireAgentOwnerContributorOrAdmin: (req: Request, _res: Response, next: NextFunction) => {
+vi.mock("../middleware/agent-acl.js", async (original) => {
+  const withAgent = (req: Request, _res: Response, next: NextFunction) => {
     (req as unknown as { agentContext: unknown }).agentContext = { agent: { id: "ag-1", slug: "helper", orgId: "org-1" } };
     next();
-  },
-}));
+  };
+  return {
+    ...(await original<object>()),
+    requireAgentAdmin: pass,
+    requireAgentOwnerOrAdmin: withAgent,
+    requireAgentOwnerContributorOrAdmin: withAgent,
+  };
+});
 vi.mock("../db.js", () => {
   const rows = { findMany: m.pinned, upsert: m.upsert, findFirst: async () => null, create: m.upsert };
   return {
@@ -80,6 +84,16 @@ beforeEach(() => {
   m.pinned.mockReset().mockResolvedValue([]);
 });
 
+it.each(["http://example.com", "invalid"])("reports the public HTTPS requirement for agent baseUrl %s", async (baseUrl) => {
+  vi.stubEnv("NODE_ENV", "production");
+  try {
+    const result = await call(agentsRouter, "POST", "/helper/provider-credentials", { provider: "claude", baseUrl });
+    expect(result).toEqual({ status: 400, body: { success: false, error: "baseUrl must be a public https endpoint" } });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 describe.each(routes)("$name connection", ({ router, url, ask, save, body, agent, path }) => {
   it("is sealed for the scope the browser was told, and stored as ciphertext", async () => {
     const intake = (await call(router, "GET", `${url}/intake?${ask}`)).body["data"] as Body;
@@ -89,7 +103,11 @@ describe.each(routes)("$name connection", ({ router, url, ask, save, body, agent
     expect((await call(router, save, url, { ...body, box })).status).toBeLessThan(300);
     expect(m.obtain.mock.calls[0]![1]).toMatchObject({ org: intake["org"], user: intake["user"], path });
     expect(m.obtain.mock.calls[0]![1].agent).toBe(agent);
-    const written = m.upsert.mock.calls[0]![0] as { create?: Body; update?: Body; data?: Body };
+    const written = m.upsert.mock.calls[0]![0] as { where?: Body; create?: Body; update?: Body; data?: Body };
+    if (path.startsWith("creds/mcp/global/")) {
+      expect(written.where).toEqual({ mcpServerId_orgId: { mcpServerId: "srv-1", orgId: "org-1" } });
+      expect(written.create).toMatchObject({ mcpServerId: "srv-1", orgId: "org-1" });
+    }
     for (const row of written.data ? [written.data] : [written.create, written.update]) {
       expect(row).toMatchObject({ encryptedCreds: "ct-new", iv: null, authTag: null });
     }

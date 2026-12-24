@@ -158,6 +158,12 @@ fn nonce(iv: &[u8]) -> Nonce<U12> {
     Nonce::from(<[u8; IV]>::try_from(iv).expect("12-byte iv"))
 }
 
+/// 96 random bits, hex: names one speech's stream to the egress gateway.
+pub fn random_id() -> String {
+    let id = Aes256Gcm::generate_nonce(&mut OsRng);
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 pub fn b64(bytes: &[u8]) -> String {
     B64.encode(bytes)
 }

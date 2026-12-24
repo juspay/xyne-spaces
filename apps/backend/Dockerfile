@@ -25,8 +25,10 @@ COPY patches ./patches
 COPY packages/shared/package.json           packages/shared/
 COPY packages/spec/package.json        packages/spec/
 COPY packages/transform/package.json        packages/transform/
+COPY packages/crypto/package.json           packages/crypto/
 COPY packages/storage/package.json          packages/storage/
 COPY packages/cache/package.json            packages/cache/
+COPY packages/redis-iam/package.json        packages/redis-iam/
 COPY packages/litellm-client/package.json   packages/litellm-client/
 COPY packages/orchestrator/package.json     packages/orchestrator/
 COPY packages/file-extract/package.json     packages/file-extract/
@@ -47,8 +49,10 @@ RUN npm install -g @xyne/xyne-cli@latest || echo "xyne-cli installation failed, 
 COPY packages/shared        packages/shared
 COPY packages/spec     packages/spec
 COPY packages/transform     packages/transform
+COPY packages/crypto        packages/crypto
 COPY packages/storage       packages/storage
 COPY packages/cache         packages/cache
+COPY packages/redis-iam     packages/redis-iam
 COPY packages/litellm-client packages/litellm-client
 COPY packages/orchestrator  packages/orchestrator
 COPY packages/file-extract  packages/file-extract
@@ -56,7 +60,7 @@ COPY apps/backend           apps/backend
 COPY scripts                scripts
 
 # backend consumes both from their built dist/
-RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/litellm-client --filter @xyne/orchestrator --filter @xyne/file-extract run build
+RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/crypto --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/redis-iam --filter @xyne/litellm-client --filter @xyne/orchestrator --filter @xyne/file-extract run build
 
 # Cache-busting argument to ensure db:generate always runs
 ARG CACHEBUST=1

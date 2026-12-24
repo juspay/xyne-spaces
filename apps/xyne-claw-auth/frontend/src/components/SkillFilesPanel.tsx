@@ -50,8 +50,8 @@ export interface SkillBundle {
  * for binaries the contract is "store as base64, mark contentType so the
  * runtime (xyne-claw/src/session-skills.ts:isBinaryContentType) decodes on
  * write." Without this, dropping a PDF into the folder picker calls
- * `f.text()` which UTF-8-decodes the binary bytes → garbage on disk → tools
- * like fill-pdf-form fail with "not a valid PDF".
+ * `f.text()` which UTF-8-decodes the binary bytes → garbage on disk → the
+ * agent gets a broken file.
  *
  * Decision order:
  *   1. The browser-set `f.type`: anything starting with `text/`, or the

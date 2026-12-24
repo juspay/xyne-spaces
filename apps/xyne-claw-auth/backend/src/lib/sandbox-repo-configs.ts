@@ -53,7 +53,7 @@ const setupStepSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
-/** Branches a sandbox may push, by repo (host/path); left out = claw/* only (xyne-claw-shared git-scope/push-branches.ts). */
+/** Branches a sandbox may push, by repo (host/path). Checked when saved; a sandbox gets those of the vault's own copy of a built-in (a custom profile gets no sandbox). */
 const pushBranchesSchema = z.record(z.string(), z.array(z.string().refine(isPushBranchPattern, `must be ${PUSH_BRANCH_PATTERN_HELP}`)).min(1));
 
 const auxRepoSchema = z.looseObject({
@@ -116,8 +116,8 @@ export interface StoredRepoConfigRow {
  * What each template's disk holds for `orgId`, for the template rule: the profiles that
  * have NO workspace owner. A template holds the repos of every such profile
  * that names it. The one place that knows where that comes from; the save
- * check and the list signer both take their record from here, so they cannot
- * disagree, and nothing else reads the code's built-in list for the rule.
+ * check takes its record from here; the vault, which signs the lists, applies the
+ * same rule with its own copy of the built-ins.
  *
  *  - the profiles that ship in code, while that file has any;
  *  - every row of the org with no workspace owner (its admin's), switched on or
@@ -154,7 +154,7 @@ export async function templateDiskRecord(orgId: string | null, exceptKey?: strin
   return templateDiskRecordFromRows(orgId, await orgRows(orgId), DEFAULT_REPO_CONFIGS, exceptKey);
 }
 
-/** The rows of `orgId`; none without an org (a row with no org is never read). */
+/** The rows of `orgId`; none without an org. */
 function ofOrg<T extends StoredRepoConfigRow>(orgId: string | null, rows: readonly T[]): T[] {
   return orgId ? rows.filter((row) => row.orgId === orgId) : [];
 }
@@ -172,12 +172,12 @@ async function orgRows(orgId: string | null) {
  *    and shows it to everyone who can see the profile, so a token must never
  *    be written there. The error names the field, never the address or any
  *    other text the profile's author wrote.
- *  - every address must be one the signer can put on a list (reducible to
+ *  - every address must be one that can go on a signed list (reducible to
  *    host/path), so a profile that could never be signed is refused when it is
  *    written and not later at sandbox creation.
  *  - the template rule (templateRuleProblem): the template's contents must be
  *    on record, and it must hold no code other than this profile's repos (the
- *    signer repeats it, with the same function, for rows saved before the rule).
+ *    vault applies it again when it signs).
  * Both save routes use this. Stored rows are still read with
  * parseRepoSetupConfig, so nothing already saved disappears.
  *
@@ -223,7 +223,7 @@ export function parseRepoSetupConfigForSave(
  * parseRepoSetupConfig for a STORED row, with every repo address cleaned
  * (cleanRepoAddress): a login saved before the save check existed is dropped,
  * and a web page link is cut down to the repository it shows. Every reader of
- * stored rows goes through here (the runtime's profiles, the signer, the profile
+ * stored rows goes through here (the runtime's profiles, the profile
  * lists shown to people and to agents), so none of them can forget to clean,
  * and an owner who opens such a profile gets an address the save check accepts.
  */
@@ -283,16 +283,6 @@ export function effectiveRepoConfigsFromRows(
  */
 export async function loadEffectiveRepoConfigs(orgId: string | null, workspaceId?: string | null): Promise<RepoConfigMap> {
   return effectiveRepoConfigsFromRows(orgId, await orgRows(orgId), workspaceId);
-}
-
-/**
- * The code's built-ins plus every org's workspace profiles, each stamped with its workspace: the
- * templates Spaces lists when it names no workspace (/internal/sandbox-profiles/templates). An org's
- * edit of a built-in is not in it. The runtime gets only its run's (loadEffectiveRepoConfigs).
- */
-export async function loadRuntimeRepoConfigs(): Promise<RepoConfigMap> {
-  const rows = (await sandboxRepoConfigRepository.listAllOrgs()).filter((row) => row.workspaceId);
-  return buildEffectiveRepoConfigs(overridesOf(rows), DEFAULT_REPO_CONFIGS);
 }
 
 function canonical(value: unknown): unknown {

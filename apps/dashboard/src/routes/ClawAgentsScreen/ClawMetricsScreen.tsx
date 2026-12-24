@@ -12,7 +12,6 @@ import {
 import { useIsAgentAdmin } from '@/hooks/useIsAgentAdmin';
 import type { AdminOrgScope, ClawMetricsDays, DrillKind } from '@/services/claw/clawMetricsTypes';
 import { cn } from '@/utils/classNames';
-import { ImprovementsCard } from '@/components/ClawAgents/metrics/ImprovementsCard';
 import { MetricsDrillDrawer } from '@/components/ClawAgents/metrics/MetricsDrillDrawer';
 import { MetricsCard } from '@/components/ClawAgents/metrics/MetricsCard';
 import { MetricsCharts } from '@/components/ClawAgents/metrics/MetricsCharts';
@@ -195,7 +194,6 @@ const ClawMetricsScreen = (): ReactElement => {
                   <SentimentPanel sentiment={agent.data.sentiment} />
                 </MetricsCard>
               )}
-              <ImprovementsCard agentSlug={selectedAgent} />
               {agent.data.toolLatency.length > 0 && (
                 <MetricsCard
                   title='Tool latency'

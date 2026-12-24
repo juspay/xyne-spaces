@@ -24,17 +24,25 @@
 
   function connectToMixer(entry) {
     if (!audioContext || entry.source) return;
-    entry.source = audioContext.createMediaStreamSource(new MediaStream([entry.track]));
+    const stream = new MediaStream([entry.track]);
+    // Chrome decodes a call's track only while a media element plays it: with Web Audio alone
+    // the packets arrive and the mixer gets silence. Muted, and never added to the page.
+    entry.player = new Audio();
+    entry.player.muted = true;
+    entry.player.srcObject = stream;
+    entry.player.play().catch(() => undefined);
+    entry.source = audioContext.createMediaStreamSource(stream);
     entry.source.connect(mixer);
   }
 
   function addRemoteTrack(track) {
     if (!track || track.kind !== 'audio' || remoteTracks.has(track.id)) return;
-    const entry = { track, source: null };
+    const entry = { track, source: null, player: null };
     remoteTracks.set(track.id, entry);
     connectToMixer(entry);
     track.addEventListener('ended', () => {
       if (entry.source) entry.source.disconnect();
+      if (entry.player) entry.player.srcObject = null;
       remoteTracks.delete(track.id);
     });
   }
@@ -311,6 +319,7 @@
       tracks: tracks.length,
       tracksMuted: tracks.filter(({ track }) => track.muted).length,
       tracksInMixer: tracks.filter(({ source }) => source).length,
+      tracksPlaying: tracks.filter(({ player }) => player && !player.paused).length,
       audioContext: audioContext ? audioContext.state : null,
     };
   }

@@ -27,8 +27,11 @@ const log = createLogger("slack-commands");
 export const commandsRouter = Router();
 const router = commandsRouter;
 
-// Slack signs every command (checked below with the team's signing secret).
-router.post("/commands", guard({ who: ["public"] }), async (req: Request, res: Response) => {
+// Slack signs every command (checked in handleCommand with the team's signing secret).
+router.post("/commands", guard({ who: ["public"] }), (req: Request, res: Response) =>
+  runAs(servicePrincipal("slack-ingress"), () => handleCommand(req, res)));
+
+async function handleCommand(req: Request, res: Response): Promise<void> {
   try {
     const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
     const adapter = getSurfaceAdapter("slack");
@@ -67,7 +70,7 @@ router.post("/commands", guard({ who: ["public"] }), async (req: Request, res: R
     }
     // Slack's 3-second deadline: acknowledge ephemerally, then work async.
     res.json({ response_type: "ephemeral", text: `Dispatching to ${surfaceAgent.agent.name}…` });
-    void runAs(servicePrincipal("slack-ingress"), () => processSlackCommand({
+    void processSlackCommand({
       tenant,
       surfaceAgent: surfaceAgent as unknown as BoundSlackSurfaceAgent & { agent: { name: string } },
       teamId,
@@ -76,7 +79,7 @@ router.post("/commands", guard({ who: ["public"] }), async (req: Request, res: R
       text: field("text"),
       responseUrl: field("response_url"),
       triggerId: field("trigger_id"),
-    })).catch(async (error) => {
+    }).catch(async (error) => {
       log.error("[surfaces-slack] asynchronous command dispatch failed", {
         command,
         error: errMsg(error),
@@ -106,7 +109,7 @@ router.post("/commands", guard({ who: ["public"] }), async (req: Request, res: R
     });
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}
 
 async function processSlackCommand(input: {
   tenant: Awaited<ReturnType<typeof resolveSurfaceTenant>>;

@@ -55,9 +55,10 @@ Reward correct meaning even if phrasing, length, or formatting differ. Do not re
 
 export const evalRepository = {
   // ── Folders ───────────────────────────────────────────────────────────
-  createFolder: (input: { name: string; createdBy?: string | null }) =>
+  createFolder: (input: { orgId: string; name: string; createdBy?: string | null }) =>
     prisma.evalFolder.create({
       data: {
+        orgId: input.orgId,
         name: input.name,
         ...(input.createdBy ? { createdBy: input.createdBy } : {}),
       },
@@ -99,6 +100,7 @@ export const evalRepository = {
   /** Find the folder bound to a Spaces channel (stable across renames), or
    *  create it. This is what makes each fetched channel own one folder. */
   findOrCreateChannelFolder: async (input: {
+    orgId: string;
     channelId: string;
     name: string;
     sourceKind: string;
@@ -111,6 +113,7 @@ export const evalRepository = {
     if (existing) return existing;
     return prisma.evalFolder.create({
       data: {
+        orgId: input.orgId,
         name: input.name,
         source: "spaces",
         sourceKind: input.sourceKind,
@@ -386,13 +389,13 @@ export const evalRepository = {
     }),
 
   // ── Named judges ──────────────────────────────────────────────────────
-  /** All judges (default first, then newest). Seeds the built-in "Semantic
+  /** The org's judges (default first, then newest). Seeds the built-in "Semantic
    *  Match" judge on first access so there's always at least one. */
-  listJudges: async () => {
+  listJudges: async (orgId: string) => {
     const existing = await prisma.evalJudge.findMany({ orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }] });
     if (existing.some((j) => j.isDefault)) return existing;
     await prisma.evalJudge.create({
-      data: { name: "Semantic Match", prompt: DEFAULT_JUDGE_PROMPT, model: "", isDefault: true },
+      data: { orgId, name: "Semantic Match", prompt: DEFAULT_JUDGE_PROMPT, model: "", isDefault: true },
     });
     return prisma.evalJudge.findMany({ orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }] });
   },
@@ -401,9 +404,10 @@ export const evalRepository = {
 
   getJudgesByIds: (ids: string[]) => prisma.evalJudge.findMany({ where: { id: { in: ids } } }),
 
-  createJudge: (input: { name: string; prompt: string; model?: string; createdBy?: string | null }) =>
+  createJudge: (input: { orgId: string; name: string; prompt: string; model?: string; createdBy?: string | null }) =>
     prisma.evalJudge.create({
       data: {
+        orgId: input.orgId,
         name: input.name,
         prompt: input.prompt,
         model: input.model ?? "",

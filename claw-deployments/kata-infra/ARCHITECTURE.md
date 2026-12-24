@@ -104,6 +104,7 @@ server that exposes the sandbox's filesystem and shell.
 |--------|------|-------------|
 | `GET` | `/` | Health check — returns `{ status: "ok" }` |
 | `POST` | `/execute` | Run a shell command in `/workspace`. Returns `{ stdout, stderr, exit_code }` |
+| `POST` | `/tool` | Make one tool call the sandbox router opened: `{ tool, args }` to the tool's result or `{ error }` (`agent-workspace/src/tools.ts`) |
 | `POST` | `/upload` | Upload a file into `/workspace` (multipart form) |
 | `GET` | `/download/:path` | Download a file from `/workspace` |
 | `GET` | `/list[/:path]` | List directory contents |

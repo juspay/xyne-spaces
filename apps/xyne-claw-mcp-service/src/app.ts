@@ -23,9 +23,12 @@ import {
   poolListTools,
   poolRestart,
   poolStats,
+  type PoolTarget,
 } from "./pool.js";
+import { localSharedState, type CloseMessage, type SharedState } from "./shared-state.js";
 import { shapeCallResult, ToolResultError, withExtraCitations } from "xyne-claw-shared/mcp/shape";
 import { callBitbucketThrottled } from "./bitbucket-throttle.js";
+import { hideValues, type Hide } from "./hide-values.js";
 import { buildConnectorLaunch, connectorCredentials, type ConnectorSpec, type HttpTemplate } from "xyne-claw-shared/mcp/connectors/launch";
 import { callSpacesTool, listSpacesTools, SPACES_SERVERS } from "xyne-claw-shared/mcp/spaces-tools/servers";
 import { callWebfetchTool, listWebfetchTools } from "xyne-claw-shared/mcp/webfetch";
@@ -199,33 +202,42 @@ function upstreamCitation(serverType: string, tool: string, args: Record<string,
   return null;
 }
 
-function handleError(res: Response, err: unknown, label: string): void {
+/** `hide` takes the connection's credential values out of the error: a server or a client can repeat them. */
+function handleError(res: Response, err: unknown, label: string, hide: Hide): void {
   if (err instanceof LaunchRequiredError) {
     send(res, 409, { ok: false, code: "launch-required", error: err.message });
     return;
   }
-  log.warn(`[mcp-service] ${label} failed: ${errMsg(err)}`);
-  send(res, 502, { ok: false, code: "tool-error", error: errMsg(err) });
+  const error = hide(errMsg(err));
+  log.warn(`[mcp-service] ${label} failed: ${error}`);
+  send(res, 502, { ok: false, code: "tool-error", error });
 }
 
 /** Responds 403 when the launch spec fails the launch policy. */
 /** checkLaunch, or a replacement that also lets a test's fixture server through. */
 export type LaunchCheck = (spec: LaunchSpec, policy: LaunchPolicy) => string | null;
 
-async function launchRefused(res: Response, req: Request, target: SessionTarget, policy: LaunchPolicy, check: LaunchCheck): Promise<boolean> {
+async function launchRefused(res: Response, req: Request, target: SessionTarget, policy: LaunchPolicy, check: LaunchCheck, hide: Hide): Promise<boolean> {
   if (!target.launch) return false;
-  const reason = check(target.launch, policy) ?? (await checkLaunchAddresses(target.launch, policy));
-  if (!reason) return false;
+  const refused = check(target.launch, policy) ?? (await checkLaunchAddresses(target.launch, policy));
+  if (!refused) return false;
+  const reason = hide(refused);
   log.warn(`[mcp-service] refused launch for ${target.serverType} from ${(req as RawRequest).caller ?? "?"}: ${reason}`);
   send(res, 403, { ok: false, code: "launch-not-allowed", error: `launch not allowed: ${reason}` });
   return true;
 }
 
+const closeSessions = (message: CloseMessage): Promise<number> =>
+  "evict" in message ? poolEvict(message.evict) : poolRestart(message.restart.serverType);
+
 export function createMcpServiceApp(
   verifier: AssertionVerifier,
   policy: LaunchPolicy = policyFromEnv(),
   check: LaunchCheck = checkLaunch,
+  shared: Pick<SharedState, "announceClose" | "onClose"> = localSharedState(),
 ): express.Express {
+  shared.onClose(closeSessions);
+
   const app = express();
   app.disable("x-powered-by");
 
@@ -243,12 +255,22 @@ export function createMcpServiceApp(
     }),
   );
 
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    const result = verifier.verify(req.headers[SERVICE_ASSERTION_HEADER], {
-      method: req.method,
-      path: req.path,
-      body: (req as RawRequest).rawBody ?? Buffer.alloc(0),
-    });
+  app.use(async (req: Request, res: Response, next: NextFunction) => {
+    const result = await verifier
+      .verify(req.headers[SERVICE_ASSERTION_HEADER], {
+        method: req.method,
+        path: req.path,
+        body: (req as RawRequest).rawBody ?? Buffer.alloc(0),
+      })
+      .catch((err: unknown) => {
+        next(err);
+        return null;
+      });
+    if (!result) return;
+    if (result === "unavailable") {
+      send(res, 503, { ok: false, code: "unavailable", error: "Service authentication unavailable" });
+      return;
+    }
     if (typeof result === "string") {
       log.warn(`[mcp-service] rejected ${req.method} ${req.path} (${result})`);
       send(res, 401, { ok: false, code: "unauthorized", error: "Unauthorized" });
@@ -306,12 +328,15 @@ export function createMcpServiceApp(
       return;
     }
     const credentials = connectorCredentials(connector);
+    let hide = hideValues(credentials);
     let launch: LaunchSpec;
     try {
       launch = buildConnectorLaunch(connector, credentials);
     } catch (err) {
-      return send(res, 400, { ok: false, code: "bad-request", error: errMsg(err) });
+      return send(res, 400, { ok: false, code: "bad-request", error: hide(errMsg(err)) });
     }
+    // Its headers too: one can join several values (Basic).
+    if (launch.transport === "http") hide = hideValues({ credentials, headers: launch.headers });
     const meta = isRecord(body["meta"]) ? body["meta"] : undefined;
     if (spacesServer) {
       const serverType = connector.serverType;
@@ -319,7 +344,7 @@ export function createMcpServiceApp(
         try {
           send(res, 200, { ok: true, result: { tools: listSpacesTools(serverType, launch) } });
         } catch (err) {
-          handleError(res, err, `list ${serverType}`);
+          handleError(res, err, `list ${serverType}`, hide);
         }
         return;
       }
@@ -342,17 +367,17 @@ export function createMcpServiceApp(
         const httpStatus = err instanceof ToolResultError ? err.httpStatus : undefined;
         // The message may carry Spaces data: it goes to the data plane only, never to the log.
         if (!(err instanceof ToolResultError)) log.warn(`[mcp-service] Spaces call ${serverType}/${tool} failed`);
-        send(res, 502, { ok: false, code: "tool-error", error: errMsg(err), ...(httpStatus !== undefined ? { httpStatus } : {}) });
+        send(res, 502, { ok: false, code: "tool-error", error: hide(errMsg(err)), ...(httpStatus !== undefined ? { httpStatus } : {}) });
       }
       return;
     }
-    const target: SessionTarget = { ...session, fingerprint: launchFingerprint(launch), launch };
-    if (await launchRefused(res, req, target, policy, check)) return;
+    const target: PoolTarget = { ...session, fingerprint: launchFingerprint(launch), launch, hide };
+    if (await launchRefused(res, req, target, policy, check, hide)) return;
     if (action === "list") {
       try {
         send(res, 200, { ok: true, result: { tools: await poolListTools(target, caller) } });
       } catch (err) {
-        handleError(res, err, `list ${target.serverType}`);
+        handleError(res, err, `list ${target.serverType}`, hide);
       }
       return;
     }
@@ -370,24 +395,36 @@ export function createMcpServiceApp(
       // A failed tool and a failed call both come back as tool-error, as claw-auth's
       // /mcp/call reported them before.
       if (err instanceof ToolResultError) {
-        send(res, 502, { ok: false, code: "tool-error", error: err.message });
+        send(res, 502, { ok: false, code: "tool-error", error: hide(err.message) });
         return;
       }
-      handleError(res, err, `dispatch ${target.serverType}/${tool}`);
+      handleError(res, err, `dispatch ${target.serverType}/${tool}`, hide);
     }
   });
+
+  /** Here first, then on the other pods. `closed` counts this pod's own. */
+  const closeEverywhere = async (res: Response, message: CloseMessage): Promise<void> => {
+    const closed = await closeSessions(message);
+    try {
+      await shared.announceClose(message);
+    } catch (err) {
+      log.error(`[mcp-service] other pods not told to close sessions: ${errMsg(err)}`);
+      return send(res, 503, { ok: false, code: "unavailable", error: "sessions closed on one pod only" });
+    }
+    send(res, 200, { ok: true, result: { closed } });
+  };
 
   app.post(MCP_SERVICE_PATHS.evict, async (req, res) => {
     const body = req.body as EvictRequest;
     const scopedKeys = Array.isArray(body.scopedKeys) ? body.scopedKeys.filter((k): k is string => typeof k === "string" && !!k) : [];
     const prefixes = Array.isArray(body.prefixes) ? body.prefixes.filter((k): k is string => typeof k === "string" && !!k) : [];
-    send(res, 200, { ok: true, result: { closed: await poolEvict({ scopedKeys, prefixes }) } });
+    await closeEverywhere(res, { evict: { scopedKeys, prefixes } });
   });
 
   app.post(MCP_SERVICE_PATHS.restart, async (req, res) => {
     const body = req.body as RestartRequest;
     const serverType = typeof body.serverType === "string" && body.serverType ? body.serverType : undefined;
-    send(res, 200, { ok: true, result: { closed: await poolRestart(serverType) } });
+    await closeEverywhere(res, { restart: serverType ? { serverType } : {} });
   });
 
   return app;

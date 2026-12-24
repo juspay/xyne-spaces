@@ -47,7 +47,7 @@ other page is linked below.
 | Argo CD, namespaces, Kubernetes Secrets | always | `02-platform` |
 | Istio, cert-manager, the gateway and its routes | always | Argo CD |
 | Xyne apps: backend, dashboard, zero, zero-replication, ysweet, workers | on | Argo CD |
-| Optional apps: claw, claw-auth, claw-auth-frontend, transcription-agent, lighton-ocr, lighton-model, dashboard-edge, dashboard-external | off | Argo CD |
+| Optional apps: claw, claw-auth, claw-auth-frontend, lighton-ocr, lighton-model, dashboard-edge, dashboard-external | off | Argo CD |
 | Optional stacks: Vespa search, Kata sandboxes, Hindsight, monitoring | off | Argo CD |
 
 ## How an install is built

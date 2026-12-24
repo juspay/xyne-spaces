@@ -8,21 +8,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # No Chromium, ffmpeg, curl, zip or gnupg (removed 2026-12-18): nothing in this
-# pod runs them. Browser work runs in the sandbox (sandbox-pw drives its
-# Chromium over CDP through the router), and so does /record-skill's ffmpeg.
+# pod runs them. Browser work runs in the sandbox, with its Chromium and
+# Playwright MCP, and so does /record-skill's ffmpeg.
 
 # Quarto removed 2026-07-14: its only consumers (pgm-* and workload-* tools)
 # are hard-disabled in xyne-claw-shared/src/tools/registry.ts for security
 # (process-local rendering of model-controlled documents). ~150MB image
 # savings. If those tool sets are ever re-enabled, rendering belongs in the
 # SANDBOX image, not here.
-
-# Pre-install @playwright/mcp so per-conversation spawns skip the npx
-# cold-start cost. With a global install we can spawn `mcp-server-playwright`
-# directly in subagent-tools.ts (≈50ms) instead of `npx -y @playwright/mcp`
-# (~5-10s package resolution per call). Pinned: sandbox-pw's tool catalog is
-# hardcoded against this package's tool names.
-RUN npm install -g @playwright/mcp@0.0.86
 
 
 FROM base AS builder
@@ -36,6 +29,7 @@ COPY packages/kata-sdk/package.json         packages/kata-sdk/
 COPY packages/icons/package.json            packages/icons/
 COPY packages/litellm-client/package.json   packages/litellm-client/
 COPY packages/storage/package.json          packages/storage/
+COPY packages/redis-iam/package.json        packages/redis-iam/
 COPY packages/xyne-claw-shared/package.json packages/xyne-claw-shared/
 COPY apps/xyne-claw/package.json            apps/xyne-claw/
 
@@ -49,6 +43,7 @@ COPY packages/kata-sdk         packages/kata-sdk
 COPY packages/icons            packages/icons
 COPY packages/litellm-client   packages/litellm-client
 COPY packages/storage          packages/storage
+COPY packages/redis-iam        packages/redis-iam
 COPY packages/xyne-claw-shared packages/xyne-claw-shared
 COPY apps/xyne-claw/tsconfig.json apps/xyne-claw/
 COPY apps/xyne-claw/src           apps/xyne-claw/src
@@ -57,12 +52,13 @@ COPY apps/xyne-claw/design-skills apps/xyne-claw/design-skills
 COPY apps/xyne-claw/brand-skills  apps/xyne-claw/brand-skills
 COPY apps/xyne-claw/understanding-skills apps/xyne-claw/understanding-skills
 COPY apps/xyne-claw/scripts       apps/xyne-claw/scripts
-# @xyne/storage and @xyne/icons ship built output (dist/); --ignore-scripts
+# @xyne/storage, @xyne/redis-iam and @xyne/icons ship built output (dist/); --ignore-scripts
 # skipped their prepare hooks, so build them explicitly before the typecheck.
 # @xyne/icons is here for its React-free `meta` entrypoint, which
 # xyne-claw-shared's react-artifact tool imports to validate icon names.
 RUN pnpm --filter @xyne/litellm-client run build && \
     pnpm --filter @xyne/storage run build && \
+    pnpm --filter @xyne/redis-iam run build && \
     pnpm --filter @xyne/icons run build && \
     pnpm --filter xyne-claw run typecheck
 

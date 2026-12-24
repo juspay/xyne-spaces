@@ -29,25 +29,6 @@ import {
 
 const log = createLogger("tool-analytics");
 
-/* Fragments for the raw-blob read: runs table aliased `r`, one unnested invocation `v`. */
-
-/**
- * Excludes both dropped `tool_execution_end` shapes (a `running` row, and the
- * swept sentinel result). The sentinel is a wildcard because its em dash is
- * encoding-fragile; durationMs is never consulted (an instant tool reports 0);
- * a missing `status` counts as finished, as in lib/tool-stats.ts.
- */
-export const NOT_DROPPED_END = Prisma.sql`(COALESCE(v->>'status', '') <> 'running' AND COALESCE(v->>'result', '') NOT LIKE '(no result%tool end event was not received)')`;
-
-/** `result` content is routinely not JSON, so it is read strictly as text. */
-export const RESULT_TEXT = Prisma.sql`COALESCE(v->>'result', '')`;
-
-/** An inline citation token; always bound so its backslashes survive. */
-export const CLF_TOKEN_RE = String.raw`\[clf-[^#\s\[\]]+#[0-9]+\]`;
-
-/** Captures the toolCallId out of an inline `[clf-<id>#n]` token. */
-export const CLF_CAPTURE_RE = String.raw`\[clf-([^#\s\[\]]+)#[0-9]+\]`;
-
 const num = (v: bigint | number | null | undefined): number => (v == null ? 0 : Number(v));
 
 /** A request the caller should fix (HTTP 400). */
@@ -504,102 +485,6 @@ export async function fetchErrorClasses(
    diagnostic, never a cross-agent score: `citationReflection` re-prompts until the model cites,
    inflating the rate, so both agent flags are reported beside it. */
 
-export interface ToolCiteRow {
-  tool: string;
-  calls: number;
-  citeableCalls: number;
-  citedCalls: number;
-  citeRate: number | null;
-}
-
-/** Most runs the exact join may read (~1 to 3.4 s per 10k runs on the bench); compared with `/summary`'s `current.runs`. */
-export const EXACT_CITATIONS_MAX_RUNS = 15_000;
-
-const windowDays = (w: AnalyticsWindow): number => (w.windowEnd.getTime() - w.windowStart.getTime()) / 86_400_000;
-
-/** The free part of the exact gate (an agent filter or at most 7 days), so a refusal costs no cached block. */
-export function assertExactCitationsAllowed(w: AnalyticsWindow): void {
-  if (!((w.agentSlugs?.length ?? 0) > 0 || windowDays(w) <= 7)) {
-    throw new MetricsBadRequestError("exact citations need an agent filter or a window of 7 days or less");
-  }
-}
-
-/**
- * Conversation-scoped cite rate per tool: a later turn re-citing an earlier
- * chunk counts. calls/citeable come from the tool rows; only `cited` reads
- * blobs, and only for citeable calls of runs whose conversation cites anything.
- * OFFSET 0 stops the planner flattening the lateral (flattened, the GROUP BY
- * sort spilled 111-135 MB); `jsonb_path_query(..., 'strict $[*]', '{}', true)`
- * yields nothing for a non-array instead of raising, detoasting the blob once.
- */
-export function toolCiteRatesSql(w: AnalyticsWindow, limit = 100): Prisma.Sql {
-  return Prisma.sql`
-    WITH cited_ids AS (
-      SELECT DISTINCT
-        COALESCE(r."conversationId", r."sessionId")          AS convo,
-        (regexp_matches(r."result", ${CLF_CAPTURE_RE}, 'g'))[1] AS tool_call_id
-      FROM "agent_runs" r
-      WHERE ${windowPredicate(w)}
-        AND r."result" ~ ${CLF_TOKEN_RE}
-    ), per_tool AS (
-      SELECT
-        t."tool"                                AS tool,
-        sum(t."calls" - t."dropped")::bigint    AS calls,
-        sum(t."citeable")::bigint               AS citeable_calls
-      FROM "agent_run_tool_stats" t
-      WHERE ${statsWindowPredicate(w, "t")}
-      GROUP BY 1
-      HAVING sum(t."calls" - t."dropped") > 0
-    ), cited_runs AS MATERIALIZED (
-      SELECT r."id", COALESCE(r."conversationId", r."sessionId") AS convo
-      FROM "agent_runs" r
-      JOIN "agent_run_stats" s ON s."runId" = r."id"
-      -- Windowing the stats row too lets the planner use its index.
-      WHERE ${windowPredicate(w)} AND ${statsWindowPredicate(w)} AND s."toolCalls" > 0
-        AND COALESCE(r."conversationId", r."sessionId") IN (SELECT convo FROM cited_ids)
-    ), cited AS (
-      SELECT x.tool, count(*) AS cited_calls
-      FROM cited_runs cr
-      JOIN "agent_runs" r ON r."id" = cr."id"
-      CROSS JOIN LATERAL (
-        SELECT v->>'toolName' AS tool, v->>'toolCallId' AS call_id
-        FROM jsonb_path_query(r."toolInvocations", 'strict $[*]', '{}', true) e(v)
-        WHERE ${NOT_DROPPED_END}
-          AND v->>'toolName' IS NOT NULL
-          AND ${RESULT_TEXT} ~ ${CLF_TOKEN_RE}
-        OFFSET 0
-      ) x
-      JOIN cited_ids c ON c.convo = cr.convo AND c.tool_call_id = x.call_id
-      GROUP BY 1
-    )
-    SELECT p.tool AS tool, p.calls AS calls, p.citeable_calls AS citeable_calls, COALESCE(c.cited_calls, 0) AS cited_calls
-    FROM per_tool p
-    LEFT JOIN cited c ON c.tool = p.tool
-    ORDER BY citeable_calls DESC, calls DESC, tool ASC
-    LIMIT ${limit}
-  `;
-}
-
-async function fetchToolCiteRates(w: AnalyticsWindow, limit = 100): Promise<ToolCiteRow[]> {
-  const rows = await runAnalytics<{ tool: string | null; calls: bigint; citeable_calls: bigint; cited_calls: bigint }>(
-    toolCiteRatesSql(w, limit),
-    { timeoutMs: 15_000 },
-  );
-  return rows.map((r) => {
-    const citeable = num(r.citeable_calls);
-    const cited = num(r.cited_calls);
-    return { tool: r.tool ?? "(unknown)", calls: num(r.calls), citeableCalls: citeable, citedCalls: cited, citeRate: rate(cited, citeable) };
-  });
-}
-
-/** Finished runs in the window, for the exact-citation run cap. */
-async function countWindowRuns(w: AnalyticsWindow): Promise<number> {
-  const [row] = await runAnalytics<{ runs: number }>(Prisma.sql`
-    SELECT count(*)::int AS runs FROM "agent_runs" r WHERE ${windowPredicate(w)}
-  `);
-  return num(row?.runs);
-}
-
 interface RunAgentKey { agent_slug: string; org_id: string }
 
 const agentKey = (orgId: string, slug: string): string => `${orgId}\u0000${slug}`;
@@ -628,33 +513,21 @@ const flagOn = (config: unknown, key: string): boolean => {
 };
 
 export interface CitationsResult {
-  scope: "same-turn" | "conversation";
+  scope: "same-turn";
   funnel: { citeable: number; cited: number };
   reflection: Array<{ outcome: string; runs: number; share: number }>;
   flags: Array<{ orgId: string; agentSlug: string; autoToolCitations: boolean; citationReflection: boolean }>;
-  exact: ToolCiteRow[] | null;
 }
 
 /**
- * Citation funnel (same-turn, from the summaries), reflection outcomes and
- * per-agent flags; `exact` adds the conversation-scoped per-tool join, allowed
- * only for an agent filter or at most 7 days and EXACT_CITATIONS_MAX_RUNS runs.
- * `rollup` (or a thunk, resolved only after the exact gate) supplies the funnel.
+ * Citation funnel (same-turn, from the tool stats rows), reflection outcomes and per-agent
+ * flags. Stats rows only: stored results are markers, so no query reads them (G4).
+ * `rollup` (or a thunk) supplies the funnel.
  */
 export async function fetchCitations(
   w: AnalyticsWindow,
-  opts: { exact: boolean; rollup?: ToolRollup | (() => Promise<ToolRollup>) | undefined },
+  opts: { rollup?: ToolRollup | (() => Promise<ToolRollup>) | undefined },
 ): Promise<CitationsResult> {
-  if (opts.exact) {
-    assertExactCitationsAllowed(w);
-    const runs = await countWindowRuns(w);
-    if (runs > EXACT_CITATIONS_MAX_RUNS) {
-      throw new MetricsBadRequestError(
-        `exact citations read every run's tool calls and are limited to ${EXACT_CITATIONS_MAX_RUNS.toLocaleString("en-US")} runs; ` +
-          `this window has ${runs.toLocaleString("en-US")}. Narrow the agent filter or the window.`,
-      );
-    }
-  }
   const funnel = (): Promise<{ citeable: number; cited: number }> => {
     if (opts.rollup) {
       const r = opts.rollup;
@@ -675,24 +548,11 @@ export async function fetchCitations(
       ORDER BY runs DESC, outcome ASC
     `);
 
-  // At most three statements in flight; the long exact join starts first.
-  let funnelValue: { citeable: number; cited: number };
-  let reflectionRows: Array<{ outcome: string | null; runs: bigint }>;
-  let agents: Awaited<ReturnType<typeof findRunAgents>>;
-  let exact: ToolCiteRow[] | null = null;
-  if (opts.exact) {
-    let pairs: RunAgentKey[];
-    [exact, reflectionRows, pairs] = await Promise.all([fetchToolCiteRates(w), reflection(), fetchRunAgentPairs(w)]);
-    [funnelValue, agents] = await Promise.all([funnel(), findRunAgents(pairs)]);
-  } else {
-    let pairs: RunAgentKey[];
-    [funnelValue, reflectionRows, pairs] = await Promise.all([funnel(), reflection(), fetchRunAgentPairs(w)]);
-    agents = await findRunAgents(pairs);
-  }
-
+  const [funnelValue, reflectionRows, pairs] = await Promise.all([funnel(), reflection(), fetchRunAgentPairs(w)]);
+  const agents = await findRunAgents(pairs);
   const reflectionTotal = reflectionRows.reduce((n, r) => n + num(r.runs), 0);
   return {
-    scope: opts.exact ? "conversation" : "same-turn",
+    scope: "same-turn",
     funnel: funnelValue,
     reflection: reflectionRows.map((r) => ({
       outcome: r.outcome ?? "(unknown)",
@@ -707,7 +567,6 @@ export async function fetchCitations(
         citationReflection: flagOn(a.config, "citationReflection"),
       }))
       .sort((a, b) => a.agentSlug.localeCompare(b.agentSlug) || a.orgId.localeCompare(b.orgId)),
-    exact,
   };
 }
 
@@ -728,7 +587,7 @@ export interface AgentPaletteRow {
   usedShare: number | null;
 }
 
-const GRANT_KINDS = ["subagents", "direct", "custom", "gateway"] as const satisfies ReadonlyArray<keyof AgentToolsConfig>;
+const GRANT_KINDS = ["subagents", "direct", "custom"] as const satisfies ReadonlyArray<keyof AgentToolsConfig>;
 
 /** The server a grant belongs to, so the Coverage tab can group unused grants. */
 async function grantServers(grants: Array<{ kind: keyof AgentToolsConfig; grant: string }>): Promise<Map<string, string | null>> {
@@ -737,7 +596,6 @@ async function grantServers(grants: Array<{ kind: keyof AgentToolsConfig; grant:
   for (const { kind, grant } of grants) {
     const key = `${kind}\u0000${grant}`;
     if (kind === "subagents") out.set(key, getSubagentDefinition(grant)?.serverType ?? grant);
-    else if (kind === "gateway") out.set(key, grant);
     else if (grant.includes("__")) out.set(key, grant.slice(0, grant.indexOf("__")));
     else lookups.add(grant);
   }

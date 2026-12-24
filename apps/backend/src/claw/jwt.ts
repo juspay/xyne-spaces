@@ -1,12 +1,14 @@
 /**
  * ES256 JWT helpers for the Spaces ⇄ Claw trust boundary (node:crypto, synchronous).
  *
- * One Spaces key pair signs everything Spaces vouches for (CLAW_DELEGATION_PRIVATE_KEY):
+ * One Spaces key pair signs everything Spaces vouches for to Claw (CLAW_DELEGATION_PRIVATE_KEY):
  *   - delegation tokens for claw-auth        aud "xyne-claw-auth"
  *   - agent access tokens for Spaces itself  aud "xyne-spaces-api", typ "claw-agent+jwt"
  *   - event tokens on outbound events        aud "xyne-claw-auth",  typ "claw-event+jwt"
+ *   - bot notes, handed back to Spaces       aud "xyne-spaces-api", typ "claw-bot-note+jwt"
  * claw-auth signs its own service assertions with a key Spaces never holds
- * (CLAW_SERVICE_PUBLIC_KEYS here, private half in claw-auth).
+ * (CLAW_SERVICE_PUBLIC_KEYS here, private half in claw-auth). Calls to y-sweet have their own
+ * pair (Y_SWEET_BACKEND_PRIVATE_KEY).
  */
 
 import { createPrivateKey, createPublicKey, sign, verify, type KeyObject } from 'crypto';
@@ -17,6 +19,7 @@ export const SPACES_ISSUER = 'xyne-spaces';
 export const CLAW_AUTH_AUDIENCE = 'xyne-claw-auth';
 /** Claw's data plane (xyne-claw-encryption): Spaces' vouches it checks itself, not claw-auth. */
 export const DATA_PLANE_AUDIENCE = 'xyne-claw-data-plane';
+export const DATA_PLANE_ISSUER = 'xyne-claw-data-plane';
 export const SPACES_API_AUDIENCE = 'xyne-spaces-api';
 export const CLAW_AUTH_ISSUER = 'xyne-claw-auth';
 /** An event delivered to an agent principal (events.ts); also proof of a live interaction. */
@@ -29,11 +32,14 @@ function b64url(input: Buffer | string): string {
   return (typeof input === 'string' ? Buffer.from(input, 'utf8') : input).toString('base64url');
 }
 
-let cachedSigner: { pem: string; key: KeyObject | null; publicKey: KeyObject | null } | null = null;
+type Signer = { pem: string; key: KeyObject | null; publicKey: KeyObject | null };
+const signerCache = new Map<string, Signer>();
 
-function loadSigner(): { key: KeyObject | null; publicKey: KeyObject | null } {
-  const pem = (config.xyneClaw.delegationPrivateKey).replace(/\\n/g, '\n').trim();
-  if (cachedSigner?.pem === pem) return cachedSigner;
+/** Parse a P-256 private key (cached per env var). */
+function parseSigner(name: string, raw: string): Signer {
+  const pem = raw.replace(/\\n/g, '\n').trim();
+  const hit = signerCache.get(name);
+  if (hit?.pem === pem) return hit;
   let key: KeyObject | null = null;
   let publicKey: KeyObject | null = null;
   if (pem) {
@@ -43,16 +49,21 @@ function loadSigner(): { key: KeyObject | null; publicKey: KeyObject | null } {
         key = parsed;
         publicKey = createPublicKey(parsed);
       } else {
-        logger.error('[ClawJwt] CLAW_DELEGATION_PRIVATE_KEY must be an EC P-256 key; Spaces signing disabled');
+        logger.error(`[ClawJwt] ${name} must be an EC P-256 key; signing with it is disabled`);
       }
     } catch (error) {
-      logger.error('[ClawJwt] CLAW_DELEGATION_PRIVATE_KEY could not be parsed; Spaces signing disabled', {
+      logger.error(`[ClawJwt] ${name} could not be parsed; signing with it is disabled`, {
         error: error instanceof Error ? error.message : String(error),
       });
     }
   }
-  cachedSigner = { pem, key, publicKey };
-  return cachedSigner;
+  const signer = { pem, key, publicKey };
+  signerCache.set(name, signer);
+  return signer;
+}
+
+function loadSigner(): Signer {
+  return parseSigner('CLAW_DELEGATION_PRIVATE_KEY', config.xyneClaw.delegationPrivateKey);
 }
 
 /** Spaces' signing key id (kid header). */
@@ -70,6 +81,12 @@ export function signSpacesJwt(payload: JwtPayload, typ = 'JWT'): string | undefi
   const { key } = loadSigner();
   if (!key) return undefined;
   return signEs256(payload, key, spacesKeyId(), typ);
+}
+
+/** Sign a call to y-sweet with the key used only for y-sweet. Returns undefined when it isn't configured. */
+export function signYSweetJwt(payload: JwtPayload, typ: string): string | undefined {
+  const { key } = parseSigner('Y_SWEET_BACKEND_PRIVATE_KEY', config.ysweet.backendPrivateKey);
+  return key ? signEs256(payload, key, config.ysweet.backendKeyId || 'spaces-ysweet-1', typ) : undefined;
 }
 
 export function signEs256(payload: JwtPayload, key: KeyObject, kid: string, typ = 'JWT'): string {
@@ -115,6 +132,7 @@ export function verifyEs256(
   } catch {
     return 'malformed';
   }
+  if (!header || typeof header !== 'object' || !payload || typeof payload !== 'object') return 'malformed';
   if (header.alg !== 'ES256') return 'malformed';
   if (opts.typ && header.typ !== opts.typ) return 'bad-claims';
   const kid = typeof header.kid === 'string' ? header.kid : '';
@@ -135,10 +153,14 @@ export function verifyEs256(
   return { header, payload };
 }
 
-/** Resolver for tokens Spaces signed itself (agent access tokens). */
+/**
+ * Resolver for tokens Spaces signed itself: the current key, or one of
+ * CLAW_DELEGATION_PUBLIC_KEYS = {"<kid>":"<SPKI PEM>"}, its other keys during a rotation.
+ */
 export function spacesPublicKey(kid: string): KeyObject | undefined {
   const { publicKey } = loadSigner();
-  return publicKey && kid === spacesKeyId() ? publicKey : undefined;
+  if (publicKey && kid === spacesKeyId()) return publicKey;
+  return keySet('CLAW_DELEGATION_PUBLIC_KEYS', config.xyneClaw.delegationPublicKeys || '').get(kid);
 }
 
 const keySetCache = new Map<string, { raw: string; keys: Map<string, KeyObject> }>();
@@ -174,4 +196,14 @@ export function clawServicePublicKey(kid: string): KeyObject | undefined {
 /** Resolver for the xyne-claw runtime's service assertions: CLAW_RUNTIME_PUBLIC_KEYS. */
 export function clawRuntimePublicKey(kid: string): KeyObject | undefined {
   return keySet('CLAW_RUNTIME_PUBLIC_KEYS', config.xyneClaw.runtimePublicKeys || '').get(kid);
+}
+
+/** Resolver for what Claw's data plane signs for Spaces (job tickets, claw/botNote.ts): CLAW_DATA_PLANE_PUBLIC_KEYS. */
+export function dataPlanePublicKey(kid: string): KeyObject | undefined {
+  return keySet('CLAW_DATA_PLANE_PUBLIC_KEYS', config.xyneClaw.dataPlanePublicKeys || '').get(kid);
+}
+
+/** Resolver for y-sweet's service assertions: Y_SWEET_SERVICE_PUBLIC_KEYS. */
+export function ysweetPublicKey(kid: string): KeyObject | undefined {
+  return keySet('Y_SWEET_SERVICE_PUBLIC_KEYS', config.ysweet.servicePublicKeys || '').get(kid);
 }

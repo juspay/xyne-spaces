@@ -555,7 +555,7 @@ export function AdminPageV3({ userId }: Props) {
     try {
       await setAdminMcpGlobalCreds(userId, server.type, credentials);
       handleCloseForm(server.type);
-      showSnackbar({ variant: "success", title: `${server.name} credentials saved` });
+      showSnackbar({ variant: "success", title: `${server.name} credentials saved`, description: "Agents can use them once an org admin allows it in Access requests." });
       loadGlobalMcpServers();
     } catch (err) {
       setGlobalMcpFormErrors((prev) => ({
@@ -3116,7 +3116,10 @@ function GlobalMcpTab({
                   )}
                   {s.hasGlobalCredentials && (
                     <p className="mt-1 text-[11px] text-xyne-fg-muted">
-                      Used when someone hasn't connected their own
+                      Used when someone hasn't connected their own, by agents an org admin allowed in{" "}
+                      <Link to="/v3/access-requests" className="underline">
+                        Access requests
+                      </Link>
                     </p>
                   )}
                 </div>
@@ -3224,7 +3227,7 @@ function GlobalMcpTab({
 function ViewAgentBody({ agent }: { agent: Agent }) {
   const cfgTools = (
     agent.config as
-      | { tools?: { subagents?: string[]; direct?: string[]; custom?: string[]; gateway?: string[]; callableAgents?: string[] } }
+      | { tools?: { subagents?: string[]; direct?: string[]; custom?: string[]; callableAgents?: string[] } }
       | undefined
   )?.tools;
   const subagents = cfgTools?.subagents ?? [];

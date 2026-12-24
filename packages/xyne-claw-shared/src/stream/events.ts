@@ -18,18 +18,10 @@ export interface ClawAttachmentPayload {
   metadata?: Record<string, unknown>;
 }
 
-/**
- * MCP metadata the data plane sealed as JSON (claw-encryption plane/tool.rs `seal_meta`):
- * citation records, a pending write action, a generated file, debug. The runtime carries the
- * marker and never reads it; claw-auth opens it where it receives the post (lib/reveal-answer.ts).
- */
-export interface SealedJson {
-  sealedJson: string;
-}
-
-export function isSealedJson(v: unknown): v is SealedJson {
-  return !!v && typeof v === "object" && typeof (v as { sealedJson?: unknown }).sealedJson === "string";
-}
+// Sealed MCP metadata (text-refs.ts): the runtime carries the marker and never reads it; claw-auth
+// opens it where it receives the post (lib/reveal-answer.ts).
+import { isSealedJson, type SealedJson } from "../text-refs.js";
+export { isSealedJson, type SealedJson };
 
 export interface ClawStreamMeta {
   conversationId?: string | null;

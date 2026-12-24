@@ -1,9 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
-
-// The built-in Bitbucket profiles take their host from the environment when the module loads.
-vi.hoisted(() => {
-  process.env["BITBUCKET_SSH_HOST"] ??= "ssh.bitbucket.example.net";
-});
+import { describe, expect, it } from "vitest";
 
 import { normalizeRepoUrl } from "../tools/sandbox/repo-url.js";
 import { REPO_CONFIGS } from "../tools/sandbox/repo-configs.js";
@@ -76,7 +71,7 @@ describe("gitScopeReposForProfile", () => {
       ["a bare name", "app"],
       ["a host with one path segment", "https://github.com/example-org"],
       ["a local path", "file:///srv/git/app.git"],
-      ["an address without a host (a built-in Bitbucket profile when BITBUCKET_SSH_HOST is not set)", "ssh://git@/proj/service.git"],
+      ["an address without a host", "ssh://git@/proj/service.git"],
       ["free text", "not an address"],
       ["a space in the path", "https://github.com/example-org/app name"],
       ["a percent-encoded character", "https://github.com/example-org/app%20name"],

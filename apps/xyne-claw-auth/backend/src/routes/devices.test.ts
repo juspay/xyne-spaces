@@ -12,7 +12,6 @@ vi.mock("../middleware/require-auth.js", () => ({ verifiedUser: mocks.verifiedUs
 vi.mock("../lib/data-plane.js", () => ({
   DataPlaneError: class DataPlaneError extends Error {},
   deviceCall: mocks.deviceCall,
-  CONNECTION_FEATURES: ["whatsapp", "gmail-inbox", "app-connectors", "automation-approve"],
 }));
 vi.mock("../lib/spaces-agent-client.js", () => ({
   SpacesAgentError: class SpacesAgentError extends Error {
@@ -84,8 +83,8 @@ describe("devices router callers", () => {
 
   it("lets a Spaces delegation token revoke, and nothing else", async () => {
     const spaces: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "delegation" };
-    expect((await call("revoke", { all: true }, spaces)).status).toBe(200);
-    expect(mocks.deviceCall).toHaveBeenCalledWith("revoke", { orgId: "org-1", userId: "user-1" }, { all: true });
+    expect((await call("revoke", { spacesRevoke: "signed" }, spaces)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenCalledWith("revoke", { orgId: "org-1", userId: "user-1" }, { spacesRevoke: "signed" });
     for (const op of ["list", "challenge", "delegate"]) {
       expect((await call(op, {}, spaces)).status, op).toBe(404);
     }
@@ -94,22 +93,22 @@ describe("devices router callers", () => {
 
   it("refuses a run token, even for revoke", async () => {
     for (const via of ["run-token"] as const) {
-      const out = await call("revoke", { all: true }, { userId: "user-1", orgId: "org-1", via });
+      const out = await call("revoke", { spacesRevoke: "signed" }, { userId: "user-1", orgId: "org-1", via });
       expect(out, via).toEqual({ status: 403, body: { success: false, error: "Not allowed" } });
     }
     expect(mocks.deviceCall).not.toHaveBeenCalled();
   });
 
   it("refuses a person with no org", async () => {
-    expect((await call("revoke", { all: true }, { userId: "user-1", via: "session" })).status).toBe(404);
+    expect((await call("revoke", { spacesRevoke: "signed" }, { userId: "user-1", via: "session" })).status).toBe(404);
     expect(mocks.deviceCall).not.toHaveBeenCalled();
   });
 
   it("names only the caller's own user and org, never the body's, for whose device or delegation", async () => {
     const userB: VerifiedUser = { userId: "user-b", orgId: "org-1", via: "session" };
-    const out = await call("revoke", { deviceId: "user-a-device", userId: "user-a", orgId: "org-2" }, userB);
+    const out = await call("revoke", { spacesRevoke: "signed", userId: "user-a", orgId: "org-2" }, userB);
     expect(out.status).toBe(200);
-    expect(mocks.deviceCall).toHaveBeenCalledWith("revoke", { orgId: "org-1", userId: "user-b" }, { deviceId: "user-a-device" });
+    expect(mocks.deviceCall).toHaveBeenCalledWith("revoke", { orgId: "org-1", userId: "user-b" }, { spacesRevoke: "signed" });
   });
 
   it("refuses an agent of another org for agent grants (or none at all)", async () => {
@@ -119,14 +118,41 @@ describe("devices router callers", () => {
     expect(mocks.deviceCall).not.toHaveBeenCalled();
   });
 
-  it("relays connection delegations: create (signed), list, and revoke (unsigned) for the session's user", async () => {
+  it("relays what a passkey approved whole: an added or removed passkey, a reset, a delegation", async () => {
     const user: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "session" };
-    expect((await call("delegate-connection", { deviceSignature: "sig", server: "evil" }, user)).status).toBe(200);
-    expect(mocks.deviceCall).toHaveBeenLastCalledWith("delegate-connection", { orgId: "org-1", userId: "user-1" }, { deviceSignature: "sig" });
+    const proof = { challenge: "Y2g", assertion: { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" } };
+    const credential = { id: "aWQ", clientDataJSON: "Y2Q", attestationObject: "YXQ" };
+    const delegation = { agent: "agent-9", job: "job-1", task: "ab".repeat(32), label: "Daily", until: 1800000000, later: "field" };
+    const relayed: [string, Record<string, unknown>][] = [
+      ["register", { challenge: "Y2g", credential, approval: proof }],
+      ["register-confirm", { id: "enr_1", code: "012345" }],
+      ["register-resend", { id: "enr_1" }],
+      ["revoke", { passkeyId: "aWQ", ...proof }],
+      ["revoke", { target: "device:dev_1", ...proof }],
+      ["challenge", { purpose: "revoke", target: "device:dev_1" }],
+      ["passkeys-reset", { target: "claw-user-2", ...proof }],
+      ["delegate", { delegation, ...proof }],
+      ["challenge", { purpose: "delegate", delegation }],
+      ["challenge", { purpose: "add-passkey", passkey: "ab".repeat(32) }],
+      ["challenge", { purpose: "passkeys-reset", target: "claw-user-2" }],
+    ];
+    for (const [op, body] of relayed) {
+      expect((await call(op, { ...body, org: "other", user: "victim" }, user)).status, op).toBe(200);
+      expect(mocks.deviceCall).toHaveBeenLastCalledWith(op, { orgId: "org-1", userId: "user-1" }, body);
+      if (op !== "revoke") expect((await call(op, body, { ...user, via: "delegation" })).status, op).toBe(404);
+    }
+    for (const code of ["12345", "1234567", "abcdef"]) expect((await call("register-confirm", { id: "enr_1", code }, user)).status).toBe(400);
+    for (const unproven of [{ all: true }, { deviceId: "dev_1" }, { target: "all" }]) expect((await call("revoke", unproven, user)).status).toBe(400);
+    expect((await call("delegate", { deviceSignature: "sig" }, user)).status).toBe(400);
+    expect((await call("passkeys-reset", { target: "claw-user-2" }, user)).status).toBe(400);
+  });
+
+  it("relays connection delegations: create (with a passkey) and list, for the session's user", async () => {
+    const user: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "session" };
+    const grant = { delegation: { server: "google", feature: "app-connectors", until: 1800000000 }, challenge: "Y2g", assertion: { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" } };
+    expect((await call("delegate-connection", { ...grant, server: "evil" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("delegate-connection", { orgId: "org-1", userId: "user-1" }, grant);
     expect((await call("connection-delegations", {}, user)).status).toBe(200);
-    expect((await call("revoke-connection-delegation", { server: "google", feature: "gmail-inbox" }, user)).status).toBe(200);
-    expect(mocks.deviceCall).toHaveBeenLastCalledWith("revoke-connection-delegation", { orgId: "org-1", userId: "user-1" }, { server: "google", feature: "gmail-inbox" });
-    expect((await call("revoke-connection-delegation", { server: "google", feature: "everything" }, user)).status).toBe(400);
     expect((await call("delegate-connection", {}, user)).status).toBe(400);
   });
 
@@ -143,6 +169,21 @@ describe("devices router callers", () => {
     expect((await call("admins-change", change, { userId: "user-1", orgId: "org-1", via: "delegation" })).status).toBe(404);
   });
 
+  it("relays the org's push list: the entries and a passkey-approved change, for the session's user and org", async () => {
+    const user: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "session" };
+    expect((await call("push-allowed", { org: "other" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("push-allowed", { orgId: "org-1", userId: "user-1" }, {});
+    const assertion = { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" };
+    const change = { action: "push-allow", target: "*@example.test", challenge: "Y2g", assertion };
+    expect((await call("push-allowed-change", { ...change, org: "other", user: "victim" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("push-allowed-change", { orgId: "org-1", userId: "user-1" }, change);
+    expect((await call("challenge", { purpose: "org-admin", action: "push-allow", target: "*@example.test" }, user)).status).toBe(200);
+    for (const bad of [{ action: "push-everyone" }, { target: "" }, { target: `${"a".repeat(250)}@example.test` }, { assertion: undefined }]) {
+      expect((await call("push-allowed-change", { ...change, ...bad }, user)).status).toBe(400);
+    }
+    expect((await call("push-allowed-change", change, { userId: "user-1", orgId: "org-1", via: "delegation" })).status).toBe(404);
+  });
+
   it("relays grants of others' credentials: the list, and a passkey-approved change, for the session's user and org", async () => {
     const user: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "session" };
     expect((await call("agent-grants", { org: "other" }, user)).status).toBe(200);
@@ -153,6 +194,9 @@ describe("devices router callers", () => {
     expect((await call("agent-grants-change", { ...change, user: "victim" }, user)).status).toBe(200);
     expect(mocks.deviceCall).toHaveBeenLastCalledWith("agent-grants-change", { orgId: "org-1", userId: "user-1" }, change);
     expect((await call("challenge", { purpose: "agent-grant", action: "agent-grant-add", agent: "agent-5", grants }, user)).status).toBe(200);
+    const everyAgent = { ...change, agent: "*", grants: [{ server: "github", credential: "global" }] };
+    expect((await call("agent-grants-change", everyAgent, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("agent-grants-change", { orgId: "org-1", userId: "user-1" }, everyAgent);
     expect((await call("agent-grants-change", { ...change, grants: [] }, user)).status).toBe(400);
     expect((await call("agent-grants-change", { ...change, action: "agent-grant-all" }, user)).status).toBe(400);
     expect((await call("agent-grants-change", change, { userId: "user-1", orgId: "org-1", via: "delegation" })).status).toBe(404);
@@ -166,7 +210,7 @@ describe("devices router callers", () => {
 
 describe("devices router: binding the Claw user in Spaces before a register challenge", () => {
   const user: VerifiedUser = { userId: "claw-user-1", orgId: "org-1", via: "session" };
-  const cookie = "xyne_session=s; xyne_last_workspace=ws-1";
+  const session = { "x-xyne-claw-session": "claw-session-1" };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -174,25 +218,25 @@ describe("devices router: binding the Claw user in Spaces before a register chal
     mocks.bindClawUserInSpaces.mockResolvedValue(undefined);
   });
 
-  it("binds the verified user's Claw id on their own Spaces session, then asks for the challenge", async () => {
-    const out = await call("challenge", { purpose: "register" }, user, { cookie });
+  it("binds the verified user's Claw id with their Claw session token, then asks for the challenge", async () => {
+    const out = await call("challenge", { purpose: "register" }, user, session);
     expect(out.status).toBe(200);
-    expect(mocks.bindClawUserInSpaces).toHaveBeenCalledWith(cookie, "ws-1", "claw-user-1");
+    expect(mocks.bindClawUserInSpaces).toHaveBeenCalledWith("claw-session-1", "claw-user-1");
     expect(mocks.deviceCall).toHaveBeenCalledWith("challenge", { orgId: "org-1", userId: "claw-user-1" }, { purpose: "register" });
   });
 
   it("refuses when Spaces has the id bound to another person", async () => {
     mocks.bindClawUserInSpaces.mockRejectedValue(new SpacesAgentError("bound-to-another-person", 409));
-    const out = await call("challenge", { purpose: "register" }, user, { cookie });
+    const out = await call("challenge", { purpose: "register" }, user, session);
     expect(out).toEqual({ status: 409, body: { success: false, error: "bound-to-another-person" } });
     expect(mocks.deviceCall).not.toHaveBeenCalled();
   });
 
   it("goes on when Spaces can't bind now (the vouch asks for the sign-in), and doesn't bind for approve", async () => {
     mocks.bindClawUserInSpaces.mockRejectedValue(new SpacesAgentError("sign-in-again", 403));
-    expect((await call("challenge", { purpose: "register" }, user, { cookie })).status).toBe(200);
+    expect((await call("challenge", { purpose: "register" }, user, session)).status).toBe(200);
     mocks.bindClawUserInSpaces.mockClear();
-    expect((await call("challenge", { purpose: "approve", devicePublicKey: "AAAA" }, user, { cookie })).status).toBe(200);
+    expect((await call("challenge", { purpose: "approve", devicePublicKey: "AAAA" }, user, session)).status).toBe(200);
     expect(mocks.bindClawUserInSpaces).not.toHaveBeenCalled();
   });
 });

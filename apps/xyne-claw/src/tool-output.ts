@@ -264,7 +264,7 @@ export async function promoteIfOversized(
  * whole result saved by name (for saved_result_read / saved_result_grep) and a preview. With
  * sift asked, the relevant items and the saved whole.
  */
-export async function dataPlaneResultText(outputBaseDir: string, category: string, toolName: string, result: ToolCallResult): Promise<string> {
+export async function dataPlaneResultText(outputBaseDir: string, category: string, toolName: string, result: Pick<ToolCallResult, "inline" | "spilled" | "sift" | "chars">): Promise<string> {
   const run = requireRun();
   const safeCategory = safeName(category);
   const safeTool = safeName(toolName);

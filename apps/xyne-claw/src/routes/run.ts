@@ -1,7 +1,7 @@
 import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
 import type { SealedJson } from "xyne-claw-shared";
 import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
-import { platformProviderConfig, holdDataPlaneRun, requireRun, withDataPlaneRun } from "../data-plane.js";
+import { platformProviderConfig, holdDataPlaneRun, requireRun, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun } from "../data-plane.js";
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
 import { z } from "zod";
 import { join, resolve } from "node:path";
@@ -180,6 +180,11 @@ import {
   getRepoConfigs,
   getRepoConfigsFor,
   getSandboxSession,
+  fetchOnlyNote,
+  CUSTOM_PROFILE_NOTE,
+  DEFAULT_REPO_CONFIGS,
+  isBuiltInProfile,
+  isLimitedSandbox,
   probeSession,
   buildSandboxStoreKey,
   clearPlan,
@@ -283,6 +288,8 @@ export interface ActiveRunControl {
    *  error" notice — recovery/handoff refires these, and announcing an infra
    *  restart as an agent failure was a recurring deploy-day false alarm. */
   drainCancelled?: boolean;
+  /** This pod gave the run up (lost ownership, or its time limit): someone else answers for it. */
+  abandoned?: boolean;
 }
 
 const activeRuns = new Map<string, ActiveRunControl>();
@@ -428,6 +435,7 @@ export function getActiveSessionIds(): string[] {
  *  a stalled-job takeover, so its in-flight copy must stop producing output. */
 export function abortRunForOwnershipLoss(sessionId: string): boolean {
   const active = activeRuns.get(sessionId);
+  if (active) active.abandoned = true;
   if (!active || active.abortController.signal.aborted) return false;
   clog.warn(`[run] ownership lost — aborting superseded run sessionId=${sessionId} agent=${active.agentSlug ?? "unknown"}`);
   active.drainCancelled = true;
@@ -1349,7 +1357,7 @@ const RunEncryption = z.object({
 // sessionExistsAnywhere), so `safeId` in cloneSessionSchema — no dots, no
 // separators — is what keeps both paths inside the sessions root.
 router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(cloneSessionSchema, "clone-session"), validate({ body: cloneSessionSchema }), async (req, res: Response) => {
-  const { sourceConversationId, targetConversationId, branchMode: requestedBranchMode, encryptionTransferToken, forkSignature } =
+  const { sourceConversationId, targetConversationId, branchMode: requestedBranchMode, encryptionTransferToken, forkSignature, refs: rowRefs } =
     req.body as CloneSessionBody;
   const branchMode = requestedBranchMode ?? "lastUser";
 
@@ -1362,7 +1370,7 @@ router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(c
     if (success && encryptionTransferToken && !targetExisted) {
       try {
         if (!forkSignature) throw new Error("no device signature for the fork");
-        const refs = await sessionRefIds(targetConversationId);
+        const refs = [...new Set([...(await sessionRefIds(targetConversationId)), ...(rowRefs ?? [])])];
         const copied = await forkRefs(encryptionTransferToken, forkSignature, refs);
         if (copied.missing > 0) clog.warn(`[clone-session] ${targetConversationId}: ${copied.missing} of ${refs.length} references not found for the source`);
       } catch (err) {
@@ -1381,7 +1389,7 @@ router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(c
   }
 });
 
-function buildInterruptSummary(partialResult: string, fallback?: { toolsUsed?: string[]; toolInvocations?: Array<{ toolName?: string; isError?: boolean }> }): string {
+export function buildInterruptSummary(partialResult: string, fallback?: { toolsUsed?: string[]; toolInvocations?: Array<{ toolName?: string; isError?: boolean }> }): string {
   const trimmed = partialResult.trim();
   const details: string[] = [];
   const tools = [...new Set(fallback?.toolsUsed ?? [])].slice(0, 8);
@@ -1443,7 +1451,7 @@ export function abortTelemetry(
 export async function processTask(...args: Parameters<typeof processBoundTask>): Promise<void> {
   const [sessionId, sessionToken] = args;
   // The run's token for every call to claw-auth inside it (clawAuthHeaders), on every path.
-  return withRunSessionToken(sessionToken, () => withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args)));
+  return withRunSessionToken(sessionToken, () => withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args), activeRuns.get(sessionId)?.abortController.signal));
 }
 
 async function processBoundTask(
@@ -2347,16 +2355,13 @@ async function processBoundTask(
       const allowedSubagents = new Set(cfg.subagents ?? []);
       const allowedDirect = cfg.direct ?? [];
       const allowedCustom = expandCustomSelection(cfg.custom);
-      const allowedGatewayServices = new Set(cfg.gateway ?? []);
       return tools.filter((t) => {
         if (sets.subagentTools.some((s) => s.name === t.name)) {
           return allowedSubagents.has(t.name);
         }
         if (sets.directTools.some((d) => d.name === t.name)) {
-          const serviceName = (t as { serviceName?: string }).serviceName;
           const selectionKey = (t as { selectionKey?: string }).selectionKey;
           return selectedAsDirect(t, allowedDirect) ||
-            (serviceName ? allowedGatewayServices.has(serviceName) : false) ||
             (selectionKey ? allowedCustom.has(selectionKey) : false);
         }
         if (sets.customTools.some((c) => c.name === t.name)) {
@@ -2767,8 +2772,6 @@ async function processBoundTask(
       const allowedSubagents = new Set(toolsConfigEarly.subagents ?? []);
       const allowedDirect = toolsConfigEarly.direct ?? [];
       const allowedCustom = expandCustomSelection(toolsConfigEarly.custom);
-      const allowedGatewayServices = new Set(toolsConfigEarly.gateway ?? []);
-
 
       const grantedByConfig = (t: (typeof allTools)[number]): boolean => {
         if (subagentTools.some((s) => s.name === t.name))
@@ -2787,11 +2790,6 @@ async function processBoundTask(
           // accidentally grant tools from server B that share a bare name.
           const toolSelectionKey = (t as { selectionKey?: string }).selectionKey;
           const isDirectPick = matchesDirectPick(t, allowedDirect);
-          // Gateway tools are exposed as direct tools; keep them when their
-          // service name (e.g. "mettle") is selected in tools.gateway.
-          // Use stable serviceName metadata instead of mutable display label.
-          const toolServiceName = (t as { serviceName?: string }).serviceName;
-          const isGatewayPick = toolServiceName ? allowedGatewayServices.has(toolServiceName) : false;
           // Some claw-auth-executed direct tools are catalogued under "System
           // Tools" (source custom:*), so the user selects them by slug into
           // tools.custom rather than by name into tools.direct (e.g. webfetch).
@@ -2799,7 +2797,7 @@ async function processBoundTask(
           // in the MCP service through the data plane while the picker shows it
           // as a System Tool. See xyne-claw-shared mcp/webfetch-tools.ts.
           const isCustomPick = toolSelectionKey ? allowedCustom.has(toolSelectionKey) : false;
-          return isDirectPick || isGatewayPick || isCustomPick;
+          return isDirectPick || isCustomPick;
         }
         if (customToolDefs.some((c) => c.name === t.name)) {
           // Slash-command contracts own their minimum palette. Keep these
@@ -3646,6 +3644,19 @@ async function processBoundTask(
       return customList.some((s) => s.startsWith("sandbox-"));
     })();
     if (sandboxEnabledForPrompt) {
+      // Pinned repo config (agent.config.sandboxRepo). When set, the runtime
+      // forces sandbox-repo-setup onto this repo — the LLM gets workdir + port
+      // map so it doesn't guess `/home/user/` paths.
+      const pinnedRepoName =
+        (agentConfig?.["sandboxRepo"] as string | undefined) ?? undefined;
+      const pinnedRepo = pinnedRepoName
+        ? // Same scope as the sandbox tools: built-ins plus this run's workspace.
+          (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[pinnedRepoName]
+        : undefined;
+      const customProfile = pinnedRepo && !isBuiltInProfile(pinnedRepo);
+      // Asked only when the pinned sandbox has a repository to push to.
+      const push = pinnedRepo?.repoUrl && !customProfile ? await requireRun().push.get() : undefined;
+      const noPush = customProfile ? CUSTOM_PROFILE_NOTE : push && !push.mayPush ? fetchOnlyNote(push) : undefined;
       const sandboxLines: string[] = [
         "## Sandbox usage",
         "READ vs WRITE — this matters. For read-first repos (e.g. xyne-spaces) `sandbox-repo-setup` DEFAULTS to an instant READ-ONLY git sandbox (no wait): use it for reading, grepping, and inspecting code / PR review — which is almost everything. Only call `sandbox-repo-setup` with `write:true` when you must actually EDIT files, build, run tests, or commit — that claims a short-lived, auto-expiring writable dev sandbox. Do NOT request write just to look at code; default to read and escalate to write only when you're about to change something.",
@@ -3653,8 +3664,10 @@ async function processBoundTask(
         "- To send a file BACK to the user, you MUST call `sandbox-deliver-files` with the path(s). Returning file contents as text in your reply is NOT delivery — Spaces won't render it as an attachment.",
         "- Reuse a single sandbox session across many commands when possible. Avoid one-shot `sandbox-run` calls if you need to keep state.",
         "- For URLs of the form `http://localhost:<port>` (dashboard :5173, backend :3001) use `sandbox-pw-*` tools, NOT `sandbox-run` with inline Playwright. The browser inside the sandbox can reach those addresses.",
-        "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). Cut your branch as `" + branchPrefix(conversationId || sessionId) + "<short-name>` (its tag is this conversation's own): the gateway refuses a push to any other branch, and to any tag, unless the pinned repo below names other branches; don't retry a refused push under the same name. There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.",
-        "- NEVER claim a branch was pushed or a PR was opened from memory. Verify first: a push is only real if `git ls-remote --heads origin <branch>` shows the ref (or `git push` printed the upstream-tracking/'new branch' line). State exactly what the command returned — do not narrate a success or a failure you did not observe.",
+        ...(noPush ? [`- ${noPush}`] : [
+          "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). Cut your branch as `" + branchPrefix(conversationId || sessionId) + "<short-name>` (its tag is this conversation's own): the gateway refuses a push to any other branch, and to any tag, unless the pinned repo below names other branches; don't retry a refused push under the same name. There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.",
+          "- NEVER claim a branch was pushed or a PR was opened from memory. Verify first: a push is only real if `git ls-remote --heads origin <branch>` shows the ref (or `git push` printed the upstream-tracking/'new branch' line). State exactly what the command returned — do not narrate a success or a failure you did not observe.",
+        ]),
       ];
       // Surface an active session for this conversation so the agent reuses
       // it instead of cold-starting. Only repo-template sessions are worth
@@ -3665,13 +3678,15 @@ async function processBoundTask(
           conversationId,
           agentSlug,
         );
-        const existing = storeKey ? getSandboxSession(storeKey) : undefined;
+        const existing = storeKey ? await getSandboxSession(storeKey, requireRun()) : undefined;
         const isRepoTemplate =
           !!existing &&
           (existing.id.includes("agent-workspace") ||
             existing.id.includes("docker-dev"));
-        if (existing && isRepoTemplate) {
-          const alive = await probeSession(existing, storeKey).catch(
+        // a run that may push sets up its own instead of a fetch-only one made for someone who may not
+        const usable = !existing || !isLimitedSandbox(existing) || push?.mayPush !== true;
+        if (existing && isRepoTemplate && usable) {
+          const alive = await probeSession(existing).catch(
             () => false,
           );
           if (alive) {
@@ -3682,16 +3697,7 @@ async function processBoundTask(
           }
         }
       }
-      // Pinned repo config (agent.config.sandboxRepo). When set, the runtime
-      // forces sandbox-repo-setup onto this repo — the LLM gets workdir + port
-      // map so it doesn't guess `/home/user/` paths.
-      const pinnedRepoName =
-        (agentConfig?.["sandboxRepo"] as string | undefined) ?? undefined;
-      const pinnedRepo = pinnedRepoName
-        ? // Same scope as the sandbox tools: built-ins plus this run's workspace.
-          (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[pinnedRepoName]
-        : undefined;
-      if (pinnedRepoName && pinnedRepo) {
+      if (pinnedRepoName && pinnedRepo && !customProfile) {
         const installPkgs = pinnedRepo.steps
           .filter(
             (
@@ -3714,11 +3720,11 @@ async function processBoundTask(
           // No-repo profile (e.g. "Browser (no repo)") — no clone, no dev
           // servers. The sandbox is a browser-only environment.
           sandboxLines.push(
-            `- Pinned sandbox: **${pinnedRepoName}** — a browser-only sandbox (headless chromium + CDP + noVNC), NO repository and NO dev servers. Use the \`sandbox-pw-*\` tools for web automation; do not expect a repo at \`${pinnedRepo.workDir}\`.`,
+            `- Pinned sandbox: **${pinnedRepoName}** — a browser-only sandbox (headless chromium + CDP), NO repository and NO dev servers. Use the \`sandbox-pw-*\` tools for web automation; do not expect a repo at \`${pinnedRepo.workDir}\`.`,
           );
         } else {
           sandboxLines.push(
-            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`. ${pushBranchesNote(pinnedRepo, branchPrefix(conversationId || sessionId))}` +
+            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`. ${noPush ? "This run only fetches it." : pushBranchesNote(DEFAULT_REPO_CONFIGS[pinnedRepoName] ?? pinnedRepo, branchPrefix(conversationId || sessionId))}` +
               (setupLines.length > 0
                 ? `\n  \`sandbox-repo-setup\` auto-runs:\n${setupLines.join("\n")}`
                 : "") +
@@ -3804,7 +3810,7 @@ async function processBoundTask(
       const retrieveStartedAt = Date.now();
       const scope = answerScopeFrom(agentConfig);
       const { block, sections } =
-        renderProvidedAnswerContext({ agentConfig, scope, askerName: userName, progressUrl, sessionId }) ??
+        (await renderProvidedAnswerContext({ agentConfig, scope, askerName: userName, progressUrl, sessionId })) ??
         (await buildAnswerContext({
           query: task,
           scope,
@@ -4276,7 +4282,11 @@ async function processBoundTask(
         // already been produced, and tearing down the run must not cancel
         // suggestions for it. The generator enforces its own timeout. The
         // data-plane run stays open until it's done: the call goes through it.
-        followUpPromise = startFollowUpGeneration(undefined);
+        // Sealed inside the hold: the suggestions reach claw-auth as markers.
+        followUpPromise = startFollowUpGeneration(undefined).then(async (settled) => ({
+          ...settled,
+          generation: { ...settled.generation, suggestions: await sealReplyTexts(settled.generation.suggestions) },
+        }));
         holdDataPlaneRun(followUpPromise);
       } else {
         inlineFollowUps = await startFollowUpGeneration(abortSignal);
@@ -4299,7 +4309,7 @@ async function processBoundTask(
               : "parallel_pending";
     let generatedFollowUpCount = 0;
     if (inlineFollowUps) {
-      const { suggestions } = inlineFollowUps.generation;
+      const suggestions = await sealReplyTexts(inlineFollowUps.generation.suggestions);
       generatedFollowUpCount = suggestions.length;
       const followUpQuestion = asFollowUpPendingQuestion(suggestions);
       pendingQuestions.push(followUpQuestion);
@@ -4337,11 +4347,9 @@ async function processBoundTask(
           conversationMessageCount: followUpConversationHistory.length,
           agentContextProvided: Boolean(followUpAgentContext),
           agentContextName: followUpAgentContext?.name,
-          agentContextDescription: followUpAgentContext?.description,
           generationSource: inlineFollowUps?.generation.source,
           generationModel: inlineFollowUps?.generation.model,
           failureCode: inlineFollowUps?.generation.failureCode,
-          failureMessage: inlineFollowUps?.generation.failureMessage,
           httpStatus: inlineFollowUps?.generation.httpStatus,
         },
         result: `Follow-up generation ${followUpOutcome}.`,
@@ -4697,7 +4705,7 @@ async function processBoundTask(
       ...(resultAttachments.length > 0
         ? { attachments: resultAttachments }
         : {}),
-      ...(pendingQuestions.length > 0 ? { pendingQuestions } : {}),
+      ...(pendingQuestions.length > 0 ? { pendingQuestions: await sealReplyTexts(pendingQuestions, QUESTION_TEXT_KEYS) } : {}),
       ...(dedupedPendingActions.length > 0 ? { pendingActions: dedupedPendingActions } : {}),
       ...(pendingResponses.length > 0 ? { pendingResponses } : {}),
       ...(pendingGoalSuggestion ? { pendingGoalSuggestion } : {}),
@@ -4705,7 +4713,7 @@ async function processBoundTask(
       // the run finished cleanly with a plan proposed, carry it here too.
       // claw-auth's /webhook/result posts the plan card and (if trivial)
       // auto-continues into the auto-mode execution turn.
-      ...(proposePlanRef.value ? { pendingPlan: proposePlanRef.value } : {}),
+      ...(proposePlanRef.value ? { pendingPlan: await sealReplyTexts(proposePlanRef.value, PLAN_TEXT_KEYS) } : {}),
       // Agent authoring: propose-agent normally aborts (→ catch branch below),
       // but if the run finished cleanly with a draft proposed, carry it here too.
       // claw-auth validates it, persists the AgentRequest and posts the agent card.
@@ -4751,11 +4759,9 @@ async function processBoundTask(
             conversationMessageCount: followUpConversationHistory.length,
             agentContextProvided: Boolean(followUpAgentContext),
             agentContextName: followUpAgentContext?.name,
-            agentContextDescription: followUpAgentContext?.description,
             generationSource: generation.source,
             generationModel: generation.model,
             failureCode: generation.failureCode,
-            failureMessage: generation.failureMessage,
             httpStatus: generation.httpStatus,
           });
           if (!delivered) {
@@ -4952,7 +4958,7 @@ async function processBoundTask(
         fastMode: fastModeForCallback,
         status: "completed",
         result: "",
-        pendingPlan: proposePlanRef.value,
+        pendingPlan: await sealReplyTexts(proposePlanRef.value, PLAN_TEXT_KEYS),
         ...abortFields,
         provider: callbackProvider,
         model: callbackModel,
@@ -5210,6 +5216,15 @@ function buildLateFollowUpCallbackUrl(callbackUrl: string): string | undefined {
   }
 }
 
+/** How long a result is offered again while claw-auth can't check who is calling, and how often. */
+const CALLBACK_UNAVAILABLE_WAIT_MS = 5 * 60_000;
+const CALLBACK_UNAVAILABLE_GAP_MS = 5_000;
+
+/** claw-auth's 503 from its auth gates (middleware/require-auth.ts): nothing of the call was done. */
+function refusedBeforeWork(status: number, body: string): boolean {
+  return status === 503 && /service authentication unavailable|authentication service unavailable/i.test(body);
+}
+
 export async function sendCallback(
   callbackUrl: ProgressDest,
   sessionToken: string,
@@ -5246,7 +5261,7 @@ export async function sendCallback(
     );
     return false;
   }
-  const body = JSON.stringify(payload);
+  let body = JSON.stringify(payload);
   // Retries on transient failures (network throw OR 5xx OR 408/429).
   // We never retry 4xx other than 408/429 — those are caller-shape errors and
   // re-sending won't help. Each attempt is logged so a silent drop becomes
@@ -5255,7 +5270,17 @@ export async function sendCallback(
   const backoffsMs = opts?.backoffsMs ?? [1000, 3000];
   const maxAttempts = backoffsMs.length + 1;
   let lastErr: unknown = null;
+  const unavailableUntil = Date.now() + CALLBACK_UNAVAILABLE_WAIT_MS;
+  const active = activeRuns.get(sid);
+  const abandonedBefore = active?.abandoned === true;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    // Waiting can outlast this pod's hold on the run, or the run's time limit: the new owner, or
+    // the time limit's own notice, is then the answer.
+    if (isFencedSession(fencedSid) || (active?.abandoned === true && !abandonedBefore)) {
+      clog.warn(`[run] no longer offering the result: this pod gave the run up session=${sid}`);
+      metric.count("run_stale_result_suppressed", { session: sid });
+      return false;
+    }
     try {
       const res = await callbackFetch(url, {
         method: "POST",
@@ -5284,6 +5309,16 @@ export async function sendCallback(
       clog.error(
         `[run] Callback ${res.status} from ${url} (session=${sid}, attempt=${attempt}, bytes=${body.length}, retryable=${retryable}): ${text.slice(0, 300)}`,
       );
+      if (refusedBeforeWork(res.status, text) && Date.now() < unavailableUntil) {
+        attempt--; // not one of the attempts: the result was never looked at
+        await new Promise((resolve) => setTimeout(resolve, CALLBACK_UNAVAILABLE_GAP_MS));
+        // Stopped by the user meanwhile: the stop is the answer, as when it comes before the result.
+        if (active?.userCancelled === true && payload["status"] === "completed") {
+          const { sessionId, userId, conversationId, agentSlug, fastMode } = payload;
+          body = JSON.stringify({ sessionId, userId, conversationId, agentSlug, fastMode, status: "cancelled" });
+        }
+        continue;
+      }
       if (!retryable || attempt === maxAttempts) return false;
       lastErr = new Error(`HTTP ${res.status}`);
     } catch (err) {
@@ -5421,12 +5456,11 @@ router.post("/generate-prompt", requireClawAuthService, reportUndeclaredBodyKeys
 // ── Routing card for agent proactivity (called by xyne-claw-auth) ────────
 
 router.post("/generate-routing-card", requireClawAuthService, reportUndeclaredBodyKeys(generateRoutingCardSchema, "generate-routing-card"), validate({ body: generateRoutingCardSchema }), async (req, res: Response) => {
-  const { name, description, systemPrompt, tools, skills, asked } = req.body as GenerateRoutingCardBody;
+  const { name, description, tools, skills, asked } = req.body as GenerateRoutingCardBody;
   try {
     const card = await generateRoutingCard({
       name,
       description: typeof description === "string" ? description : "",
-      systemPrompt,
       tools: Array.isArray(tools) ? tools.filter((t): t is string => typeof t === "string") : [],
       skills: Array.isArray(skills) ? skills.filter((k): k is string => typeof k === "string") : [],
       asked: Array.isArray(asked)

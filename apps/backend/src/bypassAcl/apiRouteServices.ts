@@ -10,9 +10,6 @@ import { Prisma } from '@prisma/client';
 import { OAuth2Client } from 'google-auth-library';
 import type { z } from 'zod';
 import { AppIncomingWebhookType, WorkflowEventType } from '@xyne/shared';
-import { api, UnreadableString } from '@xyne/spec';
-import { isEncryptedBlob, type CanvasBlob, type CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
-import { canvasContentRev, checkCanvasContentWrite, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import type { resolveSdlcAgentRepositorySchema } from '@xyne/shared';
 import type { RouteDefinition, RouteRequest, RouteResponse } from '@xyne/workflow-sdk';
 import { asService, inWorkspace, type TableName } from '@/bypassAcl/base';
@@ -27,16 +24,12 @@ import {
   processSlackIncoming,
 } from '@/bypassAcl/appServices';
 import { createMetaDeskTx, addMetaSourcesToChannelTx } from '@/bypassAcl/transactions/metaDesk';
-import { writeArtifactContentTx } from '@/bypassAcl/transactions/SdlcHubService';
-import { editTx } from '@/bypassAcl/transactions/SdlcWikiPageStore';
-import { isCanvasRevConflict, writeCanvasEdit } from '@/bypassAcl/ysweetServices';
 import { incomingWebhookSecret, type IncomingWebhookAccess } from '@/apps/access';
 import { parseSnsEnvelope } from '@/apps/controllers/amazonSnsWebhookParser';
 import { parseGcpPayload } from '@/apps/controllers/gcpWebhookParser';
 import { parseHubspotPayload } from '@/apps/controllers/hubspotWebhookParser';
 import type { WebhookContext } from '@/apps/controllers/incomingWebhookController';
 import { parsePingdomPayload } from '@/apps/controllers/pingdomWebhookParser';
-import { ChatController } from '@/apps/controllers/chatController';
 import { ContractError, redirect, stream, type AccessCheck, type StreamAnswer } from '@/framework/api';
 import { config } from '@/config/env';
 import { DatabaseClient, db, readReplicaDb } from '@/database/client';
@@ -54,12 +47,10 @@ import {
 import { WEBHOOK_EVENT } from '@/automations/triggers/webhook.trigger';
 import { handleClawCallback } from '@/automations/routes/claw-callback.handler';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
-import { unifiedDMService } from '@/bots/unified/services/unified-dm-service';
 import { handleJenkinsWebhook } from '@/bots/implementations/qa-alert-bot/qa-alert-bot';
 import { handleAutoDraftCallback } from '@/controllers/autodraftCallback.handler';
 import { handleDeskReportCallback } from '@/controllers/deskReportCallback.handler';
 import { handleDeskThreadCanvasCallback } from '@/controllers/deskThreadCanvasCallback.handler';
-import { readCanvasAs, updateCanvasAs } from '@/controllers/canvasController';
 import { AppError } from '@/middleware/errorHandler';
 import { persistCalendarOAuthCredentials } from '@/services/calendarTokenRefresh';
 import { isCalendarOAuthStateBoundToUser } from '@/services/calendarOAuthFlow';
@@ -80,6 +71,7 @@ import {
 import { decrypt, encrypt } from '@/services/encryptionService';
 import { emailFetchQueue } from '@/queues/emailFetchQueue';
 import { logger } from '@/utils/logger';
+import { fieldNames } from '@/utils/redact';
 import { getBackendUrl, getFrontendUrl, type UrlRequest } from '@/utils/publicUrls';
 import { appendQueryToReturnPath, buildReturnPathOrSupportPath, buildSupportPath, postOAuthRedirect } from '@/integrations/routes/urlHelpers';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
@@ -100,20 +92,10 @@ import type { XAppCredentials, XCredentials } from '@/integrations/adapters/soci
 import { startJob, oauthConfig, oauthTokenSource, type PersonalTokenPass } from '@/api/notion-migration/notion-migration.jobs';
 import { superpositionClient } from '@/services/superpositionClient';
 import { canvasAuthService } from '@/services/canvasAuthService';
-import { getCanvasUrl, convertBlockNoteToMarkdown } from '@/services/canvasService';
-import { readCanvasVersionContent } from '@/services/canvasVersions';
-import type { clawTransitLane } from '@/claw/agentApps';
-import { vespaQueue } from '@/queues/vespaQueue';
-import { fileSchema, SubApp } from '@/vespa/src/types';
-import { readCanvasContent, withCanvasWriteLock } from '@/utils/canvasContentWriter';
-import { ysweetGetAsUpdate, ysweetUpdateDoc } from '@/utils/ysweetUtils';
 import { SdlcHubService } from '@/sdlc/SdlcHubService';
-import { SdlcArtifactVersionStore } from '@/sdlc/SdlcArtifactVersionStore';
 import { linkHubSkill, readHubKnowledge } from '@/sdlc/hubKnowledge';
 import { promoteRegisteredAgent } from '@/sdlc/sdlcHubAgents';
-import { sdlcVcs } from '@/sdlc/vcs';
-import { sdlcWikiPageStore, type PageAction } from '@/sdlc/wiki/SdlcWikiPageStore';
-import { addReactionAsUser } from '@/services/reactionService';
+import { syncReactionCopy } from '@/services/reactionService';
 import { createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
 import { workspaceJoinRequestService } from '@/services/workspaceJoinRequestService';
 import { buildRouteRequest, packageRoute, routeFailure, sendRouteResponse } from '@/workflowsV2/router';
@@ -199,7 +181,7 @@ export function answerAppIncomingWebhook(kind: AppIncomingWebhookKind, label: st
         return;
       }
       case 'incoming':
-        logger.info('[INCOMING-WEBHOOK] BODY', { body: context.body });
+        logger.info('[INCOMING-WEBHOOK] BODY', { fields: fieldNames(context.body) });
         await processSlackIncoming(context, res);
         return;
     }
@@ -2121,7 +2103,7 @@ export async function validateYSweetAccess(body: unknown): Promise<{ allowed: bo
 
 /**
  * Relocated from api/ysweet/ysweet.controller.ts (ysweetValidateLegacy). Y-Sweet asks for the user it
- * names (its server token is the auth); the check runs in that user's workspace, as that user.
+ * names (its signed service assertion is the auth); the check runs in that user's workspace, as that user.
  */
 export async function validateYSweetAccessForNamedUser(body: unknown): Promise<{ allowed: boolean }> {
   const userId = (body as { userId?: unknown } | undefined)?.userId;
@@ -2181,7 +2163,6 @@ export async function answerWorkflowWebhookInWorkflowWorkspace(
 
 const sdlcPrisma = DatabaseClient.getInstance();
 const sdlcHub = new SdlcHubService();
-const sdlcArtifactStore = new SdlcArtifactVersionStore();
 
 /**
  * Runs `fn` in the acting user's own workspace, as that user: every SDLC service route acts for the
@@ -2255,43 +2236,6 @@ export function promoteRegisteredSdlcAgentForBot(agentId: string, botUserId: str
   return asSdlcActor(botUserId, async () => await promoteRegisteredAgent(sdlcPrisma, agentId, botUserId));
 }
 
-/** Relocated from api/internal/sdlc.controller.ts (internalSdlcArtifactsCurrentList). Lists current artifacts as the bound user, in their workspace. */
-export function listSdlcArtifactsForActor(args: Parameters<SdlcArtifactVersionStore['listArtifacts']>[0]) {
-  return asSdlcActor(args.userId, async () => await sdlcArtifactStore.listArtifacts(args));
-}
-
-/** Relocated from api/internal/sdlc.controller.ts (internalSdlcArtifactsCurrentRead). Reads one artifact (or one of its versions) as the bound user, in their workspace. */
-export function readSdlcArtifactForActor(
-  trusted: { workspaceId: string; userId: string },
-  canvasId: string,
-  versionId: string,
-) {
-  return asSdlcActor(trusted.userId, async () =>
-    versionId
-      ? await sdlcArtifactStore.readVersion({ ...trusted, canvasId, versionId })
-      : await sdlcArtifactStore.readArtifact({ ...trusted, canvasId }));
-}
-
-/** Relocated from api/internal/sdlc.controller.ts (internalSdlcArtifactsList). Lists an artifact's versions as the bound user, in their workspace. */
-export function listSdlcArtifactVersionsForActor(args: Parameters<SdlcArtifactVersionStore['listVersions']>[0]) {
-  return asSdlcActor(args.userId, async () => await sdlcArtifactStore.listVersions(args));
-}
-
-/** Relocated from api/internal/sdlc.controller.ts (internalSdlcPullRequests). Creates a pull request as the acting user, in their workspace. */
-export function createSdlcPullRequestForActor(actorUserId: string, input: Parameters<typeof sdlcVcs.createPullRequest>[0]) {
-  return asSdlcActor(actorUserId, async () => await sdlcVcs.createPullRequest(input));
-}
-
-/** Relocated from api/internal/sdlc.controller.ts (internalSdlcWikiPagesList). Lists wiki pages as the actor, in their workspace. */
-export function listSdlcWikiPagesForActor(input: Parameters<typeof sdlcWikiPageStore.listPages>[0]) {
-  return asSdlcActor(input.actorUserId, async () => await sdlcWikiPageStore.listPages(input));
-}
-
-/** Relocated from api/internal/sdlc.controller.ts (internalSdlcWikiPagesWrite). Writes a wiki page as the actor, in their workspace. */
-export function writeSdlcWikiPageForActor(input: Parameters<typeof sdlcWikiPageStore.write>[0]) {
-  return asSdlcActor(input.actorUserId, async () => await sdlcWikiPageStore.write(input));
-}
-
 // ---------------------------------------------------------------------------
 // internal/s2s
 // ---------------------------------------------------------------------------
@@ -2300,11 +2244,9 @@ export function writeSdlcWikiPageForActor(input: Parameters<typeof sdlcWikiPageS
  * Runs `fn` in the user's own workspace, as that user: these service routes act for the user they
  * name. A user that is gone runs unscoped, so its lookups fail and the route answers as before.
  */
-async function asNamedUser<T>(userId: string | undefined, reason: string, fn: () => Promise<T>): Promise<T> {
-  const workspaceId = userId
-    ? await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), 'user', { id: userId }).catch(() => null)
-    : null;
-  if (!userId || !workspaceId) return fn();
+async function asNamedUser<T>(userId: string, reason: string, fn: () => Promise<T>): Promise<T> {
+  const workspaceId = await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), 'user', { id: userId }).catch(() => null);
+  if (!workspaceId) return fn();
   return inWorkspace(['User', 'Channel', 'ChannelParticipant', 'Conversation', 'Message'], reason, { userId, workspaceId }, fn);
 }
 
@@ -2315,29 +2257,10 @@ async function inRowWorkspace<T>(model: string, where: Record<string, unknown>, 
   return asService(['Channel', 'Conversation', 'Canvas', 'WorkflowExecution', 'Message'], reason, 'claw-callback', workspaceId, fn);
 }
 
-/** Relocated from api/internal/s2s.controller.ts (internalPostAsUser). Posts a USER message as the named user, in their workspace. */
-export function postAsNamedUser(userId: string | undefined, body: unknown) {
-  return asNamedUser(
-    userId,
-    'internal postAsUser: post as the named user, in their workspace',
-    async () => await new ChatController().postAsUser(body),
-  );
-}
-
-/** Relocated from api/internal/s2s.controller.ts (internalReactAsUser). Adds a reaction as the named user, in their workspace. */
-export function reactAsNamedUser(userId: string, messageId: string, emoji: string) {
-  return asNamedUser(userId, 'internal reactAsUser: react as the named user, in their workspace', async () =>
-    await addReactionAsUser(messageId, userId, emoji));
-}
-
-/** Relocated from api/internal/s2s.controller.ts (internalGetOrCreateDm). The DM between two users of the named workspace, as the first. */
-export function getOrCreateDmInNamedWorkspace(userId: string, targetUserId: string, workspaceId: string) {
-  return inWorkspace(
-    ['Channel', 'ChannelParticipant', 'User'],
-    'internal getOrCreateDm: the DM between two users of the named workspace, as the first',
-    { userId, workspaceId },
-    async () => await unifiedDMService.getOrCreateDirectMessage(userId, targetUserId, workspaceId),
-  );
+/** Copies the user's reaction, already saved with their own access, onto the message, which may be another person's. */
+export function syncReactionCopyInWorkspace(messageId: string, userId: string, emoji: string, conversationId: string | null) {
+  return asNamedUser(userId, "reaction copy: update reactions_md on another person's message", async () =>
+    await syncReactionCopy(messageId, userId, emoji, conversationId));
 }
 
 /**
@@ -2439,202 +2362,6 @@ export function readClawUserProfileForNamedUser(userId: string) {
         workspace: { select: { orgId: true } },
       },
     }));
-}
-
-// ---------------------------------------------------------------------------
-// internal/canvas
-// ---------------------------------------------------------------------------
-
-/**
- * Runs `fn` in the canvas's own workspace: as the acting user when one is named, else as the
- * service. A canvas that is gone runs unscoped, so its lookups fail and the route answers as before.
- */
-async function inCanvasWorkspace<T>(canvasId: string, userId: unknown, fn: () => Promise<T>): Promise<T> {
-  const workspaceId = await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), 'canvas', { id: canvasId }).catch(() => null);
-  if (!workspaceId) return fn();
-  const reason = "internal canvas: claw's read or write of one canvas, in the canvas's workspace";
-  const tables: TableName[] = ['Canvas', 'User', 'Channel', 'ChannelParticipant'];
-  return typeof userId === 'string' && userId
-    ? inWorkspace(tables, reason, { userId, workspaceId }, fn)
-    : asService(tables, reason, 'internal-canvas', workspaceId, fn);
-}
-
-/** Relocated from api/internal/canvas.controller.ts (internalCanvasRead). Claw's canvas read, in the canvas's workspace, as the acting user. */
-export function readInternalCanvasAs(internalUser: Parameters<typeof readCanvasAs>[0], canvasId: string) {
-  return inCanvasWorkspace(canvasId, internalUser?.id, async () => await readCanvasAs(internalUser, canvasId));
-}
-
-/** Relocated from api/internal/canvas.controller.ts (internalCanvasUpdate). Claw's canvas update, in the canvas's workspace, as the acting user. */
-export function updateInternalCanvasAs(internalUser: Parameters<typeof updateCanvasAs>[0], canvasId: string, body: Parameters<typeof updateCanvasAs>[2]) {
-  return inCanvasWorkspace(canvasId, internalUser?.id, async () => await updateCanvasAs(internalUser, canvasId, body));
-}
-
-// Keyed canvases (/internal/canvas/:canvasId/...): claw-auth reads and writes them, the backend never
-// decrypts. Actor = `x-user-id`, or the canvas creator for `?as=creator`.
-
-const canvasSdlcHub = new SdlcHubService();
-
-type SdlcScope =
-  | { artifact: true }
-  | { wiki: { channelId: string; workspaceId?: string; repoId?: string; generationCommit?: string } };
-
-type ContentQuery = z.infer<typeof api.internal.canvas.content.query>;
-type WriteBody = z.infer<typeof api.internal.canvas.write.body>;
-
-const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
-
-function sdlcFromQuery(q: ContentQuery): SdlcScope | undefined {
-  if (q.sdlc === 'artifact') return { artifact: true };
-  if (q.sdlc !== 'wiki') return undefined;
-  if (!q.channelId) throw new AppError('sdlc=wiki needs channelId', 400);
-  return { wiki: { channelId: q.channelId, ...(q.repoId ? { repoId: q.repoId } : {}) } };
-}
-
-/** `sdlc` swaps canvas ACL for the rules of the old SDLC section routes. */
-async function authorize(
-  input: { canvasId: string; as: unknown; userId: unknown },
-  forEdit: boolean,
-  sdlc: SdlcScope | undefined,
-) {
-  const prisma = DatabaseClient.getInstance();
-  const requested = input.canvasId;
-  const canvas = await prisma.canvas.findFirst({
-    where: { OR: [{ id: requested }, { viewAccessId: requested }, { editAccessId: requested }] },
-    select: { id: true, workspaceId: true, title: true, content: true, metadata: true, isCollaborative: true, createdBy: true },
-  });
-  if (!canvas) throw new AppError('Canvas not found', 404);
-  const actorId = input.as === 'creator' ? canvas.createdBy : str(input.userId);
-  if (!actorId) throw new AppError('x-user-id header is required', 400);
-  const actor = { userId: actorId, workspaceId: canvas.workspaceId };
-
-  let channelId: string | undefined;
-  let wikiPage: Awaited<ReturnType<typeof sdlcWikiPageStore.requireWritablePage>> | undefined;
-  if (sdlc && 'artifact' in sdlc) {
-    channelId = (await canvasSdlcHub.requireClawArtifact(actor, canvas.id)).channelId;
-  } else if (sdlc) {
-    wikiPage = await sdlcWikiPageStore.requireWritablePage({ ...sdlc.wiki, workspaceId: canvas.workspaceId, actorUserId: actorId }, canvas.id);
-  } else {
-    const auth = await canvasAuthService.checkCanvasAccess(canvas.id, actorId);
-    if (!(forEdit ? auth.canEdit : auth.hasAccess)) throw new AppError('Access denied', 403);
-  }
-  return { canvas, actor, channelId, wikiPage };
-}
-
-function contentError(error: unknown, op: string): ContractError {
-  if (error instanceof ContractError) return error;
-  if (error instanceof AppError) {
-    return new ContractError(error.statusCode, { error: error.message, ...(error.code ? { code: error.code } : {}) });
-  }
-  logger.error(`[InternalCanvas] ${op} failed:`, error);
-  return new ContractError(500, { error: `Failed to ${op} canvas` });
-}
-
-/**
- * Relocated from api/internal/canvas.controller.ts (internalCanvasContent). GET /internal/canvas/:canvasId/content:
- * the DB JSON as ciphertext (keyed) or markdown (legacy); `forEdit` adds the Y-Sweet state. Runs in the
- * canvas's workspace, as the acting user (`x-user-id`) when one is named.
- */
-export function readInternalCanvasContent(
-  canvasId: string,
-  query: ContentQuery,
-  userId: unknown,
-  lane?: ReturnType<typeof clawTransitLane>,
-) {
-  return inCanvasWorkspace(canvasId, userId, async () => {
-  try {
-    const forEdit = query.forEdit === '1';
-    const { canvas } = await authorize({ canvasId, as: query.as, userId }, forEdit, sdlcFromQuery(query));
-    if (forEdit && isCanvasMigrating(canvas.content)) throw new AppError('The canvas is being encrypted; try again shortly', 409, 'CANVAS_MIGRATING');
-    const versionId = query.versionId;
-    const reply: {
-      id: string;
-      workspaceId: string;
-      title: UnreadableString;
-      url: string;
-      content: CanvasBlob | string | null;
-      markdown?: string;
-      state?: string;
-    } = {
-      id: canvas.id,
-      workspaceId: canvas.workspaceId,
-      title: canvas.title,
-      url: getCanvasUrl(canvas.id, canvas.workspaceId),
-      content: null,
-    };
-
-    if (versionId) {
-      // claw-auth names its lane: the version leaves sealed to its pinned key.
-      const content = await readCanvasVersionContent(canvas.workspaceId, canvas.id, versionId, lane ? { proxyClient: lane } : {});
-      if (content === null) throw new AppError('Canvas version not found', 404);
-      if (typeof content === 'string' || isEncryptedBlob(content)) reply.content = content;
-      else reply.markdown = await convertBlockNoteToMarkdown(Array.isArray(content) ? content : []);
-    } else {
-      const content = await readCanvasContent(canvas, { strict: forEdit });
-      if (content.encrypted) reply.content = content.blob;
-      else reply.markdown = await convertBlockNoteToMarkdown(content.blocks);
-    }
-    if (forEdit) reply.state = Buffer.from(await ysweetGetAsUpdate(canvas.id)).toString('base64');
-    return reply;
-  } catch (error) {
-    throw contentError(error, 'read');
-  }
-  });
-}
-
-/**
- * Relocated from api/internal/canvas.controller.ts (internalCanvasWrite). POST /internal/canvas/:canvasId/write:
- * claw-auth's edit, already encrypted when the canvas is keyed. Y-Sweet first, then the DB JSON with the
- * SDLC side effects. Runs in the canvas's workspace, as the acting user (`x-user-id`) when one is named.
- */
-export function writeInternalCanvasContent(canvasId: string, asParam: unknown, userId: unknown, body: WriteBody) {
-  return inCanvasWorkspace(canvasId, userId, async () => {
-  try {
-    // claw-auth's edits replace the whole doc: one at a time per canvas, the row read inside.
-    return await withCanvasWriteLock(canvasId, async () => {
-    const { update, content, title, markdown, sdlc, baseRev }: WriteBody = body;
-    const { canvas, actor, channelId, wikiPage } = await authorize({ canvasId, as: asParam, userId }, true, sdlc);
-    if (isCanvasMigrating(canvas.content)) throw new AppError('The canvas is being encrypted; try again shortly', 409, 'CANVAS_MIGRATING');
-    // checked before the Y-Sweet write; the DB writes below are conditional on the same rev.
-    let stored: CanvasStoredContent;
-    try {
-      stored = checkCanvasContentWrite(canvas, content, baseRev);
-    } catch (error) {
-      const code = (error as Error).message.split(':')[0];
-      throw new AppError((error as Error).message, code === 'CANVAS_REV_CONFLICT' ? 409 : 400, code);
-    }
-    const rev = canvasContentRev(canvas.content);
-
-    await ysweetUpdateDoc(canvas.id, new Uint8Array(Buffer.from(update, 'base64')));
-
-    let artifact: Awaited<ReturnType<typeof writeArtifactContentTx>>['artifact'] | undefined;
-    try {
-      if (sdlc && 'artifact' in sdlc) {
-        ({ artifact } = await writeArtifactContentTx(sdlcHub, actor, channelId!, canvas.id, stored, rev, title ? { title } : {}));
-      } else if (sdlc) {
-        const { scope, page: existing } = wikiPage!;
-        const page = { action: 'update', canvasId: canvas.id, markdown: '', ...(title ? { title } : {}) } as PageAction<'update'>;
-        // the version is a copy of `stored`; a legacy one hashes the markdown, as before.
-        await editTx(sdlcWikiPageStore, existing, page, stored, rev, scope, markdown ?? '', sdlc.wiki.generationCommit);
-      } else {
-        const now = new Date();
-        await writeCanvasEdit(canvas.id, stored, rev, { ...(title ? { title } : {}), lastEditedBy: actor.userId, lastEditedAt: now, updatedAt: now });
-      }
-    } catch (error) {
-      // the live doc already has the edit, so a retry would apply it twice; the DB copy catches up on the next save.
-      if (!isCanvasRevConflict(error)) throw error;
-      logger.warn('[InternalCanvas] DB copy left behind the live doc by a concurrent write', { canvasId: canvas.id });
-      return { id: canvas.id, title: canvas.title, url: getCanvasUrl(canvas.id, canvas.workspaceId), persisted: false };
-    }
-    await vespaQueue
-      .addJob({ schema: fileSchema, jobType: 'feed', docId: canvas.id, userId: actor.userId, workspaceId: canvas.workspaceId, app: SubApp.CANVAS })
-      .catch((error) => logger.warn('[InternalCanvas] feed enqueue failed', { canvasId: canvas.id, error }));
-
-    return { id: canvas.id, title: title ? UnreadableString.make(title) : canvas.title, url: getCanvasUrl(canvas.id, canvas.workspaceId), ...(artifact ? { artifact } : {}) };
-    });
-  } catch (error) {
-    throw contentError(error, 'write');
-  }
-  });
 }
 
 // ─── workspace lookups for unauthenticated webhooks (one workspace at a time, as the service) ───

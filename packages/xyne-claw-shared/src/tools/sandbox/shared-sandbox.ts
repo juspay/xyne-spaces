@@ -189,12 +189,12 @@ export function sharedSandboxResultMessage(args: {
     repoLine,
     scopeLine,
     "",
-    "You CAN: read files, grep/ripgrep, find, and query Bitbucket / Grafana via their tools.",
-    "You CANNOT: start services, build, run `npm`, edit/write files, or commit/push — those tools are disabled here. Do code inspection only.",
+    "You CAN: search, list and read any branch with `git-read`, read files in /workspace with `sandbox-read-file`, and query Bitbucket / Grafana via their tools.",
+    "You CANNOT: run commands (`sandbox-run` is refused here), start services, build, run `npm`, edit/write files, or commit/push — those tools are disabled here. Do code inspection only.",
     "",
     "READING A SPECIFIC BRANCH (do NOT `git checkout` — this sandbox is shared & read-only; checkout would corrupt other runs):",
     "• For a PR's diff / files on its source branch, use the Bitbucket tools (get_pull_request_diff, file-at-ref) — they serve any branch live, no local checkout.",
-    "• To grep a branch locally, read it by ref (never checkout): `git-read -C /workspace/<repo> fetch --depth 1 origin <branch>` then `git-read -C /workspace/<repo> grep origin/<branch> <pattern>` / `... show origin/<branch>:<path>`.",
+    "• To grep a branch locally, read it by ref (never checkout): `git-read` with args `fetch --depth 1 origin <branch>`, then `grep -n <pattern> origin/<branch>` or `show origin/<branch>:<path>`.",
     "• The local clones default to each repo's main branch (for broad code context).",
     "• This sandbox holds only the repositories listed above. A repository of the other shared sandbox is reached by asking for it with sandbox-repo-setup.",
     "",
@@ -365,116 +365,4 @@ export async function ensureSharedRepoReady(
     await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
   }
   return fail(`it was not cloned within ${Math.round(timeoutMs / 1000)}s. The clone pass is still running; ask again shortly.`);
-}
-
-// ── read-only git: what an argument may not be ───────────────────────────────
-
-// Long options git-read refuses, and why. An option is refused when it is one of these OR a
-// shortening of one: git accepts any unambiguous start of a long option (--upload-pa=x is
-// --upload-pack=x), so a check on the exact name is not a check. `only` limits an entry to the
-// subcommands where the option has that meaning (--verify checks a signature for tag, and only
-// resolves a name for rev-parse).
-const GIT_READ_DENY_LONG: ReadonlyArray<{ readonly option: string; readonly why: string; readonly only?: readonly string[] }> = [
-  // run a program
-  { option: "--upload-pack", why: "names the program git runs for the other end, which is run here for a local path" },
-  { option: "--receive-pack", why: "names the program git runs for the other end" },
-  { option: "--exec", why: "names the program git runs for the other end" },
-  { option: "--open-files-in-pager", why: "makes git open the matching files in a program" },
-  { option: "--ext-diff", why: "runs an external diff program" },
-  { option: "--textconv", why: "runs a conversion program" },
-  { option: "--filters", why: "runs filter programs" },
-  { option: "--show-signature", why: "runs a signature-checking program" },
-  { option: "--edit-description", why: "opens an editor" },
-  { option: "--sign", why: "runs a signing program", only: ["tag"] },
-  { option: "--local-user", why: "runs a signing program", only: ["tag"] },
-  { option: "--verify", why: "runs a signature-checking program", only: ["tag"] },
-  { option: "--edit", why: "opens an editor", only: ["tag"] },
-  { option: "--annotate", why: "opens an editor", only: ["tag"] },
-  // change where git reads config or finds its programs
-  { option: "--config-env", why: "changes where git reads config from" },
-  { option: "--exec-path", why: "changes where git finds its programs" },
-  { option: "--git-dir", why: "changes which repository (and config) git reads" },
-  { option: "--work-tree", why: "changes which folder git works in" },
-  { option: "--namespace", why: "changes which refs git reads" },
-  // write a file
-  { option: "--output", why: "writes the result to a file" },
-  // change a local branch or tag: the long spellings of the short flags tools.ts refuses
-  { option: "--delete", why: "deletes a branch or tag" },
-  { option: "--move", why: "renames a branch" },
-  { option: "--copy", why: "copies a branch" },
-  { option: "--force", why: "overwrites a branch or tag" },
-  { option: "--set-upstream-to", why: "changes a branch's settings" },
-  { option: "--track", why: "changes a branch's settings" },
-  { option: "--update-head-ok", why: "lets a fetch move the checked-out branch" },
-];
-// Real options whose name is the start of a refused one, and that git therefore never reads as a
-// shortening of it: --text (of --textconv), --filter (of --filters).
-const GIT_READ_REAL_OPTIONS = new Set(["--text", "--filter"]);
-
-// Short options that take a value, per subcommand: in "-xVALUE" what follows x is x's value, not
-// more options ("-eTODO" is a pattern, not -e -T -O -D -O).
-const GIT_READ_SHORT_WITH_VALUE: Readonly<Record<string, string>> = { grep: "efABCmO", fetch: "jo", branch: "u", tag: "mFun" };
-// Short options refused inside a group of short options ("-vD" is "-v -D"), per subcommand. The
-// single flags (-d, -D, -m, -M, -f, -u) are refused in tools.ts; this is the same flags, and the
-// ones below, when they are written inside a group.
-const GIT_READ_SHORT_DENIED: Readonly<Record<string, { readonly letters: string; readonly why: string }>> = {
-  grep: { letters: "O", why: "makes git grep open the matching files in a program" },
-  fetch: { letters: "fu", why: "lets a fetch overwrite a branch or move the checked-out one" },
-  branch: { letters: "dDmMcCfu", why: "deletes, renames, copies or overwrites a branch, or changes its settings" },
-  tag: { letters: "dfmusvea", why: "deletes, overwrites, signs, checks or writes a tag, which can run a program" },
-};
-
-/** The option letters of a group of short options, up to and including the first one that takes a value. */
-function shortOptionLetters(sub: string, arg: string): string {
-  const withValue = GIT_READ_SHORT_WITH_VALUE[sub] ?? "";
-  let letters = "";
-  for (const letter of arg.slice(1)) {
-    letters += letter;
-    if (withValue.includes(letter)) break;
-  }
-  return letters;
-}
-
-/**
- * Why a git-read argument is refused, or null when it may pass. Checked for every argument after
- * the subcommand. `sub` is the subcommand; `afterSeparator` says a "--" came before this argument.
- *
- * Refused: every way of making git run a program (an option that names one, a helper transport,
- * an editor, a signing or diff program), every option that says where git reads config or finds
- * its programs, an option that writes a file, and every spelling of the flags that change a
- * local branch or tag. Reading stays as it was.
- */
-export function gitReadArgProblem(sub: string, arg: string, afterSeparator: boolean): string | null {
-  if (sub === "fetch") {
-    // "<helper>::<address>" makes git run a helper program for the transport (ext:: runs any command).
-    // Only fetch takes a repository; elsewhere "a::b" is a search pattern or a path.
-    if (/^[A-Za-z0-9+.-]+::/.test(arg)) return `'${arg}' names a helper transport, which runs a program`;
-    // after "--" every argument is a repository or a ref: one that starts with "-" is an option in disguise
-    if (afterSeparator && arg.startsWith("-")) return `'${arg}' starts with "-" where a repository or ref is expected`;
-  }
-  // after "--" nothing is an option
-  if (afterSeparator || !arg.startsWith("-") || arg === "-" || arg === "--") return null;
-
-  if (arg.startsWith("--")) {
-    const name = arg.split("=")[0]!;
-    // a real option of its own, which git never reads as a shortening of a longer one
-    if (GIT_READ_REAL_OPTIONS.has(name)) return null;
-    // rev-parse --git-dir only prints where the repository is
-    if (sub === "rev-parse" && arg === "--git-dir") return null;
-    for (const denied of GIT_READ_DENY_LONG) {
-      if (denied.only && !denied.only.includes(sub)) continue;
-      if (denied.option.startsWith(name)) return `option '${name}' ${name === denied.option ? "" : `(read by git as ${denied.option}) `}${denied.why}`;
-    }
-    return null;
-  }
-
-  // "-c" needs no rule of its own. As "config" it only exists BEFORE the subcommand, and git-read's
-  // first argument must be the subcommand. After one it is a count (grep), a combined diff (log,
-  // show, diff) or "copy a branch", and that last one is refused with the other branch letters below.
-  const denied = GIT_READ_SHORT_DENIED[sub];
-  if (denied) {
-    const hit = [...shortOptionLetters(sub, arg)].find((letter) => denied.letters.includes(letter));
-    if (hit) return `option '-${hit}' ${denied.why}`;
-  }
-  return null;
 }

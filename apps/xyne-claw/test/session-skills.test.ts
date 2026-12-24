@@ -1,8 +1,20 @@
-import { test, expect, beforeAll, afterAll } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { test, expect, beforeAll, afterAll, vi } from "vitest";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+const T = (n: number) => `t_${String(n).padStart(24, "0")}`;
+// The data plane's /v1/texts/blob: the run may open T(1) (a script) and T(2) (a PDF stored as base64), not T(3).
+const blobs = new Map([[T(1), "echo hi\n"], [T(2), Buffer.from("%PDF-1.4 bytes").toString("base64")]]);
+vi.mock("../src/data-plane.js", () => ({
+  currentDataPlaneRun: () => ({ runId: "run_1" }),
+  skillFileBytes: async (_run: unknown, id: string) => {
+    const text = blobs.get(id);
+    if (text === undefined) throw new Error("data plane /v1/texts/blob: 403 text-not-allowed");
+    return Buffer.from(text, "utf8");
+  },
+}));
 
 let dataDir: string;
 beforeAll(async () => {
@@ -34,3 +46,24 @@ test("writeSessionSkills refuses a scope that would leave session-skills/", asyn
   }
   expect(existsSync(join(dataDir, "escape"))).toBe(false);
 });
+
+test("a stored skill: SKILL.md takes its frontmatter from the row and keeps the body's marker; its files come from the data plane", async () => {
+  const { writeSessionSkills } = await import("../src/session-skills.js");
+  const body = `⟦text:${T(9)}⟧`;
+  const dir = await writeSessionSkills("scope-sealed", [{
+    slug: "deploy", name: "Deploy", description: "Ships: carefully", content: body,
+    files: [
+      { relativePath: "run.sh", content: `⟦text:${T(1)}⟧`, contentType: "text/x-sh" },
+      { relativePath: "form.pdf", content: `⟦text:${T(2)}⟧`, contentType: "application/pdf" },
+      { relativePath: "secret.md", content: `⟦text:${T(3)}⟧`, contentType: "text/markdown" },
+      { relativePath: "legacy.txt", content: "plain as before", contentType: "text/plain" },
+    ],
+  }]);
+  expect(await readFile(join(dir!, "deploy", "SKILL.md"), "utf8")).toBe(`---\nname: deploy\ndescription: "Ships: carefully"\n---\n\n${body}`);
+  expect(await readFile(join(dir!, "deploy", "run.sh"), "utf8")).toBe("echo hi\n");
+  expect((await readFile(join(dir!, "deploy", "form.pdf"))).toString()).toBe("%PDF-1.4 bytes");
+  // A file the run may not open is left out; the skill still loads.
+  expect(existsSync(join(dir!, "deploy", "secret.md"))).toBe(false);
+  expect(await readFile(join(dir!, "deploy", "legacy.txt"), "utf8")).toBe("plain as before");
+});
+

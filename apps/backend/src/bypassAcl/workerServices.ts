@@ -61,7 +61,7 @@ import { handledByOrchestrator, handOffToOrchestrator } from '@/services/indexin
 import { updateCollectionItemStatus } from '@/services/indexing/collectionItemStatus';
 import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { evaluatePlanningRisk } from '@/services/etaManagement';
-import { getHttpStatus, GoogleService } from '@/services/googleService';
+import { getHttpStatus, GoogleService, type GmailSourceRow } from '@/services/googleService';
 import { runExclusiveMailboxSync } from '@/services/gmailMailboxLock';
 import { isHumanParticipant, livekitService } from '@/services/liveKitService';
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
@@ -1493,15 +1493,15 @@ async function processCursorCatchup(
 }
 
 /** The mailbox's history id as Gmail reports it now. */
-function currentMailboxHistoryId(source: { id: string; credentials: string }): Promise<string> {
-  return GoogleService.fromEncryptedCredentials(source.credentials, source.id).fetchCurrentHistoryId();
+function currentMailboxHistoryId(source: GmailSourceRow): Promise<string> {
+  return GoogleService.forSource(source).fetchCurrentHistoryId();
 }
 
 /**
  * The id a mailbox with no cursor starts from: the job's own, so mail that arrived since the job was queued is still
  * picked up, but never one ahead of where the mailbox is now.
  */
-async function initialMailboxHistoryId(source: { id: string; credentials: string }, jobHistoryId: string): Promise<string> {
+async function initialMailboxHistoryId(source: GmailSourceRow, jobHistoryId: string): Promise<string> {
   const current = await currentMailboxHistoryId(source);
   if (!/^\d+$/.test(jobHistoryId) || !/^\d+$/.test(current)) {
     return current;

@@ -8,8 +8,7 @@
  * messaging channel (WhatsApp) can now render the same approval as a native
  * card, so the tap needs somewhere to land — this module.
  *
- * It covers the generic MCP-connector path (Google/Microsoft included) and
- * MCP-gateway services (lib/gateway-approval.ts, shared with flow-action). A
+ * It covers the generic MCP-connector path (Google/Microsoft included). A
  * connector's write runs at the data plane under the person's WhatsApp
  * delegation (`delegate-connection` for the server, feature "whatsapp"): no
  * browser is there to sign the tap. The other
@@ -24,12 +23,6 @@ import { errMsg } from "./errors.js";
 import type { SignedWriteAction as BaseWriteAction } from "./write-actions.js";
 import { AGENT_TOOL_SLUGS } from "./agent-tools-apply.js";
 import { FORK_TO_CONVERSATION_TOOL } from "xyne-claw-shared";
-import {
-  defaultGatewayTenant,
-  formatGatewayApprovalExecutionError,
-  parseGatewayServerTypeForApproval,
-  sanitizeApprovalToolError,
-} from "./gateway-approval.js";
 import { agentRunRepository } from "../repositories/index.js";
 import { isOAuthProvider } from "./oauth-custom-tool.js";
 import { isBotSend } from "./bot-send.js";
@@ -91,34 +84,6 @@ export async function executeApprovedWrite(input: {
     return { ok: false, reason: "signature", message: "This action could not be verified. Please approve it in Xyne Spaces." };
   }
 
-  const gatewayTarget = parseGatewayServerTypeForApproval(serverType);
-  if (gatewayTarget) {
-    const tenant = defaultGatewayTenant();
-    if (!tenant) {
-      return { ok: false, reason: "unsupported", message: `The connector gateway isn't configured here. Please approve ${tool} in Xyne Spaces.` };
-    }
-    const { prisma } = await import("../db.js");
-    const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
-    if (!user?.email) {
-      return { ok: false, reason: "no-connection", message: `Couldn't find your account email to run ${tool}.` };
-    }
-    const { executeTool } = await import("../mcpgateway/services/execution.js");
-    const execution = await executeTool(tenant, user.email, {
-      serviceName: gatewayTarget.serviceName,
-      toolName: tool,
-      arguments: params,
-      ...(gatewayTarget.backendId ? { backendId: gatewayTarget.backendId } : {}),
-    });
-    if (!execution.success) {
-      const errText = sanitizeApprovalToolError(formatGatewayApprovalExecutionError(execution, gatewayTarget.serviceName, tool));
-      log.error(`[approved-write] gateway tool failed server=${serverType} tool=${tool} user=${userId}: ${errText}`);
-      return { ok: false, reason: "failed", message: `${tool} failed: ${errText}` };
-    }
-    log.info(`[approved-write] executed gateway tool=${tool} service=${gatewayTarget.serviceName} user=${userId} backend=${execution.backendId}`);
-    const resultText = typeof execution.result === "string" ? execution.result : JSON.stringify(execution.result ?? "");
-    return { ok: true, message: `Done — ${tool} ran.`, resultText };
-  }
-
   // Artifact-app writes (publish-app) have no connector; claw-auth applies
   // them directly, so they run here like on every other approval surface.
   {
@@ -164,7 +129,7 @@ export async function executeApprovedWrite(input: {
       subagentId: bare.subagentId,
       proof: { delegation: { feature: "whatsapp" } },
     });
-    log.info(`[approved-write] executed tool=${tool} user=${userId} → ${result.content.slice(0, 100)}`);
+    log.info(`[approved-write] executed tool=${tool} user=${userId} chars=${result.content.length}`);
     return { ok: true, message: `Done — ${tool} ran.`, resultText: result.content };
   } catch (err) {
     if (err instanceof NoConnectionError) {

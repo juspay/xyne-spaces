@@ -14,6 +14,7 @@ export interface CreateTicketRequest {
   projectId?: string;
   ticketType: BaseTicketType;
   boardId?: string;
+  sourceConversationId?: string;
   sourceMessageId?: string;
   entityLinkContext?: { sourceType: EntityLinkSourceType; sourceId: string };
 }

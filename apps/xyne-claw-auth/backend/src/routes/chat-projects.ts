@@ -29,6 +29,9 @@ import {
 import { guard } from "../acl/guard.js";
 import { isPersonInOrg, principalOf } from "../acl/principal.js";
 import * as chatProject from "../acl/policies/chat-project.js";
+import { errorMiddleware, refusalStatus } from "../lib/http.js";
+import { deleteNamedTexts, storeText } from "../lib/data-plane.js";
+import { TextInput, textSource } from "./texts.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("chat-projects");
@@ -179,7 +182,7 @@ function requireProjectCaller(req: Request, res: Response): ProjectCaller | null
 interface ProjectFields {
   name?: string | undefined;
   icon?: string | null | undefined;
-  instructions?: string | undefined;
+  instructions?: TextInput | undefined;
   instructionsEnabled?: boolean | undefined;
   spacesProjectId?: string | null | undefined;
   defaultAgentSlug?: string | null | undefined;
@@ -220,14 +223,14 @@ function parseProjectBody(
   }
 
   if (body["instructions"] !== undefined) {
-    const instructions = body["instructions"];
-    if (typeof instructions !== "string") {
-      return { error: "instructions must be a string" };
+    const instructions = TextInput.safeParse(body["instructions"]);
+    if (!instructions.success) {
+      return { error: "instructions must be a string or a sealed text" };
     }
-    if (instructions.length > MAX_PROJECT_INSTRUCTIONS_CHARS) {
+    if (typeof instructions.data === "string" && instructions.data.length > MAX_PROJECT_INSTRUCTIONS_CHARS) {
       return { error: `instructions must be at most ${MAX_PROJECT_INSTRUCTIONS_CHARS} characters` };
     }
-    value.instructions = instructions;
+    value.instructions = instructions.data;
   }
 
   if (body["instructionsEnabled"] !== undefined) {
@@ -251,6 +254,21 @@ function parseProjectBody(
   }
 
   return { value };
+}
+
+/** A project's instructions put at the data plane: the marker its column holds ("" clears it). */
+async function storeInstructions(req: Request, caller: ProjectCaller, projectId: string, input: TextInput): Promise<string> {
+  if (input === "") return "";
+  const { source, base } = textSource(req, input);
+  const actor = { orgId: caller.orgId, userId: caller.primaryUserId };
+  return (await storeText(actor, "project-instructions", { orgId: caller.orgId, projectId, ownerUserId: caller.primaryUserId }, source, { base })).marker;
+}
+
+/** A refusal (seal-in-browser, the data plane's 4xx) keeps its status; anything else is a 500. */
+function failProject(req: Request, res: Response, what: string, err: unknown): void {
+  if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
+  log.error(`[chat-projects] ${what} error:`, err);
+  res.status(500).json({ success: false, error: "Internal server error" });
 }
 
 // GET /agent-chat/chat/projects — the caller's projects, with chat counts
@@ -286,19 +304,36 @@ chatProjectsRouter.post("/chat/projects", guard({ who: ["user"] }), async (req: 
       return;
     }
 
+    const { instructions, ...fields } = parsed.value;
+    // A sealed text names its row (texts/intake with create): the project is made with that id.
+    const rowId = (req.body as { id?: unknown } | undefined)?.id;
+    const sealed = instructions !== undefined && typeof instructions !== "string";
+    if (sealed && (typeof rowId !== "string" || !/^c[0-9a-f]{24}$/.test(rowId))) {
+      res.status(400).json({ success: false, error: "id (the intake's rowId) is required with sealed instructions" });
+      return;
+    }
+
     // Aliases go in so the sort-order lookup spans projects stored under the
     // caller's other verified id; the row itself is still written under one.
-    const created = await chatProjectRepository.create(
+    let created = await chatProjectRepository.create(
       caller.primaryUserId,
       caller.orgId,
-      { ...parsed.value, name: parsed.value.name as string },
+      { ...fields, name: fields.name as string, ...(sealed ? { id: rowId as string } : {}) },
       caller.aliases,
     );
+    if (instructions) {
+      try {
+        const marker = await storeInstructions(req, caller, created.id, instructions);
+        created = (await chatProjectRepository.update(created.id, caller.primaryUserId, caller.orgId, { instructions: marker })) ?? created;
+      } catch (err) {
+        await chatProjectRepository.remove(created.id, caller.primaryUserId, caller.orgId).catch(() => {});
+        throw err;
+      }
+    }
 
     res.status(201).json({ success: true, data: { ...created, chatCount: 0 } });
   } catch (err) {
-    log.error("[chat-projects] create error:", err);
-    res.status(500).json({ success: false, error: "Internal server error" });
+    failProject(req, res, "create", err);
   }
 });
 
@@ -583,21 +618,25 @@ chatProjectsRouter.patch(
         return;
       }
 
-      const updated = await chatProjectRepository.update(
-        req.params.projectId,
-        caller.aliases,
-        caller.orgId,
-        parsed.value,
-      );
+      const { instructions, ...fields } = parsed.value;
+      const owned = await chatProjectRepository.findOwned(req.params.projectId, caller.aliases, caller.orgId);
+      if (!owned) {
+        res.status(404).json({ success: false, error: "Project not found" });
+        return;
+      }
+      const updated = await chatProjectRepository.update(owned.id, caller.aliases, caller.orgId, {
+        ...fields,
+        ...(instructions !== undefined ? { instructions: await storeInstructions(req, caller, owned.id, instructions) } : {}),
+      });
       if (!updated) {
         res.status(404).json({ success: false, error: "Project not found" });
         return;
       }
+      if (instructions === "") await deleteNamedTexts({ orgId: caller.orgId, userId: caller.primaryUserId }, [owned.instructions]);
 
       res.json({ success: true, data: updated });
     } catch (err) {
-      log.error("[chat-projects] update error:", err);
-      res.status(500).json({ success: false, error: "Internal server error" });
+      failProject(req, res, "update", err);
     }
   },
 );

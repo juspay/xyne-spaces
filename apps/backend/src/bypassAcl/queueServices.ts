@@ -1036,19 +1036,6 @@ export function markUserOfflineInWorkspace(userId: string, workspaceId: string) 
 }
 
 /**
- * Moved from queues/recorderSweepQueue.ts. Recorder sweep: settle recordings stuck waiting for a
- * recorder, one workspace at a time.
- */
-export function sweepRecorderJobsAcrossWorkspaces(): Promise<void> {
-  return forEachWorkspace(
-    ['CallRecording', 'Call'],
-    'recorder sweep: settle recordings stuck waiting for a recorder, one workspace at a time',
-    'recorder-sweep-queue',
-    async () => await callRecordingService.sweepRecorderJobs(),
-  ).then(() => undefined);
-}
-
-/**
  * Moved from queues/recordingCleanupQueue.ts. Recording cleanup: expire old recordings, one
  * workspace at a time.
  */

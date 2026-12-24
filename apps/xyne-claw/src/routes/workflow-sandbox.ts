@@ -20,6 +20,7 @@ import {
   type WorkflowSandboxConfig,
 } from "xyne-claw-shared";
 import { requireClawAuthService } from "../middleware/auth.js";
+import { signSandboxCall } from "../service-assertion.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("workflow-sandbox");
@@ -44,7 +45,7 @@ function getRunner(): Runner | null {
     return runner;
   }
   try {
-    runner = { client: createWorkflowSandboxClient(cfg), cfg };
+    runner = { client: createWorkflowSandboxClient(cfg, signSandboxCall), cfg };
     log.info(`[workflow-sandbox] enabled (template ${cfg.template}, namespace ${cfg.namespace})`);
   } catch (err) {
     log.error(`[workflow-sandbox] Kubernetes client failed to initialise: ${(err as Error).message}`);

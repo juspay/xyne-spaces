@@ -4,7 +4,6 @@ FROM node:22.24.0-slim
 ARG user=nixuser
 ARG group=xyne
 ARG NIX_VERSION=2.18.9
-ARG CODE_SERVER_VERSION=4.151.0
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -21,11 +20,10 @@ RUN apt-get update \
       openssh-client \
       chromium \
       chromium-driver \
-      xvfb \
-      x11vnc \
-      novnc \
-      python3-websockify \
       netcat-openbsd \
+      python3 \
+      python3-numpy \
+      python3-pil \
       locales \
       xz-utils \
  && sed -i '/^# en_US.UTF-8 UTF-8/s/^# //' /etc/locale.gen \
@@ -87,15 +85,10 @@ ENV NODE_PATH=/usr/local/lib/node_modules
 ENV PLAYWRIGHT_BROWSERS_PATH=/usr/local/lib/playwright-browsers
 RUN mkdir -p ${PLAYWRIGHT_BROWSERS_PATH} \
  && npm install -g --cache /tmp/root-npm-cache playwright \
+ && npm install -g --cache /tmp/root-npm-cache @playwright/mcp@0.0.86 \
  && npx --yes --cache /tmp/root-npm-cache playwright install chromium-headless-shell \
  && rm -rf /tmp/root-npm-cache \
  && chown -R ${user}:${group} ${PLAYWRIGHT_BROWSERS_PATH} /home/${user}/.npm /home/${user}/.cache 2>/dev/null || true
-
-RUN curl -fL "https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/code-server_${CODE_SERVER_VERSION}_amd64.deb" -o /tmp/code-server.deb \
- && apt-get update \
- && apt-get install -y --no-install-recommends /tmp/code-server.deb \
- && rm /tmp/code-server.deb \
- && rm -rf /var/lib/apt/lists/*
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh \
@@ -113,5 +106,5 @@ RUN echo 'source $HOME/.bashrc' > /home/${user}/.profile \
 
 USER 1000:1000
 WORKDIR /home/${user}
-EXPOSE 8888 6080 8443 9223
+EXPOSE 8888 9223 8931
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

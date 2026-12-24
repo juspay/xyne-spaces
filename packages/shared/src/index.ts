@@ -47,6 +47,7 @@ export * from './utils/mentionShorthand';
 export * from './utils/flowCardLabel';
 export * from './utils/ticketMetadata';
 export * from './utils/ticketDescription';
+export * from './utils/assignmentAvailability';
 export * from './utils/fileTypes';
 export * from './utils/heic';
 export * from './utils/channel';
@@ -73,7 +74,7 @@ export type {
 export * from './types/research';
 export * from './tickets';
 export * from './nudges';
-export * from './crypto/index.js';
+export * from './crypto.js';
 export * from './templates/callInvitation';
 export * from './templates/callSummary';
 export * from './templates/summaryTemplateSections';

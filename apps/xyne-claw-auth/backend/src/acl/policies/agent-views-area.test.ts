@@ -286,13 +286,13 @@ describe("spaces-target policy", () => {
 
 describe("loop-command policy", () => {
   it("read: published, the creator's own, or an agent admin; edit: the creator or an agent admin", async () => {
-    expect(await loop.read(B, "loop-pub")).toBe(true);
-    expect(await loop.read(B, "loop-draft")).toBe(false);
-    expect(await loop.read(A, "loop-draft")).toBe(true);
-    expect(await loop.read(M, "loop-draft")).toBe(true);
-    expect(await loop.read(C, "loop-pub")).toBe(false);
-    expect(await loop.edit(B, "loop-pub")).toBe(false);
-    expect(await loop.edit(A, "loop-pub")).toBe(true);
+    expect(await runAs(B, () => loop.read(B, "loop-pub"))).toBe(true);
+    expect(await runAs(B, () => loop.read(B, "loop-draft"))).toBe(false);
+    expect(await runAs(A, () => loop.read(A, "loop-draft"))).toBe(true);
+    expect(await runAs(M, () => loop.read(M, "loop-draft"))).toBe(true);
+    expect(await runAs(C, () => loop.read(C, "loop-pub"))).toBe(false);
+    expect(await runAs(B, () => loop.edit(B, "loop-pub"))).toBe(false);
+    expect(await runAs(A, () => loop.edit(A, "loop-pub"))).toBe(true);
   });
 });
 
@@ -313,9 +313,9 @@ describe("agent-list policy", () => {
   });
 
   it("seeById: an agent of the person's org they may see", async () => {
-    expect(await list.seeById(A, "ag-1")).toBe(true);
-    expect(await list.seeById(B, "ag-1")).toBe(false);
-    expect(await list.seeById(C, "ag-1")).toBe(false);
-    expect(await list.seeById(B, "ag-2")).toBe(true);
+    expect(await runAs(A, () => list.seeById(A, "ag-1"))).toBe(true);
+    expect(await runAs(B, () => list.seeById(B, "ag-1"))).toBe(false);
+    expect(await runAs(C, () => list.seeById(C, "ag-1"))).toBe(false);
+    expect(await runAs(B, () => list.seeById(B, "ag-2"))).toBe(true);
   });
 });

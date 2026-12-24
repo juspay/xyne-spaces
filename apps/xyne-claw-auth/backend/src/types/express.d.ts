@@ -2,8 +2,7 @@
  * Express Request augmentation for claw-auth.
  *
  * `req.user` is populated by `requireAuth` (middleware/require-auth.ts) when
- * the request carries a valid Spaces session cookie (`xyne_ws_<wid>_token`
- * + `xyne_last_workspace`). The user is JIT-upserted into claw-auth's `users`
+ * the request carries a valid Claw session token (lib/spaces-session.ts). The user is JIT-upserted into claw-auth's `users`
  * table on first hit and attached here for downstream handlers.
  *
  * For S2S calls (xyne-claw → claw-auth, identified by `x-s2s-key` header),

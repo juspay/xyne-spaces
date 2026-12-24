@@ -34,6 +34,7 @@ import {
 import { requireRuntime, requireService } from "../lib/service-assertion.js";
 import { openSealedBody, revealAnswerBody } from "../lib/reveal-answer.js";
 import { cancelRun } from "../lib/run-control.js";
+import { runFinished } from "../lib/run-ended.js";
 import { guard } from "../acl/guard.js";
 import { currentPrincipal, isPerson, type Principal } from "../acl/principal.js";
 import * as conversation from "../acl/policies/conversation.js";
@@ -100,6 +101,7 @@ internalRouter.get("/callable-agent-spec", requireAgentRun, guard({ who: ["run"]
           userId,
           agentSlug: resolvedSpec.spec.slug,
           ...(resolvedSpec.spec.spacesAppId ? { spacesAppId: resolvedSpec.spec.spacesAppId } : {}),
+          orgId: resolvedSpec.callerOrgId,
           callee: true,
           runIssuedAt: req.session?.runIssuedAt,
           ttlSeconds: 6 * 60 * 60,
@@ -123,6 +125,7 @@ internalRouter.post("/data-plane/ticket", requireAgentRun, guard({ who: ["run"] 
     return;
   }
   try {
+    if (await runFinished(sessionId, req.session?.runIssuedAt ?? 0)) throw new DataPlaneError(409, "the run has finished");
     res.json({ success: true, data: await claimTicketFor(sessionId) });
   } catch (err) {
     const status = err instanceof DataPlaneError && [404, 409].includes(err.status) ? err.status : 503;
@@ -482,6 +485,11 @@ router.post(
   requireRuntime,
   requireResultToken((req) => req.params["id"]),
   guard({ who: ["run"], params: { id: session.own } }),
+  // The answer is opened from the run the path names.
+  (req, _res, next) => {
+    if (req.body && typeof req.body === "object") (req.body as Record<string, unknown>)["sessionId"] = req.params["id"];
+    next();
+  },
   revealAnswerBody,
   async (req: Request<{ id: string }>, res: Response) => {
     const { id } = req.params;

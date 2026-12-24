@@ -136,8 +136,8 @@ export function startOrchestratorServer(): Server {
     return crud.getDocument(docId, schema);
   }
 
-  function search(request: object, { encryptedSummaries }: { encryptedSummaries: boolean }): Promise<unknown> {
-    return vespa.searchDirect(request, { privateQuery: true, encryptedSummaries });
+  function search(request: object, { encryptedSummaries, workspaceId }: { encryptedSummaries: boolean; workspaceId?: string }): Promise<unknown> {
+    return vespa.searchDirect(request, { privateQuery: true, encryptedSummaries, workspaceId });
   }
 
   function logError(message: string, error: unknown): void {

@@ -99,7 +99,7 @@ export function templateRuleMessage(profileKey: string, template: string, missin
  *  - Any other template: every repository on its disk must be on the profile's
  *    list (bakedReposMissingFromProfile).
  *
- * The save check and the list signer both call this, so they cannot disagree.
+ * claw-auth calls this when a profile is saved; the vault applies the same rule when it signs.
  * Throws GitScopeError when the profile or a built-in cannot be listed.
  */
 export function templateRuleProblem(

@@ -16,7 +16,7 @@ vi.mock("../db.js", () => ({
 vi.mock("./service-assertion.js", () => ({ authenticateCaller: vi.fn(async () => "xyne-claw") }));
 vi.mock("./users-jit.js", () => ({ userIdAliasesFor: async (id: string) => [id], ensureUserExists: vi.fn(), resolveClawUserIdForSpacesIdentity: vi.fn() }));
 
-const { ENDED_GRACE_MS, runEnded } = await import("./run-ended.js");
+const { ENDED_GRACE_MS, runEnded, runFinished } = await import("./run-ended.js");
 const { mintSessionToken, refreshRunToken, verifySessionToken } = await import("./session-tokens.js");
 const { requireAgentRun, requireAgentRunOrEnded, requireResultToken } = await import("../middleware/require-auth.js");
 const { requireSessionToken } = await import("../middleware/require-session-token.js");
@@ -106,5 +106,17 @@ describe("an ended run", () => {
     m.findRun.mockResolvedValue({ status: "running", completedAt: null });
     for (let i = 0; i < 5; i++) await runEnded({ sid: id, iat: 1 });
     expect(m.findRun).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("runFinished", () => {
+  it("is true at once, without the grace or a cached answer, but not for a later attempt", async () => {
+    const id = sid();
+    const issued = Math.floor((Date.now() - HOUR) / 1000);
+    m.findRun.mockResolvedValue({ status: "running", completedAt: null });
+    expect([await runEnded({ sid: id, iat: issued }), await runFinished(id, issued)]).toEqual([false, false]);
+    m.findRun.mockResolvedValue(finished(1_000));
+    expect(await runFinished(id, issued)).toBe(true);
+    expect(await runFinished(id, Math.floor(Date.now() / 1000))).toBe(false);
   });
 });

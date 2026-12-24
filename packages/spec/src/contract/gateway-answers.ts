@@ -844,22 +844,6 @@ export const GATEWAY_ANSWERS = {
       },
     }),
   },
-  /** Egress StartRoomCompositeEgress: the egress id and status. */
-  livekitEgress: {
-    path: '/internal/gateway-answers/livekit-egress',
-    contract: defineRequestContract({
-      schema: z.object({ egressId: unreadableString().optional(), status: unreadableString().optional() }),
-      sourceToDerived: { egressId: { externalId: derive.externalId }, status: { externalId: derive.externalId } },
-    }),
-  },
-  /** Egress ListEgress: each egress's id and status. */
-  livekitEgressList: {
-    path: '/internal/gateway-answers/livekit-egress-list',
-    contract: defineRequestContract({
-      schema: z.object({ items: z.array(z.object({ egressId: unreadableString().optional(), status: unreadableString().optional() })).optional() }),
-      sourceToDerived: { 'items[].egressId': { externalId: derive.externalId }, 'items[].status': { externalId: derive.externalId } },
-    }),
-  },
   /** A Twirp error answer: its code (not_found, …), for isLiveKitNotFoundError. The message is dropped. */
   livekitError: {
     path: '/internal/gateway-answers/livekit-error',

@@ -157,7 +157,7 @@ export interface SdlcVcs {
     repoId: string,
     capabilities: VcsCapability[]
   ): Promise<void>;
-  createPullRequest(input: CreateSdlcPullRequestInput): Promise<PullRequestResult>;
+  createPullRequest(actor: SdlcActor, input: CreateSdlcPullRequestInput): Promise<PullRequestResult>;
   inspectPullRequest(repoId: string, number: number): Promise<PullRequestInspection>;
   resolveBaseBranchHead(repoId: string): Promise<string>;
   // listBaseBranchFirstParentHistory(repoId: string): Promise<FirstParentHistory>;

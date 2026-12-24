@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { xyneSpacesAdapter } from "../mcp/connectors/adapters/xyne-spaces.js";
+import { xyneSpacesAppToolsAdapter } from "../mcp/connectors/adapters/xyne-spaces-app-tools.js";
 import {
   buildSdlcAgentToolProfile,
   mergeSdlcToolProfile,
   SDLC_DIRECT_TOOL_NAMES,
+  SDLC_TOOL_CAPABILITIES,
   SDLC_TOOL_NAMES,
   sdlcToolPermissions,
   withSdlcToolsConfig,
@@ -54,16 +57,27 @@ describe("withSdlcToolsConfig", () => {
 });
 
 describe("sdlcToolPermissions", () => {
-  it("opens pull requests without an approval card on every run", () => {
-    const key = `xyne-spaces__${SDLC_TOOL_NAMES.createPullRequest}`;
-    expect(sdlcToolPermissions(profile.tools.direct, true)[key]).toBe("allow");
-    expect(sdlcToolPermissions(profile.tools.direct, false)[key]).toBe("allow");
-  });
-
-  it("still asks before the other SDLC writes on a watched run", () => {
+  it("asks before every SDLC write on a watched run", () => {
     const watched = sdlcToolPermissions(profile.tools.direct, true);
-    for (const name of [SDLC_TOOL_NAMES.writeArtifact, SDLC_TOOL_NAMES.archiveArtifact, SDLC_TOOL_NAMES.createTrack, SDLC_TOOL_NAMES.createTrackFolder]) {
+    for (const name of [SDLC_TOOL_NAMES.writeArtifact, SDLC_TOOL_NAMES.archiveArtifact, SDLC_TOOL_NAMES.createTrack, SDLC_TOOL_NAMES.createTrackFolder, SDLC_TOOL_NAMES.createArtifactType, SDLC_TOOL_NAMES.createPullRequest]) {
       expect(watched[`xyne-spaces__${name}`]).toBe("ask");
+    }
+  });
+});
+
+describe("the bot's Spaces server", () => {
+  it("runs every SDLC tool without approval but the pull request", () => {
+    for (const { name } of SDLC_TOOL_CAPABILITIES) {
+      expect(xyneSpacesAppToolsAdapter.readTools?.includes(name), name).toBe(name !== SDLC_TOOL_NAMES.createPullRequest);
+    }
+  });
+});
+
+describe("the person's Spaces server", () => {
+  it("lists every SDLC write as a write, and every SDLC read as a read", () => {
+    for (const { name, mutation } of SDLC_TOOL_CAPABILITIES) {
+      expect(xyneSpacesAdapter.writeTools?.includes(name), name).toBe(mutation === "write");
+      expect(xyneSpacesAdapter.readTools?.includes(name), name).toBe(mutation === "read");
     }
   });
 });

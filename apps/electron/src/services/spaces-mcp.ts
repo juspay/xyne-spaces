@@ -73,6 +73,9 @@ export type SpacesMcpSignOutResult =
 
 const REQUEST_TIMEOUT_MS = 15_000;
 
+/** Sent when deciding a sign-in request: Spaces refuses a decision without it. */
+const SSO_CONSENT_HEADERS = { 'x-sdk-sso-consent': '1' };
+
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Longest a sign-in waits for Spaces to end the sign-in it replaces. */
@@ -152,12 +155,13 @@ interface HttpResult {
 function request(
   method: 'GET' | 'POST',
   url: string,
-  options: { body?: unknown; withAppLogin?: boolean } = {},
+  options: { body?: unknown; withAppLogin?: boolean; headers?: Record<string, string> } = {},
 ): Promise<HttpResult> {
   return new Promise((resolve, reject) => {
     const req = net.request({ method, url, useSessionCookies: options.withAppLogin === true });
     req.setHeader('Accept', 'application/json');
     if (options.body !== undefined) req.setHeader('Content-Type', 'application/json');
+    for (const [name, value] of Object.entries(options.headers ?? {})) req.setHeader(name, value);
 
     const timer = setTimeout(() => {
       req.abort();
@@ -292,11 +296,13 @@ async function moveLegacySession(): Promise<void> {
  */
 async function approveWithAppLogin(userCode: string): Promise<string | undefined> {
   const url = `${appApiOrigin()}/api/sdk/auth/sso/approve`;
+  const decide = (approved: boolean): Promise<HttpResult> =>
+    request('POST', url, { body: { userCode, approved }, withAppLogin: true, headers: SSO_CONSENT_HEADERS });
   try {
-    const approve = await request('POST', url, { body: { userCode, approved: true }, withAppLogin: true });
+    const approve = await decide(true);
     if (approve.status === 200) return undefined;
     if (approve.status !== 401) {
-      await request('POST', url, { body: { userCode, approved: false }, withAppLogin: true }).catch(() => undefined);
+      await decide(false).catch(() => undefined);
     }
     return approve.status === 401
       ? 'The app is not signed in to Spaces. Sign in to the app, then try again.'

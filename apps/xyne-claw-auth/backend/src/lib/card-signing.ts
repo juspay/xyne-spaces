@@ -11,13 +11,7 @@ import { CONFIG } from "../config.js";
 
 /** Per action type, the flowJSON.data fields its click reads. */
 const SIGNED_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  "twin-approval": [
-    "mentionedUserId", "workspaceId", "targetChannelId", "targetConversationId", "sourceMessageId",
-    "messageContent", "deliveryAction", "deliveryEmoji", "destinationKind", "destinationChannelId",
-    "destinationConversationId", "destinationUserId", "senderId", "dmChannelId", "agentSlug",
-    "spacesAppId", "incomingTask", "channelName",
-  ],
-  "schedule-approval": ["scheduledJobId", "creatorUserId", "agentSlug", "spacesAppId"],
+  "schedule-approval": ["scheduledJobId", "creatorUserId", "agentSlug", "spacesAppId", "conversationId"],
   "capacity-retry": ["retryToken", "userId", "agentSlug", "channelId", "conversationId", "spacesAppId"],
 };
 

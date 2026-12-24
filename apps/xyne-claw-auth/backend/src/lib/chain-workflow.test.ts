@@ -245,6 +245,18 @@ describe("judge invocation summary", () => {
   });
 });
 
+it("a sandbox call that arrives as a marker passes no command rule", () => {
+  const sealed = { toolName: "sandbox-run", args: { cmd: "⟦ref:r_0123456789abcdef01234567⟧" } };
+  expect(evaluateChainCommandConditions({ commandsMustNotMatch: ["git push"] }, [sealed])).toBe(false);
+  expect(evaluateChainCommandConditions({ commandsMustMatch: ["git push"] }, [sealed])).toBe(false);
+  expect(evaluateChainCommandConditions({ commandsMustMatch: ["sandbox-run"] }, [sealed])).toBe(true);
+  expect(evaluateChainCommandConditions(undefined, [sealed])).toBe(true);
+  const file = { toolName: "sandbox-write-file", args: { path: "⟦ref:r_0123456789abcdef01234567⟧", encoding: "utf8" } };
+  expect(evaluateChainCommandConditions({ commandsMustNotMatch: ["\\.env"] }, [file])).toBe(false);
+  expect(evaluateChainCommandConditions({ commandsMustNotMatch: ["git push"] }, [{ toolName: "sandbox-poll-job", args: { jobId: "0123456789abcdef" } }])).toBe(true);
+  expect(evaluateChainCommandConditions({ commandsMustNotMatch: ["git push"] }, [{ toolName: "sandbox-poll-job", args: { jobId: "⟦ref:r_0123456789abcdef01234567⟧" } }])).toBe(true);
+});
+
 describe("chain result text", () => {
   it("prefers the normal result when it is non-empty", () => {
     expect(resolveChainResultText("normal result", [{ message: "pending result" }])).toBe("normal result");

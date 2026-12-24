@@ -46,15 +46,18 @@ import { readFile, stat, readdir } from "node:fs/promises";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { prisma } from "../src/db.js";
 import { skillRepository } from "../src/repositories/skillRepository.js";
+import { TEXT_AGENT } from "../src/lib/data-plane.js";
 
 const SKILL_SLUG = process.env["SKILL_SLUG"] ?? "cam-templates";
 const SKILL_NAME = process.env["SKILL_NAME"] ?? "CAM templates";
 const SKILL_CONTENT = `# ${SKILL_NAME}
 
 Template files for the credit-appraisal-agent. The PDF at
-\`template.pdf\` is the bank's CAM AcroForm — call \`inspect-pdf-form\` on
-it first to discover the exact field names, then call \`fill-pdf-form\`
-with a values JSON keyed by those names.
+\`template.pdf\` is the bank's CAM AcroForm — copy it into a
+sandbox with \`sandbox-copy-in\` (skillPath \`${SKILL_SLUG}/template.pdf\`).
+There, use the npm package \`pdf-lib\` (install it first) to list the exact
+field names, fill the fields by those names, and save the filled PDF. Send it
+with \`sandbox-deliver-files\`.
 `;
 const MAX_FILE_BYTES = 1_000_000;
 const MAX_BUNDLE_BYTES = 5_000_000;
@@ -208,25 +211,28 @@ async function main(): Promise<void> {
       slug: SKILL_SLUG,
       name: SKILL_NAME,
       description: "AcroForm PDF templates the credit-appraisal-agent fills.",
-      content: SKILL_CONTENT,
+      content: "",
       org: { connect: { id: orgId } },
     },
     {
       name: SKILL_NAME,
       description: "AcroForm PDF templates the credit-appraisal-agent fills.",
-      content: SKILL_CONTENT,
     },
   );
+  // The body and files are stored texts (G4), put with reason seed.
+  const actor = { orgId, userId: TEXT_AGENT };
+  await skillRepository.putBody(actor, skill, { plain: SKILL_CONTENT, reason: "seed" });
   console.log(`[seed-cam-templates] Skill upserted: ${skill.slug} (id=${skill.id})`);
 
   // 2. Replace the SkillFile bundle. The skillRepository.replaceFiles call
   //    deletes existing rows and inserts the new ones atomically — safe to
   //    re-run.
   await skillRepository.replaceFiles(
-    skill.id,
+    actor,
+    skill,
     bundle.map((b) => ({
       relativePath: b.relativePath,
-      content: b.content,
+      content: { plain: b.content, reason: "seed" as const },
       contentType: b.contentType,
     })),
   );

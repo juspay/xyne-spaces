@@ -31,8 +31,11 @@ import {
   rejectAgentRequest,
   rejectServerPublish,
   rejectWorkflowGlobalRequest,
+  resolveSkillUpdateRequest,
 } from '@/services/claw/clawAdminService';
 import { getClawAgentDetail } from '@/services/claw/clawAuthAgentsService';
+import { PromptDiff } from '@/components/flowUI/nodes/agent/UpdateAgentCard';
+import { hasAnyMarker } from '../../../../../../../packages/xyne-claw-shared/src/text-refs';
 import type {
   AdminOrgScope,
   AgentRequestItem,
@@ -219,6 +222,34 @@ const ProposedAgentDetail = ({ proposed }: { proposed: ProposedAgent }): ReactEl
   );
 };
 
+/** A skill_update proposal: its base and proposed versions, opened in this browser, as a diff. */
+const SkillUpdateDetail = ({
+  base,
+  proposed,
+}: {
+  base: string | null | undefined;
+  proposed: string;
+}): ReactElement => (
+  <DetailShell>
+    {hasAnyMarker(proposed) || (base && hasAnyMarker(base)) ? (
+      <span className='text-xs text-muted-foreground'>
+        Sealed. Approve this browser to see the change.
+      </span>
+    ) : base ? (
+      <>
+        <PromptDiff before={base} after={proposed} />
+        <span className='text-xs text-muted-foreground'>
+          The skill keeps its current version until an admin approves this update.
+        </span>
+      </>
+    ) : (
+      <pre className='max-h-72 overflow-auto whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground'>
+        {proposed}
+      </pre>
+    )}
+  </DetailShell>
+);
+
 const ExistingAgentDetail = ({ slug }: { slug: string }): ReactElement => {
   const { data, isPending, isError } = useQuery({
     queryKey: clawAgentDetailKey(slug),
@@ -359,7 +390,10 @@ export function RequestsTab({
   };
 
   const approveSkill = useMutation({
-    mutationFn: (requestId: string) => approveAgentRequest(userId, requestId),
+    mutationFn: (request: AgentRequestItem) =>
+      request.requestType === 'skill_update'
+        ? resolveSkillUpdateRequest(userId, request.id, 'approve', request.proposedTextKey)
+        : approveAgentRequest(userId, request.id),
     onSuccess: () => {
       toast.success('Skill approved');
       refreshAgents();
@@ -380,8 +414,10 @@ export function RequestsTab({
   });
 
   const rejectAgent = useMutation({
-    mutationFn: ({ requestId, note }: { requestId: string; note?: string }) =>
-      rejectAgentRequest(userId, requestId, note),
+    mutationFn: ({ request, note }: { request: AgentRequestItem; note?: string }) =>
+      request.requestType === 'skill_update'
+        ? resolveSkillUpdateRequest(userId, request.id, 'reject', request.proposedTextKey)
+        : rejectAgentRequest(userId, request.id, note),
     onSuccess: () => {
       toast.success('Request rejected');
       closeReject();
@@ -469,14 +505,20 @@ export function RequestsTab({
         approveDisabled: !isSkill && !slug,
         onApprove: () =>
           isSkill
-            ? runApproveSkill(request.id)
+            ? runApproveSkill(request)
             : runApproveAndSetup({ requestId: request.id, slug: slug as string }),
-        onReject: note => runRejectAgent({ requestId: request.id, ...(note ? { note } : {}) }),
-        ...(proposed
-          ? { detail: <ProposedAgentDetail proposed={proposed} /> }
-          : !isDraft && !isSkill && slug
-            ? { detail: <ExistingAgentDetail slug={slug} /> }
-            : {}),
+        onReject: note => runRejectAgent({ request, ...(note ? { note } : {}) }),
+        ...(request.requestType === 'skill_update' && request.proposedContent
+          ? {
+              detail: (
+                <SkillUpdateDetail base={request.baseContent} proposed={request.proposedContent} />
+              ),
+            }
+          : proposed
+            ? { detail: <ProposedAgentDetail proposed={proposed} /> }
+            : !isDraft && !isSkill && slug
+              ? { detail: <ExistingAgentDetail slug={slug} /> }
+              : {}),
         isDraft,
         onView:
           !isSkill && !isDraft && slug

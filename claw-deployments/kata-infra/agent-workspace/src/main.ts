@@ -1,18 +1,15 @@
-import { execSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { exec as execCb } from "node:child_process";
 
 const execAsync = promisify(execCb);
-import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import multer from "multer";
+import { jobs, MAX_COMMAND_BUFFER, openFile, runTool, startJob, WORKSPACE_ROOT } from "./tools.js";
 
 const PORT = 8888;
-const WORKSPACE_ROOT = "/workspace";
-const MAX_COMMAND_BUFFER = 100 * 1024 * 1024;
 
 interface ExecuteRequestBody {
   command?: unknown;
@@ -124,11 +121,14 @@ app.get("/services", async (_request, response) => {
   }
   const [
     cdpUp, cdpPort,
+    pwMcpUp, pwMcpPort,
     servicesUp, backendUp, dashboardUp,
     prebakeDone,
   ] = await Promise.all([
     read("/tmp/cdp-up"),         // marker; content irrelevant
     read("/tmp/cdp-port"),       // forwarder port (default 9223)
+    read("/tmp/pw-mcp-up"),      // marker; content irrelevant
+    read("/tmp/pw-mcp-port"),    // playwright-mcp HTTP port (default 8931)
     read("/tmp/services-up"),    // postgres :5433, redis :6379, zero :4848
     read("/tmp/backend-up"),     // backend :3001
     read("/tmp/dashboard-up"),   // dashboard :5173
@@ -140,11 +140,43 @@ app.get("/services", async (_request, response) => {
     backend:     { up: backendUp   !== null, port: 3001 },
     dashboard:   { up: dashboardUp !== null, port: 5173 },
     cdp:         { up: cdpUp       !== null, port: cdpPort ? Number(cdpPort) : null },
+    playwrightMcp: { up: cdpUp !== null && pwMcpUp !== null, port: pwMcpPort ? Number(pwMcpPort) : null },
   });
 });
 
 app.get("/", (_request, response) => {
   response.json({ status: "ok", message: "Kata Workspace Agent is active." });
+});
+
+// A sealed call the sandbox router opened (tools.ts).
+app.post("/tool", async (request: Request<unknown, unknown, { tool?: unknown; args?: unknown }>, response: Response) => {
+  const result = await runTool(request.body.tool, request.body.args);
+  if (!result) {
+    jsonError(response, 400, "Unknown tool.");
+    return;
+  }
+  response.json(result);
+});
+
+// A file to deliver, as a stream: what it is in x-file (base64url JSON), its bytes as the body.
+app.post("/file", async (request: Request, response: Response) => {
+  const file = await openFile(request.body);
+  if ("error" in file) {
+    response.status(422).json(file);
+    return;
+  }
+  const { body, ...about } = file;
+  // The reader may have left while the file was opened: no close comes then.
+  if (response.destroyed) {
+    body.destroy();
+    return;
+  }
+  response.setHeader("Content-Type", "application/octet-stream");
+  response.setHeader("X-File", Buffer.from(JSON.stringify(about)).toString("base64url"));
+  // A read that fails closes the connection, so what was sent is never taken for the whole file.
+  body.on("error", () => response.destroy());
+  response.on("close", () => body.destroy());
+  body.pipe(response);
 });
 
 app.post("/execute", async (request: Request<unknown, unknown, ExecuteRequestBody>, response: Response<ExecuteResponseBody | { message: string }>) => {
@@ -180,37 +212,13 @@ app.post("/execute", async (request: Request<unknown, unknown, ExecuteRequestBod
   }
 });
 
-interface Job {
-  done: boolean;
-  stdout: string;
-  stderr: string;
-  exitCode: number | null;
-}
-
-const jobs = new Map<string, Job>();
-
 app.post("/execute/detached", (request: Request<unknown, unknown, ExecuteRequestBody>, response: Response) => {
   if (typeof request.body.command !== "string" || request.body.command.trim().length === 0) {
     jsonError(response, 400, "Command must be a non-empty string.");
     return;
   }
 
-  const jobId = randomBytes(8).toString("hex");
-  const job: Job = { done: false, stdout: "", stderr: "", exitCode: null };
-  jobs.set(jobId, job);
-
-  const child = spawn("/bin/bash", ["-c", request.body.command], {
-    cwd: WORKSPACE_ROOT,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-
-  child.stdout.on("data", (chunk: Buffer) => { job.stdout += chunk.toString("utf8"); });
-  child.stderr.on("data", (chunk: Buffer) => { job.stderr += chunk.toString("utf8"); });
-  child.on("close", (code) => {
-    job.exitCode = code ?? 1;
-    job.done = true;
-  });
-
+  const jobId = startJob(request.body.command);
   response.status(202).json({ jobId });
 });
 

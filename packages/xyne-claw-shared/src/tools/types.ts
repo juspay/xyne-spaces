@@ -3,11 +3,16 @@
  * and xyne-claw (for execution).
  */
 
+import type { SandboxCallSigner } from "@xyne/kata-sdk";
 import type { Citation } from "../types/citation.js";
 import type { UiWidget, UserQuestion } from "../types/ui-widget.js";
+import type { SealedJson } from "../text-refs.js";
+import type { RunPush, SealForClaim } from "./sandbox/git-scope-signer.js";
 import type { WebEgressJudge } from "./web-egress-guard.js";
 
 export type { UiWidget, UserQuestion, UserQuestionType } from "../types/ui-widget.js";
+
+export type { SandboxCallSigner } from "@xyne/kata-sdk";
 
 export interface ToolInputSchema {
   type: "object";
@@ -36,6 +41,24 @@ export interface PendingResponse {
   responseId: string;
   message: string;
 }
+
+/**
+ * Makes a sandbox tool call whose texts are reference markers. `send` posts the sealed call to the
+ * sandbox router and returns its sealed answer. `text` and an image's `data` are markers too.
+ */
+export type SealedSandboxCall = (call: {
+  target: { sandboxId: string; namespace: string; readOnly: boolean; shared: boolean };
+  tool: string;
+  args: Record<string, unknown>;
+  timeoutMs: number;
+  send: (call: string) => Promise<string>;
+  /** Posts the call for a file too large for an answer; returns its sealed records as they come. */
+  sendFile: (call: string, timeoutMs: number) => Promise<ReadableStream<Uint8Array>>;
+}) => Promise<
+  | { text: string; failed: boolean; image?: { data: string; mimeType: string }; attachment?: SealedJson }
+  | { refused: string }
+  | { timedOut: true }
+>;
 
 export interface ToolExecutionContext {
   config: Record<string, string>;
@@ -71,6 +94,16 @@ export interface ToolExecutionContext {
    * service assertion, plus the run's session token). Tools never see a key.
    */
   serviceAuth?: (method: string, url: string) => Record<string, string>;
+  /** Whether this run may push from a sandbox, asked once per run; absent = it may not. */
+  push?: RunPush;
+  /** Asks the data plane, for this run, for a sandbox claim's signed git list; absent = no sandbox for a profile. */
+  sealForClaim?: SealForClaim;
+  /** Signs a call to one sandbox through the sandbox router. Tools never see a key. */
+  signSandboxCall?: SandboxCallSigner;
+  /** How the model's calls reach a sandbox. Set by the runtime inside a data-plane run. */
+  sealedSandboxCall?: SealedSandboxCall;
+  /** Files of sealed calls, for the runtime: the model sees the images, claw-auth opens the attachments. */
+  sealedFiles?: { images: Array<{ data: string; mimeType: string }>; attachments: SealedJson[] };
   /**
    * Per-run HMAC bearer token for authenticating with claw-auth's
    * /sessions/:sessionId/mcp/* endpoints. Minted by claw-auth at /run
@@ -91,6 +124,15 @@ export interface ToolExecutionContext {
   abortRun?: () => void;
   /** The runtime's Jev for web egress checks (xor-decide.ts judgeWebEgress); absent means patterns only. */
   judgeWebEgress?: WebEgressJudge;
+  /**
+   * A proposed version of stored skill text `skill` (`t_…`), made at the data plane from the
+   * model's change; set by the runtime inside a data-plane run (update-skill).
+   */
+  proposeSkillText?: (
+    skill: string,
+    change: { edits: Array<{ oldText: string; newText: string }> } | { content: string },
+    summary?: string,
+  ) => Promise<{ versionMarker: string; base: number; diff: { added: number; removed: number } }>;
 }
 
 export interface ToolDefinition {
