@@ -1262,10 +1262,13 @@ const TextVersion = z.object({
 });
 export type TextVersion = z.infer<typeof TextVersion>;
 
+/** Within the 8 s the runtime gives a memory file save. */
+const TEXT_OF_TIMEOUT_MS = 5_000;
+
 /** Whether text `id` is the one of `target`'s slot; false too for a text the actor may not read. */
 export async function isTextOf(actor: TextActor, id: string, target: TextTarget): Promise<boolean> {
   try {
-    const of = await call("/v1/texts/versions", { id }, z.object({ kind: z.string(), slot: z.string() }), textScope(actor, ["decrypt"]));
+    const of = await call("/v1/texts/versions", { id }, z.object({ kind: z.string(), slot: z.string() }), textScope(actor, ["decrypt"]), TEXT_OF_TIMEOUT_MS);
     return of.kind === target.kind && of.slot === target.slot;
   } catch (err) {
     if (err instanceof DataPlaneError && (err.status === 403 || err.status === 404)) return false;
@@ -1299,7 +1302,9 @@ export async function copyText(
 /** Every version of these texts, of those the actor may write (their rows are going). */
 export async function deleteTexts(actor: TextActor, ids: string[]): Promise<number> {
   if (!ids.length) return 0;
-  return (await call("/v1/texts/delete", { ids }, z.object({ deleted: z.number() }), textScope(actor, ["encrypt"]))).deleted;
+  const { deleted } = await call("/v1/texts/delete", { ids }, z.object({ deleted: z.number() }), textScope(actor, ["encrypt"]));
+  if (deleted < new Set(ids).size) log.warn(`[texts] ${deleted} of ${ids.length} deleted; the others are gone already or not ${actor.userId}'s to delete`);
+  return deleted;
 }
 
 /** The texts cleared or deleted columns named go with them (a slot keeps one text: a save after a clear would continue it). */

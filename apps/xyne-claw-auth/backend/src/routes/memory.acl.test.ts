@@ -345,7 +345,7 @@ describe("internal routes for a running agent", () => {
     isTextOf.mockResolvedValueOnce(false);
     expect((await save()).status).toBe(400);
     expect(JSON.stringify(state.tables["AgentMemoryFile"])).toBe(before);
-    expect(isTextOf).toHaveBeenCalledWith({ orgId: ORG1, userId: "user-a" }, "t_0123456789abcdef01234567", expect.objectContaining({ slot: "agent_memory_files/helper/user-a/notes.md" }));
+    expect(isTextOf).toHaveBeenCalledWith({ orgId: ORG1, userId: "user-a" }, "t_0123456789abcdef01234567", expect.objectContaining({ kind: "memory-file", slot: "agent_memory_files/helper/user-a/notes.md" }));
     expect((await save()).status).toBe(200);
   });
 
