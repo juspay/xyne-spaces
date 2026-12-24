@@ -149,7 +149,9 @@ function ConversationHeaderRoot({
             {({ pressed }) => (
               // Only the arrow dims: iOS draws its glass wrong under a fade.
               <HeaderGlass>
-                <View style={pressed && styles.pressed}>
+                {/* Kept mounted: on Android a view that appears on press can land after the screen
+                    starts closing, and moving the arrow into it then crashes. */}
+                <View collapsable={false} style={pressed && styles.pressed}>
                   <ArrowLeft size={CONVERSATION_HEADER_BACK_SIZE} color={foreground} />
                 </View>
               </HeaderGlass>
@@ -238,7 +240,11 @@ function ConversationHeaderTitle({
         {({ pressed }) => (
           <HeaderGlass width='100%' style={TITLE_CAPSULE_STYLE[kind]}>
             {/* Only the words dim on press: the glass under them stays whole. */}
-            <View style={[styles.titleRow, TITLE_ROW_GAP_STYLE[kind], pressed && styles.pressed]}>
+            <View
+              // Android would otherwise create this view on press, which can crash while closing.
+              collapsable={false}
+              style={[styles.titleRow, TITLE_ROW_GAP_STYLE[kind], pressed && styles.pressed]}
+            >
               {placeholder ?? (
                 <>
                   {avatar ?? leading}

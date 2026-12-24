@@ -1,6 +1,6 @@
 import { useObserve, useValue } from '@legendapp/state/react';
 import { useCallback, type ReactElement } from 'react';
-import { View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
 import Animated, {
   useAnimatedRef,
   useScrollOffset,
@@ -15,8 +15,10 @@ import { useFabClearance } from '@/src/features/quick-actions';
 import { useScreenHeaderHeight } from '@/src/features/screen-header';
 import { useReportTabReady } from '@/src/observability/logging/hooks/navigation/useReportTabReady';
 
+import { CHANNEL_ROW_HEIGHT, SECTION_HEADER_HEIGHT } from '../constants';
 import { useChannelRows } from '../hooks/use-channel-rows';
 import type { ChannelFilter } from '../model/filter';
+import type { ChannelGroup } from '../model/layout';
 import { channelFilter$ } from '../state/filter-store';
 import { channelGroups$ } from '../state/rows-store';
 import { ChannelGroupView } from './channel-group';
@@ -49,13 +51,24 @@ const EMPTY: Record<
   },
 };
 
+/** How many groups, from the first, start within `height` of the top of the list. */
+function countOnScreen(groups: readonly ChannelGroup[], height: number): number {
+  let above = 0;
+  const first = groups.findIndex(group => {
+    if (above >= height) return true;
+    above += SECTION_HEADER_HEIGHT;
+    if (!group.isCollapsed) above += group.channelIds.length * CHANNEL_ROW_HEIGHT;
+    return false;
+  });
+  return first === -1 ? groups.length : first;
+}
+
 /**
  * The list is a plain scroller of groups rather than a virtualised flat list.
  *
  * A group folds by animating its own height, which needs the group to be a
  * component of its own with its rows inside it; a recycling list only knows
- * flat items. The set is the channels a person has joined, not the unbounded
- * conversation history DMs pages through, and collapsed groups mount no rows.
+ * flat items. Each group draws only its rows near the screen, see `Rows`.
  */
 export function ChannelsList({
   scrollOffset,
@@ -65,6 +78,8 @@ export function ChannelsList({
   const { isEmpty } = useChannelRows();
   const filter = useValue(channelFilter$);
   const groups = useValue(channelGroups$);
+  const { height } = useWindowDimensions();
+  const onScreen = countOnScreen(groups, height);
   const bottomInset = useFabClearance();
   // The header floats over the list, so the first row starts below it.
   const headerHeight = useScreenHeaderHeight();
@@ -107,8 +122,13 @@ export function ChannelsList({
         <View>
           <ChannelsFilterBar />
         </View>
-        {groups.map(group => (
-          <ChannelGroupView key={group.id} group={group} />
+        {groups.map((group, index) => (
+          <ChannelGroupView
+            key={group.id}
+            group={group}
+            startsOnScreen={index < onScreen}
+            scrollOffset={scrollOffset}
+          />
         ))}
         {showEmpty ? <ListEmpty {...EMPTY[filter]} /> : null}
       </Animated.ScrollView>

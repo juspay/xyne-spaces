@@ -9,8 +9,14 @@ import {
   prepareTrayDataForEvent,
   resolveReplyTarget,
 } from '../message/messageContext';
-import { clearMessageGroup, clearMessageGroupByNotificationId } from '../message/messageStore';
+import {
+  appendLocalBubble,
+  clearMessageGroup,
+  clearMessageGroupByNotificationId,
+} from '../message/messageStore';
+import { presentSilentAndroidGroup } from '../display/presentNotification';
 import { markAsRead, sendReply } from '../backend/chatActionsApi';
+import { Event as LogEvent, logger } from '@/src/utils/logger';
 import type { ParsedMessage } from '../types';
 import { handleSosTrayEvent } from '../sos';
 
@@ -136,6 +142,25 @@ async function clearAfterInteraction(message: ParsedMessage, cancelTray: boolean
   if (cancelTray) await cancelConversationTray(message.notificationId, message.storeKey);
 }
 
+// Android shows a reply as sending until its notification is redrawn. Redraw it with the text
+// that was not sent, so the user can see it failed and try again.
+async function showReplyFailed(message: ParsedMessage, text: string): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  const group = appendLocalBubble(message.storeKey, {
+    text: `Couldn't send: ${text}`,
+    timestamp: Date.now(),
+    person: { name: 'You' },
+  });
+  if (!group) return;
+  await presentSilentAndroidGroup({
+    notificationId: message.notificationId,
+    title: group.title || message.title,
+    ...(group.scopeType ? { scopeType: group.scopeType } : {}),
+    messages: group.messages,
+    trayData: message.rawData,
+  });
+}
+
 // User typed a reply on the notification.
 async function handleReply(message: ParsedMessage, input: string): Promise<void> {
   const text = input.trim();
@@ -148,7 +173,12 @@ async function handleReply(message: ParsedMessage, input: string): Promise<void>
 
   try {
     await sendReply(target, text);
-  } catch {
+  } catch (error) {
+    logger.warn(LogEvent.MESSAGE_SEND_FAILED, {
+      message: '[notification] Reply could not be sent',
+      error: error instanceof Error ? error.message : String(error),
+    });
+    await showReplyFailed(message, text);
     return; // keep the notification so the user can retry
   }
   await clearAfterInteraction(message, true);

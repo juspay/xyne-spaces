@@ -809,7 +809,8 @@ class NotificationService {
     }
 
     try {
-      await warmZeroFromNotification(ctx, target);
+      // Only this chat: a reply waits for this download, and the full lists are megabytes.
+      await warmZeroFromNotification(ctx, target, { scope: 'chat' });
     } catch {
       // Best-effort warm; swallow errors.
     }

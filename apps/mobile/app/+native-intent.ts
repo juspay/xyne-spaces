@@ -20,6 +20,20 @@ const ROOT_HANDLED_LINK_PATH = /^\/(?:[^/]+\/){0,2}(?:chat\/dir|call)\//;
 const RECORDING_LINK_PATH = /^\/(?:[^/]+\/){0,2}recordings\/?$/;
 const RECORDING_ACTION_PARAM = /[?&]action=(?:start|stop)\b/;
 
+// Screens that join a call as soon as they open (`native-call`, and `call/[callId]` in the
+// dashboard WebView). A link must never open them itself: real call links go through the root
+// handler to the pre-join screen. Matched anywhere in the decoded link, because Expo Router also
+// opens a link carried in a `__expo_url` query parameter.
+const CALL_SCREEN_LINK = /native-call|(?:^|[^\w-])call[/\\]/;
+
+function opensCallScreen(systemPath: string): boolean {
+  const decoded = systemPath.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) =>
+    String.fromCharCode(parseInt(hex, 16)),
+  );
+  // URL parsing drops tabs and line breaks, so drop them before matching too.
+  return CALL_SCREEN_LINK.test(decoded.replace(/[\t\n\r]/g, ''));
+}
+
 type CommunityIntentModule = typeof import('@/src/services/communityIntent');
 
 // Required lazily, only for community links: config and communityIntent pull in native modules
@@ -86,6 +100,10 @@ export function redirectSystemPath({ path }: { path: string; initial: boolean })
   }
 
   if (RECORDING_LINK_PATH.test(normalizedPath) && RECORDING_ACTION_PARAM.test(path)) {
+    return '';
+  }
+
+  if (opensCallScreen(path)) {
     return '';
   }
 

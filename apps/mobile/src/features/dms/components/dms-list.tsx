@@ -36,8 +36,13 @@ import { DmsFilterBar } from './dms-filter-bar';
 /** Space between the header and the first row. */
 const LIST_TOP_GAP = 12;
 
-/** Half a viewport of lead time before `onEndReached`. */
-const END_REACHED_THRESHOLD = 0.5;
+/**
+ * How many viewports from the end the next page is asked for.
+ *
+ * A page is about a viewport and a half of rows, so anything less lets a fast
+ * fling reach the end of what is loaded and stop there.
+ */
+const END_REACHED_THRESHOLD = 2;
 
 /** Enough placeholder rows to fill a phone screen while page 1 loads. */
 const INITIAL_SKELETON_ROWS = 10;
@@ -185,17 +190,24 @@ e
   }, [filter, hasLoadError, isEmpty, isLoading]);
 
   /**
-   * Below the last row: placeholders while the next page loads, and once
-   * there is nothing left to load, a quiet note pointing at the new-DM button
-   * instead of the list just stopping.
+   * Below the last row: placeholders for as long as there are more pages, and
+   * once there is nothing left to load, a quiet note pointing at the new-DM
+   * button instead of the list just stopping.
+   *
+   * The placeholders stay between pages rather than showing only while one
+   * loads. Taking them away as the new rows arrive makes the list shorter for a
+   * moment, which pulls the scroll position back and stops a fling. A list too
+   * short to scroll never asks for the next page, so it shows them only while
+   * one is loading.
    */
   const footer = useMemo(() => {
     if (order.length === 0) return null;
-    if (isLoadingMore) {
+    if (isLoadingMore || (hasMore && order.length >= INITIAL_SKELETON_ROWS)) {
       return (
         <DmListSkeleton
           rows={LOAD_MORE_SKELETON_ROWS}
           accessibilityLabel='Loading more conversations'
+          isPulsing={isLoadingMore}
         />
       );
     }

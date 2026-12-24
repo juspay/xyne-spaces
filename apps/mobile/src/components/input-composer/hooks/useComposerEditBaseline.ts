@@ -88,6 +88,7 @@ export function useComposerEditBaseline({
         }
       }
 
+      if (next === htmlRef.current) return;
       htmlRef.current = next;
       scheduleDraftPersist();
     },

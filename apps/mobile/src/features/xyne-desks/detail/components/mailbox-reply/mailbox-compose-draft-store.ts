@@ -11,27 +11,42 @@ export type MailboxComposeDraftSnapshot = {
   bcc: MailboxRecipient[];
 };
 
-function composeDraftKey(channelId: string): string {
-  return `mailbox-compose-draft:${channelId}`;
+function composeDraftKey(userId: string, channelId: string): string {
+  return `mailbox-compose-draft:${userId}:${channelId}`;
 }
 
-export function loadMailboxComposeDraft(channelId: string): MailboxComposeDraftSnapshot | null {
+export function loadMailboxComposeDraft(
+  userId: string,
+  channelId: string,
+): MailboxComposeDraftSnapshot | null {
   const key = channelId.trim();
-  if (!key) return null;
-  return getJson<MailboxComposeDraftSnapshot>(composeDraftKey(key));
+  if (!userId || !key) return null;
+  const draft = getJson<MailboxComposeDraftSnapshot>(composeDraftKey(userId, key));
+  if (draft) return draft;
+
+  // Older builds saved one draft per desk without its author. Whoever opens the desk
+  // first keeps it, so an update never loses a draft.
+  const legacyKey = `mailbox-compose-draft:${key}`;
+  const legacyDraft = getJson<MailboxComposeDraftSnapshot>(legacyKey);
+  if (legacyDraft) {
+    saveMailboxComposeDraft(userId, key, legacyDraft);
+    deleteKeys([legacyKey]);
+  }
+  return legacyDraft;
 }
 
 export function saveMailboxComposeDraft(
+  userId: string,
   channelId: string,
   draft: MailboxComposeDraftSnapshot,
 ): void {
   const key = channelId.trim();
-  if (!key) return;
-  setJson(composeDraftKey(key), draft);
+  if (!userId || !key) return;
+  setJson(composeDraftKey(userId, key), draft);
 }
 
-export function clearMailboxComposeDraft(channelId: string): void {
+export function clearMailboxComposeDraft(userId: string, channelId: string): void {
   const key = channelId.trim();
-  if (!key) return;
-  deleteKeys([composeDraftKey(key)]);
+  if (!userId || !key) return;
+  deleteKeys([composeDraftKey(userId, key)]);
 }

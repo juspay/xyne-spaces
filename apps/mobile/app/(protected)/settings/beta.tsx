@@ -15,11 +15,9 @@ import {
 } from '@/src/flags';
 import { haptics } from '@/src/utils/haptics';
 
-// Chat v3 is left out of the Beta screen while the app launches with the classic
-// design. The flag itself stays in the registry; add it back here to offer it again.
-const HIDDEN_BETA_FLAGS: ReadonlySet<FlagKey> = new Set<FlagKey>([
-  'chat.v3',
-]);
+// Chat v3 is not ready to try. The flag itself stays in the registry; remove it
+// from here to offer it again.
+const HIDDEN_BETA_FLAGS: ReadonlySet<FlagKey> = new Set<FlagKey>(['chat.v3']);
 const flags = betaFlags().filter(flag => !HIDDEN_BETA_FLAGS.has(flag.key));
 
 export default function BetaSettingsScreen(): ReactElement {
@@ -47,8 +45,8 @@ export default function BetaSettingsScreen(): ReactElement {
   return (
     <SettingsScreen title='Beta'>
       <Text className='px-1 pb-2 pt-6 text-[13px]' style={{ color: description }}>
-        Unfinished work, off by default. Changing {FLAGS['ui.shell'].label} restarts the app screen;
-        the others apply in place.
+        Turn off {FLAGS['ui.shell'].label} to go back to the old design. This restarts the app
+        screen; the others apply in place.
       </Text>
 
       {flags.length === 0 ? (

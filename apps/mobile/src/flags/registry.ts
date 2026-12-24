@@ -30,9 +30,9 @@ export type FlagDefinition = {
 
 export const FLAGS = {
   'ui.shell': {
-    label: 'New navigation',
-    description: 'The new bottom bar in place of the swipeable pager.',
-    default: false,
+    label: 'New design',
+    description: 'The redesigned app. Turn this off to go back to the old design.',
+    default: true,
     removeBy: '2026-12-31',
     // Picks the (tabs) or (spaces) navigator.
     remountsShell: true,
@@ -46,7 +46,7 @@ export const FLAGS = {
   'ui.dms': {
     label: 'New DMs screen',
     description: 'The redesigned conversation list, in place of the classic one.',
-    default: false,
+    default: true,
     removeBy: '2026-12-31',
     // The new screen has no in-header search field; search lives in the new
     // bottom bar. Inside the classic shell there is no such bar, so search
@@ -56,7 +56,7 @@ export const FLAGS = {
   'ui.channels': {
     label: 'New Channels screen',
     description: 'The redesigned channel list with sections, in place of the classic one.',
-    default: false,
+    default: true,
     removeBy: '2026-12-31',
     // Same reason as the DMs screen: search lives in the new bottom bar.
     requires: 'ui.shell',
@@ -64,7 +64,7 @@ export const FLAGS = {
   'ui.activity': {
     label: 'New Activity screen',
     description: 'The redesigned activity feed, in place of the classic one.',
-    default: false,
+    default: true,
     removeBy: '2026-12-31',
     // Same reason as the DMs screen: search lives in the new bottom bar.
     requires: 'ui.shell',
@@ -73,7 +73,7 @@ export const FLAGS = {
     label: 'New Bookmarks screen',
     description:
       'Saved messages, reminders and completed ones in three tabs, in place of the classic list.',
-    default: false,
+    default: true,
     removeBy: '2027-03-31',
     // Same reason as the DMs screen: search lives in the new bottom bar.
     requires: 'ui.shell',
@@ -81,7 +81,7 @@ export const FLAGS = {
   'ui.calls': {
     label: 'New Calls screen',
     description: 'The redesigned Calls tab, with full screens to start, schedule and join calls.',
-    default: false,
+    default: true,
     removeBy: '2027-03-31',
     // Same reason as the DMs screen: search lives in the new bottom bar.
     requires: 'ui.shell',
@@ -90,7 +90,7 @@ export const FLAGS = {
     label: 'New Threads screen',
     description:
       'Threads as cards with their first message and newest replies, what is new since you last read set apart.',
-    default: false,
+    default: true,
     removeBy: '2027-03-31',
     // Same reason as the DMs screen: search lives in the new bottom bar.
     requires: 'ui.shell',
@@ -99,7 +99,7 @@ export const FLAGS = {
     label: 'New Drafts & Sent screen',
     description:
       'Drafts with Twin suggestions, scheduled and sent messages in three tabs, in place of the classic list.',
-    default: false,
+    default: true,
     removeBy: '2027-03-31',
     // Same reason as the DMs screen: search lives in the new bottom bar.
     requires: 'ui.shell',
@@ -108,7 +108,7 @@ export const FLAGS = {
     label: 'New Recordings screen',
     description:
       'Recordings by day in All, Personal and In threads tabs, recording from the list, and a detail screen whose transcript follows playback.',
-    default: false,
+    default: true,
     removeBy: '2027-03-31',
     requires: 'ui.shell',
   },
@@ -116,19 +116,21 @@ export const FLAGS = {
     label: 'New channel creation',
     description:
       'Create a channel on full screens, picking people first, in place of the bottom sheet.',
-    default: false,
+    default: true,
     removeBy: '2027-03-31',
+    requires: 'ui.shell',
   },
   'ui.newMessage': {
     label: 'New message screens',
     description: 'Start a DM or a group on full screens, in place of the bottom sheet.',
-    default: false,
+    default: true,
     removeBy: '2027-03-31',
+    requires: 'ui.shell',
   },
   'ui.conversation': {
     label: 'New conversation screen',
     description: 'The redesigned channel and thread screens, in place of the classic ones.',
-    default: false,
+    default: true,
     removeBy: '2026-12-31',
     // The new room header has no in-chat search field of its own yet; it
     // ships with the new shell like the other redesigned screens.
@@ -139,8 +141,9 @@ export const FLAGS = {
   'ui.search': {
     label: 'New search',
     description: 'The redesigned search screen, in place of the classic one.',
-    default: false,
+    default: true,
     removeBy: '2027-03-31',
+    requires: 'ui.shell',
   },
   'search.nativeRank': {
     label: 'Search: native ranking',

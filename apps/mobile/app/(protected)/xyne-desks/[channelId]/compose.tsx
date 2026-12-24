@@ -33,6 +33,7 @@ function paramString(value: string | string[] | undefined): string {
 export default function MailboxComposeScreen(): ReactElement {
   const router = useRouter();
   const { user, workspaceSessionKey } = useAuth();
+  const userId = user?.user_id ?? '';
   const users = useUsers();
   const [isSending, setIsSending] = useState(false);
   const composeIdRef = useRef(uuidv4());
@@ -64,8 +65,8 @@ export default function MailboxComposeScreen(): ReactElement {
   );
 
   const savedComposeDraft = useMemo(
-    () => (channelId ? loadMailboxComposeDraft(channelId) : null),
-    [channelId],
+    () => (channelId ? loadMailboxComposeDraft(userId, channelId) : null),
+    [channelId, userId],
   );
 
   const defaultCcKey = useMemo(() => {
@@ -110,7 +111,7 @@ export default function MailboxComposeScreen(): ReactElement {
         });
 
         clearTicketsPaintCache(workspaceSessionKey, channelId);
-        clearMailboxComposeDraft(channelId);
+        clearMailboxComposeDraft(userId, channelId);
         showMessageToast(response.warning || 'Email sent');
 
         const nextChannelId = response.channelId || channelId;
@@ -134,7 +135,7 @@ export default function MailboxComposeScreen(): ReactElement {
         setIsSending(false);
       }
     },
-    [channelId, isSending, router, workspaceSessionKey],
+    [channelId, isSending, router, userId, workspaceSessionKey],
   );
 
   return (

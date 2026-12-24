@@ -71,7 +71,8 @@ export const lotusStorage = {
     if (isHandoffKey(key)) {
       return recordHandoffOp('get', key, () => handoffMmkv.getBoolean(key));
     }
-    return readCacheThenHandoff(key).boolean;
+    // Read as a boolean first: read as a string, a saved `false` comes back as ''.
+    return cacheMmkv.getBoolean(key) ?? readCacheThenHandoff(key).boolean;
   },
 
   getNumber(key: string): number | undefined {

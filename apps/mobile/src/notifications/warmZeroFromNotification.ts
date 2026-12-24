@@ -320,9 +320,8 @@ async function persistThreadConversationEntityJob(
  * writer reads the existing shadow, extracts a watermark from its stored rows,
  * fetches only rows newer than it, merges into the stored list, and writes
  * back — so each notification incrementally advances the merged snapshot.
- * A foreground tap can pass `scope: 'chat'` to hydrate only the destination
- * channel/thread; the default `scope: 'full'` keeps the background startup
- * warm unchanged.
+ * `scope: 'chat'` hydrates only the destination channel/thread; the default
+ * `scope: 'full'` also refreshes the startup lists.
  */
 export async function warmZeroFromNotification(
   ctx: WarmUserContext,
