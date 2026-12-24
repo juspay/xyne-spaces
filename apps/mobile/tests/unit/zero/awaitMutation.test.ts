@@ -24,9 +24,10 @@ describe('awaitMutation', () => {
     );
   });
 
-  it('swallows a transient (zero) client error without throwing', async () => {
-    await assert.doesNotReject(
+  it('throws when Zero refuses the write because it is offline', async () => {
+    await assert.rejects(
       awaitMutation(makeMutation({ type: 'error', error: { type: 'zero' } }, { type: 'success' })),
+      { name: 'AppMutationError', message: "You're offline." },
     );
   });
 
@@ -115,19 +116,17 @@ describe('subscribeMutationRestore', () => {
     assert.deepEqual(settled, ['app-error']);
   });
 
-  it('never restores for a transient client error and does not call onSettled', async () => {
-    let restored = 0;
+  it('restores with the offline hint when Zero refuses the write', async () => {
+    const hints: string[] = [];
     const settled: string[] = [];
     subscribeMutationRestore(
       makeMutation({ type: 'error', error: { type: 'zero' } }, { type: 'success' }),
-      () => {
-        restored += 1;
-      },
+      hint => hints.push(hint),
       result => settled.push(result),
     );
     await flush();
-    assert.equal(restored, 0);
-    assert.deepEqual(settled, []);
+    assert.deepEqual(hints, ["You're offline."]);
+    assert.deepEqual(settled, ['app-error']);
   });
 
   it('restores at most once when both halves report a non-transient error', async () => {
