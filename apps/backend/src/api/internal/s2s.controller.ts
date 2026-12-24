@@ -5,7 +5,7 @@ import { ContractError, controller } from '@/framework/api';
 import { coerceTwinReplyDraft } from '@/services/twinReplyDraftService';
 import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
-import { clawService } from './clawService';
+import { clawService, clawSignedBody } from './clawService';
 import {
   checkConversationAccessForNamedUser,
   handleAutoDraftClawCallbackInChannelWorkspace,
@@ -95,7 +95,7 @@ export const internalCallAiClawCallback = controller(api.internal.callAiClawCall
  * POST /internal/claw/brain-build-ended { userId, workspaceId }: the person's brain build run ended.
  * The batch it left unfinished is stopped now (services/brain/brainWrites.ts endBuildRun).
  */
-export const internalBrainBuildEnded = controller(api.internal.brainBuildEnded, clawOptions, async ({ body }) => {
+export const internalBrainBuildEnded = controller(api.internal.brainBuildEnded, clawSignedBody, async ({ body }) => {
   if (!config.vespa.brainIngestEnabled) throw new ContractError(404, { error: 'Not found' });
   const ended = await endBuildRunInWorkspace(body.userId, body.workspaceId, body.runStartedAt, body.stoppedByPerson);
   if (!ended) throw new ContractError(404, { error: 'User not found in this workspace' });
@@ -103,7 +103,7 @@ export const internalBrainBuildEnded = controller(api.internal.brainBuildEnded, 
 });
 
 /** POST /internal/claw/brain-retry-given-up { userId, workspaceId }: the sources given up on wait for the next Build all again. */
-export const internalBrainRetryGivenUp = controller(api.internal.brainRetryGivenUp, clawOptions, async ({ body }) => {
+export const internalBrainRetryGivenUp = controller(api.internal.brainRetryGivenUp, clawSignedBody, async ({ body }) => {
   if (!config.vespa.brainIngestEnabled) throw new ContractError(404, { error: 'Not found' });
   const retried = await retryGivenUpInWorkspace(body.userId, body.workspaceId);
   if (retried === null) throw new ContractError(404, { error: 'User not found in this workspace' });

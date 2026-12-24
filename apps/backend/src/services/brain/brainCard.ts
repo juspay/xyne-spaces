@@ -40,15 +40,16 @@ export async function sendBrainCard(ownerUserId: string, workspaceId: string): P
     const url = brainCardUrl();
     // Spaces lets the Brain agent post only with its note; claw-auth keeps this one for the card's later redraws.
     const note = personBotNote({ id: ownerUserId, workspaceId });
+    const body = JSON.stringify({ spacesUserId: ownerUserId, workspaceId, countedAt, ...status });
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...serviceAuthHeaders('xyne-claw-auth', 'POST', url), ...(note ? { [BOT_NOTE_HEADER]: note } : {}) },
-      body: JSON.stringify({ spacesUserId: ownerUserId, workspaceId, countedAt, ...status }),
+      headers: { 'Content-Type': 'application/json', ...serviceAuthHeaders('xyne-claw-auth', 'POST', url, body), ...(note ? { [BOT_NOTE_HEADER]: note } : {}) },
+      body,
       signal: AbortSignal.timeout(CARD_TIMEOUT_MS),
     });
     if (!res.ok) {
-      const body = (await res.text().catch(() => '')).slice(0, 300);
-      logger.warn('[brain] brain card not posted', { ownerUserId, workspaceId, status: res.status, body });
+      const answer = (await res.text().catch(() => '')).slice(0, 300);
+      logger.warn('[brain] brain card not posted', { ownerUserId, workspaceId, status: res.status, body: answer });
     }
   } catch (error) {
     logger.warn('[brain] brain card request failed', {

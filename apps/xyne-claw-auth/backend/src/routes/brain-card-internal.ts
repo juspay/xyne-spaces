@@ -5,13 +5,14 @@
  * gaveUp?, gaveUpCount?, countedAt? }, sent by the Spaces backend (services/brain/brainCard.ts) whenever
  * the person's brain items change (services/brain/brainCardStatus.ts says what each field means).
  * Mounted under requireSpacesService: the caller is the Spaces backend, proven by its signed
- * service assertion. Off (404) unless ENABLE_BRAIN_INGEST is on here too.
+ * service assertion, which must sign the body too: it names whose card this is. Off (404) unless ENABLE_BRAIN_INGEST is on here too.
  */
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { guard } from "../acl/guard.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
+import { signedBody } from "../lib/service-assertion.js";
 import { BrainCardBusyError, brainCardEnabled, upsertBrainCard } from "../lib/brain-card.js";
 
 const log = createLogger("brain-card-internal");
@@ -50,6 +51,11 @@ export const brainCardInternalRouter = Router();
 brainCardInternalRouter.post("/", guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
   if (!brainCardEnabled()) {
     res.status(404).json({ success: false, error: "Not found" });
+    return;
+  }
+  if (!signedBody(req)) {
+    log.warn("[brain-card-internal] refused: the caller did not sign this body");
+    res.status(401).json({ success: false, error: "Unauthorized" });
     return;
   }
   const body = BrainCardBody.safeParse(req.body);

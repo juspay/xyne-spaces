@@ -10,8 +10,9 @@
  *   - is bound to one request: `htm` (method) and `htu` (path) must match.
  *
  * Header `x-service-assertion: <JWT>`, typ "xyne-service+jwt", ES256, kid.
- * Claims { iss <service>, aud <service>, iat, exp, jti, htm, htu, qh }: `qh` (SHA-256 hex of the
- * query string) binds a query when the request has one, so facts sent in it are signed.
+ * Claims { iss <service>, aud <service>, iat, exp, jti, htm, htu, qh, bh }: `qh` (SHA-256 hex of the
+ * query string) binds a query when the request has one, so facts sent in it are signed. `bh` (SHA-256
+ * hex of the body as sent) binds a body: a call that names a person or a workspace in it has one.
  *
  * It proves only which service is calling. It never names a user: user-scoped
  * work goes through agent app tokens (claw/agentApps.ts) or delegation tokens.
@@ -50,6 +51,8 @@ declare global {
   }
 }
 
+const sha256Hex = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');
+
 /** Path the assertion must name: the request path without query string. */
 function requestPath(req: Request): string {
   return (req.originalUrl || req.url || '').split('?')[0] ?? '';
@@ -68,14 +71,15 @@ type AssertionResult = { ok: true; iss: ServiceName; kid: string; jti: string } 
 
 /**
  * Checks a request's service assertion: one of `allow` signed it, for this method and path, once.
- * `singleUse: false` makes no Redis claim, for a read-only route that is called often.
+ * `singleUse: false` makes no Redis claim, for a read-only route that is called often. `signedBody`, the body as
+ * received: the assertion must have signed exactly it (`bh`).
  */
 export async function verifyServiceAssertion(
   header: string | string[] | undefined,
   method: string,
   path: string,
   allow: ServiceName[],
-  { singleUse = true }: { singleUse?: boolean } = {}
+  { singleUse = true, signedBody }: { singleUse?: boolean; signedBody?: Buffer } = {}
 ): Promise<AssertionResult> {
   const raw = (Array.isArray(header) ? header[0] : header) ?? '';
   // The issuer picks which key set to verify with; it is then checked as a signed claim.
@@ -99,6 +103,10 @@ export async function verifyServiceAssertion(
   const jti = typeof payload.jti === 'string' ? payload.jti : '';
   if (!jti || payload.htm !== method || payload.htu !== path) {
     logger.warn('[ServiceAuth] assertion not bound to this request', { iss, method, path });
+    return { ok: false, status: 401 };
+  }
+  if (signedBody && payload.bh !== sha256Hex(signedBody)) {
+    logger.warn('[ServiceAuth] assertion does not sign this body', { iss, method, path });
     return { ok: false, status: 401 };
   }
   if (!singleUse) return { ok: true, iss, kid: String(h.kid), jti };
@@ -136,9 +144,10 @@ export const authenticateClawService = authenticateService('xyne-claw-auth');
 
 /**
  * A one-shot assertion from Spaces to `aud`, or undefined when Spaces has no signing key for it. `path`
- * may carry a query: it is bound by its hash (`qh`), the path without it (`htu`).
+ * may carry a query: it is bound by its hash (`qh`), the path without it (`htu`). `body`, exactly as it is
+ * sent, is bound by its hash too (`bh`).
  */
-export function signServiceAssertion(aud: ServiceName, method: string, path: string): string | undefined {
+export function signServiceAssertion(aud: ServiceName, method: string, path: string, body?: string): string | undefined {
   const now = Math.floor(Date.now() / 1000);
   const at = path.indexOf('?');
   const query = at === -1 ? '' : path.slice(at + 1);
@@ -152,16 +161,17 @@ export function signServiceAssertion(aud: ServiceName, method: string, path: str
       jti: randomUUID(),
       htm: method.toUpperCase(),
       htu: at === -1 ? path : path.slice(0, at),
-      ...(query ? { qh: createHash('sha256').update(query).digest('hex') } : {}),
+      ...(query ? { qh: sha256Hex(query) } : {}),
+      ...(body !== undefined ? { bh: sha256Hex(body) } : {}),
     },
     SERVICE_ASSERTION_TYP
   );
 }
 
-/** Headers proving Spaces is calling `url` (its path and query) with `method`. Throws when Spaces can't sign (fail closed). */
-export function serviceAuthHeaders(aud: ServiceName, method: string, url: string): Record<string, string> {
+/** Headers proving Spaces is calling `url` (its path and query) with `method`, and sent `body` if given. Throws when Spaces can't sign (fail closed). */
+export function serviceAuthHeaders(aud: ServiceName, method: string, url: string, body?: string): Record<string, string> {
   const path = /^https?:\/\//i.test(url) ? (({ pathname, search }) => `${pathname}${search}`)(new URL(url)) : url;
-  const token = signServiceAssertion(aud, method, path);
+  const token = signServiceAssertion(aud, method, path, body);
   if (!token) throw new Error('Spaces signing key not configured (CLAW_DELEGATION_PRIVATE_KEY); cannot call ' + aud);
   return { [SERVICE_ASSERTION_HEADER]: token };
 }

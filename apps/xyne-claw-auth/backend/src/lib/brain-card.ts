@@ -443,15 +443,16 @@ interface BuildEndedReport {
 /** Waits before telling Spaces again that a build ended (it may be restarting). */
 const REPORT_RETRY_MS = [1_000, 4_000];
 
-/** POST to the Spaces backend as this service (its service assertion). */
-async function postToSpaces(path: string, body: Record<string, unknown>): Promise<Response> {
+/** POST to the Spaces backend as this service: its service assertion signs the body too, which names the person. */
+async function postToSpaces(path: string, fields: Record<string, unknown>): Promise<Response> {
   const url = new URL(path, `${CONFIG.spacesInternalUrl.replace(/\/+$/, "")}/`);
+  const body = JSON.stringify(fields);
   return internalFetch(
     url.toString(),
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url.pathname) },
-      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url.pathname, body) },
+      body,
     },
     { timeoutMs: 20_000 },
   );
