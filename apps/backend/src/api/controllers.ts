@@ -263,7 +263,7 @@ export { convertOfficeToPdf } from '@/api/office-conversion/office-conversion.co
 export { executeFlowAction } from '@/apps/controllers/flowController';
 export { conversationController } from '@/controllers/conversationController';
 export { multiPullRequestController } from '@/controllers/multiPullRequestController';
-export { clawAgentAppToken, clawAgentDirectoryGroups, clawAgentDirectoryUser, clawAgentDirectoryUsers, clawAgentPasskeyVouch, clawAgentPersonBotNote, clawAgentUserBinding } from '@/api/claw-agents/claw-agents.controller';
+export { clawAgentAppToken, clawAgentDirectoryGroups, clawAgentDirectoryUser, clawAgentDirectoryUsers, clawAgentPasskeyVouch, clawAgentWebOrigin, clawAgentPersonBotNote, clawAgentUserBinding } from '@/api/claw-agents/claw-agents.controller';
 export { initiateCall, joinCall, leaveCall } from '@/api/calls/calls.controller';
 export { callRoutingBackfillRun, callRoutingBackfillStatus } from '@/api/admin/call-routing-backfill.controller';
 export { activateWorkflow, approveWorkflow, createTriggerDraft, createWorkflow, createWorkflowFolder, deactivateWorkflow, deleteTriggerDraft, deleteWorkflow, deleteWorkflowFolder, getWorkflow, getWorkflowFolder, listMyTriggerDrafts, listPendingWorkflows, listTriggerDrafts, listWorkflowFolders, listWorkflows, moveWorkflowsBatch, rejectWorkflow, runTriggerDraft, triggerWorkflowManually, updateTriggerDraft, updateWorkflow, updateWorkflowFolder, validateWorkflow, workflowCapabilities, workflowCounts, workflowLastRuns } from '@/api/workflows-v2/workflows.controller';

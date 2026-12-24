@@ -673,6 +673,7 @@ export const auth = defineAuth(api, {
     user: 'claw-service',
     groups: 'claw-service',
     passkeyVouch: 'session',
+    webOrigin: 'session',
     clawUserBinding: 'claw-session',
     botNote: 'claw-session',
   },

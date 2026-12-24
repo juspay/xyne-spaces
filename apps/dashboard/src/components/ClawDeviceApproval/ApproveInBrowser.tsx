@@ -1,6 +1,7 @@
 import { ReactElement, useEffect, useRef, useState } from 'react';
 import { cn } from '@/utils/classNames';
 import { Button } from '@/components/ui/Button';
+import { Dialog } from '@/components/ui/Dialog';
 import { startDesktopApproval, type DesktopApproval } from '@/services/claw/clawDevice';
 import { useCopyButton } from '@/hooks/useCopyButton';
 import type { ClawDeviceApprovalProps } from './ClawDeviceApproval.types';
@@ -15,7 +16,7 @@ const STOPPED: Partial<Record<Step, string>> = {
 
 /**
  * Approve the desktop app, which can't use passkeys, in the user's browser: opens the approval
- * page there and shows the code to type on it, then waits until the app is approved.
+ * page there and shows the code to type on it in a dialog, then waits until the app is approved.
  */
 export function ApproveInBrowser({
   onApproved,
@@ -75,46 +76,7 @@ export function ApproveInBrowser({
     return <p className={cn('mt-2 text-xs text-muted-foreground', className)}>{doneText}</p>;
   }
 
-  if (step === 'waiting' && approval) {
-    return (
-      <div className={cn('mt-2 flex flex-col gap-2 text-xs text-muted-foreground', className)}>
-        <p>Type this code on the page that opened in your browser, then use your passkey.</p>
-        <p className='select-text font-mono text-xl font-semibold tracking-widest text-foreground'>
-          {`${approval.code.slice(0, 4)}-${approval.code.slice(4)}`}
-        </p>
-        <div className='flex flex-wrap items-center gap-2'>
-          <Button
-            size='sm'
-            variant='outline'
-            onClick={() => openPage(approval.link)}
-            data-track-category='ask-ai'
-            data-track-name='CLAW_APPROVE_APP_OPEN_PAGE'
-          >
-            Open the page again
-          </Button>
-          <Button
-            size='sm'
-            variant='ghost'
-            onClick={() => copy(approval.link)}
-            data-track-category='ask-ai'
-            data-track-name='CLAW_APPROVE_APP_COPY_LINK'
-          >
-            {copied ? 'Copied' : 'Copy link'}
-          </Button>
-          <Button
-            size='sm'
-            variant='ghost'
-            onClick={cancel}
-            data-track-category='ask-ai'
-            data-track-name='CLAW_APPROVE_APP_CANCEL'
-          >
-            Cancel
-          </Button>
-        </div>
-        <p>Your passkey is in another browser? Copy the link and open it there.</p>
-      </div>
-    );
-  }
+  const waitingForCode = step === 'waiting' && !!approval;
 
   return (
     <div className={cn('mt-2 flex flex-col gap-2', className)}>
@@ -122,14 +84,73 @@ export function ApproveInBrowser({
       <div>
         <Button
           size='sm'
-          disabled={step === 'busy'}
+          disabled={step === 'busy' || waitingForCode}
           onClick={() => void start()}
           data-track-category='ask-ai'
           data-track-name='CLAW_APPROVE_APP'
         >
-          {step === 'busy' ? 'One moment…' : label}
+          {step === 'busy' || waitingForCode ? 'One moment…' : label}
         </Button>
       </div>
+      {approval && (
+        <Dialog
+          open={waitingForCode}
+          onOpenChange={open => !open && cancel()}
+          // Clicking back into the app from the browser must not end the wait.
+          onPointerDownOutside={event => event.preventDefault()}
+          title='Approve this app in your browser'
+          description='Type the code on the page that opened, then use your passkey.'
+          mobileVariant='dialog'
+          className='w-[calc(100vw-2rem)] max-w-sm'
+        >
+          <div className='flex flex-col gap-4 p-5 text-sm'>
+            <div className='flex flex-col gap-1'>
+              <h2 className='text-base font-semibold text-foreground'>
+                Approve this app in your browser
+              </h2>
+              <p className='text-muted-foreground'>
+                Type this code on the page that opened, then use your passkey.
+              </p>
+            </div>
+            <p className='select-text rounded-md border border-border bg-muted/40 py-3 text-center font-mono text-2xl font-semibold tracking-widest text-foreground'>
+              {`${approval.code.slice(0, 4)}-${approval.code.slice(4)}`}
+            </p>
+            <p className='text-xs text-muted-foreground'>
+              Your passkey is in another browser? Copy the link and open it there.
+            </p>
+            <div className='flex flex-wrap items-center justify-end gap-2'>
+              <Button
+                size='sm'
+                variant='ghost'
+                className='mr-auto'
+                onClick={cancel}
+                data-track-category='ask-ai'
+                data-track-name='CLAW_APPROVE_APP_CANCEL'
+              >
+                Cancel
+              </Button>
+              <Button
+                size='sm'
+                variant='ghost'
+                onClick={() => copy(approval.link)}
+                data-track-category='ask-ai'
+                data-track-name='CLAW_APPROVE_APP_COPY_LINK'
+              >
+                {copied ? 'Copied' : 'Copy link'}
+              </Button>
+              <Button
+                size='sm'
+                variant='outline'
+                onClick={() => openPage(approval.link)}
+                data-track-category='ask-ai'
+                data-track-name='CLAW_APPROVE_APP_OPEN_PAGE'
+              >
+                Open page again
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }
