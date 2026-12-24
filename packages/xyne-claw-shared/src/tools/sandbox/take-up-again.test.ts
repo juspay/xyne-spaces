@@ -177,13 +177,17 @@ it.each([["none", false], ["", true]])("a sandbox with less time left than a lon
 async function clone() {
   const { checkoutAgainCommand, unpushedWorkCommand } = await newProcess();
   const dir = mkdtempSync(join(tmpdir(), "take-up-"));
-  const sh = (cmd: string) => execFileSync("bash", ["-c", cmd], { cwd: dir, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const sh = (cmd: string) => execFileSync("bash", ["-c", cmd], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   const commit = (where: string, text: string) => sh(`cd ${where} && git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m ${text}`);
+  // What a push from `where` leaves on origin: origin fetches the branches itself, so nothing is pushed.
+  const publish = (where: string, ...branches: string[]) => sh(`git -C origin.git fetch -q ../${where} ${branches.map((b) => `+${b}:${b}`).join(" ")}`);
   sh("git init -q --bare -b main origin.git && git init -q -b main other");
   commit("other", "one");
-  sh("cd other && git remote add origin ../origin.git && git branch dev && git push -q origin main dev && cd .. && git clone -q --single-branch origin.git app");
+  sh("git -C other branch dev");
+  publish("other", "main", "dev");
+  sh("git clone -q --single-branch origin.git app");
   return {
-    sh, commit,
+    sh, commit, publish,
     checkout: (branch: string, base = "main") => sh(checkoutAgainCommand(`${dir}/app`, branch, base, "main")).split("\n").filter(Boolean),
     log: (branch: string) => sh(`cd app && git log --format=%s ${branch}`).split("\n"),
     work: () => { try { return sh(unpushedWorkCommand([`${dir}/app`])); } catch { return ""; } },
@@ -191,22 +195,22 @@ async function clone() {
 }
 
 it("checking a branch out again keeps the sandbox's own commits, and takes origin's when it has none", async () => {
-  const { sh, commit, checkout, log } = await clone();
+  const { commit, publish, checkout, log } = await clone();
   expect(checkout("feature")).toEqual([]);
   commit("app", "mine");
   expect(checkout("feature")).toEqual(["kept feature"]);
-  sh("cd app && git push -q origin feature");
+  publish("app", "feature");
   commit("app", "more");
   expect(checkout("feature")).toEqual(["kept feature"]);
   expect(log("feature")).toEqual(["more", "mine", "one"]);
 }, 30_000);
 
 it("a branch rewritten on origin is taken, unless the sandbox added to it: then they are said to differ", async () => {
-  const { sh, commit, checkout, log } = await clone();
+  const { sh, commit, publish, checkout, log } = await clone();
   const rewrite = (text: string) => {
     sh("cd other && git checkout -q -B feature main");
     commit("other", text);
-    sh("cd other && git push -q -f origin feature");
+    publish("other", "feature");
   };
   rewrite("first");
   checkout("feature");
@@ -220,7 +224,7 @@ it("a branch rewritten on origin is taken, unless the sandbox added to it: then 
 }, 30_000);
 
 it("a new branch is cut from the sandbox's own commits on its base, but from origin's default branch", async () => {
-  const { sh, commit, checkout, log, work } = await clone();
+  const { sh, commit, publish, checkout, log, work } = await clone();
   checkout("dev");
   commit("app", "mine");
   checkout("feature", "dev");
@@ -228,7 +232,7 @@ it("a new branch is cut from the sandbox's own commits on its base, but from ori
   checkout("main");
   commit("app", "stray");
   const stray = sh("cd app && git rev-parse --short HEAD");
-  sh("cd app && git push -q origin dev feature");
+  publish("app", "dev", "feature");
   expect(checkout("other-feature", "main")).toEqual([`saved main refs/claw/dropped/main-${stray}`]);
   expect(log("other-feature")).toEqual(["one"]);
   expect(log(`refs/claw/dropped/main-${stray}`)).toEqual(["stray", "one"]);
@@ -236,7 +240,7 @@ it("a new branch is cut from the sandbox's own commits on its base, but from ori
 }, 30_000);
 
 it("knows whether a sandbox holds work that origin doesn't have", async () => {
-  const { sh, commit, checkout, work } = await clone();
+  const { sh, commit, publish, checkout, work } = await clone();
   checkout("feature");
   expect(work()).toBe("none");
   sh("touch app/new");
@@ -244,7 +248,7 @@ it("knows whether a sandbox holds work that origin doesn't have", async () => {
   sh("rm app/new");
   commit("app", "mine");
   expect(work()).toBe("");
-  sh("cd app && git push -q origin feature");
+  publish("app", "feature");
   expect(work()).toBe("none");
   sh("cd app && git worktree add -q --detach ../tree");
   expect(work()).toBe("none");
