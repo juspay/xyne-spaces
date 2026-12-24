@@ -22,7 +22,10 @@ import { ArrowUpRight, Sparkles } from 'lucide-react';
 import { differenceInCalendarDays, format, isToday, isYesterday, parse } from 'date-fns';
 
 import Dialog from '../../ui/Dialog';
-import { AskAIAvailabilityContext } from '../../../contexts/AskAIAvailabilityContext';
+import {
+  AskAIAvailabilityContext,
+  type AskAIAvailability,
+} from '../../../contexts/AskAIAvailabilityContext';
 import { RelatedContextAvailabilityContext } from '../../../contexts/RelatedContextAvailabilityContext';
 import { getAllChannels } from '../../../hooks/useChannels';
 import { holdAskAIClosed } from '../../../machines/xyneAIMachine';
@@ -44,6 +47,8 @@ const rowId = (item: RelatedItem): string => `related-row-${item.id.replace(/[^\
 
 /** Same column the Activity list sits in. */
 const LIST_WIDTH_PX = 340;
+
+const NO_ASK_AI: AskAIAvailability = { available: false };
 
 /**
  * The pane for an item. A recorded meeting (a HEADLESS call — the only kind the
@@ -553,7 +558,7 @@ export function RelatedContextDialog({
               {panel ? (
                 // A second assistant opening from inside the popup would stack a
                 // panel behind a modal; the screens shown here leave Ask AI out.
-                <AskAIAvailabilityContext.Provider value={false}>
+                <AskAIAvailabilityContext.Provider value={NO_ASK_AI}>
                   <RelatedContextAvailabilityContext.Provider value={false}>
                     <SearchResultsSidePanel
                       panel={panel}
