@@ -88,8 +88,7 @@ export type FlowDefinitionLike = {
 };
 
 export type FlowJsonPart =
-  | { type: 'flow'; definition: FlowDefinitionLike }
-  | { type: 'html'; html: string };
+  { type: 'flow'; definition: FlowDefinitionLike } | { type: 'html'; html: string };
 
 export type FlowEmojiReference = {
   id: string;
