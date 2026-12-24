@@ -647,6 +647,9 @@ const envSchema = Joi.object({
   // Worker deployment only: sent, with the job's queue name, by calls made from jobs that carry no
   // scope token (repeatable and poll jobs).
   ENC_LEGACY_S2S_KEY: Joi.string().allow('').default(''),
+  // Queued jobs without a scope token (queues/jobScopeHooks.ts), while ENABLE_DB_ENCRYPTION is on: `log` lets them
+  // through and logs each queue once an hour; `enforce` refuses them, except on the queues listed there.
+  ENC_SCOPE_JOB_TOKENS: Joi.string().valid('off', 'log', 'enforce').default('log'),
   ENCRYPTION_SERVICE_URL: Joi.string().uri().default('http://localhost:3012'),
   ENCRYPTION_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1).default(5000),
   // The transit proxies (and the encryption service) are deployed. true:
@@ -1617,7 +1620,8 @@ export const config = {
   internal: {
     encryptionS2sKey: envVars.ENC_S2S_KEY as string,
     encryptionScopeSigningKey: envVars.ENC_SCOPE_SIGNING_KEY as string,
-    legacyS2sKey: envVars.ENC_LEGACY_S2S_KEY as string,
+    legacyS2sKey: envVars.ENC_LEGACY_S2S_KEY as string, // gitleaks:allow (an env var name, not a value)
+    scopeJobTokens: envVars.ENC_SCOPE_JOB_TOKENS as 'off' | 'log' | 'enforce',
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,
     transcriptSealingEnabled: envVars.TRANSCRIPT_SEALING_ENABLED as boolean,

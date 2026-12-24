@@ -66,6 +66,16 @@ describe('scopeHeadersFor', () => {
     expect(() => scopeHeadersFor({})).toThrow(ScopeTokenError);
   });
 
+  it('in a job or an internal hop, the backend passes the token it carries on, and signs only org-wide and provisioning calls', () => {
+    const token = mintScopeToken({ wid: 'ws1', sub: 'job:q' });
+    context.workspaceId = 'ws1';
+    expect(runWithJobScope({ token, queue: 'q' }, () => scopeHeadersFor({ workspaceId: 'ws1' }))).toEqual({ [SCOPE_TOKEN_HEADER]: token });
+    expect(() => runWithJobScope({ token, queue: 'q' }, () => scopeHeadersFor({ workspaceId: 'ws2' }))).toThrow(ScopeTokenError);
+    const org = runWithJobScope({ token, queue: 'q' }, () => scopeHeadersFor({ orgId: 'o1' }))[SCOPE_TOKEN_HEADER];
+    expect(org).not.toBe(token);
+    expect(open(org).claims).toMatchObject({ oid: 'o1' });
+  });
+
   it('in a worker: the job token, or the legacy pair for a job with none', () => {
     const token = mintScopeToken({ wid: 'ws1', sub: 'job:q' });
     mockConfig.internal.encryptionScopeSigningKey = '';

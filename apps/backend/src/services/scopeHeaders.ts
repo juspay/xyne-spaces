@@ -1,11 +1,11 @@
 /**
  * The headers that say which workspace an internal service call is for.
  *
- * - A deployment that can sign (the API pods) signs a fresh token for the current workspace context;
+ * - Inside a job or an internal hop (`runWithJobScope`), the token it carries, in every process: a call for
+ *   another workspace than the token's throws. The backend signs its own only where there is no such token.
+ * - Otherwise, a deployment that can sign (the backend) signs a fresh token for the current workspace context;
  *   `target.workspaceId` (what the call site names) is only used when there is no context, and naming a
  *   different workspace than the context is a bug, so it throws.
- * - A worker sends the token of the job it is running (queued with it). A call for another workspace
- *   than the token's throws.
  * - A job with no token (repeatable and poll jobs) sends its queue's name and the legacy key instead.
  */
 import { config } from '@/config/env';
@@ -23,26 +23,38 @@ export type ScopeTarget = {
   explicit?: boolean;
 };
 
-export function scopeHeadersFor(target: ScopeTarget): Record<string, string> {
-  if (canMintScopeTokens()) {
-    const context = target.explicit ? null : currentWorkspaceId();
-    if (context && target.workspaceId && context !== target.workspaceId) {
-      throw new ScopeTokenError(`The call names workspace ${target.workspaceId}, the context is ${context}`);
-    }
-    const wid = context ?? target.workspaceId;
-    if (!wid && !target.orgId) throw new ScopeTokenError('No workspace or org to scope the call to');
-    const userId = getContextOrNull()?.userId;
-    const sub = userId ? `user:${userId}` : 'service';
-    return { [SCOPE_TOKEN_HEADER]: mintScopeToken({ wid, oid: target.orgId, sub }) };
-  }
-  const token = currentJobScopeToken();
-  if (token) {
-    const wid = scopeTokenWorkspace(token);
+/**
+ * The scope token for a call to `target`, or undefined when there is none to send (no job token, and nothing
+ * this process can sign for). Throws when the call names another workspace than its job or context.
+ */
+export function scopeTokenFor(target: ScopeTarget): string | undefined {
+  const canMint = canMintScopeTokens();
+  // Provisioning and org-wide calls are signed for what they name, where the key is.
+  const signsItself = canMint && (target.explicit || (target.orgId !== undefined && !target.workspaceId));
+  const jobToken = signsItself ? undefined : currentJobScopeToken();
+  if (jobToken) {
+    const wid = scopeTokenWorkspace(jobToken);
     if (target.workspaceId && wid && wid !== target.workspaceId) {
       throw new ScopeTokenError(`The call names workspace ${target.workspaceId}, the job's token is for ${wid}`);
     }
-    return { [SCOPE_TOKEN_HEADER]: token };
+    return jobToken;
   }
+  if (!canMint) return undefined;
+  const context = target.explicit ? null : currentWorkspaceId();
+  if (context && target.workspaceId && context !== target.workspaceId) {
+    throw new ScopeTokenError(`The call names workspace ${target.workspaceId}, the context is ${context}`);
+  }
+  const wid = context ?? target.workspaceId;
+  if (!wid && !target.orgId) return undefined;
+  const userId = getContextOrNull()?.userId;
+  const sub = userId ? `user:${userId}` : 'service';
+  return mintScopeToken({ wid, oid: target.orgId, sub });
+}
+
+export function scopeHeadersFor(target: ScopeTarget): Record<string, string> {
+  const token = scopeTokenFor(target);
+  if (token) return { [SCOPE_TOKEN_HEADER]: token };
+  if (canMintScopeTokens()) throw new ScopeTokenError('No workspace or org to scope the call to');
   const legacyKey = config.internal.legacyS2sKey;
   if (!legacyKey) return {};
   return { [LEGACY_JOB_HEADER]: currentJobQueue() ?? 'no-job', [LEGACY_KEY_HEADER]: legacyKey };

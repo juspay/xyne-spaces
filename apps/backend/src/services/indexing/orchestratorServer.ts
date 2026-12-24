@@ -16,6 +16,7 @@ import { VESPA_SCHEMAS, type VespaSchema } from '@/vespa/src/types';
 import vespaSettings, { CLUSTER, NAMESPACE } from '@/vespa/vespaConfig';
 import { indexesBehindEncryption } from '@/services/encryption/transformForRecipient';
 import { buildIndexItemInWorkspace, writeIndexItemInWorkspace } from '@/bypassAcl/indexingOrchestratorServices';
+import { runWithJobScope } from '@/services/scopeContext';
 import { documentBuildDeps } from './documentBuild';
 
 /**
@@ -113,8 +114,14 @@ export function startOrchestratorServer(): Server {
 
   const buildDeps = documentBuildDeps(crud);
 
+  // Each item runs with the scope token it was sent with (one push can hold several workspaces' rows): the calls it
+  // makes to other services carry that token, and this process never signs one.
   function index(items: IndexItem[]): Promise<IndexItemResult[]> {
-    return Promise.all(items.map(item => (item.op === 'build' ? buildItem(buildDeps, item) : writeItem(crud, item))));
+    return Promise.all(
+      items.map(item =>
+        runWithJobScope({ token: item.scope, queue: 'orchestrator' }, () =>
+          item.op === 'build' ? buildItem(buildDeps, item) : writeItem(crud, item))),
+    );
   }
 
   function get(schema: string, docId: string): Promise<unknown> {

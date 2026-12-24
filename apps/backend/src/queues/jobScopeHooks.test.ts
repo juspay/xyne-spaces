@@ -1,10 +1,14 @@
-const mockConfig = { internal: { encryptionScopeSigningKey: '', legacyS2sKey: '' } };
+const mockConfig = {
+  enc: { enableDbEncryption: true },
+  internal: { encryptionScopeSigningKey: '', legacyS2sKey: '', scopeJobTokens: 'log' as 'off' | 'log' | 'enforce' },
+};
 const context: { workspaceId: string | null } = { workspaceId: null };
 
 jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@/database/tenant/context', () => ({ currentWorkspaceId: () => context.workspaceId, getContextOrNull: () => null }));
+jest.mock('@/utils/logger', () => ({ logger: { warn: jest.fn() } }));
 
-import { scopeTokenForJob } from './jobScopeHooks';
+import { allowTokenless, scopeTokenForJob } from './jobScopeHooks';
 import { runWithJobScope } from '@/services/scopeContext';
 import { scopeTokenWorkspace } from '@/services/encryption/scopeToken';
 
@@ -13,7 +17,9 @@ const SEED = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
 const claimsOf = (token: string) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()) as Record<string, unknown>;
 
 beforeEach(() => {
+  mockConfig.enc.enableDbEncryption = true;
   mockConfig.internal.encryptionScopeSigningKey = `1:${SEED}`;
+  mockConfig.internal.scopeJobTokens = 'log';
   context.workspaceId = 'ws1';
 });
 
@@ -38,5 +44,37 @@ describe('scopeTokenForJob', () => {
       expect(scopeTokenForJob('remind', { delay: 60_000 })).toBeUndefined();
     });
     expect(scopeTokenForJob('vespa', {})).toBeUndefined();
+  });
+
+  it('in the backend too: an immediate child of a running job carries that job token', () => {
+    const parent = scopeTokenForJob('ingest', {})!;
+    context.workspaceId = 'ws2';
+    runWithJobScope({ token: parent, queue: 'ingest' }, () => {
+      expect(scopeTokenForJob('vespa', {})).toBe(parent);
+    });
+  });
+});
+
+describe('allowTokenless', () => {
+  it('log: every job goes on', () => {
+    expect(allowTokenless('notify', 'add')).toBe(true);
+    expect(allowTokenless('notify', 'process')).toBe(true);
+  });
+
+  it('enforce: only a listed queue, or a job queued by one', () => {
+    mockConfig.internal.scopeJobTokens = 'enforce';
+    expect(allowTokenless('notify', 'add')).toBe(false);
+    expect(allowTokenless('notify', 'process')).toBe(false);
+    expect(allowTokenless('gmail-poll', 'process')).toBe(true);
+    runWithJobScope({ queue: 'gmail-poll' }, () => {
+      expect(allowTokenless('email-fetch', 'add')).toBe(true);
+      expect(allowTokenless('email-fetch', 'process')).toBe(false);
+    });
+  });
+
+  it('off while database encryption is off', () => {
+    mockConfig.internal.scopeJobTokens = 'enforce';
+    mockConfig.enc.enableDbEncryption = false;
+    expect(allowTokenless('notify', 'add')).toBe(true);
   });
 });

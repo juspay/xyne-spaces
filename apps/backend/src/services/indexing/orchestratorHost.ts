@@ -36,6 +36,7 @@ import { indexDeleteSkipReason } from '@/bypassAcl/indexDeleteServices';
 import { processIndexJobInWorkspace, setIndexJobStatusInWorkspace } from '@/bypassAcl/indexingOrchestratorServices';
 import { documentBuildDeps } from './documentBuild';
 import vespaClient from '@/vespa/client';
+import { currentJobScopeToken, runWithJobScope } from '@/services/scopeContext';
 import { buildInOrchestrator, buildsInOrchestrator, orchestratorWrites } from './orchestratorClient';
 
 /** The schemas the orchestrator indexes; jobs for every other schema stay with the Vespa worker's mapper. */
@@ -229,8 +230,9 @@ export function startIndexingOrchestrator(): void {
     logError: logOrchestratorError,
     // Each job runs in its own workspace, as the Vespa worker's jobs do (processVespaJobInWorkspace): the same
     // pipeline as `run`, with its reads scoped.
+    // It also runs with the scope token it was queued with, so its calls to other services carry it.
     runJob: ((_run: () => Promise<unknown>, job: IndexJob) =>
-      processIndexJobInWorkspace(job, deps)) as OrchestratorOptions['runJob'],
+      runWithJobScope({ token: job.scope, queue: 'orchestrator-lane' }, () => processIndexJobInWorkspace(job, deps))) as OrchestratorOptions['runJob'],
   };
   orchestrator = startOrchestrator(deps, options);
   logStarted(lanes);
@@ -279,6 +281,11 @@ export async function handOffToOrchestrator(job: Bull.Job<VespaJob>): Promise<vo
   }
   if (isBackfillQueue(job.queue.name)) {
     indexJob.backfill = true;
+  }
+  // The lanes are queues of their own: the Vespa job's token goes with it.
+  const scope = currentJobScopeToken();
+  if (scope) {
+    indexJob.scope = scope;
   }
   await orchestrator.intake.add(indexJob);
 }

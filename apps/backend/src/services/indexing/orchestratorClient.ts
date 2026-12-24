@@ -3,6 +3,7 @@ import {
   FILE_INDEX_PATH,
   INDEX_PATH,
   type DocFields,
+  type IndexItem,
   type IndexJob,
   type OrchestratorClient,
   type WriteItem,
@@ -10,6 +11,7 @@ import {
 import { config } from '@/config/env';
 import vespaClient from '@/vespa/client';
 import { fileSchema, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
+import { scopeTokenFor } from '@/services/scopeHeaders';
 import { encodeRow } from './wireRow';
 
 /*
@@ -73,7 +75,16 @@ function remote(schema: string): OrchestratorClient {
 
 /** Sends a fetched row to the orchestrator to build (shape, protect, write); resolves once it is written. */
 export function buildInOrchestrator(job: IndexJob, row: DocFields): Promise<void> {
-  return remote(job.schema).push({ op: 'build', schema: job.schema, docId: job.docId, job, row: encodeRow(row) });
+  return remote(job.schema).push(withScope({ op: 'build', schema: job.schema, docId: job.docId, job, row: encodeRow(row) }, job.workspaceId));
+}
+
+/**
+ * `item` with the scope token of the work sending it (the running job's, or one signed here for the workspace), which
+ * the orchestrator passes on with every call the item makes. Throws when the item names another workspace than the job.
+ */
+function withScope<T extends IndexItem>(item: T, workspaceId: string | undefined): T {
+  const scope = scopeTokenFor({ workspaceId: workspaceId || undefined });
+  return scope ? { ...item, scope } : item;
 }
 
 type DocumentUpdate = { docId: string; fields: DocFields; workspaceId?: string };
@@ -113,7 +124,7 @@ async function insert(documents: InsertDocument[], schema: VespaSchema, options?
     if (workspaceId) {
       item.workspaceId = workspaceId;
     }
-    return item;
+    return withScope(item, workspaceId);
   });
   return pushAll(target, items);
 }
@@ -132,7 +143,7 @@ async function update(updates: DocumentUpdate[], schema: VespaSchema, options?: 
     if (options?.create) {
       item.create = true;
     }
-    return item;
+    return withScope(item, workspace);
   });
   return pushAll(target, items);
 }
