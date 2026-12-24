@@ -28,7 +28,6 @@ export function normalizeSelection(selection: ToolboxSelection): SubagentSelecti
     subagents: selection.subagents,
     direct: selection.direct,
     custom: selection.custom,
-    gateway: selection.gateway ?? [],
   };
 }
 

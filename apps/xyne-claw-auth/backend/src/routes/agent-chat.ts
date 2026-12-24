@@ -1781,7 +1781,7 @@ router.post(
     const effectiveAgentConfig = disableTools
       ? {
           ...(runAgentConfig ?? {}),
-          tools: { subagents: [], direct: [], custom: [], gateway: [] },
+          tools: { subagents: [], direct: [], custom: [] },
           toolPermissions: {},
         }
       : runAgentConfig;

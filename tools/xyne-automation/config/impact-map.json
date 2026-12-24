@@ -119,6 +119,7 @@
     "packages/spec/src/contract/internal-api/**",
     "packages/storage/**",
     "packages/cache/**",
+    "packages/redis-iam/**",
     "packages/framework/**",
 
     "apps/backend/package.json",

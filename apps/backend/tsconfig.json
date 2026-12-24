@@ -30,6 +30,7 @@
       "#zero-internal/compiler": ["../node_modules/@rocicorp/zero/out/z2s/src/compiler"],
       "#zero-internal/sql": ["../node_modules/@rocicorp/zero/out/z2s/src/sql"],
       "@xyne/cache": ["../../../packages/cache/dist"],
+      "@xyne/redis-iam": ["../../../packages/redis-iam/dist"],
       "@xyne/spec": ["../../../packages/spec/dist"],
       "@xyne/litellm-client": ["../../../packages/litellm-client/dist"],
       "@xyne/crypto": ["../../../packages/crypto/dist"],

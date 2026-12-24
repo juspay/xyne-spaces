@@ -984,7 +984,7 @@ one port of one sandbox; any other call is refused.
 
 **Environment.** `PROXY_TIMEOUT_SECONDS` (`"300"`; 180 in code). `SANDBOX_NAMESPACES`: comma-separated
 namespaces calls may go to (empty: any the runtime signed for). `SANDBOX_PORTS`: ports calls may go to
-(`8888,9223` in code).
+(`8888,9223,8931` in code).
 
 **Scaling and disruption.** 1 replica, HPA 1-3 on CPU/memory, PDB off, `RollingUpdate`
 `maxSurge: 1`. Requests 100m CPU / 256 MiB, limit 2 GiB (connections are long-lived WebSockets).

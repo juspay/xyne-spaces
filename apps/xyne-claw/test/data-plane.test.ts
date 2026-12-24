@@ -142,12 +142,12 @@ function model(api: "anthropic-messages" | "openai-completions", baseUrl: string
 }
 
 describe("a sandbox's git list", () => {
-  const request = { profileKey: "team", ns: "n", claim: "c", tpl: "t", exp: 1_900_000_000, repos: ["github.com/example-org/app"] };
+  const request = { profileKey: "team", ns: "n", claim: "c", tpl: "t", exp: 1_900_000_000 };
 
   it("is asked for as the run, with its proof (checkProof), and the answer comes back as it is", async () => {
-    sandboxReply = () => json(200, { token: "a.b.c", mayPush: false, reason: "custom-profile" });
+    sandboxReply = () => json(200, { token: "a.b.c", mayPush: false, reason: "not-listed" });
     await dp.withDataPlaneRun("sess-sbx", "tok", async () => {
-      expect(await dp.sealSandboxClaim(dp.requireRun(), request)).toEqual({ token: "a.b.c", mayPush: false, reason: "custom-profile" });
+      expect(await dp.sealSandboxClaim(dp.requireRun(), request)).toEqual({ token: "a.b.c", mayPush: false, reason: "not-listed" });
       expect(seen.at(-1)).toMatchObject({ path: "/v1/sandbox/seal-for-claim", body: JSON.stringify(request) });
       expect(seen.at(-1)!.headers["x-service-assertion"]).toBe("xyne-claw-data-plane POST /v1/sandbox/seal-for-claim");
     });

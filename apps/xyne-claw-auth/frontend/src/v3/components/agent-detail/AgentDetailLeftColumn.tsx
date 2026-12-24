@@ -716,7 +716,7 @@ export function AgentDetailLeftColumn({
   // (AgentDetailPageV3): no key at all is the "nothing selected" state, whose
   // meaning depends on the tier — see resolveAgentToolsConfig in xyne-claw-shared.
   const hasToolSelection =
-    selectedToolCount + draftTools.gateway.length > 0 || !!draftTools.openPalette;
+    selectedToolCount > 0 || !!draftTools.openPalette;
   const isOrchestratorTier = agent.delegationTier === "orchestrator";
   const toolsSummary = hasToolSelection
     ? `${selectedToolCount} selected`
@@ -1031,7 +1031,7 @@ export function AgentDetailLeftColumn({
           availableTools={availableTools}
           loading={!availableTools}
           value={draftTools}
-          onChange={(next) => onDraftToolsChange((prev) => ({ ...prev, ...next, gateway: next.gateway ?? prev.gateway, callableAgents: next.callableAgents ?? prev.callableAgents }))}
+          onChange={(next) => onDraftToolsChange((prev) => ({ ...prev, ...next, callableAgents: next.callableAgents ?? prev.callableAgents }))}
           largeHeight="560px"
           showCaption={false}
           suggestContext={{ systemPrompt: prompt, description: agent.description ?? undefined }}

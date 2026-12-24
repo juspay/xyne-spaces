@@ -29,6 +29,7 @@
  * unknown component type is a 400 at postMessage, not a blank card.
  */
 
+import { visibleText } from './job-approval.js';
 import { FlowBuilder, type FlowComponent, type FlowDefinition } from './builder.js';
 
 /** Stable component id — the `state.values` key the node reads/writes and the
@@ -130,7 +131,6 @@ export type AgentDraftPhase = 'pending' | 'created' | 'rejected' | 'superseded';
 export interface AgentToolSelection {
   subagents?: string[];
   direct?: string[];
-  gateway?: string[];
   custom?: string[];
   callableAgents?: string[];
 }
@@ -175,6 +175,15 @@ const trimmed = (value: unknown, max: number): string | undefined => {
   if (!t) return undefined;
   return t.length > max ? `${t.slice(0, max)}\n\n…(truncated for display)` : t;
 };
+
+/**
+ * A proposed prompt as an approval card shows it: whole, with characters that don't show written
+ * out. Undefined when it is too long for a card; approving it there is refused too.
+ */
+export function promptOnCard(prompt: string): string | undefined {
+  const shown = visibleText(prompt.trim());
+  return shown.length > MAX_CARD_PROMPT ? undefined : shown;
+}
 
 /**
  * Normalize an identity into the exact shape `agentIdentitySchema` accepts.

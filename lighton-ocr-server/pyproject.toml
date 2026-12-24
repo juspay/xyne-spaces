@@ -76,6 +76,7 @@ known-first-party = [
   "models",
   "processor",
   "redis_events",
+  "redis_iam",
   "renderer",
   "tokenization",
 ]

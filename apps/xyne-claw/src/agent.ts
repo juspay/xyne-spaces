@@ -2404,7 +2404,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   // ── Latency instrumentation ──────────────────────────────────────────
   // Why: the only existing log between tool_done and the next tool_call is the
   // 3-second "Executing tools..." heartbeat. When kimi spends 60-90s decoding
-  // a single fill-pdf-form call with 100+ field-value JSON, all you see is
+  // a single tool call with a large JSON argument, all you see is
   // 20+ heartbeats and (often) one "Auto-retry: terminated". This block
   // accounts for *where* the wall clock actually went so the run-completion
   // log can show llm=Xms tools=Yms retries=N tps=Z.

@@ -32,10 +32,22 @@ describe("describeAgentUpdate", () => {
     expect(note).toBeUndefined();
   });
 
-  it("says a prompt changes without quoting it: a replacement by size, edits by count", () => {
-    expect(describeAgentUpdate(row, { slug: "release-notes", systemPrompt: "You write changelogs." }).changes).toEqual([
-      { field: "systemPrompt", label: "System prompt", after: "replaced (21 characters)" },
+  it("shows a replacement prompt whole, without the current one", () => {
+    const systemPrompt = `You write changelogs.\n${"One line.\n".repeat(500)}Last\u200b line.`;
+    const { changes, note } = describeAgentUpdate(row, { slug: "release-notes", systemPrompt });
+    expect(changes).toEqual([
+      { field: "systemPrompt", label: "New system prompt (replaces the current one)", after: systemPrompt.replace("\u200b", "\\u{200b}") },
     ]);
+    expect(note).toBeUndefined();
+  });
+
+  it("says when a replacement prompt is too long to approve on the card", () => {
+    const { changes, note } = describeAgentUpdate(row, { slug: "release-notes", systemPrompt: "x".repeat(20_001) });
+    expect(changes[0]).toMatchObject({ field: "systemPrompt", after: "too long to show here" });
+    expect(note).toContain("Claw on the web");
+  });
+
+  it("gives prompt edits by count", () => {
     const { changes, note } = describeAgentUpdate(row, { slug: "release-notes", promptEdits: [{ oldText: "Keep them short.", newText: "x" }] });
     expect(changes).toEqual([{ field: "systemPrompt", label: "System prompt", after: "changed (1 edit)" }]);
     expect(note).toContain("approved in Claw");
