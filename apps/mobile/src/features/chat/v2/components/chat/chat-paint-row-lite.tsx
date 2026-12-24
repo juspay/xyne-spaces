@@ -8,7 +8,7 @@ import {
   type StyleProp,
   type TextStyle,
 } from 'react-native';
-import { CircleDot } from 'lucide-react-native';
+import { CircleDot, Pin } from 'lucide-react-native';
 import { ChannelScopeType } from '@xyne/shared';
 import { useCSSVariable } from 'uniwind';
 
@@ -75,6 +75,7 @@ type ChatPaintRowLiteProps = {
   /** Press handlers scoped to the embedded ticket card only, not the whole row. */
   onTicketPress?: (() => void) | undefined;
   onTicketLongPress?: (() => void) | undefined;
+  isPinned?: boolean;
 };
 
 const READ_MORE_VERTICAL_GAP = 4;
@@ -767,6 +768,7 @@ const ChatPaintRowLiteComponent = ({
   onExpand,
   onTicketPress,
   onTicketLongPress,
+  isPinned = false,
 }: ChatPaintRowLiteProps): ReactElement | null => {
   const renderTokens = useChatRenderTokens();
   const {
@@ -950,6 +952,13 @@ const ChatPaintRowLiteComponent = ({
               iconColor={isCurrentUser ? rootMetaUser : '#999'}
               {...(isCurrentUser ? { textStyle: { color: rootMetaUser } } : {})}
             />
+            {isPinned ? (
+              <Pin
+                size={12}
+                color={isCurrentUser ? rootMetaUser : '#999'}
+                fill={isCurrentUser ? rootMetaUser : '#999'}
+              />
+            ) : null}
             <View className='self-end'>
               <PaintTimeLabel
                 messageId={row.messageId}

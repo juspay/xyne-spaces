@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
@@ -159,7 +160,7 @@ class AttachmentDownloadService : Service() {
                 assertStillOwned(current.jobId)
                 DownloadsModule.saveFileToDownloads(
                     applicationContext,
-                    "file://${result.filePath}",
+                    Uri.fromFile(File(result.filePath)).toString(),
                     current.displayName,
                     current.mimeType,
                 )

@@ -425,6 +425,9 @@ class MtlsNetworkClient(private val context: Context) {
             instanceFollowRedirects = false
             setRequestProperty("Accept-Encoding", "identity")
             headers.forEach { (key, value) -> setRequestProperty(key, value) }
+            if (headers.keys.none { it.equals("Cookie", ignoreCase = true) }) {
+                sessionCookieFor(url)?.let { setRequestProperty("Cookie", it) }
+            }
         }
     }
 
@@ -436,6 +439,14 @@ class MtlsNetworkClient(private val context: Context) {
         val secondPort = if (second.port >= 0) second.port else second.defaultPort
         return first.host.equals(second.host, ignoreCase = true) && firstPort == secondPort
     }
+
+    private fun sessionCookieFor(url: URL): String? =
+        try {
+            CookieManager.getInstance().getCookie(url.toExternalForm())?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            Log.w(TAG, "Failed to read CookieManager for download target")
+            null
+        }
 
     private fun collectResponseHeaders(connection: HttpURLConnection, url: URL): Map<String, String> {
         val responseHeaders = mutableMapOf<String, String>()
