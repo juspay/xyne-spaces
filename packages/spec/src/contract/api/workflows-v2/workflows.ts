@@ -54,6 +54,8 @@ export const workflowAction = z.enum([
 export const resourceAttributes = z.object({
   workspaceId: z.string(),
   createdByUserId: z.string().optional(),
+  /** Visible to everyone in the workspace as a viewer. Read off the row; set only by the share routes. */
+  isPublic: z.boolean().optional(),
 });
 
 /** A workflow definition as stored (the package's `WorkflowRecord`). */
