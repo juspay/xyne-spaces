@@ -1,12 +1,44 @@
 import { db as prisma } from '@/database/client';
+import { authSessionService } from '@/services/authSessionService';
 import { asSystem } from './base';
 
 /**
- * The SDK's Xyne SSO device flow (services/sdkSsoService.ts) on its public routes, `/poll` and
- * `/refresh`: no request user exists yet, so there is no tenant context. Each lookup is keyed off
- * what the flow has already verified (an approved device code's user, a refresh token's session)
- * and runs as system, as `/auth/refresh-session` does (authServices.ts getRefreshTargetUserData).
+ * The SDK's Xyne SSO device flow (services/sdkSsoService.ts) on its public routes, `/poll`,
+ * `/refresh` and `/logout`: no request user exists yet, so there is no tenant context. Each lookup
+ * is keyed off what the flow has already verified (an approved device code's user, a refresh
+ * token's session) and runs as system, as `/auth/refresh-session` does (authServices.ts
+ * getRefreshTargetUserData, appCoreServices.ts validateRefreshSessionData).
  */
+
+/** The auth session an SDK refresh token renews, by the value `auth_sessions.refreshToken` holds for it. */
+export interface SdkSsoAuthSession {
+  id: string;
+  orgMemberId: string;
+  status: string;
+  refreshTokenExpiry: Date;
+}
+
+/** `/refresh` and `/logout`: the auth session a refresh token names (its stored hash), before any user or workspace is known. */
+export function getSdkSsoSessionByTokenData(storedRefreshToken: string): Promise<SdkSsoAuthSession | null> {
+  return asSystem(
+    ['AuthSession'],
+    'SDK SSO refresh/logout: the auth session a refresh token names; no ambient tenant context on a public auth route',
+    async () =>
+      await prisma.authSession.findUnique({
+        where: { refreshToken: storedRefreshToken },
+        select: { id: true, orgMemberId: true, status: true, refreshTokenExpiry: true },
+      }),
+  );
+}
+
+/** `/refresh`: the workspace the refresh token's session last used, across its workspaces. */
+export function getSdkSsoLastWorkspaceAccessData(authSessionId: string): Promise<{ id: string; workspaceId: string } | null> {
+  return asSystem(
+    ['AuthSessionWorkspaceAccess'],
+    "SDK SSO refresh: the refresh token's session's most recently used workspace, before any workspace is known",
+    async () => await authSessionService.lastWorkspaceAccess(authSessionId),
+  );
+}
 
 /** The user an approved device flow signed in, with the org their membership is in. */
 export interface SdkSsoSignedInUser {

@@ -26,7 +26,12 @@
  * session is an `auth_sessions` row.
  */
 
-import { getSdkSsoRefreshUserData, getSdkSsoSignedInUserData } from '@/bypassAcl/sdkSsoServices';
+import {
+  getSdkSsoLastWorkspaceAccessData,
+  getSdkSsoRefreshUserData,
+  getSdkSsoSessionByTokenData,
+  getSdkSsoSignedInUserData,
+} from '@/bypassAcl/sdkSsoServices';
 import crypto from 'crypto';
 import { Platform, UserStatus } from '@xyne/shared';
 import { redisService } from './redisService';
@@ -34,7 +39,6 @@ import { authSessionService, AuthSessionRevokeReason, AuthSessionStatus } from '
 import { mintAccessToken } from './accessTokenService';
 import { userActivityTrackingService } from './userActivityTrackingService';
 import { config } from '@/config/env';
-import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { isEmailDomainAllowed } from './emailDomainPolicy';
 
@@ -476,10 +480,8 @@ class SdkSsoService {
     const settled = await this.awaitRotation(rotatedKey);
     if (settled) return settled;
 
-    const session = await db.authSession.findUnique({
-      where: { refreshToken: storedRefreshToken(hash) },
-      select: { id: true, orgMemberId: true, status: true, refreshTokenExpiry: true },
-    });
+    // A public route (/refresh): no request user, so the lookup runs as system (bypassAcl).
+    const session = await getSdkSsoSessionByTokenData(storedRefreshToken(hash));
 
     if (!session) {
       // Checked again: a concurrent rotation may have claimed the token
@@ -502,8 +504,7 @@ class SdkSsoService {
     if (session.status !== AuthSessionStatus.ACTIVE || session.refreshTokenExpiry <= new Date()) {
       return { status: 'invalid' };
     }
-    const access = await authSessionService.lastWorkspaceAccess(session.id);
-    // A public route (/refresh): no request user, so the lookup runs as system (bypassAcl).
+    const access = await getSdkSsoLastWorkspaceAccessData(session.id);
     const user = access ? await getSdkSsoRefreshUserData(session.orgMemberId, access.workspaceId) : null;
     if (
       !access ||
@@ -590,10 +591,8 @@ class SdkSsoService {
    */
   async revokeRefreshToken(refreshToken: string): Promise<void> {
     const hash = hashRefreshToken(refreshToken);
-    const session = await db.authSession.findUnique({
-      where: { refreshToken: storedRefreshToken(hash) },
-      select: { id: true },
-    });
+    // A public route (/logout): no request user, so the lookup runs as system (bypassAcl).
+    const session = await getSdkSsoSessionByTokenData(storedRefreshToken(hash));
     const sessionId = session?.id ?? (await redisService.get(`${SPENT_KEY_PREFIX}${hash}`));
     if (!sessionId) return;
     await authSessionService.revokeById(sessionId, AuthSessionRevokeReason.LOGOUT);
