@@ -5434,8 +5434,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
     // config.suggestGoal=true. Renders a one-button FlowUI card — tapping
     // hits /claw/api/v1/flow/action with actionType="start-goal" which
     // dispatches the same flow as a user typing /goal <condition>.
-    // Condition rides in flowJSON.data (not the rendered rationale) so
-    // multi-paragraph goals don't bloat the user-visible message. The card
+    // The card shows the signed condition in a scrollable section and
     // collapses to a confirmation line after tap via replaceFlowCardWithText.
     const goalSuggestion = payload.pendingGoalSuggestion;
     if (goalSuggestion && goalSuggestion.condition?.trim() && goalSuggestion.rationale?.trim()) {

@@ -115,6 +115,24 @@ describe("ui-tester tools", () => {
     expect(report).toContain('- PASS a "Footer page 1"');
   });
 
+  it("quotes source paths as single arguments for directory lookup and endpoint discovery", async () => {
+    const suffix = "apps/team's $ui/frontend/src";
+    run.mockImplementation(async (cmd: string) => {
+      if (cmd.startsWith("test -d")) return { stdout: "no" };
+      if (cmd.startsWith("find /")) return { stdout: `/repo/${suffix}` };
+      files.set("/tmp/ui-tester/src/out/summary.json", Buffer.from(JSON.stringify({
+        results: [{ id: "probe", audit: {}, unmatchedRequests: ["GET /api/x"] }],
+      })));
+      return { stdout: JSON.stringify({ ok: true }), exitCode: 0 };
+    });
+    await exec("ui-test-variations", { spec: { ...spec, sourceDir: `/local/${suffix}` }, runName: "src", visual: false });
+    const commands = run.mock.calls.map(([cmd]) => cmd).join("\n");
+    const quoted = "apps/team'\\''s $ui/frontend/src";
+    expect(commands).toContain(`test -d '/local/${quoted}'`);
+    expect(commands).toContain(`-path '*/${quoted}'`);
+    expect(commands).toContain(`endpoints.cjs '/repo/${quoted}'`);
+  });
+
   it("resolves a non-sandbox sourceDir to the same directory inside the sandbox", async () => {
     run.mockImplementation(async (cmd: string) => {
       if (cmd.startsWith("mkdir")) return { stdout: "", exitCode: 0 };
@@ -128,7 +146,7 @@ describe("ui-tester tools", () => {
     const report = await exec("ui-test-variations", { spec: { ...spec, sourceDir: "/app/xyne-claw/data/workspaces/s1/apps/xyne-claw-auth/frontend/src" }, runName: "src", visual: false });
     expect(report).toContain("used /home/user/repo/apps/xyne-claw-auth/frontend/src");
     expect(report).toContain("Theme storage keys found in the source (set spec.themeStorageKey): xyne-theme");
-    expect(run.mock.calls.some(([c]: [string]) => c.includes("endpoints.cjs") && c.includes("/home/user/repo/apps/xyne-claw-auth/frontend/src"))).toBe(true);
+    expect(run.mock.calls.some(([cmd]) => cmd.includes("endpoints.cjs '/home/user/repo/apps/xyne-claw-auth/frontend/src'"))).toBe(true);
   });
 
   it("surfaces a harness failure instead of a report", async () => {

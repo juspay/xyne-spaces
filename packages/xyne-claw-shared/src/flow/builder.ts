@@ -580,16 +580,6 @@ export function buildUserQuestionFlow(
 }
 
 /**
- * /goal suggestion — single-button card the agent proposes via the
- * suggest-goal tool. Tapping fires flow-action.ts:start-goal which
- * dispatches the same flow as a user typing `/goal <condition>`.
- *
- * The condition rides in flowJSON.data (not the visible rationale),
- * so multi-paragraph goals stay out of the chat surface. The card
- * collapses to a confirmation line after tap via
- * replaceFlowCardWithText so the user can't double-tap.
- */
-/**
  * Capacity-retry card. Posted after a run dies because the model provider is
  * over capacity. Tells the user the run will be retried automatically once the model is serving again, and offers
  * a manual "Retry now" plus a "Stop" that deschedules the poller.
@@ -642,6 +632,39 @@ export function buildCapacityRetryFlow(
     .build();
 }
 
+/** Format action parameters that the card has not already displayed. */
+export function approvalFields(params: Record<string, unknown>, displayed: readonly string[] = []): string[] {
+  const lines: string[] = [];
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || displayed.includes(key)) continue;
+    const label = /^[\w.-]+$/.test(key) ? `**${key}:**` : `**\`${key.replace(/`/g, "'")}\`:**`;
+    const text = typeof value === "string" && value ? value : JSON.stringify(value, null, 2);
+    if (typeof value === "string" && text.length <= 200 && !text.includes("\n") && !text.includes("`")) {
+      lines.push(`${label} \`${text}\``);
+      continue;
+    }
+    const shown = text.length > MAX_APPROVAL_VALUE_CHARS ? text.slice(0, MAX_APPROVAL_VALUE_CHARS) : text;
+    const fence = "`".repeat(Math.max(3, longestBacktickRun(shown) + 1));
+    lines.push(label, `${fence}${typeof value === "string" ? "" : "json"}`, shown, fence);
+    if (shown.length < text.length) lines.push(`(${text.length} characters) _…${text.length - shown.length} more characters not shown_`);
+  }
+  return lines;
+}
+
+/** Per-argument cap on an approval card. */
+const MAX_APPROVAL_VALUE_CHARS = 20_000;
+
+function longestBacktickRun(text: string): number {
+  let longest = 0;
+  for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+  return longest;
+}
+
+export function approvalPreview(text: string, limit = MAX_APPROVAL_VALUE_CHARS): string {
+  return text.length > limit ? `${text.slice(0, limit)}… (${text.length} characters)` : text;
+}
+
+/** The scrollable condition is the same value submitted by the /goal button. */
 export function buildGoalSuggestionFlow(
   rationale: string,
   context: {
@@ -654,6 +677,10 @@ export function buildGoalSuggestionFlow(
 ): FlowDefinition {
   return new FlowBuilder(`goal-suggest-${crypto.randomUUID()}`)
     .addText('rationale', `**Suggested /goal:** ${rationale}`)
+    .addCard('goal', [FlowBuilder.text('condition', approvalFields({ condition: context.condition }).join('\n'))], {
+      maxHeight: '180px',
+      overflowY: 'auto',
+    })
     .addText('hint', "_Tap to run this as an autonomous loop, or keep replying manually._", { variant: 'muted' })
     .addButton(
       'start',
@@ -981,13 +1008,24 @@ export function buildTicketProposalFlow(
     conversationId?: string;
   },
 ): FlowDefinition {
-  return new FlowBuilder(`ticket-proposal-${crypto.randomUUID()}`)
+  const builder = new FlowBuilder(`ticket-proposal-${crypto.randomUUID()}`);
+  const displayed = ['title'];
+  if (ticket.priority) displayed.push('priority');
+  // The ticket shows an avatar and a calendar date. Include the exact ID and time in the details.
+  const details = approvalFields(action.params, displayed);
+  if (details.length) {
+    builder.addCard('details', [FlowBuilder.text('ticket-details', details.join('\n'))], {
+      maxHeight: '280px',
+      overflowY: 'auto',
+    });
+  }
+  return builder
     .addComponent({
       id: 'ticket',
       type: 'ticket',
       props: {
         phase: 'proposed',
-        title: ticket.title,
+        title: approvalPreview(ticket.title, 300),
         status: 'TODO',
         priority: ticket.priority ?? 'MEDIUM',
         ...(ticket.eta ? { eta: ticket.eta } : {}),

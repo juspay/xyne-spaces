@@ -24,6 +24,7 @@
  */
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { BUILTIN_TOOL_DESCRIPTIONS } from "xyne-claw-shared/mcp/builtin-tool-descriptions";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { safeFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -177,7 +178,7 @@ function buildEmployeeSearchBody(
 const TOOLS: Tool[] = [
   {
     name: "linkedin_get_profile",
-    description: "Get a LinkedIn person profile by their LinkedIn profile URL",
+    description: BUILTIN_TOOL_DESCRIPTIONS["rapidapi-linkedin"].linkedin_get_profile,
     inputSchema: {
       type: "object",
       properties: {
@@ -191,7 +192,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "linkedin_get_company",
-    description: "Get a LinkedIn company profile by the company LinkedIn URL",
+    description: BUILTIN_TOOL_DESCRIPTIONS["rapidapi-linkedin"].linkedin_get_company,
     inputSchema: {
       type: "object",
       properties: {
@@ -205,7 +206,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "linkedin_search_employees",
-    description: "Search for employees at a company on LinkedIn by company name",
+    description: BUILTIN_TOOL_DESCRIPTIONS["rapidapi-linkedin"].linkedin_search_employees,
     inputSchema: {
       type: "object",
       properties: {
@@ -218,7 +219,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "linkedin_get_profile_posts",
-    description: "Get recent posts published by a LinkedIn person",
+    description: BUILTIN_TOOL_DESCRIPTIONS["rapidapi-linkedin"].linkedin_get_profile_posts,
     inputSchema: {
       type: "object",
       properties: {
@@ -230,7 +231,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "linkedin_search_people",
-    description: "Search for people on LinkedIn by keyword and optional location",
+    description: BUILTIN_TOOL_DESCRIPTIONS["rapidapi-linkedin"].linkedin_search_people,
     inputSchema: {
       type: "object",
       properties: {
@@ -243,7 +244,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "linkedin_get_profile_connections",
-    description: "Get connections or followers of a LinkedIn profile",
+    description: BUILTIN_TOOL_DESCRIPTIONS["rapidapi-linkedin"].linkedin_get_profile_connections,
     inputSchema: {
       type: "object",
       properties: {
@@ -255,8 +256,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "linkedin_search_employees_advanced",
-    description:
-      "Advanced employee search using POST body filters: company IDs, title keywords, functions, geo codes, exclusions, past companies, freetext keywords, and result limit. May return an async request_id — poll with linkedin_check_search_status then retrieve with linkedin_get_search_results.",
+    description: BUILTIN_TOOL_DESCRIPTIONS["rapidapi-linkedin"].linkedin_search_employees_advanced,
     inputSchema: {
       type: "object",
       properties: {
@@ -275,8 +275,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "linkedin_big_search_employee",
-    description:
-      "Large-scale async employee search using POST body filters (company IDs, title keywords, etc.). Always returns a request_id — poll with linkedin_check_search_status then retrieve pages with linkedin_get_search_results.",
+    description: BUILTIN_TOOL_DESCRIPTIONS["rapidapi-linkedin"].linkedin_big_search_employee,
     inputSchema: {
       type: "object",
       properties: {
@@ -295,8 +294,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "linkedin_search_by_sales_nav_url",
-    description:
-      "Search LinkedIn employees using a Sales Navigator search URL. Returns a request_id — poll with linkedin_check_search_status then retrieve pages with linkedin_get_search_results.",
+    description: BUILTIN_TOOL_DESCRIPTIONS["rapidapi-linkedin"].linkedin_search_by_sales_nav_url,
     inputSchema: {
       type: "object",
       properties: {
@@ -308,8 +306,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "linkedin_check_search_status",
-    description:
-      "Check the status of an async LinkedIn search request. Returns status (e.g. 'completed', 'processing') and total result count once done.",
+    description: BUILTIN_TOOL_DESCRIPTIONS["rapidapi-linkedin"].linkedin_check_search_status,
     inputSchema: {
       type: "object",
       properties: {
@@ -320,8 +317,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "linkedin_get_search_results",
-    description:
-      "Retrieve a page of results from a completed async LinkedIn search. Call linkedin_check_search_status first to confirm the search is done.",
+    description: BUILTIN_TOOL_DESCRIPTIONS["rapidapi-linkedin"].linkedin_get_search_results,
     inputSchema: {
       type: "object",
       properties: {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChartFlow, buildCodeFlow, buildDiffFlow, buildTicketProposalFlow } from "./builder.js";
+import { buildGoalSuggestionFlow, buildChartFlow, buildCodeFlow, buildDiffFlow, buildTicketProposalFlow } from "./builder.js";
 
 describe("buildCodeFlow", () => {
   it("emits one static code component with no action surface", () => {
@@ -87,6 +87,15 @@ describe("buildDiffFlow", () => {
   });
 });
 
+it("displays the goal condition alongside its rationale", () => {
+  const condition = "Continue until both checks pass";
+  const flow = buildGoalSuggestionFlow("Check the release", {
+    condition, agentSlug: "release", channelId: "c1", conversationId: "conv1", userId: "u1",
+  });
+  expect(JSON.stringify(flow.components)).toContain(condition);
+  expect(flow.data?.["condition"]).toBe(condition);
+});
+
 describe("buildTicketProposalFlow", () => {
   const action = {
     serverType: "xyne-spaces",
@@ -126,6 +135,19 @@ describe("buildTicketProposalFlow", () => {
     });
     expect(flow.components[0]?.props).not.toHaveProperty("xyneId");
     expect(flow.components[0]?.props).not.toHaveProperty("url");
+  });
+
+  it("shows ticket details with the approval controls", () => {
+    const params = { ...action.params, projectId: "project-1", boardId: "board-2", channelId: "dest",
+      description: "Check delivery", tags: ["push"], dynamicFields: { MID: "merchant-9" },
+      attachConversationId: "thread-2", sourceCanvasId: "canvas-4", extra: false };
+    const flow = buildTicketProposalFlow({ title: params.title }, { ...action, params });
+    const details = JSON.stringify(flow.components[0]);
+    for (const value of ["project-1", "board-2", "dest", "Check delivery", "push", "merchant-9", "thread-2", "canvas-4", "false"]) {
+      expect(details).toContain(value);
+    }
+    expect(flow.components[1]?.type).toBe("ticket");
+    expect(flow.data?.["params"]).toBe(JSON.stringify(params));
   });
 
   it("carries the same action data as the generic write-approval card", () => {

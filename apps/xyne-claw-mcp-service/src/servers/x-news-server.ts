@@ -21,6 +21,7 @@
  */
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { BUILTIN_TOOL_DESCRIPTIONS } from "xyne-claw-shared/mcp/builtin-tool-descriptions";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { safeFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -103,9 +104,7 @@ function clamp(v: unknown, def: number, max: number): number {
 const TOOLS: Tool[] = [
   {
     name: "get_user_tweets",
-    description:
-      "Get a specific X/Twitter account's recent posts by handle (read-only). Use for curated AI-news accounts. " +
-      "Returns text, url, time and engagement counts.",
+    description: BUILTIN_TOOL_DESCRIPTIONS["x-news"].get_user_tweets,
     inputSchema: {
       type: "object",
       properties: {
@@ -118,7 +117,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "search_tweets",
-    description: "Search recent public X/Twitter posts matching a query (read-only).",
+    description: BUILTIN_TOOL_DESCRIPTIONS["x-news"].search_tweets,
     inputSchema: {
       type: "object",
       properties: {

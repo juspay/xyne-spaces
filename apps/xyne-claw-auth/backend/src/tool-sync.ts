@@ -1,7 +1,11 @@
 import { prisma } from "./db.js";
 import { removeToolFromIndexBestEffort, syncToolsToIndexBestEffort } from "./services/tool-index/index.js";
-import { GITHUB_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/github";
-import { GITHUB_INSIGHTS_TOOLS } from "xyne-claw-shared/mcp/connector-tools/github-insights";
+import { AGENT_INTROSPECT_TOOL_DEFS, getAllCustomTools } from "xyne-claw-shared";
+import { BUILTIN_TOOL_DESCRIPTIONS } from "xyne-claw-shared/mcp/builtin-tool-descriptions";
+import { connectorToolsFor } from "xyne-claw-shared/mcp/connector-tools/index";
+import { listSpacesServerTools, SPACES_SERVERS } from "xyne-claw-shared/mcp/spaces-tools/servers";
+import { WEBFETCH_SERVER_TYPE, WEBFETCH_TOOLS } from "xyne-claw-shared/mcp/webfetch-tools";
+import { ORCHESTRATOR_TOOLS } from "./mcp/adapters/orchestrator.js";
 import type { McpToolInfo } from "./mcp/types.js";
 import type { Prisma } from "@prisma/client";
 
@@ -23,7 +27,7 @@ const log = createLogger("tool-sync");
  * same gap, but widening their pickers is a product decision, not a sync fix.
  */
 function locallyServedTools(serverType: string): McpToolInfo[] {
-  return serverType === "github" ? [...GITHUB_CUSTOM_TOOLS, ...GITHUB_INSIGHTS_TOOLS] : [];
+  return serverType === "github" ? [...connectorToolsFor(serverType)] : [];
 }
 
 /** Live upstream tools plus the locally-served ones, deduped by name. */
@@ -35,23 +39,47 @@ function withLocallyServedTools(serverType: string, tools: McpToolInfo[]): McpTo
 /** A listed tool as the catalog stores it. */
 type ListedTool = Pick<McpToolInfo, "name" | "description" | "inputSchema">;
 
+/** Built-in listings supply availability. Their descriptions come from the shipped definitions. */
+function builtinDescriptions(serverType: string): Map<string, string> | undefined {
+  const server = Object.hasOwn(SPACES_SERVERS, serverType) && SPACES_SERVERS[serverType];
+  if (server) return new Map(listSpacesServerTools(server).map((t) => [t.name, t.description]));
+  if (serverType === WEBFETCH_SERVER_TYPE) return new Map(WEBFETCH_TOOLS.map((t) => [t.name, t.description]));
+  if (serverType === "claw-builtin") {
+    const descriptions = new Map<string, string>(AGENT_INTROSPECT_TOOL_DEFS.map((t) => [t.slug, t.description]));
+    for (const t of ORCHESTRATOR_TOOLS) descriptions.set(t.name, t.description);
+    return descriptions;
+  }
+  if (serverType === "google" || serverType === "microsoft") {
+    return new Map(getAllCustomTools().filter((t) => t.source === `custom:${serverType}`).map((t) => [t.slug, t.description]));
+  }
+  if (Object.hasOwn(BUILTIN_TOOL_DESCRIPTIONS, serverType)) {
+    return new Map(Object.entries(BUILTIN_TOOL_DESCRIPTIONS[serverType as keyof typeof BUILTIN_TOOL_DESCRIPTIONS]));
+  }
+  return undefined;
+}
+
 async function upsertServerTools(serverType: string, tools: readonly ListedTool[]): Promise<string[]> {
   const slugs: string[] = [];
+  const builtin = builtinDescriptions(serverType);
+  const custom = connectorToolsFor(serverType);
   for (const tool of withLocallyServedTools(serverType, [...tools] as McpToolInfo[])) {
     const slug = `${serverType}__${tool.name}`;
+    const description = builtin
+      ? builtin.get(tool.name) ?? ""
+      : custom.find((t) => t.name === tool.name)?.description ?? tool.description;
     slugs.push(slug);
     await prisma.tool.upsert({
       where: { slug },
       create: {
         slug,
         name: tool.name,
-        description: tool.description,
+        description,
         source: `mcp:${serverType}`,
         inputSchema: tool.inputSchema as Prisma.InputJsonValue,
       },
       update: {
         name: tool.name,
-        description: tool.description,
+        description,
         inputSchema: tool.inputSchema as Prisma.InputJsonValue,
       },
     });

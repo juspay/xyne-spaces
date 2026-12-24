@@ -180,6 +180,7 @@ import {
   getRepoConfigs,
   getRepoConfigsFor,
   getSandboxSession,
+  SBX_GIT,
   fetchOnlyNote,
   CUSTOM_PROFILE_ANSWER,
   DEFAULT_REPO_CONFIGS,
@@ -2001,12 +2002,33 @@ async function processBoundTask(
       forcedCustomSlugs: [...forcedTaskCommandTools],
     });
     const {
-      tools: customToolDefs,
       getAttachments,
       getPendingQuestions,
       getPendingActions: getCustomPendingActions,
       getPendingResponses,
     } = customToolsResult;
+
+    const isScheduledRun =
+      eventType === "scheduled_job" ||
+      (conversationId?.startsWith("scheduled_") ?? false);
+    // Read-only routing (sbx-git): scheduled / automation / proactivity runs are diverted to
+    // the SHARED read-only sbx-git sandbox (see sandboxRepoSetup → resolveSbxGit),
+    // so they must not carry mutating sandbox tools. Strip them here as the
+    // tool-level half of read-only enforcement (the sbx-git pod also mounts
+    // repos read-only). A rare automation that genuinely needs to write/run can
+    // opt out with agentConfig.allowWriteInReadOnlyJob.
+    const isReadOnlyJob =
+      eventType === "automation" || eventType === "scheduled" || eventType === "proactivity" || isScheduledRun;
+    const allowWriteInReadOnlyJob = agentConfig?.["allowWriteInReadOnlyJob"] === true;
+    // forceReadOnlySandbox: per-agent opt-in to the read-only sbx-git path for ALL
+    // runs (reviewer agents). It wins over allowWriteInReadOnlyJob — explicit
+    // read-only intent — and applies even to interactive (non-job) runs.
+    const forceReadOnlySandbox = agentConfig?.["forceReadOnlySandbox"] === true;
+
+    // Apply the same selection before building the catalog and subagent palettes (including UI tester).
+    const disabledSandbox = await disabledSandboxTools();
+    const sandboxToolAllowed = (tool: ToolDefinition) => !disabledSandbox.has(tool.name);
+    const customToolDefs = customToolsResult.tools.filter(sandboxToolAllowed);
 
     // Extract skill triggers from agent config (needed by both subagent tools and runTask)
     const rawTriggers =
@@ -2210,19 +2232,20 @@ async function processBoundTask(
     const uiTesterSandboxTools = customToolDefs.filter(
       (t) => (t as { source?: string }).source === "custom:sandbox" && UI_TESTER_SANDBOX_TOOL_NAMES.has(t.name),
     );
+    const hasUiSandbox = customToolsResult.tools.some((t) => (t as { source?: string }).source === "custom:sandbox" && t.name === "sandbox-run");
     const uiTesterTools =
       !fastModeEnabled &&
       ((toolsConfigEarly?.subagents ?? []).includes("ui-tester") ||
         (experiment ? (resolveLoop(experiment).subagents ?? []).includes("ui-tester") : false)) &&
-      uiTesterSandboxTools.some((t) => t.name === "sandbox-run")
-        ? buildUiTesterTools(meta, { deliver: uiTesterSandboxTools.find((t) => t.name === "sandbox-deliver-files") })
+      hasUiSandbox
+        ? buildUiTesterTools(meta, { deliver: uiTesterSandboxTools.find((t) => t.name === "sandbox-deliver-files") }).filter(sandboxToolAllowed)
         : [];
     const clonedUiTesterTools: Record<string, ToolDefinition[]> =
-      !fastModeEnabled && uiTesterSandboxTools.some((t) => t.name === "sandbox-run")
+      !fastModeEnabled && hasUiSandbox
         ? Object.fromEntries(
             (customSubagents ?? [])
               .filter((c) => (c.tools.custom ?? []).includes("ui-test-variations"))
-              .map((c) => [c.name, buildUiTesterTools(meta, { deliver: uiTesterSandboxTools.find((t) => t.name === "sandbox-deliver-files"), checks: c.checks })]),
+              .map((c) => [c.name, buildUiTesterTools(meta, { deliver: uiTesterSandboxTools.find((t) => t.name === "sandbox-deliver-files"), checks: c.checks }).filter(sandboxToolAllowed)]),
           )
         : {};
 
@@ -2892,9 +2915,7 @@ async function processBoundTask(
     // overrides the per-agent `tools.custom` gate above: any agent gets them on
     // a direct run without needing config, and no agent gets them on a
     // scheduled/automation run. Uses the tool objects from remainingCustomTools
-    // (already ctx-threaded by loadCustomTools). Mirrors the isScheduledRun /
-    // isReadOnlyJob logic computed later — inlined here because tool assembly
-    // runs before it.
+    // (already ctx-threaded by loadCustomTools).
     const planGate = await planGateDecision;
     const planToolsDefaultOn = planGateEligible && (planGate?.plan ?? true);
     if (!planTrackingEnabled) log("[plan] planTracking=false — todo tools and primer suppressed");
@@ -3142,9 +3163,6 @@ async function processBoundTask(
     // abused delayMs=0 "scheduled" jobs as a post-to-channel hack, spawning
     // 1-3 extra jobs + full agent runs per report. Recurrence belongs to the
     // ONE originating cron/once job; only interactive runs may create jobs.
-    const isScheduledRun =
-      eventType === "scheduled_job" ||
-      (conversationId?.startsWith("scheduled_") ?? false);
     if (isScheduledRun) {
       const before = allTools.length;
       allTools = allTools.filter((t) => t.name !== "schedule-task");
@@ -3186,29 +3204,15 @@ async function processBoundTask(
       }
     }
 
-    // Read-only routing (sbx-git): scheduled / automation / proactivity runs are diverted to
-    // the SHARED read-only sbx-git sandbox (see sandboxRepoSetup → resolveSbxGit),
-    // so they must not carry mutating sandbox tools. Strip them here as the
-    // tool-level half of read-only enforcement (the sbx-git pod also mounts
-    // repos read-only). A rare automation that genuinely needs to write/run can
-    // opt out with agentConfig.allowWriteInReadOnlyJob.
-    const isReadOnlyJob =
-      eventType === "automation" || eventType === "scheduled" || eventType === "proactivity" || isScheduledRun;
-    const allowWriteInReadOnlyJob = agentConfig?.["allowWriteInReadOnlyJob"] === true;
-    // forceReadOnlySandbox: per-agent opt-in to the read-only sbx-git path for ALL
-    // runs (reviewer agents). It wins over allowWriteInReadOnlyJob — explicit
-    // read-only intent — and applies even to interactive (non-job) runs.
-    const forceReadOnlySandbox = agentConfig?.["forceReadOnlySandbox"] === true;
-
     // Default off. Read once here so the palette filter and the search tool's
     // wording stay in sync.
     const openPaletteEnabled = openPaletteMode(agentConfig) !== "off";
-    if (forceReadOnlySandbox || (isReadOnlyJob && !allowWriteInReadOnlyJob)) {
-      // Keep in sync with SBX_GIT.disabledTools (xyne-claw-shared/.../repo-configs.ts).
-      const RO_DISABLED = new Set([
-        "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
-        "sandbox-create", "sandbox-destroy", "write",
-      ]);
+    async function disabledSandboxTools(): Promise<Set<string>> {
+      if (isPlanMode || isDailyBrief || isProactivity) return new Set(SBX_GIT.disabledTools);
+      if (!forceReadOnlySandbox && (!isReadOnlyJob || allowWriteInReadOnlyJob)) return new Set();
+      const RO_DISABLED = new Set(SBX_GIT.disabledTools);
+      // Setup routes these runs to the shared read-only workspace or the pinned browser.
+      RO_DISABLED.delete("sandbox-repo-setup");
       const pinnedProfile = meta["sandboxRepo"]
         ? (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[meta["sandboxRepo"]]
         : undefined;
@@ -3219,9 +3223,14 @@ async function processBoundTask(
         RO_DISABLED.delete("sandbox-run-detached");
         RO_DISABLED.delete("sandbox-write-file");
         RO_DISABLED.delete("write");
+        for (const name of RO_DISABLED) if (name.startsWith("sandbox-pw-")) RO_DISABLED.delete(name);
       }
+      return RO_DISABLED;
+    }
+
+    if (disabledSandbox.size) {
       const before = allTools.length;
-      allTools = allTools.filter((t) => !RO_DISABLED.has(t.name));
+      allTools = allTools.filter(sandboxToolAllowed);
       if (allTools.length !== before) {
         log(`Read-only ${eventType ?? "scheduled"} run — stripped ${before - allTools.length} mutating sandbox tool(s) (sbx-git read-only)`);
       }
@@ -3233,15 +3242,11 @@ async function processBoundTask(
     // approves. The terminal propose-plan tool (not a write tool) always
     // survives. Applies ONLY when isPlanMode — auto runs are untouched.
     if (isPlanMode) {
-      const RO_PLAN = new Set([
-        "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
-        "sandbox-create", "sandbox-destroy", "write",
-      ]);
       const beforePlan = allTools.length;
       allTools = allTools.filter(
         (t) =>
           t.name === PROPOSE_PLAN_TOOL_NAME ||
-          (!isWriteTool(t, allGroups) && !RO_PLAN.has(t.name)),
+          !isWriteTool(t, allGroups),
       );
       if (allTools.length !== beforePlan) {
         log(`Plan mode read-only — stripped ${beforePlan - allTools.length} write/mutating tool(s)`);
@@ -3256,15 +3261,11 @@ async function processBoundTask(
     // covers the interactive regenerate path, which is NOT a scheduled read-only
     // run and so wouldn't otherwise be stripped. Applies ONLY when isDailyBrief.
     if (isDailyBrief) {
-      const RO_BRIEF = new Set([
-        "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
-        "sandbox-create", "sandbox-destroy", "write",
-      ]);
       const beforeBrief = allTools.length;
       allTools = allTools.filter(
         (t) =>
           t.name === EMIT_BRIEF_TOOL_NAME ||
-          (!isWriteTool(t, allGroups) && !RO_BRIEF.has(t.name)),
+          !isWriteTool(t, allGroups),
       );
       if (allTools.length !== beforeBrief) {
         log(`Daily brief read-only — stripped ${beforeBrief - allTools.length} write/mutating tool(s) (read tools + subagents kept)`);
@@ -3272,12 +3273,8 @@ async function processBoundTask(
     }
 
     if (isProactivity) {
-      const RO_PROACTIVE = new Set([
-        "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
-        "sandbox-create", "sandbox-destroy", "write",
-      ]);
       const beforeProactive = allTools.length;
-      allTools = allTools.filter((t) => !isWriteTool(t, allGroups) && !RO_PROACTIVE.has(t.name));
+      allTools = allTools.filter((t) => !isWriteTool(t, allGroups));
       if (allTools.length !== beforeProactive) {
         log(`Proactivity read-only — stripped ${beforeProactive - allTools.length} write/mutating tool(s)`);
       }
