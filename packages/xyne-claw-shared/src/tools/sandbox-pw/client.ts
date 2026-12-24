@@ -21,7 +21,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 
 import type { Session } from "@xyne/kata-sdk";
 import { configuredFetch } from "../../mcp/safe-fetch.js";
-import { getSandboxSession } from "../sandbox/tools.js";
+import { getSandboxSession, readOnlyGuard } from "../sandbox/tools.js";
 
 import { createLogger } from "../../logger.js";
 const log = createLogger("client");
@@ -76,6 +76,14 @@ function evict(key: string): void {
   CACHE.delete(key);
 }
 
+const READ_ONLY_ACTIONS = new Set([
+  "browser_snapshot",
+  "browser_take_screenshot",
+  "browser_wait_for",
+  "browser_console_messages",
+  "browser_network_requests",
+]);
+
 export type SandboxPwClientResult =
   | { ok: true; client: Client; sessionId: string }
   | { ok: false; error: string };
@@ -89,6 +97,7 @@ export async function getSandboxPwClient(
   storeKey: string,
   routerUrl: string,
   run: Parameters<typeof getSandboxSession>[1],
+  action: string,
 ): Promise<SandboxPwClientResult> {
   installSignalHandlersOnce();
   startIdleSweeperOnce();
@@ -96,6 +105,10 @@ export async function getSandboxPwClient(
   const session = await getSandboxSession(storeKey, run);
   if (!session) {
     return { ok: false, error: "no sandbox session — call sandbox-repo-setup first" };
+  }
+  if (!READ_ONLY_ACTIONS.has(action)) {
+    const denied = readOnlyGuard(session, { run: true });
+    if (denied) return { ok: false, error: denied };
   }
   const key = cacheKey(storeKey, session.id);
   const inflight = INFLIGHT.get(key);

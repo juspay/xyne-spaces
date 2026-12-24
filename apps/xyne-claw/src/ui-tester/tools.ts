@@ -1,6 +1,6 @@
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { buildSandboxStoreKey, getSandboxSession, sandboxConversationIdFromMeta, shSingleQuote, type DecideQuestion } from "xyne-claw-shared";
+import { buildSandboxStoreKey, getSandboxSession, readOnlyGuard, sandboxConversationIdFromMeta, shSingleQuote, type DecideQuestion } from "xyne-claw-shared";
 import { xor } from "../xor.js";
 import { recordDebug } from "../citations.js";
 import { currentDataPlaneRun } from "../data-plane.js";
@@ -247,6 +247,8 @@ export function buildUiTesterTools(meta: Record<string, string>, options: UiTest
       }
       const session = await sessionFor(meta);
       if (!session) return text(NO_SANDBOX);
+      const denied = readOnlyGuard(session, { run: true });
+      if (denied) return text(denied);
 
       const runDir = `/tmp/ui-tester/${safeName(p.runName)}`;
       const outDir = `${runDir}/out`;

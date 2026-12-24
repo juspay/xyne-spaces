@@ -70,7 +70,6 @@ import {
   SDLC_META_KEYS,
   trustedSdlcToolBindings,
 } from "xyne-claw-shared";
-import { disabledAgentSandboxTools } from "../sandbox-repo-configs.js";
 import { loadCustomTools } from "../custom-tools.js";
 import { beginJudgeRun, judgeRunSummary } from "../judge-trace.js";
 
@@ -179,6 +178,7 @@ import {
   parseToolsConfig,
   resolveAgentToolsConfig,
   getRepoConfigs,
+  SBX_GIT,
   getRepoConfigsFor,
   getSandboxSession,
   fetchOnlyNote,
@@ -2028,12 +2028,11 @@ async function processBoundTask(
     // Apply the same selection before building the catalog and subagent palettes (including UI tester).
     const restrictedMode = isPlanMode || isDailyBrief || isProactivity;
     const readOnlyJob = isReadOnlyJob && !allowWriteInReadOnlyJob;
-    const sandboxRun = {
-      restrictedMode, readOnlyJob, forceReadOnlySandbox,
-      workspaceId: meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"],
-    };
-    const disabledSandbox = await disabledAgentSandboxTools(sandboxRun, meta);
-    const sandboxToolAllowed = (tool: ToolDefinition) => !disabledSandbox.has(tool.name);
+    const pinnedProfile = readOnlyJob && !forceReadOnlySandbox && !restrictedMode && meta["sandboxRepo"]
+      ? (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[meta["sandboxRepo"]]
+      : undefined;
+    const readOnlySandbox = restrictedMode || forceReadOnlySandbox || (readOnlyJob && (!pinnedProfile || !!pinnedProfile.repoUrl));
+    const sandboxToolAllowed = (tool: ToolDefinition) => !readOnlySandbox || !SBX_GIT.disabledTools.includes(tool.name);
     const customToolDefs = customToolsResult.tools.filter(sandboxToolAllowed);
 
     // Extract skill triggers from agent config (needed by both subagent tools and runTask)
@@ -2244,14 +2243,14 @@ async function processBoundTask(
       ((toolsConfigEarly?.subagents ?? []).includes("ui-tester") ||
         (experiment ? (resolveLoop(experiment).subagents ?? []).includes("ui-tester") : false)) &&
       hasUiSandbox
-        ? buildUiTesterTools(meta, { deliver: uiTesterSandboxTools.find((t) => t.name === "sandbox-deliver-files") }).filter(sandboxToolAllowed)
+        ? buildUiTesterTools(meta, { deliver: uiTesterSandboxTools.find((t) => t.name === "sandbox-deliver-files") })
         : [];
     const clonedUiTesterTools: Record<string, ToolDefinition[]> =
       !fastModeEnabled && hasUiSandbox
         ? Object.fromEntries(
             (customSubagents ?? [])
               .filter((c) => (c.tools.custom ?? []).includes("ui-test-variations"))
-              .map((c) => [c.name, buildUiTesterTools(meta, { deliver: uiTesterSandboxTools.find((t) => t.name === "sandbox-deliver-files"), checks: c.checks }).filter(sandboxToolAllowed)]),
+              .map((c) => [c.name, buildUiTesterTools(meta, { deliver: uiTesterSandboxTools.find((t) => t.name === "sandbox-deliver-files"), checks: c.checks })]),
           )
         : {};
 
@@ -2412,8 +2411,7 @@ async function processBoundTask(
       // granted unless the callee itself is an orchestrator.
       const calleeToolsConfig = resolveAgentToolsConfig(calleeConfig, spec.delegationTier ?? "standard");
       const calleeMeta: Record<string, string> = { userId };
-      if (sandboxRun.workspaceId) calleeMeta["workspaceId"] = sandboxRun.workspaceId;
-      if (forceReadOnlySandbox || calleeConfig["forceReadOnlySandbox"] === true) calleeMeta["forceReadOnlySandbox"] = "true";
+      if (readOnlySandbox || calleeConfig["forceReadOnlySandbox"] === true) calleeMeta["forceReadOnlySandbox"] = "true";
       if (userName) calleeMeta["userName"] = userName;
       if (userEmail) calleeMeta["userEmail"] = userEmail;
       calleeMeta["agentSlug"] = spec.slug;
@@ -2450,8 +2448,10 @@ async function processBoundTask(
           emitUiWidget: emitUiWidgetForCustom,
         });
         calleePendingActions.push(calleeCustom.getPendingActions);
-        const calleeDisabled = await disabledAgentSandboxTools(sandboxRun, calleeConfig);
-        const calleeCustomTools = calleeCustom.tools.filter((tool) => !calleeDisabled.has(tool.name));
+        // Creation and one-shot commands can start without a session.
+        const calleeCustomTools = calleeMeta["forceReadOnlySandbox"] === "true"
+          ? calleeCustom.tools.filter((tool) => !SBX_GIT.disabledTools.includes(tool.name))
+          : calleeCustom.tools;
         const calleeGroupsWithoutKb = calleeMcp.groups.filter((g) => g.serverType !== "knowledge-base");
         const calleeKbTools = calleeMcp.groups.find((g) => g.serverType === "knowledge-base")?.tools ?? [];
         const calleeGroups = calleeGroupsWithoutKb;
@@ -3207,7 +3207,7 @@ async function processBoundTask(
     // Default off. Read once here so the palette filter and the search tool's
     // wording stay in sync.
     const openPaletteEnabled = openPaletteMode(agentConfig) !== "off";
-    if (disabledSandbox.size) {
+    if (readOnlySandbox) {
       const before = allTools.length;
       allTools = allTools.filter(sandboxToolAllowed);
       if (allTools.length !== before) {

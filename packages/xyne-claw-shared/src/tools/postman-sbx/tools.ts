@@ -32,7 +32,7 @@
 
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { getSandboxSession, buildSandboxStoreKey, sandboxConversationIdFromMeta } from "../sandbox/index.js";
-import { waitForSandboxReady } from "../sandbox/tools.js";
+import { readOnlyGuard, waitForSandboxReady } from "../sandbox/tools.js";
 import { redactSecrets } from "../sandbox/redact.js";
 
 // Cap the collection/environment payloads we write into the VM. A Postman
@@ -160,6 +160,9 @@ export const postmanSbxRunCollection: ToolDefinition = {
         "(or sandbox-repo-setup), then call postman-sbx-run-collection again."
       );
     }
+
+    const denied = readOnlyGuard(session, { run: true });
+    if (denied) return denied;
 
     try {
       await waitForSandboxReady(session);

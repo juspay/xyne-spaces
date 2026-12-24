@@ -1,5 +1,6 @@
 import type { ToolDefinition } from "../types.js";
 import { SANDBOX_CONFIG_SCHEMA } from "../sandbox/index.js";
+import { readOnlyGuard } from "../sandbox/tools.js";
 import { composeVideo, currentSandbox } from "./composer.js";
 import {
   StoryboardValidationError,
@@ -145,6 +146,8 @@ export const createVideoExplainer: ToolDefinition = {
           "No writable sandbox session is active for this conversation. Run sandbox-create or sandbox-repo-setup with write:true, then retry.",
       });
     }
+    const denied = readOnlyGuard(session, { run: true });
+    if (denied) return JSON.stringify({ error: denied });
     try {
       const composition = await composeVideo(session, context, storyboard);
       const video = await session.files.read(composition.outputPath);

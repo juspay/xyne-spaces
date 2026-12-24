@@ -14,7 +14,6 @@ import {
   type NestedAgentRunner,
 } from "../src/agent-delegation.js";
 import { cancelChildTask, createChildTaskRegistry } from "../src/child-tasks.js";
-import { disabledAgentSandboxTools } from "../src/sandbox-repo-configs.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -283,28 +282,4 @@ describe("A2A background failures stay observable", () => {
     expect(task.status).toBe("error");
     expect(task.error).toBe("callee exploded");
   });
-});
-
-it("filters called agent tools before building read-only subagents and palettes", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const source = await readFile(new URL("../src/routes/run.ts", import.meta.url), "utf8");
-  expect(source.match(/calleeCustom\.tools/g)).toHaveLength(1);
-  expect(source).toContain("disabledAgentSandboxTools(sandboxRun, calleeConfig)");
-  expect(source).toContain("calleeCustom.tools.filter((tool) => !calleeDisabled.has(tool.name))");
-  expect(source).toMatch(/buildSubagentTools\(\s*calleeGroups,\s*calleeCustomTools,/);
-  expect(source).toContain("calleeParentHoistedTools = calleeCustomTools.filter");
-  expect(source).toContain("customTools: calleeCustomTools");
-});
-
-it.each([
-  ["", "browser", false, false, true],
-  ["browser", "", false, false, false],
-  ["", "browser", true, false, false],
-  ["", "browser", false, true, false],
-] as const)("selects read-only browser tools for caller %s and callee %s (forced %s, %s)", async (caller, callee, forceCaller, forceCallee, allowed) => {
-  const run = { restrictedMode: false, readOnlyJob: true, forceReadOnlySandbox: forceCaller, workspaceId: undefined };
-  const parent = await disabledAgentSandboxTools(run, { sandboxRepo: caller });
-  const child = await disabledAgentSandboxTools(run, { sandboxRepo: callee, forceReadOnlySandbox: forceCallee });
-  expect(parent.has("sandbox-pw-click")).toBe(!caller || forceCaller);
-  expect(child.has("sandbox-pw-click")).toBe(!allowed);
 });

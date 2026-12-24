@@ -263,8 +263,8 @@ function makeSandboxPwTool(spec: PwToolSpec): ToolDefinition {
         context.config["SANDBOX_PW_ROUTER_URL"] ??
         SANDBOX_PW_CONFIG_SCHEMA.SANDBOX_PW_ROUTER_URL.default;
 
-      const got = await getSandboxPwClient(storeKey, routerUrl, context);
-      if (!got.ok) return `Error: ${got.error}`;
+      const got = await getSandboxPwClient(storeKey, routerUrl, context, spec.upstreamName);
+      if (!got.ok) return got.error.startsWith("Error:") ? got.error : `Error: ${got.error}`;
 
       try {
         const result = await got.client.callTool({

@@ -182,45 +182,11 @@ export const SBX_GIT: SbxGitConfig = {
     "sandbox-run",
     "sandbox-run-detached",
     "sandbox-write-file",
-    "sandbox-edit-file",
-    "sandbox-copy-in",
-    "sandbox-deliver-files",
-    "page-navigate",
-    "page-click",
-    "page-type",
-    "page-press",
-    "sandbox-pw-navigate",
-    "sandbox-pw-click",
-    "sandbox-pw-type",
-    "sandbox-pw-press-key",
-    "sandbox-pw-evaluate",
-    "sandbox-pw-close",
-    "postman-sbx-run-collection",
-    "ui-test-variations",
-    "analyze-skill-recording",
-    "create-video-explainer",
     "sandbox-create",
     "sandbox-destroy",
     "write",
   ],
 };
-
-export function disabledSandboxTools(
-  { restrictedMode, readOnlyJob, forceReadOnlySandbox }: {
-    restrictedMode: boolean;
-    readOnlyJob: boolean;
-    forceReadOnlySandbox: boolean;
-  },
-  pinnedProfile?: Pick<RepoSetupConfig, "repoUrl">,
-): Set<string> {
-  if (forceReadOnlySandbox) return new Set(SBX_GIT.disabledTools);
-  const browserProfile = pinnedProfile && !pinnedProfile.repoUrl;
-  if (!restrictedMode && (!readOnlyJob || browserProfile)) return new Set();
-  if (!browserProfile) return new Set(SBX_GIT.disabledTools);
-  return new Set(SBX_GIT.disabledTools.filter((name) =>
-    !name.startsWith("sandbox-pw-") && !name.startsWith("page-"),
-  ));
-}
 
 /**
  * Read-only-job detector. Scheduled jobs, automation runs and proactive drafts (an

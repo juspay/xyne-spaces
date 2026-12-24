@@ -4,9 +4,11 @@ const files = new Map<string, Buffer>();
 const run = vi.fn();
 let session: unknown = undefined;
 const xorMock = vi.fn();
+const readOnlyGuard = vi.fn();
 
 vi.mock("xyne-claw-shared", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  readOnlyGuard,
   buildSandboxStoreKey: (u?: string, c?: string, a?: string) => (u && c ? `${c}_${a}` : undefined),
   sandboxConversationIdFromMeta: (m?: Record<string, string>) => m?.["conversationId"],
   getSandboxSession: (key: string) => (key === "conv-1_architect" ? session : undefined),
@@ -45,6 +47,13 @@ beforeEach(() => {
 describe("ui-tester tools", () => {
   it("are tagged for the ui-tester subagent", () => {
     for (const t of buildUiTesterTools(meta)) expect((t as unknown as { source: string }).source).toBe(UI_TESTER_SOURCE);
+  });
+
+  it("leaves a read-only sandbox untouched", async () => {
+    readOnlyGuard.mockReturnValueOnce("Error: read-only");
+    expect(await exec("ui-test-variations", { spec })).toBe("Error: read-only");
+    expect(run).not.toHaveBeenCalled();
+    expect(files.size).toBe(0);
   });
 
   it("validates the spec before touching the sandbox", async () => {

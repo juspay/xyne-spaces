@@ -1,4 +1,4 @@
-import { disabledSandboxTools, getRepoConfigsFor, setRepoConfigLoader, type RepoConfigMap } from "xyne-claw-shared";
+import { setRepoConfigLoader, type RepoConfigMap } from "xyne-claw-shared";
 import { SERVER } from "./config.js";
 import { createLogger } from "./logger.js";
 import { clawAuthHeaders, currentRunSessionToken, decodeSessionTokenPayload } from "./run-credentials.js";
@@ -40,17 +40,4 @@ export function installSandboxRepoConfigLoader(): void {
       throw err;
     }
   }, runOf);
-}
-
-export async function disabledAgentSandboxTools(
-  run: { restrictedMode: boolean; readOnlyJob: boolean; forceReadOnlySandbox: boolean; workspaceId: string | undefined },
-  config: Record<string, unknown>,
-) {
-  const { restrictedMode, readOnlyJob, workspaceId } = run;
-  const forceReadOnlySandbox = run.forceReadOnlySandbox || config["forceReadOnlySandbox"] === true;
-  const repo = typeof config["sandboxRepo"] === "string" ? config["sandboxRepo"].trim() : "";
-  const pinnedProfile = !forceReadOnlySandbox && (restrictedMode || readOnlyJob) && repo
-    ? (await getRepoConfigsFor(workspaceId))[repo]
-    : undefined;
-  return disabledSandboxTools({ restrictedMode, readOnlyJob, forceReadOnlySandbox }, pinnedProfile);
 }
