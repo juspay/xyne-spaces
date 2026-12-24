@@ -41,7 +41,6 @@ import { apiInstance } from '../clients/apiClient';
 import { queryClient } from '../clients/queryClient';
 import { authActor } from '../../machines/authMachine';
 import { logger, Event as LogEvent } from '../../utils/logger';
-import { isElectronApp } from '../../utils/electronApp';
 import { CLAW_API_BASE, clawApiRequest } from './clawRequest';
 
 /** Spaces' vouch for the user's first passkey (asked of Spaces itself; claw-auth only carries it). */
@@ -113,7 +112,7 @@ export async function approveClawDevice(
   } catch (err) {
     const failure = approvalFailure(err, 'approval from the turn card failed');
     // The desktop app is approved in a browser instead (ClawDeviceApproval).
-    return failure === 'passkeys-unsupported' && isElectronApp() ? 'app-not-approved' : failure;
+    return failure === 'passkeys-unsupported' && approvedInBrowser() ? 'app-not-approved' : failure;
   }
 }
 
@@ -127,6 +126,13 @@ function approvalFailure(err: unknown, what: string): PasskeyFailure {
   return APPROVAL_FAILURES.find(f => f === reason) ?? 'failed';
 }
 
+/**
+ * Whether this is the desktop app, which is approved in the user's browser. Its built-in browser
+ * panel isn't: a page there can't open one.
+ */
+export const approvedInBrowser = (): boolean =>
+  typeof window !== 'undefined' && typeof window.electronAPI?.openExternal === 'function';
+
 /** The page where a browser approves the desktop app (routes/ApproveDeviceScreen). */
 export const APPROVE_DEVICE_PATH = '/approve-device';
 
@@ -134,15 +140,19 @@ export const APPROVE_DEVICE_PATH = '/approve-device';
 export interface DesktopApproval {
   /** What the app shows and the user types on the page. */
   code: string;
-  /** The approval page for this key. The key is in the fragment, which no server is sent. */
+  /** The approval page for this key, which is in the fragment: it reaches the page through no server. */
   link: string;
   approved: PendingDevice['approved'];
 }
 
-export async function startDesktopApproval(): Promise<DesktopApproval> {
-  const { publicKey, code, approved } = await devices.approveElsewhere();
-  const user = authActor.getSnapshot().context.user;
-  const about = new URLSearchParams({ key: publicKey, member: user?.memberId ?? '' });
+/** Null when the app is approved already. */
+export async function startDesktopApproval(): Promise<DesktopApproval | null> {
+  const member = authActor.getSnapshot().context.user?.memberId;
+  if (!member) throw new Error('no signed-in member to approve the app for');
+  const pending = await devices.approveElsewhere();
+  if (!pending) return null;
+  const { publicKey, code, approved } = pending;
+  const about = new URLSearchParams({ key: publicKey, member });
   return {
     code,
     link: `${window.location.origin}${APPROVE_DEVICE_PATH}#${about.toString()}`,
@@ -155,13 +165,18 @@ export async function startDesktopApproval(): Promise<DesktopApproval> {
 
 /**
  * Approve the desktop app whose device key is `publicKey`, from a click on the approval page.
- * Resolves to null once approved, else to why it wasn't ("wrong-code": not the code that app shows).
+ * Resolves to null once approved, else to why it wasn't ("wrong-code": not the code that app shows;
+ * "other-account": this browser is no longer signed in as `member`, the app's person).
  */
 export async function approveDesktopApp(
   publicKey: string,
+  member: string,
   code: string,
-): Promise<PasskeyFailure | 'wrong-code' | null> {
+): Promise<PasskeyFailure | 'wrong-code' | 'other-account' | null> {
   try {
+    // Asked again now: another tab may have signed in as someone else since the page opened.
+    const { data } = await apiInstance.get<{ user?: { memberId?: string } }>('/auth/validate');
+    if (data.user?.memberId !== member) return 'other-account';
     await devices.approveOther(passkeyUser(signedInPasskeyUser()), publicKey, code);
     return null;
   } catch (err) {
@@ -218,7 +233,7 @@ const SIGNING_FAILURE_TEXT: Record<ClawApprovalFailure, string> = {
   'passkey-cancelled': 'The passkey prompt was closed. Approve this browser to continue.',
   'sign-in-again': 'Your Spaces session has ended. Sign out and back in to Spaces, then try again.',
   'passkeys-unsupported':
-    "This needs your passkey, which this app can't use. Open Spaces in your browser to do it.",
+    "This needs your passkey, which can't be used here. Open Spaces in Chrome, Safari or Edge.",
   'app-not-approved':
     "This app isn't approved for Claw. Open Ask AI to approve it, then try again.",
   ...PASSKEY_SETUP_FAILURES,

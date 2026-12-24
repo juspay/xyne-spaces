@@ -5,14 +5,13 @@ import { cn } from '@/utils/classNames';
 import { Button } from '@/components/ui/Button';
 import { Link } from '@/components/ui/WorkspaceLink';
 import { useClawBrowserApproved } from '@/hooks/useClawDevices';
-import { approveClawDevice } from '@/services/claw/clawDevice';
+import { approveClawDevice, approvedInBrowser } from '@/services/claw/clawDevice';
 import { useAuthContext } from '@/providers/AuthProvider';
 import { hasPasskeys } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import type { ClawDeviceApprovalProps, ClawDeviceApprovalStatus } from './ClawDeviceApproval.types';
 import { FAILURE_TEXT, THIS } from './ClawDeviceApproval.utils';
 import { ApproveInBrowser } from './ApproveInBrowser';
-import { isElectronApp } from '@/utils/electronApp';
 
 /**
  * Inside a turn that failed because this browser isn't approved for Claw: approve it with the
@@ -23,7 +22,7 @@ export function ClawDeviceApproval({
   label = `Approve this ${THIS} and send`,
   ...props
 }: ClawDeviceApprovalProps): ReactElement {
-  const Approval = isElectronApp() ? ApproveInBrowser : ApproveHere;
+  const Approval = approvedInBrowser() ? ApproveInBrowser : ApproveHere;
   return <Approval {...props} label={label} />;
 }
 
@@ -83,7 +82,7 @@ function ApproveHere({
   );
 }
 
-const canApprove = (): boolean => isElectronApp() || hasPasskeys();
+const canApprove = (): boolean => approvedInBrowser() || hasPasskeys();
 
 /** Approved from a sealed text or the banner: reload, since texts open as the screen loads them. */
 function reloadPage(): Promise<void> {

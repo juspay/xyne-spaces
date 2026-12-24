@@ -6,10 +6,11 @@ import { approveDesktopApp, type PasskeyFailure } from '../../services/claw/claw
 import { FAILURE_TEXT } from '../../components/ClawDeviceApproval/ClawDeviceApproval.utils';
 
 /** Why the app wasn't approved, where this page says it differently from FAILURE_TEXT. */
-const PROBLEM: Partial<Record<PasskeyFailure | 'wrong-code', string>> = {
+const PROBLEM: Partial<Record<PasskeyFailure | 'wrong-code' | 'other-account', string>> = {
   'passkey-cancelled': 'The passkey prompt was closed. Try again.',
   failed: "Couldn't approve the app. Try again.",
   'wrong-code': "That isn't the code your desktop app shows. Check it and try again.",
+  'other-account': 'This browser is now signed in as someone else. Reload this page.',
 };
 
 function Card({ title, children }: { title: string; children: ReactNode }): ReactElement {
@@ -25,8 +26,8 @@ function Card({ title, children }: { title: string; children: ReactNode }): Reac
 
 /**
  * Approves the Xyne desktop app for Claw with the user's passkey, which the app can't use itself.
- * The app opens this page with its device key in the fragment; the user types the code the app
- * shows, so a link from someone else isn't approved by a click alone.
+ * The app opens this page with its device key and its person in the fragment; the user types the
+ * code the app shows.
  */
 export default function ApproveDeviceScreen(): ReactElement {
   const { isAuthenticated, isLoading, user } = useAuth();
@@ -42,20 +43,24 @@ export default function ApproveDeviceScreen(): ReactElement {
     return (): void => window.removeEventListener('hashchange', startOver);
   }, []);
   const [code, setCode] = useState('');
-  const [state, setState] = useState<'asking' | 'approving' | 'approved'>('asking');
+  const [state, setState] = useState<'asking' | 'approving' | 'approved' | 'declined'>('asking');
   const [problem, setProblem] = useState<string | null>(null);
 
   const approve = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
     setProblem(null);
     setState('approving');
-    const failed = await approveDesktopApp(key, code);
+    const failed = await approveDesktopApp(key, member, code);
     setState(failed ? 'asking' : 'approved');
     if (failed) setProblem(PROBLEM[failed] ?? FAILURE_TEXT[failed as PasskeyFailure].text);
   };
 
+  // Never inside another page.
+  if (window.top !== window.self) {
+    return <Card title='Open this page in its own tab'>{null}</Card>;
+  }
   if (isLoading) return <Card title='One moment…'>{null}</Card>;
-  if (!key) {
+  if (!key || !member) {
     return (
       <Card title='Nothing to approve'>
         <p>Open this page from the Xyne desktop app: choose “Approve this app” in Ask AI.</p>
@@ -86,13 +91,24 @@ export default function ApproveDeviceScreen(): ReactElement {
       </Card>
     );
   }
-  if (member && user && member !== user.memberId) {
+  if (!user?.memberId) {
+    return (
+      <Card title="Couldn't check your account">
+        <p>Reload this page to try again.</p>
+      </Card>
+    );
+  }
+  if (member !== user.memberId) {
     return (
       <Card title='Signed in as someone else'>
         <p>
           The desktop app is signed in to another account. This browser is signed in as{' '}
-          <span className='text-foreground'>{user.email ?? user.name}</span>. Sign in here with the
-          same account and organization as the app, then open this page from the app again.
+          <span className='text-foreground'>{user.email ?? user.name}</span>.
+        </p>
+        <p>
+          Choose “Copy link” in the app and open the link in a browser or profile signed in to the
+          app&apos;s account. Don&apos;t sign out here: that ends every Claw approval of this
+          account.
         </p>
       </Card>
     );
@@ -100,20 +116,30 @@ export default function ApproveDeviceScreen(): ReactElement {
   if (state === 'approved') {
     return (
       <Card title='App approved'>
-        <p>Go back to the Xyne desktop app. It can use Claw for the next 30 days.</p>
-        <p>You can remove it under Claw settings → Devices.</p>
+        <p>
+          Go back to the Xyne desktop app. It can use Claw for 30 days, or until you sign out of
+          Spaces in any browser.
+        </p>
+        <p>You can remove it in Claw settings, under Devices.</p>
+      </Card>
+    );
+  }
+  if (state === 'declined') {
+    return (
+      <Card title='Nothing was approved'>
+        <p>You can close this page.</p>
       </Card>
     );
   }
   return (
     <Card title='Approve the Xyne desktop app?'>
       <p>
-        It will be able to start Claw runs and open your chat history as{' '}
-        <span className='text-foreground'>{user?.email ?? user?.name}</span>.
+        Whoever has the app showing this code will be able to start Claw runs and open your chat
+        history as <span className='text-foreground'>{user.email ?? user.name}</span> for 30 days.
       </p>
       <p className='rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300'>
-        Only continue if you just chose “Approve this app” in your own desktop app. If someone sent
-        you this link or a code, close this page.
+        Only continue if you just chose “Approve this app” in the desktop app on your own computer.
+        Nobody from Xyne or your company will ever send you a code or ask you to type one.
       </p>
       <form onSubmit={e => void approve(e)} className='flex flex-col gap-3'>
         <label htmlFor='device-code' className='text-foreground'>
@@ -143,6 +169,16 @@ export default function ApproveDeviceScreen(): ReactElement {
           data-track-name='CLAW_APPROVE_APP_CONFIRM'
         >
           {state === 'approving' ? 'Waiting for your passkey…' : 'Approve with passkey'}
+        </Button>
+        <Button
+          type='button'
+          variant='outline'
+          disabled={state === 'approving'}
+          onClick={() => setState('declined')}
+          data-track-category='ask-ai'
+          data-track-name='CLAW_APPROVE_APP_DECLINE'
+        >
+          I didn&apos;t start this
         </Button>
       </form>
     </Card>

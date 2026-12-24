@@ -5,11 +5,12 @@ import { startDesktopApproval, type DesktopApproval } from '@/services/claw/claw
 import { useCopyButton } from '@/hooks/useCopyButton';
 import type { ClawDeviceApprovalProps } from './ClawDeviceApproval.types';
 
-type Step = 'idle' | 'busy' | 'waiting' | 'sent' | 'timed-out' | 'failed';
+type Step = 'idle' | 'busy' | 'waiting' | 'sent' | 'timed-out' | 'failed' | 'unfinished';
 
 const STOPPED: Partial<Record<Step, string>> = {
   'timed-out': "The app wasn't approved in time. Try again to get a new code.",
   failed: "Couldn't approve this app. Try again.",
+  unfinished: "This app is approved, but the last step didn't finish. Try again.",
 };
 
 /**
@@ -28,6 +29,11 @@ export function ApproveInBrowser({
   const waiting = useRef<AbortController | null>(null);
 
   useEffect(() => (): void => waiting.current?.abort(), []);
+  // The approval can take minutes: what to do after it is the latest the card was given.
+  const next = useRef(onApproved);
+  useEffect(() => {
+    next.current = onApproved;
+  }, [onApproved]);
 
   const openPage = (link: string): void => window.electronAPI?.openExternal(link);
 
@@ -38,18 +44,31 @@ export function ApproveInBrowser({
     try {
       const pending = await startDesktopApproval();
       if (signal.aborted) return;
-      setApproval(pending);
-      setStep('waiting');
-      openPage(pending.link);
-      await pending.approved(signal);
-      setStep('busy');
-      await onApproved();
-      setStep(doneText ? 'sent' : 'idle');
+      if (pending) {
+        setApproval(pending);
+        setStep('waiting');
+        openPage(pending.link);
+        await pending.approved(signal);
+        if (signal.aborted) return;
+        setStep('busy');
+      }
     } catch (err) {
       if (signal.aborted) return;
       const timedOut = (err as { reason?: unknown }).reason === 'approval-timeout';
       setStep(timedOut ? 'timed-out' : 'failed');
+      return;
     }
+    try {
+      await next.current();
+      setStep(doneText ? 'sent' : 'idle');
+    } catch {
+      setStep('unfinished');
+    }
+  };
+
+  const cancel = (): void => {
+    waiting.current?.abort();
+    setStep('idle');
   };
 
   if (step === 'sent') {
@@ -81,6 +100,15 @@ export function ApproveInBrowser({
             data-track-name='CLAW_APPROVE_APP_COPY_LINK'
           >
             {copied ? 'Copied' : 'Copy link'}
+          </Button>
+          <Button
+            size='sm'
+            variant='ghost'
+            onClick={cancel}
+            data-track-category='ask-ai'
+            data-track-name='CLAW_APPROVE_APP_CANCEL'
+          >
+            Cancel
           </Button>
         </div>
         <p>Your passkey is in another browser? Copy the link and open it there.</p>

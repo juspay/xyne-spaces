@@ -22,8 +22,8 @@
  *
  *   desktop  Electron can't use passkeys, so its device key is approved in the user's browser:
  *            the app makes the key (approveElsewhere) and opens the approval page with the public
- *            half in the link's fragment, which no server sees. The page has the user type the
- *            code the app shows (deviceCode), approves that key (approveOther), and the app finds
+ *            half in the link's fragment, so it reaches the page without passing through a server.
+ *            The page has the user type the code the app shows (deviceCode), approves that key (approveOther), and the app finds
  *            itself in the device list.
  *
  * Always required: there is no unsigned path. Without an approved device (no WebAuthn; the
@@ -103,7 +103,7 @@ const Approved = z.object({ deviceId: z.string(), expiresAt: z.number() });
 /** The user's passkeys, approved browsers and delegations (Settings → Devices). */
 export const DeviceList = z.object({
   passkeys: z.array(z.object({ id: z.string(), name: z.string(), createdAt: z.number() })),
-  devices: z.array(z.object({ id: z.string(), label: z.string(), createdAt: z.number(), expiresAt: z.number(), key: z.string().optional() })),
+  devices: z.array(z.object({ id: z.string(), label: z.string(), createdAt: z.number(), expiresAt: z.number() })),
   // A scheduled job allowed to run without a browser, until `until` (unix s) or revoked.
   delegations: z.array(z.object({ id: z.string(), agent: z.string(), job: z.string(), label: z.string(), until: z.number(), createdAt: z.number() })),
 });
@@ -162,7 +162,7 @@ export async function currentDevice(): Promise<{ id: string; expiresAt: number }
 
 /** Forget this browser's device (after a revoke or logout). */
 export async function forgetDevice(): Promise<void> {
-  await slot.clear().catch(() => undefined);
+  await Promise.all([slot, pendingSlot].map((s) => s.clear().catch(() => undefined)));
 }
 
 function label(): string {
@@ -261,11 +261,14 @@ async function approveKey(api: DeviceApi, user: User, vouch: SpacesVouch, device
 /** No I, L, O or U: letters and digits people don't mix up. */
 const CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-/** The code an app shows for its device key and the approval page asks for: 8 characters of the key's SHA-256. */
+/** Rounds of PBKDF2 behind a code: about a tenth of a second, so keys can't be made by the million to match one. */
+const CODE_ROUNDS = 1_000_000;
+
+/** The code an app shows for its device key and the approval page asks for: 8 characters made from the key. */
 export async function deviceCode(publicKey: string): Promise<string> {
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(`claw-device-code/v1
-${publicKey}`)));
-  return Array.from(hash.slice(0, 8), (b) => CODE_ALPHABET[b & 31]).join("");
+  const key = await crypto.subtle.importKey("raw", enc.encode(publicKey), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: enc.encode("claw-device-code/v1"), iterations: CODE_ROUNDS }, key, 64);
+  return Array.from(new Uint8Array(bits), (b) => CODE_ALPHABET[b & 31]).join("");
 }
 
 /** A code as typed: any case, with or without spaces and dashes, O for 0 and I or L for 1. */
@@ -277,11 +280,21 @@ export function isDeviceKey(publicKey: string): boolean {
   return unb64url(publicKey)[0] === 4;
 }
 
-/** How often, and for how long, an app asks whether its key was approved. */
+/** The data plane's id for a device key (devices.rs `device_id`). */
+const deviceId = async (publicKey: string): Promise<string> => `dev_${(await sha256Hex(publicKey)).slice(0, 32)}`;
+
+/** How often, and for how long, an app asks whether its key was approved; and how long one answer may take. */
 const APPROVAL_POLL_MS = 5_000;
 const APPROVAL_WAIT_MS = 15 * 60 * 1000;
+const LIST_TIMEOUT_MS = 10_000;
+/** A key waiting longer than this is not offered for approval again: a new one is made. */
+const PENDING_SECONDS = 60 * 60;
 
-/** This app's new device key, waiting to be approved in a browser. */
+/** This app's key while it waits, kept so that a closed window or a restart doesn't lose it. */
+const Pending = z.object({ privateKey: CryptoKeySchema, publicKey: z.string(), madeAt: z.number() });
+const pendingSlot = keySlot("xyne-claw-device-pending", Pending);
+
+/** This app's device key, waiting to be approved in a browser. */
 export interface PendingDevice {
   publicKey: string;
   code: string;
@@ -289,21 +302,41 @@ export interface PendingDevice {
   approved: (signal: AbortSignal) => Promise<void>;
 }
 
-async function approveElsewhere(api: DeviceApi): Promise<PendingDevice> {
-  const { privateKey, publicKey } = await newDeviceKey();
-  const key = await sha256Hex(publicKey);
-  const approved = async (signal: AbortSignal): Promise<void> => {
-    for (const until = Date.now() + APPROVAL_WAIT_MS; Date.now() < until; ) {
-      await new Promise((r) => setTimeout(r, APPROVAL_POLL_MS));
-      // A list that fails (offline for a moment) is asked for again.
-      const device = (await api("list", {}, DeviceList).catch(() => null))?.devices.find((d) => d.key === key);
-      signal.throwIfAborted();
-      if (device) {
-        await slot.put({ id: device.id, privateKey, expiresAt: device.expiresAt });
-        checkedAt = Date.now();
-        return;
-      }
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** This app's key to approve in a browser, or null when it is approved already (from another window, or since). */
+async function approveElsewhere(api: DeviceApi): Promise<PendingDevice | null> {
+  let pending = await pendingSlot.get().catch(() => undefined);
+  if (!pending || nowSeconds() - pending.madeAt > PENDING_SECONDS) {
+    pending = { ...(await newDeviceKey()), madeAt: nowSeconds() };
+    await pendingSlot.put(pending).catch(() => undefined);
+  }
+  const { privateKey, publicKey } = pending;
+  const id = await deviceId(publicKey);
+
+  /** Whether the data plane lists this key, or the one another window got approved; this one is then kept. */
+  const listed = async (): Promise<boolean> => {
+    // A list that fails or doesn't answer (offline for a moment) is asked for again.
+    const list = await Promise.race([api("list", {}, DeviceList).catch(() => null), sleep(LIST_TIMEOUT_MS)]);
+    const device = list?.devices.find((d) => d.id === id);
+    if (device) {
+      await slot.put({ id, privateKey, expiresAt: device.expiresAt });
+      await pendingSlot.clear().catch(() => undefined);
     }
+    const kept = await stored();
+    if (!kept || !list?.devices.some((d) => d.id === kept.id)) return false;
+    checkedAt = Date.now();
+    return true;
+  };
+
+  if (await listed()) return null;
+  const approved = async (signal: AbortSignal): Promise<void> => {
+    const until = Date.now() + APPROVAL_WAIT_MS;
+    do {
+      await sleep(APPROVAL_POLL_MS);
+      signal.throwIfAborted();
+      if (await listed()) return;
+    } while (Date.now() < until);
     throw new HttpError(408, "approval-timeout");
   };
   return { publicKey, code: await deviceCode(publicKey), approved };
@@ -330,8 +363,8 @@ function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = 
       }
       if (devices) checkedAt = Date.now();
     }
-    //  if device is valid for more than 1 more hour no need to get new device
-    if (kept && kept.expiresAt - nowSeconds() > RENEW_BEFORE_SECONDS) return;
+    //  if device is valid for more than 1 more hour no need to get new device; an app can't renew here, so it keeps its device to the end
+    if (kept && kept.expiresAt - nowSeconds() > (hasPasskeys() ? RENEW_BEFORE_SECONDS : 0)) return;
     // if device doesnt support passkey throw error .. claw doesnt work without passkey 
     if (!hasPasskeys()) throw new HttpError(400, "passkeys-unsupported");
     const { privateKey, publicKey } = await newDeviceKey();

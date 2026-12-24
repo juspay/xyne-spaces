@@ -1,9 +1,8 @@
 import { PASSKEY_SETUP_FAILURES } from '../../../../../packages/xyne-claw-shared/browser/device';
-import type { PasskeyFailure } from '../../services/claw/clawDevice';
-import { isElectronApp } from '../../utils/electronApp';
+import { approvedInBrowser, type PasskeyFailure } from '../../services/claw/clawDevice';
 
 /** What is being approved, in words. */
-export const THIS = isElectronApp() ? 'app' : 'browser';
+export const THIS = approvedInBrowser() ? 'app' : 'browser';
 
 const setup = (reason: keyof typeof PASSKEY_SETUP_FAILURES): { text: string; canRetry: true } => ({
   text: PASSKEY_SETUP_FAILURES[reason],
