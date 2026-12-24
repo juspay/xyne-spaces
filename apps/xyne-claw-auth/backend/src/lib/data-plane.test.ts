@@ -643,6 +643,27 @@ describe("connectors through the data plane", () => {
   });
 });
 
+describe("a call that takes long to answer", () => {
+  it("waits past undici's own limit for a reply's headers, up to the call's timeout", async () => {
+    const { createServer } = await import("node:http");
+    const { Agent, getGlobalDispatcher, setGlobalDispatcher } = await import("undici");
+    const server = createServer((_req, res) => void setTimeout(() => res.writeHead(200, { "content-type": "application/json" }).end('{"closed":2}'), 1_500));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as { port: number }).port;
+    const [before, send] = [getGlobalDispatcher(), globalThis.fetch];
+    setGlobalDispatcher(new Agent({ headersTimeout: 100 }));
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => send(url.replace("http://plane", `http://127.0.0.1:${port}`), init));
+    try {
+      const { closeMcpSessions } = await import("./data-plane.js");
+      expect(await closeMcpSessions({ scopedKeys: ["u1:slack"] })).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+      setGlobalDispatcher(before);
+      server.close();
+    }
+  });
+});
+
 describe("sealedTaskRefusal", () => {
   const refused = (status: number, reason: string) => new DataPlaneError(status, `data plane /v1/runs/start ${status}: ${reason}`, reason);
 

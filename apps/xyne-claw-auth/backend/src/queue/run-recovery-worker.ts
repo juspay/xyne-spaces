@@ -12,6 +12,7 @@ import { isRunWaitingInQueue } from "./run-execution-queue.js";
 import type { BotRef } from "../lib/spaces-bot.js";
 import type { SpacesHistoryRequest } from "../lib/data-plane.js";
 import { withRunMarkers } from "../lib/session-context.js";
+import type { CardClick } from "../lib/transit.js";
 import { runFor } from "../lib/run-control.js";
 import { brainBuildRunEnded } from "../lib/brain-card.js";
 import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
@@ -117,6 +118,8 @@ export interface RecoverySessionContext {
   /** The sender's approval and what it names, for a run put back in the queue (session-context.ts). */
   runApproval?: string;
   runMessage?: string;
+  /** The click on `runMessage`'s card that started the run, when one did. */
+  runCard?: CardClick;
   spacesAgent?: string;
   senderSpacesUserId?: string;
   /** Posts as the agent's bot (fresh token per call). */
@@ -379,6 +382,7 @@ async function enqueueLockContentionRun(state: RunRecoveryState): Promise<boolea
     ...(sessionContext.resolveMentions ? { resolveMentions: sessionContext.resolveMentions } : {}),
     ...(sessionContext.runApproval ? { runApproval: sessionContext.runApproval } : {}),
     ...(sessionContext.runMessage ? { runMessage: sessionContext.runMessage } : {}),
+    ...(sessionContext.runCard ? { runCard: sessionContext.runCard } : {}),
     ...(sessionContext.spacesAgent ? { spacesAgent: sessionContext.spacesAgent } : {}),
     ...(sessionContext.runMessage && sessionContext.senderSpacesUserId ? { spacesUserId: sessionContext.senderSpacesUserId } : {}),
     // Keep the experiment context across the queue hop, or the drained run comes
@@ -622,8 +626,13 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
       conversationId: retry.conversationId,
       ...(state.sessionContext.responseMode !== "conversation" ? { __skipUserMessagePersist: true } : {}),
     };
+    const { runApproval, runMessage, runCard, spacesAgent } = state.sessionContext;
     const started = await runFor(redispatchBody, {
       userId: redispatchBody.userId ? String(redispatchBody.userId) : undefined,
+      // The person's approval of the original run, as it was given: the data plane decides whether it still starts one.
+      ...(runApproval
+        ? { browser: { deviceSignature: runApproval, ...(runMessage ? { signed: { message: runMessage, ...(runCard ? { card: runCard } : {}), ...(spacesAgent ? { spacesAgent } : {}) } } : {}) } }
+        : {}),
       // The retry's row holds its own run's marker, not the copied one (its conversation may differ).
       ...(retryRow ? { onTask: async (marker: string) => void (await agentRunRepository.setTask(retry.sessionId, marker)) } : {}),
     });

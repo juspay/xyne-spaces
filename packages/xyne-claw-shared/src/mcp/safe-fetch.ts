@@ -406,6 +406,8 @@ export function connectionFetch(
 export interface StreamingFetchOptions {
   /** Hosts trusted by configuration (exact or subdomain): not address-checked. */
   allowHosts?: readonly string[];
+  /** How long a reply may stay silent, before or within its body (undici's default: five minutes). */
+  quietMs?: number;
   lookup?: ((hostname: string) => Promise<ResolvedAddress[]>) | undefined;
 }
 
@@ -438,7 +440,7 @@ export function createStreamingFetch(opts: StreamingFetchOptions = {}): typeof f
       (err: NodeJS.ErrnoException) => cb(err, ""),
     );
   };
-  const agent = new Agent({ connect: { lookup } });
+  const agent = new Agent({ connect: { lookup }, ...(opts.quietMs ? { headersTimeout: opts.quietMs, bodyTimeout: opts.quietMs } : {}) });
 
   return (input, init) => {
     const raw = input instanceof Request ? input.url : String(input);

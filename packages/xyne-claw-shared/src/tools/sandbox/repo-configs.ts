@@ -66,10 +66,10 @@ export const REPO_CONFIGS: Record<string, RepoSetupConfig> = {
     // snapshot clone); only claim a writable dev sandbox on write:true. This is
     // what removes the default golden-snapshot clones that tripped the GCP
     // op-rate limit for xyne-spaces (the hot repo).
-    // When a write sandbox IS claimed: 1 h hard lifetime cap, released after
-    // 10 min of inactivity — so few concurrent golden-snapshot clones are alive
-    // at once. Other repos keep their normal session/idle timeouts.
-    writeSessionTimeoutMs: 60 * 60 * 1000, // 1 hour max lifetime
+    // When a write sandbox IS claimed it lasts as long as any conversation's
+    // sandbox (tools.ts CONVERSATION_SANDBOX_MS), so a long run keeps it, and is
+    // released after 10 min of inactivity — so few concurrent golden-snapshot
+    // clones are alive at once.
     writeIdleTimeoutMs: 10 * 60 * 1000,    // release after 10 min inactivity
     steps: [
       // No install step — the pod's prebake already runs `npm ci` for

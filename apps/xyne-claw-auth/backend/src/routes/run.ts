@@ -130,8 +130,10 @@ internalRouter.post("/data-plane/ticket", requireAgentRun, guard({ who: ["run"] 
     res.json({ success: true, data: await claimTicketFor(sessionId) });
   } catch (err) {
     const status = err instanceof DataPlaneError && [404, 409].includes(err.status) ? err.status : 503;
+    // Not for good: the runtime asks again once the pod holding the run released it or lost its lease.
+    const held = err instanceof DataPlaneError && err.reason === "lease-held";
     log.warn(`[run] data-plane ticket session=${sessionId}: ${errMsg(err)}`);
-    res.status(status).json({ success: false, error: status === 409 ? "run is held by another pod or has ended" : "could not issue a claim ticket" });
+    res.status(status).json({ success: false, error: status === 409 ? "run is held by another pod or has ended" : "could not issue a claim ticket", ...(held ? { code: "lease-held" } : {}) });
   }
 });
 

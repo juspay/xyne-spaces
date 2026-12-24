@@ -160,9 +160,10 @@ function enforceCap(): void {
 /**
  * HTTP MCP sessions connect through this: every connection re-checks the address it
  * dials, so a host that passed the launch check cannot rebind to a private address.
- * Hosts in MCP_ALLOWED_HTTP_HOSTS are trusted, as in the launch policy.
+ * Hosts in MCP_ALLOWED_HTTP_HOSTS are trusted, as in the launch policy. A server may be
+ * silent for as long as a tool call may take.
  */
-const httpFetch = createStreamingFetch({ allowHosts: policyFromEnv().httpHosts });
+const httpFetch = createStreamingFetch({ allowHosts: policyFromEnv().httpHosts, quietMs: MCP_REQUEST_TIMEOUT_MS + 60_000 });
 
 async function startSession(target: PoolTarget, owner: string, launch: LaunchSpec): Promise<PoolSession> {
   let transport: StdioClientTransport | StreamableHTTPClientTransport;
