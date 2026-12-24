@@ -30,7 +30,7 @@ test("text attachments open as plain text even with an HTML filename", async () 
   for (const type of ["text/plain; charset=utf-8", "text/markdown", "text/csv", "text/json", "application/json"]) {
     openAttachmentBlob(new Blob(["<b>hello</b>"], { type }), "note.html");
     const preview = opened.pop();
-    assert.equal(preview.type, "text/plain");
+    assert.equal(preview.type, "text/plain; charset=utf-8");
     assert.equal(await preview.text(), "<b>hello</b>");
   }
 });

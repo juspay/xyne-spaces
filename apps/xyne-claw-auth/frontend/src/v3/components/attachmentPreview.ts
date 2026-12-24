@@ -7,7 +7,7 @@ export function openAttachmentBlob(blob: Blob, filename: string): void {
   const mime = blob.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   const documentExtension = /\.(html?|xhtml?|svgz?|xml|xsl|xslt)$/i.exec(filename.trim());
   if (/^(?:text\/(?:plain|markdown|csv|json)|application\/json)$/.test(mime)) {
-    blob = blob.slice(0, blob.size, "text/plain");
+    blob = blob.slice(0, blob.size, "text/plain; charset=utf-8");
   } else if (/^(?:text\/html|image\/svg|.+[+/]xml)$/.test(mime) || documentExtension) {
     if (documentExtension && (!mime || mime === "application/octet-stream")) {
       const type = /^\.svg/i.test(documentExtension[0]) ? "image/svg+xml"

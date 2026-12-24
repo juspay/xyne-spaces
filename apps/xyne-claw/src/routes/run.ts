@@ -70,6 +70,7 @@ import {
   SDLC_META_KEYS,
   trustedSdlcToolBindings,
 } from "xyne-claw-shared";
+import { disabledAgentSandboxTools } from "../sandbox-repo-configs.js";
 import { loadCustomTools } from "../custom-tools.js";
 import { beginJudgeRun, judgeRunSummary } from "../judge-trace.js";
 
@@ -180,7 +181,6 @@ import {
   getRepoConfigs,
   getRepoConfigsFor,
   getSandboxSession,
-  disabledSandboxTools,
   fetchOnlyNote,
   CUSTOM_PROFILE_NOTE,
   DEFAULT_REPO_CONFIGS,
@@ -2028,10 +2028,11 @@ async function processBoundTask(
     // Apply the same selection before building the catalog and subagent palettes (including UI tester).
     const restrictedMode = isPlanMode || isDailyBrief || isProactivity;
     const readOnlyJob = isReadOnlyJob && !allowWriteInReadOnlyJob;
-    const pinnedProfile = !forceReadOnlySandbox && (restrictedMode || readOnlyJob) && meta["sandboxRepo"]
-      ? (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[meta["sandboxRepo"]]
-      : undefined;
-    const disabledSandbox = disabledSandboxTools({ restrictedMode, readOnlyJob, forceReadOnlySandbox }, pinnedProfile);
+    const sandboxRun = {
+      restrictedMode, readOnlyJob, forceReadOnlySandbox,
+      workspaceId: meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"],
+    };
+    const disabledSandbox = await disabledAgentSandboxTools(sandboxRun, meta);
     const sandboxToolAllowed = (tool: ToolDefinition) => !disabledSandbox.has(tool.name);
     const customToolDefs = customToolsResult.tools.filter(sandboxToolAllowed);
 
@@ -2411,6 +2412,8 @@ async function processBoundTask(
       // granted unless the callee itself is an orchestrator.
       const calleeToolsConfig = resolveAgentToolsConfig(calleeConfig, spec.delegationTier ?? "standard");
       const calleeMeta: Record<string, string> = { userId };
+      if (sandboxRun.workspaceId) calleeMeta["workspaceId"] = sandboxRun.workspaceId;
+      if (forceReadOnlySandbox || calleeConfig["forceReadOnlySandbox"] === true) calleeMeta["forceReadOnlySandbox"] = "true";
       if (userName) calleeMeta["userName"] = userName;
       if (userEmail) calleeMeta["userEmail"] = userEmail;
       calleeMeta["agentSlug"] = spec.slug;
@@ -2447,7 +2450,8 @@ async function processBoundTask(
           emitUiWidget: emitUiWidgetForCustom,
         });
         calleePendingActions.push(calleeCustom.getPendingActions);
-        const calleeCustomTools = calleeCustom.tools.filter(sandboxToolAllowed);
+        const calleeDisabled = await disabledAgentSandboxTools(sandboxRun, calleeConfig);
+        const calleeCustomTools = calleeCustom.tools.filter((tool) => !calleeDisabled.has(tool.name));
         const calleeGroupsWithoutKb = calleeMcp.groups.filter((g) => g.serverType !== "knowledge-base");
         const calleeKbTools = calleeMcp.groups.find((g) => g.serverType === "knowledge-base")?.tools ?? [];
         const calleeGroups = calleeGroupsWithoutKb;

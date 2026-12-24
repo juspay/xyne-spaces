@@ -436,7 +436,7 @@ export async function resolveSessionContext(
       where: { orgId_slug: { orgId: run.orgId, slug: run.agentSlug } },
       select: { id: true, spacesAppId: true, spacesAppUserId: true },
     });
-    ctx = contextFromRun(run, agent);
+    return contextFromRun(run, agent);
   }
   await setSession(sessionId, ctx, { skipConversationIndex: true });
   return ctx;

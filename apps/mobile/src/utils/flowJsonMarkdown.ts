@@ -327,13 +327,41 @@ const normalizeEmojiShortcodes = (text: string, options: FlowTextNormalizationOp
     return match;
   });
 
+const normalizeOutsideCode = (text: string, normalize: (value: string) => string): string => {
+  let fenceLength = 0;
+  return text.replace(/[^\r\n]+/g, line => {
+    const trimmed = line.trim();
+    const fence = trimmed.match(/^`{3,}/)?.[0];
+    if (fenceLength) {
+      if (fence === trimmed && fence.length >= fenceLength) fenceLength = 0;
+      return line;
+    }
+    if (fence) {
+      if (fence.length !== 3 || !/^```(.+)```$/.test(trimmed)) fenceLength = fence.length;
+      return line;
+    }
+
+    const parts = line.split(/(`+)/);
+    let start = 0;
+    let result = '';
+    for (let i = 1; i < parts.length; i += 2) {
+      const end = parts.indexOf(parts[i]!, i + 1);
+      if (end < 0) continue;
+      result += normalize(parts.slice(start, i).join('')) + parts.slice(i, end + 1).join('');
+      start = end + 1;
+      i = end;
+    }
+    return result + normalize(parts.slice(start).join(''));
+  });
+};
+
 /** Convert `:name:` shortcodes to `xemoji` placeholders or unicode glyphs. */
 export const replaceEmojiShortcodesWithMarkdown = (
   text: string,
   options: Pick<FlowTextNormalizationOptions, 'customEmojis' | 'standardEmojis'> = {},
 ): string => {
   if (!text) return '';
-  return normalizeEmojiShortcodes(text, options);
+  return normalizeOutsideCode(text, value => normalizeEmojiShortcodes(value, options));
 };
 
 export const normalizeFlowTextToMarkdown = (
@@ -341,10 +369,11 @@ export const normalizeFlowTextToMarkdown = (
   options: FlowTextNormalizationOptions = {},
 ): string => {
   if (!text) return '';
-  let normalized = convertAngleLinksToMarkdown(text);
-  normalized = normalizeMentionTokens(normalized, options);
-  normalized = normalizeMessageFormatting(normalized);
-  return normalizeEmojiShortcodes(normalized, options);
+  return normalizeOutsideCode(text, value => {
+    const links = convertAngleLinksToMarkdown(value);
+    const mentions = normalizeMentionTokens(links, options);
+    return normalizeEmojiShortcodes(normalizeMessageFormatting(mentions), options);
+  });
 };
 
 const getPlanTodoMarkdown = (

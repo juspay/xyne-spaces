@@ -179,7 +179,7 @@ it("continues a plan with its owner’s context", async () => {
   expect(planContextForOwner(ctx, "user-b")).toBeNull();
 });
 
-it("backfills the session from its run", async () => {
+it("uses the run context until the session is registered", async () => {
   const prior = JSON.stringify({ ...session, senderId: "user-b", planMessageId: "plan" });
   m.redis.set(index, prior);
   m.findRun.mockResolvedValueOnce(row);
@@ -187,7 +187,9 @@ it("backfills the session from its run", async () => {
   expect(ctx).toMatchObject({ senderId: "user-a", targetUserId: "user-a", task: "go" });
   expect(ctx?.planMessageId).toBeUndefined();
   expect(m.redis.get(index)).toBe(prior);
-  expect(m.redis.get("session:s-a")).toBe(JSON.stringify(ctx));
+  expect(m.redis.has("session:s-a")).toBe(false);
+  m.redis.set("session:s-a", JSON.stringify(session));
+  expect(await resolveSessionContext("s-a")).toEqual(session);
 });
 
 it("keeps the owner's plan and delivery", async () => {
@@ -195,6 +197,7 @@ it("keeps the owner's plan and delivery", async () => {
   m.redis.set(index, JSON.stringify(prior));
   m.findRun.mockResolvedValueOnce(row);
   expect(await resolveSessionContext("s-a", THREAD, "helper")).toEqual(prior);
+  expect(m.redis.get("session:s-a")).toBe(JSON.stringify(prior));
 });
 
 it("waits for the run before backfilling", async () => {

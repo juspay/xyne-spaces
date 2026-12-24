@@ -265,7 +265,8 @@ export async function buildAvailableToolsCatalog(orgId: string): Promise<Availab
           slug: t.slug,
           name: t.name,
           description: descriptionByName.get(t.name) ?? "",
-          needsApproval: isWriteTool(definition, t.name),
+          // The data plane asks for every tool of an org's own connector (one with a write policy).
+          needsApproval: !!definition?.writePolicy || isWriteTool(definition, t.name),
           riskLevel: classifyRisk(t.name, isWrite),
         } satisfies IntegrationToolEntry;
       });

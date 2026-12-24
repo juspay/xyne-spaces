@@ -653,7 +653,13 @@ register("xyne-spaces", "spaces-send-ticket-email", async (params, credentials) 
   // reuse one lookup would load all of it into claw-auth.
   const auth = spacesAuthFromCredentials(credentials);
   const findTicket = async (): Promise<{ conversationId?: string; channelId?: string } | null> => {
-    if (conversationId) return (await resolveSpacesTicketRefs({ conversationIds: [conversationId] }, auth))[0] ?? null;
+    if (conversationId) {
+      const refs = await resolveSpacesTicketRefs({ conversationIds: [conversationId] }, auth).catch((err) => {
+        if (err?.status === 403) return [];
+        throw err;
+      });
+      return refs[0] ?? null;
+    }
     const ref = ticketId ?? "";
     const refs = await resolveSpacesTicketRefs({ ids: [ref], xyneIds: [ref] }, auth);
     return refs.find((r) => r.id === ticketId) ?? refs.find((r) => r.xyneId === ticketId) ?? null;
