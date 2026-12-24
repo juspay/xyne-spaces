@@ -42,7 +42,8 @@ const mobileTransitHttp: TransitHttp = {
       return toResponse(200, data);
     } catch (error) {
       // Keep the error body: a 403 asking for the emailed code carries the challenge in it.
-      if (isMtlsRequestError(error)) return toResponse(error.statusCode, parseBody(error.responseBody));
+      if (isMtlsRequestError(error))
+        return toResponse(error.statusCode, parseBody(error.responseBody));
       throw error;
     }
   },

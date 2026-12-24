@@ -17,9 +17,7 @@ import { haptics } from '@/src/utils/haptics';
 
 // Chat v3 is left out of the Beta screen while the app launches with the classic
 // design. The flag itself stays in the registry; add it back here to offer it again.
-const HIDDEN_BETA_FLAGS: ReadonlySet<FlagKey> = new Set<FlagKey>([
-  'chat.v3',
-]);
+const HIDDEN_BETA_FLAGS: ReadonlySet<FlagKey> = new Set<FlagKey>(['chat.v3']);
 const flags = betaFlags().filter(flag => !HIDDEN_BETA_FLAGS.has(flag.key));
 
 export default function BetaSettingsScreen(): ReactElement {

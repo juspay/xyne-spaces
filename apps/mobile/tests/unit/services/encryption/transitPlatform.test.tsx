@@ -96,14 +96,19 @@ describe('mobile transit http', () => {
     };
     mockRequestJson.mockRejectedValue(new MockMtlsRequestError(403, JSON.stringify(challenge)));
 
-    const response = await installed!.http.request('/transit/register', { method: 'POST', body: {} });
+    const response = await installed!.http.request('/transit/register', {
+      method: 'POST',
+      body: {},
+    });
 
     expect(response.status).toBe(403);
     await expect(response.json()).resolves.toEqual(challenge);
   });
 
   it('reads an HTML or empty error body as no body', async () => {
-    mockRequestJson.mockRejectedValueOnce(new MockMtlsRequestError(403, '<!doctype html>403 Forbidden'));
+    mockRequestJson.mockRejectedValueOnce(
+      new MockMtlsRequestError(403, '<!doctype html>403 Forbidden'),
+    );
     const html = await installed!.http.request('/transit/register', { method: 'POST', body: {} });
     await expect(html.json()).resolves.toBeUndefined();
 
