@@ -16,9 +16,11 @@
  */
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+// eslint-disable-next-line no-restricted-imports -- given configuredFetch below, so it opens no connection of its own
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import type { Session } from "@xyne/kata-sdk";
+import { configuredFetch } from "../../mcp/safe-fetch.js";
 import { getSandboxSession } from "../sandbox/tools.js";
 
 import { createLogger } from "../../logger.js";
@@ -135,11 +137,11 @@ async function connectSandboxPwClient(
   }
 
   const transport = new StreamableHTTPClientTransport(new URL("/mcp", routerUrl), {
-    // Each request is signed on its own, and goes to its own sandbox and nowhere else.
+    // Each request is signed on its own, and goes to the router and nowhere else.
     fetch: (url, init) => {
       const headers = new Headers(init?.headers);
       for (const [name, value] of Object.entries(session.sandboxHeaders(port))) headers.set(name, value);
-      return fetch(url, { ...init, headers, redirect: "error" });
+      return configuredFetch(String(url), { ...init, headers }, { origins: [routerUrl], stream: true, maxRedirects: 0 });
     },
   });
   const client = new Client(
