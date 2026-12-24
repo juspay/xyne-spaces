@@ -4,14 +4,11 @@ import { AuthProvider, UserStatus } from '@xyne/shared';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { db, DatabaseClient } from '@/database/client';
-import { repositories } from '@/database/repositories';
 import { authSessionService } from '@/services/authSessionService';
 import { completeLogin } from '@/services/loginCompletionService';
 import { UserService } from '@/services/userService';
 import { setOnboardingCookie } from '@/utils/onboardingCookie';
 import { recordCsatRating, getExistingCsatRating } from '@/services/csatFields';
-import { callEncryptionService } from '@/services/callEncryptionService';
-import { getEncryptionProvider } from '@/services/encryption';
 import { unifiedBotUserService } from '@/bots/unified/index.js';
 import { pubSubWatchService } from '@/pubsub/index';
 import { WORKFLOWS_SCOPE } from '@/workflowsV2/constants';
@@ -277,88 +274,6 @@ export function handleLivekitWebhookEventInCallWorkspaceData(workspaceId: string
     workspaceId,
     async () => await livekitWebhookController.handleEventInWorkspace(event),
   );
-}
-
-// ─── controllers/recordingTemplateController.ts ────────────────────────────────
-
-type RecordingTemplateAnswerData = { status: number; body: Record<string, unknown> };
-
-/** Runs `fn` in the workspace of the call whose externalId (unique) is the recorder token's room. */
-async function inRecordedCallWorkspace<T>(room: string, fn: () => Promise<T>): Promise<T> {
-  const workspaceId = await resolveWorkspaceIdFromModel(db, 'call', { externalId: room }).catch(() => null);
-  if (!workspaceId) return fn();
-  return asService(
-    ['Call', 'CallRecording'],
-    "recording template: a recorder's request for one call, in the call's workspace",
-    'recording-template',
-    workspaceId,
-    fn,
-  );
-}
-
-/** Relocated from controllers/recordingTemplateController.ts egressCallKeyAnswer. A recorder's call-key request, in the recorded call's workspace. */
-export function egressCallKeyInRecordedCallWorkspaceData(room: string, keyVersion: number): Promise<RecordingTemplateAnswerData> {
-  return inRecordedCallWorkspace(room, async () => {
-    try {
-      const call = await repositories.calls.findByExternalId(room);
-      if (!call || !callEncryptionService.isServiceKeyed(call)) {
-        return { status: 200, body: { encrypted: false } };
-      }
-      const recording = await repositories.callRecordings.findActiveByCallId(call.id);
-      if (!recording) {
-        logger.warn(`[RecordingTemplate] egress_call_key_refused | room=${room}, reason=not_recording`);
-        return { status: 404, body: { success: false, error: 'No encrypted recording in progress for this call' } };
-      }
-      const encryptedKey = await callEncryptionService.recordingClientCallKey(call, keyVersion);
-      logger.info(
-        `[RecordingTemplate] call_key_released | room=${room}, recording=${recording.id}, source=service`
-      );
-      return { status: 200, body: { encrypted: true, encryptedKey } };
-    } catch (error) {
-      logger.error(`[RecordingTemplate] egress_call_key_failed | room=${room}`, error);
-      return { status: 500, body: { success: false, error: 'Failed to load the call key' } };
-    }
-  });
-}
-
-/** Relocated from controllers/recordingTemplateController.ts egressStorageKeyAnswer. A recorder's storage-key request, in the recorded call's workspace. */
-export function egressStorageKeyInRecordedCallWorkspaceData(room: string, egressId: string, keyVersion: number): Promise<RecordingTemplateAnswerData> {
-  return inRecordedCallWorkspace(room, async () => {
-    try {
-      // The egress id is stored right after egress starts; egress retries until it is.
-      const recording = await repositories.callRecordings.findByEgressId(egressId);
-      if (!recording) {
-        return { status: 404, body: { success: false, error: 'No recording for this egress yet' } };
-      }
-      const call = await repositories.calls.findById(recording.callId);
-      if (!call || call.externalId !== room) {
-        logger.warn(
-          `[RecordingTemplate] egress_key_refused | egress=${egressId}, reason=room_mismatch`
-        );
-        return { status: 403, body: { success: false, error: 'Not this egress' } };
-      }
-      if (!config.callRecording.segmentEncryption || !callEncryptionService.isCallEncrypted(call)) {
-        return { status: 200, body: { encrypt: false } };
-      }
-      const key = await getEncryptionProvider().sealRecordingStorageKey({
-        workspaceId: call.workspaceId,
-        recordingId: recording.id,
-        proxyClient: { role: 'recording', version: keyVersion },
-      });
-      logger.info(
-        `[RecordingTemplate] egress_key_released | egress=${egressId}, recording=${recording.id}`
-      );
-      return { status: 200, body: {
-        encrypt: true,
-        recordingId: recording.id,
-        grant: key.grant,
-        keyVersion: key.keyVersion,
-      } };
-    } catch (error) {
-      logger.error(`[RecordingTemplate] egress_key_failed | egress=${egressId}`, error);
-      return { status: 500, body: { success: false, error: 'Failed to load the recording key' } };
-    }
-  });
 }
 
 // ─── notification-service/consumers/notificationWorker.ts ──────────────────────

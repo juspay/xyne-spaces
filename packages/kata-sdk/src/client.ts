@@ -183,6 +183,11 @@ export class KataClient {
   }
 
   async exec(cmd: string, options: CreateSessionOptions = {}): Promise<ExecResult> {
+    return this.withSession(options, (session) => session.commands.run(cmd, options.timeoutMs ?? ONE_SHOT_SESSION_TIMEOUT_MS));
+  }
+
+  /** `use` a sandbox made for it, destroyed after. */
+  async withSession<T>(options: CreateSessionOptions, use: (session: Session) => Promise<T>): Promise<T> {
     const session = await this.createSession({
       ...options,
       timeoutMs: ONE_SHOT_SESSION_TIMEOUT_MS,
@@ -190,7 +195,7 @@ export class KataClient {
 
     try {
       await session.waitUntilReady(options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
-      return await session.commands.run(cmd, options.timeoutMs ?? ONE_SHOT_SESSION_TIMEOUT_MS);
+      return await use(session);
     } finally {
       await session.destroy();
     }

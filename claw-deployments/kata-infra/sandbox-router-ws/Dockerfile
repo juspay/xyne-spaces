@@ -10,7 +10,7 @@ RUN apt-get update \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY sandbox_router.py .
+COPY sandbox_router.py sealed_calls.py ./
 
 # Run as an unprivileged user. Port 8080 is >1024 so no capability is needed to bind it.
 RUN useradd --system --uid 10001 --create-home appuser

@@ -24,18 +24,21 @@ import { REF_MARKER_RE, REF_MARKER_START, collectRefMarkers, fillRefMarkers, fil
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { dataPlaneRunFor, isTransitRun, revealRefs } from "./data-plane.js";
+import { answerWithFiles, namesFile, noteFiles, ownFiles } from "./delivered-files.js";
 import { takeUnfinished, type ReplyDelta } from "./data-plane-reply.js";
 
 const log = createLogger("reveal-answer");
 
 const MAX_REFS = 500;
+/** Sealed files opened in one call: each is up to 7 MiB in base64, a reply at most 64 MiB. */
+const MAX_FILES = 5;
 
 /** The texts of `ids` in `sessionId`'s data-plane run; null when the session has none. */
-async function revealed(sessionId: string | undefined, ids: string[]): Promise<Map<string, string> | null> {
+async function revealed(sessionId: string | undefined, ids: string[], batch = MAX_REFS): Promise<Map<string, string> | null> {
   const runId = sessionId ? await dataPlaneRunFor(sessionId) : null;
   if (!runId) return null;
   const texts = new Map<string, string>();
-  for (let i = 0; i < ids.length; i += MAX_REFS) for (const [id, text] of Object.entries(await revealRefs(runId, ids.slice(i, i + MAX_REFS)))) texts.set(id, text);
+  for (let i = 0; i < ids.length; i += batch) for (const [id, text] of Object.entries(await revealRefs(runId, ids.slice(i, i + batch)))) texts.set(id, text);
   return texts;
 }
 
@@ -64,7 +67,9 @@ function stampIconKeys(v: unknown): void {
 export async function openSealedJson<T>(sessionId: string | undefined, payload: T): Promise<T> {
   const ids = [...sealedJsonIds(payload)];
   if (ids.length === 0) return payload;
-  const texts = await revealed(sessionId, ids);
+  const files = sealedJsonIds((payload as { attachments?: unknown } | null)?.attachments);
+  const texts = await revealed(sessionId, ids.filter((id) => !files.has(id)));
+  for (const [id, text] of (texts && (await revealed(sessionId, [...files], MAX_FILES))) ?? []) texts!.set(id, text);
   if (!texts) {
     log.warn(`[reveal-answer] ${ids.length} sealed item(s) but no data-plane run for session=${sessionId ?? "?"}`);
     return payload;
@@ -138,6 +143,16 @@ function dropUnrevealed<T>(payload: T): T {
   } as T;
 }
 
+const WithFiles = z.looseObject({ attachments: z.array(z.unknown()) });
+
+/** An answer without the files that did not open: one has no name or bytes, and would fail the upload of the rest. */
+function dropUnopenedFiles<T>(payload: T): T {
+  const p = WithFiles.safeParse(payload);
+  if (!p.success || !p.data.attachments.some(isSealedJson)) return payload;
+  const attachments = p.data.attachments.filter((a) => !isSealedJson(a));
+  return noteFiles({ ...p.data, attachments } as T, `_${p.data.attachments.length - attachments.length} file(s) could not be attached._`);
+}
+
 /** A run that stopped or failed: its answer may lack blocks the data plane holds. */
 const Stopped = z.object({ status: z.enum(["cancelled", "failed"]) });
 const StoppedAnswer = z.looseObject({
@@ -161,10 +176,14 @@ function withUnfinished<T>(payload: T, unfinished: ReplyDelta[]): T {
   } as T;
 }
 
-/** The run's result as it is stored and forwarded: stopped words added, markers filled, citations checked. */
-export async function finishAnswer<T>(sessionId: string | undefined, payload: T): Promise<T> {
+/**
+ * The run's result as it is stored and forwarded: stopped words added, markers filled, citations
+ * checked, large files opened. `keepFiles`: those stay named, for a result that goes to Spaces.
+ */
+export async function finishAnswer<T>(sessionId: string | undefined, payload: T, { keepFiles = false } = {}): Promise<T> {
   // Sealed MCP metadata opens in every run (pending actions, files, sources).
-  let out = await openSealedJson(sessionId, payload);
+  let out = await ownFiles(sessionId, dropUnopenedFiles(await openSealedJson(sessionId, payload)));
+  if (!keepFiles) out = await answerWithFiles(out);
   // The data plane sends a stopped block's words as markers: add them before filling.
   if (sessionId && Stopped.safeParse(out).success) {
     out = withUnfinished(out, await takeUnfinished(sessionId).catch(() => []));
@@ -181,10 +200,15 @@ export async function finishAnswer<T>(sessionId: string | undefined, payload: T)
 const RuntimePost = z.object({ sessionId: z.string().optional().catch(undefined), toolInvocation: z.unknown().optional(), attachment: z.unknown().optional() });
 
 /** For a result route: fill the body's markers before the handler reads it; 503 so the runtime retries. */
-export async function revealAnswerBody(req: Request, res: Response, next: NextFunction): Promise<void> {
+export const revealAnswerBody = (req: Request, res: Response, next: NextFunction): Promise<void> => revealBody(req, res, next, false);
+
+/** revealAnswerBody for a result that goes to Spaces: its large files stay named (delivered-files.ts). */
+export const revealAnswerKeepFiles = (req: Request, res: Response, next: NextFunction): Promise<void> => revealBody(req, res, next, true);
+
+async function revealBody(req: Request, res: Response, next: NextFunction, keepFiles: boolean): Promise<void> {
   const sessionId = RuntimePost.safeParse(req.body).data?.sessionId;
   try {
-    req.body = await finishAnswer(sessionId, req.body as unknown);
+    req.body = await finishAnswer(sessionId, req.body as unknown, { keepFiles });
     next();
   } catch (err) {
     log.error(`[reveal-answer] session=${sessionId ?? "?"}: ${errMsg(err)}`);
@@ -220,7 +244,10 @@ export async function revealProgressPost(body: unknown): Promise<void> {
     (body as { toolInvocation: unknown }).toolInvocation = await revealProgress(post.sessionId, post.toolInvocation);
   }
   if (post?.attachment !== undefined) {
-    (body as { attachment: unknown }).attachment = await revealProgress(post.sessionId, post.attachment);
+    const attachment = await revealProgress(post.sessionId, post.attachment);
+    // A large file comes with the answer.
+    if (namesFile(attachment)) delete (body as { attachment?: unknown }).attachment;
+    else (body as { attachment: unknown }).attachment = attachment;
   }
 }
 

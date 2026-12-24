@@ -10,9 +10,11 @@ import { logger } from '@/utils/logger';
 import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { findAgentInstall } from '@/claw/agentApps';
 import { botNoteHeader, type BotNoteInstall, type BotNotePlace } from '@/claw/botNote';
+import { mintClawRevoke } from '@/claw/deviceRevoke';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { spacesCanSign } from '@/claw/jwt';
 import { isWorkspaceUnmapped, workspaceFacts, workspaceQuery } from '@/claw/workspaceFacts';
+import { clawSessionHeaderFor } from '@/services/accessTokenService';
 import { clawDelegationHeaders } from '@/services/clawDelegationToken';
 import { db } from '@/database/client';
 import type { Response } from 'express';
@@ -468,9 +470,12 @@ function inferMimeType(filename: string | undefined, existingMimeType: string): 
   return mimeMap[ext || ''] || 'application/octet-stream';
 }
 
+/**
+ * The signed-in user's Claw session token for a claw-auth call made on their request
+ * (services/accessTokenService.ts clawSessionHeaderFor). claw-auth never gets their cookie.
+ */
 function extractCookieHeader(req: { headers?: { cookie?: string } }): Record<string, string> {
-  const cookie = req.headers?.cookie;
-  return cookie ? { Cookie: cookie } : {};
+  return clawSessionHeaderFor(req.headers);
 }
 
 /** The mobile app's `x-platform`: claw-auth takes a plain text from it, which it has no device key to seal. */
@@ -2465,7 +2470,7 @@ export async function listScopedClawAgents(
       ...clawServiceHeaders('GET', url),
       ...extractUserIdHeader(identity.userId, identity.workspaceId),
       ...(identity.orgId ? { 'x-org-id': identity.orgId } : {}),
-      ...(identity.cookie ? { Cookie: identity.cookie } : {}),
+      ...clawSessionHeaderFor(identity.cookie ? { cookie: identity.cookie, 'x-workspace-id': identity.workspaceId } : undefined),
     },
     signal: AbortSignal.timeout(15_000),
   });
@@ -2628,14 +2633,15 @@ async function dispatchClawAgent(
 
 /**
  * Revoke every Claw device and delegation of the user (logout, deactivation): their browsers'
- * device keys stop starting runs and opening history at once (Claw's data plane, devices.rs).
+ * device keys stop starting runs and opening history at once (Claw's data plane, devices.rs, which
+ * checks the signed revoke that claw-auth relays).
  */
-export async function revokeClawDevices(userId: string, workspaceId?: string): Promise<void> {
+export async function revokeClawDevices(user: { id: string; memberId: string }, workspaceId?: string): Promise<void> {
   const url = `${getClawBaseUrl()}/claw/api/v1/devices/revoke`;
   const response = await clawFetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...extractUserIdHeader(userId, workspaceId) },
-    body: JSON.stringify({ all: true }),
+    headers: { 'Content-Type': 'application/json', ...extractUserIdHeader(user.id, workspaceId) },
+    body: JSON.stringify({ spacesRevoke: mintClawRevoke(user) }),
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error(`claw-auth devices/revoke: HTTP ${response.status}`);

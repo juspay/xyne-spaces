@@ -5,7 +5,6 @@ import { asyncHandler, errorMiddleware } from "../lib/http.js";
 import { serversRouter } from "../routes/servers.js";
 import { connectionsRouter } from "../routes/connections.js";
 import { mcpRouter } from "../routes/mcp.js";
-import { gitScopeRouter } from "../routes/git-scope.js";
 import { runTokenRouter } from "../routes/run-token.js";
 import { agentProactivityRouter } from "../routes/agent-proactivity.js";
 import { internalRunRouter, runRouter } from "../routes/run.js";
@@ -61,7 +60,7 @@ import { artifactAppsInternalRouter, artifactAppsRouter } from "../routes/artifa
 import { designSystemsRouter } from "../routes/design-systems.js";
 import { artifactAppAgentsRouter } from "../routes/artifact-app-agents.js";
 // Disabled (Storage SDK)
-// import { artifactAppStorageRouter, storageBearerAuthBridge } from "../routes/artifact-app-storage.js";
+// import { artifactAppStorageRouter } from "../routes/artifact-app-storage.js";
 import { designSharesRouter, publicDesignSharesRouter } from "../routes/design-shares.js";
 import { conversationArtifactsRouter } from "../routes/conversation-artifacts.js";
 import { sessionLocksRouter } from "../routes/session-locks.js";
@@ -99,6 +98,7 @@ import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-ac
 import { apiLimiter, oauthLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
 import { guard } from "../acl/guard.js";
+import { keepRequestBotNote } from "../lib/bot-notes.js";
 
 const SIGNED_INGRESS_PREFIXES = ["/webhook"] as const;
 
@@ -125,6 +125,7 @@ function mountRequestContext(app: Express): void {
   });
 
   app.use(BASE, limitApi);
+  app.use(BASE, keepRequestBotNote);
 }
 
 /** The API rate limit, except for signed ingress and Spaces' unlimited calls. */
@@ -149,7 +150,7 @@ function mountCoreApi(app: Express): void {
   // `review_room` shares additionally require org membership in-router.
   app.use(`${BASE}/public/design-shares`, requireSpacesUser, publicDesignSharesRouter);
 
-  // MCP connector CRUD. requireUserAuth verifies a real Spaces session cookie and
+  // MCP connector CRUD. requireUserAuth verifies a real Claw session token and
   // sets x-user-id from it — so a client-supplied x-user-id header is ignored and
   // can't be forged. Was previously fully unauthenticated: anyone could POST a
   // stdio connector whose launch command the gateway then spawned (RCE).
@@ -161,7 +162,6 @@ function mountCoreApi(app: Express): void {
   // runtime service assertion + requireSessionToken (routes/mcp.ts) — the run's HMAC
   // session token is the credential, not a user identity. Add guards inside the router.
   app.use(`${BASE}/sessions`, mcpRouter);
-  app.use(`${BASE}/sessions`, gitScopeRouter); // sandbox git scope signer: runtime proof + session token, inside the router
   app.use(`${BASE}/sessions`, runTokenRouter); // a queued run's token, refreshed: runtime proof + the run's token, inside the router
   // Disabled: not org-scoped (one gateway registry, no org column, shared by every org). Re-enable per org or for platform operators.
   // app.use(`${BASE}/gateways`, requireAuth, requireOrgAdmin, gatewaysRouter);
@@ -173,6 +173,7 @@ function mountCoreApi(app: Express): void {
   // Disabled: WhatsApp is off until approvals and number links are proven at the data plane.
   // app.use(`${BASE}/surfaces/:channel`, messagingRouter);
   // Off: Spaces thread mentions only (2026-11-12).
+  // Its triggers also need Spaces' automations routes (trigger types, create, submit, delete, webhook) for a user.
   // app.use(`${BASE}/chain-workflows`, requireAuth, chainWorkflowsRouter);
   app.use(`${BASE}/spaces`, requireAuth, spacesRouter);
   app.use(`${BASE}/tools`, requireAuth, toolsRouter);
@@ -206,10 +207,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/design-systems`, requireAuth, designSystemsRouter);
   app.use(`${BASE}/artifact-app-agents`, requireAuth, artifactAppAgentsRouter);
   // Disabled (Storage SDK): POST /artifact-app-storage/query, /put and /delete
-  // // storageBearerAuthBridge runs first: bare-Bearer SDK calls get the token's
-  // // own workspaceId claim turned into the cookie form requireAuth expects.
-  // // Scoped to this path only — requireAuth itself is untouched.
-  // app.use(`${BASE}/artifact-app-storage`, storageBearerAuthBridge, requireAuth, artifactAppStorageRouter);
+  // app.use(`${BASE}/artifact-app-storage`, requireAuth, artifactAppStorageRouter);
   app.use(`${BASE}/design-shares`, requireAuth, designSharesRouter);
   app.use(`${BASE}/conversation-artifacts`, requireAuth, conversationArtifactsRouter);
   app.use(`${BASE}/daily-brief`, requireAuth, dailyBriefRouter);

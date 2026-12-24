@@ -257,7 +257,6 @@ export { livekitWebhook } from '@/api/livekit/livekit.controller';
 export { googleCalendarWebhook, microsoftCalendarWebhook } from '@/api/calendar/webhooks/webhooks.controller';
 export { automationWebhookTrigger } from '@/api/automation-webhooks/automation-webhooks.controller';
 export { samTranscript } from '@/api/sam/sam.controller';
-export { egressCallKey, egressStorageKey } from '@/api/recording-template/recording-template.controller';
 export { communityJoin, communityJoinRequests, communityReviewJoinRequest, listJoinRequests, requestJoinWorkspace, reviewJoinRequestRoute } from '@/api/join-requests/join-requests.controller';
 export { canvasContentKey, canvasOpen, ysweetValidateLegacy } from '@/api/ysweet/ysweet.controller';
 export { listFormFieldValues } from '@/api/form-field-values/form-field-values.controller';
@@ -265,7 +264,7 @@ export { convertOfficeToPdf } from '@/api/office-conversion/office-conversion.co
 export { executeFlowAction } from '@/apps/controllers/flowController';
 export { conversationController } from '@/controllers/conversationController';
 export { multiPullRequestController } from '@/controllers/multiPullRequestController';
-export { clawAgentAppToken, clawAgentDirectoryGroups, clawAgentDirectoryUser, clawAgentDirectoryUsers, clawAgentPasskeyVouch, clawAgentUserBinding } from '@/api/claw-agents/claw-agents.controller';
+export { clawAgentAppToken, clawAgentDirectoryGroups, clawAgentDirectoryUser, clawAgentDirectoryUsers, clawAgentPasskeyVouch, clawAgentPersonBotNote, clawAgentUserBinding } from '@/api/claw-agents/claw-agents.controller';
 export { initiateCall, joinCall, leaveCall } from '@/api/calls/calls.controller';
 export { callRoutingBackfillRun, callRoutingBackfillStatus } from '@/api/admin/call-routing-backfill.controller';
 export { activateWorkflow, approveWorkflow, createTriggerDraft, createWorkflow, createWorkflowFolder, deactivateWorkflow, deleteTriggerDraft, deleteWorkflow, deleteWorkflowFolder, getWorkflow, getWorkflowFolder, listMyTriggerDrafts, listPendingWorkflows, listTriggerDrafts, listWorkflowFolders, listWorkflows, moveWorkflowsBatch, rejectWorkflow, runTriggerDraft, triggerWorkflowManually, updateTriggerDraft, updateWorkflow, updateWorkflowFolder, validateWorkflow, workflowCapabilities, workflowCounts, workflowLastRuns } from '@/api/workflows-v2/workflows.controller';

@@ -11,10 +11,13 @@ import { refOf, sliceOutsideMarkers } from "../src/markers.js";
 
 vi.mock("../src/service-assertion.js", () => ({
   serviceAuthHeaders: (method: string, path: string, opts: { aud?: string } = {}) => ({ "x-service-assertion": `${opts.aud ?? "xyne-claw-auth"} ${method} ${path}` }),
+  signerFor: () => () => ({}),
+  signSandboxCall: () => ({}),
 }));
 vi.mock("../src/storage.js", () => ({ gcsUploadSessionFile: async () => undefined }));
 vi.mock("../src/run-credentials.js", () => ({
   clawAuthHeaders: (_m: string, _u: string, token?: string) => ({ "x-session-token": token ?? "" }),
+  withRunSessionToken: (_token: string, fn: () => unknown) => fn(),
 }));
 
 type Seen = { path: string; headers: IncomingMessage["headers"]; body: string };
@@ -24,6 +27,8 @@ const savedFiles = new Map<string, string>();
 let podKey: KeyObject | undefined;
 let llmReply: (body: Record<string, unknown>) => { status: number; type: string; body: string };
 let toolReply: (body: Record<string, unknown>) => { status: number; type: string; body: string } = () => ({ status: 500, type: "application/json", body: "{}" });
+
+let sandboxReply: (path: string) => { status: number; type: string; body: string } = () => json(500, {});
 
 function listen(handler: (req: IncomingMessage, body: string) => { status: number; type: string; body: string }): Promise<Server> {
   const server = createServer((req, res) => {
@@ -64,7 +69,9 @@ beforeAll(async () => {
       podKey = createPublicKey(JSON.parse(body).podKey);
       return json(200, { leaseUntil: 1 });
     }
-    checkProof(req, body);
+    // A file's proof covers the header that names its call, not the bytes.
+    checkProof(req, String(req.headers["x-claw-sandbox-file"] ?? body));
+    if (req.url === "/v1/sandbox/file") return json(200, { inline: { ref: "r_file", marker: "⟦ref:r_file⟧", facts: { chars: body.length, tokens: 1, empty: false } }, chars: body.length });
     if (req.url === "/v1/runs/end") return json(200, { ok: true });
     if (req.url === "/v1/decide") return json(200, { answers: { multiStep: { type: "noul", noul: 0.91 } } });
     if (req.url === "/v1/refs/seal") {
@@ -74,6 +81,7 @@ beforeAll(async () => {
       });
       return json(200, { items });
     }
+    if (req.url?.startsWith("/v1/sandbox/")) return sandboxReply(req.url);
     if (req.url === "/v1/tool") return toolReply(JSON.parse(body));
     if (req.url === "/v1/files/save") {
       const { ref: id, name } = JSON.parse(body) as { ref: string; name: string };
@@ -132,6 +140,56 @@ function model(api: "anthropic-messages" | "openai-completions", baseUrl: string
     maxTokens: 1000,
   } as Model<typeof api>;
 }
+
+describe("a sandbox's git list", () => {
+  const request = { profileKey: "team", ns: "n", claim: "c", tpl: "t", exp: 1_900_000_000, repos: ["github.com/example-org/app"] };
+
+  it("is asked for as the run, with its proof (checkProof), and the answer comes back as it is", async () => {
+    sandboxReply = () => json(200, { token: "a.b.c", mayPush: false, reason: "custom-profile" });
+    await dp.withDataPlaneRun("sess-sbx", "tok", async () => {
+      expect(await dp.sealSandboxClaim(dp.requireRun(), request)).toEqual({ token: "a.b.c", mayPush: false, reason: "custom-profile" });
+      expect(seen.at(-1)).toMatchObject({ path: "/v1/sandbox/seal-for-claim", body: JSON.stringify(request) });
+      expect(seen.at(-1)!.headers["x-service-assertion"]).toBe("xyne-claw-data-plane POST /v1/sandbox/seal-for-claim");
+    });
+  });
+
+  it("may-push is asked once per run; a refusal counts as no", async () => {
+    for (const [reply, answer] of [[json(200, { mayPush: true }), { mayPush: true }], [json(503, { error: "down" }), { mayPush: false }]] as const) {
+      sandboxReply = () => reply;
+      seen = [];
+      await dp.withDataPlaneRun("sess-sbx", "tok", async () => {
+        expect(await dp.requireRun().push.get()).toEqual(answer);
+        expect(await dp.requireRun().push.get()).toEqual(answer);
+      });
+      expect(seen.filter((s) => s.path === "/v1/sandbox/may-push").map((s) => s.body)).toEqual(["{}"]);
+    }
+  });
+
+  it("an agent the run called asks as the run, for its own profile; a refusal makes no sandbox and is passed on", async () => {
+    sandboxReply = (path) => (path.endsWith("may-push") ? json(200, { mayPush: true }) : json(400, { error: "tpl is not the template of this profile" }));
+    const { loadCustomTools } = await import("../src/custom-tools.js");
+    const { withRunSessionToken } = await import("../src/run-credentials.js");
+    vi.stubEnv("KATA_ROUTER_URL", "http://127.0.0.1:1");
+    try {
+      await dp.withDataPlaneRun("sess-sbx", "tok", () =>
+        withRunSessionToken("callee-token", async () => {
+          const { tools } = loadCustomTools(
+            { sandboxRepo: "browser", tools: { custom: ["sandbox-create"] } },
+            { userId: "u", conversationId: "conv-1", agentSlug: "callee" },
+            { sessionId: "sess-sbx", sessionToken: "callee-token" },
+          );
+          const result = JSON.stringify(await tools.find((t) => t.name === "sandbox-create")!.execute("call-1", {}, undefined, undefined, {} as never).catch((err: unknown) => String(err)));
+          expect(result).toContain("/v1/sandbox/seal-for-claim: 400 tpl is not the template of this profile");
+        }),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const asked = seen.filter((s) => s.path === "/v1/sandbox/seal-for-claim").map((s) => JSON.parse(s.body));
+    expect(asked).toEqual([expect.objectContaining({ profileKey: "browser" })]);
+    expect(asked[0]).not.toHaveProperty("repos");
+  });
+});
 
 describe("data-plane shim", () => {
   it("claims with this pod's key and carries pi-ai's Anthropic call to /v1/llm", async () => {
@@ -345,7 +403,9 @@ describe("token estimates", () => {
       const marker = "⟦ref:r_0123456789abcdef01234567⟧";
       expect(dp.refTokenAdjustment({ role: "toolResult", content: [{ type: "text", text: `a ${marker} b` }] })).toBe(1000 - Math.ceil(marker.length / 4));
       expect(dp.refTokenAdjustment("⟦ref:r_ffffffffffffffffffffffff⟧")).toBe(0);
-      await dp.learnRefFacts([{ message: { content: "⟦ref:r_ffffffffffffffffffffffff⟧" } }]);
+      const image = "⟦ref:r_eeeeeeeeeeeeeeeeeeeeeeee⟧";
+      await dp.learnRefFacts([{ message: { content: ["⟦ref:r_ffffffffffffffffffffffff⟧", { type: "image", data: image, mimeType: "image/png" }] } }]);
+      expect(run.facts.has("r_eeeeeeeeeeeeeeeeeeeeeeee")).toBe(false);
       expect(run.facts.get("r_ffffffffffffffffffffffff")).toEqual({ chars: 9, tokens: 3, empty: false });
     });
   });
@@ -556,6 +616,27 @@ describe("citation tokens", () => {
       expect(sealed.details).toEqual({ kept: true, clfTokens: ["[clf-call_9#1]", "[clf-call_9#2]"] });
       const { extractSessionClfTokens } = await import("xyne-claw-shared");
       expect(extractSessionClfTokens([{ role: "toolResult", content: sealed.content, details: sealed.details }])).toEqual(["[clf-call_9#1]", "[clf-call_9#2]"]);
+    });
+  });
+});
+
+describe("a file from a sandbox", () => {
+  it("is passed on as it comes, its proof over the call it names", async () => {
+    await dp.withDataPlaneRun("sess-17", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      let sent = 0;
+      const records = new ReadableStream<Uint8Array>({
+        pull(c) {
+          if (sent++ < 5) c.enqueue(new TextEncoder().encode("record;"));
+          else c.close();
+        },
+      });
+      const call = { sandbox: "box-1", namespace: "sandboxes", id: "n.stream.1", cap: 100, previewBytes: 10 };
+      expect(await dp.receiveSandboxFile(run, call, records, 5_000)).toMatchObject({ inline: { ref: "r_file" }, chars: 35 });
+      const got = seen.find((s) => s.path === "/v1/sandbox/file")!;
+      expect(got.body).toBe("record;".repeat(5));
+      expect(got.headers["content-type"]).toBe("application/octet-stream");
+      expect(JSON.parse(Buffer.from(String(got.headers["x-claw-sandbox-file"]), "base64url").toString())).toEqual(call);
     });
   });
 });

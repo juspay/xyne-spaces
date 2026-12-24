@@ -10,13 +10,12 @@ export interface RecordingStitchJobData {
 }
 
 /**
- * Stitches a recording's HLS segments into a single MP4 after egress ends.
+ * Stitches a recording's HLS segments into a single MP4 after it ends.
  *
  * Producer (the API, via `enqueue`) and consumer (the dedicated stitch worker,
  * via `startConsumer`) are split on purpose: the API only ever ADDS jobs, so the
  * CPU-heavy ffmpeg work runs exclusively in the stitch worker — never in the API
- * process. One job per recording (jobId = recordingId) so a redelivered
- * egress_ended webhook never starts a second stitch. Failures retry with backoff.
+ * process. One job per recording (jobId = recordingId), so it is never stitched twice. Failures retry with backoff.
  */
 class RecordingStitchQueue {
   private queue: Bull.Queue<RecordingStitchJobData> | null = null;

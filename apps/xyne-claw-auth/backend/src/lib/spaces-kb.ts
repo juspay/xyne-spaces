@@ -19,7 +19,7 @@ const log = createLogger("spaces-kb");
 
 /**
  * Fetch the accessible KB tree from spaces backend: the user's, with their
- * forwarded cookie (/api/collections/accessible), or the agent bot's, with its
+ * Claw session token (/api/collections/accessible), or the agent bot's, with its
  * app token (/api/collections/claw/accessible). When `includeItems` is true,
  * every root collection is expanded with its full sub-folder + file tree (one
  * DB pass on the spaces side). Returns null when there is no Spaces auth (see
@@ -32,7 +32,7 @@ export async function fetchAccessibleKb(
     scopeType?: string;
     scopeId?: string;
     workspaceHint?: string | null | undefined;
-    /** How to reach Spaces: the user's forwarded cookie (browser request) or
+    /** How to reach Spaces: the user's Claw session token (browser request) or
      *  the run's agent acting for the user. Neither → null (no auth). */
     access?: SpacesAccess;
     /** Already-resolved Spaces auth (skips `access`). */

@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './useAuth';
 import {
+  addClawPasskey,
   currentClawDeviceId,
   listClawDevices,
+  removeClawPasskey,
   revokeClawDevice,
   type ClawDeviceList,
   type ClawDeviceRevokeTarget,
@@ -20,6 +22,10 @@ export interface ClawDevicesResult {
   revoke: (target: ClawDeviceRevokeTarget) => Promise<void>;
   /** The revoke in flight, if any. */
   revoking: ClawDeviceRevokeTarget | undefined;
+  /** Add a backup passkey, or remove the one with this id. Call from a click. */
+  changePasskeys: (change: 'add' | { remove: string }) => Promise<void>;
+  /** The passkey change in flight, if any. */
+  changingPasskeys: 'add' | { remove: string } | undefined;
 }
 
 export const clawDevicesKey = (userId: string | undefined): [string, string | undefined] => [
@@ -50,11 +56,19 @@ export const useClawDevices = (): ClawDevicesResult => {
     onSettled: () => queryClient.invalidateQueries({ queryKey: clawDevicesKey(userId) }),
   });
 
+  const passkeys = useMutation({
+    mutationFn: (change: 'add' | { remove: string }) =>
+      change === 'add' ? addClawPasskey() : removeClawPasskey(change.remove),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: clawDevicesKey(userId) }),
+  });
+
   return {
     data: list.data,
     isLoading: list.isLoading,
     isError: list.isError,
     revoke: revoke.mutateAsync,
     revoking: revoke.isPending ? revoke.variables : undefined,
+    changePasskeys: passkeys.mutateAsync,
+    changingPasskeys: passkeys.isPending ? passkeys.variables : undefined,
   };
 };

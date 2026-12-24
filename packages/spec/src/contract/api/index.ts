@@ -89,7 +89,6 @@ import { webhooks } from './webhooks/index.js';
 import { livekit } from './livekit/index.js';
 import { automationWebhooks } from './automation-webhooks/index.js';
 import { sam } from './sam/index.js';
-import { recordingTemplate } from './recording-template/index.js';
 import { joinRequests } from './join-requests/index.js';
 import { community } from './community/index.js';
 import { ysweet } from './ysweet/index.js';
@@ -190,7 +189,6 @@ export const api = route('', {
   livekit,
   automationWebhooks,
   sam,
-  recordingTemplate,
   joinRequests,
   community,
   ysweet,
@@ -640,11 +638,6 @@ export const auth = defineAuth(api, {
     trigger: 'public',
   },
   sam: 'sam-service',
-  // Egress's LiveKit recorder token, checked by the controller.
-  recordingTemplate: {
-    egressCallKey: 'public',
-    egressStorageKey: 'public',
-  },
   // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
   joinRequests: {
     list: 'session',
@@ -681,7 +674,8 @@ export const auth = defineAuth(api, {
     user: 'claw-service',
     groups: 'claw-service',
     passkeyVouch: 'session',
-    clawUserBinding: 'session',
+    clawUserBinding: 'claw-session',
+    botNote: 'claw-session',
   },
   internal: {
     // Each controller's access check is the login: claw-auth's service assertion (clawService).
@@ -713,3 +707,21 @@ export const auth = defineAuth(api, {
     transitKeyOwnerInWorkspace: 'public',
   },
 });
+
+/**
+ * The `session` routes claw-auth may also call for a signed-in user, with its service assertion
+ * and that user's Claw session token (the backend's claw/sessionToken.ts). A route not here
+ * refuses the token.
+ */
+export const clawSessionRoutes = [
+  api.auth.me,
+  api.collections.accessible,
+  api.sdlc.listRepositoryContexts,
+  api.sdlc.channelContext,
+  api.sdlc.repositoryContext,
+  api.appManagement.create,
+  api.appManagement.permissions.list,
+  api.appManagement.permissions.set,
+  api.appManagement.install,
+  api.appManagement.uploadPicture,
+] as const;

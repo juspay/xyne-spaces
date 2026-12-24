@@ -48,3 +48,17 @@ func TestOnlyWhatMayPassLaterIsRetried(t *testing.T) {
 		}
 	}
 }
+
+func TestTranscriptReadyCarriesTheCallsSession(t *testing.T) {
+	t.Parallel()
+	var got string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("x-agent-session")
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer server.Close()
+	s := newServices(service{url: server.URL}, service{}, service{}, service{})
+	if err := s.transcriptReady(context.Background(), "room-1", "token-1", map[string]any{}); err != nil || got != "token-1" {
+		t.Fatalf("x-agent-session = %q, %v", got, err)
+	}
+}

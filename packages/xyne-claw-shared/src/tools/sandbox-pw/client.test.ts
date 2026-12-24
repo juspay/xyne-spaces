@@ -11,13 +11,13 @@ vi.mock("@modelcontextprotocol/sdk/client/stdio.js", () => ({
 vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({
   Client: class { async connect() {} async close() {} },
 }));
-vi.mock("../sandbox/tools.js", () => ({ getSandboxSession: () => mocks.session }));
+vi.mock("../sandbox/tools.js", () => ({ getSandboxSession: async () => mocks.session }));
 
 import { evictSandboxPwClient, getOrSpawnSandboxPwClient } from "./client.js";
 
 const HOUR = 60 * 60_000;
 
-afterEach(() => { evictSandboxPwClient("key"); vi.useRealTimers(); });
+afterEach(() => { evictSandboxPwClient("key", "box-1"); vi.useRealTimers(); });
 
 it("starts the browser client with headers for the browser's port, and again before they expire", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -27,7 +27,7 @@ it("starts the browser client with headers for the browser's port, and again bef
     sandboxHeaders,
     request: async () => Response.json({ cdp: { up: true, port: 9223 } }),
   };
-  const get = () => getOrSpawnSandboxPwClient("key", "http://router");
+  const get = () => getOrSpawnSandboxPwClient("key", "http://router", {});
 
   expect((await get()).ok).toBe(true);
   expect(sandboxHeaders).toHaveBeenCalledWith(9223, 12 * 60 * 60);

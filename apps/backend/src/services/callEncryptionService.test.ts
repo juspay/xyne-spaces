@@ -11,9 +11,8 @@ const livekit = {
 const generateKey = jest.fn();
 const transformResponse = jest.fn();
 
-const callRecording = { enabled: true, templateUrl: '', segmentEncryption: false };
 
-jest.mock('@/config/env', () => ({ config: { livekit, callRecording } }));
+jest.mock('@/config/env', () => ({ config: { livekit } }));
 jest.mock('@/utils/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), debug: jest.fn(), warn: jest.fn() },
 }));
@@ -66,33 +65,17 @@ describe('callEncryptionService key ring', () => {
     expect(callEncryptionService.stateForNewCall({ callType: 'HEADLESS' as never })).toBeUndefined();
   });
 
-  it('encrypts a HEADLESS recording only for a client that joins encrypted, when it can be recorded encrypted', () => {
+  it('encrypts a HEADLESS recording only for a client that joins encrypted, with keys from the encryption service', () => {
     const headless = (clientSupportsEncryption?: boolean) =>
       callEncryptionService.stateForNewCall({ callType: 'HEADLESS' as never, ...(clientSupportsEncryption !== undefined && { clientSupportsEncryption }) });
     try {
-      callRecording.templateUrl = 'https://dashboard.example/recording/template.html';
-      callRecording.segmentEncryption = true;
-      // Keys the backend derives are never handed to the recording template.
       expect(headless(true)).toBeUndefined();
       livekit.e2eeKeySource = 'encryption-service';
       expect(headless(true)).toEqual({ enabled: true });
       // Older recorders publish plaintext: they keep unencrypted recordings.
       expect(headless(false)).toBeUndefined();
       expect(headless()).toBeUndefined();
-      // Without the template or the Xyne egress it could not be recorded.
-      callRecording.segmentEncryption = false;
-      expect(headless(true)).toBeUndefined();
-      callRecording.segmentEncryption = true;
-      callRecording.templateUrl = '';
-      expect(headless(true)).toBeUndefined();
-      // Recording off: nothing has to record it, so it is encrypted.
-      callRecording.enabled = false;
-      expect(headless(true)).toEqual({ enabled: true });
-      expect(headless(false)).toBeUndefined();
     } finally {
-      callRecording.enabled = true;
-      callRecording.templateUrl = '';
-      callRecording.segmentEncryption = false;
       livekit.e2eeKeySource = 'derived';
     }
   });
@@ -144,35 +127,6 @@ describe('callEncryptionService with keys from the encryption service', () => {
     transformResponse.mockResolvedValue({ body: { encryptedKey: 'ENC:v1|tk-1|abc' } });
   });
 
-  it("encrypts the recording egress's key to its pinned recording key, naming only the version", async () => {
-    const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
-    await expect(callEncryptionService.recordingClientCallKey(serviceKeyed, 4)).resolves.toBe('ENC:v1|tk-1|abc');
-    expect(generateKey).toHaveBeenCalledWith({ keyType: 'CALL', workspaceId: 'ws-1', keyValue: 'room-1' });
-    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'recording', version: 4 } }, 'ws-1');
-    // A key the backend derives (or no encryption) never goes through the service.
-    await expect(callEncryptionService.recordingClientCallKey(row('ACTIVE', { enabled: true, keyVersion: 1 }), 4)).resolves.toBeNull();
-    await expect(callEncryptionService.recordingClientCallKey(row('ACTIVE'), 4)).resolves.toBeNull();
-    transformResponse.mockResolvedValueOnce({ body: { encryptedKey: 'ENC:v1|dek-1|wrapped' } });
-    await expect(callEncryptionService.recordingClientCallKey(serviceKeyed, 4)).rejects.toThrow(/re-encrypted/);
-  });
-
-  it('records an encrypted call only when it is service-keyed, with the template and the Xyne egress', () => {
-    const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
-    const derived = row('ACTIVE', { enabled: true, keyVersion: 1 });
-    try {
-      expect(callEncryptionService.canRecordCall(row('ACTIVE'))).toBe(true);
-      callRecording.templateUrl = 'https://dashboard.example/recording/template.html';
-      expect(callEncryptionService.canRecordCall(serviceKeyed)).toBe(false);
-      callRecording.segmentEncryption = true;
-      expect(callEncryptionService.canRecordCall(serviceKeyed)).toBe(true);
-      // A key the backend derives is never handed to the recording template.
-      expect(callEncryptionService.canRecordCall(derived)).toBe(false);
-    } finally {
-      callRecording.templateUrl = '';
-      callRecording.segmentEncryption = false;
-    }
-  });
-
   it('pins the service version at activation and on a first join', async () => {
     expect(callEncryptionService.stateAtActivation({ enabled: true })).toEqual({ enabled: true, keyVersion: SERVICE_KEY_VERSION });
     const pin = jest.fn(async (_callId: string, version: number) => version);
@@ -194,22 +148,6 @@ describe('callEncryptionService with keys from the encryption service', () => {
     await expect(callEncryptionService.credentialsForJoin(row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION }), noPin, user)).rejects.toThrow(/re-encrypted/);
   });
 
-  it("encrypts the agent's key to the pinned key version the agent names", async () => {
-    const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
-    await expect(callEncryptionService.credentialsForAgent(serviceKeyed, noPin, 3)).resolves.toEqual({ encryptedKey: 'ENC:v1|tk-1|abc' });
-    expect(generateKey).toHaveBeenCalledWith({ keyType: 'CALL', workspaceId: 'ws-1', keyValue: 'room-1' });
-    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'transcription', version: 3 } }, 'ws-1');
-  });
-
-  it("encrypts the voice agent's key to its own pinned key, never the transcription agent's", async () => {
-    const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
-    await expect(callEncryptionService.credentialsForVoiceAgent(serviceKeyed, noPin, 2)).resolves.toEqual({ encryptedKey: 'ENC:v1|tk-1|abc' });
-    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'voice-agent', version: 2 } }, 'ws-1');
-    await expect(callEncryptionService.credentialsForVoiceAgent(serviceKeyed, noPin, undefined)).rejects.toThrow(/voice agent has no transit key/);
-    await expect(callEncryptionService.credentialsForVoiceAgent(row('ACTIVE', { enabled: true, keyVersion: 1 }), noPin, undefined)).resolves.toEqual({ key: keyAt(1) });
-    expect(generateKey).toHaveBeenCalledTimes(1);
-  });
-
   it("encrypts the Meet bot's key to its own pinned key (role meet-bot), never an agent's", async () => {
     const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
     await expect(callEncryptionService.credentialsForMeetBot(serviceKeyed, noPin, 4)).resolves.toEqual({ encryptedKey: 'ENC:v1|tk-1|abc' });
@@ -220,19 +158,6 @@ describe('callEncryptionService with keys from the encryption service', () => {
     await expect(callEncryptionService.credentialsForMeetBot(row('ACTIVE', undefined), noPin, 4)).resolves.toBeUndefined();
     // Pinned at creation, so no later write of the carrier's metadata can lose it.
     expect(callEncryptionService.stateForMeetBotCall()).toEqual({ enabled: true, keyVersion: callEncryptionService.currentKeyVersion() });
-  });
-
-  it('refuses a service key to an agent with no transit key, before asking the service', async () => {
-    await expect(callEncryptionService.credentialsForAgent(row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION }), noPin, undefined)).rejects.toThrow(/no transit key/);
-    expect(generateKey).not.toHaveBeenCalled();
-  });
-
-  it('fails the agent session when the key is not re-encrypted, and serves derived calls in clear for sealing', async () => {
-    transformResponse.mockResolvedValue({ body: { encryptedKey: 'ENC:v1|dek-1|wrapped' } });
-    await expect(callEncryptionService.credentialsForAgent(row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION }), noPin, 1)).rejects.toThrow(/re-encrypted/);
-    await expect(callEncryptionService.credentialsForAgent(row('ACTIVE', { enabled: true, keyVersion: 1 }), noPin, undefined)).resolves.toEqual({ key: keyAt(1) });
-    await expect(callEncryptionService.credentialsForAgent(row('ACTIVE'), noPin, undefined)).resolves.toBeUndefined();
-    expect(generateKey).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a service key to anyone but a signed-in user or the agent (guests, for now)', async () => {

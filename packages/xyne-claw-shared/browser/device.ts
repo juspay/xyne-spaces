@@ -10,10 +10,12 @@
  *
  *   passkey  registered from this browser (WebAuthn) when the user has none; its public key is
  *            kept by the data plane, never by claw-auth. The first one also needs Spaces' vouch
- *            (POST /api/claw-agents/passkey-vouch, straight to Spaces), given only soon after a
- *            sign-in: otherwise it fails with HttpError "sign-in-again".
+ *            for that passkey (POST /api/claw-agents/passkey-vouch, straight to Spaces) and the
+ *            code the data plane emails (code-dialog.ts). Another one, or removing one, needs a
+ *            passkey the user has. So does letting a scheduled job or a connection work without
+ *            a browser.
  *   device   a non-extractable P-256 key in IndexedDB, approved once with a passkey; it then
- *            signs silently until it expires (7 days).
+ *            signs silently until it expires (30 days).
  *   signing  starting a run (`x-claw-device-signature`) and opening history:
  *            `<deviceId>.<base64url(payload)>.<base64url(r || s)>`, payload `{ v: 1, op, exp,
  *            nonce, … }`, checked by the data plane, so claw-auth can't act in the user's name.
@@ -27,6 +29,7 @@ import { z } from "zod";
 import { canonicalJson } from "../src/mcp/canonical-json";
 import { isTextMarker } from "../src/text-refs";
 import { b64url, CryptoKeySchema, enc, fetchData, HttpError, keySlot, randomB64url, unb64url } from "./util";
+import { promptForCode } from "./code-dialog";
 import { aesSeal, sealingKey } from "./sealed-box";
 import { chatCommand } from "../src/task-command-names";
 
@@ -39,20 +42,33 @@ const SIGNATURE_SECONDS = 120;
 const RECHECK_MS = 10 * 60 * 1000;
 
 type DeviceOp =
-  | "challenge" | "register" | "approve" | "list" | "revoke" | "delegate"
-  | "delegate-connection" | "connection-delegations" | "revoke-connection-delegation" | "admins" | "admins-change" | "agent-grants" | "agent-grants-change"
-  | "llm-endpoints" | "llm-endpoints-change";
+  | "challenge" | "register" | "register-confirm" | "register-resend" | "passkeys-reset" | "approve" | "list" | "revoke" | "delegate"
+  | "delegate-connection" | "connection-delegations" | "admins" | "admins-change" | "agent-grants" | "agent-grants-change"
+  | "llm-endpoints" | "llm-endpoints-change" | "push-allowed" | "push-allowed-change";
 /** claw-auth's /devices/:op, its `data` checked against `schema`; rejects with an HttpError. */
 type DeviceApi = <S extends z.ZodType>(op: DeviceOp, body: Record<string, unknown>, schema: S) => Promise<z.output<S>>;
 type User = { name: string; displayName?: string };
-/** Spaces' vouch for a first passkey's register challenge; rejects with HttpError "sign-in-again". */
-export type SpacesVouch = (challenge: string) => Promise<string>;
+/** Spaces' vouch for a first passkey (`attestedHash`) and its register challenge; rejects with HttpError "sign-in-again". */
+export type SpacesVouch = (challenge: string, passkey: string) => Promise<string>;
+
+/** Why setting up a passkey stopped, in words, by reason code. */
+export const PASSKEY_SETUP_FAILURES = {
+  "code-expired": "The emailed code ran out. Try again to get a new one.",
+  "too-many-codes": "Too many codes were sent. Try again in an hour.",
+  "email-not-sent": "The email with your code couldn't be sent. Try again.",
+  "passkey-exists": "That device already has one of your passkeys.",
+  "vouch-no-email": "Your Spaces account has no email to send a code to. Ask your admin.",
+  "vouch-wrong-email": "Your email changed since you last used a passkey. Ask an admin to reset your passkeys.",
+  "vouch-wrong-person": "This Claw account is linked to a different Spaces person. Ask your admin.",
+} as const;
 
 /** This browser's device as kept in IndexedDB. */
 const StoredDevice = z.object({ id: z.string(), privateKey: CryptoKeySchema, expiresAt: z.number() });
 type StoredDevice = z.infer<typeof StoredDevice>;
 const VouchReply = z.object({ spacesVouch: z.string().min(1) });
 const VouchFailure = z.object({ error: z.string() });
+/** Set when a first passkey waits for the code emailed to `sentTo`. */
+const Registered = z.object({ emailCode: z.object({ id: z.string(), sentTo: z.string() }).optional() });
 const Challenge = z.object({ challenge: z.string(), nonce: z.string().optional(), credentialIds: z.array(z.string()).default([]) });
 
 /**
@@ -61,7 +77,9 @@ const Challenge = z.object({ challenge: z.string(), nonce: z.string().optional()
  * the nonce, one per line. Computed here from this browser's own values: a device key or admin
  * action that claw-auth put in the request makes another challenge, so Touch ID never signs it.
  */
-type BoundPurpose = "approve" | "admin" | "org-admin" | "agent-grant" | "llm-endpoint";
+type BoundPurpose =
+  | "approve" | "admin" | "org-admin" | "agent-grant" | "llm-endpoint"
+  | "add-passkey" | "remove-passkey" | "passkeys-reset" | "revoke" | "delegate" | "delegate-connection";
 
 export async function boundChallenge(purpose: BoundPurpose, approved: string[], nonce: string): Promise<string> {
   const text = ["claw-webauthn/v1", purpose, ...approved, nonce].join("\n");
@@ -101,7 +119,7 @@ const ConnectionDelegationList = z
   .union([z.array(ConnectionDelegation), z.object({ delegations: z.array(ConnectionDelegation) })])
   .transform((v) => (Array.isArray(v) ? v : v.delegations));
 /** A scheduled job to approve: its agent, id, and the exact task and context it will run with. */
-export type ScheduledJob = { agentId: string; jobId: string; task: string; context?: string; label?: string };
+export type ScheduledJob = { agentId: string; jobId: string; task: string; context?: string; workspaceId?: string; label?: string };
 
 const slot = keySlot("xyne-claw-device", StoredDevice);
 let checkedAt = 0;
@@ -111,12 +129,12 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 /** A SpacesVouch from the Spaces backend at `spacesUrl`, with the browser's Spaces session. */
 export function spacesVouch(spacesUrl: string): SpacesVouch {
-  return async (challenge) => {
+  return async (challenge, passkey) => {
     const res = await fetch(`${spacesUrl}/api/claw-agents/passkey-vouch`, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ challenge }),
+      body: JSON.stringify({ challenge, passkey }),
     });
     const json: unknown = await res.json().catch(() => ({}));
     const ok = res.ok && VouchReply.safeParse(json);
@@ -166,8 +184,15 @@ function label(): string {
   return os ? `${browser} on ${os}` : browser;
 }
 
-/** Register this browser's first passkey for the user (who has none yet), vouched for by Spaces. */
-async function registerPasskey(api: DeviceApi, user: User, vouch: SpacesVouch): Promise<void> {
+type NewPasskey = { challenge: string; name: string; credential: { id: string; clientDataJSON: string; attestationObject: string } };
+
+/** A new passkey as its approvals name it: SHA-256 hex of its attestation object. */
+async function attestedHash(p: NewPasskey): Promise<string> {
+  return sha256HexBytes(unb64url(p.credential.attestationObject));
+}
+
+/** Make a passkey for the user on this device or one they pick, other than those in `exclude`. */
+async function createPasskey(api: DeviceApi, user: User, exclude: string[] = []): Promise<NewPasskey> {
   // ask claw data plane to create a challenge for registering a new pass key
   const c = await api("challenge", { purpose: "register" }, Challenge);
   // this creates a new pass key by using the provider given by your os 
@@ -179,20 +204,32 @@ async function registerPasskey(api: DeviceApi, user: User, vouch: SpacesVouch): 
       user: { id: crypto.getRandomValues(new Uint8Array(16)), name: user.name, displayName: user.displayName ?? user.name },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }],
       authenticatorSelection: { userVerification: "required", residentKey: "preferred" }, // Face ID / fingerprint / PIN required, not just a tap
+      excludeCredentials: exclude.map((id) => ({ type: "public-key" as const, id: unb64url(id) })),
       attestation: "none", // don't ask which device made it; we don't check device make or model
       timeout: 120_000,  // the prompt stays open for 2 minutes
     },
   })) as PublicKeyCredential | null;
   if (!cred) throw new HttpError(400, "passkey-cancelled");
   const r = cred.response as AuthenticatorAttestationResponse;
+  return { challenge: c.challenge, name: label(), credential: { id: cred.id, clientDataJSON: b64url(r.clientDataJSON), attestationObject: b64url(r.attestationObject) } };
+}
+
+/**
+ * Register the user's first passkey: vouched for by Spaces, then confirmed with the code the data
+ * plane emails to the address Spaces named.
+ */
+async function registerPasskey(api: DeviceApi, user: User, vouch: SpacesVouch): Promise<void> {
+  const made = await createPasskey(api, user);
   // After the prompt, not before: nothing more between the user's click and WebAuthn.
-  const spacesVouch = await vouch(c.challenge); // Spaces confirms this is the same signed-in person, tied to this challenge as only spaces can vouch for the first time 
-  await api("register", {
-    challenge: c.challenge,
-    spacesVouch,
-    name: label(),
-    credential: { id: cred.id, clientDataJSON: b64url(r.clientDataJSON), attestationObject: b64url(r.attestationObject) },
-  }, z.unknown()); // data plane checks the challenge, origin, rp id hash and the vouch, then saves the passkey
+  const spacesVouch = await vouch(made.challenge, await attestedHash(made));
+  const { emailCode } = await api("register", { ...made, spacesVouch }, Registered);
+  if (!emailCode) return;
+  const { id, sentTo } = emailCode;
+  await promptForCode({
+    sentTo,
+    confirm: async (code) => void (await api("register-confirm", { id, code }, z.unknown())),
+    resend: async () => void (await api("register-resend", { id }, z.unknown())),
+  });
 }
 
 /** Whether this browser can use passkeys. Electron can't (no WebAuthn origin) until it has native device keys. */
@@ -258,7 +295,7 @@ function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = 
       })) as PublicKeyCredential | null;
       if (!cred) throw new HttpError(400, "passkey-cancelled");
       const r = cred.response as AuthenticatorAssertionResponse;
-      // send the signed approval; the data plane checks it against the saved passkey and returns the device id and expiry (7 days)
+      // send the signed approval; the data plane checks it against the saved passkey and returns the device id and expiry (30 days)
       const out = await api("approve", {
         challenge,
         assertion: { id: cred.id, clientDataJSON: b64url(r.clientDataJSON), authenticatorData: b64url(r.authenticatorData), signature: b64url(r.signature) },
@@ -278,14 +315,29 @@ function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = 
   return approving;
 }
 
+/** What a revoke ends: one browser, one scheduled job, one connection's grant, or everything. */
+export type Revoke =
+  | { deviceId: string }
+  | { delegationId: string }
+  | { server: string; feature: ConnectionFeature }
+  | { all: true };
+
+/** `ending` as the passkey approves it (the data plane's devices.rs `revoke_target`). */
+function revokeTarget(ending: Revoke): string {
+  if ("deviceId" in ending) return `device:${ending.deviceId}`;
+  if ("delegationId" in ending) return `delegation:${ending.delegationId}`;
+  if ("server" in ending) return `connection:${ending.server}:${ending.feature}`;
+  return "all";
+}
+
 type PasskeyProof = { challenge: string; assertion: { id: string; clientDataJSON: string; authenticatorData: string; signature: string } };
 
 /**
  * The user's passkey approving, for `purpose`, a challenge asked for with `body` that must bind
  * exactly `approved` (computed here first; Touch ID every time, the device key is not used).
- * Registers a first passkey when the user has none. Call from a click.
+ * Registers a first passkey when the user has none, unless `vouch` is null. Call from a click.
  */
-async function passkeyProof(api: DeviceApi, user: User, vouch: SpacesVouch, purpose: Exclude<BoundPurpose, "approve">, body: Record<string, unknown>, approved: string[]): Promise<PasskeyProof> {
+async function passkeyProof(api: DeviceApi, user: User, vouch: SpacesVouch | null, purpose: Exclude<BoundPurpose, "approve">, body: Record<string, unknown>, approved: string[]): Promise<PasskeyProof> {
   if (!hasPasskeys()) throw new HttpError(400, "passkeys-unsupported");
   const ask = () => api("challenge", { purpose, ...body }, Challenge);
   try {
@@ -293,7 +345,7 @@ async function passkeyProof(api: DeviceApi, user: User, vouch: SpacesVouch, purp
     try {
       c = await ask();
     } catch (err) {
-      if (!(err instanceof HttpError && err.reason === "no-passkey")) throw err;
+      if (!vouch || !(err instanceof HttpError && err.reason === "no-passkey")) throw err;
       await registerPasskey(api, user, vouch);
       c = await ask();
     }
@@ -339,6 +391,7 @@ export const AgentGrantList = z.object({
 
 /** An org's admins, as the data plane keeps them (claw-auth's roles don't count). */
 export const OrgAdminList = z.object({ admins: z.array(z.object({ user: z.string(), addedBy: z.string(), addedAt: z.number() })) });
+export const PushAllowedList = z.object({ entries: z.array(z.object({ entry: z.string(), addedBy: z.string(), addedAt: z.number() })) });
 export const LlmEndpointList = z.object({ endpoints: z.array(z.object({ origin: z.string(), approvedBy: z.string(), approvedAt: z.number() })) });
 
 /**
@@ -349,6 +402,11 @@ export const LlmEndpointList = z.object({ endpoints: z.array(z.object({ origin: 
 export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
   const api: DeviceApi = (op, body, schema) => fetchData(`${baseUrl}/${op}`, schema, body);
   const ensure = (user: User, opts: { recheck?: boolean } = {}) => ensureDevice(api, user, vouch, opts.recheck);
+  // The passkey approves the SHA-256 of the whole delegation, computed here from what was asked for.
+  const delegateWith = async (op: "delegate" | "delegate-connection", user: User, delegation: Record<string, unknown>) => {
+    const proof = await passkeyProof(api, user, vouch, op, { delegation }, [await sha256Hex(canonicalJson(delegation))]);
+    await api(op, { delegation, ...proof }, z.unknown());
+  };
   return {
     ensure,
     list: () => api("list", {}, DeviceList),
@@ -380,6 +438,18 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
       const proof = await passkeyProof(api, user, vouch, "org-admin", { action, target }, [org, action, target]);
       return api("admins-change", { action, target, ...proof }, OrgAdminList);
     },
+    /** Whose runs may push from a sandbox in the user's org: addresses, and `*@domain` for a whole domain. */
+    pushAllowed: () => api("push-allowed", {}, PushAllowedList),
+    /**
+     * Add or remove `entry` (trimmed, lowercase) on that list of `org`, the user's org, with the
+     * user's passkey; they must be an admin. The passkey signs `org`, the change and `entry`.
+     * Returns the list after it.
+     */
+    changePushAllowed: async (user: User, org: string, change: "add" | "remove", entry: string) => {
+      const action = change === "add" ? "push-allow" : "push-disallow";
+      const proof = await passkeyProof(api, user, vouch, "org-admin", { action, target: entry }, [org, action, entry]);
+      return api("push-allowed-change", { action, target: entry, ...proof }, PushAllowedList);
+    },
     /** The custom LLM endpoints the user's org's admins approved. */
     llmEndpoints: () => api("llm-endpoints", {}, LlmEndpointList),
     /**
@@ -392,32 +462,67 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
       const proof = await passkeyProof(api, user, vouch, "llm-endpoint", { action, origin }, [org, action, origin]);
       return api("llm-endpoints-change", { action, origin, ...proof }, LlmEndpointList);
     },
-    revoke: async (target: { deviceId: string } | { delegationId: string } | { all: true }) => {
-      await api("revoke", target, z.unknown());
+    /** Add another passkey, approved with one the user has: two prompts, from one click. */
+    addPasskey: async (user: User) => {
+      if (!hasPasskeys()) throw new HttpError(400, "passkeys-unsupported");
+      const { passkeys } = await api("list", {}, DeviceList);
+      try {
+        const made = await createPasskey(api, user, passkeys.map((p) => p.id));
+        const passkey = await attestedHash(made);
+        const approval = await passkeyProof(api, user, vouch, "add-passkey", { passkey }, [passkey]);
+        await api("register", { ...made, approval }, Registered);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "NotAllowedError") throw new HttpError(400, "passkey-cancelled");
+        // The device chosen already holds one of the user's passkeys.
+        if (err instanceof DOMException && err.name === "InvalidStateError") throw new HttpError(409, "passkey-exists");
+        throw err;
+      }
+    },
+    /** Remove a passkey and everything it approved, with one the user has (the same one will do). */
+    removePasskey: async (user: User, passkeyId: string) => {
+      const proof = await passkeyProof(api, user, vouch, "remove-passkey", { passkey: passkeyId }, [passkeyId]);
+      await api("revoke", { passkeyId, ...proof }, z.unknown());
+      // Removed, whatever this says; a device it can't check now is refused when next used.
+      const [left, mine] = [await api("list", {}, DeviceList).catch(() => null), await currentDevice()];
+      if (left && mine && !left.devices.some((d) => d.id === mine.id)) await forgetDevice();
     },
     /**
-     * Approve one scheduled job of `agentId`: it may then start runs without a browser, only
+     * Clear every passkey of `target` (a Claw user id) in `org`, the user's org, so they can set
+     * one up again, with the user's passkey; they must be an admin. `target` is emailed.
+     */
+    resetPasskeys: async (user: User, org: string, target: string) => {
+      const proof = await passkeyProof(api, user, vouch, "passkeys-reset", { target }, [org, target]);
+      await api("passkeys-reset", { target, ...proof }, z.unknown());
+    },
+    /** End one approval, or all of them, with the user's passkey. Call from a click. */
+    revoke: async (user: User, ending: Revoke) => {
+      const target = revokeTarget(ending);
+      try {
+        const proof = await passkeyProof(api, user, null, "revoke", { target }, [target]);
+        await api("revoke", { target, ...proof }, z.unknown());
+      } catch (err) {
+        // No passkey left: nothing is approved any more, so there is nothing to end.
+        if (!(err instanceof HttpError && err.reason === "no-passkey")) throw err;
+      }
+    },
+    /**
+     * Approve one scheduled job of `agentId` with the user's passkey: it may then start runs without a browser, only
      * with the task and context approved here, for 90 days or until revoked. A new approval for
      * the job replaces the old one, so renewing is approving again. Other runs with no browser
      * (Slack, WhatsApp, automations) are refused.
      */
     delegate: async (user: User, job: ScheduledJob) => {
-      await ensure(user);
-      await api("delegate", { deviceSignature: await delegationSignature(job) }, z.unknown());
+      await delegateWith("delegate", user, await jobDelegation(job));
     },
     /**
      * Let `feature` use the user's `server` connection without this browser (WhatsApp, the
-     * Gmail inbox, apps, others approving automation writes), until revoked or `until`.
+     * Gmail inbox, apps, others approving automation writes), approved with the user's passkey,
+     * for 90 days or until revoked.
      */
-    delegateConnection: async (user: User, grant: { server: string; feature: ConnectionFeature; until?: number }) => {
-      await ensure(user);
-      await api("delegate-connection", { deviceSignature: await connectionDelegationSignature(grant) }, z.unknown());
+    delegateConnection: async (user: User, { server, feature }: { server: string; feature: ConnectionFeature }) => {
+      await delegateWith("delegate-connection", user, { server, feature, until: nowSeconds() + DELEGATION_SECONDS });
     },
     connectionDelegations: () => api("connection-delegations", {}, ConnectionDelegationList),
-    /** Removing a grant needs no signature. */
-    revokeConnectionDelegation: async (grant: { server: string; feature: ConnectionFeature }) => {
-      await api("revoke-connection-delegation", grant, z.unknown());
-    },
   };
 }
 
@@ -562,25 +667,44 @@ export async function openSignature(conversationId: string, transitKey: string, 
   return deviceSignature({ op: "open", conversation: conversationId, transitKey, refs: await sha256Hex(refs.join("\n")) });
 }
 
-/** How long a scheduled job's approval lasts: an hour under the data plane's 90 days, so a
+/** How long a scheduled job's or a connection's approval lasts: an hour under the data plane's 90 days, so a
  *  device clock a little fast is still within it. */
 export const DELEGATION_SECONDS = 90 * 24 * 3600 - 3600;
 
+/** `text` cut to at most `max` UTF-8 bytes, between characters. */
+function withinBytes(text: string, max: number): string {
+  let left = max;
+  let out = "";
+  for (const char of text) {
+    left -= new TextEncoder().encode(char).length;
+    if (left < 0) break;
+    out += char;
+  }
+  return out;
+}
+
 /**
- * A signed delegation: `job` may start runs of its agent without this browser, only with this
- * task and context (the data plane compares their SHA-256), for 90 days or until revoked.
+ * What the passkey approves for `job`: it may start runs of its agent without this browser, only
+ * with this task and context (the data plane compares their SHA-256), for 90 days or until revoked,
+ * and its agent may post in this workspace.
  */
-export async function delegationSignature(job: ScheduledJob): Promise<string> {
-  return deviceSignature({
-    op: "delegate",
+async function jobDelegation(job: ScheduledJob): Promise<Record<string, unknown>> {
+  return {
     agent: job.agentId,
     job: job.jobId,
     task: await sha256Hex(job.task),
     ...(job.context !== undefined ? { context: await sha256Hex(job.context) } : {}),
-    ...(job.label ? { label: job.label } : {}),
+    ...(job.workspaceId ? { workspace: job.workspaceId } : {}),
+    ...(job.label ? { label: withinBytes(job.label, 64) } : {}),
     until: nowSeconds() + DELEGATION_SECONDS,
-  });
+  };
 }
+
+/** The same approval signed by this browser's device, from the job's card. It also ends when this browser is removed. */
+export async function jobSignature(job: ScheduledJob): Promise<string> {
+  return deviceSignature({ op: "delegate", ...(await jobDelegation(job)) });
+}
+
 /** SHA-256 hex of a write's canonical arguments (`canonicalJson`): the `args` a tool signature names. */
 export async function argsHash(params: unknown): Promise<string> {
   return sha256Hex(canonicalJson(params ?? {}));
@@ -624,16 +748,6 @@ export async function connectionSignature(c: { server: string; owner: Connection
 /** The header that carries a connection signature (`x-claw-device-signature`). */
 export async function connectionSignatureHeaders(c: Parameters<typeof connectionSignature>[0]): Promise<Record<string, string>> {
   return { "x-claw-device-signature": await connectionSignature(c) };
-}
-
-/** A signed connection delegation: `feature` may use the user's `server` connection without a browser. */
-export async function connectionDelegationSignature(grant: { server: string; feature: ConnectionFeature; until?: number }): Promise<string> {
-  return deviceSignature({
-    op: "delegate-connection",
-    server: grant.server,
-    feature: grant.feature,
-    ...(grant.until !== undefined ? { until: grant.until } : {}),
-  });
 }
 
 // ── Model keys and connector credentials: never sent to claw-auth in plain text ─────────────────────────

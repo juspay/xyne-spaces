@@ -221,6 +221,8 @@ const envSchema = Joi.object({
   // The development key pair ships in LiveKit's own published sample config, so a
   // deployment that keeps it signs room tokens anyone can mint. Empty stays valid:
   // deployments without calls do not configure LiveKit at all.
+  // The pair is KMS ciphertext that the encryption service alone can open: the egress gateway does
+  // everything that needs it, and nothing here signs or calls LiveKit itself.
   LIVEKIT_API_KEY: Joi.string().allow('').invalid('devkey').default('').messages({
     'any.invalid': 'LIVEKIT_API_KEY must not be the published development key',
   }),
@@ -278,15 +280,8 @@ const envSchema = Joi.object({
   // holds it). A call keeps the source it activated with. Switch once every client can open them.
   CALL_E2EE_KEY_SOURCE: Joi.string().valid('derived', 'encryption-service').default('derived'),
   // Call Recording Configuration
-  CALL_RECORDING_ENABLED: Joi.boolean().default(false),
-  // Page LiveKit egress opens to record an end-to-end encrypted call: the dashboard's
-  // recording-template.html, as egress reaches it. Empty = encrypted calls can't be recorded.
-  CALL_RECORDING_TEMPLATE_URL: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').default(''),
-  // The Xyne egress is deployed (needed to record any end-to-end encrypted call): egress is the
-  // recording's `recording` client. It gets the call key from the encryption service (calls must
-  // be keyed by it, CALL_E2EE_KEY_SOURCE=encryption-service) and seals every object with the
-  // recording's storage key; the stitch worker is its `stitch` client. Off = encrypted calls
-  // can't be recorded.
+  // Segments of encrypted calls' recordings are sealed with the recording's storage key; the stitch
+  // worker is its `stitch` client.
   CALL_RECORDING_SEGMENT_ENCRYPTION: Joi.boolean().default(false),
   // The stitch worker's pinned P-256 key in the encryption service (PROXY_STITCH_CLIENT_KEYS
   // there holds its public half): "<version>:<hex private scalar>".
@@ -522,11 +517,9 @@ const envSchema = Joi.object({
   // custom-field filters match on. Changing it means recomputing every stored textHash. Not needed by the
   // orchestrator process (ORCHESTRATOR_PORT): the Vespa gateway hashes form fields there.
   FORM_FIELD_TEXT_HASH_KEY: Joi.string().hex().length(64).empty('').when('ORCHESTRATOR_PORT', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
-  // Stored text encrypted at rest, clients through their transit keys both ways (needs the
-  // encryption service with transit keys; the backend stops at boot without it). One-way in production.
+  // Stored text and stored files encrypted at rest, clients through their transit keys both ways (needs
+  // the encryption service with transit keys; the backend stops at boot without it). One-way in production.
   ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
-  ENABLE_STORAGE_ENCRYPTION: Joi.boolean().default(false),
-  ENABLE_STORAGE_DECRYPTION: Joi.boolean().default(false),
   // Plaintext bytes per chunk of an encrypted file (@xyne/shared file-container), for files
   // encrypted from now on: each file records its own chunk size, so changing this leaves
   // existing files readable.
@@ -613,12 +606,6 @@ const envSchema = Joi.object({
   // Off on a stack with no Claw (no claw-auth to ask): every installed app is then an APP, never an AGENT.
   XYNE_CLAW_ENABLED: Joi.boolean().default(true),
   XYNE_CLAW_URL: Joi.string().uri().default('http://localhost:3002'),
-  // Xyne Colleague, the voice agent in calls (python-agent colleague_main.py): the LiveKit agent name
-  // its workers register under; every call dispatches it (liveKitService.dispatchColleagueForCall). Unset: off.
-  XYNE_COLLEAGUE_AGENT_NAME: Joi.string().allow('').default(''),
-  // The claw agent that does Xyne Colleague's work (/internal/xyne-colleague): the slug of an
-  // agent added to the call's workspace.
-  XYNE_COLLEAGUE_CLAW_AGENT: Joi.string().default('xyne-colleague'),
   // EC P-256 private key (PKCS#8 PEM) that signs Spaces→claw-auth delegation tokens
   // (services/clawDelegationToken.ts). claw-auth holds the public key.
   CLAW_DELEGATION_PRIVATE_KEY: Joi.string().allow('').default(''),
@@ -630,8 +617,9 @@ const envSchema = Joi.object({
   // claw-auth's public keys for its service assertions: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   CLAW_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   CLAW_RUNTIME_PUBLIC_KEYS: Joi.string().allow('').default(''),
+  // Claw's data plane's public keys, for scheduled jobs' tickets (claw/botNote.ts).
+  CLAW_DATA_PLANE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   // The /api/claw-agents/service routes answer only with a bot note (claw/botNote.ts).
-  CLAW_BOT_NOTES_REQUIRED: Joi.boolean().default(false),
   XYNE_CLAW_AUTH_URL: Joi.string().uri().default('http://localhost:3003'),
   XYNE_CLAW_WEBHOOK_URL: Joi.string().uri().default('http://localhost:3003/claw/api/v1/webhook'),
   XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION: Joi.string()
@@ -1262,6 +1250,7 @@ export const config = {
     apiKey: envVars.SAM_API_KEY,
   },
   livekit: {
+    // Ciphertext, only passed on (sendLivekit): not usable as a key pair.
     apiKey: envVars.LIVEKIT_API_KEY,
     apiSecret: envVars.LIVEKIT_API_SECRET,
     url: envVars.LIVEKIT_URL,
@@ -1275,9 +1264,7 @@ export const config = {
     e2eeKeySource: envVars.CALL_E2EE_KEY_SOURCE as 'derived' | 'encryption-service',
   },
   callRecording: {
-    enabled: envVars.CALL_RECORDING_ENABLED,
     retentionDays: envVars.CALL_RECORDING_RETENTION_DAYS,
-    templateUrl: envVars.CALL_RECORDING_TEMPLATE_URL as string,
     segmentEncryption: envVars.CALL_RECORDING_SEGMENT_ENCRYPTION as boolean,
     stitchClientKey: envVars.CALL_RECORDING_STITCH_CLIENT_KEY as string,
     proxyServerKeys: envVars.CALL_RECORDING_PROXY_SERVER_KEYS as string,
@@ -1526,8 +1513,6 @@ export const config = {
   },
   enc: {
     enableDbEncryption: envVars.ENABLE_DB_ENCRYPTION as boolean,
-    enableStorageEncryption: envVars.ENABLE_STORAGE_ENCRYPTION as boolean,
-    enableStorageDecryption: envVars.ENABLE_STORAGE_DECRYPTION as boolean,
     storageFileChunkSize: envVars.STORAGE_FILE_CHUNK_SIZE as number,
     encryptedFieldsCacheTtlMs: envVars.ENCRYPTED_FIELDS_CACHE_TTL_MS as number,
     requestRulesCacheTtlMs: envVars.REQUEST_RULES_CACHE_TTL_MS as number,
@@ -1563,10 +1548,6 @@ export const config = {
     fromName: envVars.EMAIL_FROM_NAME as string,
     proxyUrl: (envVars.EMAIL_PROXY_URL as string).trim(),
   },
-  xyneColleague: {
-    agentName: envVars.XYNE_COLLEAGUE_AGENT_NAME as string,
-    clawAgentSlug: envVars.XYNE_COLLEAGUE_CLAW_AGENT as string,
-  },
   microsoftGraph: {
     baseUrl: envVars.MICROSOFT_GRAPH_BASE_URL as string,
     clientStateBackfillEnabled: envVars.MICROSOFT_GRAPH_CLIENT_STATE_BACKFILL_ENABLED as boolean,
@@ -1579,7 +1560,7 @@ export const config = {
     delegationPublicKeys: envVars.CLAW_DELEGATION_PUBLIC_KEYS as string,
     servicePublicKeys: envVars.CLAW_SERVICE_PUBLIC_KEYS as string,
     runtimePublicKeys: envVars.CLAW_RUNTIME_PUBLIC_KEYS as string,
-    botNotesRequired: envVars.CLAW_BOT_NOTES_REQUIRED as boolean,
+    dataPlanePublicKeys: envVars.CLAW_DATA_PLANE_PUBLIC_KEYS as string,
     authUrl: envVars.XYNE_CLAW_AUTH_URL as string,
     webhookUrl: envVars.XYNE_CLAW_WEBHOOK_URL as string,
     clawAuthCallbackUrlAutomation: envVars.XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION as string,

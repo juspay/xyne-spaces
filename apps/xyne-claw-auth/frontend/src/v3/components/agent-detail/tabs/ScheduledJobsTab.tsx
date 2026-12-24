@@ -14,6 +14,7 @@ import {
 } from "@phosphor-icons/react";
 import { RUN_TEXT_HIDDEN, type ScheduledJob } from "../../../../lib/types";
 import type { SpacesChannel } from "../../../../lib/api";
+import { passkeyFailureText } from "../../../../lib/chatFailure";
 import {
   approveScheduledJob,
   approvedScheduledJobIds,
@@ -206,7 +207,7 @@ function JobCard({
   const replyMode = job.replyMode ?? "thread";
 
   const [approving, setApproving] = useState(false);
-  /** Sign this job's delegation, so it runs while its owner is away (approveScheduledJob). */
+  /** Approve this job with the passkey, so it runs while its owner is away (approveScheduledJob). */
   const approve = async (target: ScheduledJob) => {
     setApproving(true);
     try {
@@ -214,7 +215,8 @@ function JobCard({
       approval.onApproved(target.id, true);
     } catch (err) {
       approval.onApproved(target.id, false);
-      showSnackbar({ variant: "error", title: err instanceof Error ? `Couldn't approve the job: ${err.message}` : "Couldn't approve the job" });
+      const title = passkeyFailureText(err, "Couldn't approve the job");
+      if (title) showSnackbar({ variant: "error", title });
     } finally {
       setApproving(false);
     }
@@ -505,7 +507,7 @@ function JobCard({
               <PlayIcon size={15} />
             </button>
           )}
-          {(isActive || isPaused) && (
+          {(canEditJob || job.status === "pending_approval") && (
             <button
               type="button"
               onClick={handleDelete}
@@ -789,12 +791,23 @@ export function ScheduledJobsTab({ jobs, onJobsChange, agentId, userId }: Props)
 
   const activeJobs = jobs.filter((j) => j.status === "active");
   const pausedJobs = jobs.filter((j) => j.status === "paused");
+  const waitingJobs = jobs.filter((j) => j.status === "pending_approval");
   const inactiveJobs = jobs.filter(
-    (j) => j.status !== "active" && j.status !== "paused",
+    (j) => !["active", "paused", "pending_approval"].includes(j.status),
   );
 
   return (
     <div className="flex flex-col gap-5 p-4">
+      {waitingJobs.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-xyne-fg-tertiary">
+            Waiting for approval on its card in Spaces
+          </p>
+          {waitingJobs.map((job) => (
+            <JobCard key={job.id} job={job} onUpdate={handleUpdate} onDelete={handleDelete} approval={approvalFor(job)} />
+          ))}
+        </section>
+      )}
       {activeJobs.length > 0 && (
         <section className="flex flex-col gap-2">
           <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-xyne-fg-tertiary">

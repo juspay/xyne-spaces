@@ -196,6 +196,17 @@ export type SealRecordingStorageKeyInput = {
   proxyClient: { role: 'recording' | 'stitch'; version: number };
 };
 
+/** LiveKit work done by the egress gateway with our LiveKit API key pair (a `livekit` SealEventTarget). */
+export type LivekitOperation =
+  /** A server API call; the gateway signs it with the permission the method needs, and allows only the methods it knows. */
+  | { type: 'api'; service: string; method: string; timeoutSecs?: number }
+  /** Answers `{ token }`: to join one room. `canPublishSources` as LiveKit names them; absent: all. */
+  | { type: 'join-token'; room: string; identity: string; name?: string; metadata?: string; ttlSecs: number; canPublishSources?: string[] }
+  /** Answers `{ token }`: for the call agent to register as a worker. */
+  | { type: 'agent-token' }
+  /** Answers `{ valid }`: whether LiveKit signed this webhook token over a body with this SHA-256 (base64). */
+  | { type: 'verify-webhook'; token: string; bodySha256: string };
+
 /** Where a sealed request goes, and how (see EncryptionProvider.sealEvent). */
 export type SealEventTarget =
   /** An app's bot webhook, signed with the app's signing secret (`X-Xyne-Signature`). */
@@ -209,6 +220,11 @@ export type SealEventTarget =
   | { type: 'ai-call'; path: string; baseUrl?: string; apiKey?: string; timeoutSecs?: number }
   /** A desk mailbox's Gmail, People or OAuth token call, POST by default; a GET's or a token's answer is encrypted for this lane. */
   | { type: 'gmail'; path: string; authorization?: string; method?: 'GET'; encryptReply?: boolean }
+  /**
+   * LiveKit work the egress gateway does with our LiveKit API key pair, given as KMS ciphertext (base64)
+   * that only the encryption service opens, inside the seal. `body`: an `api` operation's request, else `{}`.
+   */
+  | { type: 'livekit'; apiKey: string; apiSecret: string; operation: LivekitOperation }
   /**
    * Any request the backend makes: its own https URL, method and headers (keys included). The
    * encryption service opens the workspace's sealed values inside the seal; every string of the
@@ -455,13 +471,6 @@ export type OpenFileChunksInput = TransitCaller & {
   chunks: FileChunk[];
 };
 
-export type OpenPlaintextFileChunksInput = {
-  workspaceId: string;
-  /** The stored file's header (base64). */
-  header: string;
-  chunks: FileChunk[];
-};
-
 /** Re-encrypted chunks, in request order, and the header of the container they belong to. */
 export type FileChunksResult = {
   header: string;
@@ -692,11 +701,6 @@ export interface EncryptionProvider {
   sealFileChunks(input: SealFileChunksInput): Promise<FileChunksResult>;
   /** Chunks of a stored file re-encrypted for the caller's transit key. */
   openFileChunksForTransit(input: OpenFileChunksInput): Promise<FileChunksResult>;
-  /**
-   * Chunks of a stored file as plaintext, for reads while API client encryption is off (clients
-   * then send and receive files as plaintext). The encryption service refuses it otherwise.
-   */
-  decryptFileChunks(input: OpenPlaintextFileChunksInput): Promise<FileChunksResult>;
 
   /**
    * A stored file's text for the search index, extracted next to its plaintext: the encryption

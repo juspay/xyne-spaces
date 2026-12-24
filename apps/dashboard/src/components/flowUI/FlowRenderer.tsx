@@ -23,10 +23,17 @@ import { validateFlowDefinition, formatValidationErrors } from '@xyne/shared';
 import { flowActionService, signedCardRun, signedWriteAction } from '@/services/flowActionService';
 import {
   clawCardRunSignature,
+  clawJobSignature,
   clawProofErrorText,
   clawToolSignature,
   ClawDeviceSigningError,
 } from '@/services/claw/clawDevice';
+import {
+  JOB_CARD_ID,
+  scheduledJobOnCard,
+  visibleText,
+  type JobOnCard,
+} from '../../../../../packages/xyne-claw-shared/src/flow/job-approval';
 import { toast } from 'sonner';
 import {
   presentFlowActionError,
@@ -313,7 +320,8 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
         // A Claw write card's approve/retry runs the tool: this browser signs exactly that call
         // (approving the browser with the passkey first, from this click, when it has to). A click
         // that starts an agent run (continue after a write, answers, plan approval, a proposed
-        // agent run, a /goal) is signed too: the card's message, the action and these values.
+        // agent run, a /goal) is signed too: the card's message, the action and these values. So is
+        // a scheduled job, as its card shows it.
         const writeCall =
           action.type === 'submit'
             ? signedWriteAction(validatedFlow, action.actionId, conversationId)
@@ -322,11 +330,14 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
           action.type === 'submit'
             ? signedCardRun(validatedFlow, action.actionId, conversationId, messageId)
             : null;
+        const job =
+          action.type === 'submit' ? scheduledJobOnCard(validatedFlow, action.actionId) : null;
         let deviceSignature: string | undefined;
         let runSignature: string | undefined;
-        if (writeCall || cardRun) {
+        if (writeCall || cardRun || job) {
           try {
             if (writeCall) deviceSignature = await clawToolSignature(writeCall);
+            if (job) deviceSignature = await clawJobSignature(job);
             if (cardRun) {
               runSignature = await clawCardRunSignature(cardRun.conversation, cardRun.message, {
                 action: cardRun.action,
@@ -529,17 +540,28 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
     return <div className='animate-pulse bg-muted h-32 rounded-lg' />;
   }
 
-  const components = validatedFlow.components;
+  const signedJob = scheduledJobOnCard(validatedFlow, 'schedule-approve');
+  const jobAgent = validatedFlow.data?.['agentSlug'];
+  const components = signedJob
+    ? validatedFlow.components.filter(component => component.id !== JOB_CARD_ID)
+    : validatedFlow.components;
   const actionBarSize = countActionBarComponents(components);
   const bodyComponents = components.slice(0, components.length - actionBarSize);
   const actionBar = orderActionBar(components.slice(bodyComponents.length).filter(isVisible));
   const showActionBar = actionBar.length > 0;
   const showsFormShell = isFormScreen(components, Boolean(validatedFlow.title));
 
-  const title = validatedFlow.title && (
-    <h2 className={compact ? 'text-sm font-semibold' : 'text-base font-semibold'}>
-      {validatedFlow.title}
-    </h2>
+  const title = (
+    <>
+      {validatedFlow.title && (
+        <h2 className={compact ? 'text-sm font-semibold' : 'text-base font-semibold'}>
+          {validatedFlow.title}
+        </h2>
+      )}
+      {signedJob && (
+        <SignedJob job={signedJob} agent={typeof jobAgent === 'string' ? jobAgent : ''} />
+      )}
+    </>
   );
 
   // `compact` is only ever true inside FlowScreenManager's action popup, which is
@@ -589,6 +611,9 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
             />
           )}
           <div className={cn('flex flex-col gap-3 px-4 pb-3', !validatedFlow.title && 'pt-3')}>
+            {signedJob && (
+              <SignedJob job={signedJob} agent={typeof jobAgent === 'string' ? jobAgent : ''} />
+            )}
             {bodyComponents.map(renderComponent)}
           </div>
           {showActionBar && (
@@ -608,6 +633,31 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
         {components.map(renderComponent)}
       </div>
     </FlowContext.Provider>
+  );
+};
+
+/** A scheduled job as Approve signs it: every character of it, unformatted. */
+const SignedJob: React.FC<{ job: JobOnCard; agent: string }> = ({ job, agent }) => {
+  const parts: [string, string | undefined][] = [
+    ['Agent', agent || job.agentId],
+    ['Name', job.label],
+    ['Task you are approving', job.task],
+    ['Context', job.context],
+  ];
+  return (
+    <dl className='flex flex-col gap-2 rounded-lg border border-border p-3 text-sm'>
+      {parts.map(
+        ([name, text]) =>
+          text && (
+            <div key={name}>
+              <dt className='text-xs text-muted-foreground'>{name}</dt>
+              <dd className='max-h-72 overflow-y-auto whitespace-pre-wrap wrap-break-word'>
+                {visibleText(text)}
+              </dd>
+            </div>
+          ),
+      )}
+    </dl>
   );
 };
 

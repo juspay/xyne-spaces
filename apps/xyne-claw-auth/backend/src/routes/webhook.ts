@@ -5,6 +5,7 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
+import { answerWithFiles, inlineBytes, MAX_CALLBACK_BYTES, MAX_OPENED_BYTES, openFiles, type RunAttachment } from "../lib/delivered-files.js";
 import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
 import { agentAppId, findAgentInstall } from "../lib/spaces-agent-client.js";
@@ -177,7 +178,7 @@ import type { Todo } from "xyne-claw-shared";
 import { countTrailingBase64Padding, safePathSegment } from "../lib/url-path.js";
 import { callbackFetch, internalFetch, safeFetch } from "../lib/safe-fetch.js";
 import { asyncHandler, usageHeaders, type UsageScope } from "../lib/http.js";
-import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
+import { revealAnswerKeepFiles, revealProgressBody } from "../lib/reveal-answer.js";
 
 const clog = createLogger("webhook");
 
@@ -2990,12 +2991,13 @@ export async function forwardResult(
     forwardFailure("refused_origin", "target origin is neither internal nor an allowed external callback — result DROPPED");
     return;
   }
+  const files = await openFiles(payload.attachments, forwardToInternal && !isOwnUrl(url) ? MAX_CALLBACK_BYTES : MAX_OPENED_BYTES);
   const forwardBody = {
     sessionId: payload.sessionId,
     status: payload.status,
     result: resultField,
     ...(payload.error ? { error: payload.error } : {}),
-    ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
+    ...(files.attachments.length ? { attachments: files.attachments } : {}),
     // What the run looked things up with, for an internal caller judging the result
     // (agent proactivity's check before posting).
     ...(forwardToInternal && payload.toolsUsed?.length ? { toolsUsed: payload.toolsUsed } : {}),
@@ -3154,7 +3156,7 @@ async function publishThreadArtifactShare(
   }
 }
 
-router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), guard(session.RUN_SESSION_BODY), revealAnswerBody, async (req: Request, res: Response) => {
+router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), guard(session.RUN_SESSION_BODY), revealAnswerKeepFiles, async (req: Request, res: Response) => {
   // Acknowledge immediately (per-run token already verified by
   // requireResultToken middleware).
   res.json({ success: true });
@@ -3711,12 +3713,13 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
     // What the result already said was not queued has no card.
     const queued = pendingActionList.filter((a) => !pendingActionValidation.get(a)?.error);
     const approveNote = queued.length > 0 ? approvalCardsNote(await postSlackRunCards(queued, ctx), queued.length) : "";
+    const answer = await answerWithFiles({ result: resultWithCitations, attachments: payload.attachments ?? [] });
     await deliverSlackResult({
       target: ctx.slackDelivery,
       status: payload.status ?? "failed",
-      result: resultWithCitations,
+      result: answer.result,
       ...(approveNote ? { note: approveNote } : {}),
-      ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
+      ...(answer.attachments.length ? { attachments: answer.attachments } : {}),
     }).catch((err) => {
       clog.warn(`[webhook/result] Slack delivery failed for session ${sessionId}: ${errMsg(err)}`);
     });
@@ -3763,11 +3766,12 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       clog.info(`[webhook/result] silent channel run finished session=${sessionId}`);
       return;
     }
+    const answer = await answerWithFiles({ result: resultWithCitations, attachments: payload.attachments ?? [] });
     await deliverChannelResult({
       target: channelTarget,
       status: channelStatus,
-      result: resultWithCitations,
-      ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
+      result: answer.result,
+      ...(answer.attachments.length ? { attachments: answer.attachments } : {}),
     }).catch((err) => {
       clog.warn(`[webhook/result] channel delivery failed for session ${sessionId}: ${errMsg(err)}`);
     });
@@ -4980,15 +4984,17 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
           if (rootFiles.failed.length > 0) {
             log.warn(`Chain: could not carry original file(s) to ${targetAgentSlug}: ${rootFiles.failed.join(", ")}`);
           }
+          // The runtime takes the request's files and these in one body of at most 50 MB.
+          const answer = await answerWithFiles({ result: resultText, attachments: payload.attachments ?? [] }, MAX_OPENED_BYTES - inlineBytes(rootFiles.attachments));
           const handoffContext = buildHandoffContext({
             rootTask: originalTask,
             senderName: ctx.senderName,
             rootFileNames: rootFiles.attachments.map((att) => att.fileName),
             failedFileNames: rootFiles.failed,
             previousAgentSlug: ctx.agentSlug ?? "",
-            previousOutput: resultText,
+            previousOutput: answer.result,
           });
-          const forwardedAttachments = mergeHandoffAttachments(rootFiles.attachments, payload.attachments ?? []);
+          const forwardedAttachments = mergeHandoffAttachments(rootFiles.attachments, answer.attachments);
 
           const run = await runFor({
             userId: ctx.senderId,
@@ -5392,7 +5398,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
           const turnAttachments = (payload.attachments ?? []).map((a) => ({
             fileName: a.fileName,
             mimeType: a.mimeType,
-            sizeBytes: typeof a.data === "string"
+            sizeBytes: a.file ? (a.size ?? 0) : typeof a.data === "string"
               // base64 → bytes: ceil(len * 3/4), minus padding "="s
               ? Math.max(0, Math.floor(a.data.length * 3 / 4) - countTrailingBase64Padding(a.data))
               : 0,

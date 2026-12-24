@@ -51,7 +51,7 @@ export function clientFileEncryption(req: Request, res: Response, next: NextFunc
     next();
     return;
   }
-  if (!config.enc.enableStorageEncryption && !config.enc.enableStorageDecryption) {
+  if (!config.enc.enableDbEncryption) {
     // Nothing is stored encrypted: a download is served as is. An upload's container could
     // not be stored readable, so it is refused with a code the transit proxy answers by
     // resending the files plain (the dashboard does not encrypt while this is off).

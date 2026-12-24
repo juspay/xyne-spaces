@@ -180,6 +180,11 @@ import {
   getRepoConfigs,
   getRepoConfigsFor,
   getSandboxSession,
+  fetchOnlyNote,
+  CUSTOM_PROFILE_ANSWER,
+  DEFAULT_REPO_CONFIGS,
+  isBuiltInProfile,
+  isLimitedSandbox,
   probeSession,
   buildSandboxStoreKey,
   clearPlan,
@@ -3649,6 +3654,22 @@ async function processBoundTask(
       return customList.some((s) => s.startsWith("sandbox-"));
     })();
     if (sandboxEnabledForPrompt) {
+      // Pinned repo config (agent.config.sandboxRepo). When set, the runtime
+      // forces sandbox-repo-setup onto this repo — the LLM gets workdir + port
+      // map so it doesn't guess `/home/user/` paths.
+      const pinnedRepoName =
+        (agentConfig?.["sandboxRepo"] as string | undefined) ?? undefined;
+      const pinnedRepo = pinnedRepoName
+        ? // Same scope as the sandbox tools: built-ins plus this run's workspace.
+          (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[pinnedRepoName]
+        : undefined;
+      // Asked only when the pinned sandbox has a repository to push to; a custom profile's only fetches.
+      const push = !pinnedRepo?.repoUrl
+        ? undefined
+        : isBuiltInProfile(pinnedRepo)
+          ? await requireRun().push.get()
+          : CUSTOM_PROFILE_ANSWER;
+      const fetchOnly = push && !push.mayPush ? fetchOnlyNote(push) : undefined;
       const sandboxLines: string[] = [
         "## Sandbox usage",
         "READ vs WRITE — this matters. For read-first repos (e.g. xyne-spaces) `sandbox-repo-setup` DEFAULTS to an instant READ-ONLY git sandbox (no wait): use it for reading, grepping, and inspecting code / PR review — which is almost everything. Only call `sandbox-repo-setup` with `write:true` when you must actually EDIT files, build, run tests, or commit — that claims a short-lived, auto-expiring writable dev sandbox. Do NOT request write just to look at code; default to read and escalate to write only when you're about to change something.",
@@ -3656,8 +3677,10 @@ async function processBoundTask(
         "- To send a file BACK to the user, you MUST call `sandbox-deliver-files` with the path(s). Returning file contents as text in your reply is NOT delivery — Spaces won't render it as an attachment.",
         "- Reuse a single sandbox session across many commands when possible. Avoid one-shot `sandbox-run` calls if you need to keep state.",
         "- For URLs of the form `http://localhost:<port>` (dashboard :5173, backend :3001) use `sandbox-pw-*` tools, NOT `sandbox-run` with inline Playwright. The browser inside the sandbox can reach those addresses.",
-        "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). Cut your branch as `" + branchPrefix(conversationId || sessionId) + "<short-name>` (its tag is this conversation's own): the gateway refuses a push to any other branch, and to any tag, unless the pinned repo below names other branches; don't retry a refused push under the same name. There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.",
-        "- NEVER claim a branch was pushed or a PR was opened from memory. Verify first: a push is only real if `git ls-remote --heads origin <branch>` shows the ref (or `git push` printed the upstream-tracking/'new branch' line). State exactly what the command returned — do not narrate a success or a failure you did not observe.",
+        ...(fetchOnly ? [`- ${fetchOnly}`] : [
+          "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). Cut your branch as `" + branchPrefix(conversationId || sessionId) + "<short-name>` (its tag is this conversation's own): the gateway refuses a push to any other branch, and to any tag, unless the pinned repo below names other branches; don't retry a refused push under the same name. There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.",
+          "- NEVER claim a branch was pushed or a PR was opened from memory. Verify first: a push is only real if `git ls-remote --heads origin <branch>` shows the ref (or `git push` printed the upstream-tracking/'new branch' line). State exactly what the command returned — do not narrate a success or a failure you did not observe.",
+        ]),
       ];
       // Surface an active session for this conversation so the agent reuses
       // it instead of cold-starting. Only repo-template sessions are worth
@@ -3668,13 +3691,15 @@ async function processBoundTask(
           conversationId,
           agentSlug,
         );
-        const existing = storeKey ? getSandboxSession(storeKey) : undefined;
+        const existing = storeKey ? await getSandboxSession(storeKey, requireRun()) : undefined;
         const isRepoTemplate =
           !!existing &&
           (existing.id.includes("agent-workspace") ||
             existing.id.includes("docker-dev"));
-        if (existing && isRepoTemplate) {
-          const alive = await probeSession(existing, storeKey).catch(
+        // a run that may push sets up its own instead of a fetch-only one made for someone who may not
+        const usable = !existing || !isLimitedSandbox(existing) || push?.mayPush !== true;
+        if (existing && isRepoTemplate && usable) {
+          const alive = await probeSession(existing).catch(
             () => false,
           );
           if (alive) {
@@ -3685,15 +3710,6 @@ async function processBoundTask(
           }
         }
       }
-      // Pinned repo config (agent.config.sandboxRepo). When set, the runtime
-      // forces sandbox-repo-setup onto this repo — the LLM gets workdir + port
-      // map so it doesn't guess `/home/user/` paths.
-      const pinnedRepoName =
-        (agentConfig?.["sandboxRepo"] as string | undefined) ?? undefined;
-      const pinnedRepo = pinnedRepoName
-        ? // Same scope as the sandbox tools: built-ins plus this run's workspace.
-          (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[pinnedRepoName]
-        : undefined;
       if (pinnedRepoName && pinnedRepo) {
         const installPkgs = pinnedRepo.steps
           .filter(
@@ -3721,7 +3737,7 @@ async function processBoundTask(
           );
         } else {
           sandboxLines.push(
-            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`. ${pushBranchesNote(pinnedRepo, branchPrefix(conversationId || sessionId))}` +
+            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`. ${fetchOnly ? "This run only fetches it." : pushBranchesNote(DEFAULT_REPO_CONFIGS[pinnedRepoName] ?? pinnedRepo, branchPrefix(conversationId || sessionId))}` +
               (setupLines.length > 0
                 ? `\n  \`sandbox-repo-setup\` auto-runs:\n${setupLines.join("\n")}`
                 : "") +

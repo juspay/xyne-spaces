@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { useClawDevices } from '@/hooks/useClawDevices';
-import type { ClawDeviceRevokeTarget } from '@/services/claw/clawDevice';
+import { ClawDeviceSigningError, type ClawDeviceRevokeTarget } from '@/services/claw/clawDevice';
 import type { ClawDevicesProps } from './ClawDevices.types';
 import { formatDay, isRevoking } from './ClawDevices.utils';
 
@@ -16,17 +16,36 @@ import { formatDay, isRevoking } from './ClawDevices.utils';
  * its first send, and a job where it is scheduled.
  */
 export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
-  const { data, isLoading, isError, revoke, revoking } = useClawDevices();
+  const { data, isLoading, isError, revoke, revoking, changePasskeys, changingPasskeys } =
+    useClawDevices();
 
   const revokeAndReport = async (target: ClawDeviceRevokeTarget, done: string): Promise<void> => {
     try {
       await revoke(target);
       toast.success(done);
-    } catch {
-      toast.error("Couldn't revoke. Try again.");
+    } catch (err) {
+      const said = err instanceof ClawDeviceSigningError;
+      if (said && err.reason === 'passkey-cancelled') return;
+      toast.error(said ? err.message : "Couldn't revoke. Try again.");
     }
   };
 
+  const changeAndReport = async (
+    change: 'add' | { remove: string },
+    done: string,
+  ): Promise<void> => {
+    try {
+      await changePasskeys(change);
+      toast.success(done);
+    } catch (err) {
+      const said = err instanceof ClawDeviceSigningError;
+      if (said && err.reason === 'passkey-cancelled') return;
+      toast.error(said ? err.message : "Couldn't change your passkeys. Try again.");
+    }
+  };
+
+  // One passkey prompt at a time.
+  const asking = !!revoking || !!changingPasskeys;
   const hasAny = !!data && data.devices.length + data.delegations.length > 0;
 
   return (
@@ -38,16 +57,16 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
             <h2 className='text-sm font-semibold text-foreground'>Devices</h2>
           </div>
           <p className='mt-0.5 text-sm text-muted-foreground'>
-            Browsers you approved with your passkey can start runs and open your history for 7 days.
-            Scheduled jobs you approved run without you for 90 days, or until you revoke them; renew
-            one by approving its job again.
+            Browsers you approved with your passkey can start runs and open your history for 30
+            days. Scheduled jobs you approved run without you for 90 days, or until you revoke them;
+            renew one by approving its job again. Signing out ends all of these.
           </p>
         </div>
-        {hasAny && (
+        {!!data?.passkeys.length && (
           <Button
             size='sm'
             variant='outline'
-            disabled={!!revoking}
+            disabled={asking}
             onClick={() => void revokeAndReport({ all: true }, 'Signed out everywhere')}
             data-track-category='claw-settings'
             data-track-name='REVOKE_ALL_DEVICES'
@@ -77,6 +96,7 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
                   badge={device.id === data.currentDeviceId ? 'This browser' : undefined}
                   detail={`Approved ${formatDay(device.createdAt)} · expires ${formatDay(device.expiresAt)}`}
                   busy={isRevoking(revoking, target)}
+                  disabled={asking}
                   onRevoke={() => void revokeAndReport(target, 'Browser revoked')}
                 />
               );
@@ -94,6 +114,7 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
                       : `Approval ended ${formatDay(delegation.until)} · approve the job again to keep it running`
                   }
                   busy={isRevoking(revoking, target)}
+                  disabled={asking}
                   onRevoke={() => void revokeAndReport(target, 'Scheduled job revoked')}
                 />
               );
@@ -105,12 +126,53 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
               </li>
             )}
           </ul>
-          {data.passkeys.length > 0 && (
-            <p className='flex items-center gap-1.5 border-t border-border px-4 py-2.5 text-xs text-muted-foreground'>
-              <KeyRound className='size-3.5' />
-              Passkeys: {data.passkeys.map(passkey => passkey.name || 'Passkey').join(', ')}
+        </div>
+      )}
+
+      {data && data.passkeys.length > 0 && (
+        <div className='mt-3 rounded-2xl border border-border bg-muted/40'>
+          <ul className='divide-y divide-border'>
+            {data.passkeys.map(passkey => (
+              <Row
+                key={passkey.id}
+                icon={<KeyRound className='size-4 text-muted-foreground' />}
+                title={passkey.name || 'Passkey'}
+                detail={`Passkey · added ${formatDay(passkey.createdAt)}`}
+                action='Remove'
+                busy={
+                  typeof changingPasskeys === 'object' && changingPasskeys.remove === passkey.id
+                }
+                disabled={asking}
+                // The last one stays: without a passkey every approval starts over by email.
+                onRevoke={
+                  data.passkeys.length > 1
+                    ? (): void =>
+                        void changeAndReport(
+                          { remove: passkey.id },
+                          'Passkey removed, with everything it approved',
+                        )
+                    : undefined
+                }
+              />
+            ))}
+          </ul>
+          <div className='flex items-center justify-between gap-3 border-t border-border px-4 py-2.5'>
+            <p className='text-xs text-muted-foreground'>
+              {data.passkeys.length > 1
+                ? 'Any of these can approve a browser, job or connection.'
+                : 'Add a backup on another device, so losing this one doesn’t lock you out.'}
             </p>
-          )}
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={asking}
+              onClick={() => void changeAndReport('add', 'Passkey added')}
+              data-track-category='claw-settings'
+              data-track-name='ADD_PASSKEY'
+            >
+              {changingPasskeys === 'add' ? 'Adding…' : 'Add a passkey'}
+            </Button>
+          </div>
         </div>
       )}
     </section>
@@ -122,15 +184,20 @@ const Row = ({
   title,
   badge,
   detail,
+  action = 'Revoke',
   busy,
+  disabled,
   onRevoke,
 }: {
   icon?: ReactElement | undefined;
   title: string;
   badge?: string | undefined;
   detail: string;
+  action?: 'Revoke' | 'Remove' | undefined;
   busy: boolean;
-  onRevoke: () => void;
+  disabled: boolean;
+  /** Absent when it can't be removed. */
+  onRevoke: (() => void) | undefined;
 }): ReactElement => (
   <li className='flex items-center justify-between gap-3 px-4 py-3'>
     <div className={cn('flex min-w-0 items-center', icon && 'gap-2.5')}>
@@ -143,15 +210,17 @@ const Row = ({
         <p className='truncate text-xs text-muted-foreground'>{detail}</p>
       </div>
     </div>
-    <Button
-      size='sm'
-      variant='ghost'
-      disabled={busy}
-      onClick={onRevoke}
-      data-track-category='claw-settings'
-      data-track-name='REVOKE_DEVICE'
-    >
-      {busy ? 'Revoking…' : 'Revoke'}
-    </Button>
+    {onRevoke && (
+      <Button
+        size='sm'
+        variant='ghost'
+        disabled={disabled}
+        onClick={onRevoke}
+        data-track-category='claw-settings'
+        data-track-name={action === 'Remove' ? 'REMOVE_PASSKEY' : 'REVOKE_DEVICE'}
+      >
+        {busy ? (action === 'Remove' ? 'Removing…' : 'Revoking…') : action}
+      </Button>
+    )}
   </li>
 );

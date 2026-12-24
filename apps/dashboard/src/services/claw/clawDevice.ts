@@ -24,6 +24,8 @@ import {
   forgetDevice,
   forkSignature,
   HttpError,
+  jobSignature,
+  PASSKEY_SETUP_FAILURES,
   toolSignature,
   type CardClick,
   type ConnectionDelegation,
@@ -33,16 +35,18 @@ import {
   type ToolCall,
   withSealedTexts,
 } from '../../../../../packages/xyne-claw-shared/browser/device';
+import type { JobOnCard } from '../../../../../packages/xyne-claw-shared/src/flow/job-approval';
 import { apiInstance } from '../clients/apiClient';
 import { authActor } from '../../machines/authMachine';
 import { logger, Event as LogEvent } from '../../utils/logger';
 import { CLAW_API_BASE, clawApiRequest } from './clawRequest';
 
 /** Spaces' vouch for the user's first passkey (asked of Spaces itself; claw-auth only carries it). */
-async function spacesVouch(challenge: string): Promise<string> {
+async function spacesVouch(challenge: string, passkey: string): Promise<string> {
   try {
     const res = await apiInstance.post<{ spacesVouch: string }>('/claw-agents/passkey-vouch', {
       challenge,
+      passkey,
     });
     return res.data.spacesVouch;
   } catch (err) {
@@ -77,12 +81,14 @@ export type ClawApprovalFailure =
   | 'passkey-cancelled'
   | 'sign-in-again'
   | 'passkeys-unsupported'
+  | keyof typeof PASSKEY_SETUP_FAILURES
   | 'failed';
 
 const APPROVAL_FAILURES: readonly ClawApprovalFailure[] = [
   'passkey-cancelled',
   'sign-in-again',
   'passkeys-unsupported',
+  ...(Object.keys(PASSKEY_SETUP_FAILURES) as (keyof typeof PASSKEY_SETUP_FAILURES)[]),
 ];
 
 /**
@@ -127,23 +133,36 @@ export async function currentClawDeviceId(): Promise<string | undefined> {
 
 /**
  * Revoke `target`. When that includes this browser's device, its key is forgotten too, so the
- * next send asks for the passkey again.
+ * next send asks for the passkey again. Asks for the passkey: call from a click.
  */
 export async function revokeClawDevice(target: ClawDeviceRevokeTarget): Promise<void> {
   const current = await currentClawDeviceId();
-  await devices.revoke(target);
+  await saidPlainly(() => devices.revoke(passkeyUser(signedInPasskeyUser()), target));
   if ('all' in target || ('deviceId' in target && target.deviceId === current))
     await forgetDevice();
+}
+
+/** Add another passkey (a backup), approved with one the user has. Call from a click. */
+export function addClawPasskey(user: ClawPasskeyUser = signedInPasskeyUser()): Promise<void> {
+  return saidPlainly(() => devices.addPasskey(passkeyUser(user)));
+}
+
+/** Remove a passkey and everything it approved, with one the user has. Call from a click. */
+export function removeClawPasskey(
+  passkeyId: string,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<void> {
+  return saidPlainly(() => devices.removePasskey(passkeyUser(user), passkeyId));
 }
 
 /** What to tell the user when approving this browser for a signed action didn't work. */
 /* eslint-disable @typescript-eslint/naming-convention -- keyed by the device client's reason codes */
 const SIGNING_FAILURE_TEXT: Record<ClawApprovalFailure, string> = {
   'passkey-cancelled': 'The passkey prompt was closed. Approve this browser to continue.',
-  'sign-in-again':
-    'Setting up your first passkey needs a recent sign-in. Sign out and back in to Spaces, then try again.',
+  'sign-in-again': 'Your Spaces session has ended. Sign out and back in to Spaces, then try again.',
   'passkeys-unsupported':
     "This app can't use passkeys yet. Open Spaces in Chrome, Safari or Edge to approve this.",
+  ...PASSKEY_SETUP_FAILURES,
   failed: "Couldn't approve this browser. Try again.",
 };
 /* eslint-enable @typescript-eslint/naming-convention */
@@ -156,6 +175,18 @@ export class ClawDeviceSigningError extends Error {
     super(SIGNING_FAILURE_TEXT[reason]);
     this.name = 'ClawDeviceSigningError';
     this.reason = reason;
+  }
+}
+
+/** `work`, its passkey failures as a ClawDeviceSigningError whose message is ready to show. */
+async function saidPlainly(work: () => Promise<void>): Promise<void> {
+  try {
+    await work();
+  } catch (err) {
+    const reason = err instanceof HttpError ? err.reason : '';
+    const failure = APPROVAL_FAILURES.find(f => f === reason);
+    if (failure) throw new ClawDeviceSigningError(failure);
+    throw err;
   }
 }
 
@@ -187,6 +218,19 @@ export function clawToolSignature(
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
   return signWithClawDevice(() => toolSignature(call), user);
+}
+
+/**
+ * The device signature that approves a scheduled job from its card (`deviceSignature` in the flow
+ * action): exactly this task and context, posting in the workspace this browser is in.
+ */
+export function clawJobSignature(
+  job: JobOnCard,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<string> {
+  const workspaceId = authActor.getSnapshot().context.user?.workspaceId;
+  if (!workspaceId) throw new Error('No workspace');
+  return signWithClawDevice(() => jobSignature({ ...job, workspaceId }), user);
 }
 
 /**
@@ -372,24 +416,17 @@ export function listClawConnectionDelegations(): Promise<ConnectionDelegation[]>
   return devices.connectionDelegations();
 }
 
-/** Allow (signed, from a click: may ask for the passkey) or stop `feature` using the `server` connection. */
+/** Allow (for 90 days) or stop `feature` using the `server` connection, with the passkey, from a click. */
 export async function setClawConnectionDelegation(
   grant: { server: string; feature: ConnectionFeature },
   allowed: boolean,
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<void> {
-  if (!allowed) {
-    await devices.revokeConnectionDelegation(grant);
-    return;
-  }
-  try {
-    await devices.delegateConnection(passkeyUser(user), grant);
-  } catch (err) {
-    const reason = err instanceof HttpError ? err.reason : '';
-    const failure = APPROVAL_FAILURES.find(f => f === reason);
-    if (failure) throw new ClawDeviceSigningError(failure);
-    throw err;
-  }
+  await saidPlainly(() =>
+    allowed
+      ? devices.delegateConnection(passkeyUser(user), grant)
+      : devices.revoke(passkeyUser(user), grant),
+  );
 }
 
 /** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */

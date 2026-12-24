@@ -1,8 +1,10 @@
-import { AccessToken, TwirpError, type VideoGrant } from 'livekit-server-sdk';
+import { createHash } from 'node:crypto';
+import { TwirpError } from 'livekit-server-sdk';
 import { jsonMergeTemplate, type FieldFacts, type GatewayAnswerName } from '@xyne/spec';
 import { config } from '@/config/env';
-import { isEgressGatewayOn, sendExternal, type ExternalResponse } from '@/services/encryption/egress';
+import { sendLivekit, type ExternalResponse } from '@/services/encryption/egress';
 import { answerFact, gatewayAnswerFacts, gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
+import type { LivekitOperation } from '@/services/encryption/types';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 
 /** The livekit-server-sdk default, in seconds. */
@@ -18,13 +20,41 @@ interface LiveKitRpc {
 type Facts = Record<string, FieldFacts>;
 type Raw = Record<string, unknown>;
 
+// Everything LiveKit goes through the egress gateway: it signs our API calls and tokens and checks
+// webhooks. This process has no usable key pair, so there is no other way.
+
+/** For a token or a webhook's check, which the gateway answers itself. */
+const SIGNING_TIMEOUT_MS = 5_000;
+const WEBHOOK_ATTEMPTS = 3;
+
+async function livekitAnswer(operation: LivekitOperation): Promise<Raw> {
+  const answer = await sendLivekit(operation, { timeoutMs: SIGNING_TIMEOUT_MS });
+  return rawOf(answer.body);
+}
+
+/** A LiveKit token signed by the gateway, which decides its permissions. */
+export async function gatewayToken(operation: Extract<LivekitOperation, { type: 'join-token' | 'agent-token' }>): Promise<string> {
+  const { token } = await livekitAnswer(operation);
+  if (typeof token !== 'string' || !token) throw new Error(`Egress gateway answered no ${operation.type}`);
+  return token;
+}
+
 /**
- * The LiveKit server API (rooms, agent dispatch, recording) through the egress gateway. Used when the
- * gateway is on and can reach LiveKit: it delivers to public https hosts only, so a local ws://
- * LiveKit stays direct.
+ * Whether LiveKit signed this webhook. The gateway gets the body's hash, not the body. Throws when it
+ * can't be asked, after a few tries: the event is then neither valid nor forged.
  */
-export function livekitThroughGateway(livekitUrl: string = config.livekit.url): boolean {
-  return isEgressGatewayOn() && config.enc.enableDbEncryption && /^(wss|https):/i.test(livekitUrl);
+export async function gatewayVerifiesWebhook(body: Buffer, token: string): Promise<boolean> {
+  const operation = { type: 'verify-webhook', token, bodySha256: createHash('sha256').update(body).digest('base64') } as const;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const { valid } = await livekitAnswer(operation);
+      if (typeof valid !== 'boolean') throw new Error('Egress gateway answered no webhook check');
+      return valid;
+    } catch (error) {
+      if (attempt === WEBHOOK_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 200));
+    }
+  }
 }
 
 /** LiveKit answers with proto names (`agent_dispatches`, `worker_id`); the contracts read camelCase. */
@@ -101,19 +131,6 @@ const READS: Record<string, { answer: GatewayAnswerName; build: (facts: Facts, b
     answer: 'livekitDispatches',
     build: (facts, body) => ({ agentDispatches: items(body.agentDispatches, 'agentDispatches', (at, raw) => dispatchOf(facts, `${at}.`, raw)) }),
   },
-  'Egress/StartRoomCompositeEgress': {
-    answer: 'livekitEgress',
-    build: (facts, body) => ({ egressId: answerFact(facts, 'egressId', 'externalId'), status: enumValue(facts, 'status', body.status) }),
-  },
-  'Egress/ListEgress': {
-    answer: 'livekitEgressList',
-    build: (facts, body) => ({
-      items: items(body.items, 'items', (at, raw) => ({
-        egressId: answerFact(facts, `${at}.egressId`, 'externalId'),
-        status: enumValue(facts, `${at}.status`, raw.status),
-      })),
-    }),
-  },
 };
 
 /** Without the undefined values (a field whose fact was not shaped), so the SDK's fromJson takes it. */
@@ -129,47 +146,22 @@ async function twirpError(answer: ExternalResponse): Promise<TwirpError> {
   return new TwirpError('TwirpError', `LiveKit answered ${answer.status}`, answer.status, code);
 }
 
-function originOf(livekitUrl: string): string {
-  return livekitUrl.replace(/^ws/i, 'http').replace(/\/+$/, '');
-}
-
-async function callLiveKit(
-  service: string,
-  method: string,
-  data: unknown,
-  headers: Record<string, string>,
-  timeout: number,
-  workspaceId?: string,
-): Promise<ExternalResponse> {
-  const url = `${originOf(config.livekit.url)}/twirp/livekit.${service}/${method}`;
-  const requestHeaders = { 'Content-Type': 'application/json', ...headers };
-  const answer = await sendExternal({
-    operation: `livekit.${service}.${method}`,
-    direct: { url, headers: requestHeaders },
-    // Every string of the answer comes back encrypted for the backend's lane: it reads facts of it, never the text.
-    target: { type: 'request', url, method: 'POST', headers: requestHeaders, timeoutSecs: Math.ceil(timeout) },
-    body: data,
-    ...(workspaceId ? { workspaceId } : {}),
-    timeoutMs: (timeout + GATEWAY_OVERHEAD_SECONDS) * 1000,
-  });
+async function callLiveKit(service: string, method: string, data: unknown, timeout: number, workspaceId?: string): Promise<ExternalResponse> {
+  const answer = await sendLivekit(
+    { type: 'api', service, method, timeoutSecs: Math.ceil(timeout) },
+    { body: data, workspaceId, timeoutMs: (timeout + GATEWAY_OVERHEAD_SECONDS) * 1000 },
+  );
   if (answer.status < 200 || answer.status >= 300) throw await twirpError(answer);
   return { ...answer, body: camelKeys(answer.body) };
 }
 
 class GatewayRpc implements LiveKitRpc {
-  async request(service: string, method: string, data: unknown, headers: Record<string, string>, timeout = DEFAULT_TIMEOUT_SECONDS): Promise<unknown> {
-    const answer = await callLiveKit(service, method, data, headers, timeout);
+  async request(service: string, method: string, data: unknown, _headers: Record<string, string>, timeout = DEFAULT_TIMEOUT_SECONDS): Promise<unknown> {
+    const answer = await callLiveKit(service, method, data, timeout);
     const read = READS[`${service}/${method}`];
     if (!read) return {};
     return defined(read.build(await gatewayAnswerFacts(read.answer, answer, ''), rawOf(answer.body)));
   }
-}
-
-/** The server API's bearer token, as the SDK makes it (ServiceBase.authHeader). */
-async function serverAuth(grant: VideoGrant): Promise<Record<string, string>> {
-  const token = new AccessToken(config.livekit.apiKey, config.livekit.apiSecret, { ttl: '10m' });
-  token.addGrant(grant);
-  return { Authorization: `Bearer ${await token.toJwt()}` };
 }
 
 /**
@@ -179,7 +171,7 @@ async function serverAuth(grant: VideoGrant): Promise<Record<string, string>> {
  * False when the room does not exist.
  */
 export async function mergeRoomMetadataSealed(roomName: string, workspaceId: string, patch: Record<string, unknown>): Promise<boolean> {
-  const listed = await callLiveKit('RoomService', 'ListRooms', { names: [roomName] }, await serverAuth({ roomList: true }), DEFAULT_TIMEOUT_SECONDS);
+  const listed = await callLiveKit('RoomService', 'ListRooms', { names: [roomName] }, DEFAULT_TIMEOUT_SECONDS);
   const { facts, sealed } = await gatewayAnswerUnreadable('livekitRoomMetadata', listed, workspaceId);
   const index = items(rawOf(listed.body).rooms, 'rooms', (at) => answerFact(facts, `${at}.name`, 'externalId')).indexOf(roomName);
   if (index === -1) return false;
@@ -188,27 +180,21 @@ export async function mergeRoomMetadataSealed(roomName: string, workspaceId: str
     { workspaceId },
   );
   if (!('value' in merged)) throw new Error('jsonMerge compose returned no value');
-  await callLiveKit(
-    'RoomService',
-    'UpdateRoomMetadata',
-    { room: roomName, metadata: merged.value },
-    await serverAuth({ roomAdmin: true, room: roomName }),
-    DEFAULT_TIMEOUT_SECONDS,
-    workspaceId,
-  );
+  await callLiveKit('RoomService', 'UpdateRoomMetadata', { room: roomName, metadata: merged.value }, DEFAULT_TIMEOUT_SECONDS, workspaceId);
   return true;
 }
 
 /**
- * A livekit-server-sdk client (RoomServiceClient, AgentDispatchClient, EgressClient) for our LiveKit,
- * with its calls sent through the egress gateway when LiveKit is reached that way.
+ * A livekit-server-sdk client (RoomServiceClient, AgentDispatchClient) for our LiveKit,
+ * with its calls sent through the egress gateway.
  */
 export function createLiveKitClient<T extends object>(Client: new (host: string, apiKey: string, secret: string) => T): T {
   const { url, apiKey, apiSecret } = config.livekit;
   const client = new Client(url, apiKey, apiSecret);
-  if (!livekitThroughGateway(url)) return client;
   // The SDK takes no transport of its own, so its private one is replaced.
   if (!('rpc' in client)) throw new Error('livekit-server-sdk client has no rpc transport to replace');
   (client as { rpc: LiveKitRpc }).rpc = new GatewayRpc();
+  // The SDK signs each call before it reaches the transport; there is nothing to sign with here.
+  (client as { authHeader?: () => Promise<Record<string, string>> }).authHeader = async () => ({});
   return client;
 }

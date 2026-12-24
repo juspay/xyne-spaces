@@ -25,9 +25,21 @@
  * `[\s\S]+?` bounded by a literal terminator, or bounded character classes
  * with single quantifiers — no nested/overlapping quantifiers that could
  * backtrack catastrophically. Keep new patterns linear.
+ *
+ * The sandbox's workspace server applies the same rules to a sealed call's output, from its own
+ * copy of this file (claw-deployments/kata-infra/agent-workspace/src/redact.ts, and the private
+ * repo's agent-workspace): change them together. workspace-copies.test.ts compares them.
  */
 
 const PATTERNS: Array<{ re: RegExp; tag: string }> = [
+  // ── PEM private keys (RSA, EC, OPENSSH, a GCP service account's, …) ───────
+  // First, whole: a rule for one line would take a key's first words and leave
+  // the rest. One cut off before its END goes as far as it reads like a key.
+  {
+    re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:[\s\S]{1,16384}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|[A-Za-z0-9+/=\s\\:,-]{0,16384})/g,
+    tag: "[REDACTED_PRIVATE_KEY]",
+  },
+
   // ── URL-embedded credentials (highest priority for THIS env) ──────────────
   // The agent routinely reads `.git/config`, runs `git remote -v`, and reads
   // ~/.git-credentials, all of which can contain `scheme://user:pass@host`.
@@ -156,14 +168,6 @@ const PATTERNS: Array<{ re: RegExp; tag: string }> = [
     tag: "$1$2[REDACTED_ENV_SECRET]$2",
   },
 
-  // ── PEM private keys (last; multi-line) ─────────────────────────────────────
-  // Generic PEM-encoded private keys (ssh-rsa, ed25519, ecdsa, openssh, GCP
-  // service-account "private_key", etc.). Multi-line; lazy [\s\S]+? bounded by
-  // the END marker — linear, no ReDoS.
-  {
-    re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]{1,16384}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/g,
-    tag: "[REDACTED_PRIVATE_KEY]",
-  },
   // PuTTY private key files (.ppk) — different header shape, not "PRIVATE KEY".
   // Redact from the header through the end of the (single-line) MAC field.
   {
@@ -184,9 +188,26 @@ export function redactSecrets(text: string): string {
   if (!text) return text;
   let out = text;
   for (const { re, tag } of PATTERNS) {
-    out = out.replace(re, tag);
+    out = out.replace(re, (match) => {
+      const tagged = match.replace(re, tag);
+      // A secret of several lines leaves as many, so the lines after it keep their numbers.
+      return match.includes("\n") ? tagged + "\n".repeat(match.split("\n").length - tagged.split("\n").length) : tagged;
+    });
   }
   return out;
+}
+
+/** Longer than any match of PATTERNS that has a bound. */
+const NEAR = 20_000;
+
+/** The first place from `at` on that no secret in `text` spans: where its start may be dropped. */
+export function outsideSecrets(text: string, at: number): number {
+  const from = Math.max(0, at - NEAR);
+  const near = text.slice(from, at + NEAR);
+  const spans = PATTERNS.flatMap(({ re }) => [...near.matchAll(re)].map((m) => [m.index, m.index + m[0].length] as const)).sort((a, b) => a[0] - b[0]);
+  let end = at - from;
+  for (const [start, stop] of spans) if (start < end && stop > end) end = stop;
+  return from + end;
 }
 
 /** Names of the secret patterns found in `text` (e.g. "GITHUB_PAT_CLASSIC"), never the values. */
