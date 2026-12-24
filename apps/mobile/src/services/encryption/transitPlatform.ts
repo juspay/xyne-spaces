@@ -3,6 +3,7 @@ import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
 import { setTransitPlatform } from '@xyne/shared';
 import type { TransitCrypto, TransitHttp, TransitResponse } from '@xyne/shared';
+import { isLikelyNetworkErrorFromUnknown } from '../../utils/networkConnectivityErrors';
 import { isMtlsRequestError, mtlsRequestJson } from '../MtlsApiService';
 
 /**
@@ -43,6 +44,8 @@ const mobileTransitHttp: TransitHttp = {
     } catch (error) {
       // Keep the error body: a 403 asking for the emailed code carries the challenge in it.
       if (isMtlsRequestError(error)) return toResponse(error.statusCode, parseBody(error.responseBody));
+      // No answer is status 0, so an offline start keeps the saved setup.
+      if (isLikelyNetworkErrorFromUnknown(error)) return toResponse(0);
       throw error;
     }
   },
