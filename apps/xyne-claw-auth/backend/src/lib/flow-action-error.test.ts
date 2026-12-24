@@ -40,14 +40,20 @@ describe("classifyToolError (XYNE-66467)", () => {
     expect(out.retryable).toBe(retryable);
   });
 
-  it("asks to check first when the write may have run, and offers a retry when it was never sent", () => {
+  it("asks to check first when the service failed or didn't answer", () => {
     expect(classifyToolError(new SpacesApiError(0, "Spaces API network error: "), { tool: "x" }).code).toBe(
       "UPSTREAM_UNAVAILABLE",
     );
-    for (const err of [new Error("fetch failed: ECONNRESET"), new Error("timed out"), new SpacesApiError(503, "Spaces API 503: {}")]) {
-      expect(classifyToolError(err, { tool: "x" })).toMatchObject({ code: "UPSTREAM_UNAVAILABLE", retryable: false, message: expect.stringContaining("Check before you try again") });
+    for (const text of [
+      "fetch failed",
+      "timed out",
+      "Issue created but webhook failed: connect ECONNREFUSED 10.0.0.5:443",
+      "Spaces 502: data plane 503",
+      "https://api.example.com/issues: 502 Bad Gateway []",
+      "Request failed with status code 503",
+    ]) {
+      expect(classifyToolError(new Error(text), { tool: "x" }), text).toMatchObject({ code: "UPSTREAM_UNAVAILABLE", retryable: false, message: expect.stringContaining("Check before you try again") });
     }
-    expect(classifyToolError(new Error("fetch failed: ECONNREFUSED"), { tool: "x" })).toMatchObject({ code: "UPSTREAM_UNAVAILABLE", retryable: true, message: expect.stringContaining("safe to try again") });
   });
 
   it("tells the person a Spaces write runs only as its approver, from the runner or the data plane", () => {

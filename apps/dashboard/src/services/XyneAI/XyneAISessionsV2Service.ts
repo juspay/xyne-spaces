@@ -200,9 +200,6 @@ export async function fetchV2Conversations(
   };
 }
 
-/** The task of a chat started by a Spaces message: it names the message, not what it says. */
-const MESSAGE_TASK = /^Reply to message \S+ in this conversation\.$/;
-
 /** A row's title. A sealed one reads as an untitled chat until openV2Titles has opened it. */
 function listedTitle(
   title: string,
@@ -210,7 +207,7 @@ function listedTitle(
 ): Pick<ConversationHistoryType, 'title' | 'titleGenerated' | 'sealedTitle'> {
   const text = chatTitleText(title);
   return {
-    title: MESSAGE_TASK.test(text) ? 'Conversation in Spaces' : text || 'New Chat',
+    title: text || 'New Chat',
     titleGenerated: generated && Boolean(text),
     ...(!text && isSealedText(title) ? { sealedTitle: { marker: title, generated } } : {}),
   };
