@@ -496,7 +496,7 @@ function withGenerated<T extends { page: Hit }>(read: T, generated: Awaited<Retu
 /** POST /vespaSearch/claw/brain/search: pages (and on the first page sources), the top pages opened. */
 export const clawBrainSearch = controller(
   api.vespaSearch.claw.brainSearch,
-  { rateLimit: brainReadLimiter, encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: brainReadLimiter, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       if (!hasText(body.keywords) && !hasSearchFilters(body)) {
@@ -667,7 +667,7 @@ export const clawBrainBuildFinish = controller(api.vespaSearch.claw.brainBuildFi
 /** POST /vespaSearch/claw/brain/tasks/search: the caller's tasks, each with its whole file, for find-task. */
 export const clawBrainTaskSearch = controller(
   api.vespaSearch.claw.brainTaskSearch,
-  { rateLimit: brainReadLimiter, encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: brainReadLimiter, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = await brainPrincipalOf(user, 'calls');
