@@ -409,6 +409,7 @@ export const ChatMessageListRow = memo(function ChatMessageListRow({
       hydrateInlineEmoji={shouldHydrateInlineEmoji}
       isExpanded={presentation.expanded}
       onExpand={onRowContentExpanded}
+      isPinned={conversation?.pinned === true}
     />
   );
 
