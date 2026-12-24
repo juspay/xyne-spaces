@@ -183,8 +183,12 @@ const APPROVAL_POLICY = {
 const executor = new WorkflowExecutor(persistence, connectors, services, {
   eventBus,
   baseUrl: BASE_URL,
-  // Direct egress is blocked; the SDK's HTTP steps must go through the same proxy as safeWebhookFetch.
-  egressProxyUrl: config.ssrf.egressProxyUrl,
+  // Direct egress is blocked; the SDK's HTTP steps must go through the same proxy as safeWebhookFetch,
+  // and name only an allowed host when a list is set (the SDK cannot check addresses behind a proxy).
+  egressProxy: {
+    url: config.ssrf.egressProxyUrl,
+    ...(config.ssrf.workflowEgressAllowedHosts ? { allowedHosts: config.ssrf.workflowEgressAllowedHosts } : {}),
+  },
   storage,
   logger: sdkLogger,
   // ...(sandbox ? { sandbox } : {}),

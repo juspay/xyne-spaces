@@ -294,11 +294,15 @@ export const workflows = route('', {
     params: workflowParams,
     response: z.object({ deactivated: z.literal(true) }),
   },
-  /** Approve a workflow awaiting review: it goes live (the caller needs `workflow:approve`). */
+  /**
+   * Approve a workflow awaiting review: it goes live (the caller needs `workflow:approve`).
+   * `configFingerprint` names the definition the reviewer saw; 400 when it changed since.
+   */
   approve: {
     method: 'POST',
     path: '/workflows/:id/approve',
     params: workflowParams,
+    body: z.object({ configFingerprint: z.string().nullish() }),
     response: z.object({ approved: z.literal(true) }),
   },
   /** Decline a workflow awaiting review (REJECTED until it is edited). */
