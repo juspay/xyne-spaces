@@ -61,7 +61,7 @@ import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { revealAnswerKeepFiles } from "../lib/reveal-answer.js";
 import { sealCard } from "../lib/card-signing.js";
 import { guard } from "../acl/guard.js";
-import { AGENT_RUN_USER, isAgentRunUser } from "../lib/agent-owned-run.js";
+import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser } from "../lib/agent-owned-run.js";
 import { resolveSessionContext } from "../lib/session-context.js";
 import { isPerson, principalOf } from "../acl/principal.js";
 import * as job from "../acl/policies/scheduled-job.js";
@@ -469,7 +469,7 @@ router.post("/", guard({
   // thread the automation is about, where someone can approve it.
   if (p.kind === "run" && isAgentRunUser(ownerUserId)) {
     const ctx = await resolveSessionContext(p.sessionId);
-    if (!ctx?.channelId || !ctx.conversationId) {
+    if (!ctx?.channelId || !ctx.conversationId || ctx.conversationId === agentRunConversationId(p.sessionId)) {
       throw badRequest("This run has no Spaces thread where someone could approve a schedule. Ask a person to set it up.");
     }
     ({ channelId, conversationId } = ctx);
