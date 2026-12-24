@@ -3,7 +3,6 @@ import { IngestionStatus } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { VespaJob } from '@/zero/vespa-injection/core/types';
 import { config } from '@/config/env';
-import { redisTlsOptions } from '@/services/redisTls';
 import {
 	invalidVespaFileJobReason,
 	processVespaFileJob,
@@ -32,7 +31,7 @@ export class VespaFileWorker {
 				...(config.redis.password && { password: config.redis.password }),
 				...(config.redis.tls && {
 					tls: {
-						...redisTlsOptions(),
+						rejectUnauthorized: false
 					}
 				})
 			};

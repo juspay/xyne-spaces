@@ -22,7 +22,6 @@ import {
 } from '@/services/otel';
 import { repositories } from '@/database/repositories';
 import { config } from '@/config/env';
-import { redisTlsOptions } from '@/services/redisTls';
 
 const STALE_CALL_PUSH_MS = 45_000;
 const STALE_PUSH_MS = 6 * 60 * 60 * 1000;
@@ -53,7 +52,7 @@ export class NotificationWorker {
       ...(config.redis.password && { password: config.redis.password }),
       ...(config.redis.tls && {
         tls: {
-          ...redisTlsOptions(),
+          rejectUnauthorized: false
         }
       })
     };

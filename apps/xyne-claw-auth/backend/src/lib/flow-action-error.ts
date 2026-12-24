@@ -7,7 +7,7 @@
  * so a plain permission problem looked like a platform outage. The HTTP status
  * of the upstream call is the single best signal of what went wrong, so we keep
  * it (from `SpacesApiError.status`, the MCP `_meta.httpStatus` the runner lifts
- * onto the thrown error, the gateway's `backendStatus`, or — as a last resort —
+ * onto the thrown error, or — as a last resort —
  * the historical `Spaces API <status>:` message prefix) and map it to a stable
  * code from `@xyne/shared`.
  *
@@ -31,8 +31,6 @@ export interface FlowActionErrorResponse {
 export interface ClassifyToolErrorContext {
   /** Tool name, e.g. `spaces-edit-canvas` — used to pick resource-specific copy. */
   tool: string;
-  /** HTTP status known out-of-band (e.g. the MCP gateway's `backendStatus`). */
-  status?: number;
 }
 
 const SPACES_STATUS_RE = /Spaces (?:app )?API (\d{3})\b/i;
@@ -137,6 +135,12 @@ export const SPACES_USER_TOKEN_REQUIRED = {
 export const isSpacesUserTokenRequired = (err: unknown): boolean =>
   (err as { reason?: unknown } | null)?.reason === SPACES_USER_TOKEN_REQUIRED.reason;
 
+/** The data plane's 403 for someone else's connection no org admin granted the agent (plane/grants.rs). */
+const NOT_GRANTED = {
+  reason: "credential-not-granted",
+  message: "This agent isn't allowed to use this connection yet. An org admin can allow it in Claw, under Access requests.",
+};
+
 /** The bot can't post in a channel it isn't in, and can't add itself (lib/bot-send.ts). */
 export class BotNotInChannelError extends Error {
   override name = "BotNotInChannelError";
@@ -147,11 +151,14 @@ export function classifyToolError(err: unknown, ctx: ClassifyToolErrorContext): 
   if (isSpacesUserTokenRequired(err)) {
     return flowActionError("PERMISSION_DENIED", SPACES_USER_TOKEN_REQUIRED.message);
   }
+  if ((err as { reason?: unknown } | null)?.reason === NOT_GRANTED.reason) {
+    return flowActionError("PERMISSION_DENIED", NOT_GRANTED.message);
+  }
   if (err instanceof BotNotInChannelError) {
     return flowActionError("PERMISSION_DENIED", "The bot isn't part of that channel. Add it to the channel, then try again.");
   }
   const raw = errMsg(err);
-  const status = ctx.status ?? extractErrorStatus(err);
+  const status = extractErrorStatus(err);
   let code: FlowActionErrorCode;
   if (status !== undefined && status !== 0) {
     code = flowActionErrorCodeFromStatus(status);

@@ -1,7 +1,6 @@
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import { redisTlsOptions } from '@/services/redisTls';
 import { markUserOfflineInWorkspace } from '@/bypassAcl/queueServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { db } from '@/database/client';
@@ -35,7 +34,7 @@ class PresenceCleanupQueue {
         ...(config.redis.password && { password: config.redis.password }),
         ...(config.redis.tls && {
           tls: {
-            ...redisTlsOptions(),
+            rejectUnauthorized: false
           }
         })
       };

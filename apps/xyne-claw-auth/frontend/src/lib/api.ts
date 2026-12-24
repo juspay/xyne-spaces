@@ -30,7 +30,7 @@ import {
   type ConnectionOwner,
   PASSKEY_SETUP_FAILURES,
 } from "./device";
-import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, GatewayServiceRow, GatewayServiceRequest, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
+import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
 import { frontendConfig } from "./config";
 import { parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
@@ -593,10 +593,8 @@ export interface IntegrationToolEntry {
 export interface Integration {
   slug: string;
   label: string;
-  kind: "mcp" | "builtin" | "custom" | "gateway";
+  kind: "mcp" | "builtin" | "custom";
   connected: boolean;
-  /** Only populated for kind==="gateway". Lists every backendId registered under this serviceName. */
-  backendIds?: string[];
   readTools: IntegrationToolEntry[];
   writeTools: IntegrationToolEntry[];
   /** How many agents select tools from this integration (popularity). */
@@ -3449,14 +3447,26 @@ export function proofErrorText(reason: string): string {
 export const listDevices = devices.list;
 
 export type AccessRequest = { agentId: string; slug: string; name: string; grants: AgentGrant[] };
-export type AccessRequests = { orgId: string | null; orgAdmin?: boolean; requests: AccessRequest[]; names: Record<string, string> };
+/** The org's own login for `server`: granted to every agent, or to `agents` (ids). `saved`: there is one now. */
+export type SharedLogin = { server: string; saved: boolean; everyAgent: boolean; agents: string[] };
+/** The agent of a grant of the org's own login to every agent (backend lib/agent-grants.ts). */
+export const EVERY_AGENT = "*";
+export type AccessRequests = { orgId: string | null; orgAdmin?: boolean; requests: AccessRequest[]; shared: SharedLogin[]; names: Record<string, string> };
 
 /** Agents using others' connections not yet granted, for an org admin (backend agents /grant-requests). */
 export async function accessRequests(userId: string): Promise<AccessRequests> {
   const data = await request<{ success: boolean; data: AccessRequests }>(`${AUTH_API_URL}/api/v1/agents/grant-requests`, {
     headers: { "x-user-id": userId },
   });
-  return data.data;
+  const { requests, shared = [], names, ...rest } = data.data as Omit<AccessRequests, "shared"> & { shared?: SharedLogin[] };
+  // "Every agent" is only ever offered by its own button, never as an agent with a name.
+  const one = (id: string) => id !== EVERY_AGENT;
+  return {
+    ...rest,
+    requests: requests.filter((r) => one(r.agentId)),
+    shared: shared.map((s) => ({ ...s, agents: s.agents.filter(one) })),
+    names: Object.fromEntries(Object.entries(names).filter(([id]) => one(id))),
+  };
 }
 
 /** Grant (or remove) `grants` for an agent with the user's passkey: an org admin's (Touch ID). */
@@ -8678,107 +8688,6 @@ export async function writeUsagePatternFile(slug: string, content: string): Prom
     { method: "PUT", body: JSON.stringify({ content: await sealedText("memory-file", { memoryFile: { agentSlug: slug, name: "usage-patterns.md", shared: true } }, content) }) },
   );
   return openStoredTexts(data.data);
-}
-
-// ── MCP Gateway service registry (session-authed UI surface) ──────────────
-// The secret x-s2s-key / tenant are injected server-side by the
-// /gateway-registry route; the browser only sends its session cookie.
-
-export interface GatewayToolInput {
-  name: string;
-  description?: string;
-  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-  path?: string;
-  requiresApproval?: boolean;
-  isWriteTool?: boolean;
-  inputSchema?: Record<string, unknown>;
-  outputSchema?: Record<string, unknown>;
-}
-
-export interface RegisterGatewayServiceInput {
-  serviceName: string;
-  backendId: string;
-  backendUrl: string;
-  tokenEndpointUrl: string;
-  xAuthHeaderName?: string;
-  tools: GatewayToolInput[];
-}
-
-/** Submit an MCP-gateway service registration for admin approval (does not go live). */
-export async function registerGatewayService(
-  input: RegisterGatewayServiceInput,
-): Promise<{ success: boolean; message: string; status?: string; requestId?: string }> {
-  const data = await request<{ success: boolean; data: { success: boolean; message: string; status?: string; requestId?: string } }>(
-    `${AUTH_API_URL}/api/v1/gateway-registry`,
-    { method: "POST", body: JSON.stringify(input) },
-  );
-  return data.data;
-}
-
-/** The caller's own registration requests (pending/approved/rejected). */
-export async function listMyGatewayRequests(): Promise<GatewayServiceRequest[]> {
-  const data = await request<{ success: boolean; data: GatewayServiceRequest[] }>(
-    `${AUTH_API_URL}/api/v1/gateway-registry/my-requests`,
-  );
-  return data.data;
-}
-
-/** Pending registration requests awaiting review (admin only). */
-export async function listGatewayRequests(): Promise<GatewayServiceRequest[]> {
-  const data = await request<{ success: boolean; data: GatewayServiceRequest[] }>(
-    `${AUTH_API_URL}/api/v1/gateway-registry/requests`,
-  );
-  return data.data;
-}
-
-/** Approve a pending request → registers it live (admin only). */
-export async function approveGatewayRequest(id: string): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/gateway-registry/requests/${encodeURIComponent(id)}/approve`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-}
-
-/** Reject a pending request (admin only). */
-export async function rejectGatewayRequest(id: string): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/gateway-registry/requests/${encodeURIComponent(id)}/reject`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-}
-
-export interface GatewayServiceDetail {
-  serviceName: string;
-  backendId: string;
-  backendUrl: string;
-  xAuthHeaderName: string | null;
-  tokenEndpointUrl: string | null;
-  tools: GatewayToolInput[];
-}
-
-/** Fetch one registered service with its full tool definitions (for editing). */
-export async function getGatewayService(serviceName: string, backendId?: string): Promise<GatewayServiceDetail> {
-  const q = backendId ? `?backendId=${encodeURIComponent(backendId)}` : "";
-  const data = await request<{ success: boolean; data: GatewayServiceDetail }>(
-    `${AUTH_API_URL}/api/v1/gateway-registry/${encodeURIComponent(serviceName)}${q}`,
-  );
-  return data.data;
-}
-
-/** List MCP-gateway services registered for the workspace tenant. */
-export async function listGatewayServices(): Promise<GatewayServiceRow[]> {
-  const data = await request<{ success: boolean; data: GatewayServiceRow[] }>(
-    `${AUTH_API_URL}/api/v1/gateway-registry`,
-  );
-  return data.data;
-}
-
-/** Deregister all backends for a service under the workspace tenant. */
-export async function deregisterGatewayService(serviceName: string): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/gateway-registry/${encodeURIComponent(serviceName)}`,
-    { method: "DELETE" },
-  );
 }
 
 /** One classifier (Jev) call in full: what it was told, asked, and answered. */

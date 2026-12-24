@@ -14,7 +14,6 @@ import { activityService } from '@/services/activity/activityService';
 import { formatDateTimeShort } from '@/utils/dateUtils';
 import { recurringCallService } from '@/services/recurringCallService';
 import { config } from '@/config/env';
-import { redisTlsOptions } from '@/services/redisTls';
 import { runScheduledCallReminderInCallWorkspace, runScheduledCallAutoEndInCallWorkspace } from '@/bypassAcl/serviceLayerServices';
 
 export interface ScheduledCallReminderData {
@@ -54,7 +53,7 @@ class ScheduledCallNotificationService {
       ...(config.redis.password && { password: config.redis.password }),
       ...(config.redis.tls && {
         tls: {
-          ...redisTlsOptions(),
+          rejectUnauthorized: false,
         },
       }),
     };

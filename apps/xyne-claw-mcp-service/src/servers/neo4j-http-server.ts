@@ -22,8 +22,8 @@
  *   NEO4J_USERNAME   — basic-auth user (default: "neo4j")
  *   NEO4J_PASSWORD   — basic-auth password (required)
  *   NEO4J_READ_ONLY  — "true"/"false" (default: "true"). When true,
- *                      write_neo4j_cypher is refused and read_neo4j_cypher
- *                      rejects mutating clauses.
+ *                      write_neo4j_cypher is refused. read_neo4j_cypher
+ *                      always runs in Neo4j's read access mode.
  */
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -36,6 +36,7 @@ import {
   type Tool,
   type CallToolResult,
 } from "@modelcontextprotocol/sdk/types.js";
+import { readRefusal } from "./neo4j-cypher.js";
 
 const RAW_BASE = (process.env["NEO4J_HTTP_URL"] ?? "").trim().replace(/\/+$/, "");
 const DATABASE = (process.env["NEO4J_DATABASE"] ?? "neo4j").trim();
@@ -61,23 +62,6 @@ if (!PASSWORD) {
 const QUERY_URL = `${RAW_BASE}/db/${encodeURIComponent(DATABASE)}/query/v2`;
 const AUTH_HEADER = `Basic ${Buffer.from(`${USERNAME}:${PASSWORD}`).toString("base64")}`;
 
-// Clauses that mutate the graph. Used to keep read_neo4j_cypher honest when
-// READ_ONLY is on (mirrors the official server's EXPLAIN-based gate, but
-// cheaper — a single lexical pass). Matched case-insensitively on word
-// boundaries so it won't trip on a property literally named "createdAt".
-const WRITE_CLAUSE_RE =
-  /\b(CREATE|MERGE|DELETE|DETACH\s+DELETE|SET|REMOVE|DROP|FOREACH|CALL\s*\{[^}]*\b(CREATE|MERGE|DELETE|SET|REMOVE)\b|LOAD\s+CSV)\b/i;
-
-function looksLikeWrite(cypher: string): boolean {
-  // Strip string literals + comments so keywords inside them don't false-trip.
-  const stripped = cypher
-    .replace(/\/\/[^\n]*/g, " ")
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/'(?:[^'\\]|\\.)*'/g, "''")
-    .replace(/"(?:[^"\\]|\\.)*"/g, '""');
-  return WRITE_CLAUSE_RE.test(stripped);
-}
-
 interface QueryApiV2Response {
   data?: { fields?: string[]; values?: unknown[][] };
   errors?: Array<{ code?: string; message?: string }>;
@@ -85,10 +69,11 @@ interface QueryApiV2Response {
   bookmarks?: string[];
 }
 
-/** POST a single cypher statement to the Query API v2 and return parsed rows. */
+/** POST a single cypher statement to the Query API v2, in the given access mode, and return parsed rows. */
 async function runCypher(
   statement: string,
   parameters: Record<string, unknown>,
+  accessMode: "Read" | "Write",
 ): Promise<{ rows: Record<string, unknown>[]; counters?: Record<string, unknown> }> {
   let res: Response;
   try {
@@ -102,6 +87,7 @@ async function runCypher(
       body: JSON.stringify({
         statement,
         parameters,
+        accessMode,
         includeCounters: true,
       }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -153,12 +139,14 @@ async function getSchema(): Promise<unknown> {
         "YIELD nodeLabels, propertyName, propertyTypes " +
         "RETURN nodeLabels, propertyName, propertyTypes",
       {},
+      "Read",
     ).catch((e) => ({ rows: [{ error: errMsg(e) }] })),
     runCypher(
       "CALL db.schema.relTypeProperties() " +
         "YIELD relType, propertyName, propertyTypes " +
         "RETURN relType, propertyName, propertyTypes",
       {},
+      "Read",
     ).catch((e) => ({ rows: [{ error: errMsg(e) }] })),
   ]);
 
@@ -221,7 +209,7 @@ const TOOLS: Tool[] = [
   {
     name: "read_neo4j_cypher",
     description:
-      "Run a READ-ONLY cypher query against Neo4j and return the rows. Use parameters (the `params` object) instead of string-concatenating values. Mutating clauses (CREATE/MERGE/DELETE/SET/REMOVE/…) are rejected here — use write_neo4j_cypher for those.",
+      "Run a READ-ONLY cypher query against Neo4j and return the rows. Use parameters (the `params` object) instead of string-concatenating values. A query containing a write word (CREATE/MERGE/DELETE/SET/REMOVE/…) anywhere, even in quotes or a comment, is refused — use write_neo4j_cypher for writes.",
     inputSchema: {
       type: "object",
       properties: {
@@ -276,12 +264,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       case "read_neo4j_cypher": {
         const query = cypherArg(args);
-        if (looksLikeWrite(query)) {
-          throw new Error(
-            "read_neo4j_cypher received a mutating query. Use write_neo4j_cypher (if the connector allows writes).",
-          );
-        }
-        const { rows } = await runCypher(query, paramsArg(args));
+        const refusal = readRefusal(query);
+        if (refusal) throw new Error(refusal);
+        const { rows } = await runCypher(query, paramsArg(args), "Read");
         return ok(rows);
       }
 
@@ -290,7 +275,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           throw new Error("This Neo4j connector is configured read-only; writes are disabled.");
         }
         const query = cypherArg(args);
-        const { rows, counters } = await runCypher(query, paramsArg(args));
+        const { rows, counters } = await runCypher(query, paramsArg(args), "Write");
         return ok({ rows, counters });
       }
 

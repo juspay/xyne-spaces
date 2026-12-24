@@ -1,15 +1,26 @@
 import Redis, { RedisOptions } from 'ioredis';
+import { installRedisIamAuth } from '@xyne/redis-iam';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import { redisTlsOptions } from '@/services/redisTls';
 import { retryForever } from '@/utils/retry';
+
+// Valkey IAM auth: every client, including Bull's, connects with a fresh access token
+// over verified TLS, whatever username, password and TLS options it was given.
+if (config.redis.iamAuth) {
+  installRedisIamAuth(Redis, {
+    tlsCa: config.redis.tlsCa,
+    onTokenError: (error) => logger.error('[redis] failed to fetch IAM access token', { message: error.message }),
+  });
+  logger.info('[redis] auth: IAM access token (Valkey)');
+  if (config.redis.password) logger.warn('[redis] REDIS_PASSWORD is ignored while REDIS_IAM_AUTH=true');
+}
 
 export function getBaseRedisOptions(role: 'default' | 'bullmq' = 'default'): RedisOptions {
   return {
     host: config.redis.host,
     port: config.redis.port,
     ...(config.redis.password && { password: config.redis.password }),
-    ...(config.redis.tls && { tls: redisTlsOptions() }),
+    ...(config.redis.tls && { tls: { rejectUnauthorized: false } }),
     lazyConnect: true,
     // BullMQ requires null and manages its own retries.
     maxRetriesPerRequest: role === 'bullmq' ? null : 3,

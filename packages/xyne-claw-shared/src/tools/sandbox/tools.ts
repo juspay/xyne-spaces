@@ -11,8 +11,7 @@ import { resolve, join, sep } from "node:path";
 import { hasRange, positiveInt, sliceLines } from "./read-range.js";
 import { cleanRepoAddress, normalizeRepoUrl } from "./repo-url.js";
 // asks for a sandbox's signed repo list
-import { CUSTOM_PROFILE_ANSWER, fetchOnlyNote, requestGitScope, whyNoPush, type PushAnswer, type RunPush } from "./git-scope-signer.js";
-import { gitScopeReposForProfile } from "../../git-scope/repos.js";
+import { CUSTOM_PROFILE_NOTE, fetchOnlyNote, requestGitScope, whyNoPush, type PushAnswer, type RunPush } from "./git-scope-signer.js";
 import { readUnverifiedGitScope } from "../../git-scope/token.js";
 import { isSharedSandboxProfileKey } from "./shared-profile-keys.js";
 import { builtInTemplate, isBuiltInProfile } from "./repo-config-source.js";
@@ -20,7 +19,6 @@ import { isNoCodeTemplate, NO_CODE_TEMPLATES } from "../../git-scope/template-ru
 import {
   ensureSharedRepoReady,
   forgetSharedSandboxSession,
-  gitReadArgProblem, gitReadRefProblem,
   pickSharedSandbox,
   sharedSandboxes,
   sharedSandboxResultMessage,
@@ -122,8 +120,6 @@ interface SandboxScope {
   canPush: boolean;
   /** Fetch only because the run it was made for may not push, not because of its profile. */
   limited: boolean;
-  /** Made for a custom profile with repositories: fetch only for every run. */
-  custom?: true;
 }
 const SESSION_SCOPE = new Map<string, SandboxScope>();
 /** No signed list at all. */
@@ -158,9 +154,8 @@ export function isLimitedSandbox(session: Session): boolean {
   return SESSION_SCOPE.get(session.id)?.limited === true;
 }
 
-/** `push` for a tool's answer: says so when the sandbox is fetch only because of who started the run, or its custom profile. */
+/** `push` for a tool's answer: says so when the sandbox is fetch only because of who started the run. */
 async function pushNote(scope: SandboxScope | undefined, context: ToolExecutionContext): Promise<{ push?: string }> {
-  if (scope?.custom) return { push: fetchOnlyNote(CUSTOM_PROFILE_ANSWER) };
   if (!scope?.limited) return {};
   const answer = await mayPush(context);
   return answer.mayPush ? {} : { push: fetchOnlyNote(answer) };
@@ -489,10 +484,7 @@ function refusalHint(profileKey: string, builtIn: boolean, template: string, ref
   if (refusal.includes("template-disk") && builtIn) {
     return `The built-in profile "${profileKey}" shares its template with another one whose repositories aren't on its list, so it gets no sandbox. An org's edit doesn't change that; use another profile.`;
   }
-  if (refusal.includes("template-disk")) {
-    return `An admin has to move the profile to a template that holds no code (${NO_CODE_TEMPLATES.join(", ")}), or to a built-in profile's template with all of that profile's repositories on its list.`;
-  }
-  return "";
+  return builtIn ? "" : CUSTOM_PROFILE_NOTE;
 }
 
 /**
@@ -500,9 +492,9 @@ function refusalHint(profileKey: string, builtIn: boolean, template: string, ref
  * signs it; the runtime asks the data plane, for the current run. `config` is the profile as the
  * run loaded it. `scope` is what the list allows, set once it is signed.
  *
- * A built-in the org edited is still a built-in (isBuiltInProfile): nothing of the edit is sent,
- * and the vault signs its own copy's repositories, for its own copy's template. Any other
- * profile's repositories go with the request, and so do a shared read-only sandbox's.
+ * No repository is ever sent: the vault signs its own copy's, for its own copy's template, and
+ * refuses a profile it has no copy of. A built-in the org edited is still a built-in
+ * (isBuiltInProfile): nothing of the edit is sent. A shared read-only sandbox needs a built-in too.
  */
 function gitScopeOptions(context: ToolExecutionContext, profileKey: string, config: RepoSetupConfig, use: { sharedSandbox?: true } = {}) {
   // A shared read-only sandbox's list (every repo of that sandbox) is asked for only by the code
@@ -510,7 +502,6 @@ function gitScopeOptions(context: ToolExecutionContext, profileKey: string, conf
   // that profile is refused, whatever led it here.
   if (isSharedSandboxProfileKey(profileKey) && !use.sharedSandbox) throw new Error(sharedSandboxProfileError(profileKey).replace(/^Error: /, ""));
   const scope: SandboxScope = { canPush: true, limited: false };
-  const builtIn = !use.sharedSandbox && isBuiltInProfile(config);
   return {
     scope,
     // kata-sdk calls this hook right before it creates the claim; if it throws, no claim is made
@@ -525,20 +516,14 @@ function gitScopeOptions(context: ToolExecutionContext, profileKey: string, conf
           // whole unix seconds; kata-sdk gives the claim's exact end time: round up, so the
           // list never ends before the sandbox does
           exp: Math.ceil(claim.endTime.getTime() / 1000),
-          // an address that can't be written as host/path fails here: a list never misses a repository
-          ...(builtIn ? {} : { repos: gitScopeReposForProfile({ ...config, slug: profileKey }) }),
         },
-        (refusal) => refusalHint(profileKey, builtIn, claim.template, refusal),
+        (refusal) => refusalHint(profileKey, isBuiltInProfile(config), claim.template, refusal),
       );
       const read = readUnverifiedGitScope(token);
       const repos = read.ok ? read.payload.repos : [];
       scope.canPush = !read.ok || repos.some((entry) => entry.access === "rw");
-      // a shared sandbox and a custom profile only fetch, whatever the run may do
+      // a shared sandbox only fetches, whatever the run may do
       if (use.sharedSandbox) return token;
-      if (!builtIn) {
-        if (repos.length > 0) scope.custom = true;
-        return token;
-      }
       context.push?.note(push);
       scope.limited = !push.mayPush && repos.length > 0;
       return token;
@@ -2882,28 +2867,17 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
 }
 
 // Read-only git for the shared sbx-git sandbox: read ANY branch by ref without
-// a checkout (so concurrent runs can read different branches safely). Allowed
-// subcommands never mutate the working tree, local branches, or the remote.
-// `fetch` is permitted because it only appends objects + remote-tracking refs.
-const GIT_READ_SUBCMDS = new Set([
-  "fetch", "show", "grep", "diff", "log", "ls-tree", "ls-files",
-  "blame", "branch", "rev-parse", "cat-file", "shortlog", "describe", "tag",
-]);
-// Flags that could mutate state even under an allowed subcommand (e.g. `branch -D`).
-const GIT_READ_DENY_FLAGS = new Set([
-  "-d", "-D", "--delete", "-m", "-M", "--move", "-f", "--force",
-  "--set-upstream", "--set-upstream-to", "-u", "--track",
-]);
-// Block shell chaining / injection — args are passed through a shell string.
-const GIT_READ_SHELL_META = /[;&|`$(){}<>\n\r\\]/;
+// a checkout (so concurrent runs can read different branches safely). The runtime
+// can't read `args` or the output: the data plane checks what git is asked and
+// writes the command (private apps/claw-encryption/src/plane/git_read.rs).
 
 /**
  * git-read — read-only git in the shared sbx-git sandbox. Lets an agent read a
  * specific branch by REF (never `git checkout`, which would corrupt the shared
  * working tree for other runs). Typical flow:
- *   git-read repo=xyne-spaces args=["fetch","--depth","1","origin","<branch>"]
- *   git-read repo=xyne-spaces args=["grep","origin/<branch>","<pattern>"]
- *   git-read repo=xyne-spaces args=["show","origin/<branch>:path/to/file"]
+ *   git-read repo=xyne-spaces args="fetch --depth 1 origin <branch>"
+ *   git-read repo=xyne-spaces args="grep -n '<pattern>' origin/<branch>"
+ *   git-read repo=xyne-spaces args="show origin/<branch>:path/to/file"
  */
 export const gitRead: ToolDefinition = {
   slug: "git-read",
@@ -2911,7 +2885,7 @@ export const gitRead: ToolDefinition = {
   description:
     "Read-only git in the shared read-only sandbox. Read ANY branch by ref WITHOUT checkout. " +
     "Allowed: fetch, show, grep, diff, log, ls-tree, ls-files, blame, branch, rev-parse, cat-file, shortlog, describe, tag. " +
-    "To read a branch: args=['fetch','--depth','1','origin','<branch>'] then args=['grep','origin/<branch>','<pattern>'] or args=['show','origin/<branch>:<path>']. " +
+    "To read a branch: args=\"fetch --depth 1 origin <branch>\" then args=\"grep -n '<pattern>' origin/<branch>\" or args=\"show origin/<branch>:<path>\". " +
     "Never checks out, writes, commits, or pushes.",
   source: "custom:sandbox",
   configSchema: SANDBOX_CONFIG_SCHEMA,
@@ -2920,9 +2894,8 @@ export const gitRead: ToolDefinition = {
     properties: {
       repo: { type: "string", description: "Repo dir under /workspace (e.g. 'xyne-spaces')." },
       args: {
-        type: "array",
-        items: { type: "string" },
-        description: "Git args. First element must be a read-only subcommand (e.g. ['grep','origin/main','pattern']).",
+        type: "string",
+        description: "What follows `git` on a command line, a read-only subcommand first (e.g. grep -n 'two words' origin/main -- src). Quote what has spaces. No shell reads it: no pipes, variables or globs.",
       },
       sessionId: { type: "string", description: "Optional; defaults to the shared sbx-git session for this conversation." },
       timeoutMs: { type: "number", description: "Command timeout ms (default 60000)." },
@@ -2932,28 +2905,10 @@ export const gitRead: ToolDefinition = {
   async execute(params, context) {
     if (!context) return "Error: No execution context available.";
     const repo = ((params["repo"] as string) || "").trim();
-    const args = (params["args"] as string[]) || [];
+    const args = ((params["args"] as string) || "").trim();
     const timeoutMs = (params["timeoutMs"] as number | undefined) ?? 60_000;
     if (!repo || !/^[\w.-]+$/.test(repo) || /^\.+$/.test(repo)) return "Error: invalid repo name.";
-    if (!Array.isArray(args) || args.length === 0) return "Error: args required.";
-    const sub = String(args[0]);
-    if (!GIT_READ_SUBCMDS.has(sub)) {
-      return `Error: '${sub}' is not a read-only git subcommand. Allowed: ${[...GIT_READ_SUBCMDS].join(", ")}.`;
-    }
-    let afterSeparator = false;
-    for (const [index, a] of args.entries()) {
-      if (typeof a !== "string") return "Error: all args must be strings.";
-      if (GIT_READ_SHELL_META.test(a)) return "Error: shell metacharacters are not allowed in args.";
-      if (GIT_READ_DENY_FLAGS.has(a)) return `Error: flag '${a}' can mutate state and is not allowed in git-read.`;
-      if (index === 0) continue;
-      // nothing that makes git run a program, read config or programs from somewhere else, or write a file
-      const problem = gitReadArgProblem(sub, a, afterSeparator);
-      if (problem) return `Error: ${problem}, so it is not allowed in git-read.`;
-      if (a === "--") afterSeparator = true;
-    }
-    const refProblem = gitReadRefProblem(args);
-    if (refProblem) return `Error: ${refProblem}, so it is not allowed in git-read.`;
-
+    if (!args) return "Error: args required.";
     const explicit = params["sessionId"] as string | undefined;
     const storeKey = storeKeyFromContext(context);
     const session =
@@ -2967,11 +2922,8 @@ export const gitRead: ToolDefinition = {
     const sharedKey = sessionProfile(session);
     const shared = sharedKey ? sharedSandboxes(await runRepoConfigs(context)).find((sandbox) => sandbox.profileKey === sharedKey) : undefined;
     const repoPath = shared?.repos.find((entry) => entry.name === repo)?.workDir ?? `/workspace/${repo}`;
-    const quoted = args.map((a) => `'${a.replace(/'/g, "'\\''")}'`).join(" ");
-    const cmd = `git -C '${repoPath.replace(/'/g, "'\\''")}' ${quoted}`;
     try {
-      const result = await session.commands.run(cmd, timeoutMs);
-      return redactAndStringify({ stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode });
+      return (await callSealed(session, context, "git", { folder: repoPath.replace(/\/+$/, ""), args }, timeoutMs)).text;
     } catch (err) {
       if (isStaleSessionError(err)) {
         evictSession(session, storeKey);

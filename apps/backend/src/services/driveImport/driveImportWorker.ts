@@ -15,7 +15,6 @@ import {
   maybeNotifyCollectionIngestionCompleteByCollection,
 } from '@/services/collectionIngestionNotifier';
 import { config } from '@/config/env';
-import { redisTlsOptions } from '@/services/redisTls';
 import { runDriveImportJob } from '@/bypassAcl/collectionServices';
 
 /**
@@ -91,7 +90,7 @@ function getQueue(): Bull.Queue<DriveImportJobData> {
         port: config.redis.port,
         maxRetriesPerRequest: 3,
         ...(config.redis.password && { password: config.redis.password }),
-        ...(config.redis.tls && { tls: redisTlsOptions() }),
+        ...(config.redis.tls && { tls: { rejectUnauthorized: false } }),
       },
     });
   }

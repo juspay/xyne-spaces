@@ -21,7 +21,6 @@ import * as visualize from "./visualize/index.js";
 import * as webSearch from "./web-search/index.js";
 import * as deepResearch from "./deep-research/index.js";
 import * as generateImage from "./generate-image/index.js";
-import * as fillPdfForm from "./fill-pdf-form/index.js";
 import * as postmanSbx from "./postman-sbx/index.js";
 import * as todo from "./todo/index.js";
 import * as orchestrator from "./orchestrator/index.js";
@@ -182,18 +181,8 @@ register(generateImage.generateImageTool);
 
 // create-pdf / edit-pdf are NOT registered (2026-09-26), same reasoning as
 // create-ppt above: the sandbox builds PDFs (reportlab, pandoc, LibreOffice)
-// and delivers them, without a bespoke doc-JSON round trip.
-//
-// fill-pdf-form / inspect-pdf-form below are deliberately KEPT — they are not
-// document *creation*. They fill an AcroForm PDF the user attached or an admin
-// uploaded as a skill file, which is a different job from "make me a PDF".
-
-// Register fill-pdf-form tools — work with AcroForm fillable PDFs the
-// agent has access to (admin-uploaded as Skill files, OR user-attached in
-// the @mention). inspect-pdf-form discovers field names; fill-pdf-form
-// substitutes values + posts the filled PDF as an attachment.
-register(fillPdfForm.inspectPdfForm);
-register(fillPdfForm.fillPdfForm);
+// and delivers them, without a bespoke doc-JSON round trip. Fillable PDFs are
+// filled there too (sandbox-copy-in brings in a skill's or attached file).
 
 // get-agent-runs (custom:system) DEREGISTERED 2026-07-15: it returned
 // cross-user run history — task text + user emails — to ANY agent without
@@ -253,7 +242,7 @@ register(sandbox.gitRead);
 register(videoExplainer.createVideoExplainer);
 register(recordSkill.analyzeSkillRecording);
 
-// Register sandbox-pw tools (browser via @playwright/mcp through sandbox-router-test)
+// Register sandbox-pw tools (the sandbox's browser, through its Playwright MCP server)
 for (const t of sandboxPw.SANDBOX_PW_TOOLS) register(t);
 
 

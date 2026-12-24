@@ -293,8 +293,6 @@ const envSchema = Joi.object({
   SCREEN_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(30),
   FCM_PROJECT_ID: Joi.string().allow('').default(''),
   FCM_SERVICE_ACCOUNT_BASE64: Joi.string().allow('').default(''),
-  FCM_PROJECT_ID_NEW: Joi.string().allow('').default(''),
-  FCM_SERVICE_ACCOUNT_BASE64_NEW: Joi.string().allow('').default(''),
   APNS_KEY_ID: Joi.string().allow('').default(''),
   APNS_TEAM_ID: Joi.string().allow('').default(''),
   APNS_BUNDLE_ID: Joi.string().allow('').default(''),
@@ -797,8 +795,8 @@ const envSchema = Joi.object({
   REDIS_PORT: Joi.number().integer().min(1).max(65535).default(6379),
   REDIS_PASSWORD: Joi.string().allow('').default(''),
   REDIS_TLS: Joi.boolean().default(false),
-  // Path of the CA file that signed the Redis server certificate. Set: the certificate is checked against it.
-  REDIS_TLS_CA_FILE: Joi.string().allow('').default(''),
+  REDIS_IAM_AUTH: Joi.boolean().default(false),
+  REDIS_TLS_CA: Joi.string().allow('').default(''),
   DATA_SOURCE_ALLOW_PRIVATE_HOSTS: Joi.boolean().default(false),
   // 'shadow' records what archive inspection would refuse without blocking it;
   // 'enforce' blocks it. Start in shadow, switch to enforce once the logs are clean.
@@ -1277,8 +1275,6 @@ export const config = {
   fcm: {
     projectId: envVars.FCM_PROJECT_ID,
     serviceAccountBase64: envVars.FCM_SERVICE_ACCOUNT_BASE64,
-    projectIdNew: envVars.FCM_PROJECT_ID_NEW,
-    serviceAccountBase64New: envVars.FCM_SERVICE_ACCOUNT_BASE64_NEW,
   },
   apns: {
     keyId: envVars.APNS_KEY_ID,
@@ -1714,7 +1710,8 @@ export const config = {
     port: envVars.REDIS_PORT as number,
     password: envVars.REDIS_PASSWORD as string,
     tls: envVars.REDIS_TLS as boolean,
-    tlsCaFile: envVars.REDIS_TLS_CA_FILE as string,
+    iamAuth: envVars.REDIS_IAM_AUTH as boolean,
+    tlsCa: envVars.REDIS_TLS_CA as string,
   },
   dataSource: {
     allowPrivateHosts: envVars.DATA_SOURCE_ALLOW_PRIVATE_HOSTS as boolean,

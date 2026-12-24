@@ -89,6 +89,12 @@ def test_the_browser_port_takes_a_longer_token(sent):
     assert http.get("/x", headers=headers(port=9223, life=12 * 3600)).status_code == 200
 
 
+def test_a_browser_tool_call_reaches_the_mcp_server(sent):
+    assert http.post("/mcp", headers=headers(port=8931), content=b"{}").status_code == 200
+    assert str(sent[0].url) == "http://box-1.sandboxes.svc.cluster.local:8931/mcp"
+    assert sent[0].headers["host"] == "127.0.0.1:8931"
+
+
 OTHER = ec.generate_private_key(ec.SECP256R1())
 NOW = int(time.time())
 
@@ -107,6 +113,7 @@ NOW = int(time.time())
     (401, headers(iat=NOW - 200, exp=NOW - 100)),
     (401, headers(life=3600)),
     (401, headers(port=9223, life=13 * 3600)),
+    (401, headers(port=8931, life=3600)),
     (403, headers(ns="other")),
     (403, headers(port=5432)),
     (400, headers(sandbox="box-1.other.svc/")),

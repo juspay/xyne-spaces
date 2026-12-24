@@ -195,7 +195,7 @@ export function AgentToolsTabV2({
   // lists below would otherwise read as "no tools" for both.
   const palette = (agent.config?.['tools'] as { openPalette?: unknown } | undefined)?.openPalette;
   const nothingSelected =
-    [saved.subagents, saved.direct, saved.custom, saved.gateway, saved.callableAgents].every(
+    [saved.subagents, saved.direct, saved.custom, saved.callableAgents].every(
       list => list.length === 0,
     ) &&
     palette !== 'read' &&

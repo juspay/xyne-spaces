@@ -86,10 +86,10 @@ export const QuickDmComposer: React.FC<QuickDmComposerProps> = ({ target, onSent
     (_plainText: string, html: string, files: File[]): void => {
       const senderId = user?.id;
       if (!senderId) return;
-      // Close immediately and send in the background. InputBox select-alls the message
-      // then awaits this callback, so awaiting the API calls here would leave the
-      // message sitting selected (grey) with a spinner until they finish. Optimistic
-      // send keeps `/chat` snappy; a toast reports failure.
+      // Close immediately and send in the background. InputBox awaits this callback,
+      // so awaiting the API calls here would leave the message sitting in the composer
+      // with a spinner until they finish. Optimistic send keeps `/chat` snappy; a toast
+      // reports failure.
       onSent();
       void (async () => {
         try {

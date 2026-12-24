@@ -57,8 +57,6 @@ interface McpToolInfo {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: Record<string, unknown>;
-  readonly serviceName?: string;
-  readonly backendId?: string;
   readonly selectionKey?: string;
   /** claw-auth says this tool cannot mutate — see the propagation below. */
   readonly readOnly?: boolean;
@@ -270,6 +268,9 @@ function clawUserHeaders(clawUserId: string | undefined): Record<string, string>
   return clawUserId ? { [CLAW_USER_HEADER]: clawUserId } : {};
 }
 
+/** For the model to pass on: someone else's connection no org admin granted this agent. */
+const NOT_GRANTED = "This agent isn't allowed to use this connection yet (credential-not-granted). An org admin can allow it in Claw, under Access requests.";
+
 function isCredentialRejection(status: number): boolean {
   return status === 401 || status === 403;
 }
@@ -373,7 +374,7 @@ export async function loadMcpToolsForUser(
       // replaced here, before the call.
       if (!acceptsFiles) sealArgsFor(safeName, parameters);
       const baseDescription = mcpTool.description || `Tool ${mcpTool.name} from ${displayName}`;
-      const definition: ToolDefinition & { serviceName?: string; backendId?: string; selectionKey?: string; mcpToolName?: string; serverToolKey?: string; isWriteTool?: boolean } = {
+      const definition: ToolDefinition & { selectionKey?: string; mcpToolName?: string; serverToolKey?: string; isWriteTool?: boolean } = {
         name: safeName,
         mcpToolName: mcpTool.name,
         serverToolKey: toolKey,
@@ -386,12 +387,6 @@ export async function loadMcpToolsForUser(
         // so `false` narrows nothing that was previously wide.
         ...(mcpTool.readOnly === true ? { isWriteTool: false } : {}),
         label: `${displayName}/${mcpTool.name}`,
-        ...(typeof mcpTool.serviceName === "string" && mcpTool.serviceName.length > 0
-          ? { serviceName: mcpTool.serviceName }
-          : {}),
-        ...(typeof mcpTool.backendId === "string" && mcpTool.backendId.length > 0
-          ? { backendId: mcpTool.backendId }
-          : {}),
         ...(typeof mcpTool.selectionKey === "string" && mcpTool.selectionKey.length > 0
           ? { selectionKey: mcpTool.selectionKey }
           : {}),
@@ -453,7 +448,7 @@ export async function loadMcpToolsForUser(
           } catch (err) {
             if (err instanceof ToolCallRefused) {
               if (isCredentialRejection(err.status)) onConnectorBlocked?.(server.serverType, err.status);
-              throw new McpAuthServiceError(err.message, err.status);
+              throw new McpAuthServiceError(err.message === "credential-not-granted" ? NOT_GRANTED : err.message, err.status);
             }
             throw err;
           }

@@ -10,7 +10,6 @@ import {
   type OrchestratorOptions,
 } from '@xyne/orchestrator';
 import { config } from '@/config/env';
-import { redisTlsOptions } from '@/services/redisTls';
 import { indexesBehindEncryption } from '@/services/encryption/transformForRecipient';
 import { logger } from '@/utils/logger';
 import {
@@ -174,7 +173,7 @@ function redisConnection(): OrchestratorOptions['connection'] {
     connection.password = config.redis.password;
   }
   if (config.redis.tls) {
-    connection.tls = redisTlsOptions();
+    connection.tls = { rejectUnauthorized: false };
   }
   return connection;
 }
