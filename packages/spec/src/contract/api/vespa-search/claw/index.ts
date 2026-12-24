@@ -35,6 +35,17 @@ export const clawVespaHitFields = z
   })
   .partial();
 
+/** Text searched for, `min` to `max` characters when readable; sealed, its ciphertext (up to 3 bytes a character, in base64). */
+const searchWords = (max: number, min = 0) =>
+  unreadableString(
+    z
+      .string()
+      .trim()
+      .min(min)
+      .max(max * 6 + 100)
+      .refine((value) => value.startsWith('ENC:') || value.length <= max, `at most ${max} characters`),
+  );
+
 const clawVespaHit = z.object({ relevance: z.number(), fields: clawVespaHitFields });
 const countBucket = z.object({ key: z.number(), count: z.number() });
 // Terms are answered by their position in the request: an answer never repeats a string the
@@ -277,9 +288,10 @@ export const claw = route('/claw', {
     method: 'POST',
     path: '/brain/search',
     body: z.object({
-      keywords: z.string().trim().min(1).max(500),
-      /** One sentence of what is wanted, embedded for the vector half; the keywords when absent. */
-      meaning: z.string().trim().max(2000).optional(),
+      /** The words searched for: Claw's data plane seals them, and only the Vespa gateway opens them. */
+      keywords: searchWords(500, 1),
+      /** One sentence of what is wanted, embedded for the vector half; the keywords when absent. Sealed as they are. */
+      meaning: searchWords(2000).optional(),
       /** A folder's docId or path: only pages and sources in it or its subfolders. */
       folder: z.string().trim().min(1).max(500).optional(),
       limit: z.number().int().min(1).max(20).optional(),
@@ -290,6 +302,7 @@ export const claw = route('/claw', {
       seen: z.array(brainDocId).max(100).optional(),
       scope: brainScope.optional(),
     }),
+    sourceToDerived: { keywords: {}, meaning: {} },
     response: z.object({
       success: z.literal(true),
       /** The folder searched, by docId; null for the whole brain. */
