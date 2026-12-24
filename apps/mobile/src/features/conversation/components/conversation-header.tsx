@@ -149,7 +149,9 @@ function ConversationHeaderRoot({
             {({ pressed }) => (
               // Only the arrow dims: iOS draws its glass wrong under a fade.
               <HeaderGlass>
-                <View style={pressed && styles.pressed}>
+                {/* Kept mounted: on Android a view that appears on press can land after the screen
+                    starts closing, and moving the arrow into it then crashes. */}
+                <View collapsable={false} style={pressed && styles.pressed}>
                   <ArrowLeft size={CONVERSATION_HEADER_BACK_SIZE} color={foreground} />
                 </View>
               </HeaderGlass>
