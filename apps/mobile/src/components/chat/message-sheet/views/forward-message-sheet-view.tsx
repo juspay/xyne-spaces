@@ -150,7 +150,7 @@ const ActionBar = ({
 }): ReactElement => {
   const { theme } = useUniwind();
   const isDark = theme === 'dark';
-  const { accentBg: ctaBg } = useBubbleAccent();
+  const { accentBg: ctaBg, accentFg: ctaFg } = useBubbleAccent();
 
   const primaryTextColor = useCSSVariable('--color-primary-bg') as string;
   const foregroundColor = useCSSVariable('--color-foreground') as string;
@@ -202,15 +202,18 @@ const ActionBar = ({
 
       <Pressable
         accessibilityRole='button'
+        accessibilityLabel='Forward'
+        accessibilityState={{ disabled: !canSubmit }}
         onPress={onSubmit}
         disabled={!canSubmit}
+        hitSlop={8}
         className={cn(
           'items-center rounded-full p-3',
-          canSubmit ? 'active:opacity-90' : 'opacity-50',
-          isSubmitting ? 'opacity-50' : '',
+          canSubmit && !isSubmitting ? 'active:opacity-90' : 'opacity-50',
         )}
+        style={{ backgroundColor: ctaBg }}
       >
-        <Check size={22} color='#fff' />
+        <Check size={22} color={ctaFg} strokeWidth={2.5} />
       </Pressable>
     </View>
   );
