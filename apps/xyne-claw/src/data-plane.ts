@@ -49,6 +49,8 @@ const PROOF_TYP = "xyne-claw-run-proof+jwt";
 const PROOF_LIFETIME_SECONDS = 30;
 const CALL_TIMEOUT_MS = 10_000;
 const LONG_CALL_TIMEOUT_MS = 60_000;
+/** Well under the data plane's lease (LEASE_SECONDS, 120): how often a run with no call of its own makes one. */
+const KEEPALIVE_MS = 30_000;
 /** The model APIs the data plane serves (src/plane/llm.rs `Api`). */
 type DataPlaneApi = Extract<KnownApi, "anthropic-messages" | "openai-completions" | "openai-responses" | "openai-codex-responses">;
 /** Each API by the shim path pi calls. Must match the data plane's `llm` paths. */
@@ -209,6 +211,10 @@ export interface DataPlaneRun {
   replyArgs: Set<string>;
   /** Whether the run may push from a sandbox (sandbox/may-push); asked at most once, when it first matters. */
   push: RunPush;
+  /** When the run last signed a call to the data plane (ms): each one renews its lease. */
+  provedAt: number;
+  /** Renews the lease while the run waits on something else, like a sandbox starting. */
+  keepalive?: NodeJS.Timeout;
 }
 
 const runsByHandle = new Map<string, DataPlaneRun>();
@@ -228,11 +234,12 @@ export function requireRun(): DataPlaneRun {
 const b64url = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-function proof(runId: string, path: string, body: string): string {
+function proof(run: DataPlaneRun, path: string, body: string): string {
+  run.provedAt = Date.now();
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: "ES256", typ: PROOF_TYP };
   const payload = {
-    run: runId,
+    run: run.runId,
     htm: "POST",
     htu: path,
     bh: createHash("sha256").update(body).digest("base64url"),
@@ -249,7 +256,7 @@ function dataPlaneHeaders(path: string, body: string, run: DataPlaneRun | undefi
   return {
     "content-type": "application/json",
     ...serviceAuthHeaders("POST", path, { aud: "xyne-claw-data-plane" }),
-    ...(run ? { [PROOF_HEADER]: proof(run.runId, path, body) } : {}),
+    ...(run ? { [PROOF_HEADER]: proof(run, path, body) } : {}),
   };
 }
 
@@ -363,8 +370,10 @@ async function claimDataPlaneRun(sessionId: string, sessionToken: string, stop?:
     sealArgs: new Map(),
     replyArgs: new Set(),
     push: runPush(sessionId, () => op(run, "/v1/sandbox/may-push", {}, z.unknown())),
+    provedAt: Date.now(),
   };
   runsByHandle.set(run.handle, run);
+  run.keepalive = setInterval(() => void keepAlive(run), KEEPALIVE_MS).unref();
   log.info(`[data-plane] claimed run session=${sessionId}`);
   return run;
 }
@@ -378,8 +387,18 @@ export function sealSandboxClaim(run: DataPlaneRun, request: SealForClaimRequest
   return op(run, "/v1/sandbox/seal-for-claim", request, z.unknown());
 }
 
+/**
+ * Renew the run's lease unless a call just did. Any call with the run's proof renews it;
+ * may-push takes no input and changes nothing.
+ */
+async function keepAlive(run: DataPlaneRun): Promise<void> {
+  if (Date.now() - run.provedAt < KEEPALIVE_MS) return;
+  await op(run, "/v1/sandbox/may-push", {}, z.unknown()).catch((err) => log.warn(`[data-plane] keepalive session=${run.sessionId}: ${errorText(err)}`));
+}
+
 /** End the run at the data plane and forget it here (best effort: it also expires). */
 async function endDataPlaneRun(run: DataPlaneRun): Promise<void> {
+  clearInterval(run.keepalive);
   runsByHandle.delete(run.handle);
   run.cards.clear();
   await op(run, "/v1/runs/end", {}, z.unknown()).catch((err) => log.warn(`[data-plane] end session=${run.sessionId}: ${errorText(err)}`));
