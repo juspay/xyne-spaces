@@ -23,8 +23,8 @@ export const internal = route('/internal', {
   /**
    * The encryption service's check before it uses or deletes registered transit keys: which of these
    * workspace logins (`auth_session_workspace_access` ids, the JWT `wsa`) are gone or expired. Only the
-   * ids answered may lose their key; the rest are live logins. `x-s2s-key` must be ENC_S2S_KEY (the
-   * controller's check).
+   * ids answered may lose their key; the rest are live logins. Only the encryption service's signed
+   * service assertion for this body is accepted (the controller's check).
    */
   deadTransitKeyOwners: {
     method: 'POST',
@@ -36,7 +36,8 @@ export const internal = route('/internal', {
   },
   /**
    * Whether `workspaceAccessId` (an `auth_session_workspace_access` id, the JWT `wsa`) is a live
-   * login of `workspaceId`. `x-s2s-key` must be ENC_S2S_KEY (the controller's check).
+   * login of `workspaceId`. Only the encryption service's signed service assertion for this body is
+   * accepted (the controller's check).
    */
   transitKeyOwnerInWorkspace: {
     method: 'POST',
@@ -50,6 +51,18 @@ export const internal = route('/internal', {
     path: '/twin-reply-draft',
     body,
     response: z.object({ ok: z.literal(true) }),
+  },
+  /**
+   * A canvas's CanvasContentKey for claw-auth, as a grant sealed to claw-auth's own key (role `claw-auth`
+   * in the encryption service's service_keys): the backend asks the encryption service and relays the
+   * grant, which it can't open. claw-auth never calls the encryption service itself. 404
+   * `CANVAS_KEY_NOT_FOUND`: the canvas has no key.
+   */
+  clawCanvasKey: {
+    method: 'POST',
+    path: '/claw-canvas-key',
+    body: z.object({ workspaceId: z.string().min(1), canvasId: z.string().min(1) }),
+    response: z.object({ grant: z.string(), keyVersion: z.number() }),
   },
   /** Whether `conversationId` exists and `userId` may access it (Claw, before binding a session). */
   conversationAccess: {

@@ -162,7 +162,7 @@ export type SealCallStorageKeyInput = {
  * carries all three and can open none.
  */
 export type TranscriptionSession = {
-  /** The call key, for the media service's pinned key (PROXY_MEDIA_CLIENT_KEYS). */
+  /** The call key, for the media service's pinned key (`media` row of service_keys). */
   mediaKey: string;
   /** `STT_TARGET`, sealed for the egress proxy and this call. */
   sttTarget: string;
@@ -370,10 +370,10 @@ export type TransitKeyOwner =
 export type TransitCaller = {
   /**
    * A pinned client: the ingress or egress proxy (Xyne Apps traffic), the Xyne egress recording
-   * a call (PROXY_RECORDING_CLIENT_KEYS), the transcription agent (PROXY_TRANSCRIPTION_CLIENT_KEYS),
-   * the voice agent, Xyne Colleague (PROXY_VOICE_AGENT_CLIENT_KEYS), Claw's data plane for a
+   * a call (`recording` row of service_keys), the transcription agent (`transcription` row of service_keys),
+   * the voice agent, Xyne Colleague (`voice-agent` row of service_keys), Claw's data plane for a
    * Claw agent's token that asks (claw/agentApps.ts), or the Vespa encryption gateway as the
-   * recipient of index documents (PROXY_VESPA_GATEWAY_CLIENT_KEYS; `transformResponse`, and
+   * recipient of index documents (`vespa-gateway` row of service_keys; `transformResponse`, and
    * `transformRequest` with operation vespaGateway.twins for the twins it seals back).
    * The encryption service then uses its apps server keys and the key pinned for this role and
    * version, and refuses an `authToken` alongside it.
@@ -411,8 +411,9 @@ export type WrappedKey = { wrappedKey: string };
 /** CanvasContentKey `{"canvasId","key"}` transit-encrypted to the `authToken` session's key; `null`: the canvas has none. */
 export type OpenCanvasContentKeyResult = { wrappedKey: string | null };
 
-export type GrantCanvasKeyToIngressInput = { workspaceId: string; canvasId: string; version: number };
-/** Wrapped to the ingress proxy's pinned key: the backend relays it and cannot open it. */
+/** `role`: whose pinned key the grant is sealed to (the ingress proxy, or claw-auth); `version`: the ingress proxy's key version. */
+export type GrantCanvasKeyInput = { workspaceId: string; canvasId: string; role: 'ingress' | 'claw-auth'; version?: number };
+/** Wrapped to a pinned service's key (the ingress proxy, claw-auth): the backend relays it and cannot open it. */
 export type CanvasProxyGrant = { canvasId: string; grant: string; keyVersion: number };
 
 export type OpenCanvasContentKeyInput = {
@@ -777,8 +778,11 @@ export interface EncryptionProvider {
    * `authToken`. The backend can't open it.
    */
   openCanvasContentKey(input: OpenCanvasContentKeyInput): Promise<OpenCanvasContentKeyResult>;
-  /** The ingress proxy's `canvas/service-key` grant, sent with `canvasRefs` in a reply; `null`: the canvas has no key. */
-  grantCanvasKeyToIngress(input: GrantCanvasKeyToIngressInput): Promise<CanvasProxyGrant | null>;
+  /**
+   * A `canvas/service-key` grant sealed to a pinned service's key: the ingress proxy's (sent with `canvasRefs` in a
+   * reply) or claw-auth's (`/internal/claw-canvas-key`). `null`: the canvas has no key.
+   */
+  grantCanvasKey(input: GrantCanvasKeyInput): Promise<CanvasProxyGrant | null>;
   /** Enc's compose-batch in canvas mode: all canvas content in and out, never plaintext back. Never makes a key. */
   composeCanvas<T extends ComposeCanvasItem>(input: ComposeCanvasInput<T>): Promise<ComposeCanvasAnswer<T>>;
   /** A keyed canvas's markdown as transit ciphertext for Claw (see CanvasMarkdownForClawInput). */
