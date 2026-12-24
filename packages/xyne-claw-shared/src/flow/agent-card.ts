@@ -130,7 +130,6 @@ export type AgentDraftPhase = 'pending' | 'created' | 'rejected' | 'superseded';
 export interface AgentToolSelection {
   subagents?: string[];
   direct?: string[];
-  gateway?: string[];
   custom?: string[];
   callableAgents?: string[];
 }

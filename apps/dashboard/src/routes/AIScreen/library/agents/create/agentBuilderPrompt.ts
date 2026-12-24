@@ -68,7 +68,6 @@ function draftSummary(draft: WizardState): string[] {
     ...draft.tools.subagents,
     ...draft.tools.direct,
     ...draft.tools.custom,
-    ...draft.tools.gateway,
   ];
   return [
     '[Agent draft — the user is building this right now. It has NOT been created.]',
@@ -85,7 +84,6 @@ function toolNames(state: WizardState): string[] {
     ...state.tools.subagents,
     ...state.tools.direct,
     ...state.tools.custom,
-    ...state.tools.gateway,
   ];
 }
 

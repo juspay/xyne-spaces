@@ -1,4 +1,3 @@
-import { parseGatewaySource } from '@/components/ClawAgents/gatewayKeys';
 import { deriveMcpCategory, type AgentCategoryId } from '@/services/claw/agentCategory';
 import type { McpServer } from '@/services/claw/clawMcpTypes';
 import type {
@@ -18,7 +17,6 @@ export interface McpCatalogEntry {
   tools: IntegrationToolEntry[];
   server: McpServer | undefined;
   category: AgentCategoryId;
-  isGateway: boolean;
   scope: McpScope;
   selectable: boolean;
 }
@@ -67,23 +65,21 @@ export function buildMcpCatalog(
   const serverByType = new Map(servers.map(server => [server.type, server]));
 
   return availableTools.integrations
-    .filter(integration => integration.kind === 'mcp' || integration.kind === 'gateway')
+    .filter(integration => integration.kind === 'mcp')
     .map(integration => {
-      const isGateway = integration.kind === 'gateway';
       const server = serverByType.get(integration.slug);
       const tools = [...integration.readTools, ...integration.writeTools];
       return {
         slug: integration.slug,
         label: integration.label,
         description: server?.description ?? '',
-        iconType: isGateway ? '' : integration.slug,
+        iconType: integration.slug,
         usageCount: integration.usageCount,
         tools,
         server,
         category: server ? deriveMcpCategory(server) : 'other',
-        isGateway,
         // Spaces has no connector to list: every run has it.
-        scope: server || isGateway ? connectorScope(server) : 'built-in',
+        scope: server ? connectorScope(server) : 'built-in',
         selectable: tools.length > 0,
       };
     });
@@ -92,11 +88,10 @@ export function buildMcpCatalog(
 /**
  * The `tools.direct` key for one tool, server-scoped as claw v3 writes it
  * (`<serverType>__<tool>`): `xyne-spaces` and `xyne-spaces-app-tools` publish
- * the same tool names, so a bare name would grant both. Gateway slugs already
- * carry their route.
+ * the same tool names, so a bare name would grant both.
  */
 export function toolSelectionKey(entry: McpCatalogEntry, tool: IntegrationToolEntry): string {
-  if (entry.isGateway || tool.slug.includes('__')) return tool.slug;
+  if (tool.slug.includes('__')) return tool.slug;
   return `${entry.slug}__${tool.name}`;
 }
 
@@ -109,11 +104,9 @@ function expandLegacyNames(
   const legacy = new Set(names.filter(name => direct.includes(name)));
   if (legacy.size === 0) return [...direct];
   const scoped = catalog.flatMap(entry =>
-    entry.isGateway
-      ? []
-      : entry.tools
-          .filter(tool => legacy.has(tool.name))
-          .map(tool => toolSelectionKey(entry, tool)),
+    entry.tools
+      .filter(tool => legacy.has(tool.name))
+      .map(tool => toolSelectionKey(entry, tool)),
   );
   return [...new Set([...direct.filter(key => !legacy.has(key)), ...scoped])];
 }
@@ -126,22 +119,11 @@ export function unlistedDirectKeys(
   const known = new Set(
     catalog.flatMap(entry =>
       entry.tools.flatMap(tool =>
-        entry.isGateway ? [tool.slug] : [toolSelectionKey(entry, tool), tool.name],
+        [toolSelectionKey(entry, tool), tool.name],
       ),
     ),
   );
   return selection.direct.filter(key => !known.has(key));
-}
-
-function gatewayServiceOf(entry: McpCatalogEntry): string | null {
-  if (!entry.isGateway) return null;
-  return parseGatewaySource(entry.slug)?.serviceName ?? null;
-}
-
-function gatewayKeysForService(catalog: readonly McpCatalogEntry[], serviceName: string): string[] {
-  return catalog.flatMap(entry =>
-    gatewayServiceOf(entry) === serviceName ? entry.tools.map(tool => tool.slug) : [],
-  );
 }
 
 export function isToolSelected(
@@ -151,9 +133,7 @@ export function isToolSelected(
 ): boolean {
   if (selection.direct.includes(toolSelectionKey(entry, tool))) return true;
   // A legacy bare name grants the tool on every server that publishes it.
-  if (!entry.isGateway) return selection.direct.includes(tool.name);
-  const service = gatewayServiceOf(entry);
-  return !!service && (selection.gateway ?? []).includes(service);
+  return selection.direct.includes(tool.name);
 }
 
 export function selectedTools(
@@ -178,41 +158,17 @@ export function setToolsSelected(
     subagents: selection.subagents,
     direct: selection.direct,
     custom: selection.custom,
-    gateway: selection.gateway ?? [],
   };
   if (tools.length === 0) return base;
 
-  const service = gatewayServiceOf(entry);
-  if (!service) {
-    const touched = new Set(tools.map(tool => toolSelectionKey(entry, tool)));
-    const direct = expandLegacyNames(
-      catalog,
-      base.direct,
-      tools.map(tool => tool.name),
-    );
-    const rest = direct.filter(key => !touched.has(key));
-    return { ...base, direct: next ? [...rest, ...touched] : rest };
-  }
-
-  const serviceKeys = gatewayKeysForService(catalog, service);
-  const serviceKeySet = new Set(serviceKeys);
-  const selected = new Set<string>(
-    base.gateway.includes(service)
-      ? serviceKeys
-      : base.direct.filter(key => serviceKeySet.has(key)),
+  const touched = new Set(tools.map(tool => toolSelectionKey(entry, tool)));
+  const direct = expandLegacyNames(
+    catalog,
+    base.direct,
+    tools.map(tool => tool.name),
   );
-  for (const tool of tools) {
-    if (next) selected.add(tool.slug);
-    else selected.delete(tool.slug);
-  }
-  return {
-    ...base,
-    gateway: base.gateway.filter(candidate => candidate !== service),
-    direct: [
-      ...base.direct.filter(key => !serviceKeySet.has(key)),
-      ...serviceKeys.filter(key => selected.has(key)),
-    ],
-  };
+  const rest = direct.filter(key => !touched.has(key));
+  return { ...base, direct: next ? [...rest, ...touched] : rest };
 }
 
 export function enableEntry(

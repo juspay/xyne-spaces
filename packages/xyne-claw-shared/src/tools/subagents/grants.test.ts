@@ -21,11 +21,10 @@ describe("findUnusedGrants", () => {
     subagents: ["spaces", "grafana"],
     direct: ["spaces-create-ticket"],
     custom: ["web-search", "deep-research"],
-    gateway: ["jira-gateway"],
   };
 
   it("reports only grants that no observed tool exercised", () => {
-    const unused = findUnusedGrants(cfg, ["spaces__spaces-search", "spaces-create-ticket", "web-search", "jira-gateway__create_issue"]);
+    const unused = findUnusedGrants(cfg, ["spaces__spaces-search", "spaces-create-ticket", "web-search"]);
     expect(unused).toEqual([
       { kind: "subagents", grant: "grafana" },
       { kind: "custom", grant: "deep-research" },

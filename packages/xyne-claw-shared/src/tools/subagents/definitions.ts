@@ -1655,8 +1655,6 @@ export interface AgentToolsConfig {
   direct?: string[];
   /** Which custom tools to include by slug (e.g. "query-codebase") */
   custom?: string[];
-  /** Which MCP gateway services are enabled for this agent (e.g. "jira-gateway") */
-  gateway?: string[];
 }
 
 /**
@@ -1667,7 +1665,15 @@ export interface AgentToolsConfig {
 export function parseToolsConfig(agentConfig: Record<string, unknown> | null | undefined): AgentToolsConfig | undefined {
   const tools = (agentConfig as Record<string, unknown> | null | undefined)?.["tools"];
   if (!tools || typeof tools !== "object") return undefined;
-  return tools as AgentToolsConfig;
+  const selection = tools as AgentToolsConfig & { gateway?: unknown };
+  const direct = Array.isArray(selection.direct)
+    ? selection.direct.filter((key) => typeof key === "string" && !key.startsWith("gateway:"))
+    : undefined;
+  if (!("gateway" in selection) && direct?.length === selection.direct?.length) return selection;
+  const current = { ...selection };
+  delete current.gateway;
+  if (direct) current.direct = direct;
+  return current;
 }
 
 export type AgentDelegationTier = "standard" | "orchestrator";
@@ -1705,7 +1711,7 @@ export function resolveAgentToolsConfig(
  */
 export function isEmptyToolsSelection(config: AgentToolsConfig): boolean {
   const raw = config as Record<string, unknown>;
-  const lists = ["subagents", "direct", "custom", "gateway", "callableAgents"];
+  const lists = ["subagents", "direct", "custom", "callableAgents"];
   const anyListed = lists.some((key) => Array.isArray(raw[key]) && (raw[key] as unknown[]).length > 0);
   const palette = raw["openPalette"];
   return !anyListed && palette !== "read" && palette !== "all";
@@ -1727,7 +1733,7 @@ export function grantMatchesToolName(grant: string, toolName: string): boolean {
 }
 
 /**
- * Grant entries in `config.tools` that no observed tool exercised. `subagents` and `gateway` grants
+ * Grant entries in `config.tools` that no observed tool exercised. `subagents` grants
  * name a wrapper or server, so any observed tool carrying their `<grant>__` prefix counts.
  */
 export function findUnusedGrants(
@@ -1748,7 +1754,6 @@ export function findUnusedGrants(
     grantMatchesToolName(grant, tool) || tool.toLowerCase().startsWith(`${grant.toLowerCase()}__`);
 
   scan("subagents", prefixMatch);
-  scan("gateway", prefixMatch);
   scan("direct", grantMatchesToolName);
   scan("custom", grantMatchesToolName);
   return unused;

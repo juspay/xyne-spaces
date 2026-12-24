@@ -58,7 +58,7 @@ export async function renderAgentProfileCard(
     log.info(`[agent-card] profile card skipped — no agent "${targetSlug}" in org ${id.orgId}`);
     return null;
   }
-  const catalog = await buildAvailableToolsCatalog(undefined, id.orgId);
+  const catalog = await buildAvailableToolsCatalog(id.orgId);
   const resolved = await resolveAgentCapabilities(
     toolIdsFromConfig(row.config),
     catalog,
@@ -235,7 +235,7 @@ export function agentDraftLeadIn(spec: Pick<DraftAgentSpec, "summary">): string 
  * surfaces share one validation + persistence path and cannot drift.
  */
 export async function resolveDraftCapabilities(spec: DraftAgentSpec, orgId: string, userId: string) {
-  const catalog = await buildAvailableToolsCatalog(undefined, orgId);
+  const catalog = await buildAvailableToolsCatalog(orgId);
   const callableOptions = await listCallableAgentOptions(orgId, userId, spec.slug);
   const expandedMcps = expandMcpRequests(spec.mcps, catalog);
   const resolved = await resolveAgentCapabilities(

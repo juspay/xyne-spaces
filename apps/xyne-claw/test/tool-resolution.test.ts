@@ -2,7 +2,7 @@
  * tool-resolution.test.ts — the single-derivation contract:
  *  - alias and def-less servers are first-class (the github-mcp-npx incident);
  *  - authorization matches the historical run.ts filter semantics (5-way
- *    direct match, subagent grants, custom/gateway picks, no-config = all);
+ *    direct match, subagent grants, custom picks, no-config = all);
  *  - every exclusion carries a reason; failed servers stay visible;
  *  - PARITY: fast presentation (direct ∪ catalog) ≡ allowed set.
  */
@@ -21,7 +21,6 @@ function group(serverType: string, tools: ToolDefinition[], writeTools: string[]
 const bitbucket = group("bitbucket", [tool("Bitbucket__get_pull_request"), tool("Bitbucket__create_pull_request")], ["create_pull_request"]);
 const githubNpx = group("github-mcp-npx", [tool("GitHub__search_code"), tool("GitHub__merge_pull_request")], ["merge_pull_request"]);
 const defLess = group("research-agent-mcp", [tool("Research__lookup")]);
-const gatewayGroup = group("gateway-svc", [tool("Mettle__query", { serviceName: "mettle" })]);
 
 describe("resolveTools", () => {
   it("no toolsConfig → everything allowed (backwards compatible)", () => {
@@ -53,11 +52,6 @@ describe("resolveTools", () => {
   it("individual direct pick admits a tool without its wrapper grant", () => {
     const r = resolveTools({ groups: [bitbucket], toolsConfig: { subagents: [], direct: ["Bitbucket__get_pull_request"] } });
     expect(r.allowed.map((t) => t.tool.name)).toEqual(["Bitbucket__get_pull_request"]);
-  });
-
-  it("gateway serviceName grant admits gateway tools", () => {
-    const r = resolveTools({ groups: [gatewayGroup], toolsConfig: { subagents: [], gateway: ["mettle"] } });
-    expect(r.allowed.map((t) => t.tool.name)).toEqual(["Mettle__query"]);
   });
 
   it("failed servers stay visible in servers[], report(), and hints", () => {

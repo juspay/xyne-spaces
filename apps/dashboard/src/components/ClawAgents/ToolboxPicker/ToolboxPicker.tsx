@@ -26,7 +26,6 @@ import type {
   ResearchAgentOption,
   ToolboxSelection,
 } from '@/services/claw/clawToolsTypes';
-import { parseGatewaySelectionKey, parseGatewaySource } from '../gatewayKeys';
 import { SectionCaption } from '../SectionCaption';
 
 /** Tailwind class for the risk status dot. Unknown → write (amber). */
@@ -184,7 +183,7 @@ export function ToolboxPicker({
         ? value.custom.filter(x => !slugs.includes(x))
         : [...new Set([...value.custom, ...slugs])],
     });
-  const clearAll = () => onChange({ subagents: [], direct: [], custom: [], gateway: [] });
+  const clearAll = () => onChange({ subagents: [], direct: [], custom: [] });
   const toggleSection = (key: string) =>
     setExpandedSections(prev => {
       const next = new Set(prev);
@@ -224,13 +223,7 @@ export function ToolboxPicker({
   // tools shouldn't re-suggest (matches V1's "suggest once" behavior).
   useEffect(() => {
     if (!autoSuggest || didAutoSuggest.current || !suggestContext || !availableTools) return;
-    if (
-      value.subagents.length ||
-      value.direct.length ||
-      value.custom.length ||
-      (value.gateway?.length ?? 0) > 0
-    )
-      return;
+    if (value.subagents.length || value.direct.length || value.custom.length) return;
     const intent =
       (suggestContext.systemPrompt || '').trim() || (suggestContext.description || '').trim();
     if (!intent) return;
@@ -269,16 +262,15 @@ export function ToolboxPicker({
     const customSet = new Set(value.custom);
     for (const t of availableTools.writeTools)
       if (suggestedNames.has(t.name)) directSet.add(t.name);
-    for (const [source, tools] of Object.entries(availableTools.serverTools))
+    for (const tools of Object.values(availableTools.serverTools))
       for (const t of tools)
-        if (suggestedNames.has(t.name)) directSet.add(parseGatewaySource(source) ? t.slug : t.name);
+        if (suggestedNames.has(t.name)) directSet.add(t.name);
     for (const g of availableTools.customGroups)
       for (const t of g.tools) if (suggestedNames.has(t.name)) customSet.add(t.slug);
     onChange({
       subagents: Array.from(subagentSet),
       direct: Array.from(directSet),
       custom: Array.from(customSet),
-      gateway: value.gateway ?? [],
     });
     setSuggestionApplied(true);
   };
@@ -339,13 +331,6 @@ export function ToolboxPicker({
   const activeDetail = hoveredDetail ?? pinnedDetail;
 
   const formatServerLabel = (serverType: string): string => {
-    const gatewaySource = parseGatewaySource(serverType);
-    if (gatewaySource) {
-      const serviceLabel = gatewaySource.serviceName
-        .replace(/[-_]/g, ' ')
-        .replace(/\b\w/g, c => c.toUpperCase());
-      return `${serviceLabel} (${gatewaySource.backendId})`;
-    }
     return serverType.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
   };
   const customLabel = (source: string): string =>
@@ -353,111 +338,6 @@ export function ToolboxPicker({
       .replace('custom:', '')
       .replace(/-/g, ' ')
       .replace(/\b\w/g, c => c.toUpperCase());
-
-  const selectionKeyForMcpTool = (source: string, tool: { slug: string; name: string }) =>
-    parseGatewaySource(source) ? tool.slug : tool.name;
-
-  const gatewayKeysForService = (serviceName: string): string[] =>
-    mcpEntries.flatMap(([source, tools]) => {
-      const parsed = parseGatewaySource(source);
-      return parsed?.serviceName === serviceName ? tools.map(t => t.slug) : [];
-    });
-
-  const isMcpToolSelected = (source: string, tool: { slug: string; name: string }) => {
-    const key = selectionKeyForMcpTool(source, tool);
-    if (value.direct.includes(key)) return true;
-    const gatewaySource = parseGatewaySource(source);
-    return !!gatewaySource && (value.gateway ?? []).includes(gatewaySource.serviceName);
-  };
-
-  const setGatewayToolSelection = (
-    source: string,
-    _tools: Array<{ slug: string; name: string }>,
-    tool: { slug: string; name: string },
-    next: boolean,
-  ) => {
-    const gatewaySource = parseGatewaySource(source);
-    if (!gatewaySource) {
-      toggle('direct', tool.name);
-      return;
-    }
-    const serviceKeys = gatewayKeysForService(gatewaySource.serviceName);
-    const serviceKeySet = new Set(serviceKeys);
-    const nextSelected = new Set<string>(
-      (value.gateway ?? []).includes(gatewaySource.serviceName)
-        ? serviceKeys
-        : value.direct.filter(key => serviceKeySet.has(key)),
-    );
-    if (next) nextSelected.add(tool.slug);
-    else nextSelected.delete(tool.slug);
-
-    const otherDirect = value.direct.filter(key => !serviceKeySet.has(key));
-    onChange({
-      ...value,
-      gateway: (value.gateway ?? []).filter(service => service !== gatewaySource.serviceName),
-      direct: [...otherDirect, ...serviceKeys.filter(key => nextSelected.has(key))],
-    });
-  };
-
-  const setGatewayBulkSelection = (
-    source: string,
-    tools: Array<{ slug: string; name: string }>,
-    next: boolean,
-  ) => {
-    const gatewaySource = parseGatewaySource(source);
-    if (!gatewaySource) {
-      toggleAll(
-        'direct',
-        tools.map(t => t.name),
-      );
-      return;
-    }
-    const groupKeys = tools.map(t => t.slug);
-    const groupKeySet = new Set(groupKeys);
-    const serviceKeys = gatewayKeysForService(gatewaySource.serviceName);
-    const serviceKeySet = new Set(serviceKeys);
-    const otherDirect = (value.gateway ?? []).includes(gatewaySource.serviceName)
-      ? [
-          ...value.direct.filter(key => !serviceKeySet.has(key)),
-          ...serviceKeys.filter(key => !groupKeySet.has(key)),
-        ]
-      : value.direct.filter(key => !groupKeySet.has(key));
-    onChange({
-      ...value,
-      gateway: (value.gateway ?? []).filter(service => service !== gatewaySource.serviceName),
-      direct: next ? [...otherDirect, ...groupKeys] : otherDirect,
-    });
-  };
-
-  const removeDirectSelection = (key: string) => {
-    const gatewayKey = parseGatewaySelectionKey(key);
-    if (!gatewayKey) {
-      toggle('direct', key);
-      return;
-    }
-    const serviceKeys = gatewayKeysForService(gatewayKey.serviceName);
-    const serviceKeySet = new Set(serviceKeys);
-    const nextSelected = new Set<string>(
-      (value.gateway ?? []).includes(gatewayKey.serviceName)
-        ? serviceKeys
-        : value.direct.filter(item => serviceKeySet.has(item)),
-    );
-    nextSelected.delete(key);
-    const otherDirect = value.direct.filter(item => !serviceKeySet.has(item));
-    onChange({
-      ...value,
-      gateway: (value.gateway ?? []).filter(service => service !== gatewayKey.serviceName),
-      direct: [...otherDirect, ...serviceKeys.filter(item => nextSelected.has(item))],
-    });
-  };
-
-  const selectedDirectKeys = (() => {
-    const keys = new Set(value.direct);
-    for (const gatewayService of value.gateway ?? []) {
-      for (const key of gatewayKeysForService(gatewayService)) keys.add(key);
-    }
-    return Array.from(keys);
-  })();
 
   const searchQ = toolSearch.trim().toLowerCase();
   // Category-aware search: when the query matches a category/group *label*
@@ -505,14 +385,14 @@ export function ToolboxPicker({
       onRemove: () => toggle('subagents', name),
     })),
     // value.direct holds every selected MCP-integration tool (read + write).
-    ...selectedDirectKeys.map(key => {
+    ...value.direct.map(key => {
       const info = toolInfoMap.get(key);
       return {
         label: humanizeToolName(info?.name ?? key),
         key: `d-${key}`,
         cat: 'integrations' as const,
         riskLevel: info?.riskLevel ?? ('write' as const),
-        onRemove: () => removeDirectSelection(key),
+        onRemove: () => toggle('direct', key),
       };
     }),
     ...(availableTools?.customGroups.flatMap(g =>
@@ -568,7 +448,7 @@ export function ToolboxPicker({
             key: source,
             label: formatServerLabel(source),
             dot: 'bg-emerald-500',
-            selCount: tools.filter(t => isMcpToolSelected(source, t)).length,
+            selCount: tools.filter(t => value.direct.includes(t.name)).length,
             totalCount: tools.length,
             hasDestructive: tools.some(
               t =>
@@ -716,10 +596,10 @@ export function ToolboxPicker({
             for (const t of availableTools.writeTools)
               if (suggestedNames.has(t.name) && !value.direct.includes(t.name))
                 newDirect.push(t.name);
-            for (const [source, tools] of Object.entries(availableTools.serverTools))
+            for (const tools of Object.values(availableTools.serverTools))
               for (const t of tools) {
                 if (writeToolNameSet.has(t.name)) continue;
-                const selectionKey = parseGatewaySource(source) ? t.slug : t.name;
+                const selectionKey = t.name;
                 if (
                   suggestedNames.has(t.name) &&
                   !value.direct.includes(selectionKey) &&
@@ -1287,38 +1167,28 @@ export function ToolboxPicker({
                           : []
                     ).map(([source, tools]) => {
                       const matched = tools.filter(t => toolMatchesSearch(t.name));
-                      const allKeys = tools.map(t => selectionKeyForMcpTool(source, t));
-                      const selCount = tools.filter(t => isMcpToolSelected(source, t)).length;
+                      const allKeys = tools.map(t => t.name);
+                      const selCount = tools.filter(t => value.direct.includes(t.name)).length;
                       const totalCount = allKeys.length;
                       const allSelected =
-                        totalCount > 0 && tools.every(t => isMcpToolSelected(source, t));
-                      const gatewaySource = parseGatewaySource(source);
+                        totalCount > 0 && tools.every(t => value.direct.includes(t.name));
                       return {
                         source,
                         chips: matched.map(t => {
-                          const selectionKey = selectionKeyForMcpTool(source, t);
+                          const selectionKey = t.name;
                           return makeChip(
                             `${source}-${t.slug}`,
-                            humanizeToolName(t.name, gatewaySource?.serviceName ?? source),
+                            humanizeToolName(t.name, source),
                             t.name,
-                            isMcpToolSelected(source, t),
+                            value.direct.includes(t.name),
                             (toolInfoMap.get(t.slug) ?? toolInfoMap.get(t.name))?.riskLevel,
-                            () =>
-                              setGatewayToolSelection(
-                                source,
-                                tools,
-                                t,
-                                !isMcpToolSelected(source, t),
-                              ),
+                            () => toggle('direct', t.name),
                             selectionKey,
                           );
                         }),
                         selCount,
                         totalCount,
-                        onSelectAll: () =>
-                          gatewaySource
-                            ? setGatewayBulkSelection(source, tools, !allSelected)
-                            : toggleAll('direct', allKeys),
+                        onSelectAll: () => toggleAll('direct', allKeys),
                         allSelected,
                       };
                     });
@@ -1941,14 +1811,12 @@ export function ToolboxPicker({
                     const toolNames = serverTools.map(t => t.name);
                     if (!sectionVisible(toolNames)) return null;
                     const visibleTools = serverTools.filter(t => toolMatchesSearch(t.name));
-                    const allKeysForToggle = serverTools.map(t =>
-                      selectionKeyForMcpTool(source, t),
-                    );
+                    const allKeysForToggle = serverTools.map(t => t.name);
                     const allSel =
                       allKeysForToggle.length > 0 &&
-                      serverTools.every(t => isMcpToolSelected(source, t));
+                      serverTools.every(t => value.direct.includes(t.name));
                     const selectedCount = serverTools.filter(t =>
-                      isMcpToolSelected(source, t),
+                      value.direct.includes(t.name),
                     ).length;
                     const hasDestructive = serverTools.some(
                       t =>
@@ -1956,7 +1824,6 @@ export function ToolboxPicker({
                         'destructive',
                     );
                     const open = sectionOpen(source, toolNames);
-                    const gatewaySource = parseGatewaySource(source);
                     return (
                       <div key={source}>
                         <div className='flex items-center gap-1'>
@@ -1992,11 +1859,7 @@ export function ToolboxPicker({
                             type='button'
                             data-track-category='Claw Agents'
                             data-track-name='Select all MCP tools'
-                            onClick={() =>
-                              gatewaySource
-                                ? setGatewayBulkSelection(source, serverTools, !allSel)
-                                : toggleAll('direct', allKeysForToggle)
-                            }
+                            onClick={() => toggleAll('direct', allKeysForToggle)}
                             className='shrink-0 px-1.5 py-1 text-[11px] font-medium text-foreground/80 hover:text-foreground transition-colors'
                           >
                             {allSel ? 'Deselect' : 'Select all'}
@@ -2010,10 +1873,10 @@ export function ToolboxPicker({
                             aria-label={`${formatServerLabel(source)} tools`}
                           >
                             {visibleTools.map(t => {
-                              const selected = isMcpToolSelected(source, t);
+                              const selected = value.direct.includes(t.name);
                               const risk = (toolInfoMap.get(t.slug) ?? toolInfoMap.get(t.name))
                                 ?.riskLevel;
-                              const selectionKey = selectionKeyForMcpTool(source, t);
+                              const selectionKey = t.name;
                               return (
                                 <button
                                   key={`${source}-${t.slug}`}
@@ -2021,7 +1884,7 @@ export function ToolboxPicker({
                                   data-track-category='Claw Agents'
                                   data-track-name='Toggle MCP tool selection'
                                   onClick={() => {
-                                    setGatewayToolSelection(source, serverTools, t, !selected);
+                                    toggle('direct', t.name);
                                     pinDetail(selectionKey);
                                   }}
                                   onMouseEnter={() => hoverDetail(selectionKey)}
@@ -2036,7 +1899,7 @@ export function ToolboxPicker({
                                     className={`h-1.5 w-1.5 shrink-0 rounded-full ${riskDotCls(risk)}`}
                                     aria-hidden='true'
                                   />
-                                  {humanizeToolName(t.name, gatewaySource?.serviceName ?? source)}
+                                  {humanizeToolName(t.name, source)}
                                 </button>
                               );
                             })}

@@ -19,6 +19,11 @@ describe("resolveAgentToolsConfig — what a run enforces", () => {
     expect(resolveAgentToolsConfig(empty, "standard")).toEqual({ subagents: [], direct: [], custom: [] });
   });
 
+  it("ignores retired gateway selections while retaining connector tools", () => {
+    const tools = { gateway: ["jira"], direct: ["gateway:jira:primary:search", "github__search"] };
+    expect(resolveAgentToolsConfig({ tools }, "standard")).toEqual({ direct: ["github__search"] });
+  });
+
   it("enforces a real selection as-is for every tier", () => {
     const tools = { subagents: ["grafana"], direct: ["spaces-whoami"] };
     expect(resolveAgentToolsConfig({ tools }, "standard")).toBe(tools);
@@ -34,7 +39,7 @@ describe("resolveAgentToolsConfig — what a run enforces", () => {
 describe("isEmptyToolsSelection", () => {
   it("is true only when nothing is listed and the palette is closed", () => {
     expect(isEmptyToolsSelection({})).toBe(true);
-    expect(isEmptyToolsSelection({ subagents: [], direct: [], custom: [], gateway: [] })).toBe(true);
+    expect(isEmptyToolsSelection({ subagents: [], direct: [], custom: [] })).toBe(true);
     expect(isEmptyToolsSelection({ custom: ["web-search"] })).toBe(false);
     expect(isEmptyToolsSelection({ callableAgents: ["x"] } as never)).toBe(false);
     expect(isEmptyToolsSelection({ openPalette: "all" } as never)).toBe(false);

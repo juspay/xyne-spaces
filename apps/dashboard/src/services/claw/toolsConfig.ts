@@ -24,9 +24,8 @@ export function readToolsDraft(config: ConfigBag): ToolsDraft {
       : {};
   return {
     subagents: stringArray(bag['subagents']),
-    direct: stringArray(bag['direct']),
+    direct: stringArray(bag['direct']).filter(key => !key.startsWith('gateway:')),
     custom: stringArray(bag['custom']),
-    gateway: stringArray(bag['gateway']),
   };
 }
 
@@ -46,8 +45,7 @@ export function toolsDirty(config: ConfigBag, draft: ToolsDraft): boolean {
   return (
     !sameSet(base.subagents, draft.subagents) ||
     !sameSet(base.direct, draft.direct) ||
-    !sameSet(base.custom, draft.custom) ||
-    !sameSet(base.gateway, draft.gateway)
+    !sameSet(base.custom, draft.custom)
   );
 }
 
@@ -57,14 +55,12 @@ export function applyTools(config: ConfigBag, draft: ToolsDraft): Record<string,
   const hasAny =
     draft.subagents.length > 0 ||
     draft.direct.length > 0 ||
-    draft.custom.length > 0 ||
-    draft.gateway.length > 0;
+    draft.custom.length > 0;
   if (hasAny) {
     next['tools'] = {
       subagents: draft.subagents,
       direct: draft.direct,
       custom: draft.custom,
-      gateway: draft.gateway,
     };
   } else {
     delete next['tools'];

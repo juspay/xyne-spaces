@@ -20,7 +20,7 @@ export const listAgentsTool: ToolDefinition = {
   name: "list_agents",
   description:
     "List all agents with a summary of their configuration: slug, name, scope, enabled, model, " +
-    "attached tools (subagents/direct/custom/gateway), skills and KB scope. Use this to survey the " +
+    "attached tools (subagents/direct/custom), skills and KB scope. Use this to survey the " +
     "fleet before recommending changes. Read-only.",
   source: "custom:agent-introspect",
   inputSchema: {

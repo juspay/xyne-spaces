@@ -20,10 +20,6 @@ describe("rawScope", () => {
     expect(await render(person)).toEqual({ text: '("userId" = ANY($1::text[]) AND "orgId" = $2)', values: [["a", "a-spaces"], "org-1"] });
   });
 
-  it("uses the column a field is mapped to", () => {
-    expect(runAs(person, () => rawScope("GatewayServiceRequest", "g").text)).toBe('(g."org_id" = $1)');
-  });
-
   it("a field of a parent: the parent's row is in scope, at any depth", () => {
     const text = (model: Parameters<typeof rawScope>[0], alias?: string) => runAs(person, () => rawScope(model, alias)).text.replace(/\s+/g, " ");
     expect(text("AgentSkill", "s")).toBe('(EXISTS (SELECT 1 FROM "agents" acl_p0 WHERE acl_p0."id" = s."agentId" AND acl_p0."orgId" = $1))');
