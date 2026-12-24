@@ -9,8 +9,7 @@ import { agentCredentialScope, userCredentialScope } from "../lib/provider-crede
 import { copyToShared, credentialIntake, dataPlaneStatus, finishConnect, IntakeQuery, orgOfUser, SaveCredentialBody, saveBodyError, saveTypedKey, startConnect } from "../lib/model-credential-flows.js";
 import { z } from "zod";
 import { errMsg } from "../lib/errors.js";
-import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
-import { internalFetch, safeFetch } from "../lib/safe-fetch.js";
+import { assertSafeOutboundUrl, internalFetch } from "../lib/safe-fetch.js";
 import {
   listStoredModels,
   modelServedBy,
@@ -24,7 +23,7 @@ import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { agentRepository, agentShareRepository, agentRequestRepository, userRepository, userAgentConfigRepository, userProviderCredentialsRepository, agentProviderCredentialsRepository, sharedProviderCredentialRepository, skillRepository, designSystemRepository } from "../repositories/index.js";
 import { validateSubagentInput, ValidationError as SubagentValidationError } from "../lib/subagent-resolver.js";
-import { getSubagentDefinition, buildCloneApprovalFlow, isAgentInvocableBy, normalizeAgentPrivacy, parseAgentPrivacy, OPTIMIZATION_GROUPS, OPTIMIZATION_TIER_DEFAULTS, optimizationCatalog } from "xyne-claw-shared";
+import { parseToolsConfig, getSubagentDefinition, buildCloneApprovalFlow, isAgentInvocableBy, normalizeAgentPrivacy, parseAgentPrivacy, OPTIMIZATION_GROUPS, OPTIMIZATION_TIER_DEFAULTS, optimizationCatalog } from "xyne-claw-shared";
 import { draftSpecFromCreateAgentParams, createAgentQueueError, createAgentNotGranted } from "../lib/agent-draft-card.js";
 import { createAgentDraftRequest } from "../lib/agent-card-render.js";
 import { spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
@@ -178,11 +177,6 @@ function lightAgentProjection(agent: Record<string, unknown>, orgNames?: Map<str
   };
 }
 
-const DEFAULT_GATEWAY_TENANT = process.env.ALLOWED_TENANTS
-  ?.split(",")
-  .map((tenant) => tenant.trim())
-  .find((tenant) => tenant.length > 0);
-
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   return value as Record<string, unknown>;
@@ -194,10 +188,10 @@ function configArray(value: unknown): string[] {
 
 function readConfigToolSelection(config: unknown): string[] {
   const record = asRecord(config);
-  const tools = asRecord(record?.["tools"]);
+  const tools = asRecord(parseToolsConfig(record));
   if (!tools) return [];
   const out: string[] = [];
-  for (const key of ["subagents", "direct", "custom", "gateway"]) {
+  for (const key of ["subagents", "direct", "custom"]) {
     for (const item of configArray(tools[key])) out.push(`${key}:${item}`);
   }
   return out;
@@ -211,10 +205,6 @@ async function applyNewAgentToolDefaults(config: Record<string, unknown> | undef
   return mergeNewAgentToolDefaults(config, rows.map((r) => r.slug));
 }
 
-function readTopLevelGatewaySelection(config: unknown): string[] {
-  return configArray(asRecord(config)?.["gateway"]);
-}
-
 function diffStrings(before: string[], after: string[]): { added: string[]; removed: string[] } {
   const b = new Set(before);
   const a = new Set(after);
@@ -225,71 +215,9 @@ function diffStrings(before: string[], after: string[]): { added: string[]; remo
 }
 
 function logAgentConfigWriteDiff(agentSlug: string, userId: string | undefined, beforeConfig: unknown, afterConfig: unknown): void {
-  const toolsDiff = diffStrings(readConfigToolSelection(beforeConfig), readConfigToolSelection(afterConfig));
-  const gatewayDiff = diffStrings(readTopLevelGatewaySelection(beforeConfig), readTopLevelGatewaySelection(afterConfig));
-  const added = [...toolsDiff.added, ...gatewayDiff.added.map((item) => `config.gateway:${item}`)];
-  const removed = [...toolsDiff.removed, ...gatewayDiff.removed.map((item) => `config.gateway:${item}`)];
+  const { added, removed } = diffStrings(readConfigToolSelection(beforeConfig), readConfigToolSelection(afterConfig));
   if (added.length === 0 && removed.length === 0) return;
   log.info(`[agents] config.tools changed agent=${agentSlug} by=${userId ?? "unknown"} added=[${added.join(",")}] removed=[${removed.join(",")}]`);
-}
-
-async function normalizeGatewayServicesInConfig(config: Record<string, unknown> | undefined): Promise<Record<string, unknown> | undefined> {
-  if (!config) return config;
-
-  const tools = asRecord(config["tools"]);
-  if (!tools) return config;
-  const gateway = tools["gateway"];
-  if (!Array.isArray(gateway) || gateway.length === 0) return config;
-
-  const normalized: string[] = [];
-  const seen = new Set<string>();
-
-  const gatewayTenant = DEFAULT_GATEWAY_TENANT;
-  let serviceRows: Array<{ serviceName: string; tools: Prisma.JsonValue }> = [];
-  if (gatewayTenant) {
-    serviceRows = await prisma.serviceRegistry.findMany({
-      where: { tenantUniqueId: gatewayTenant },
-      select: { serviceName: true, tools: true },
-    });
-  }
-
-  const serviceByTool = new Map<string, string>();
-  const knownServices = new Set<string>();
-  for (const row of serviceRows) {
-    knownServices.add(row.serviceName);
-    const rawTools = Array.isArray(row.tools) ? row.tools : [];
-    for (const t of rawTools) {
-      if (!t || typeof t !== "object" || Array.isArray(t)) continue;
-      const name = (t as Record<string, unknown>)["name"];
-      if (typeof name === "string" && name.trim()) {
-        serviceByTool.set(name.trim(), row.serviceName);
-      }
-    }
-  }
-
-  for (const entry of gateway) {
-    if (typeof entry !== "string") continue;
-    const raw = entry.trim();
-    if (!raw) continue;
-
-    const mappedService = serviceByTool.get(raw);
-    const resolved = mappedService
-      ?? (knownServices.has(raw) ? raw : null)
-      ?? raw;
-
-    if (!seen.has(resolved)) {
-      seen.add(resolved);
-      normalized.push(resolved);
-    }
-  }
-
-  return {
-    ...config,
-    tools: {
-      ...tools,
-      gateway: normalized,
-    },
-  };
 }
 
 // ── Generate prompt (proxy to xyne-claw) ─────────────────────────────
@@ -372,7 +300,7 @@ router.post("/suggest-tools", guard({ who: ["user"], check: member }), async (re
       return;
     }
 
-    const full = await buildAvailableToolsCatalog(undefined, orgId);
+    const full = await buildAvailableToolsCatalog(orgId);
     // Compress: drop fields the LLM doesn't need (mcpServers, customGroups,
     // serverTools, writeTools — all derivable from `integrations`).
     const catalog = {
@@ -702,7 +630,7 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     kbScope?: string;
   };
 
-  const normalizedConfig = await applyNewAgentToolDefaults(await normalizeGatewayServicesInConfig(config));
+  const normalizedConfig = await applyNewAgentToolDefaults(config);
 
   if (!slug || typeof slug !== "string" || slug.trim().length === 0) {
     throw badRequest("slug is required");
@@ -996,16 +924,15 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     // existing.config: a merge makes key deletion (how the UI turns a setting
     // OFF) a silent no-op, so disabled toggles snap back on. Any future
     // partial-PUT caller must spread the full existing config first.
-    const normalizedConfig = await normalizeGatewayServicesInConfig(config);
 
     // Canonicalize the invocation-privacy block so a malformed/junk value can
     // never be stored (which could silently lock or unlock the agent). A junk
     // `privacy` is dropped → default "everyone"; a valid one is deduped/cleaned.
     // See isAgentInvocableBy — enforced at every dispatch chokepoint.
-    if (normalizedConfig && "privacy" in normalizedConfig) {
-      const normalizedPrivacy = normalizeAgentPrivacy(normalizedConfig["privacy"]);
-      if (normalizedPrivacy) normalizedConfig["privacy"] = normalizedPrivacy;
-      else delete normalizedConfig["privacy"];
+    if (config && "privacy" in config) {
+      const normalizedPrivacy = normalizeAgentPrivacy(config["privacy"]);
+      if (normalizedPrivacy) config["privacy"] = normalizedPrivacy;
+      else delete config["privacy"];
     }
 
     const data: Prisma.AgentUpdateInput = {};
@@ -1059,19 +986,19 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       }
       data.delegationTier = delegationTier;
     }
-    if (normalizedConfig !== undefined) {
-      const configCheck = validateAgentModelConfig(normalizedConfig as Record<string, unknown>);
+    if (config !== undefined) {
+      const configCheck = validateAgentModelConfig(config as Record<string, unknown>);
       if (!configCheck.ok) {
         res.status(400).json({ success: false, error: configCheck.error });
         return;
       }
-      const proactivityCheck = validateProactivityConfig(normalizedConfig as Record<string, unknown>);
+      const proactivityCheck = validateProactivityConfig(config as Record<string, unknown>);
       if (!proactivityCheck.ok) {
         res.status(400).json({ success: false, error: proactivityCheck.error });
         return;
       }
-      logAgentConfigWriteDiff(existing.slug, requesterId ?? undefined, existing.config, normalizedConfig);
-      data.config = normalizedConfig as Prisma.InputJsonValue;
+      logAgentConfigWriteDiff(existing.slug, requesterId ?? undefined, existing.config, config);
+      data.config = config as Prisma.InputJsonValue;
     }
 
     // If skills provided, replace all attached skills with new set
@@ -1144,7 +1071,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     syncAgentToIndexBestEffort(agent.id, existing.orgId, existing.slug);
 
     // A prompt or tools edit changes what the routing card says; a no-op when it doesn't.
-    if (normalizedConfig !== undefined || systemPrompt !== undefined || description !== undefined) {
+    if (config !== undefined || systemPrompt !== undefined || description !== undefined) {
       void refreshRoutingCard(existing.id).catch((e) =>
         log.warn(`[agents] routing card refresh failed for ${existing.slug}:`, e instanceof Error ? e.message : e),
       );
@@ -1154,7 +1081,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     // Written only when config.modelSettings really changed, so the
     // high-frequency config writes that don't touch it (tools, memory status,
     // scope flips) don't spam the audit table.
-    if (normalizedConfig !== undefined) {
+    if (config !== undefined) {
       await auditModelSettingsChange({
         agentId: existing.id,
         agentName: existing.name,
@@ -1162,7 +1089,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
         orgId: existing.orgId,
         actorUserId: requesterId ?? undefined,
         beforeConfig: existing.config,
-        afterConfig: normalizedConfig,
+        afterConfig: config,
       });
     }
 
@@ -1179,9 +1106,9 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     if (delegationTier !== undefined && delegationTier !== existing.delegationTier) changedFields.push("delegationTier");
     if (promptChanged) changedFields.push("prompt");
     const beforePrivacy = parseAgentPrivacy(existing.config as Record<string, unknown> | null);
-    const afterPrivacy = parseAgentPrivacy(normalizedConfig ?? null);
+    const afterPrivacy = parseAgentPrivacy(config ?? null);
     const privacyChanged =
-      normalizedConfig !== undefined &&
+      config !== undefined &&
       (beforePrivacy.mode !== afterPrivacy.mode ||
         [...beforePrivacy.whitelist].sort().join(",") !== [...afterPrivacy.whitelist].sort().join(","));
     if (privacyChanged) changedFields.push("privacy");
@@ -4226,9 +4153,9 @@ router.post(
       // one can never be persisted (the probe/runtime paths validate too).
       if (baseUrl) {
         try {
-          await assertSafeOutboundUrl(baseUrl);
+          await assertSafeOutboundUrl(baseUrl, { allowLoopbackInDev: true });
         } catch {
-          res.status(400).json({ success: false, error: "baseUrl must be a public https(s) endpoint" });
+          res.status(400).json({ success: false, error: "baseUrl must be a public https endpoint" });
           return;
         }
       }

@@ -43,13 +43,6 @@ import {
   clearPlanExecMeta,
   normalizePlanTitle,
 } from "../lib/session-context.js";
-import { executeTool as executeGatewayTool } from "../mcpgateway/services/execution.js";
-import {
-  defaultGatewayTenant,
-  formatGatewayApprovalExecutionError,
-  parseGatewayServerTypeForApproval,
-  sanitizeApprovalToolError,
-} from "../lib/gateway-approval.js";
 import { redisService } from "../redis.js";
 import {
   findPlanBindingByMessageId,
@@ -100,7 +93,6 @@ function sanitizeForLog(value: unknown): string {
 }
 
 const router = Router();
-const resolveGatewayTenantForApproval = defaultGatewayTenant;
 
 /**
  * Flag a conversation's most-recent run as having touched a user-scoped
@@ -380,29 +372,6 @@ async function getAgentTokenAndUserId(agentSlug: string | undefined, spacesAppId
 
 
 // ── Write-approval result helpers ─────────────────────────────────────────────
-
-/** Coerce any tool return (string | object | MCP content) into a string. */
-function safeResultString(x: unknown): string {
-  if (x === undefined || x === null) return "";
-  if (typeof x === "string") return x;
-  // Unwrap MCP content blocks ({ content: [{ type: "text", text }] }) so the
-  // card/continuation prompt shows the human-readable text, not raw JSON.
-  if (typeof x === "object" && Array.isArray((x as { content?: unknown }).content)) {
-    const parts = ((x as { content: unknown[] }).content)
-      .map((p) =>
-        p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string"
-          ? (p as { text: string }).text
-          : "",
-      )
-      .filter(Boolean);
-    if (parts.length > 0) return parts.join("\n");
-  }
-  try {
-    return JSON.stringify(x);
-  } catch {
-    return String(x);
-  }
-}
 
 /** Trim a tool result for injection into a continuation-run prompt. */
 function trimForPrompt(text: string, n = 1500): string {
@@ -1137,68 +1106,6 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         return;
       }
 
-      const gatewayTarget = parseGatewayServerTypeForApproval(serverType);
-      if (gatewayTarget) {
-        const tenantUniqueId = resolveGatewayTenantForApproval();
-        if (!tenantUniqueId) {
-          log.error("[flow-action] Gateway tenant is not configured");
-          res.json(flowActionError("MISCONFIGURED") satisfies AppActionResponse);
-          return;
-        }
-
-        const user = await prisma.user.findUnique({
-          where: { id: writeClawUserId },
-          select: { email: true },
-        });
-        if (!user?.email) {
-          log.error(`[flow-action] No user email found for ${writeUserId}`);
-          res.json(flowActionError("MISCONFIGURED", "Your account has no email address, so this integration cannot run as you.") satisfies AppActionResponse);
-          return;
-        }
-
-        const execution = await executeGatewayTool(tenantUniqueId, user.email, {
-          serviceName: gatewayTarget.serviceName,
-          toolName: tool,
-          arguments: params,
-          ...(gatewayTarget.backendId ? { backendId: gatewayTarget.backendId } : {}),
-        });
-
-        if (!execution.success) {
-          const errText = sanitizeApprovalToolError(
-            formatGatewayApprovalExecutionError(execution, gatewayTarget.serviceName, tool),
-          );
-          const backendStatus = (execution as { backendStatus?: number }).backendStatus;
-          const failureResponse = classifyToolError(
-            new Error(execution.error ?? errText),
-            { tool, ...(typeof backendStatus === "number" ? { status: backendStatus } : {}) },
-          ) satisfies AppActionResponse;
-          const userMessage = failureResponse.message;
-          log.error(
-            `[flow-action] gateway approval tool failed code=${failureResponse.code} server=${serverType} tool=${tool} conversationId=${conversationId} userId=${writeUserId} spacesAppId=${spacesAppId ?? ""} status=${backendStatus ?? ""} err=${errText}`,
-          );
-          // Same ordering rule as the success path.
-          if (!xyneAiCard) res.status(422).json(failureResponse);
-          await finishWriteFailure({
-            tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId, subagentId,
-            messageId, conversationId, channelId: continueChannelId, cardId, cardConversationId, queuedBy, errorText: userMessage,
-            xyneAi: xyneAiCard,
-          });
-          if (xyneAiCard) res.status(422).json(failureResponse);
-          return;
-        }
-
-        log.info(
-          `[flow-action] Gateway write action approved: ${serverType}/${tool} backend=${execution.backendId} duration=${execution.duration}ms`,
-        );
-        resp = { type: "close_screen", finalMessage: `${tool} ran successfully.` };
-        await completeWriteSuccess({
-          actionId, tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId,
-          messageId, conversationId, channelId: continueChannelId, resultText: safeResultString(execution.result),
-          xyneAi: xyneAiCard,
-        }, resp);
-        return;
-      }
-
       // ── agent-authoring writes: agents, subagents, MCP servers ─────────────
       // serverType "agent-tools" has no MCP connector — the row is written
       // directly, by the approving user (writeUserId — authorized above either
@@ -1458,8 +1365,6 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           res.status(403).json({ type: "error", code: proofReason, message } satisfies AppActionResponse);
           return;
         }
-        // Classify from the RAW error: sanitizeApprovalToolError collapses JSON
-        // bodies to `{...}`, which is what users used to see. Raw text goes to logs only.
         const failureResponse = classifyToolError(err, { tool }) satisfies AppActionResponse;
         const userMessage = failureResponse.message;
         log.error(

@@ -40,7 +40,7 @@ export async function deleteSessionSkills(sessionScope: string): Promise<void> {
  * SkillFile rows carry binary blobs (PDFs, images, fonts) as base64-encoded
  * strings in `content`. Until this guard existed, every file was written as
  * UTF-8, so a `template.pdf` skill-file landed on disk as literal base64
- * text — pdf-lib then rejected it as malformed and the agent had no
+ * text — PDF tools then rejected it as malformed and the agent had no
  * workable template. This silently broke admin-uploaded AcroForm templates
  * for the credit-appraisal-agent (and any future binary skill asset).
  *

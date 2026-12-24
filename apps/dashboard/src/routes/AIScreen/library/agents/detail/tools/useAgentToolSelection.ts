@@ -29,7 +29,7 @@ function withTools(
   const { tools: previous, ...rest } = config ?? {};
   const palette = (previous as { openPalette?: unknown } | undefined)?.openPalette;
   const keepPalette = palette === 'read' || palette === 'all';
-  const lists = [next.subagents, next.direct, next.custom, next.gateway, next.callableAgents];
+  const lists = [next.subagents, next.direct, next.custom, next.callableAgents];
   if (!keepPalette && lists.every(list => list.length === 0)) return rest;
   return { ...rest, tools: keepPalette ? { ...next, openPalette: palette } : next };
 }

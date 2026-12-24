@@ -587,7 +587,7 @@ export interface AgentPaletteRow {
   usedShare: number | null;
 }
 
-const GRANT_KINDS = ["subagents", "direct", "custom", "gateway"] as const satisfies ReadonlyArray<keyof AgentToolsConfig>;
+const GRANT_KINDS = ["subagents", "direct", "custom"] as const satisfies ReadonlyArray<keyof AgentToolsConfig>;
 
 /** The server a grant belongs to, so the Coverage tab can group unused grants. */
 async function grantServers(grants: Array<{ kind: keyof AgentToolsConfig; grant: string }>): Promise<Map<string, string | null>> {
@@ -596,7 +596,6 @@ async function grantServers(grants: Array<{ kind: keyof AgentToolsConfig; grant:
   for (const { kind, grant } of grants) {
     const key = `${kind}\u0000${grant}`;
     if (kind === "subagents") out.set(key, getSubagentDefinition(grant)?.serverType ?? grant);
-    else if (kind === "gateway") out.set(key, grant);
     else if (grant.includes("__")) out.set(key, grant.slice(0, grant.indexOf("__")));
     else lookups.add(grant);
   }

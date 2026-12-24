@@ -9,7 +9,7 @@ export interface AgentBuildingDraft {
   allTools: boolean;
 }
 
-const TOOL_LISTS = ['subagents', 'direct', 'custom', 'gateway', 'callableAgents'] as const;
+const TOOL_LISTS = ['subagents', 'direct', 'custom', 'callableAgents'] as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -24,7 +24,9 @@ function toolsOf(config: Record<string, unknown> | undefined): Record<string, un
 function nothingSelected(tools: Record<string, unknown>): boolean {
   const palette = tools['openPalette'];
   return (
-    TOOL_LISTS.every(key => strings(tools[key]).length === 0) &&
+    TOOL_LISTS.every(key =>
+      strings(tools[key]).every(value => key === 'direct' && value.startsWith('gateway:')),
+    ) &&
     palette !== 'read' &&
     palette !== 'all'
   );

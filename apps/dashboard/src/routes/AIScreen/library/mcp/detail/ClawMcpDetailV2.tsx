@@ -278,7 +278,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
                       )}
                     </span>
                   </Tooltip>
-                  {(server || entry.isGateway) && (
+                  {server && (
                     <Tooltip
                       content={
                         connected
