@@ -932,12 +932,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       const tool = data["tool"] as string;
       const paramsStr = data["params"] as string;
       const writeUserId = data["userId"] as string;
-      const rawSignature = data["signature"];
-      if (typeof rawSignature !== "string" || !/^[0-9a-f]{64}$/i.test(rawSignature)) {
-        res.json(flowActionError("INTEGRITY_FAILED") satisfies AppActionResponse);
-        return;
-      }
-      const signature = rawSignature.toLowerCase();
+      const signature = /^[0-9a-f]{64}$/i.exec(String(data["signature"]))?.[0].toLowerCase() ?? "";
       const agentSlug = data["agentSlug"] as string | undefined;
       const spacesAppId = data["spacesAppId"] as string | undefined;
       // Present when a subagent's own credential decided the call. Covered by
@@ -990,7 +985,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         await finishWriteSuccess({ ...args, cardRun, ownerCardApproved, afterCard: () => res.json(response) });
       };
 
-      if (!serverType || !tool || !paramsStr || !writeUserId) {
+      if (!serverType || !tool || !paramsStr || !writeUserId || !signature) {
         res.status(400).json({ type: "error", message: "Missing write action fields in flowJSON.data" } satisfies AppActionResponse);
         return;
       }
