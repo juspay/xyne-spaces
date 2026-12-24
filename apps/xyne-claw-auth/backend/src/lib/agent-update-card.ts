@@ -8,6 +8,7 @@ import {
   toolIdsFromConfig,
   unknownToolsNote,
 } from "./agent-card.js";
+import { kebab } from "./kebab.js";
 import type { WriteCardAction } from "./write-card-render.js";
 
 export const UPDATE_AGENT_TOOL = "update-agent";
@@ -133,7 +134,8 @@ export async function buildAgentUpdateCardFlow(
   orgId: string,
 ): Promise<FlowDefinition | null> {
   if (action.tool !== UPDATE_AGENT_TOOL) return null;
-  const slug = text(action.params["slug"]);
+  // As the approved update reads it (agent-tools-apply.ts), so the card is about the agent it changes.
+  const slug = kebab(text(action.params["slug"]));
   if (!slug) return null;
   const row = await agentRepository.findBySlug(slug, orgId);
   if (!row) return null;

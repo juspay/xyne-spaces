@@ -37,6 +37,7 @@ import { resolveAgentCapabilities, toConfigTools, unknownToolsNote } from "./age
 import { writeAuditLog } from "./audit.js";
 import { isBuiltInConnector } from "./connector-visibility.js";
 import { storeText } from "./data-plane.js";
+import { kebab } from "./kebab.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("agent-tools-apply");
@@ -58,16 +59,6 @@ export type ApplyResult =
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const strList = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()) : [];
-
-/** Lowercase-kebab, matching the slug rules the agent + subagent routes enforce. */
-function kebab(input: string): string {
-  return input
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 80);
-}
 
 function isValidKebab(slug: string): boolean {
   return /^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug);

@@ -228,19 +228,7 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     return lines.join("\n");
   }
 
-  if (tool === "create-skill") {
-    const name = (params["name"] as string) ?? "";
-    const slug = (params["slug"] as string) ?? "";
-    const description = (params["description"] as string) ?? "";
-    const content = (params["content"] as string) ?? "";
-    const lines = [`**Create Skill**`, ``, `**Name:** ${name}`];
-    if (slug) lines.push(`**Slug:** \`${slug}\``);
-    if (description) lines.push(`**Description:** ${description}`);
-    lines.push(``, `**Content (${content.length} chars):**`, "```md", content.slice(0, 1500) + (content.length > 1500 ? "\n…(truncated)" : ""), "```");
-    return lines.join("\n");
-  }
-
-  // Any other tool (GitHub, Bitbucket, other MCP servers): every argument, in full, so what the
+  // Any other tool (create-skill, GitHub, Bitbucket, other MCP servers): every argument, in full, so what the
   // approver reads is what runs (repo, branch, diff, recipient). Short single-line values inline,
   // the rest in a code block; values are always code, so the agent's text can't render as a
   // link, image or formatting on the card.

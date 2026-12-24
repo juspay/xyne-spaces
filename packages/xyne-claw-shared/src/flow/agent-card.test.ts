@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildAgentCardFlow, buildAgentUpdateApprovalFlow, agentIdentity, AGENT_COMPONENT_ID } from "./agent-card.js";
+import { buildAgentCardFlow, buildAgentUpdateApprovalFlow, agentIdentity, AGENT_COMPONENT_ID, type AgentChange } from "./agent-card.js";
 
 /**
  * Builder-side half of the agent-card contract. The zod half lives in
@@ -215,6 +215,31 @@ describe("buildAgentUpdateApprovalFlow", () => {
     );
 
     expect((flow.components[0]!.props as { summary: string }).summary).toBe(summary);
+  });
+
+  it("carries what is applied whole, and shortens only the current value", () => {
+    const prompt = `Start.\n${"x".repeat(25_000)}\nEnd.`;
+    const description = "d".repeat(600);
+    const tools = Array.from({ length: 61 }, (_, i) => `Tool ${i}`);
+    const flow = buildAgentUpdateApprovalFlow(
+      {
+        agent: agentIdentity({ name: "A", slug: "a" }),
+        changes: [
+          { field: "systemPrompt", label: "System prompt", after: prompt },
+          { field: "description", label: "Description", before: description, after: description },
+          { field: "modelId", label: "Model", after: "m".repeat(400) },
+          { field: "tools", label: "Tools", added: tools, removed: tools },
+        ],
+      },
+      action,
+    );
+
+    const [newPrompt, newDescription, newModel, newTools] = (flow.components[0]!.props as { changes: AgentChange[] }).changes;
+    expect(newPrompt!.after).toBe(prompt);
+    expect(newDescription!.after).toBe(description);
+    expect(newDescription!.before).toContain("(truncated for display)");
+    expect(newModel!.after).toBe("m".repeat(400));
+    expect(newTools).toMatchObject({ added: tools, removed: tools });
   });
 
   it("drops blank values and empty tool lists from a change", () => {

@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { Check, Shield, X } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
@@ -16,6 +16,8 @@ const toolLabel = (tool: string): string =>
     .filter(Boolean)
     .map(word => word[0]!.toUpperCase() + word.slice(1).toLowerCase())
     .join(' ');
+
+const PARAMS_MAX_HEIGHT = 160;
 
 const PendingActionCard = ({
   action,
@@ -62,12 +64,16 @@ const PendingActionCard = ({
           The agent wants to <Text className='font-medium'>{toolLabel(action.tool)}</Text>
         </Text>
       </View>
-      <Text
-        numberOfLines={8}
-        className='rounded-lg bg-secondary p-2 font-mono text-[11px] text-secondary-foreground'
+      {/* Every argument in full, so what is approved is what runs. */}
+      <ScrollView
+        nestedScrollEnabled
+        className='rounded-lg bg-secondary'
+        style={{ maxHeight: PARAMS_MAX_HEIGHT }}
       >
-        {JSON.stringify(action.params, null, 2)}
-      </Text>
+        <Text className='p-2 font-mono text-[11px] text-secondary-foreground'>
+          {JSON.stringify(action.params, null, 2)}
+        </Text>
+      </ScrollView>
       {failed ? (
         <Text className='text-[13px] text-settings-icon-red'>
           Could not send your answer. Try again.

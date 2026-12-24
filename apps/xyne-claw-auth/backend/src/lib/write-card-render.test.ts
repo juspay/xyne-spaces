@@ -128,4 +128,11 @@ describe("an approval card for a tool with no card of its own", () => {
     const text = formatActionDescription("x.tool", { blob: "y".repeat(20_010) });
     expect(text).toContain("_…10 more characters not shown_");
   });
+
+  it("shows a new skill's whole content as code", () => {
+    const content = `# Release notes\n\n\`\`\`sh\npnpm changelog\n\`\`\`\n${"Group by package.\n".repeat(300)}Last step: publish.`;
+    const text = formatActionDescription("create-skill", { name: "Release notes", slug: "release-notes", description: "Writes them", content });
+    expect(text).toContain(`\n\`\`\`\`\n${content}\n\`\`\`\``);
+    for (const value of ["Release notes", "release-notes", "Writes them"]) expect(text).toContain(`\`${value}\``);
+  });
 });

@@ -1406,8 +1406,7 @@ function PendingActionItem({
 
   const argsPreview = useMemo(() => {
     try {
-      const s = JSON.stringify(action.params ?? {}, null, 2);
-      return s.length > 300 ? `${s.slice(0, 300)}...` : s;
+      return JSON.stringify(action.params ?? {}, null, 2);
     } catch {
       return String(action.params);
     }

@@ -384,18 +384,17 @@ export interface AgentUpdateApprovalAction {
 
 const MAX_CHANGE_VALUE = 300;
 const MAX_UPDATE_SUMMARY = 2_000;
-const MAX_CHANGE_TOOLS = MAX_CAPABILITIES;
 
 const changeValueCap = (field: AgentChangeField): number =>
   field === 'systemPrompt' ? MAX_CARD_PROMPT : field === 'description' ? MAX_DESC : MAX_CHANGE_VALUE;
 
 const changeTools = (values: string[] | undefined): string[] =>
-  (values ?? []).map((v) => v.trim()).filter(Boolean).slice(0, MAX_CHANGE_TOOLS);
+  (values ?? []).map((v) => v.trim()).filter(Boolean);
 
+/** What an approval writes (`after`, `added`, `removed`) is carried whole; only `before` is shortened. */
 function normalizeChange(change: AgentChange): AgentChange {
-  const cap = changeValueCap(change.field);
-  const before = trimmed(change.before, cap);
-  const after = trimmed(change.after, cap);
+  const before = trimmed(change.before, changeValueCap(change.field));
+  const after = change.after?.trim();
   const added = changeTools(change.added);
   const removed = changeTools(change.removed);
   return {

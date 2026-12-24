@@ -743,8 +743,7 @@ function PendingActionItem({
 
   const argsPreview = (() => {
     try {
-      const s = JSON.stringify(action.params ?? {}, null, 2);
-      return s.length > 400 ? s.slice(0, 400) + "…" : s;
+      return JSON.stringify(action.params ?? {}, null, 2);
     } catch {
       return String(action.params);
     }
