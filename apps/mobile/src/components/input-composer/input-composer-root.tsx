@@ -579,6 +579,7 @@ const RootComponent = ({
     // paint before restore fires.
     const restore = (): void => {
       restoreComposerSnapshot(snapshot);
+      scheduleDraftPersist();
     };
 
     try {
@@ -601,6 +602,7 @@ const RootComponent = ({
     onSendRef,
     resetComposerAndInput,
     restoreComposerSnapshot,
+    scheduleDraftPersist,
     setIsSending,
     suppressDraftSyncRef,
     syncSendUi,
@@ -684,6 +686,7 @@ const RootComponent = ({
         if (result.type === 'error') throw new Error(result.error.message);
       } catch (error) {
         restoreComposerSnapshot(snapshot);
+        scheduleDraftPersist();
         throw error;
       }
     },
@@ -698,6 +701,7 @@ const RootComponent = ({
       isSendingRef,
       resetComposerAndInput,
       restoreComposerSnapshot,
+      scheduleDraftPersist,
       suppressDraftSyncRef,
       threadId,
       zeroRef,
