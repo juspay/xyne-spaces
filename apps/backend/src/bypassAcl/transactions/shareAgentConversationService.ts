@@ -3,10 +3,11 @@ import { db } from '@/database/client';
 import { SharedCitationInvocation, ShareAgentConversationError, destinationNoun, channelParticipantRepository } from '@/services/shareAgentConversationService';
 import { Prisma } from '@prisma/client';
 import { ChannelRole, MessageType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { advisoryXactLockExtended } from '@/bypassAcl/lockServices';
 
 
-export function shareAgentConversationToChannelTx(workspaceId: string, sourceConversationId: string, targetChannelId: string, userId: string, shareOperationId: string, tipMessageId: string, reShareConfirmed: boolean, channel: any, addAgentConfirmed: boolean, agentAppUser: { userId: string; name: string; } | null, agentSeenCutoffAt: Date | null, agentSlug: string, agentName: string, visibleCount: number, trimmedNote: string, citationMetadata: { clawCitations: SharedCitationInvocation[]; clawCitationIcons?: Record<string, string>; } | null, markdown: string) {
+export function shareAgentConversationToChannelTx(workspaceId: string, sourceConversationId: string, targetChannelId: string, userId: string, shareOperationId: string, tipMessageId: string, reShareConfirmed: boolean, channel: any, addAgentConfirmed: boolean, agentAppUser: { userId: string; name: string; } | null, agentSeenCutoffAt: Date | null, agentSlug: string, agentName: string, visibleCount: number, trimmedNote: string, citationMetadata: { clawCitations: SharedCitationInvocation[]; clawCitationIcons?: Record<string, string>; } | null, markdown: string | UnreadableString) {
   return transaction(['AgentConversationShare', 'ChannelStats', 'Conversation', 'Message'], 'shareAgentConversationToChannel: advisory-locked, idempotent share — the share row, copied conversation, messages and channel stats must commit together; tx is not ACL-wrapped', db, async (tx) => {
     const lockKey = `${workspaceId}:${sourceConversationId}:${targetChannelId}`;
     await advisoryXactLockExtended(tx, ['AgentConversationShare'],

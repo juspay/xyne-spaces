@@ -1,4 +1,5 @@
 import { apiInstance } from '../services/clients/apiClient';
+import { openClawRuns } from '../services/claw/clawRequest';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
@@ -18,6 +19,32 @@ const call = async <T>(request: Promise<{ data: T }>, fallback: string): Promise
   } catch (error) {
     throw new Error(errorMessage(error, fallback));
   }
+};
+
+const parsedArgs = (args: string): unknown => {
+  try {
+    return JSON.parse(args);
+  } catch {
+    return args;
+  }
+};
+
+/** Agents' runs with their sealed texts opened, for a reader who may edit the agent; the rest stay sealed. */
+const openDrafts = async (drafts: ProactiveDraftView[]): Promise<ProactiveDraftView[]> => {
+  // Arguments open as values, not inside their JSON, where an opened quote would break it.
+  const runs = await openClawRuns(
+    drafts.map(draft => ({
+      ...draft,
+      toolCalls: draft.toolCalls.map(tool => ({ ...tool, args: parsedArgs(tool.args) })),
+    })),
+  );
+  return runs.map(run => ({
+    ...run,
+    toolCalls: run.toolCalls.map(({ args, ...tool }) => ({
+      ...tool,
+      args: typeof args === 'string' ? args : JSON.stringify(args),
+    })),
+  }));
 };
 
 /** What the policy decided about one burst: ids, outcomes and numbers, no text. */
@@ -40,6 +67,7 @@ export interface ProactivityDecisionView {
 /** One agent's run for a question, from claw-auth. */
 export interface ProactiveDraftView {
   agentSlug: string;
+  conversationId: string | null;
   status: string;
   /** The task it was given: the prompt, with the conversation. */
   task: string;
@@ -139,18 +167,30 @@ export const proactivityApi = {
     ),
 
   /** What each agent wrote for a question: for a held or test-only one. */
-  drafts: (decisionId: string): Promise<{ success: boolean; drafts: ProactiveDraftView[] }> =>
-    call<{ success: boolean; drafts: ProactiveDraftView[] }>(
+  drafts: async (
+    decisionId: string,
+  ): Promise<{ success: boolean; drafts: ProactiveDraftView[] }> => {
+    const body = await call<{ success: boolean; drafts: ProactiveDraftView[] }>(
       apiInstance.get(`/proactivity/decisions/${decisionId}/drafts`),
       'Could not load the drafts',
-    ),
+    );
+    return { ...body, drafts: await openDrafts(body.drafts) };
+  },
 
   /** Workspace admins only. */
-  trace: (messageId: string): Promise<MessageTraceResponse> =>
-    call<MessageTraceResponse>(
+  trace: async (messageId: string): Promise<MessageTraceResponse> => {
+    const body = await call<MessageTraceResponse>(
       apiInstance.get(`/proactivity/trace/${encodeURIComponent(messageId)}`),
       'Could not trace the message',
-    ),
+    );
+    const decisions = await Promise.all(
+      body.decisions.map(async decision => ({
+        ...decision,
+        runs: await openDrafts(decision.runs),
+      })),
+    );
+    return { ...body, decisions };
+  },
 
   /** Workspace admins only: send an XOR request again, edited, and get each probability. */
   tryXor: (request: {

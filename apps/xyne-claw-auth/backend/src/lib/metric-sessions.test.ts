@@ -96,15 +96,16 @@ describe("shapeSessionRow access rules", () => {
 });
 
 describe("withoutRunText", () => {
-  it("keeps the shape and metadata, nulls text and tool args/results, reduces the error to its class", () => {
+  it("keeps the shape, nulls text and tool args/results, keeps the error class and drops its sealed detail", () => {
     const run = {
       sessionId: "s1", userId: "u", task: "read my inbox", result: "3 mails", currentToolLabel: "Searching 'salary'", ratingComment: "wrong", tokensIn: 5,
-      error: "Provider 429 after 3021ms",
+      error: "rate-limit",
+      metadata: { command: "/x", errorDetail: "⟦ref:r_a⟧", retryDetail: "⟦ref:r_b⟧" },
       toolInvocations: [{ toolName: "gmail", toolCallId: "t1", args: { q: "salary" }, result: "mail body", isError: false, durationMs: 40 }],
     };
     expect(withoutRunText(run)).toEqual({
       sessionId: "s1", userId: "u", task: null, result: null, currentToolLabel: null, ratingComment: null, tokensIn: 5,
-      error: "Provider <n> after <n>ms",
+      error: "rate-limit", metadata: { command: "/x" },
       toolInvocations: [{ toolName: "gmail", toolCallId: "t1", args: null, result: null, isError: false, durationMs: 40 }],
     });
   });

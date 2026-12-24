@@ -25,6 +25,7 @@ import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.
 import { textShouldBeSealed } from "../lib/turn-text.js";
 import { dispatchLocalHarnessRun, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
 import { isLocalHarnessProvider, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand } from "xyne-claw-shared";
+import { chatCommand } from "xyne-claw-shared/task-command-names";
 import { planServerContinuation } from "../lib/local-harness-continuation.js";
 import { buildAgentHandoff, conversationPath, handoffMessagesFrom } from "../lib/multi-agent-chat.js";
 import { isDirectChatConversation } from "../lib/conversation-kind.js";
@@ -33,14 +34,13 @@ import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { localHarnessSessionRepository } from "../repositories/localHarnessSessionRepository.js";
 import { clawMetricsFields } from "../repositories/agentRunRepository.js";
 import {
-  localFolderUnavailableMessage,
   splitLocalFolderContext,
   toLocalFolderWorkspace,
   type LocalFolderContextItem,
 } from "../lib/local-folder-context.js";
 import { gcsService } from "../services/storageService.js";
 import { maybeGenerateConversationTitle, sealedTurnNamesChat } from "../services/chatTitleClient.js";
-import { appendCitations, hydrateInvocationIcons } from "../lib/citations.js";
+import { hydrateInvocationIcons } from "../lib/citations.js";
 import { resolveAgentProviderConfigs, agentDefaultSpeed, parseFastModeProfile } from "../lib/agent-provider-config.js";
 import { personalProviderDispatch, resolveProvidersForDispatch } from "../lib/provider-resolution.js";
 import { resolveFastMode } from "../lib/fast-mode.js";
@@ -53,7 +53,7 @@ import {
   isInternalFollowUpInvocation,
   parseLateFollowUpCallback,
 } from "../lib/follow-up-suggestions.js";
-import { mintChatSessionId, beginChatRun, failChatRun, recordSealedTask } from "../lib/chat-run-record.js";
+import { mintChatSessionId, beginChatRun, failChatRun, recordRunTask } from "../lib/chat-run-record.js";
 import { recordUploadedArtifacts } from "../lib/conversation-artifact-signals.js";
 import { attachArtifactToApp, type ArtifactAppTarget } from "../lib/artifact-app-session.js";
 import { recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
@@ -63,7 +63,7 @@ import {
   withAiScreenPresentationInstructions,
 } from "../lib/ai-screen-presentation-tools.js";
 import { pushDelta, pushToolPart, endDeltaCoalescer } from "../lib/live-delta-coalescer.js";
-import { finalTurnFields, type AssistantPart } from "../lib/chat-run-record.js";
+import { finalTurnFields, widgetErrorContent, type AssistantPart } from "../lib/chat-run-record.js";
 import { redisService } from "../redis.js";
 import {
   branchPiConversationId,
@@ -81,13 +81,12 @@ import { inRootContext } from "../lib/root-context.js";
 import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
 import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
 import { requestSpacesAuth } from "../lib/spaces-session.js";
-import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
+import { revealAnswerBody } from "../lib/reveal-answer.js";
 /** /webhook/progress's handling, loaded when first needed (webhook.ts is a large module). */
 const runProgress = async (body: Record<string, unknown>) => (await import("./webhook.js")).handleRunProgress(body);
-import { browserRunFromRequest, PLAIN_TASK_REQUIRED, REFRESH_REQUIRED, sealedTaskFromBody, sealedTurnMessage, type BrowserRun } from "../lib/transit.js";
+import { browserRunFromRequest, PLAIN_TASK_REQUIRED, PLATFORM_TEXT, REFRESH_REQUIRED, sealedTaskFromBody, sealedTurnMessage, type BrowserRun } from "../lib/transit.js";
 import { transitCitationTokens } from "../lib/data-plane.js";
 const log = createLogger("run-stream");
-const SESSION_LOCKED_MESSAGE = "Still finishing your previous answer - try again in a few seconds.";
 
 const publicRouter = Router();
 const internalRouter = Router();
@@ -156,24 +155,6 @@ function normalizeRunStatus(status: unknown): "completed" | "failed" | "cancelle
   return "failed";
 }
 
-function isSessionLockedError(error: unknown): boolean {
-  return error === "session_locked" || error === "sessionLocked";
-}
-
-function widgetErrorContent(error: unknown, fallback: string): string {
-  return isSessionLockedError(error) ? SESSION_LOCKED_MESSAGE : (sealedTurnMessage(error) ?? fallback);
-}
-
-// `session_locked` is an internal HA signal (another worker owns the
-// conversation lock, or claw fail-closed because the lock service was briefly
-// unreachable). It is NOT an answer. The legacy webhook path drops it silently
-// (webhook.ts), but the SSE path streamed the raw token straight through as the
-// assistant reply (prod 2026-07-07: users saw the literal "session_locked" in
-// the askN sidebar). We rewrite it to this friendly, retryable message. Keep in
-// sync with the `session_locked` entry in dashboard askAIErrorMapping.ts.
-const SESSION_LOCKED_USER_MESSAGE =
-  "This conversation is still processing your previous message. Please wait a moment, then send it again.";
-
 /* ─────────────────────────────────────────────────────────────────────
    Cross-pod event bus (Redis pub/sub) — same pattern as agent-chat.ts.
 
@@ -199,8 +180,6 @@ const SESSION_LOCKED_USER_MESSAGE =
    ───────────────────────────────────────────────────────────────────── */
 const STREAM_EVENTS_CHANNEL = "run-stream:events";
 const STREAM_PERSIST_KEY_PREFIX = "run-stream:msg-persisted:";
-/** Turn text when a propose-agent draft could not be put up for approval. */
-const AGENT_DRAFT_DELIVERY_FAILED = "I drafted the agent but couldn't post it for approval. Please try again.";
 
 interface PersistedAttachment {
   id: string;
@@ -416,7 +395,7 @@ export async function persistRunStreamResult(args: {
     args = {
       ...args,
       status: "failed",
-      content: "The model returned nothing for this turn. Check the run's debug view for why.",
+      content: PLATFORM_TEXT.emptyAnswer,
     };
     log.warn(`[run-stream] empty completed result for session=${args.sessionId ?? "?"} — recorded as failed`);
   }
@@ -544,8 +523,6 @@ export async function persistRunStreamResult(args: {
     agentSlug: args.agentSlug,
     userId: args.userId,
     orgId: args.orgId,
-    assistantReply: args.content,
-    unfinished: args.status !== "completed",
     ...(args.sessionId ? { sessionId: args.sessionId } : {}),
     ...(args.generateTitle !== undefined ? { generateTitle: args.generateTitle } : {}),
   }).catch((err) => log.warn("[run-stream] chat title generation failed:", errMsg(err)));
@@ -647,7 +624,7 @@ publicRouter.post(
 
     // The turn's text: `task` as typed, or `sealedTask`, the box the browser sealed it in
     // (lib/transit.ts). A sealed turn has no text here, only its `command`, sent in the open:
-    // every read of the text below sees an empty one, and its rows get the marker before dispatch (onTaskSealed).
+    // every read of the text below sees an empty one, and its rows get the marker before dispatch (onTask).
     const turn = sealedTaskFromBody(req.body as Record<string, unknown>, plainTask, "task");
     if (!turn.ok) {
       res.status(400).json({ success: false, error: turn.error });
@@ -1069,8 +1046,8 @@ publicRouter.post(
             agentSlug: slug,
             userId,
             role: "user",
-            content: task.trim(),
-            ...(sealedTask ? { status: "failed" } : {}), // until recordSealedTask: not sent yet
+            content: "",
+            status: "failed", // until recordRunTask: not sent yet
             parentId: requestedParent?.id ?? null,
             orgId,
             ...(Array.isArray(attachedContext) && attachedContext.length > 0
@@ -1107,8 +1084,8 @@ publicRouter.post(
             agentSlug: slug,
             userId,
             role: "user",
-            content: task.trim(),
-            ...(sealedTask ? { status: "failed" } : {}), // until recordSealedTask: not sent yet
+            content: "",
+            status: "failed", // until recordRunTask: not sent yet
             parentId: userParentId,
             orgId,
             ...(Array.isArray(attachedContext) && attachedContext.length > 0
@@ -1121,16 +1098,6 @@ publicRouter.post(
           log.warn("[run-stream] Failed to persist user message:", errMsg(msgErr));
         }
       }
-    }
-
-    if (convId && userId && createdUserMessageId) {
-      void maybeGenerateConversationTitle({
-        conversationId: convId,
-        agentSlug: slug,
-        userId,
-        orgId,
-        ...(generateTitle !== undefined ? { generateTitle: Boolean(generateTitle) } : {}),
-      }).catch((err) => log.warn("[run-stream] chat title generation failed:", errMsg(err)));
     }
 
     // Pre-create the running assistant placeholder. Its id powers PI session
@@ -1171,7 +1138,7 @@ publicRouter.post(
           userId,
           agentSlug: slug,
           orgId,
-          task: effectiveTask,
+          task: "",
           conversationId: convId,
           channelId: runChannelId,
           workspaceId: runWorkspaceId,
@@ -1182,7 +1149,7 @@ publicRouter.post(
         if (assistantMsg) {
           await chatMessageRepository
             .update(assistantMsg.id, {
-              content: widgetErrorContent(undefined, "Could not start this run. Please try again."),
+              content: PLATFORM_TEXT.startFailed,
               status: "failed",
             })
             .catch(() => {});
@@ -1214,12 +1181,12 @@ publicRouter.post(
         branchMode: cloneBranchMode,
       }).catch((err) => {
         log.error("[run-stream] branch clone threw:", err instanceof Error ? err.message : err);
-        return { success: false, error: "Failed to create branch session" } as const;
+        return { success: false, error: PLATFORM_TEXT.branchFailed } as const;
       });
       log.info(`[run-stream] branch clone result success=${cloneRes.success}`);
       if (!cloneRes.success) {
-        const errContent = cloneRes.error ?? "Failed to create branch session";
-        await chatMessageRepository.update(assistantMsg.id, { content: errContent, status: "failed" }).catch(() => {});
+        const errContent = cloneRes.error ?? PLATFORM_TEXT.branchFailed;
+        await chatMessageRepository.update(assistantMsg.id, { content: PLATFORM_TEXT.branchFailed, status: "failed" }).catch(() => {});
         res.status(500).json({ success: false, error: errContent });
         return;
       }
@@ -1474,7 +1441,8 @@ publicRouter.post(
     // when it lands on a non-owning pod). Branching fields let the callback
     // UPDATE the pre-created assistant placeholder + link AgentRun.chatMessageId.
     // This stream's run, for its result and progress to prove theirs (lib/callback-binding.ts).
-    await bindRun(streamId, { sid: runSessionId, userId, orgId, conversationId: convId, agentSlug: slug, ...(assistantMsg ? { assistantMessageId: assistantMsg.id } : {}) });
+    const turnCommand = chatCommand(commandText);
+    await bindRun(streamId, { sid: runSessionId, userId, orgId, conversationId: convId, agentSlug: slug, ...(assistantMsg ? { assistantMessageId: assistantMsg.id } : {}), ...(turnCommand ? { command: turnCommand } : {}) });
     streamMeta.set(streamId, {
       sessionId: runSessionId,
       userId,
@@ -1626,13 +1594,11 @@ publicRouter.post(
     const browser: BrowserRun = sealedTask
       ? { ...requestBrowser, signed: { sealedTask, ...(command ? { command } : {}) } }
       : requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task } } : requestBrowser;
-    // A sealed turn's rows get the marker, and its text names a chat that has no title.
-    const sealedRun = sealedTask
-      ? {
-          onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userId, userMessageId: createdUserMessageId, regeneratedMessageId: resolvedParentUserMessageId ?? undefined }, marker),
-          makeTitle: generateTitle !== false && (await sealedTurnNamesChat({ conversationId: convId, agentSlug: slug, userIds: [userId, ...getRequesterAliases(req)], command })),
-        }
-      : {};
+    // The turn's rows get the marker, and a signed turn's text names a chat that has no title.
+    const turnRun = {
+      onTask: (marker: string) => recordRunTask({ sessionId: runSessionId, userId, userMessageId: createdUserMessageId, regeneratedMessageId: resolvedParentUserMessageId ?? undefined }, marker),
+      ...(browser.signed ? { makeTitle: generateTitle !== false && (await sealedTurnNamesChat({ conversationId: convId, agentSlug: slug, userIds: [userId, ...getRequesterAliases(req)], command: commandText })) } : {}),
+    };
     const runRequestBody: Record<string, unknown> = {
       // Pre-minted and already persisted as an AgentRun row above. prepareRun
       // honours a caller-supplied sessionId on internal runs, so the row, the
@@ -1869,7 +1835,7 @@ publicRouter.post(
     if ((sealedTask && pinnedHarnessTarget) || (workspaceRun && localFolderWorkspace && (sealedTask || !localTarget))) {
       pendingStreams.delete(streamId);
       streamMeta.delete(streamId);
-      const errContent = sealedTask || !localFolderWorkspace ? sealedTurnMessage(PLAIN_TASK_REQUIRED)! : localFolderUnavailableMessage(localFolderWorkspace.name);
+      const errContent = sealedTask || !localFolderWorkspace ? sealedTurnMessage(PLAIN_TASK_REQUIRED)! : PLATFORM_TEXT.localFolderUnavailable;
       try {
         if (assistantMsg) {
           await chatMessageRepository.update(assistantMsg.id, { content: errContent, status: "failed" });
@@ -1977,7 +1943,7 @@ publicRouter.post(
         runRequestBody,
         resolveSpacesAuth,
         browser,
-        sealedRun,
+        turnRun,
         res,
         upstreamSignal: upstreamAbort.signal,
         ...(assistantMsg ? { assistantMessageId: assistantMsg.id } : {}),
@@ -2014,7 +1980,7 @@ publicRouter.post(
       return;
     }
 
-    const run = await runFor(runRequestBody, { userId, signal: upstreamAbort.signal, resolveSpacesAuth, browser, ...sealedRun });
+    const run = await runFor(runRequestBody, { userId, signal: upstreamAbort.signal, resolveSpacesAuth, browser, ...turnRun });
     const runBody: { success: boolean; sessionId?: string; error?: string } = run.ok
       ? { success: true, sessionId: run.sessionId }
       : { success: false, error: run.error };
@@ -2026,7 +1992,7 @@ publicRouter.post(
       // Persist failed assistant message — UPDATE the placeholder when we
       // pre-created one (keeps the assistant id stable for the frontend),
       // CREATE otherwise (first-turn errors before placeholder write).
-      const errContent = widgetErrorContent(runBody.error, runBody.error ?? "Failed to start agent");
+      const errContent = widgetErrorContent(runBody.error, PLATFORM_TEXT.agentStartFailed);
       try {
         if (assistantMsg) {
           await chatMessageRepository.update(assistantMsg.id, { content: errContent, status: "failed" });
@@ -2095,7 +2061,7 @@ publicRouter.post(
     if (pendingAssistantMsgId) {
       await chatMessageRepository
         .update(pendingAssistantMsgId, {
-          content: widgetErrorContent(undefined, "This run stopped unexpectedly."),
+          content: PLATFORM_TEXT.stoppedUnexpectedly,
           status: "failed",
         })
         .catch(() => {});
@@ -2183,7 +2149,7 @@ publicRouter.post("/cancel", requireAuth, guard({ who: ["user"] }), async (req: 
  * owning pod to forward. agent_run progress updates run on this pod
  * regardless — they're keyed on sessionId.
  */
-internalRouter.post("/:streamId/progress", requireResultToken((req) => req.body?.sessionId), guard(session.RUN_SESSION_BODY), revealProgressBody, async (req: Request<{ streamId: string }>, res: Response) => {
+internalRouter.post("/:streamId/progress", requireResultToken((req) => req.body?.sessionId), guard(session.RUN_SESSION_BODY), async (req: Request<{ streamId: string }>, res: Response) => {
   const out = await handleRunStreamProgress(resultRun(res).sid, req.params.streamId, req.body as Record<string, unknown>);
   res.status(out.status).json(out.body);
   await out.after?.();
@@ -2308,16 +2274,17 @@ async function sendRunStreamProgress(streamId: string, run: Omit<BoundRun, "sid"
  */
 internalRouter.post("/:streamId/callback", requireResultToken((req) => req.body?.sessionId), guard(session.RUN_SESSION_BODY), revealAnswerBody, async (req: Request<{ streamId: string }>, res: Response) => {
   const hint = typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : undefined;
-  const out = await handleRunStreamCallback(resultRun(res).sid, req.params.streamId, req.body as Record<string, unknown>, hint);
+  const out = await handleRunStreamCallback(resultRun(res).sid, req.params.streamId, req.body as Record<string, unknown>, res.locals["delivered"] as Record<string, unknown>, hint);
   res.status(out.status).json(out.body);
   await out.after?.();
 });
 
 /**
  * A run's result on its stream (/:streamId/callback): refused unless it is the stream's run, else
- * acked, then persisted, finalized and sent to the stream. `hint` is the placeholder the URL names.
+ * acked, then persisted and finalized as `stored`, and sent to the stream as `delivered`
+ * (lib/reveal-answer.ts). `hint` is the placeholder the URL names.
  */
-export async function handleRunStreamCallback(sessionId: string, streamId: string, body: Record<string, unknown>, hint?: string): Promise<CallbackOutcome> {
+export async function handleRunStreamCallback(sessionId: string, streamId: string, stored: Record<string, unknown>, delivered: Record<string, unknown>, hint?: string): Promise<CallbackOutcome> {
   // Only the stream of the run its token names (requireResultToken): the local
   // map on its own pod (SSE pod, SSE transport's in-process callback replay),
   // else the run bound to it (lib/callback-binding.ts). Checked before the ack:
@@ -2332,26 +2299,29 @@ export async function handleRunStreamCallback(sessionId: string, streamId: strin
       log.warn(`[run-stream] session ${sessionId} is not stream ${streamId}'s run; result refused`);
       return { status: 403, body: { success: false, error: "not this stream's run" } };
     }
-    // The task isn't kept with the binding (the runtime shares that Redis); its row has it.
-    meta = run ? { ...run, task: (await agentRunRepository.findBySessionId(sessionId).catch(() => null))?.task ?? "" } : undefined;
+    // Only the turn's command is kept with the binding (the runtime shares that Redis).
+    meta = run ? { ...run, task: run.command ?? "" } : undefined;
   }
   if (!meta) return { status: 503, body: { success: false, error: "try again" } };
   // Ack before the slow part — claw's sendCallback retries on 5xx/429/408 so we
   // want to avoid double-persist races when our handler is slow.
   const found = meta;
-  return { status: 200, body: { success: true }, after: () => deliverRunStreamCallback(sessionId, streamId, found, body) };
+  return { status: 200, body: { success: true }, after: () => deliverRunStreamCallback(sessionId, streamId, found, stored, delivered) };
 }
 
-async function deliverRunStreamCallback(sessionId: string, streamId: string, meta: StreamMeta, body: Record<string, unknown>): Promise<void> {
+/** `body` is the result as delivered: every reader takes it; the stores take `stored`. */
+async function deliverRunStreamCallback(sessionId: string, streamId: string, meta: StreamMeta, stored: Record<string, unknown>, body: Record<string, unknown>): Promise<void> {
   try {
     const rawError = typeof body.error === "string" ? body.error : undefined;
     const errorCode = rawError;
-    const rawResult = (body.result as string) || rawError || "";
+    const rawResult = typeof body.result === "string" ? body.result : "";
+    const storedResult = typeof stored.result === "string" ? stored.result : "";
     const status = normalizeRunStatus(body.status);
     // Transient session-lock failure — never surface the raw token to the user.
     const isSessionLockedFailure = status === "failed" &&
       (body.error === "session_locked" || rawResult === "session_locked");
     const pendingActions = Array.isArray(body.pendingActions) ? body.pendingActions : undefined;
+    const storedPendingActions = Array.isArray(stored.pendingActions) ? stored.pendingActions as Array<Record<string, unknown>> : undefined;
     const callbackAttachments = Array.isArray(body.attachments) ? body.attachments as StreamAttachment[] : undefined;
     const toolInvocations = body.toolInvocations;
     const followUpSuggestions = status === "completed" && rawResult.trim().length > 0
@@ -2361,29 +2331,25 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
     log.info(
       `[follow-ups] callback streamId=${streamId} sessionId=${typeof body.sessionId === "string" ? body.sessionId : ""} pendingQuestions=${Array.isArray(body.pendingQuestions) ? body.pendingQuestions.length : 0} extracted=${followUpSuggestions?.length ?? 0}`,
     );
-    const llmCitations = body.llmCitations;
     const provider = typeof body.provider === "string" ? body.provider : undefined;
     const model = typeof body.model === "string" ? body.model : undefined;
 
-    // Append LLM-provided citations (same logic as agent-chat.ts). For a
-    // session-lock failure, replace the raw token with a friendly, retryable
+    // For a session-lock failure, replace the raw token with a friendly, retryable
     // message so it never renders as the assistant's answer.
     const rawLocalHarness = body["localHarness"];
     const callbackRunOrigin = rawLocalHarness && typeof rawLocalHarness === "object" && !Array.isArray(rawLocalHarness)
       ? { kind: "local-harness", ...(rawLocalHarness as Record<string, unknown>) }
       : undefined;
 
-    const harnessUnreachableNotice = body["localHarnessUnreachable"] === true
-      ? `I couldn't reach **${localHarnessProviderLabel(typeof body["localHarnessProvider"] === "string" ? body["localHarnessProvider"] : "your local harness")}** on your machine, and running this on Xyne's servers instead didn't start either. Open the Xyne desktop app (or turn off the local harness for this agent) and try again.`
-      : undefined;
-
-    const baseContent = harnessUnreachableNotice
-      ? harnessUnreachableNotice
-      : isSessionLockedFailure
-      ? SESSION_LOCKED_USER_MESSAGE
-      : status === "completed" && rawResult
-        ? appendCitations(rawResult, toolInvocations, { baseUrl: CONFIG.spacesAppUrl, includeCitations: true }, llmCitations)
-        : widgetErrorContent(rawError, rawResult);
+    // The turn's text for its answer (stored or delivered): a failure's is a notice, never the error.
+    const answerContent = (result: string) =>
+      body["localHarnessUnreachable"] === true
+        ? PLATFORM_TEXT.localHarnessUnreachable
+        : isSessionLockedFailure
+        ? PLATFORM_TEXT.sessionBusy
+        : status === "completed" && result
+          ? result
+          : widgetErrorContent(rawError, result || (rawError ? PLATFORM_TEXT.runFailed : ""));
 
     // Branching: the placeholder assistant id — the run's own (bound with it, so
     // cross-pod safe); streamMeta is the same-pod fast path.
@@ -2394,8 +2360,9 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
     // it; without the same branch here the empty-result guard in
     // persistRunStreamResult rewrites the turn as "The model returned
     // nothing…" and the draft is lost. So: persist the AgentRequest, put the
-    // card on the assistant row, and use the agent's own summary as the turn's
-    // text. Runs BEFORE persistence so the content is right the first time.
+    // card on the assistant row, and a fixed lead-in as the turn's text (the
+    // card shows the summary). Runs BEFORE persistence so the content is right
+    // the first time.
     const pendingAgentCard = body["pendingAgentCard"] as
       | { variant?: string; slug?: string; slugs?: string[]; agent?: DraftAgentSpec }
       | undefined;
@@ -2422,16 +2389,16 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
             .catch(() => "OK" as const)
         : "OK";
       try {
-        const { prepareAgentDraftCard, agentDraftLeadIn } = await import("../lib/agent-card-render.js");
+        const { prepareAgentDraftCard } = await import("../lib/agent-card-render.js");
         // The lead-in STANDS IN for a turn that has no text of its own (propose-agent aborted
         // to raise the card). A queued create-agent leaves the agent's own line in place.
-        if (draft.replacesText) draftContent = agentDraftLeadIn(spec);
+        if (draft.replacesText) draftContent = PLATFORM_TEXT.agentDraftLeadIn;
         if (claimed === "OK") {
           const { resolveXyneAiCardTarget, postFlowCard } = await import("../lib/flow-card-delivery.js");
           const draftTarget = await resolveXyneAiCardTarget({ assistantMessageId });
           if (!draftTarget) {
             log.warn(`[agent-card] xyne-ai draft skipped — no assistant row for stream=${streamId}`);
-            draftContent = AGENT_DRAFT_DELIVERY_FAILED;
+            draftContent = PLATFORM_TEXT.agentDraftDeliveryFailed;
           } else {
             const prepared = await prepareAgentDraftCard(spec, {
               agentSlug: draftTarget.agentSlug,
@@ -2456,10 +2423,11 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
         }
       } catch (draftErr) {
         log.error(`[agent-card] xyne-ai draft card failed slug=${spec.slug}:`, errMsg(draftErr));
-        draftContent = AGENT_DRAFT_DELIVERY_FAILED;
+        draftContent = PLATFORM_TEXT.agentDraftDeliveryFailed;
       }
     }
-    const content = draftContent ?? baseContent;
+    const content = draftContent ?? answerContent(storedResult);
+    const shownContent = draftContent ?? answerContent(rawResult);
 
     // DURABLE write: persist the assistant message + attachments here, on
     // whichever pod received the callback. SETNX guard on sessionId stops
@@ -2469,15 +2437,16 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
     // UPDATEs that row instead of creating a new one — keeps the assistant id
     // stable so the SSE `done` payload, AgentRun.chatMessageId, and any
     // attachments all point at the same row.
-    // The turn's ordered parts (or, without them, its whole reasoning) — the
-    // same value is stored and sent on `done`.
+    // The turn's ordered parts (or, without them, its whole reasoning): stored from `stored`,
+    // sent on `done` from `body`.
     const turn = finalTurnFields({
       status,
-      modelAnswer: rawResult,
+      modelAnswer: storedResult,
       storedAnswer: content,
-      callbackParts: body["parts"],
-      callbackReasoning: body["reasoning"],
+      callbackParts: stored["parts"],
+      callbackReasoning: stored["reasoning"],
     });
+    const shownTurn = finalTurnFields({ status, modelAnswer: rawResult, storedAnswer: shownContent, callbackParts: body["parts"], callbackReasoning: body["reasoning"] });
 
     if (meta?.conversationId && meta.userId) {
       try {
@@ -2491,7 +2460,7 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
           ...(callbackAttachments?.length ? { attachments: callbackAttachments } : {}),
           ...(sessionId ? { sessionId } : {}),
           ...(assistantMessageId ? { assistantMessageId } : {}),
-          ...(pendingActions?.length ? { pendingActions } : {}),
+          ...(storedPendingActions?.length ? { pendingActions: storedPendingActions } : {}),
           ...(provider ? { runProvider: provider } : {}),
           turn,
         });
@@ -2707,7 +2676,7 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
           result: content,
           // Keep the raw `session_locked` token in telemetry even though the
           // user-facing `content` was rewritten to a friendly message.
-          error: status !== "completed" ? (isSessionLockedFailure ? "session_locked" : (rawError ?? content)) : null,
+          error: status !== "completed" ? (isSessionLockedFailure ? "session_locked" : (rawError ?? null)) : null,
           ...(provider ? { provider } : {}),
           ...(model ? { model } : {}),
           toolsUsed: (body.toolsUsed as string[]) ?? [],
@@ -2715,7 +2684,7 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
           // them by id instead of by chronology (which breaks once a user
           // message has multiple assistant siblings).
           ...(assistantMessageId ? { chatMessageId: assistantMessageId } : {}),
-          ...clawMetricsFields(body),
+          ...clawMetricsFields(stored),
           ...(typeof body["fastMode"] === "boolean" ? { fastMode: body["fastMode"] as boolean } : {}),
         });
       } catch (finalizeErr) {
@@ -2744,7 +2713,7 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
       pendingStreams.delete(streamId);
       streamMeta.delete(streamId);
       localStream.resolve({
-        content,
+        content: shownContent,
         status,
         ...(errorCode ? { errorCode } : {}),
         pendingActions,
@@ -2753,7 +2722,7 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
         followUpSuggestions,
         ...(followUpsPending ? { followUpsPending: true } : {}),
         ...(callbackRunOrigin ? { clawRunOrigin: callbackRunOrigin } : {}),
-        parts: turn.parts,
+        parts: shownTurn.parts,
       });
     } else if (meta?.conversationId) {
       // Stream lives on another pod (the multi-replica case that returns
@@ -2764,7 +2733,7 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
         kind: "result",
         streamId,
         conversationId: meta.conversationId,
-        content,
+        content: shownContent,
         status,
         ...(errorCode ? { errorCode } : {}),
         ...(sessionId ? { sessionId } : {}),
@@ -2773,7 +2742,7 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
         ...(toolInvocations !== undefined ? { toolInvocations } : {}),
         ...(followUpSuggestions?.length ? { followUpSuggestions } : {}),
         ...(followUpsPending ? { followUpsPending: true } : {}),
-        ...(turn.parts ? { parts: turn.parts } : {}),
+        ...(shownTurn.parts ? { parts: shownTurn.parts } : {}),
       });
     } else {
       log.warn(`[run-stream] callback streamId=${streamId} resolved without local stream or conversationId — no SSE done frame will be sent`);
@@ -2875,8 +2844,8 @@ interface RunViaSseOpts {
   /** The user's own Spaces credentials from this request, for the run's calls to Spaces. */
   resolveSpacesAuth: RunFor["resolveSpacesAuth"];
   browser: BrowserRun;
-  /** A sealed turn's marker write (run-control.ts RunFor). */
-  sealedRun: Pick<RunFor, "onTaskSealed" | "makeTitle">;
+  /** The turn's marker write (run-control.ts RunFor). */
+  turnRun: Pick<RunFor, "onTask" | "makeTitle">;
   res: Response;
   upstreamSignal?: AbortSignal;
   /** Pre-created placeholder assistant row id — the live coalescer debounce-
@@ -2886,7 +2855,7 @@ interface RunViaSseOpts {
 
 
 async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
-  const { streamId, convId, slug, userId, orgId, runRequestBody, resolveSpacesAuth, browser, sealedRun, res, upstreamSignal, assistantMessageId } = opts;
+  const { streamId, convId, slug, userId, orgId, runRequestBody, resolveSpacesAuth, browser, turnRun, res, upstreamSignal, assistantMessageId } = opts;
   const stream = pendingStreams.get(streamId);
   if (!stream) {
     throw new Error(`pendingStream ${streamId} missing before SSE consume started`);
@@ -2906,7 +2875,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
     ? (runRequestBody["sessionId"] as string)
     : undefined;
 
-  const consumeResult = await consumeRunStream(runRequestBody, { userId, resolveSpacesAuth, browser, ...sealedRun }, {
+  const consumeResult = await consumeRunStream(runRequestBody, { userId, resolveSpacesAuth, browser, ...turnRun }, {
     ...(upstreamSignal ? { signal: upstreamSignal } : {}),
     artifactContext: {
       conversationId: convId,
@@ -3047,10 +3016,8 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
     // a clean failed/cancelled turn. The reason is logged (below) for triage.
     const terminalStatus = sawCancelled ? "cancelled" : "failed";
     const technicalReason = consumeResult.errorReason
-      ?? "Claw SSE stream ended without a done frame";
-    const userFacingError = sawCancelled
-      ? "The request was cancelled."
-      : "The assistant was interrupted before it could finish responding. Please try again.";
+      ?? PLATFORM_TEXT.noDoneFrame;
+    const userFacingError = sawCancelled ? PLATFORM_TEXT.requestCancelled : PLATFORM_TEXT.interrupted;
 
     // One structured line to disambiguate deploy-SIGKILL vs OOM vs idle-timeout
     // in prod: elapsedMs clustered near a proxy timeout ⇒ transport cut;
@@ -3083,7 +3050,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
   }
 
   // Replay the final payload into the existing /callback's function, as the run, so all
-  // the citation appending, attachment persistence, AgentRun finalize, and
+  // the reveal, attachment persistence, AgentRun finalize, and
   // stream.resolve(...) wiring runs in exactly the same place it always has.
   // The outer await resultPromise then unblocks naturally.
   const r = consumeResult.result as Record<string, unknown>;

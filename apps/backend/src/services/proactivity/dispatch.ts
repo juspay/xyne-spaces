@@ -150,6 +150,8 @@ export async function requestDraft(request: DraftRequest): Promise<{ sessionId: 
 /** One agent's run for a question, as claw-auth kept it. */
 export interface StoredDraft {
   agentSlug: string;
+  /** The run's own conversation, where the reader's browser opens its sealed texts. */
+  conversationId: string | null;
   status: string;
   /** The task it was given: the prompt, with the conversation. */
   task: string;

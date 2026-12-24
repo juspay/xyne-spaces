@@ -13,8 +13,8 @@ vi.hoisted(async () => {
 });
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("./reveal-answer.js", () => ({
-  finishAnswer: vi.fn(async (_sid: unknown, body: Record<string, unknown>) => ({ ...body, revealed: true })),
-  revealProgressPost: vi.fn(async (body: Record<string, unknown>) => { body["revealedProgress"] = true; }),
+  storedAnswer: vi.fn(async (_sid: unknown, body: Record<string, unknown>) => ({ ...body, stored: true })),
+  revealForDelivery: vi.fn(async (_sid: unknown, body: Record<string, unknown>) => ({ ...body, revealed: true })),
 }));
 vi.mock("./desk-canvas-callback.js", () => ({ handleDeskCanvasCallback: vi.fn(async () => ({ success: true, persisted: true })) }));
 
@@ -85,6 +85,7 @@ import { CONFIG } from "../config.js";
 import { mintSessionToken } from "./session-tokens.js";
 import { internalServiceHeaders, postRunCallback, serviceForUrl } from "./internal-service-auth.js";
 import { handleDeskCanvasCallback } from "./desk-canvas-callback.js";
+import { revealForDelivery } from "./reveal-answer.js";
 import {
   agentChatCallback,
   agentConversationProgress,
@@ -123,7 +124,7 @@ describe("internal-service-auth", () => {
     const res = await postRunCallback(runA, own("/webhook/result"), { sessionId: "sess-a", status: "completed" });
     expect(res.status).toBe(200);
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(called("handleRunResult")).toEqual([{ fn: "handleRunResult", args: [{ sessionId: "sess-a", status: "completed", revealed: true }] }]);
+    expect(called("handleRunResult")).toEqual([{ fn: "handleRunResult", args: [{ sessionId: "sess-a", status: "completed", stored: true }, { sessionId: "sess-a", status: "completed", stored: true, revealed: true }] }]);
   });
 
   it("postRunCallback sends any other target over HTTP, signed for that service and with no run token", async () => {
@@ -150,9 +151,11 @@ describe("postOwnCallback", () => {
     await postOwnCallback(runA, own("/internal/agent-chat/desk/chat/conv-1/callback?callbackId=cb-1"), { sessionId: "sess-a" });
     await postOwnCallback(runA, own("/internal/run-stream/st-1/callback?assistantMessageId=msg-1"), { sessionId: "sess-a" });
     await postOwnCallback(runA, own("/scheduled-jobs/job-1/result"), { sessionId: "sess-a" });
-    expect(called("handleAgentChatCallback")[0]!.args).toEqual(["sess-a", { slug: "desk", convId: "conv-1", callbackId: "cb-1", hint: undefined }, { sessionId: "sess-a", revealed: true }]);
-    expect(called("handleRunStreamCallback")[0]!.args).toEqual(["sess-a", "st-1", { sessionId: "sess-a", revealed: true }, "msg-1"]);
-    expect(called("handleScheduledJobResult")[0]!.args).toEqual([{ sid: "sess-a", uid: "user-a", aslug: "desk" }, "job-1", { sessionId: "sess-a", revealed: true }]);
+    const stored = { sessionId: "sess-a", stored: true };
+    const delivered = { ...stored, revealed: true };
+    expect(called("handleAgentChatCallback")[0]!.args).toEqual(["sess-a", { slug: "desk", convId: "conv-1", callbackId: "cb-1", hint: undefined }, stored, delivered]);
+    expect(called("handleRunStreamCallback")[0]!.args).toEqual(["sess-a", "st-1", stored, delivered, "msg-1"]);
+    expect(called("handleScheduledJobResult")[0]!.args).toEqual([{ sid: "sess-a", uid: "user-a", aslug: "desk" }, "job-1", stored, delivered]);
   });
 
   it("answers a callback's refusal as its route would", async () => {
@@ -183,9 +186,15 @@ describe("the route's checks, for the run", () => {
     expect(called("handleRunResult")).toHaveLength(1);
   });
 
-  it("gives progress the run's own session and its revealed tool card", async () => {
+  it("answers 503 and delivers nothing when the data plane can't reveal the answer", async () => {
+    vi.mocked(revealForDelivery).mockRejectedValueOnce(new Error("data plane down"));
+    expect((await runResult(runA, { sessionId: "sess-a", status: "completed" })).status).toBe(503);
+    expect(called("handleRunResult")).toEqual([]);
+  });
+
+  it("gives progress the run's own session and its tool card as it came", async () => {
     expect((await runProgress(runA, { sessionId: "sess-a", toolLabel: "Searching" })).status).toBe(200);
-    expect(called("handleRunProgress")[0]).toEqual({ fn: "handleRunProgress", args: [{ sessionId: "sess-a", toolLabel: "Searching", revealedProgress: true }] });
+    expect(called("handleRunProgress")[0]).toEqual({ fn: "handleRunProgress", args: [{ sessionId: "sess-a", toolLabel: "Searching" }] });
   });
 
   it("relays an agent conversation's progress for the path's session", async () => {

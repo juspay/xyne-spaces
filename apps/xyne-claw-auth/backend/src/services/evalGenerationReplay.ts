@@ -5,7 +5,7 @@
  * its event stream to the final `done` event. Returns the agent's answer +
  * reasoning + tool calls for the turn result.
  */
-import { finishAnswer } from "../lib/reveal-answer.js";
+import { revealForDelivery } from "../lib/reveal-answer.js";
 import { consumeRunStream } from "../lib/run-control.js";
 
 export interface ReplayResult {
@@ -54,7 +54,7 @@ export async function replayTurn(
   );
 
   if (!streamed.result) throw new Error(`no reply received from the run (${streamed.errorReason ?? streamed.lastEventName ?? "no events"})`);
-  const done = (await finishAnswer(sessionId, streamed.result)) as { result?: unknown; status?: string };
+  const done = (await revealForDelivery(sessionId, streamed.result)) as { result?: unknown; status?: string };
   const status: ReplayResult["status"] =
     done.status === "completed" ? "completed" : done.status === "cancelled" ? "cancelled" : "failed";
   return {

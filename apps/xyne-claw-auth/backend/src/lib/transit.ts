@@ -86,6 +86,56 @@ const SEALED_TURN_MESSAGES: Record<string, string> = {
   [PLAIN_TASK_REQUIRED]: "This chat runs on your own device, which was not ready when your message was sent. Please send it again.",
 };
 
+/**
+ * The texts claw-auth itself writes as a chat turn's answer: fixed notices, so a stored answer
+ * never holds an error string, a name or anything the model wrote. The sealed-turn notices are above.
+ */
+export const PLATFORM_TEXT = Object.freeze({
+  sessionLocked: "Still finishing your previous answer - try again in a few seconds.",
+  // For a run's internal `session_locked` error, which is not an answer. Keep in sync with the dashboard's askAIErrorMapping.ts.
+  sessionBusy: "This conversation is still processing your previous message. Please wait a moment, then send it again.",
+  startFailed: "Could not start this run. Please try again.",
+  agentStartFailed: "Failed to start agent",
+  stoppedUnexpectedly: "This run stopped unexpectedly.",
+  noResponse: "No response",
+  timedOut: "Agent timed out",
+  branchFailed: "Failed to create branch session",
+  localFolderUnavailable: "This conversation is attached to a local folder, which needs the Xyne desktop app with a paired Codex or Claude CLI online.",
+  localHarnessUnreachable: "I couldn't reach your local harness on your machine, and running this on Xyne's servers instead didn't start either. Open the Xyne desktop app (or turn off the local harness for this agent) and try again.",
+  emptyAnswer: "The model returned nothing for this turn. Check the run's debug view for why.",
+  agentDraftDeliveryFailed: "I drafted the agent but couldn't post it for approval. Please try again.",
+  agentDraftLeadIn: "I've drafted an agent for this — have a look and approve it below if it's right.",
+  requestCancelled: "The request was cancelled.",
+  interrupted: "The assistant was interrupted before it could finish responding. Please try again.",
+  noDoneFrame: "Claw SSE stream ended without a done frame",
+  delegationFailed: "Delegation failed.",
+  delegationCancelled: "Delegation cancelled.",
+  runFailed: "This run failed. Please try again.",
+  briefTask: "Generate my daily brief for today.",
+  /** The result a sweep gives a tool call whose end event never came (repositories/agentRunRepository.ts finalize). */
+  toolEndDropped: "(no result — tool end event was not received)",
+});
+
+/** The openers of the agent-card turns' texts, which quote a slug, a name or a description the model chose. */
+export const AGENT_CARD_TEXT_OPENERS = ["**🤖 Drafted an agent — ", "I drafted an agent but `", "An agent called **"] as const;
+
+/** Agent cards hold only agents' names, descriptions and slugs, so they stay plain (and can be
+ *  repainted, lib/agent-card-render.ts retireSupersededAgentCards). */
+export const isAgentCardFlow = (screenId: unknown): boolean =>
+  typeof screenId === "string" && (screenId.startsWith("agent-card-") || screenId.startsWith("agent-summary-"));
+
+const CARD_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** The two ids a sealed card keeps plain beside it: Spaces mints the card's action token from them (apps/backend flowToken.ts). */
+export function flowTokenIds(flow: unknown): { spacesAppId: string; chatMessageId: string } | undefined {
+  const { spacesAppId, chatMessageId } = (flow as { data?: Record<string, unknown> } | null)?.data ?? {};
+  const id = (v: unknown): v is string => typeof v === "string" && CARD_ID.test(v);
+  return id(spacesAppId) && id(chatMessageId) ? { spacesAppId, chatMessageId } : undefined;
+}
+
+/** Whether a stored text is one claw-auth wrote itself: a platform notice, a sealed-turn notice or an agent-card turn. */
+export const isPlatformText = (s: string): boolean =>
+  (Object.values(PLATFORM_TEXT) as string[]).includes(s) || Object.values(SEALED_TURN_MESSAGES).includes(s) || AGENT_CARD_TEXT_OPENERS.some((o) => s.startsWith(o));
+
 /** What the user reads for one of the codes above; undefined for any other error. */
 export function sealedTurnMessage(error: unknown): string | undefined {
   return typeof error === "string" ? SEALED_TURN_MESSAGES[error] : undefined;

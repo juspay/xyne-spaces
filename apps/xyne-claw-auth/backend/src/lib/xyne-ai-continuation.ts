@@ -13,7 +13,7 @@ import { currentPrincipal } from "../acl/principal.js";
 import { settle } from "../acl/guard.js";
 import * as conversationAcl from "../acl/policies/conversation.js";
 import { mintChatSessionId } from "./chat-run-record.js";
-import type { BrowserRun } from "./transit.js";
+import { PLATFORM_TEXT, type BrowserRun } from "./transit.js";
 
 const log = createLogger("xyne-ai-continuation");
 
@@ -65,7 +65,6 @@ interface ContinuationInput {
   /** The click's signature (a card click): the data plane words the run from the click. */
   browser?: BrowserRun | undefined;
   idempotencyKey: string;
-  failureMessage: string;
   /** Another person approved the card, which was verified as the card person's (lib/run-control.ts RunFor). */
   ownerCardApproved?: boolean | undefined;
   /** Assistant row the card sits on — this turn's tree parent. */
@@ -178,7 +177,7 @@ async function dispatchAsUser(input: ContinuationInput): Promise<void> {
 
     if (!started.ok) {
       await chatMessageRepository
-        .update(assistantMsg.id, { status: "failed", content: input.failureMessage })
+        .update(assistantMsg.id, { status: "failed", content: PLATFORM_TEXT.runFailed })
         .catch(() => {});
       log.error(`[continuation] xyne-ai run failed: ${started.error}`);
       return;
@@ -191,7 +190,7 @@ async function dispatchAsUser(input: ContinuationInput): Promise<void> {
         agentSlug: input.agentSlug,
         orgId: input.orgId,
         triggerSource: "chat",
-        task: input.prompt,
+        task: started.task,
         conversationId: input.conversationId,
       })
       .catch((err: unknown) => log.warn(`[continuation] xyne-ai run not tracked: ${errMsg(err)}`));

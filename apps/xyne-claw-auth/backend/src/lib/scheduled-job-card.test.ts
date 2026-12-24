@@ -47,7 +47,7 @@ vi.mock("../surfaces/spaces/client.js", () => ({
 const { deliverToJobThread, formatCardTime, jobCardText, jobThreadMessageUrl } = await import("./scheduled-job-card.js");
 
 const target = { jobId: "job-1", channelId: "ch-1", workspaceId: "ws-1", spacesAppUserId: "bot-1", bot: { clawAgentId: "agent-1", workspaceId: "ws-1" } };
-const job = { label: "Pokémon of the day", task: "Post a Pokémon", nextRunAt: new Date("2026-10-24T09:00:00Z") };
+const job = { label: "Pokémon of the day", nextRunAt: new Date("2026-10-24T09:00:00Z") };
 
 const calls = (path: string): Array<Record<string, unknown>> =>
   spacesAppFetch.mock.calls.filter(([p]) => p === path).map(([, body]) => body);
@@ -126,6 +126,13 @@ describe("scheduled job card", () => {
     expect(last).toContain("Last run: ✅ Succeeded · 23 Oct, 09:00 UTC");
     expect(last).toContain("Recent: ✅ 23 Oct, 09:00 · ✅ 22 Oct, 09:00 · ✅ 21 Oct, 09:00");
     expect(last).toContain("messageId=reply-4");
+  });
+
+  it("names a job with a sealed label by a constant: a bot post carrying a marker is refused", async () => {
+    await deliverToJobThread(target, { ...job, label: "⟦text:t_000000000000000000000001⟧" }, { kind: "output", markdownText: "Run 1" });
+    const card = String(calls("/chat/postMessage")[0]!["markdownText"]);
+    expect(card).toContain("**🗓 Scheduled job** · scheduled job");
+    expect(JSON.stringify([...calls("/chat/postMessage"), ...calls("/chat/updateMessage")])).not.toContain("⟦");
   });
 
   it("edits the card on a failure instead of posting into the channel", async () => {

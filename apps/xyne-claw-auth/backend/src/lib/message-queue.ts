@@ -52,6 +52,9 @@ const BUSY_TTL_MS = Number(process.env["CLAW_MSG_QUEUE_BUSY_TTL_MS"] ?? String(2
 /** Dedupe window for eventIds — comfortably longer than any queued wait. */
 const SEEN_TTL_SEC = Number(process.env["CLAW_MSG_QUEUE_SEEN_TTL_SEC"] ?? String(60 * 60));
 
+/** A waiting queue outlives no run: its messages carry the run's markers, which the data plane fills only until the run's own expiry. */
+const QUEUE_TTL_SEC = 2 * 60 * 60;
+
 // Every key is per conversation + agent, plus a twin owner suffix (see twinScopedKey).
 const keyFor = (prefix: string) => (conversationId: string, agentSlug: string, twinUserScopeId?: string): string =>
   twinScopedKey(`${prefix}${conversationId}:${agentSlug}`, agentSlug, twinUserScopeId);
@@ -80,6 +83,8 @@ export interface QueuedMessage {
   workspaceId?: string;
   task: string;
   eventType: string;
+  /** An agent's own run: the conversation its held text is sealed in (the drain starts the run there). */
+  runConversationId?: string;
   /** The sender's device signature for this message's run (it names `eventId`, the Spaces
    *  message id): a queued message is the person's own, so it starts with their approval. */
   runApproval?: string;
@@ -328,7 +333,7 @@ export async function releaseSlot(conversationId: string, agentSlug: string, tok
 // { enqueued, position, deduped, full } encoded as an array from Lua.
 //   KEYS[1] = queue list   KEYS[2] = seen set
 //   ARGV[1] = eventId      ARGV[2] = message JSON
-//   ARGV[3] = cap          ARGV[4] = seen-set TTL seconds
+//   ARGV[3] = cap          ARGV[4] = seen-set TTL seconds   ARGV[5] = list TTL seconds
 const ENQUEUE_LUA = `
 local isMember = redis.call('SISMEMBER', KEYS[2], ARGV[1])
 if isMember == 1 then
@@ -341,6 +346,7 @@ if depth >= tonumber(ARGV[3]) then
 end
 redis.call('RPUSH', KEYS[1], ARGV[2])
 redis.call('SADD', KEYS[2], ARGV[1])
+redis.call('EXPIRE', KEYS[1], tonumber(ARGV[5]))
 redis.call('EXPIRE', KEYS[2], tonumber(ARGV[4]))
 local newDepth = redis.call('LLEN', KEYS[1])
 return {1, newDepth, 0, 0}
@@ -363,6 +369,7 @@ export async function enqueueMessage(msg: QueuedMessage): Promise<EnqueueResult>
       JSON.stringify(msg),
       String(QUEUE_CAP),
       String(SEEN_TTL_SEC),
+      String(QUEUE_TTL_SEC),
     )) as [number, number, number, number];
     return {
       enqueued: raw[0] === 1,

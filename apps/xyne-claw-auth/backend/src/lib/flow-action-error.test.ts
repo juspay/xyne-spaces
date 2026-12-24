@@ -57,6 +57,11 @@ describe("classifyToolError (XYNE-66467)", () => {
     }
   });
 
+  it("says an org admin can allow a connection the agent isn't granted", () => {
+    const err = Object.assign(new Error("credential-not-granted"), { status: 403, reason: "credential-not-granted" });
+    expect(classifyToolError(err, { tool: "jira-create-issue" })).toMatchObject({ code: "PERMISSION_DENIED", message: expect.stringContaining("Access requests") });
+  });
+
   it("keeps the old conversation-not-found guidance", () => {
     const out = classifyToolError(new Error("conversation not found"), { tool: "spaces-send-message" });
     expect(out.code).toBe("NOT_FOUND");

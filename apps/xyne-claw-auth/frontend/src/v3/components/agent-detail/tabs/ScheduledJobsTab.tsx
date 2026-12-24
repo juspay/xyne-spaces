@@ -12,7 +12,7 @@ import {
   PencilSimpleIcon,
   XIcon,
 } from "@phosphor-icons/react";
-import { RUN_TEXT_HIDDEN, type ScheduledJob } from "../../../../lib/types";
+import { RUN_TEXT_HIDDEN, runTaskText, type ScheduledJob } from "../../../../lib/types";
 import type { SpacesChannel } from "../../../../lib/api";
 import { passkeyFailureText } from "../../../../lib/chatFailure";
 import {
@@ -26,6 +26,8 @@ import {
 } from "../../../../lib/api";
 import { useSnackbar } from "../../ui/Snackbar";
 import { humanizeCron } from "../../../../lib/humanizeCron";
+import { hasAnyMarker } from "../../../../lib/transit";
+import { SealedText } from "../../DevicesCard";
 
 interface Props {
   jobs: ScheduledJob[];
@@ -205,6 +207,8 @@ function JobCard({
   const { show: showSnackbar } = useSnackbar();
 
   const replyMode = job.replyMode ?? "thread";
+  /** A text this browser couldn't open: read-only, and the job can't be approved from what's on screen. */
+  const sealed = hasAnyMarker([job.task, job.context, job.label]);
 
   const [approving, setApproving] = useState(false);
   /** Approve this job with the passkey, so it runs while its owner is away (approveScheduledJob). */
@@ -440,9 +444,9 @@ function JobCard({
             ) : (
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate text-[14px] font-medium text-xyne-fg-primary">
-                  {job.label || job.task || RUN_TEXT_HIDDEN}
+                  {runTaskText(job.label || job.task || RUN_TEXT_HIDDEN)}
                 </span>
-                {canEditJob && (
+                {canEditJob && !hasAnyMarker(job.label) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -469,12 +473,12 @@ function JobCard({
           )}
           {/* task snippet when a label is set */}
           {job.label && (
-            <p className="mt-0.5 truncate text-[12px] text-xyne-fg-muted">{job.task ?? RUN_TEXT_HIDDEN}</p>
+            <p className="mt-0.5 truncate text-[12px] text-xyne-fg-muted">{runTaskText(job.task) ?? RUN_TEXT_HIDDEN}</p>
           )}
         </div>
         {/* Pause / resume + delete controls */}
         <div className="flex shrink-0 items-center gap-1">
-          {(isActive || isPaused) && approval.approved === false && job.task !== null && (
+          {(isActive || isPaused) && approval.approved === false && job.task !== null && !sealed && (
             <button
               type="button"
               onClick={() => void approve(job)}
@@ -525,7 +529,7 @@ function JobCard({
       <div className="flex flex-col gap-1.5 pl-11">
         <div className="flex items-center gap-1.5">
           <span className="text-[12px] text-xyne-fg-tertiary">prompt:</span>
-          {canEditJob && job.task !== null && !editingTask && (
+          {canEditJob && job.task !== null && !hasAnyMarker(job.task) && !editingTask && (
             <button
               type="button"
               onClick={() => {
@@ -575,7 +579,7 @@ function JobCard({
           </div>
         ) : (
           <p className="whitespace-pre-wrap break-words text-[12px] leading-snug text-xyne-fg-secondary">
-            {job.task ?? RUN_TEXT_HIDDEN}
+            <SealedText value={job.task}>{job.task ?? RUN_TEXT_HIDDEN}</SealedText>
           </p>
         )}
       </div>

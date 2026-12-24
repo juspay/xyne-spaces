@@ -120,7 +120,7 @@ export async function shareAgentConversationToChannel(params: ShareParams): Prom
     {
       agentSlug,
       sourceConversationId,
-      contents,
+      contents: Object.entries(contents).map(([id, text]) => ({ id, text })),
       addAgentConfirmed,
       reShareConfirmed,
       shareOperationId,

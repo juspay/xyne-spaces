@@ -171,6 +171,8 @@ export interface PlanBindingData {
   title?: string;
   desc?: string;
   document?: string;
+  /** The run that proposed the plan: the texts above are markers of its replies. */
+  runId?: string;
   /** The user the plan was proposed to — the ONLY one who may approve/reject. */
   ownerUserId: string;
 }
@@ -209,6 +211,7 @@ export function readPlanBindingData(row: AgentWidgetBinding): PlanBindingData | 
   if (typeof d["title"] === "string") out.title = d["title"] as string;
   if (typeof d["desc"] === "string") out.desc = d["desc"] as string;
   if (typeof d["document"] === "string") out.document = d["document"] as string;
+  if (typeof d["runId"] === "string") out.runId = d["runId"] as string;
   return out;
 }
 
