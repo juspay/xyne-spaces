@@ -144,7 +144,7 @@ async function callSpacesAutomations(
 
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      log.error(`[chain-workflows] Spaces automation ${method} ${url} failed ${res.status}: ${text.slice(0, 200)}`);
+      log.error(`[chain-workflows] Spaces automation ${method} ${route.split("?")[0]} failed ${res.status}: ${text.slice(0, 200)}`);
       return null;
     }
 

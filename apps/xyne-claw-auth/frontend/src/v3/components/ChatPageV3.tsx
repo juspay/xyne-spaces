@@ -1,3 +1,4 @@
+import { downloadBlob, openAttachmentBlob, openSandboxedPreview } from "./attachmentPreview";
 import { Fragment, forwardRef, useImperativeHandle, useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import Markdown from "react-markdown";
@@ -158,9 +159,8 @@ function ChatAttachmentList({
 
   const openAttachment = async (attachment: ChatAttachmentMeta): Promise<void> => {
     try {
-      const url = URL.createObjectURL(await fetchChatAttachmentBlob(attachment, userId));
-      window.open(url, "_blank", "noopener,noreferrer");
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      const blob = await fetchChatAttachmentBlob(attachment, userId);
+      openAttachmentBlob(blob, attachment.originalFilename);
     } catch (err) {
       showSnackbar({
         variant: "error",
@@ -172,12 +172,7 @@ function ChatAttachmentList({
 
   const downloadAttachment = async (attachment: ChatAttachmentMeta): Promise<void> => {
     try {
-      const url = URL.createObjectURL(await fetchChatAttachmentBlob(attachment, userId));
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = attachment.originalFilename;
-      anchor.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      downloadBlob(await fetchChatAttachmentBlob(attachment, userId), attachment.originalFilename);
       showSnackbar({
         variant: "success",
         title: "Download complete",
@@ -4497,26 +4492,7 @@ function DesignPreviewPanel({
 
   const openInNewTab = () => {
     if (!editedHtml) return;
-    // The generated artifact must never be the top-level blob document: blob
-    // documents inherit this app's origin. Keep the trusted top-level wrapper
-    // code-only and run the artifact in an opaque-origin sandbox instead.
-    const artifactUrl = URL.createObjectURL(new Blob([editedHtml], { type: "text/html" }));
-    const escapedArtifactUrl = artifactUrl
-      .replaceAll("&", "&amp;")
-      .replaceAll('"', "&quot;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;");
-    const wrapperHtml = `<!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src blob:; style-src 'unsafe-inline'">
-<style>html,body,iframe{width:100%;height:100%;margin:0;border:0}body{overflow:hidden;background:#fff}</style></head>
-<body><iframe title="Design preview" sandbox="allow-scripts allow-forms allow-modals" referrerpolicy="no-referrer" src="${escapedArtifactUrl}"></iframe></body></html>`;
-    const wrapperUrl = URL.createObjectURL(new Blob([wrapperHtml], { type: "text/html" }));
-    window.open(wrapperUrl, "_blank", "noopener,noreferrer");
-    window.setTimeout(() => {
-      URL.revokeObjectURL(wrapperUrl);
-      URL.revokeObjectURL(artifactUrl);
-    }, 60_000);
+    openSandboxedPreview(new Blob([editedHtml], { type: "text/html" }), "Design");
   };
 
   const copySource = async () => {

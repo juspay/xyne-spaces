@@ -446,7 +446,7 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
     description: `agent-proposed MCP server "${cfg.name}" (${type}) submitted for admin approval from a create-mcp card`,
     metadata: { url: cfg.url, headerNames: cfg.headerNames },
   }).catch(() => {});
-  log.info(`[create-mcp] submitted ${type} url=${cfg.url} by=${userId} headers=${cfg.headerNames.length} for admin approval`);
+  log.info(`[create-mcp] submitted ${type} by=${userId} headers=${cfg.headerNames.length} for admin approval`);
 
   const note =
     cfg.headerNames.length > 0
