@@ -20,8 +20,14 @@
  *            `<deviceId>.<base64url(payload)>.<base64url(r || s)>`, payload `{ v: 1, op, exp,
  *            nonce, … }`, checked by the data plane, so claw-auth can't act in the user's name.
  *
- * Always required: there is no unsigned path. Without an approved device (no WebAuthn, as in
- * Electron; the prompt cancelled) a run or history open fails with an HttpError.
+ *   desktop  Electron can't use passkeys, so its device key is approved in the user's browser:
+ *            the app makes the key (approveElsewhere) and opens the approval page with the public
+ *            half in the link's fragment, so it reaches the page without passing through a server.
+ *            The page has the user type the code the app shows (deviceCode), approves that key (approveOther), and the app finds
+ *            itself in the device list.
+ *
+ * Always required: there is no unsigned path. Without an approved device (no WebAuthn; the
+ * prompt cancelled) a run or history open fails with an HttpError.
  *
  * Approving needs `navigator.credentials` (a page); signing works anywhere, a worker too.
  */
@@ -156,7 +162,7 @@ export async function currentDevice(): Promise<{ id: string; expiresAt: number }
 
 /** Forget this browser's device (after a revoke or logout). */
 export async function forgetDevice(): Promise<void> {
-  await slot.clear().catch(() => undefined);
+  await Promise.all([slot, pendingSlot].map((s) => s.clear().catch(() => undefined)));
 }
 
 function label(): string {
@@ -232,10 +238,108 @@ async function registerPasskey(api: DeviceApi, user: User, vouch: SpacesVouch): 
   });
 }
 
-/** Whether this browser can use passkeys. Electron can't (no WebAuthn origin) until it has native device keys. */
+/** Whether this browser can use passkeys. Electron can't (no WebAuthn origin): its key is approved in a browser (approveElsewhere). */
 export function hasPasskeys(): boolean {
   if (typeof PublicKeyCredential === "undefined" || typeof navigator === "undefined" || !navigator.credentials) return false;
   return !/\bElectron\//.test(navigator.userAgent);
+}
+
+/** A new device key: non-extractable, so it can only sign and is never read out; and its public half. */
+async function newDeviceKey(): Promise<{ privateKey: CryptoKey; publicKey: string }> {
+  const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])) as CryptoKeyPair;
+  return { privateKey: pair.privateKey, publicKey: b64url(await crypto.subtle.exportKey("raw", pair.publicKey)) };
+}
+
+/**
+ * The user's passkey approving the device key `devicePublicKey` (registering their first passkey
+ * when they have none): the device's id and when it expires (30 days). Call from a click.
+ */
+async function approveKey(api: DeviceApi, user: User, vouch: SpacesVouch, devicePublicKey: string, name: string): Promise<z.output<typeof Approved>> {
+  return api("approve", await passkeyProof(api, user, vouch, "approve", { devicePublicKey, label: name }, [devicePublicKey]), Approved);
+}
+
+/** No I, L, O or U: letters and digits people don't mix up. */
+const CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/** Rounds of PBKDF2 behind a code: about a tenth of a second, so keys can't be made by the million to match one. */
+const CODE_ROUNDS = 1_000_000;
+
+/** The code an app shows for its device key and the approval page asks for: 8 characters made from the key. */
+export async function deviceCode(publicKey: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", enc.encode(publicKey), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: enc.encode("claw-device-code/v1"), iterations: CODE_ROUNDS }, key, 64);
+  return Array.from(new Uint8Array(bits), (b) => CODE_ALPHABET[b & 31]).join("");
+}
+
+/** A code as typed: any case, with or without spaces and dashes, O for 0 and I or L for 1. */
+const typedCode = (s: string): string => s.toUpperCase().replace(/[\s-]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
+
+/** A device key as a link carries it: an uncompressed P-256 point. */
+export function isDeviceKey(publicKey: string): boolean {
+  if (!/^[A-Za-z0-9_-]{87}$/.test(publicKey)) return false;
+  return unb64url(publicKey)[0] === 4;
+}
+
+/** The data plane's id for a device key (devices.rs `device_id`). */
+const deviceId = async (publicKey: string): Promise<string> => `dev_${(await sha256Hex(publicKey)).slice(0, 32)}`;
+
+/** How often, and for how long, an app asks whether its key was approved; and how long one answer may take. */
+const APPROVAL_POLL_MS = 5_000;
+const APPROVAL_WAIT_MS = 15 * 60 * 1000;
+const LIST_TIMEOUT_MS = 10_000;
+/** A key waiting longer than this is not offered for approval again: a new one is made. */
+const PENDING_SECONDS = 60 * 60;
+
+/** This app's key while it waits, kept so that a closed window or a restart doesn't lose it. */
+const Pending = z.object({ privateKey: CryptoKeySchema, publicKey: z.string(), madeAt: z.number() });
+const pendingSlot = keySlot("xyne-claw-device-pending", Pending);
+
+/** This app's device key, waiting to be approved in a browser. */
+export interface PendingDevice {
+  publicKey: string;
+  code: string;
+  /** Resolves once the key is approved and kept. Rejects with HttpError "approval-timeout", or when `signal` aborts. */
+  approved: (signal: AbortSignal) => Promise<void>;
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** This app's key to approve in a browser, or null when it is approved already (from another window, or since). */
+async function approveElsewhere(api: DeviceApi): Promise<PendingDevice | null> {
+  let pending = await pendingSlot.get().catch(() => undefined);
+  if (!pending || nowSeconds() - pending.madeAt > PENDING_SECONDS) {
+    pending = { ...(await newDeviceKey()), madeAt: nowSeconds() };
+    await pendingSlot.put(pending).catch(() => undefined);
+  }
+  const { privateKey, publicKey } = pending;
+  const id = await deviceId(publicKey);
+
+  /** Whether the data plane lists this key, or the one another window got approved; this one is then kept. */
+  const listed = async (): Promise<boolean> => {
+    // A list that fails or doesn't answer (offline for a moment) is asked for again.
+    const list = await Promise.race([api("list", {}, DeviceList).catch(() => null), sleep(LIST_TIMEOUT_MS)]);
+    const device = list?.devices.find((d) => d.id === id);
+    if (device) {
+      await slot.put({ id, privateKey, expiresAt: device.expiresAt });
+      await pendingSlot.clear().catch(() => undefined);
+    }
+    const kept = await stored();
+    if (!kept || !list?.devices.some((d) => d.id === kept.id)) return false;
+    checkedAt = Date.now();
+    return true;
+  };
+
+  if (await listed()) return null;
+  const approved = async (signal: AbortSignal): Promise<void> => {
+    const until = Date.now() + APPROVAL_WAIT_MS;
+    do {
+      await sleep(APPROVAL_POLL_MS);
+      signal.throwIfAborted();
+      if (await listed()) return;
+    } while (Date.now() < until);
+    throw new HttpError(408, "approval-timeout");
+  };
+  return { publicKey, code: await deviceCode(publicKey), approved };
 }
 
 /**
@@ -259,56 +363,16 @@ function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = 
       }
       if (devices) checkedAt = Date.now();
     }
-    //  if device is valid for more than 1 more hour no need to get new device
-    if (kept && kept.expiresAt - nowSeconds() > RENEW_BEFORE_SECONDS) return;
+    //  if device is valid for more than 1 more hour no need to get new device; an app can't renew here, so it keeps its device to the end
+    if (kept && kept.expiresAt - nowSeconds() > (hasPasskeys() ? RENEW_BEFORE_SECONDS : 0)) return;
     // if device doesnt support passkey throw error .. claw doesnt work without passkey 
     if (!hasPasskeys()) throw new HttpError(400, "passkeys-unsupported");
-    try {
-      // generate a new key using p256 curve alog 
-      // non-extractable (false): private key can only sign, never be read
-      const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])) as CryptoKeyPair;
-      // export only the public half (raw 65-byte point) as text: server keeps it to verify this device's signatures
-      const devicePublicKey = b64url(await crypto.subtle.exportKey("raw", pair.publicKey));
-      // ask server for an "approve" challenge tied to this public key (+ a label like "Chrome on macOS" for Settings)
-      const ask = () => api("challenge", { purpose: "approve", devicePublicKey, label: label() }, Challenge);
-      let c: z.output<typeof Challenge>;
-      try {
-        // if user is already registered then u will get the approve challenge
-        c = await ask();
-      } catch (err) {
-        if (!(err instanceof HttpError && err.reason === "no-passkey")) throw err;
-        // if user is not registered need to register the passkey 
-        await registerPasskey(api, user, vouch);
-        // user is regiestered so wil get the approve challenge
-        c = await ask();
-      }
-      // the user's passkey signs the challenge, which is this device's public key (ownChallenge)
-      const challenge = await ownChallenge(c, "approve", [devicePublicKey]);
-      const cred = (await navigator.credentials.get({
-        publicKey: {
-          challenge: unb64url(challenge),
-          rpId: location.hostname,
-          allowCredentials: c.credentialIds.map((id) => ({ type: "public-key" as const, id: unb64url(id) })),
-          userVerification: "required",
-          timeout: 120_000,
-        },
-      })) as PublicKeyCredential | null;
-      if (!cred) throw new HttpError(400, "passkey-cancelled");
-      const r = cred.response as AuthenticatorAssertionResponse;
-      // send the signed approval; the data plane checks it against the saved passkey and returns the device id and expiry (30 days)
-      const out = await api("approve", {
-        challenge,
-        assertion: { id: cred.id, clientDataJSON: b64url(r.clientDataJSON), authenticatorData: b64url(r.authenticatorData), signature: b64url(r.signature) },
-      }, Approved);
-      // save the device record: from now on the private key signs runs and history opens silently
-      await slot.put({ id: out.deviceId, privateKey: pair.privateKey, expiresAt: out.expiresAt });
-      // just approved, so no need to ask the server about revoke for another 10 min
-      checkedAt = Date.now();
-    } catch (err) {
-      // A cancelled prompt is NotAllowedError: the user said no.
-      if (err instanceof DOMException && err.name === "NotAllowedError") throw new HttpError(400, "passkey-cancelled");
-      throw err;
-    }
+    const { privateKey, publicKey } = await newDeviceKey();
+    const out = await approveKey(api, user, vouch, publicKey, label());
+    // save the device record: from now on the private key signs runs and history opens silently
+    await slot.put({ id: out.deviceId, privateKey, expiresAt: out.expiresAt });
+    // just approved, so no need to ask the server about revoke for another 10 min
+    checkedAt = Date.now();
   })().finally(() => {
     approving = undefined;
   });
@@ -337,7 +401,7 @@ type PasskeyProof = { challenge: string; assertion: { id: string; clientDataJSON
  * exactly `approved` (computed here first; Touch ID every time, the device key is not used).
  * Registers a first passkey when the user has none, unless `vouch` is null. Call from a click.
  */
-async function passkeyProof(api: DeviceApi, user: User, vouch: SpacesVouch | null, purpose: Exclude<BoundPurpose, "approve">, body: Record<string, unknown>, approved: string[]): Promise<PasskeyProof> {
+async function passkeyProof(api: DeviceApi, user: User, vouch: SpacesVouch | null, purpose: BoundPurpose, body: Record<string, unknown>, approved: string[]): Promise<PasskeyProof> {
   if (!hasPasskeys()) throw new HttpError(400, "passkeys-unsupported");
   const ask = () => api("challenge", { purpose, ...body }, Challenge);
   try {
@@ -409,6 +473,17 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
   };
   return {
     ensure,
+    /** A new device key for this app, for the user to approve in a browser (approveOther). */
+    approveElsewhere: () => approveElsewhere(api),
+    /**
+     * Approve another app's device key, from the link it opened: only when `code`, typed by the
+     * user, is the one that app shows. Rejects with HttpError "wrong-code" otherwise. Call from a click.
+     */
+    approveOther: async (user: User, publicKey: string, code: string): Promise<void> => {
+      if (!hasPasskeys()) throw new HttpError(400, "passkeys-unsupported");
+      if (!isDeviceKey(publicKey) || typedCode(code) !== (await deviceCode(publicKey))) throw new HttpError(400, "wrong-code");
+      await approveKey(api, user, vouch, publicKey, "Xyne desktop app");
+    },
     list: () => api("list", {}, DeviceList),
     /** The `x-claw-admin-passkey` header value for one admin action on one target. */
     adminPasskey: (user: User, action: string, target: string) => adminPasskey(api, user, vouch, action, target),

@@ -113,7 +113,7 @@ apiConfig.interceptors.request.use(
             ? localStorage.getItem(`lastActiveWorkspaceId_${userEmail}`) || undefined
             : undefined);
       }
-      if (workspaceId && workspaceId !== 'auth' && workspaceId !== 'sdk-sso') {
+      if (workspaceId && !['auth', 'sdk-sso', 'approve-device'].includes(workspaceId)) {
         config.headers['x-workspace-id'] = workspaceId;
       }
 

@@ -3,6 +3,7 @@ import { AlertTriangle } from 'lucide-react';
 import type { Message } from '../utils/XyneAITypes';
 import { cn } from '../../../../utils/classNames';
 import { ClawDeviceApproval } from '../../../ClawDeviceApproval/ClawDeviceApproval';
+import { THIS } from '../../../ClawDeviceApproval/ClawDeviceApproval.utils';
 
 /**
  * Why an assistant turn failed: title, code, message, help text and the raw
@@ -49,7 +50,7 @@ export function TurnErrorCard({
             <ClawDeviceApproval onApproved={onApproveAndResend} />
           ) : errorInfo.code === 'CLAW_DEVICE_REQUIRED' ||
             errorInfo.code === 'CLAW_HISTORY_LOCKED' ? (
-            <ClawDeviceApproval label='Approve this browser' onApproved={reloadChat} />
+            <ClawDeviceApproval label={`Approve this ${THIS}`} onApproved={reloadChat} />
           ) : errorInfo.code === 'REFRESH_REQUIRED' ? (
             <button
               type='button'
