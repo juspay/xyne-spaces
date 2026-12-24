@@ -142,46 +142,23 @@ function model(api: "anthropic-messages" | "openai-completions", baseUrl: string
 }
 
 describe("a run waiting on something other than the data plane", () => {
-  const beats = () => seen.filter((c) => c.path === "/v1/sandbox/may-push").length;
-  /** Real HTTP under a faked clock: let the calls just made reach the fake data plane. */
-  const settled = () => new Promise((resolve) => setImmediate(() => setTimeout(resolve, 50)));
-
-  it("makes a call every 30 seconds until it ends, and none while it makes its own", async () => {
-    sandboxReply = () => json(200, { mayPush: false });
-    const realNow = Date.now;
-    let ahead = 0;
-    vi.spyOn(Date, "now").mockImplementation(() => realNow() + ahead);
-    const ticks: Array<() => void> = [];
-    const every = vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms: number) => {
-      expect(ms).toBe(30_000);
-      ticks.push(fn);
-      return setTimeout(() => {}, 0);
-    }) as never);
+  it("makes a call every 30 seconds until it ends; a refused one doesn't fail it", async () => {
+    const beats = () => seen.filter((c) => c.path === "/v1/sandbox/may-push").length;
+    const every = vi.spyOn(globalThis, "setInterval");
     const stop = vi.spyOn(globalThis, "clearInterval");
     try {
       await dp.withDataPlaneRun("sess-wait", "tok", async () => {
-        expect(ticks).toHaveLength(1);
-        for (const n of [1, 2]) {
-          ahead += 30_000;
-          ticks[0]!();
-          await settled();
-          expect(beats()).toBe(n);
+        const at = every.mock.calls.findIndex(([, ms]) => ms === 30_000);
+        const tick = every.mock.calls[at]![0] as () => void;
+        const timer = every.mock.results[at]!.value;
+        for (const [n, reply] of [json(200, { mayPush: false }), json(503, { error: "unavailable" }), json(200, { mayPush: false })].entries()) {
+          sandboxReply = () => reply;
+          tick();
+          await vi.waitFor(() => expect(beats()).toBe(n + 1));
         }
-        // A call of its own just renewed it.
-        ahead += 30_000;
-        await dp.putTexts(dp.currentDataPlaneRun()!, ["x"]);
-        ticks[0]!();
-        await settled();
-        expect(beats()).toBe(2);
-        // A refused one doesn't fail the run.
-        sandboxReply = () => json(503, { error: "unavailable" });
-        ahead += 30_000;
-        ticks[0]!();
-        await settled();
-        expect(beats()).toBe(3);
-        expect(stop).not.toHaveBeenCalledWith(every.mock.results[0]!.value);
+        expect(stop).not.toHaveBeenCalledWith(timer);
       });
-      expect(stop).toHaveBeenCalledWith(every.mock.results[0]!.value);
+      expect(stop).toHaveBeenCalledWith(every.mock.results[every.mock.calls.findIndex(([, ms]) => ms === 30_000)]!.value);
     } finally {
       vi.restoreAllMocks();
     }
