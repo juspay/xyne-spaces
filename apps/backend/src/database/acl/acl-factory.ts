@@ -550,6 +550,8 @@ export class ACLFactory {
       return new UnscopedACL(ctx, prisma)
     case 'workflowCredential':
       return new BaseQueryACL(ctx, prisma)
+    case 'workflowCredentialAccess':
+      return new BaseQueryACL(ctx, prisma)
     case 'workflowFolder':
       return new BaseQueryACL(ctx, prisma)
     case 'workflowTriggerDraft':

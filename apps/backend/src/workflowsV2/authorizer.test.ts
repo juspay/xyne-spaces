@@ -1,4 +1,4 @@
-import { EXECUTION_ACTIONS, WORKFLOW_ACTIONS } from '@xyne/workflow-sdk';
+import { CREDENTIAL_ACTIONS, EXECUTION_ACTIONS, WORKFLOW_ACTIONS } from '@xyne/workflow-sdk';
 import type { ExecutionRecord, ResourceRef, WorkflowRecord } from '@xyne/workflow-sdk';
 import { db } from '@/database/client';
 import { XyneWorkflowAuthorizer } from './authorizer';
@@ -57,5 +57,15 @@ describe('XyneWorkflowAuthorizer', () => {
     const workflow = { id: 'wf', attributes: { workspaceId: 'ws_a' } } as unknown as WorkflowRecord;
     await expect(authorizer.permissions(inA, { type: 'workflow', id: 'wf', record: workflow })).resolves.toEqual(WORKFLOW_ACTIONS);
     expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it('gives a credential to its owner only, or to its workspace when it has no owner', async () => {
+    const actions = (workspaceId: string, createdByUserId?: string) =>
+      authorizer.permissions(inA, { type: 'credential', id: 'c', record: { attributes: { workspaceId, createdByUserId } } as never });
+    await expect(actions('ws_a', 'u1')).resolves.toEqual(CREDENTIAL_ACTIONS);
+    await expect(actions('ws_a')).resolves.toEqual(CREDENTIAL_ACTIONS);
+    await expect(actions('ws_a', 'someone_else')).resolves.toEqual([]);
+    await expect(actions('ws_b', 'u1')).resolves.toEqual([]);
+    await expect(actions('ws_b')).resolves.toEqual([]);
   });
 });

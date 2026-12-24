@@ -5,6 +5,7 @@ import type {
   AvailableContext,
   ConditionOperator,
   ConnectorCredentialTypes,
+  CredentialListItem,
   CredentialListResponse,
   CredentialSummary,
   FieldOptionsPage,
@@ -45,6 +46,12 @@ type Plain<T> = T extends readonly (infer U)[] ? Plain<U>[] : T extends object ?
 type Same<A, B> = (<T>() => T extends Plain<A> ? 1 : 2) extends <T>() => T extends Plain<B> ? 1 : 2 ? true : false;
 type With<T, O> = Omit<T, keyof O> & O;
 type WireTrigger<T> = With<T, { type: string; category: `${TriggerCategory}` }>;
+// The allow-list fields are in the package from the release that adds them; `With` holds before and after it.
+type WireCredential = With<CredentialSummary, { allowedWorkflowIds?: string[] }>;
+type WireCredentialList = With<
+  CredentialListResponse,
+  { credentials: With<CredentialListItem, { summary: WireCredential }>[]; supportsWorkflowAccess?: boolean }
+>;
 type WireStep<T> = With<T, { type: string; category: string; kind: `${StepKind}` }>;
 
 const contracts = {
@@ -67,8 +74,8 @@ const contractIsThePackage: {
   fieldOptions: Same<Out<typeof contracts.schema.options.response>, FieldOptionsPage>;
   operator: Same<Out<typeof contracts.schema.operators.response>['operators'][number], With<OperatorDescriptor, { value: `${ConditionOperator}` }>>;
   availableContext: Same<Out<typeof contracts.schema.availableContext.response>['context'], AvailableContext | null>;
-  credentialList: Same<Out<typeof contracts.credentials.list.response>, CredentialListResponse>;
-  credentialSummary: Same<Out<typeof contracts.credentials.create.response>, CredentialSummary>;
+  credentialList: Same<Out<typeof contracts.credentials.list.response>, WireCredentialList>;
+  credentialSummary: Same<Out<typeof contracts.credentials.create.response>, WireCredential>;
   credentialValues: Same<Out<typeof contracts.credentials.replace.body>['values'], AuthSpecificValues>;
 } = {
   summary: true,
@@ -106,10 +113,20 @@ const KEYS = {
   credentialsList: 'GET /credentials',
   credentialsCreate: 'POST /credentials',
   credentialsReplace: 'PUT /credentials/:name',
+  credentialsUpdateAccess: 'POST /credentials/:name/workflows',
   credentialsRevoke: 'POST /credentials/:name/revoke',
 } as const;
 type Key = (typeof KEYS)[keyof typeof KEYS];
-const routes = Object.fromEntries(Object.values(KEYS).map((key) => [key, packageRoute(key)])) as Record<Key, RouteDefinition<XyneCtx>>;
+// ponytail: 501 until the pinned SDK has the update-access route; then use packageRoute alone.
+const routeOf = (key: Key): RouteDefinition<XyneCtx> => {
+  try {
+    return packageRoute(key);
+  } catch (error) {
+    if (key !== KEYS.credentialsUpdateAccess) throw error;
+    return { method: 'POST', path: '', access: 'session', handler: () => Promise.resolve({ status: 501, body: { error: 'Not supported yet' } }) };
+  }
+};
+const routes = Object.fromEntries(Object.values(KEYS).map((key) => [key, routeOf(key)])) as Record<Key, RouteDefinition<XyneCtx>>;
 
 // Every route here was on the session mount: re-check on an SDK bump that moves one.
 for (const key of Object.values(KEYS)) {
@@ -281,6 +298,15 @@ export const workflowsCredentialsCreate = controller(contracts.credentials.creat
 /** PUT /workflows-v2/credentials/:name: replace a credential's values; its summary. */
 export const workflowsCredentialsReplace = controller(contracts.credentials.replace, { ...options }, async ({ params, body, headers, user }, reply) =>
   answer<Out<typeof contracts.credentials.replace.response>>(KEYS.credentialsReplace, await run(KEYS.credentialsReplace, { params, body, headers, user }), reply),
+);
+
+/** POST /workflows-v2/credentials/:name/workflows: replace the workflows allowed to use a credential; its summary. */
+export const workflowsCredentialsUpdateAccess = controller(contracts.credentials.updateAccess, { ...options }, async ({ params, body, headers, user }, reply) =>
+  answer<Out<typeof contracts.credentials.updateAccess.response>>(
+    KEYS.credentialsUpdateAccess,
+    await run(KEYS.credentialsUpdateAccess, { params, body, headers, user }),
+    reply,
+  ),
 );
 
 /** POST /workflows-v2/credentials/:name/revoke: revoke a credential; its summary. */

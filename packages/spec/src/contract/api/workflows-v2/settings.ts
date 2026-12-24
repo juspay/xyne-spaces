@@ -356,6 +356,8 @@ export const credentialSummary = z.strictObject({
   status: z.enum(['ACTIVE', 'REVOKED']),
   createdAt: z.number(),
   updatedAt: z.number(),
+  /** The workflows allowed to use it; empty means none, absent means any. */
+  allowedWorkflowIds: z.array(z.string()).optional(),
 });
 
 /** The package's Action: what the caller may do on a resource. */
@@ -407,7 +409,7 @@ export const workflowsV2Credentials = route('/credentials', {
     method: 'GET',
     path: '',
     query: z.object({ limit: z.string().optional(), cursor: z.string().optional() }),
-    response: z.strictObject({ credentials: z.array(credentialListItem), nextCursor: z.string().optional() }),
+    response: z.strictObject({ credentials: z.array(credentialListItem), supportsWorkflowAccess: z.boolean().optional(), nextCursor: z.string().optional() }),
   },
   /**
    * Create a credential of a connector's type (`credType`); `values` must fit its auth type. 201
@@ -416,7 +418,7 @@ export const workflowsV2Credentials = route('/credentials', {
   create: {
     method: 'POST',
     path: '',
-    body: z.object({ name: z.string(), credType: z.string(), values: credentialValues }),
+    body: z.object({ name: z.string(), credType: z.string(), values: credentialValues, allowedWorkflowIds: z.array(z.string()).optional() }),
     response: credentialSummary,
   },
   /** Replace a credential's values (checked against its stored auth type); 404, 403, 409 when revoked. */
@@ -425,6 +427,14 @@ export const workflowsV2Credentials = route('/credentials', {
     path: '/:name',
     params: credentialName,
     body: z.object({ values: credentialValues }),
+    response: credentialSummary,
+  },
+  /** Replace the workflows allowed to use a credential (the complete list; empty means none); 400, 404, 403. */
+  updateAccess: {
+    method: 'POST',
+    path: '/:name/workflows',
+    params: credentialName,
+    body: z.object({ workflowIds: z.array(z.string()) }),
     response: credentialSummary,
   },
   /** Revoke a credential (ACTIVE → REVOKED, idempotent); 404, 403. */

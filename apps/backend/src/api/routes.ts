@@ -886,6 +886,7 @@ import {
   workflowsCredentialsList,
   workflowsCredentialsCreate,
   workflowsCredentialsReplace,
+  workflowsCredentialsUpdateAccess,
   workflowsCredentialsRevoke,
   workflowsWebhookHandshake,
   workflowsWebhookReceive,
@@ -2266,6 +2267,7 @@ export const routes = implement(api, {
       list: workflowsCredentialsList,
       create: workflowsCredentialsCreate,
       replace: workflowsCredentialsReplace,
+      updateAccess: workflowsCredentialsUpdateAccess,
       revoke: workflowsCredentialsRevoke,
     },
     webhooks: {
