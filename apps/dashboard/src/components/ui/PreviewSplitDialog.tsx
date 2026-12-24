@@ -1,16 +1,16 @@
 import React from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { ResizableGroup, Panel, Separator } from './Resizable/Resizable';
 import ThreadMessages from '../Chat/ThreadPannel';
 import { cn } from '../../utils/classNames';
 import { Button } from '@/components/ui/Button';
+import { Dialog } from './Dialog';
 
 /**
  * PreviewSplitDialog — the shared full-screen "preview" shell.
  *
  * This is the extracted skeleton of the attachment viewer (FileViewerModal): a
- * Radix dialog holding a resizable split view (a main/left artifact panel + a
+ * ui/Dialog (Base UI) holding a resizable split view (a main/left artifact panel + a
  * right thread panel). It owns ONLY the chrome that must stay consistent and was
  * historically fragile:
  *   - the dialog (overlay + sizing + animations),
@@ -50,7 +50,8 @@ export interface PreviewSplitDialogProps {
   rightMaxSize?: string;
 
   // Dialog chrome hooks — let each caller keep its exact look/behaviour.
-  overlayClassName?: string;
+  /** Classes on the backdrop, after the shared package look (one backdrop for every dialog). */
+  backdropClassName?: string;
   contentClassName?: string;
   contentStyle?: React.CSSProperties;
   /** Class on the inner absolute-inset body wrapper (e.g. background colour). */
@@ -80,7 +81,7 @@ export const PreviewSplitDialog: React.FC<PreviewSplitDialogProps> = ({
   rightDefaultSize = '30%',
   rightMinSize = '20%',
   rightMaxSize = '40%',
-  overlayClassName,
+  backdropClassName,
   contentClassName,
   contentStyle,
   bodyClassName,
@@ -93,83 +94,78 @@ export const PreviewSplitDialog: React.FC<PreviewSplitDialogProps> = ({
   const hasThread = right !== null && right !== undefined;
 
   return (
-    <Dialog.Root
+    <Dialog
       open={open}
       onOpenChange={next => {
         if (!next) onClose();
       }}
+      // The viewers draw their own visible title in the top bar (a package DialogTitle there).
+      // Keep the full-screen box on small screens too, as before.
+      mobileVariant='dialog'
+      {...(backdropClassName !== undefined && { backdropClassName })}
+      {...(contentStyle !== undefined && { style: contentStyle })}
+      contentProps={{
+        ...(preventDrawer && { 'data-prevent-drawer': 'true' }),
+        ...(onMouseEnter && { onMouseEnter }),
+        ...(onMouseLeave && { onMouseLeave }),
+        ...(onTouchStart && { onTouchStart }),
+      }}
+      className={cn(
+        // The viewer's own box and (transparent) surface; the body wrapper below draws the background.
+        'block overflow-hidden bg-transparent ring-0 focus:outline-hidden',
+        isMobile
+          ? 'top-0 left-0 h-screen w-screen max-w-none translate-x-0 translate-y-0 rounded-none'
+          : 'h-[95vh] w-[95vw] max-w-none rounded-2xl',
+        contentClassName,
+      )}
+      // Focus stays where it was on open, as before.
+      onOpenAutoFocus={event => event.preventDefault()}
+      onInteractOutside={event => {
+        // A resize drag captures the pointer on the separator (v4 setPointerCapture); it reads
+        // as an "outside" interaction and would dismiss the dialog mid-drag (→ v4 "Could not find
+        // data for Group" + setPointerCapture crashes). Keep the dialog open for resize-handle
+        // interactions; any other outside press closes it through onOpenChange.
+        const target = event.detail.originalEvent.target as HTMLElement | null;
+        const active = globalThis.document.activeElement as HTMLElement | null;
+        if (isResizeInteraction(target) || isResizeInteraction(active)) event.preventDefault();
+      }}
+      {...(onEscapeKeyDown ? { onEscapeKeyDown } : {})}
     >
-      <Dialog.Portal>
-        <Dialog.Overlay
-          className={cn(
-            'fixed inset-0 z-50 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
-            overlayClassName,
-          )}
-        />
-        <Dialog.Content
-          {...(preventDrawer ? { 'data-prevent-drawer': 'true' } : {})}
-          className={cn(
-            'fixed z-50 overflow-hidden focus:outline-hidden',
-            isMobile ? 'inset-0 w-screen h-screen' : 'inset-0 m-auto w-[95vw] h-[95vh] rounded-2xl',
-            contentClassName,
-          )}
-          style={contentStyle}
-          onOpenAutoFocus={event => event.preventDefault()}
-          onInteractOutside={event => {
-            // A resize drag captures the pointer on the separator (v4 setPointerCapture);
-            // Radix reads the captured pointer/focus as "outside" and would dismiss the
-            // dialog mid-drag (→ v4 "Could not find data for Group" + setPointerCapture
-            // crashes). Keep the dialog open for resize-handle interactions.
-            const target = event.detail.originalEvent.target as HTMLElement | null;
-            const active = globalThis.document.activeElement as HTMLElement | null;
-            if (isResizeInteraction(target) || isResizeInteraction(active)) {
-              event.preventDefault();
-              return;
-            }
-            onClose();
-          }}
-          {...(onEscapeKeyDown ? { onEscapeKeyDown } : {})}
-          {...(onMouseEnter ? { onMouseEnter } : {})}
-          {...(onMouseLeave ? { onMouseLeave } : {})}
-          {...(onTouchStart ? { onTouchStart } : {})}
-        >
-          <div className={cn('absolute inset-0', bodyClassName)}>
-            {hasThread ? (
-              <ResizableGroup
-                orientation='horizontal'
-                className='h-full w-full'
-                // Stable group + panel ids: v4 keys its registry by id and throws
-                // "Could not find data for Group" when the useId fallback churns across
-                // this modal's mount/unmount, which kills the resize.
-                id={`${idPrefix}-group`}
-                autoSaveId={`${idPrefix}-split`}
-                panelIds={[`${idPrefix}-left`, `${idPrefix}-right`]}
-              >
-                <Panel id={`${idPrefix}-left`} defaultSize={leftDefaultSize} minSize={leftMinSize}>
-                  {left}
-                </Panel>
-                <Separator className='w-[2px] transition-colors cursor-col-resize flex items-center justify-center group'>
-                  <div
-                    id='panel-resize-divider'
-                    className='w-[2px] h-full bg-border group-hover:bg-primary group-active:bg-primary'
-                  ></div>
-                </Separator>
-                <Panel
-                  id={`${idPrefix}-right`}
-                  defaultSize={rightDefaultSize}
-                  minSize={rightMinSize}
-                  maxSize={rightMaxSize}
-                >
-                  {right}
-                </Panel>
-              </ResizableGroup>
-            ) : (
-              left
-            )}
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+      <div className={cn('absolute inset-0', bodyClassName)}>
+        {hasThread ? (
+          <ResizableGroup
+            orientation='horizontal'
+            className='h-full w-full'
+            // Stable group + panel ids: v4 keys its registry by id and throws
+            // "Could not find data for Group" when the useId fallback churns across
+            // this modal's mount/unmount, which kills the resize.
+            id={`${idPrefix}-group`}
+            autoSaveId={`${idPrefix}-split`}
+            panelIds={[`${idPrefix}-left`, `${idPrefix}-right`]}
+          >
+            <Panel id={`${idPrefix}-left`} defaultSize={leftDefaultSize} minSize={leftMinSize}>
+              {left}
+            </Panel>
+            <Separator className='w-[2px] transition-colors cursor-col-resize flex items-center justify-center group'>
+              <div
+                id='panel-resize-divider'
+                className='w-[2px] h-full bg-border group-hover:bg-primary group-active:bg-primary'
+              ></div>
+            </Separator>
+            <Panel
+              id={`${idPrefix}-right`}
+              defaultSize={rightDefaultSize}
+              minSize={rightMinSize}
+              maxSize={rightMaxSize}
+            >
+              {right}
+            </Panel>
+          </ResizableGroup>
+        ) : (
+          left
+        )}
+      </div>
+    </Dialog>
   );
 };
 

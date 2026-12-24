@@ -39,7 +39,7 @@ import { mutators } from '../../../zero/mutators';
 // Disabled (LLM)
 // import { MessageTags } from '../../tags/MessageTags';
 // import { useIntersectionObserver } from '../../../hooks/useIntersectionObserver';
-import { convertHtmlToBlocks } from './ChatBubble.utils';
+import { convertHtmlToBlocks, isTouchOutsideLongPress } from './ChatBubble.utils';
 import { sanitizeHtmlString } from '../../../utils/sanitizer';
 import { isSlashCommandArtifactMessage } from '../SlashCommandArtifacts';
 import { cn } from '../../../utils/classNames';
@@ -1229,7 +1229,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
     if (!touchEndedInsideRef.current) return;
     touchEndedInsideRef.current = false;
 
-    if (e?.target instanceof HTMLElement) {
+    if (e?.target instanceof Element) {
       // Do not open thread when tapping interactive controls inside the bubble.
       const interactiveTarget = e.target.closest(
         'a, button, input, textarea, [role="button"], [data-prevent-thread]',
@@ -1314,12 +1314,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       onTouchStart={e => {
         if (isMobile) {
           // Skip long-press when touch is inside a modal/preview overlay
-          const target = e.target;
-          if (
-            target instanceof HTMLElement &&
-            (target.closest('[data-prevent-drawer="true"]') ||
-              !containerRef.current?.contains(target))
-          ) {
+          if (isTouchOutsideLongPress(e.target, containerRef.current)) {
             return;
           }
 

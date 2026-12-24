@@ -1,5 +1,5 @@
 import React, { createContext } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
+import { DialogDescription, DialogTitle } from '@xyne/ui/components/dialog';
 import { useParams } from 'react-router-dom';
 import { MultipleCrossCancelDefault } from '@xyne/icons';
 import { PreviewSplitDialog, PreviewThreadPanel } from '../../ui/PreviewSplitDialog';
@@ -61,10 +61,8 @@ export const WidgetPreview: React.FC<WidgetPreviewProps> = ({
 
   const artifactPanel = (
     <>
-      <Dialog.Title className='sr-only'>{title}</Dialog.Title>
-      <Dialog.Description className='sr-only'>
-        {description ?? `${label} details`}
-      </Dialog.Description>
+      <DialogTitle className='sr-only'>{title}</DialogTitle>
+      <DialogDescription className='sr-only'>{description ?? `${label} details`}</DialogDescription>
       <div className='flex h-full flex-col bg-background'>
         <div className='flex h-14 shrink-0 items-center justify-between border-b border-border px-5'>
           <span className='font-mono text-sm leading-[18px] tracking-[0.2px] text-muted-foreground'>
@@ -113,8 +111,7 @@ export const WidgetPreview: React.FC<WidgetPreviewProps> = ({
       isMobile={isMobile}
       left={artifactPanel}
       right={threadPanel}
-      overlayClassName='bg-black/80'
-      contentClassName='bg-black data-[state=closed]:fade-out transition-all ease-in-out duration-300 data-[state=open]:fade-in'
+      contentClassName='bg-black'
       bodyClassName='bg-background'
     />
   );

@@ -28,6 +28,7 @@ import { ArrowDown, ArrowUp, ChevronUp } from 'lucide-react';
 import { AttachmentRef } from '../../../machines/attachmentViewerMachine';
 import { useThreadReadTracking } from '../../../hooks/useThreadReadTracking';
 import { Button } from '@/components/ui/Button';
+import { isClickFromPortal } from './ThreadList.utils';
 
 type ThreadListProps = {
   channelId: string;
@@ -434,6 +435,8 @@ const ThreadList = ({
       // hand the selection to.
       if (isMobile) return;
       if (!(event.target instanceof Element)) return;
+      // A viewer or popup portalled out of a message keeps its own focus.
+      if (isClickFromPortal(event.currentTarget, event.target)) return;
       if (
         event.target.closest(
           'a, button, input, textarea, select, [contenteditable="true"], [role="button"], [role="menuitem"]',

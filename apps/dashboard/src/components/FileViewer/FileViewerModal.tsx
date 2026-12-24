@@ -2,7 +2,8 @@ import React, { JSX, useState, useEffect, useCallback, useRef, useMemo } from 'r
 import { Download, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { CopyCopied, CopyDefault } from '@xyne/icons';
 import { useClipboard } from '../../hooks/useClipboard';
-import * as Dialog from '@radix-ui/react-dialog';
+import { DialogClose, DialogDescription, DialogTitle } from '@xyne/ui/components/dialog';
+import { Dialog } from '../ui/Dialog';
 import { useLocation } from 'react-router-dom';
 import { detectFileType, formatFileSize } from './utils';
 import { fetchFile, downloadFile, createPreviewUrl } from '../../services/clients/fileFetchService';
@@ -766,14 +767,14 @@ const FilePreviewModalInner: React.FC<FilePreviewModalProps> = ({
       {/* Content */}
       <div className='relative flex items-center justify-between w-full'>
         <div className='flex-1 min-w-0'>
-          <Dialog.Title className='text-base font-medium text-white truncate drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]'>
+          <DialogTitle className='text-base font-medium text-white truncate drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]'>
             {currentFileName}
-          </Dialog.Title>
-          <Dialog.Description className='text-xs text-white/90 mt-0.5 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]'>
+          </DialogTitle>
+          <DialogDescription className='text-xs text-white/90 mt-0.5 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]'>
             {hasStackNavigation
               ? `${currentFileIndex + 1} of ${totalFiles} • ${formatFileSize(currentFileSize)}${fileType ? ` • ${fileType.displayName}` : ''}`
               : `${formatFileSize(currentFileSize)}${fileType ? ` • ${fileType.displayName}` : ''}`}
-          </Dialog.Description>
+          </DialogDescription>
         </div>
         <div className='flex items-center gap-3'>
           {isImage && (
@@ -879,70 +880,66 @@ const FilePreviewModalInner: React.FC<FilePreviewModalProps> = ({
   const renderMainContent = () => (hasStackNavigation ? renderCarousel() : renderContent());
 
   return (
-    <Dialog.Root
+    <Dialog
       open={isOpen}
       onOpenChange={open => {
         if (!open) onClose();
       }}
+      // The visible title is in the top bar below (a package DialogTitle). Keep the full-screen
+      // box on small screens too, as before.
+      mobileVariant='dialog'
+      zIndexClassName={zIndexClass}
+      // The popup is raised by `zIndexClass`; the backdrop has to sit on the same layer.
+      backdropClassName={zIndexClass}
+      style={{
+        backgroundImage: backgroundImageUrl ? `url(${backgroundImageUrl})` : undefined,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+        backgroundRepeat: 'no-repeat',
+      }}
+      contentProps={{
+        onMouseEnter: () => setIsHovered(true),
+        onMouseLeave: () => setIsHovered(false),
+      }}
+      className={`block bg-black ring-0 focus:outline-hidden overflow-hidden ${
+        isMobile
+          ? 'top-0 left-0 h-screen w-screen max-w-none translate-x-0 translate-y-0 rounded-none'
+          : 'h-[95vh] w-[95vw] max-w-none rounded-2xl before:absolute before:inset-0 before:bg-black/80 before:z-0 before:backdrop-blur-md bg-black/30'
+      }`}
+      onEscapeKeyDown={event => {
+        // Escape closes the find bar first; only a second Escape closes the
+        // whole preview. The dialog would otherwise dismiss outright.
+        if (search?.isOpen) {
+          event.preventDefault();
+          search.close();
+        }
+      }}
     >
-      <Dialog.Portal>
-        <Dialog.Overlay
-          className={`fixed inset-0 flex items-center justify-center bg-black/50 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 ${zIndexClass}`}
-        />
-        <Dialog.Content
-          className={`fixed ${zIndexClass} bg-black focus:outline-hidden
-          data-[state=closed]:fade-out transition-all ease-in-out duration-300
-          data-[state=open]:fade-in overflow-hidden
-          ${
-            isMobile
-              ? 'inset-0 w-screen h-screen'
-              : 'left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[95vw] h-[95vh] rounded-2xl before:absolute before:inset-0 before:bg-black/80 before:z-0 before:backdrop-blur-md bg-black/30'
-          }`}
-          style={{
-            backgroundImage: backgroundImageUrl ? `url(${backgroundImageUrl})` : undefined,
-            backgroundSize: 'cover',
-            backgroundPosition: 'center',
-            backgroundRepeat: 'no-repeat',
-          }}
-          onInteractOutside={() => onClose()}
-          onEscapeKeyDown={event => {
-            // Escape closes the find bar first; only a second Escape closes the
-            // whole preview. Radix would otherwise dismiss the dialog outright.
-            if (search?.isOpen) {
-              event.preventDefault();
-              search.close();
-            }
-          }}
-          onMouseEnter={() => setIsHovered(true)}
-          onMouseLeave={() => setIsHovered(false)}
+      {/* Content - Full surface with padding for floating controls */}
+      <div className='absolute inset-0 bg-background'>
+        <div
+          ref={constraintsRef}
+          className={cn(
+            'relative w-full h-full',
+            isImage
+              ? 'overflow-hidden before:absolute before:inset-0 before:bg-black/80 before:z-0 before:backdrop-blur-md bg-black/30'
+              : 'overflow-auto bg-background',
+          )}
         >
-          {/* Content - Full surface with padding for floating controls */}
-          <div className='absolute inset-0 bg-background'>
-            <div
-              ref={constraintsRef}
-              className={cn(
-                'relative w-full h-full',
-                isImage
-                  ? 'overflow-hidden before:absolute before:inset-0 before:bg-black/80 before:z-0 before:backdrop-blur-md bg-black/30'
-                  : 'overflow-auto bg-background',
-              )}
-            >
-              {/* Floating top bar */}
-              {renderFloatingTopBar(true)}
-              {/* Outside the top bar: that bar fades out on mouse-leave, and the
-                  find bar has to stay put while the user reads results. */}
-              <FileSearchControls />
-              <div className='relative z-10 h-full w-full flex items-center justify-center'>
-                {renderMainContent()}
-              </div>
-
-              {/* Navigation arrow*/}
-              {renderNavigationArrows()}
-            </div>
+          {/* Floating top bar */}
+          {renderFloatingTopBar(true)}
+          {/* Outside the top bar: that bar fades out on mouse-leave, and the
+              find bar has to stay put while the user reads results. */}
+          <FileSearchControls />
+          <div className='relative z-10 h-full w-full flex items-center justify-center'>
+            {renderMainContent()}
           </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+
+          {/* Navigation arrow*/}
+          {renderNavigationArrows()}
+        </div>
+      </div>
+    </Dialog>
   );
 };
 
@@ -1526,14 +1523,14 @@ const AttachmentGalleryModalInner: React.FC = () => {
       <div className='absolute inset-0 bg-linear-to-b from-black/60 to-transparent w-full' />
       <div className='relative flex items-center justify-between w-full'>
         <div className='flex-1 min-w-0'>
-          <Dialog.Title className='text-base font-medium text-white truncate drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]'>
+          <DialogTitle className='text-base font-medium text-white truncate drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]'>
             {currentFileName}
-          </Dialog.Title>
-          <Dialog.Description className='text-xs text-white/90 mt-0.5 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]'>
+          </DialogTitle>
+          <DialogDescription className='text-xs text-white/90 mt-0.5 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]'>
             {hasStackNavigation
               ? `${currentFileIndex + 1} of ${totalFiles} • ${formatFileSize(currentFileSize)}${fileType ? ` • ${fileType.displayName}` : ''}`
               : `${formatFileSize(currentFileSize)}${fileType ? ` • ${fileType.displayName}` : ''}`}
-          </Dialog.Description>
+          </DialogDescription>
         </div>
         <div className='flex items-center gap-3'>
           {isImage && (
@@ -1566,19 +1563,21 @@ const AttachmentGalleryModalInner: React.FC = () => {
             <Download className='size-4 h-4 w-4' />
           </Button>
           {includeCloseButton && (
-            <Dialog.Close asChild>
-              <Button
-                className='inline-flex items-center justify-center text-white/90 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
-                variant='ghost'
-                size='icon'
-                onClick={() => attachmentViewerActor.send({ type: 'CLOSE' })}
-                data-track-category='FileViewer'
-                data-track-name='Close'
-                aria-label='Close'
-              >
-                <X className='size-5' />
-              </Button>
-            </Dialog.Close>
+            <DialogClose
+              render={
+                <Button
+                  className='inline-flex items-center justify-center text-white/90 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
+                  variant='ghost'
+                  size='icon'
+                  onClick={() => attachmentViewerActor.send({ type: 'CLOSE' })}
+                  data-track-category='FileViewer'
+                  data-track-name='Close'
+                  aria-label='Close'
+                />
+              }
+            >
+              <X className='size-5' />
+            </DialogClose>
           )}
         </div>
       </div>
@@ -1754,8 +1753,7 @@ const AttachmentGalleryModalInner: React.FC = () => {
       left={attachmentPanel}
       right={showThreadPanel ? renderThreadPanel() : undefined}
       preventDrawer
-      overlayClassName='flex items-center justify-center bg-black/80'
-      contentClassName='bg-black data-[state=closed]:fade-out transition-all ease-in-out duration-300 data-[state=open]:fade-in'
+      contentClassName='bg-black'
       contentStyle={{
         backgroundImage: backgroundImageUrl ? `url(${backgroundImageUrl})` : undefined,
         backgroundSize: 'cover',

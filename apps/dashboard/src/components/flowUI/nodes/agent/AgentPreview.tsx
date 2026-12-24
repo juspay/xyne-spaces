@@ -1,5 +1,5 @@
 import React, { createContext } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
+import { DialogDescription, DialogTitle } from '@xyne/ui/components/dialog';
 import { useParams } from 'react-router-dom';
 import { MultipleCrossCancelDefault } from '@xyne/icons';
 import type { AgentIdentity } from '@xyne/shared';
@@ -207,12 +207,12 @@ export const AgentPreview: React.FC<AgentPreviewProps> = ({
 
   const detailPanel = (
     <>
-      {/* Radix needs a Title/Description descendant of Dialog.Content (which the
+      {/* The dialog needs a Title/Description descendant of its content (which the
           shared shell renders); keep them screen-reader only. */}
-      <Dialog.Title className='sr-only'>{agent.name}</Dialog.Title>
-      <Dialog.Description className='sr-only'>
+      <DialogTitle className='sr-only'>{agent.name}</DialogTitle>
+      <DialogDescription className='sr-only'>
         {agent.description ?? 'Agent details'}
-      </Dialog.Description>
+      </DialogDescription>
       <DetailPanel
         agent={agent}
         editor={editor}
@@ -249,8 +249,7 @@ export const AgentPreview: React.FC<AgentPreviewProps> = ({
       isMobile={isMobile}
       left={detailPanel}
       right={threadPanel}
-      overlayClassName='bg-black/80'
-      contentClassName='bg-black data-[state=closed]:fade-out transition-all ease-in-out duration-300 data-[state=open]:fade-in'
+      contentClassName='bg-black'
       bodyClassName='bg-background'
     />
   );

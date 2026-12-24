@@ -79,6 +79,42 @@ describe('ui/Dialog modal semantics', () => {
   });
 });
 
+describe('ui/Dialog content pass-throughs', () => {
+  it('puts backdropClassName on the backdrop, after the package look, and leaves the default alone', async () => {
+    await mount({ backdropClassName: 'z-56' });
+    const backdrop = document.querySelector('[data-slot=dialog-overlay]');
+    expect(backdrop?.className).toContain('z-56');
+    expect(backdrop?.className).not.toContain('z-50');
+    act(() => root?.unmount());
+    host?.remove();
+    document.body.innerHTML = '';
+    await mount({});
+    expect(document.querySelector('[data-slot=dialog-overlay]')?.className).toContain('z-50');
+  });
+
+  it('keeps overlayProps data attributes next to backdropClassName', async () => {
+    await mount({ backdropClassName: 'z-56', overlayProps: { 'data-track-name': 'x' } });
+    const backdrop = document.querySelector('[data-slot=dialog-overlay]');
+    expect(backdrop?.getAttribute('data-track-name')).toBe('x');
+    expect(backdrop?.className).toContain('z-56');
+  });
+
+  it('hands style, data markers and pointer handlers to the popup', async () => {
+    const onMouseEnter = vi.fn();
+    await mount({
+      style: { backgroundSize: 'cover' },
+      contentProps: { 'data-prevent-drawer': 'true', onMouseEnter },
+    });
+    const popup = document.querySelector('[role=dialog]') as HTMLElement;
+    expect(popup.style.backgroundSize).toBe('cover');
+    expect(popup.getAttribute('data-prevent-drawer')).toBe('true');
+    act(() => {
+      popup.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    expect(onMouseEnter).toHaveBeenCalled();
+  });
+});
+
 describe('ui/Dialog with a Radix popup open on top (R1)', () => {
   it('Escape closes only the popup: the popup is gone by the time the dialog decides', async () => {
     const onOpenChange = vi.fn();

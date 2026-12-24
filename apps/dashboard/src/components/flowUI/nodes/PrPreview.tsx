@@ -1,5 +1,5 @@
 import React, { useMemo, createContext } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
+import { DialogDescription, DialogTitle } from '@xyne/ui/components/dialog';
 import { useParams } from 'react-router-dom';
 import { MultipleCrossCancelDefault } from '@xyne/icons';
 import { PreviewSplitDialog, PreviewThreadPanel } from '../../ui/PreviewSplitDialog';
@@ -131,10 +131,10 @@ export const PrPreview: React.FC<PrPreviewProps> = ({
 
   const detailPanel = (
     <>
-      {/* Radix needs a Title/Description descendant of Dialog.Content (rendered by
+      {/* The dialog needs a Title/Description descendant of its content (rendered by
           the shared shell); keep them screen-reader only. */}
-      <Dialog.Title className='sr-only'>{ticketId ? `${ticketId} ${title}` : title}</Dialog.Title>
-      <Dialog.Description className='sr-only'>{desc ?? 'Pull request details'}</Dialog.Description>
+      <DialogTitle className='sr-only'>{ticketId ? `${ticketId} ${title}` : title}</DialogTitle>
+      <DialogDescription className='sr-only'>{desc ?? 'Pull request details'}</DialogDescription>
       <DetailPanel
         messageId={messageId}
         title={title}
@@ -171,8 +171,7 @@ export const PrPreview: React.FC<PrPreviewProps> = ({
       isMobile={isMobile}
       left={detailPanel}
       right={threadPanel}
-      overlayClassName='bg-black/80'
-      contentClassName='bg-black data-[state=closed]:fade-out transition-all ease-in-out duration-300 data-[state=open]:fade-in'
+      contentClassName='bg-black'
       bodyClassName='bg-background'
     />
   );

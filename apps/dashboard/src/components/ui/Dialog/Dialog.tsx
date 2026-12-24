@@ -1,4 +1,12 @@
-import React, { ReactElement, ReactNode, RefObject, useCallback, useEffect, useState } from 'react';
+import React, {
+  CSSProperties,
+  ReactElement,
+  ReactNode,
+  RefObject,
+  useCallback,
+  useEffect,
+  useState,
+} from 'react';
 import type * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
   Dialog as XDialog,
@@ -106,6 +114,13 @@ const dismissPrevented = (
   return event.defaultPrevented;
 };
 
+/** Extra attributes for the dialog's popup: `data-*` markers and the pointer handlers a viewer listens to. */
+export type DialogContentExtraProps = Pick<
+  React.HTMLAttributes<HTMLDivElement>,
+  'onMouseEnter' | 'onMouseLeave' | 'onTouchStart'
+> &
+  Partial<Record<`data-${string}`, string>>;
+
 export interface DialogProps {
   trigger?: ReactNode;
   children: ReactNode;
@@ -138,6 +153,15 @@ export interface DialogProps {
    * so a click on the backdrop can be tracked as it was before the move to Base UI.
    */
   overlayProps?: OverlayDataProps;
+  /**
+   * Classes merged onto the backdrop, after the package look. For a site whose backdrop has to sit on
+   * the same layer as its raised popup (`zIndexClassName` lifts the popup only), e.g. `z-56`.
+   */
+  backdropClassName?: string;
+  /** Inline style on the popup, e.g. a background image a viewer draws behind its content. */
+  style?: CSSProperties;
+  /** Extra attributes on the popup: `data-*` markers and `onMouseEnter` / `onMouseLeave` / `onTouchStart`. */
+  contentProps?: DialogContentExtraProps;
 }
 
 /**
@@ -176,6 +200,9 @@ export const Dialog = ({
   testId,
   mobileVariant = 'drawer',
   overlayProps,
+  backdropClassName,
+  style,
+  contentProps,
 }: DialogProps): React.ReactElement => {
   const [isMobile, setIsMobile] = useState(false);
   useOverlayEffect(open ?? false);
@@ -287,8 +314,15 @@ export const Dialog = ({
         showCloseButton={false}
         // Follows the root's `modal`: tells assistive tech, and the composer's autofocus guard, that focus here is kept.
         {...(IS_MODAL && { 'aria-modal': true })}
-        {...(overlayProps !== undefined && { overlayProps })}
+        {...((overlayProps !== undefined || backdropClassName !== undefined) && {
+          overlayProps: {
+            ...overlayProps,
+            ...(backdropClassName !== undefined && { className: backdropClassName }),
+          },
+        })}
         {...(initialFocus !== undefined && { initialFocus })}
+        {...(style !== undefined && { style })}
+        {...contentProps}
         data-testid={testId ?? 'dialog-content'}
         className={cn(
           // Compatibility, not look (see the REVIEW): the 250 call sites draw their own padding, gaps
