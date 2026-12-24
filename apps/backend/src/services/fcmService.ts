@@ -5,6 +5,7 @@ import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { redisService } from './redisService';
+import { decrypt, encrypt } from './encryptionService';
 import { sendLocalIosPush } from './localIosPush';
 import { getNotificationFcmPayloadTruncated } from '@/services/otel';
 import { Prisma } from '@prisma/client';
@@ -21,6 +22,7 @@ type CachedAccessToken = {
 };
 
 const TOKEN_CACHE_KEY = 'fcm:v1:access_token';
+const TOKEN_CACHE_FORMAT = 'enc1:';
 const TOKEN_LOCK_KEY = 'fcm:v1:access_token:lock';
 const RELEASE_LOCK_SCRIPT = `
 if redis.call('get', KEYS[1]) == ARGV[1] then
@@ -38,7 +40,9 @@ class FcmAccessTokenManager {
   private lockTtlMs = 30_000;
 
   constructor(opts: { redis?: Redis; serviceAccountJson?: Record<string, unknown> }) {
-    this.redis = opts.redis;
+    // The token is shared between pods through Redis only where it can be stored encrypted;
+    // elsewhere each pod keeps its own.
+    this.redis = config.encryptionKey ? opts.redis : undefined;
     this.auth = new GoogleAuth({
       credentials: opts.serviceAccountJson,
       scopes: ['https://www.googleapis.com/auth/firebase.messaging'],
@@ -141,7 +145,8 @@ class FcmAccessTokenManager {
     if (!raw) return undefined;
 
     try {
-      return JSON.parse(raw) as CachedAccessToken;
+      if (!raw.startsWith(TOKEN_CACHE_FORMAT)) return undefined;
+      return JSON.parse(decrypt(raw.slice(TOKEN_CACHE_FORMAT.length))) as CachedAccessToken;
     } catch {
       return undefined;
     }
@@ -155,7 +160,7 @@ class FcmAccessTokenManager {
 
     const now = Math.floor(Date.now() / 1000);
     const ttlSeconds = Math.max(60, token.expiresAt - now + 60);
-    await this.redis.set(TOKEN_CACHE_KEY, JSON.stringify(token), 'EX', ttlSeconds);
+    await this.redis.set(TOKEN_CACHE_KEY, TOKEN_CACHE_FORMAT + encrypt(JSON.stringify(token)), 'EX', ttlSeconds);
   }
 }
 

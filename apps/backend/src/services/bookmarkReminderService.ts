@@ -6,6 +6,7 @@ import { db } from '@/database/client';
 import { notificationService } from '@/services/notificationService';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
+import { redisTlsOptions } from '@/services/redisTls';
 
 type ReminderStatus = 'PENDING' | 'SENT' | 'DISMISSED';
 
@@ -59,7 +60,7 @@ class BookmarkReminderService {
       ...(config.redis.password && { password: config.redis.password }),
       ...(config.redis.tls && {
         tls: {
-          rejectUnauthorized: false,
+          ...redisTlsOptions(),
         },
       }),
     };

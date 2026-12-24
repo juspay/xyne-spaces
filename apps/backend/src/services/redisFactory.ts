@@ -1,6 +1,7 @@
 import Redis, { RedisOptions } from 'ioredis';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
+import { redisTlsOptions } from '@/services/redisTls';
 import { retryForever } from '@/utils/retry';
 
 export function getBaseRedisOptions(role: 'default' | 'bullmq' = 'default'): RedisOptions {
@@ -8,7 +9,7 @@ export function getBaseRedisOptions(role: 'default' | 'bullmq' = 'default'): Red
     host: config.redis.host,
     port: config.redis.port,
     ...(config.redis.password && { password: config.redis.password }),
-    ...(config.redis.tls && { tls: { rejectUnauthorized: false } }),
+    ...(config.redis.tls && { tls: redisTlsOptions() }),
     lazyConnect: true,
     // BullMQ requires null and manages its own retries.
     maxRetriesPerRequest: role === 'bullmq' ? null : 3,

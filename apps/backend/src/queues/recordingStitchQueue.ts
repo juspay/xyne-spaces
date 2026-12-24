@@ -1,6 +1,7 @@
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
+import { redisTlsOptions } from '@/services/redisTls';
 import { stitchRecordingInWorkspace } from '@/bypassAcl/queueServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { db } from '@/database/client';
@@ -31,7 +32,7 @@ class RecordingStitchQueue {
       ...(config.redis.password && { password: config.redis.password }),
       ...(config.redis.tls && {
         tls: {
-          rejectUnauthorized: false,
+          ...redisTlsOptions(),
         },
       }),
     };

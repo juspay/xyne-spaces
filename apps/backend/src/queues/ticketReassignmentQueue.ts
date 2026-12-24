@@ -4,6 +4,7 @@ import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { logger } from '@/utils/logger';
 import { DatabaseClient } from '@/database/client';
 import { config } from '@/config/env';
+import { redisTlsOptions } from '@/services/redisTls';
 
 const prisma = DatabaseClient.getInstance();
 
@@ -36,7 +37,7 @@ class TicketReassignmentQueue {
         ...(config.redis.password && { password: config.redis.password }),
         ...(config.redis.tls && {
           tls: {
-            rejectUnauthorized: false
+            ...redisTlsOptions(),
           }
         })
       };

@@ -3,6 +3,7 @@ import vespaClient from '@/vespa/client';
 import { logger } from '@/utils/logger';
 import { VespaJob } from '@/zero/vespa-injection/core/types';
 import { config } from '@/config/env';
+import { redisTlsOptions } from '@/services/redisTls';
 import { validateVespaJob } from '@/zero/vespa-injection/core/jobValidation';
 import { processVespaJob, processVespaJobInWorkspace } from '@/bypassAcl/workerServices';
 
@@ -27,7 +28,7 @@ export class VespaWorker {
 				...(config.redis.password && { password: config.redis.password }),
 				...(config.redis.tls && {
 					tls: {
-						rejectUnauthorized: false
+						...redisTlsOptions(),
 					}
 				})
 			};

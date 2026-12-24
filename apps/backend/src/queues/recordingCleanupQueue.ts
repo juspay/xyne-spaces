@@ -1,6 +1,7 @@
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
+import { redisTlsOptions } from '@/services/redisTls';
 import { cleanupExpiredRecordingsAcrossWorkspaces } from '@/bypassAcl/queueServices';
 
 export interface RecordingCleanupJobData {
@@ -30,7 +31,7 @@ class RecordingCleanupQueue {
         ...(config.redis.password && { password: config.redis.password }),
         ...(config.redis.tls && {
           tls: {
-            rejectUnauthorized: false,
+            ...redisTlsOptions(),
           },
         }),
       };

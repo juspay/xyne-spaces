@@ -1,6 +1,7 @@
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
+import { redisTlsOptions } from '@/services/redisTls';
 
 export interface BotJobData {
   executionId: string;
@@ -31,7 +32,7 @@ class BotQueueService {
         ...(config.redis.password && { password: config.redis.password }),
         ...(config.redis.tls && {
           tls: {
-            rejectUnauthorized: false
+            ...redisTlsOptions(),
           }
         })
       };

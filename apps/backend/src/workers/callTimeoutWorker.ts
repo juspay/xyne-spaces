@@ -4,6 +4,7 @@ import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
+import { redisTlsOptions } from '@/services/redisTls';
 
 const CALL_TIMEOUT_QUEUE_NAME = 'call-timeout-queue';
 
@@ -18,7 +19,7 @@ export class CallTimeoutWorker {
       ...(config.redis.password && { password: config.redis.password }),
       ...(config.redis.tls && {
         tls: {
-          rejectUnauthorized: false
+          ...redisTlsOptions(),
         }
       })
     };
