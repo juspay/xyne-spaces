@@ -7,7 +7,6 @@
  * secret again; nothing here reads it.
  */
 import {
-  DEFAULT_CLASSIFIER_ENDPOINT,
   type AuthSpecificValues,
   type CredentialAuthType,
 } from '@xyne/workflow-sdk';
@@ -71,11 +70,10 @@ export async function setCredentialHosts(
   return hosts;
 }
 
-/** The host a step sends its credential to: an HTTP step's written-out `url`, a classifier's default service (an endpoint & key credential's own endpoint is added when it is sealed). */
+/** The host a step sends its credential to: an HTTP step's written-out `url`. A classifier has no default service any more; its endpoint & key credential's own endpoint is added when it is sealed. */
 function stepHost(type: unknown, config: Record<string, unknown>): string | null {
   if (type === 'HTTP_REQUEST' && typeof config['url'] === 'string')
     return literalHttpsHost(config['url']);
-  if (type === 'CLASSIFIER_AGENT') return literalHttpsHost(DEFAULT_CLASSIFIER_ENDPOINT);
   return null;
 }
 
