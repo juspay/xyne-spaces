@@ -21,6 +21,8 @@ import {
 import type { AgentRunLight as AgentRun } from "../../../lib/api";
 import { exportSessionUrl } from "../../../lib/api";
 import { formatTimeAgo } from "./homeUtils";
+import { runTaskText } from "../../../lib/types";
+import { SealedText } from "../DevicesCard";
 
 const SPACES_APP_URL =
   import.meta.env.VITE_XYNE_BACKEND_URL ||
@@ -230,7 +232,7 @@ export function SessionDetailPanel({ session, onClose }: SessionDetailPanelProps
               {run.task && (
                 <div className="flex justify-end">
                   <div className="max-w-[85%] bg-xyne-brand text-xyne-fg-inverse rounded-[14px] rounded-tr-[4px] px-[12px] py-[8px] text-[13px] leading-[1.5]">
-                    {run.task}
+                    {runTaskText(run.task)}
                   </div>
                 </div>
               )}
@@ -239,7 +241,7 @@ export function SessionDetailPanel({ session, onClose }: SessionDetailPanelProps
               {run.result && (
                 <div className="flex justify-start">
                   <div className="max-w-[88%] bg-xyne-surface-sunken border border-xyne-border rounded-[14px] rounded-tl-[4px] px-[12px] py-[8px] text-[13px] leading-[1.5] text-xyne-fg-primary whitespace-pre-wrap">
-                    {run.result}
+                    <SealedText value={run.result}>{run.result}</SealedText>
                   </div>
                 </div>
               )}

@@ -32,7 +32,8 @@ import {
   type RunRecordingRef,
 } from "../lib/start-run.js";
 import { requireRuntime, requireService } from "../lib/service-assertion.js";
-import { openSealedBody, revealAnswerBody } from "../lib/reveal-answer.js";
+import { revealAnswerBody } from "../lib/reveal-answer.js";
+import { PLATFORM_TEXT } from "../lib/transit.js";
 import { cancelRun } from "../lib/run-control.js";
 import { runFinished } from "../lib/run-ended.js";
 import { guard } from "../acl/guard.js";
@@ -129,8 +130,10 @@ internalRouter.post("/data-plane/ticket", requireAgentRun, guard({ who: ["run"] 
     res.json({ success: true, data: await claimTicketFor(sessionId) });
   } catch (err) {
     const status = err instanceof DataPlaneError && [404, 409].includes(err.status) ? err.status : 503;
+    // Not for good: the runtime asks again once the pod holding the run released it or lost its lease.
+    const held = err instanceof DataPlaneError && err.reason === "lease-held";
     log.warn(`[run] data-plane ticket session=${sessionId}: ${errMsg(err)}`);
-    res.status(status).json({ success: false, error: status === 409 ? "run is held by another pod or has ended" : "could not issue a claim ticket" });
+    res.status(status).json({ success: false, error: status === 409 ? "run is held by another pod or has ended" : "could not issue a claim ticket", ...(held ? { code: "lease-held" } : {}) });
   }
 });
 
@@ -269,7 +272,7 @@ const DelegatedRunFinishBody = z.looseObject({
   toolsUsed: z.array(Id).max(1000).optional(),
 });
 
-internalRouter.post("/delegated-run/finish", requireAgentRunOrEnded, guard({ who: ["run"] }), openSealedBody, async (req: Request, res: Response) => {
+internalRouter.post("/delegated-run/finish", requireAgentRunOrEnded, guard({ who: ["run"] }), async (req: Request, res: Response) => {
   try {
     const parsed = DelegatedRunFinishBody.safeParse(req.body ?? {});
     if (!parsed.success) {
@@ -293,7 +296,7 @@ internalRouter.post("/delegated-run/finish", requireAgentRunOrEnded, guard({ who
       const content =
         status === "completed"
           ? (body.result ?? "")
-          : `Delegation ${status}: ${body.error ?? "no error reported"}`;
+          : status === "cancelled" ? PLATFORM_TEXT.delegationCancelled : PLATFORM_TEXT.delegationFailed;
       const parentId = await chatMessageRepository
         .latestMessageId(run.conversationId, run.agentSlug)
         .catch(() => null);
@@ -493,9 +496,11 @@ router.post(
   revealAnswerBody,
   async (req: Request<{ id: string }>, res: Response) => {
     const { id } = req.params;
-    const parsed = SessionResult.safeParse(req.body ?? {});
-    if (!parsed.success) {
-      res.status(400).json({ success: false, error: firstIssue(parsed.error) });
+    // Stored as it came; its files are uploaded from the delivered copy, opened (lib/reveal-answer.ts).
+    const parsed = SessionResult.omit({ attachments: true }).safeParse(req.body ?? {});
+    const delivered = SessionResult.safeParse(res.locals["delivered"] ?? {});
+    if (!parsed.success || !delivered.success) {
+      res.status(400).json({ success: false, error: firstIssue((parsed.error ?? delivered.error)!) });
       return;
     }
     const payload = parsed.data;
@@ -514,11 +519,11 @@ router.post(
     const conversationId = run?.conversationId ?? undefined;
     const agentSlug = run?.agentSlug;
     const userId = run?.userId;
-    const content = payload.result || payload.error || "";
+    const content = payload.result || (payload.error ? PLATFORM_TEXT.runFailed : "");
     const status = payload.status;
     const reasoning = payload.reasoning || undefined;
     const toolsUsed = payload.toolsUsed;
-    const attachments = payload.attachments;
+    const attachments = delivered.data.attachments;
 
     if (!run) log.warn(`[run/callback] no AgentRun found for session ${id}; skipping ChatMessage persistence`);
     if (run && conversationId && userId) {
@@ -602,7 +607,7 @@ router.post(
         await agentRunRepository.finalize(id, {
           status: status === "completed" ? "completed" : "failed",
           result: content,
-          error: status !== "completed" ? content : null,
+          error: status !== "completed" ? (payload.error ?? null) : null,
           ...(reasoning ? { reasoning } : {}),
           ...(payload.provider ? { provider: payload.provider } : {}),
           ...(payload.model ? { model: payload.model } : {}),

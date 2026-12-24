@@ -33,6 +33,7 @@
 import { Router, type Request, type Response } from "express";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { hasAnyMarker } from "xyne-claw-shared/text-refs";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
@@ -44,6 +45,8 @@ import { resolveFastMode } from "../lib/fast-mode.js";
 import { agentRunRepository, chatMessageRepository, chatAttachmentRepository } from "../repositories/index.js";
 import { bindRun } from "../lib/callback-binding.js";
 import { mintChatSessionId } from "../lib/chat-run-record.js";
+import { revealForDelivery } from "../lib/reveal-answer.js";
+import { citationTokensOf } from "../lib/data-plane.js";
 import { guard } from "../acl/guard.js";
 import * as org from "../acl/policies/org.js";
 import * as artifactApp from "../acl/policies/artifact-app.js";
@@ -51,6 +54,7 @@ import { claimAtCreation, ownerOf } from "../acl/policies/conversation.js";
 import { personInOrg } from "../acl/principal.js";
 import { createLogger } from "../logger.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
+import { runErrorClass } from "../lib/run-error-class.js";
 
 const log = createLogger("artifact-app-agents");
 export const artifactAppAgentsRouter: Router = Router();
@@ -365,7 +369,7 @@ artifactAppAgentsRouter.post("/runs", guard({ who: ["user"], check: org.member }
       runKey,
       conversationId,
       agentSlug: chosen.slug,
-      prompt,
+      prompt: "",
       status: "pending",
     },
   });
@@ -395,18 +399,18 @@ artifactAppAgentsRouter.post("/runs", guard({ who: ["user"], check: org.member }
       },
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const errorClass = runErrorClass(err instanceof Error ? err.message : String(err));
     await prisma.artifactAppAgentRun
-      .update({ where: { id: row.id }, data: { status: "failed", error: message } })
+      .update({ where: { id: row.id }, data: { status: "failed", error: errorClass } })
       .catch(() => undefined);
-    log.error(`dispatch failed appRun=${row.id}: ${message}`);
+    log.error(`dispatch failed appRun=${row.id}: ${errorClass}`);
     res.status(502).json({ success: false, error: "Could not start the agent." });
   }
 });
 
 async function releaseStuck(id: string, error: string): Promise<void> {
   await prisma.artifactAppAgentRun
-    .update({ where: { id }, data: { status: "failed", error } })
+    .update({ where: { id }, data: { status: "failed", error: runErrorClass(error) } })
     .catch(() => undefined);
 }
 
@@ -498,13 +502,13 @@ async function dispatchRun(input: {
   // Pre-create the two rows a chat turn creates, because we reuse agent-chat's
   // callback: the placeholder's id is what the callback finalizes, and its
   // "running" state is what /live replays as `partial` to a mid-run joiner.
-  await chatMessageRepository.create({
+  const userMsg = await chatMessageRepository.create({
     conversationId: input.conversationId,
     agentSlug: input.agentSlug,
     userId: input.userId,
     role: "user",
-    content: input.prompt,
-    status: "completed",
+    content: "",
+    status: "failed", // until the run's marker is written: not sent yet
     orgId: input.agentRow.orgId,
   });
   const assistantMsg = await chatMessageRepository.create({
@@ -555,7 +559,15 @@ async function dispatchRun(input: {
     fastMode: fastModeEnabled,
   };
 
-  const body = await runFor(dispatchPayload, { userId: input.userId });
+  const body = await runFor(dispatchPayload, {
+    userId: input.userId,
+    onTask: async (marker) => {
+      await Promise.all([
+        chatMessageRepository.update(userMsg.id, { content: marker, status: "completed" }),
+        prisma.artifactAppAgentRun.update({ where: { id: input.row.id }, data: { prompt: marker } }),
+      ]);
+    },
+  });
   if (!body.ok) {
     throw new Error(body.error || `HTTP ${body.status}`);
   }
@@ -572,7 +584,7 @@ async function dispatchRun(input: {
       agentSlug: input.agentSlug,
       orgId: input.agentRow.orgId,
       triggerSource: "app",
-      task: input.prompt,
+      task: body.task,
       conversationId: input.conversationId,
       // Attribution: what makes a run traceable back to the app that issued it
       // from the Agent Control Center.
@@ -703,29 +715,40 @@ async function hydrate(
           toolInvocations: true,
           currentToolLabel: true,
           completedAt: true,
+          metadata: true,
         },
       })
     : [];
   const bySession = new Map(agentRuns.map((r) => [r.sessionId, r]));
 
-  return rows.map((row) => {
+  return Promise.all(rows.map(async (row) => {
     const run = row.sessionId ? bySession.get(row.sessionId) : undefined;
+    // The app can't open markers: its answer is revealed in memory, or null when it can't be
+    // (the reveal failed, or its window passed and the marker came back as it was).
+    const stored = run?.result ? { result: run.result, citationTokens: citationTokensOf(run.metadata) } : null;
+    const output = stored && row.sessionId
+      ? (await revealForDelivery(row.sessionId, stored).catch((err: unknown) => {
+          log.warn(`[artifact-app-agents] output reveal failed session=${row.sessionId}: ${err instanceof Error ? err.message : String(err)}`);
+          return { result: null };
+        })).result
+      : run?.result ?? null;
     return {
       id: row.id,
       sessionId: row.sessionId,
       conversationId: row.conversationId,
       agentSlug: row.agentSlug,
       runKey: row.runKey,
-      prompt: row.prompt,
+      // The stored prompt is the data plane's marker, which the app can't open.
+      prompt: hasAnyMarker(row.prompt) ? "" : row.prompt,
       status: run?.status ?? row.status,
-      output: run?.result ?? null,
+      output: hasAnyMarker(output) ? null : output,
       error: run?.error ?? row.error,
       toolInvocations: run?.toolInvocations ?? null,
       currentToolLabel: run?.currentToolLabel ?? null,
       completedAt: run?.completedAt ?? null,
       createdAt: row.createdAt,
     };
-  });
+  }));
 }
 
 /** POST /runs/:id/cancel — stop a run the caller started. */

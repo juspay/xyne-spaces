@@ -68,7 +68,7 @@ vi.mock("../lib/spaces-delegation.js", () => ({
   verifySpacesEvent: vi.fn(async () => ({ jti: "j1", purpose: "flow_action", spacesUserId: "user-b", workspaceId: "ws-1" })),
 }));
 vi.mock("../lib/conversation-access.js", () => ({ checkConversationAccess: vi.fn(async () => (m.inThread ? "ok" : "denied")) }));
-vi.mock("../lib/data-plane.js", () => ({ DataPlaneError: class extends Error { status = 400; }, deviceCall: m.delegate }));
+vi.mock("../lib/data-plane.js", () => ({ DataPlaneError: class extends Error { status = 400; }, deviceCall: m.delegate, storeText: vi.fn(async (actor: { userId: string }, kind: string) => ({ marker: `${kind} of ${actor.userId}` })) }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => m.stub() } }));
 for (const path of [
   "../lib/safe-fetch.js", "../lib/run-control.js", "../lib/spaces-request-auth.js",
@@ -102,7 +102,7 @@ function click(clicker: string, data: Record<string, unknown>, actionId: string,
     query: {},
     headers: {},
     // runSignature: the browser's signature a run-starting click carries (its shape only; the data plane checks it).
-    body: { actionId, values, runSignature: "dev.payload.sig", ...extra, context: { flowJSON: { data }, messageId: "msg-1", conversationId: "conv-1", userId: clicker } },
+    body: { actionId, values, runSignature: "dev.payload.sig", ...extra, context: { flowJSON: { data, components: extra["components"] }, messageId: "msg-1", conversationId: "conv-1", userId: clicker } },
   } as unknown as Request;
   return new Promise<{ status: number; body: unknown }>((resolve, reject) => {
     let status = 200;
@@ -162,25 +162,28 @@ describe("a click token", () => {
 
 describe("a scheduled job's card", async () => {
   const { sealCard } = await import("../lib/card-signing.js");
+  const { jobTextHash } = await import("../lib/scheduled-job-approval.js");
+  const words = (task: string, context?: string) => [{ id: "job-task", type: "text", props: { content: task } }, ...(context ? [{ id: "job-context", type: "text", props: { content: context } }] : [])];
   const { sha256Hex } = await import("xyne-claw-shared/mcp/canonical-json");
-  const card = (creatorUserId: string) => sealCard<{ data?: Record<string, unknown> }>({
+  const card = async (creatorUserId: string, context?: string) => sealCard<{ data?: Record<string, unknown> }>({
     screen: "s", components: [],
-    data: { actionType: "schedule-approval", scheduledJobId: "job-1", creatorUserId, agentSlug: "helper", ...(creatorUserId === "agent" ? { conversationId: "conv-1" } : {}) },
+    data: { actionType: "schedule-approval", scheduledJobId: "job-1", creatorUserId, agentId: "ag-1", agentSlug: "helper", textHash: await jobTextHash({ task: "digest", context }), ...(creatorUserId === "agent" ? { conversationId: "conv-1" } : {}) },
   } as { data: Record<string, unknown> }).data as Record<string, unknown>;
   const signature = async (over: Record<string, unknown> = {}) => ({
     deviceSignature: `dev.${Buffer.from(JSON.stringify({ op: "delegate", agent: "ag-1", job: "job-1", task: await sha256Hex("digest"), workspace: "ws-1", ...over })).toString("base64url")}.sig`,
   });
-  const approve = async (clicker: string, creator: string, over?: Record<string, unknown>) => click(clicker, card(creator), "schedule-approve", {}, await signature(over));
+  const approve = async (clicker: string, creator: string, over?: Record<string, unknown>, context?: string, shown = words("digest", context)) =>
+    click(clicker, await card(creator, context), "schedule-approve", {}, { ...(await signature(over)), components: shown });
 
   beforeEach(() => {
     m.inThread = true;
-    m.job = { id: "job-1", userId: "agent", orgId: "org-1", agentSlug: "helper", task: "digest", context: null, workspaceId: "ws-1", type: "cron", cronExpression: "0 9 * * *", status: "pending_approval", channelId: null, conversationId: null, nextRunAt: null, delayMs: null };
+    m.job = { id: "job-1", userId: "agent", orgId: "org-1", agentSlug: "helper", task: "", context: null, workspaceId: "ws-1", type: "cron", cronExpression: "0 9 * * *", status: "pending_approval", channelId: null, conversationId: null, nextRunAt: null, delayMs: null };
   });
 
   it("of the agent's own run becomes the approver's, once, with their signed approval kept first", async () => {
     expect((await approve("user-b", "agent")).body).toMatchObject({ type: "close_screen" });
     expect(m.delegate).toHaveBeenCalledWith("delegate", { orgId: "org-1", userId: "user-b" }, await signature());
-    expect(m.job).toMatchObject({ status: "active", userId: "user-b", bullSchedulerId: "cron-job-1" });
+    expect(m.job).toMatchObject({ status: "active", userId: "user-b", bullSchedulerId: "cron-job-1", task: "schedule-task of user-b" });
     expect(m.enqueue).toHaveBeenCalledWith("cron-job-1", expect.objectContaining({ userId: "user-b" }), "0 9 * * *");
     await approve("user-a", "agent");
     expect(m.job).toMatchObject({ userId: "user-b" });
@@ -198,7 +201,7 @@ describe("a scheduled job's card", async () => {
   });
 
   it("starts only with a signature for exactly this job that the data plane keeps", async () => {
-    expect((await click("user-b", card("agent"), "schedule-approve")).body).toMatchObject({ code: "device-signature-required" });
+    expect((await click("user-b", await card("agent"), "schedule-approve")).body).toMatchObject({ code: "device-signature-required" });
     for (const over of [{ task: await sha256Hex("other") }, { workspace: "ws-2" }, { context: await sha256Hex("more") }, { job: "job-2" }, { op: "run" }]) {
       expect((await approve("user-b", "agent", over)).status).toBe(409);
     }
@@ -241,13 +244,18 @@ describe("a scheduled job's card", async () => {
   });
 
   it("names its context too, when it has one", async () => {
-    m.job!["context"] = "ctx";
-    expect((await approve("user-b", "agent")).status).toBe(409);
-    expect((await approve("user-b", "agent", { context: await sha256Hex("ctx") })).status).toBe(200);
+    expect((await approve("user-b", "agent", {}, "ctx")).status).toBe(409);
+    expect((await approve("user-b", "agent", { context: await sha256Hex("ctx") }, "ctx")).status).toBe(200);
+    expect(m.job).toMatchObject({ context: "schedule-context of user-b" });
+  });
+
+  it("is refused when its words aren't the ones claw-auth put on it", async () => {
+    expect((await approve("user-b", "agent", { task: await sha256Hex("other") }, undefined, words("other"))).status).toBe(409);
+    expect(m.job).toMatchObject({ status: "pending_approval", task: "" });
   });
 
   it("declined is cancelled", async () => {
-    await click("user-b", card("agent"), "schedule-decline");
+    await click("user-b", await card("agent"), "schedule-decline");
     expect(m.job).toMatchObject({ status: "cancelled" });
   });
 });

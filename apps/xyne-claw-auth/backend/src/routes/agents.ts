@@ -1,6 +1,6 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { sealedMcpCredential } from "../lib/mcp-credential-vault.js";
-import { DataPlaneError, TEXT_AGENT, activateText, copyStoredText, deviceCall, ensureText, storeText, type ConnectionActor } from "../lib/data-plane.js";
+import { DataPlaneError, TEXT_AGENT, activateText, copyStoredText, deviceCall, ensureText, storeText, type ConnectionActor, type TextSource } from "../lib/data-plane.js";
 import { TextInput, textSource } from "./texts.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { recordServerTools } from "../tool-sync.js";
@@ -25,6 +25,8 @@ import { agentRepository, agentShareRepository, agentRequestRepository, userRepo
 import { validateSubagentInput, ValidationError as SubagentValidationError } from "../lib/subagent-resolver.js";
 import { parseToolsConfig, getSubagentDefinition, buildCloneApprovalFlow, isAgentInvocableBy, normalizeAgentPrivacy, parseAgentPrivacy, OPTIMIZATION_GROUPS, OPTIMIZATION_TIER_DEFAULTS, optimizationCatalog } from "xyne-claw-shared";
 import { draftSpecFromCreateAgentParams, createAgentQueueError, createAgentNotGranted } from "../lib/agent-draft-card.js";
+import { isBuiltInAgent } from "../lib/built-in-agents.js";
+import { builtInAgentConfig } from "../lib/provision-org-agents.js";
 import { createAgentDraftRequest } from "../lib/agent-card-render.js";
 import { spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
 import { postAgentMessage } from "../surfaces/spaces/post-message.js";
@@ -66,7 +68,7 @@ import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { CLAW_SESSION_HEADER, clawSessionToken } from "../lib/spaces-session.js";
 import { ORG_SCOPED_SLUGS } from "../lib/org-scoped-slugs.js";
 import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-scope.js";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError, usageHeaders } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError, usageHeaders, errorMiddleware, refusalStatus } from "../lib/http.js";
 import { withRetry } from "../retry.js";
 import { agentRunDetail, agentRunHealth, closeLostRuns } from "../lib/agent-run-health.js";
 import { guard, type Check } from "../acl/guard.js";
@@ -683,6 +685,7 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     if (owner?.orgId !== createOrgId) throw notFound("Owner not found");
   }
 
+  if (isBuiltInAgent(slug)) throw conflict(`Handle "${slug.trim()}" is reserved.`, "SLUG_TAKEN");
   const slugCollision = await agentRepository.findBySlug(slug.trim(), createOrgId);
   if (slugCollision) {
     throw conflict(`Handle "${slug.trim()}" is already taken.`, "SLUG_TAKEN");
@@ -923,6 +926,16 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       else delete config["privacy"];
     }
 
+    // A built-in agent takes its model settings only; the rest is the code's (lib/built-in-agents.ts).
+    if (isBuiltInAgent(existing.slug)) {
+      const saved = await prisma.agent.update({
+        where: { id: existing.id },
+        data: { ...(modelId !== undefined ? { modelId } : {}), ...(config ? { config: builtInAgentConfig(config) } : {}) },
+      });
+      ok(res, sanitizeAgent(saved as unknown as Record<string, unknown>));
+      return;
+    }
+
     const data: Prisma.AgentUpdateInput = {};
 
     // Slug rename — owner/admin-only on the route ACL above. Validate
@@ -937,6 +950,10 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
             error: "Invalid handle. Use 2-64 lowercase letters, digits, or hyphens. No leading or trailing hyphen.",
             code: "INVALID_SLUG",
           });
+          return;
+        }
+        if (isBuiltInAgent(trimmedSlug)) {
+          res.status(409).json({ success: false, error: `Handle "${trimmedSlug}" can't be used here: it is a built-in agent's.`, code: "SLUG_TAKEN" });
           return;
         }
         const collision = await agentRepository.findBySlug(trimmedSlug, orgId);
@@ -1859,6 +1876,23 @@ router.get("/requests/pending", guard({ who: ["user"], check: agentAdmin }), asy
   }
 });
 
+/** A reviewer's note: sealed in their browser (the data plane takes no other source for it), or none. */
+type RequestNote = { source: TextSource; base?: number | undefined } | null;
+
+function requestNoteOf(req: Request, note: unknown): RequestNote {
+  const value = typeof note === "string" ? note.trim() : note;
+  if (value === undefined || value === null || value === "") return null;
+  const input = TextInput.safeParse(value);
+  if (!input.success || typeof input.data === "string") throw new HttpError(400, "Seal this note in the browser", "seal-in-browser");
+  return textSource(req, input.data);
+}
+
+/** The marker the request's reviewNote column takes (null: no note); put before the request is decided. */
+async function storeRequestNote(note: RequestNote, request: { id: string; orgId: string }, reviewerId: string): Promise<string | null> {
+  if (!note) return null;
+  return (await storeText({ orgId: request.orgId, userId: reviewerId }, "request-note", { orgId: request.orgId, requestId: request.id }, note.source, { base: note.base })).marker;
+}
+
 /** Whether a request's agent/skill is in `orgId`; a request of another org reads as not found. */
 async function requestInOrg(
   request: { agentId: string | null; skillId: string | null },
@@ -1926,7 +1960,7 @@ router.post("/requests/:requestId/approve", guard({ who: ["user"], params: { req
 router.post("/requests/:requestId/reject", guard({ who: ["user"], params: { requestId: orgRequest }, check: agentAdmin }), async (req: Request<{ requestId: string }>, res: Response) => {
   try {
     const reviewerId = getRequesterId(req)!;
-    const { note } = req.body as { note?: string };
+    const note = requestNoteOf(req, (req.body as { note?: unknown }).note);
 
     const request = await agentRequestRepository.findById(req.params.requestId);
     if (!request || request.status !== "pending" || !(await requestInOrg(request, getOrgId(req)))) {
@@ -1934,17 +1968,18 @@ router.post("/requests/:requestId/reject", guard({ who: ["user"], params: { requ
       return;
     }
 
-    await agentRequestRepository.updateStatus(request.id, "rejected", reviewerId, note);
+    await agentRequestRepository.updateStatus(request.id, "rejected", reviewerId, await storeRequestNote(note, request, reviewerId));
 
     await writeAuditLog({
       actorUserId: reviewerId,
       eventType: "REQUEST_REJECTED",
       targetId: request.agentId ?? request.skillId ?? request.id,
-      description: `Rejected ${request.requestType} for "${request.agentSlug ?? request.skillSlug}"${note ? `: ${note}` : ""}`,
+      description: `Rejected ${request.requestType} for "${request.agentSlug ?? request.skillSlug}"`,
     });
 
     res.json({ success: true });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] reject request error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -2197,7 +2232,7 @@ export async function resolveCloneRequest(
   requestId: string,
   reviewerId: string,
   decision: "approve" | "reject",
-  note?: string | null,
+  note: RequestNote = null,
 ): Promise<
   | { ok: true; status: "approved" | "rejected"; alreadyResolved?: boolean; clone?: unknown }
   | { ok: false; code: 400 | 403 | 404; error: string }
@@ -2230,13 +2265,13 @@ export async function resolveCloneRequest(
 
   if (decision === "reject") {
     // Atomic claim: only the caller that flips pending→rejected owns the action.
-    const claim = await agentRequestRepository.claimPendingClone(request.id, "rejected", reviewerId, note ?? null);
+    const claim = await agentRequestRepository.claimPendingClone(request.id, "rejected", reviewerId, await storeRequestNote(note, request, reviewerId));
     if (claim.count === 0) return alreadyResolvedResult();
     await writeAuditLog({
       actorUserId: reviewerId,
       eventType: "REQUEST_REJECTED",
       targetId: agent.id,
-      description: `Rejected clone of "${agent.name}"${note ? `: ${note}` : ""}`,
+      description: `Rejected clone of "${agent.name}"`,
     });
     return { ok: true, status: "rejected" };
   }
@@ -2244,7 +2279,7 @@ export async function resolveCloneRequest(
   // approve → atomically claim the request FIRST, so two concurrent approvals
   // can't both create a clone. Only the winner (count === 1) proceeds to clone;
   // the loser reports already-resolved.
-  const claim = await agentRequestRepository.claimPendingClone(request.id, "approved", reviewerId, note ?? null);
+  const claim = await agentRequestRepository.claimPendingClone(request.id, "approved", reviewerId);
   if (claim.count === 0) return alreadyResolvedResult();
 
   // We own the approval — create the clone for the original requester. If clone
@@ -2272,7 +2307,7 @@ export async function resolveCloneRequest(
     return { ok: false, code: 404, error: "Source agent not found" };
   }
 
-  await agentRequestRepository.resolveClone(request.id, "approved", reviewerId, { resultAgentId: clone.id, reviewNote: note ?? null });
+  await agentRequestRepository.resolveClone(request.id, "approved", reviewerId, { resultAgentId: clone.id });
   await writeAuditLog({
     actorUserId: reviewerId,
     eventType: "REQUEST_APPROVED",
@@ -2307,11 +2342,12 @@ router.post("/clone-requests/:requestId/reject", guard({ who: ["user"], params: 
   try {
     const reviewerId = getRequesterId(req);
     if (!reviewerId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
-    const { note } = req.body as { note?: string };
+    const note = requestNoteOf(req, (req.body as { note?: unknown }).note);
     const result = await resolveCloneRequest(req.params.requestId, reviewerId, "reject", note);
     if (!result.ok) { res.status(result.code).json({ success: false, error: result.error }); return; }
     res.json({ success: true, alreadyResolved: result.alreadyResolved ?? false });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] reject clone request error:", err);
     res.status(500).json({ success: false, error: describeCloneError(err) });
   }

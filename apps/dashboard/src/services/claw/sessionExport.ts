@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import { CLAW_API_BASE, openClawRunText } from './clawRequest';
 
 export type SessionExportFormat = 'claude-project' | 'claude-code' | 'markdown';
@@ -63,6 +64,8 @@ export function exportFileName(
   return `${conversationId}${option?.extension ?? ''}`;
 }
 
+const STILL_SEALED = 'Some text is still sealed. Approve this browser, then export again.';
+
 export function exportErrorMessage(status: number | undefined): string {
   if (status === 404) return 'Nothing to export yet — this chat has no finished replies';
   if (status === 401 || status === 403) return 'You don’t have access to export this chat';
@@ -84,15 +87,13 @@ export async function downloadSessionExport(
       conversationId,
       format,
     );
-    const blob =
+    const text =
       format === 'claude-project'
-        ? res.data
-        : new Blob(
-            [await openedTranscript(agentSlug, conversationId, format, await res.data.text())],
-            {
-              type: res.data.type,
-            },
-          );
+        ? null
+        : await openedTranscript(agentSlug, conversationId, format, await res.data.text());
+    // A file still holding markers would read as gibberish: refuse it rather than download it.
+    if (text !== null && hasAnyMarker(text)) throw new Error(STILL_SEALED);
+    const blob = text === null ? res.data : new Blob([text], { type: res.data.type });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -104,6 +105,7 @@ export async function downloadSessionExport(
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     return fileName;
   } catch (err) {
+    if (err instanceof Error && err.message === STILL_SEALED) throw err;
     throw new Error(exportErrorMessage(axios.isAxiosError(err) ? err.response?.status : undefined));
   }
 }

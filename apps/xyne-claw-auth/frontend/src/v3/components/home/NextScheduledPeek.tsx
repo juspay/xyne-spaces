@@ -10,7 +10,7 @@ import { useNavigate } from "react-router-dom";
 import { ClockIcon, ArrowRightIcon } from "@phosphor-icons/react";
 import { Skeleton } from "../ui/Skeleton";
 import type { AgentLight } from "../../../lib/types";
-import type { ScheduledJob } from "../../../lib/types";
+import { runTaskText, type ScheduledJob } from "../../../lib/types";
 import { formatTimeUntil, truncate } from "./homeUtils";
 
 interface NextScheduledPeekProps {
@@ -44,7 +44,7 @@ export function NextScheduledPeek({
 
   const agent = agents.find((a) => a.slug === job.agentSlug);
   const agentName = agent?.name ?? job.agentSlug;
-  const label = job.label ?? truncate(job.task ?? "", 60);
+  const label = job.label ? runTaskText(job.label) : truncate(runTaskText(job.task ?? ""), 60);
 
   return (
     <button

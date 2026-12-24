@@ -1,49 +1,13 @@
 import { prisma } from "../../db.js";
 import { adminRunOf } from "./admin-run.js";
 import { createLogger } from "../../logger.js";
-import { normalizeError } from "./fleet-stats.js";
+import { classify, type Cause } from "../../lib/run-error-class.js";
 
 const log = createLogger("agent-diagnostics");
 
 const ORPHANED = "interrupted (orphaned run)";
 const STUCK_MS = 3 * 3_600_000;
 const PAGE = 20;
-
-export interface Cause {
-  category: string;
-  hint: string;
-}
-
-const RULES: Array<{ test: RegExp; category: string; hint: string }> = [
-  { test: /^session_locked$|already processing/i, category: "session-lock", hint: "A second message arrived while a run held the conversation lock. Platform-level: queue or merge follow-ups instead of failing; per agent, look for automations or users posting repeatedly into one thread." },
-  { test: /ended without emitting a result|silent early-return/i, category: "no-result", hint: "The run returned nothing — usually a lock or an early return. Check the session's claw logs; if it repeats, treat as a platform bug." },
-  { test: /model stopped responding|stopped before completion/i, category: "model-stall", hint: "The model stalled after a tool call (often a slow or failed one). Shorten/limit the slow tool, or add a timeout and a retry instruction." },
-  { test: /\btool\b.*\(\{.*not found|<\/arg_value>|arg_key/i, category: "tool-call-format", hint: "The model put the arguments inside the tool name (malformed tool-call output). Model/parser bug: switch this agent's model or fix the tool-call parser for it." },
-  { test: /Tool [\w.-]+ not found/i, category: "unknown-tool", hint: "The model called a tool it does not have (stale prompt reference or hallucinated name). Remove the name from the prompt/skills or grant the tool." },
-  { test: /Validation failed for tool|must have required propert|Invalid (content_query )?regex|invalid regular expression|is not a valid filter/i, category: "bad-arguments", hint: "Malformed tool arguments (missing required field, invalid regex or filter). Add a correct example call to the prompt or skill; make the tool description state the required fields." },
-  { test: /No connection found for user/i, category: "missing-connection", hint: "The asking user has not connected this integration. Tell users to connect it, or enable an admin/global credential for the server." },
-  { test: /forbids access via a personal access token|Bad credentials|authentication_error|token has been revoked|Not logged in|Authentication Failed|\b401\b/i, category: "credentials", hint: "The integration credential is invalid, revoked or the wrong kind (e.g. an org forbids classic PATs). Rotate it / use a fine-grained token or app." },
-  { test: /Permission denied|\b403\b|forbidden/i, category: "permissions", hint: "The credential lacks access to that repo/resource. Grant access or stop the agent from querying it." },
-  { test: /not found in .* on branch|Not found: listing|File '.*' not found|not a directory|ENOENT|Path not found|Wiki page not found/i, category: "wrong-path", hint: "The agent guessed a path, branch or page that does not exist. Make it list/search first (directory listing, search_code) and state the default branch and repo layout in its prompt or skill." },
-  { test: /circuit breaker is open/i, category: "upstream-down", hint: "The upstream service's circuit breaker was open. Upstream reliability issue — fail fast and tell the user instead of retrying." },
-  { test: /timeout|timed out|ReadTimeout|aborted due to timeout|ETIMEDOUT/i, category: "timeout", hint: "Upstream call timed out. Narrow the query (smaller time window, fewer fields), raise the tool timeout only if results are worth it, or fix the upstream." },
-  { test: /rate limit|max_parallel|\b429\b|overloaded|server_is_overloaded/i, category: "rate-limit", hint: "Provider or API rate limit. Spread automations, cut parallel calls, or move the agent to a less loaded provider/key." },
-  { test: /websocket closed|terminated|sse stream broken|connection error|fetch failed|socket hang up|upstream c/i, category: "connection", hint: "Transport dropped mid-call (provider or proxy). Usually transient; if frequent for one provider, move the agent or fix that path." },
-  { test: /schema_validation_failed|Bad Request|beyond end of file/i, category: "bad-arguments", hint: "Malformed tool arguments or query rejected by the API. Add a correct example call to the prompt or skill; make the tool description state the accepted format." },
-  { test: /Request failed with status code|Vespa search \d|HTTP \d{3}|status code \d{3}/i, category: "upstream-error", hint: "The upstream API returned an error status. Check whether it repeats for one repo/query (bad input) or across calls (upstream outage)." },
-  { test: /"status":\s*"blocked"|\bblocked\b/i, category: "blocked-by-policy", hint: "The tool refused the action by policy. Expected for unsafe actions; if frequent, teach the agent which actions are allowed." },
-  { test: /Maximum call stack size exceeded|is not a function|Cannot read properties of/i, category: "tool-crash", hint: "The tool itself crashed. Code bug in the tool — file it with the sample input." },
-  { test: /(^|\s)No result\s*$/i, category: "empty-result", hint: "The tool returned nothing. Often a too-narrow query or wrong time window; check the arguments in a sample session." },
-  { test: /^(I'll|I've|I will|I can|Here is|Here's|Verification passed|Done|#{1,3} )/, category: "output-recorded-as-error", hint: "The run's final answer was stored as its error and the run marked failed. Platform bug in result handling, not an agent problem." },
-  { test: /cancelled by user/i, category: "user-cancel", hint: "Users stopped the run — often because it was slow or going the wrong way. Look at what the run was doing when cancelled." },
-  { test: /run_timed_out|did not finish within/i, category: "run-timeout", hint: "The run hit the wall-clock limit. Reduce work per run (fewer tool calls, smaller scope) or split it." },
-  { test: /empty_result|without producing|could not be generated/i, category: "empty-output", hint: "The run finished without the expected output. Check the prompt's output contract and the last turns of a failing session." },
-];
-
-export function classify(text: string): Cause {
-  for (const r of RULES) if (r.test.test(text)) return { category: r.category, hint: r.hint };
-  return { category: "other", hint: "Unclassified — read one failing session to find the cause." };
-}
 
 function percentile(values: number[], fraction: number): number | null {
   if (values.length === 0) return null;
@@ -138,11 +102,10 @@ export function buildAgentDiagnostics(input: {
   const failedOrCancelled = runs.filter((r) => (r.status === "failed" || r.status === "cancelled") && r.error);
   const errGroups = new Map<string, { count: number; cause: Cause; sessions: string[] }>();
   for (const r of failedOrCancelled) {
-    const msg = normalizeError(r.error!);
-    const g = errGroups.get(msg) ?? { count: 0, cause: classify(r.error!), sessions: [] };
+    const g = errGroups.get(r.error!) ?? { count: 0, cause: classify(r.error!), sessions: [] };
     g.count += 1;
     if (g.sessions.length < 3) g.sessions.push(r.sessionId);
-    errGroups.set(msg, g);
+    errGroups.set(r.error!, g);
   }
   const toolRows = [...input.tools].map(([name, t]) => ({
     tool: name,
@@ -198,7 +161,7 @@ export function buildAgentDiagnostics(input: {
       cacheReadPct: pct(completed.reduce((a, r) => a + (r.tokensCacheRead ?? 0), 0), completed.reduce((a, r) => a + (r.tokensCacheRead ?? 0) + (r.tokensIn ?? 0), 0)),
       toolCallsPerRun: input.sampledRuns ? Math.round((toolCalls / input.sampledRuns) * 10) / 10 : null,
       llmRetries: runs.reduce((a, r) => a + (r.llmRetries ?? 0), 0),
-      retryReasons: top(runs.map((r) => (r.lastRetryReason ? normalizeError(r.lastRetryReason).slice(0, 140) : null)), 4),
+      retryReasons: top(runs.map((r) => r.lastRetryReason), 4),
     },
     runErrors: [...errGroups].sort((a, b) => b[1].count - a[1].count).slice(0, 10).map(([message, g]) => ({ message, count: g.count, category: g.cause.category, hint: g.cause.hint, exampleSessions: g.sessions })),
     tools: {

@@ -15,6 +15,7 @@ import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
 import { buildThreadCitationMeta } from "../lib/citations.js";
+import { heldOwnerOfRun, sealHeld } from "../lib/data-plane.js";
 import { reasoningWithCheck } from "../lib/twin-self-check.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { internalFetch } from "../lib/safe-fetch.js";
@@ -96,6 +97,7 @@ function recordPending(ctx: SessionContext, delivery: TwinDelivery): void {
     channelName: ctx.channelName,
     ...(ctx.sourceMessageId ? { sourceMessageId: ctx.sourceMessageId } : {}),
     incomingTask: ctx.task,
+    ...(ctx.agentSlug ? { agentSlug: ctx.agentSlug } : {}),
     delivery,
   });
 }
@@ -215,12 +217,14 @@ async function sendTwinReplyDraft(
 }
 
 /**
- * Handle a COMPLETED approval-mode (Digital Twin) run's /result callback.
+ * Handle a COMPLETED approval-mode (Digital Twin) run's /result callback: `stored` is the body as
+ * it is stored (markers, sealed tool cards), `payload` the copy delivered to Spaces.
  * The caller returns right after this, so its `finally` (queue drain / slot
  * release) still runs.
  */
 export async function handleTwinApprovalResult(
   ctx: SessionContext,
+  stored: TwinRunResult,
   payload: TwinRunResult,
   sessionId: string,
 ): Promise<void> {
@@ -243,19 +247,21 @@ export async function handleTwinApprovalResult(
   // /messages ACL groups it with the mention; created BEFORE finalize so the
   // run links to it via chatMessageId.
   const delivery = isTwinDelivery(payload.twinDelivery) ? payload.twinDelivery : undefined;
-  const outcomeText = twinOutcomeText(delivery);
   let twinAssistantMsgId: string | undefined;
+  // The model's draft, held for the twin's owner: the outcome row and the run's result store it sealed.
+  let sealedResult: string | null = null;
   if (ctx.conversationId && ctx.agentSlug && ctx.agentOrgId && ctx.mentionedUserId) {
     try {
+      const row = { conversationId: ctx.conversationId, agentSlug: ctx.agentSlug, userId: ctx.mentionedUserId, orgId: ctx.agentOrgId };
+      const draft = typeof delivery?.message === "string" ? delivery.message : "";
+      const [outcomeText, sealedDraft] = await sealHeld(await heldOwnerOfRun(row), [twinOutcomeText(delivery), draft], "held");
+      sealedResult = sealedDraft || null;
       const outcomeMsg = await chatMessageRepository.create({
-        conversationId: ctx.conversationId,
-        agentSlug: ctx.agentSlug,
-        userId: ctx.mentionedUserId,
-        orgId: ctx.agentOrgId,
+        ...row,
         role: "assistant",
-        content: outcomeText,
+        content: outcomeText!,
         status: "completed",
-        ...(payload.reasoning ? { reasoning: payload.reasoning } : {}),
+        ...(stored.reasoning ? { reasoning: stored.reasoning } : {}),
       });
       twinAssistantMsgId = outcomeMsg.id;
     } catch (e) {
@@ -264,18 +270,17 @@ export async function handleTwinApprovalResult(
   }
 
   if (sessionId) {
-    const deliveredText = typeof delivery?.message === "string" ? delivery.message : null;
     agentRunRepository.finalize(sessionId, {
       status: "completed",
-      result: deliveredText,
+      result: sealedResult,
       error: null,
       ...(twinAssistantMsgId ? { chatMessageId: twinAssistantMsgId } : {}),
-      ...(payload.provider !== undefined ? { provider: payload.provider } : {}),
-      ...(payload.model !== undefined ? { model: payload.model } : {}),
-      ...(payload.reasoning ? { reasoning: payload.reasoning } : {}),
-      toolsUsed: payload.toolsUsed ?? [],
-      ...clawMetricsFields(payload),
-      ...(payload.fastMode !== undefined ? { fastMode: payload.fastMode === true } : {}),
+      ...(stored.provider !== undefined ? { provider: stored.provider } : {}),
+      ...(stored.model !== undefined ? { model: stored.model } : {}),
+      ...(stored.reasoning ? { reasoning: stored.reasoning } : {}),
+      toolsUsed: stored.toolsUsed ?? [],
+      ...clawMetricsFields(stored),
+      ...(stored.fastMode !== undefined ? { fastMode: stored.fastMode === true } : {}),
     }).catch(() => {});
     await handleRunCompletion(sessionId, "completed").catch((err) => {
       clog.warn(`[webhook/result] Twin: failed to settle run recovery for ${sessionId}:`, err instanceof Error ? err.message : err);

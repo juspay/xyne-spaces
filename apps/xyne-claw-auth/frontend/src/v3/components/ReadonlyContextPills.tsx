@@ -12,6 +12,7 @@ import {
   CaretLeftIcon,
 } from "@phosphor-icons/react";
 import { cn } from "../../lib/utils";
+import { hasAnyMarker } from "../../lib/transit";
 
 /** A read-only attached-context item. Kept loose (`type: string`) because the
  *  persisted list can carry backend-only kinds (collection/folder/file) beyond
@@ -51,13 +52,14 @@ export function iconForType(type: string, size = 13): ReactElement {
 
 /** One read-only pill in the horizontal strip. */
 function Pill({ item }: { item: ReadonlyContextItem }): ReactElement {
+  const title = hasAnyMarker(item.title) ? "Sealed" : item.title;
   return (
     <div
       className="flex h-6 max-w-[150px] flex-shrink-0 items-center gap-1 rounded-md border border-xyne-border-subtle bg-xyne-surface-subtle px-1.5"
-      title={item.title}
+      title={title}
     >
       {iconForType(item.type)}
-      <span className="truncate text-[11.5px] font-medium text-xyne-fg-primary">{item.title}</span>
+      <span className="truncate text-[11.5px] font-medium text-xyne-fg-primary">{title}</span>
     </div>
   );
 }

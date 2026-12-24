@@ -18,6 +18,8 @@ import {
 } from '@/utils/ysweetUtils';
 import { docOf, replaceBodyDiff } from '@xyne/transform/utils/canvas';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
+import { UnreadableString } from '@xyne/spec';
+import { composeCanvasMarkdownEdit } from '@/services/encryption/unreadableBuilder';
 
 /**
  * A writer's view of the row: its workspace, the DB JSON (for `rev`) and whether it has its key.
@@ -59,6 +61,13 @@ export async function keyNewCanvas(canvasId: string, opts: { workspaceId?: strin
   if (opts.emptyRow && config.ysweet.contentEncryption && workspaceId) await createCanvasContentKey(canvasId, workspaceId);
 }
 
+/**
+ * A canvas body to write: blocks the backend built, or markdown it holds only sealed under the
+ * workspace's key (a workflow step's content), which the encryption service turns into blocks.
+ * Sealed markdown needs a keyed canvas: a canvas without a content key would store it readable.
+ */
+type CanvasBody = BlockNoteBlock[] | UnreadableString;
+
 export type WrittenCanvas = {
   /** What the DB JSON now holds: the blob of a keyed canvas, plain blocks of a legacy one. */
   content: CanvasBlobEnvelope | BlockNoteBlock[];
@@ -87,7 +96,7 @@ export async function withCanvasWriteLock<T>(canvasId: string, fn: () => Promise
 
 export async function writeCanvasContent(
   canvasId: string,
-  blocks: BlockNoteBlock[],
+  blocks: CanvasBody,
   /** `dbWrite: false`: the caller stores `content`: with a new row, or on `baseRev` in its transaction. */
   /** `locked`: the caller holds withCanvasWriteLock (it commits the DB write itself, inside it). */
   /** `newCanvas`: canvas.create, which checked that no row has this id: a doc left by its failed try is replaced. */
@@ -146,7 +155,7 @@ export async function writeCanvasContentIfEmpty(canvasId: string, blocks: BlockN
 
 async function writeOnce(
   canvasId: string,
-  blocks: BlockNoteBlock[],
+  blocks: CanvasBody,
   opts: { dbWrite?: boolean; workspaceId?: string; newCanvas?: boolean },
   keying: { create: boolean },
 ): Promise<WrittenCanvas> {
@@ -173,14 +182,12 @@ async function writeOnce(
   const baseRev = canvasContentRev(row?.content);
   let written: WrittenCanvas;
   // a canvas without a key never waits on Enc.
+  const sealedMarkdown = blocks instanceof UnreadableString;
   if (keyed || create) {
-    const { content, update } = await enc.composeCanvas({
-      workspaceId,
-      canvasId,
-      template: 'canvasPlainBlockNote',
-      returnType: 'both',
-      inputs: { blocks, doc: Buffer.from(state).toString('base64') },
-    });
+    const doc = Buffer.from(state).toString('base64');
+    const { content, update } = sealedMarkdown
+      ? await composeCanvasMarkdownEdit({ workspaceId, canvasId, markdown: blocks, doc })
+      : await enc.composeCanvas({ workspaceId, canvasId, template: 'canvasPlainBlockNote', returnType: 'both', inputs: { blocks, doc } });
     await ysweetUpdateDoc(canvasId, update);
     // hash what Y-Sweet now holds.
     const base = docOf(state);
@@ -188,11 +195,12 @@ async function writeOnce(
     const sealed = { ...content, stateHash: await stateHash(base), rev: baseRev + 1 };
     written = { content: sealed, baseRev };
   } else {
+    if (sealedMarkdown) throw new Error(`Canvas ${canvasId} has no content key: sealed markdown cannot be written to it`);
     await ysweetUpdateDoc(canvasId, replaceBodyDiff(state, blocks));
     written = { content: blocks, baseRev };
   }
   if (opts.dbWrite !== false) await writeCanvasRowContent(canvasId, written.content, baseRev);
-  logger.info(`[CanvasContentWriter] Wrote canvas ${canvasId}`, { encrypted: keyed || create, blocks: blocks.length });
+  logger.info(`[CanvasContentWriter] Wrote canvas ${canvasId}`, { encrypted: keyed || create, ...(sealedMarkdown ? { sealedMarkdown: true } : { blocks: blocks.length }) });
   return written;
 }
 

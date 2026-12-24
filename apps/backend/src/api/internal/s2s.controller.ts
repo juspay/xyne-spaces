@@ -1,10 +1,12 @@
 import { api } from '@xyne/spec';
 import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handler';
+import { config } from '@/config/env';
 import { ContractError, controller } from '@/framework/api';
+import { getEncryptionProvider } from '@/services/encryption';
 import { coerceTwinReplyDraft } from '@/services/twinReplyDraftService';
 import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
-import { clawService } from './clawService';
+import { clawService, clawSignedBody } from './clawService';
 import {
   checkConversationAccessForNamedUser,
   handleAutoDraftClawCallbackInChannelWorkspace,
@@ -14,6 +16,7 @@ import {
   readClawUserProfileForNamedUser,
   storeTwinReplyDraftInOwnerWorkspace,
 } from '@/bypassAcl/apiRouteServices';
+import { endBuildRunInWorkspace, retryGivenUpInWorkspace } from '@/bypassAcl/brainServices';
 
 // ─── The S2S routes app.ts wrote inline (the twin reply draft, the ─────────────────────────
 // ─── Claw run callbacks), with the same answers. claw-auth alone calls them, and signs each call. ─
@@ -37,6 +40,17 @@ export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, cl
     logger.error('[twin-reply-draft] create failed', err);
     throw new ContractError(500, { error: 'Internal error' });
   }
+});
+
+/**
+ * POST /internal/claw-canvas-key: a canvas's key for claw-auth. The backend asks the encryption service (its own
+ * signed call) for a grant sealed to claw-auth's pinned key and relays it: the backend can't open it, and claw-auth
+ * never reaches the encryption service. The encryption service answers only for a canvas keyed under `workspaceId`.
+ */
+export const internalClawCanvasKey = controller(api.internal.clawCanvasKey, clawOptions, async ({ body }) => {
+  const grant = await getEncryptionProvider().grantCanvasKey({ workspaceId: body.workspaceId, canvasId: body.canvasId, role: 'claw-auth' });
+  if (!grant) throw new ContractError(404, { error: 'Canvas has no key', code: 'CANVAS_KEY_NOT_FOUND' });
+  return { grant: grant.grant, keyVersion: grant.keyVersion };
 });
 
 /**
@@ -88,6 +102,25 @@ export const internalWorkflowClawCallback = controller(api.internal.workflowClaw
 export const internalCallAiClawCallback = controller(api.internal.callAiClawCallback, clawOptions, async ({ params, body }) =>
   handleClawCallAiCallback(params, body),
 );
+
+/**
+ * POST /internal/claw/brain-build-ended { userId, workspaceId }: the person's brain build run ended.
+ * The batch it left unfinished is stopped now (services/brain/brainWrites.ts endBuildRun).
+ */
+export const internalBrainBuildEnded = controller(api.internal.brainBuildEnded, clawSignedBody, async ({ body }) => {
+  if (!config.vespa.brainIngestEnabled) throw new ContractError(404, { error: 'Not found' });
+  const ended = await endBuildRunInWorkspace(body.userId, body.workspaceId, body.runStartedAt, body.stoppedByPerson);
+  if (!ended) throw new ContractError(404, { error: 'User not found in this workspace' });
+  return { success: true as const, ...ended };
+});
+
+/** POST /internal/claw/brain-retry-given-up { userId, workspaceId }: the sources given up on wait for the next Build all again. */
+export const internalBrainRetryGivenUp = controller(api.internal.brainRetryGivenUp, clawSignedBody, async ({ body }) => {
+  if (!config.vespa.brainIngestEnabled) throw new ContractError(404, { error: 'Not found' });
+  const retried = await retryGivenUpInWorkspace(body.userId, body.workspaceId);
+  if (retried === null) throw new ContractError(404, { error: 'User not found in this workspace' });
+  return { success: true as const, retried };
+});
 
 /** POST /internal/claw/user-profile { userId }: the Spaces profile claw-auth creates its own user row from. */
 export const internalClawUserProfile = controller(api.internal.clawUserProfile, clawOptions, async ({ body }) => {

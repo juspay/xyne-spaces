@@ -19,6 +19,7 @@ import { AUTH_ERROR_FALLBACK, getAuthErrorMessage } from '../utils/authErrorCopy
 import { markOrgCreator } from '../utils/onboardingOrgCreator';
 import { clearDynamicHeaders } from '../services/clients/dynamicHeaders';
 import { destroyTransitKeys } from '../services/transitKeyStore';
+import { forgetDevice } from '../../../../packages/xyne-claw-shared/browser/device';
 
 export interface User {
   id: string;
@@ -1122,6 +1123,8 @@ export const authMachine = createMachine(
               },
             );
             logger.info(LoggerEvent.LOGOUT_REQUEST_COMPLETED, { status: response.status });
+            // Signing out ended the user's Claw devices: this one's key is no use any more.
+            await forgetDevice();
           } catch (error) {
             logger.warn(LoggerEvent.LOGOUT_REQUEST_FAILED, {
               status: axios.isAxiosError(error) ? error.response?.status : undefined,

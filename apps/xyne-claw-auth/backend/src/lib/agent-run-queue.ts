@@ -70,7 +70,10 @@ if redis.call("LLEN", KEYS[1]) >= tonumber(ARGV[3]) then
 end
 redis.call("HSET", KEYS[2], ARGV[1], ARGV[2])
 redis.call("SADD", KEYS[4], ARGV[4])
-return redis.call("RPUSH", KEYS[1], ARGV[1])
+local depth = redis.call("RPUSH", KEYS[1], ARGV[1])
+redis.call("PEXPIRE", KEYS[1], ARGV[5])
+redis.call("PEXPIRE", KEYS[2], ARGV[5])
+return depth
 `;
 
 const POP_LUA = `
@@ -151,6 +154,7 @@ export async function enqueueAutomationRun(
         JSON.stringify(run),
         AGENT_RUN_QUEUE_CAP,
         agentKey,
+        SLOT_LEASE_MS,
       ),
   );
   if (result === -1) return { enqueued: false, deduped: true, full: false, position: 0 };
@@ -215,6 +219,8 @@ async function requeueAtHead(agentKey: string, run: QueuedAutomationRun): Promis
     .multi()
     .hset(payloadsKey(agentKey), run.sessionId, JSON.stringify(run))
     .lpush(queueKey(agentKey), run.sessionId)
+    .pexpire(payloadsKey(agentKey), SLOT_LEASE_MS)
+    .pexpire(queueKey(agentKey), SLOT_LEASE_MS)
     .exec();
 }
 

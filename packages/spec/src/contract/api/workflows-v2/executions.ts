@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableJson, unreadableString } from '../../../core/unreadable-string.js';
 import { workflows as appWorkflows } from '../apps/workflows/index.js';
 import { workflowAction } from './workflows.js';
 
@@ -449,7 +450,12 @@ export const executions = route('', {
     path: '/executions/:execId/resume',
     params: execParams,
     body: z.object({
-      data: resumePayload.nullish(),
+      /**
+       * The decision. Its `data`, the step's form, is shaped by the step: the browser seals it
+       * whole, and the backend has it split before the package resumes the run; `feedback` is text
+       * (workflowsV2/encryption/workflowForm.ts).
+       */
+      data: resumePayload.extend({ feedback: unreadableString().optional(), data: unreadableJson(workflowDefined).optional() }).nullish(),
       abort: z.boolean().nullish(),
       nodePath: z.string().nullish(),
     }),
@@ -458,7 +464,9 @@ export const executions = route('', {
   /**
    * Run again from step `fromStepId`, as a new run: `configOverrides` replaces that step's
    * input, `inheritStepState` (default on the engine's side) carries the earlier steps' state.
-   * `{ executionId }` of the new run; 400, 404.
+   * `configOverrides` comes from a browser as one JSON text, encrypted: the backend has it split
+   * by the encryption service, by the manifest's run data rule, before the engine reads it. A
+   * caller without encryption sends the object. `{ executionId }` of the new run; 400, 404.
    */
   rerunExecution: {
     method: 'POST',
@@ -467,12 +475,13 @@ export const executions = route('', {
     body: z.object({
       fromStepId: z.string(),
       /** The step's input: its shape is the step's. */
-      configOverrides: workflowDefined.nullish(),
+      configOverrides: unreadableJson(workflowDefined).nullish(),
       inheritStepState: z.boolean().nullish(),
       /** The new run's name; one already used in the workflow is 409. Omitted: the source's name with a `#n` suffix. */
       runName: z.string().optional(),
     }),
     response: z.object({ executionId: z.string() }),
+    sourceToDerived: { configOverrides: {} },
   },
   /** Cancel a running or paused run. `{ cancelled: true }`; 400 (already ended), 404. */
   cancelExecution: {
@@ -522,7 +531,9 @@ export const executions = route('', {
   converse: {
     method: 'POST',
     path: '/conversations',
+    /** As a bot's (apps' converse), from the browser: the typed answer encrypted, the form's `values` and the page's `context` each sealed whole. */
     body: appWorkflows.converse.body,
+    sourceToDerived: appWorkflows.converse.sourceToDerived,
     response: appWorkflows.converse.response,
     stream: true,
   },

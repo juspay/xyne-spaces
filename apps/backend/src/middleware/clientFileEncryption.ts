@@ -7,8 +7,8 @@ import { transitCaller } from './decryptionMiddleware';
 import { API_PREFIX, productRouteOf } from '@/framework/contractGate';
 
 const CLIENT_FILE_ENCRYPTION = Symbol('clientFileEncryption');
-/** Bot file routes, whose files only the ingress transit proxy encrypts and decrypts. */
-const BOT_FILE_ROUTE = /^\/api\/apps\/(?:files|ticket)\//;
+/** Bot file routes, whose files only the ingress transit proxy encrypts and decrypts (a workflow's run and wait uploads too). */
+const BOT_FILE_ROUTE = /^\/api\/apps\/(?:files|ticket|workflows)\//;
 /** 400 code for an encrypted upload while file encryption is off (the transit proxy retries plain). */
 const FILE_ENCRYPTION_DISABLED_CODE = 'FILE_ENCRYPTION_DISABLED';
 

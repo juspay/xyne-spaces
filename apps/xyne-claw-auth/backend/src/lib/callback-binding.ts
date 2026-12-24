@@ -19,6 +19,8 @@ export interface BoundRun {
   conversationId: string;
   agentSlug: string;
   assistantMessageId?: string;
+  /** The turn's leading command (chatCommand), plain: the stored task is a marker. */
+  command?: string;
 }
 
 const key = (streamId: string) => `claw:result-stream:${streamId}`;

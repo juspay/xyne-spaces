@@ -27,6 +27,7 @@ COPY packages/spec/package.json          packages/spec/
 COPY packages/transform/package.json          packages/transform/
 COPY packages/crypto/package.json             packages/crypto/
 COPY packages/xyne-claw-shared/package.json   packages/xyne-claw-shared/
+COPY packages/brain-core/package.json          packages/brain-core/
 COPY apps/xyne-claw-auth/backend/package.json apps/xyne-claw-auth/backend/
 
 # `...` pulls the workspace deps in automatically. --ignore-scripts: only the
@@ -43,6 +44,7 @@ COPY packages/spec        packages/spec
 COPY packages/transform        packages/transform
 COPY packages/crypto           packages/crypto
 COPY packages/xyne-claw-shared packages/xyne-claw-shared
+COPY packages/brain-core packages/brain-core
 COPY apps/xyne-claw-auth/backend/prisma        apps/xyne-claw-auth/backend/prisma
 COPY apps/xyne-claw-auth/backend/tsconfig.json apps/xyne-claw-auth/backend/
 COPY apps/xyne-claw-auth/backend/src           apps/xyne-claw-auth/backend/src
@@ -58,6 +60,7 @@ RUN npx prisma generate
 # src/routes/artifact-apps.ts and xyne-claw-shared's react-artifact tool import
 # to validate icon names.
 RUN pnpm --filter @xyne/storage run build
+RUN pnpm --filter @xyne/brain-core run build
 RUN pnpm --filter @xyne/redis-iam run build
 RUN pnpm --filter @xyne/spec run build
 RUN pnpm --filter @xyne/transform run build

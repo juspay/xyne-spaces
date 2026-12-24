@@ -1,4 +1,6 @@
 import type { Prisma } from "@prisma/client";
+import { BRAIN_BUILDER_AGENT_SLUG, brainBuilderAgentDefinition } from "xyne-claw-shared/brain-builder";
+import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { getDefaultOrgId } from "./users-jit.js";
@@ -20,6 +22,11 @@ const DEFAULT_AGENT_SLUGS = ["ask-ai", "xyne-spaces-architect", "call-intelligen
  * ownerUserId — those are org/installation-specific.
  */
 export async function provisionDefaultAgents(orgId: string): Promise<void> {
+  if (CONFIG.brainIngestEnabled) {
+    await ensureBrainBuilderAgent(orgId).catch((err) =>
+      log.error(`[provision-org-agents] brain-builder failed orgId=${orgId}`, { err }),
+    );
+  }
   const existing = await prisma.agent.findMany({
     where: { orgId, slug: { in: [...DEFAULT_AGENT_SLUGS] }, systemPrompt: { not: "" } },
     select: { slug: true },
@@ -109,4 +116,98 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
 
     log.info(`[provision-org-agents] provisioned slug=${slug} orgId=${orgId} skills=${source.skills.length} tools=${source.tools.length}`);
   }
+}
+
+/**
+ * The brain-builder ("Brain") agent, from its definition in code (xyne-claw-shared/brain-builder):
+ * created in `orgId` when missing, and its prompt, tools and wording kept in step with the code. The
+ * model settings an admin chose for it stay.
+ * Like the other built-in agents it posts in a workspace only once a workspace admin adds it to
+ * Spaces there (agents.ts register-in-spaces).
+ */
+export async function ensureBrainBuilderAgent(orgId: string): Promise<void> {
+  const def = brainBuilderAgentDefinition();
+  const existing = await prisma.agent.findUnique({
+    where: { orgId_slug: { orgId, slug: BRAIN_BUILDER_AGENT_SLUG } },
+    select: { id: true, name: true, description: true, systemPrompt: true, config: true, scope: true, ownerUserId: true, _count: { select: { skills: true, tools: true, shares: true, collections: true, mcpConnections: true } } },
+  });
+  const config = withChosenModel(def.config, existing?.config) as Prisma.InputJsonValue;
+  if (!existing) {
+    await prisma.agent.create({
+      data: {
+        slug: BRAIN_BUILDER_AGENT_SLUG,
+        orgId,
+        name: def.name,
+        description: def.description,
+        systemPrompt: def.systemPrompt,
+        scope: def.scope,
+        color: def.color,
+        config,
+      },
+    });
+    log.info(`[provision-org-agents] provisioned slug=${BRAIN_BUILDER_AGENT_SLUG} orgId=${orgId}`);
+    return;
+  }
+  const same =
+    existing.name === def.name &&
+    existing.description === def.description &&
+    existing.systemPrompt === def.systemPrompt &&
+    existing.scope === def.scope &&
+    existing.ownerUserId === null &&
+    Object.values(existing._count).every((count) => count === 0) &&
+    stableJson(existing.config) === stableJson(config);
+  if (same) return;
+  // Everything that decides what it does and who may change it: an agent someone made under this name before is taken over whole.
+  await prisma.$transaction([
+    prisma.agentSkill.deleteMany({ where: { agentId: existing.id } }),
+    prisma.agentTool.deleteMany({ where: { agentId: existing.id } }),
+    prisma.agentShare.deleteMany({ where: { agentId: existing.id } }),
+    prisma.agentCollection.deleteMany({ where: { agentId: existing.id } }),
+    prisma.agentMcpConnection.deleteMany({ where: { agentId: existing.id } }),
+    prisma.agent.update({
+      where: { id: existing.id },
+      data: { name: def.name, description: def.description, systemPrompt: def.systemPrompt, scope: def.scope, ownerUserId: null, config },
+    }),
+  ]);
+  log.info(`[provision-org-agents] updated slug=${BRAIN_BUILDER_AGENT_SLUG} orgId=${orgId}`);
+}
+
+/** The Brain agent's config with the model settings of `sent`: all an agent admin may change of it. */
+export const builtInAgentConfig = (sent: unknown): Prisma.InputJsonValue => withChosenModel(brainBuilderAgentDefinition().config, sent) as Prisma.InputJsonValue;
+
+/** What the agent's Provider and Model cards save besides `modelSettings`: which provider and model runs it, and what happens when one fails. */
+const MODEL_CHOICE_KEYS = [
+  "provider",
+  "providerOrder",
+  "providerAlwaysOn",
+  "providerFallbackToSpaces",
+  "automationProvider",
+  "fastModeProfile",
+  "subagentProviderMode",
+  "localHarnessModels",
+] as const;
+
+/**
+ * The agent's config from the code, with the model settings already saved on it: this runs on every
+ * org, workspace and user sync, which must not undo an admin's choice. Only these keys are kept: its
+ * tools always come from the code. The code's model settings fill in only what is missing: the agent is
+ * created with them saved, so changing one in the code later does not change it for existing orgs.
+ */
+export function withChosenModel(fromCode: { modelSettings: Record<string, unknown> }, saved: unknown): Record<string, unknown> {
+  const config: Record<string, unknown> = { ...fromCode };
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return config;
+  const chosen = saved as Record<string, unknown>;
+  for (const key of MODEL_CHOICE_KEYS) if (chosen[key] !== undefined) config[key] = chosen[key];
+  const settings = chosen["modelSettings"];
+  if (settings && typeof settings === "object" && !Array.isArray(settings)) config["modelSettings"] = { ...fromCode.modelSettings, ...settings };
+  return config;
+}
+
+/** JSON with object keys sorted (Postgres jsonb does not keep key order). */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : v,
+  );
 }

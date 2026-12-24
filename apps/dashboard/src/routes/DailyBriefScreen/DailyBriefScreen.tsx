@@ -6,6 +6,8 @@ import remarkGfm from 'remark-gfm';
 import { InformationCircle, ListAiGenerated, Settings01 } from '@xyne/icons';
 import { createMarkdownComponents } from '../../utils/markdownComponents';
 import { cn } from '../../utils/classNames';
+import { ClawSealedText } from '../../components/ClawDeviceApproval/ClawDeviceApproval';
+import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import { APP_DRAG_STYLE, APP_NO_DRAG_STYLE } from '../../utils/electronApp';
 import { useIsInPanelWebview } from '../../hooks/useIsInPanelWebview';
 import { useDailyBriefEnabled } from '../../hooks/useDailyBriefEnabled';
@@ -514,6 +516,10 @@ const DailyBriefScreen = (): ReactElement => {
           )}
         </div>
       );
+    }
+    // A brief this browser couldn't open still holds its sealed text's markers.
+    if (hasAnyMarker([selected.content, selected.data])) {
+      return <ClawSealedText value={[selected.content, selected.data]} />;
     }
     if (IS_DEV && showRaw) {
       return (

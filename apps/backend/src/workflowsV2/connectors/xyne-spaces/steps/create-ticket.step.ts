@@ -11,12 +11,14 @@ import type { XyneCtx } from '@/workflowsV2/types';
 import { boardOptions, noOptions, optionsQuery } from '../options';
 import { actorOf, workspaceOf } from '../context';
 import { boardIssues, ticketIssues } from '../validation';
+import { sealedText, sealedTextField } from '../../../encryption/sealedInput';
 import type { Checked, ConfigIssue } from '../validation';
 
 const CreateTicketConfigSchema = z.object({
   boardId: withOptions(variableRef(z.string().min(1))).describe('Board the ticket goes on'),
+  // Ticket titles are not sealed anywhere in Xyne; the description is, so the worker never reads it.
   title: variableRef(z.string().min(1)),
-  description: variableRef(z.string()).optional(),
+  description: sealedTextField(z.string()).optional(),
   parentTicket: variableRef(z.string().min(1)).describe(
     "Ticket id or ID like PLAT-12. The ticket is created as its sub-ticket, in the parent's conversation",
   ),
@@ -70,7 +72,9 @@ export class CreateTicketStep extends BaseActionStep<typeof CreateTicketConfigSc
     const parent = await repositories.tickets.getTicketByXyneIdOrId(parentRef, workspaceId);
     if (!parent) throw new Error(`Parent ticket ${parentRef} not found`);
     const title = text(config.title);
-    const description = text(config.description);
+    // Stored sealed (TicketDescription and SubTicket hold it sealed); a plain description (a
+    // definition saved before sealing) is trimmed, then sealed by the step itself.
+    const description = config.description === undefined ? '' : await sealedText(config.description, { workspaceId, field: 'description', trim: true });
     // The ticket lives in the parent's conversation, as the sub-ticket of a release does.
     const xyneId = await generateTicketId(db, board.projectId);
     const ticket = await repositories.tickets.createTicket({

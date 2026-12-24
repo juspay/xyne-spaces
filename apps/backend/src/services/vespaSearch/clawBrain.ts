@@ -162,8 +162,59 @@ export interface BrainSearchInput {
   keywords: UnreadableString;
   /** One sentence of what is wanted, matched by meaning (vector search). Defaults to the keywords. */
   meaning?: UnreadableString;
+  /**
+   * Exact search ("grep"): only pages and sources that contain `keywords` as an exact phrase (or one
+   * of its identifiers), with no search by meaning.
+   */
+  exact?: boolean;
+  /** Page kinds to keep, e.g. ["decision", "meeting"]. */
+  kind?: string[];
+  /** Events on or after this day (YYYY-MM-DD, UTC). */
+  after?: string;
+  /** Events before this day, exclusive (YYYY-MM-DD, UTC). */
+  before?: string;
+  /** A person's name as written in events (lower case): only events they took part in. */
+  participant?: UnreadableString;
+  /** "relevance" (default) or "newest" (by date). */
+  order?: 'relevance' | 'newest';
   limit?: number;
   offset?: number;
+}
+
+/** Whether the search has a filter (kind, dates or participant), so it may run without keywords. */
+export function hasSearchFilters(input: BrainSearchInput): boolean {
+  return Boolean(input.kind?.length || input.after || input.before || input.participant);
+}
+
+/**
+ * Pages only: brain_page also holds tasks (pageType "task"), which must never come back as pages
+ * (must-haves-spec.md §3). Every page query adds this.
+ */
+function pagesOnly(params: VespaQueryParams): string {
+  return ` and (pageType contains ${params.bind('pageType', 'thing')} or pageType contains ${params.bind('pageType', 'event')})`;
+}
+
+/** Epoch ms at 00:00 UTC of a YYYY-MM-DD day; refuses anything else. */
+function dayToMs(day: string, name: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new ClawVespaError(400, `${name} must be a date like 2026-12-07`);
+  const ms = Date.parse(`${day}T00:00:00Z`);
+  if (!Number.isFinite(ms)) throw new ClawVespaError(400, `${name} must be a date like 2026-12-07`);
+  return ms;
+}
+
+/** The search's filters: kinds (bound), a date range on `dateField` (validated integers) and a participant (bound). */
+function searchFilters(params: VespaQueryParams, input: BrainSearchInput, dateField: string): string {
+  let where = '';
+  if (input.kind?.length) {
+    const kinds = input.kind.map((kind) => `kind contains ${params.bind('kind', kind.trim().toLowerCase())}`);
+    where += ` and (${kinds.join(' or ')})`;
+  }
+  if (input.after) where += ` and ${dateField} >= ${dayToMs(input.after, 'after')}`;
+  if (input.before) where += ` and ${dateField} < ${dayToMs(input.before, 'before')}`;
+  if (input.participant) {
+    where += ` and participants contains ${params.bind('participants', nameTermOf(input.participant))}`;
+  }
+  return where;
 }
 
 /**
@@ -193,10 +244,28 @@ interface SearchWords {
   encrypted: boolean;
 }
 
-function searchWordsOf(input: BrainSearchInput): SearchWords {
+/** Null for a search without words: its filters alone select. */
+function searchWordsOf(input: { keywords?: UnreadableString | undefined; meaning?: UnreadableString | undefined }): SearchWords | null {
+  if (!input.keywords || !hasText(input.keywords)) return null;
   const keywords = textForIndex(input.keywords);
   const meaning = input.meaning && hasText(input.meaning) ? textForIndex(input.meaning) : keywords;
   return { keywords, meaning, encrypted: isCiphertextValue(keywords) || isCiphertextValue(meaning) };
+}
+
+/**
+ * A person's name as its hash was stored: lower-cased and trimmed. An encrypted one is already so (the Claw tools
+ * write it that way before it is sealed).
+ */
+function nameTermOf(name: UnreadableString): string {
+  const term = textForIndex(name);
+  const encrypted: boolean = isCiphertextValue(term);
+  return encrypted ? term : term.trim().toLowerCase();
+}
+
+/** One exact match per identifier in `text`; for encrypted words, the condition the gateway writes them into. */
+function identifierConditions(params: VespaQueryParams, words: SearchWords, text: string): string[] {
+  if (words.encrypted) return [`identifiers contains @${IDENTIFIER_TERMS}`];
+  return identifierTokens(text).map((identifier) => `identifiers contains ${params.bind('identifiers', identifier)}`);
 }
 
 /**
@@ -212,20 +281,27 @@ function matchAny(params: VespaQueryParams, words: SearchWords, vectorField: str
   const conditions = [
     `({targetHits:${targetHits}}nearestNeighbor(${vectorField}, q_gte))`,
     `userInput(${params.bind('keywords', words.keywords)})`,
+    ...identifierConditions(params, words, `${words.keywords} ${words.meaning}`),
   ];
-  if (words.encrypted) {
-    conditions.push(`identifiers contains @${IDENTIFIER_TERMS}`);
-  } else {
-    for (const identifier of identifierTokens(`${words.keywords} ${words.meaning}`)) {
-      conditions.push(`identifiers contains ${params.bind('identifiers', identifier)}`);
-    }
-  }
+  return `(${conditions.join(' or ')})`;
+}
+
+/**
+ * The matching part of an exact search: the keywords as one phrase in the searchable text (title,
+ * aliases, one-liner and body of a page; title, synopsis and text of a source), or an identifier in
+ * them. No search by meaning, so nothing merely similar comes back.
+ *
+ *   ({grammar:"phrase"}userInput(@keywords_0))   contains the exact phrase (case and word forms aside)
+ *   or identifiers contains @identifiers_0 ...    has an exact identifier
+ */
+function matchExact(params: VespaQueryParams, words: SearchWords): string {
+  const conditions = [`({grammar:"phrase"}userInput(${params.bind('keywords', words.keywords)}))`, ...identifierConditions(params, words, words.keywords)];
   return `(${conditions.join(' or ')})`;
 }
 
 /** The ranking part of a search: the meaning to embed, and for encrypted words where the identifiers are. */
-function rankBy(words: SearchWords): Pick<RequestOptions, 'meaning' | 'identifierTerms'> {
-  return { meaning: words.meaning, ...(words.encrypted ? { identifierTerms: 'keywords_0,query' } : {}) };
+function rankBy(words: SearchWords, exact = false): Pick<RequestOptions, 'meaning' | 'identifierTerms'> {
+  return { meaning: words.meaning, ...(words.encrypted ? { identifierTerms: exact ? 'keywords_0' : 'keywords_0,query' } : {}) };
 }
 
 function folderFilter(params: VespaQueryParams, folderId: string | null): string {
@@ -249,8 +325,14 @@ export function buildPageSearch(input: BrainSearchInput, principal: BrainPrincip
   // The vector search must find enough candidates to fill the requested page.
   const targetHits = Math.max(50, offset + limit);
 
-  const where = `${callerFilter(params, principal)}${folderFilter(params, folderId)} and ${matchAny(params, words, 'embedding', targetHits)}`;
-  return vespaRequest(BRAIN_PAGE, where, params, { hits: limit, offset, summary: 'lean', ...rankBy(words) });
+  let where = `${callerFilter(params, principal)}${pagesOnly(params)}${folderFilter(params, folderId)}`;
+  where += searchFilters(params, input, 'date');
+  // With filters, keywords are optional: the filters alone select ("my decisions this week").
+  if (words) where += ` and ${input.exact ? matchExact(params, words) : matchAny(params, words, 'embedding', targetHits)}`;
+  // Newest: events by when they happened, thing pages by their newest cited source.
+  if (input.order === 'newest') where += ' order by date desc, lastSourceAt desc';
+
+  return vespaRequest(BRAIN_PAGE, where, params, { hits: limit, offset, summary: 'lean', ...(words ? rankBy(words, input.exact) : {}) });
 }
 
 /**
@@ -260,8 +342,50 @@ export function buildPageSearch(input: BrainSearchInput, principal: BrainPrincip
 export function buildSourceSearch(input: BrainSearchInput, principal: BrainPrincipal, folderId: string | null): VespaRequest {
   const params = new VespaQueryParams();
   const words = searchWordsOf(input);
-  const where = `${callerFilter(params, principal)}${folderFilter(params, folderId)} and ${matchAny(params, words, 'chunk_embeddings', 50)}`;
-  return vespaRequest(BRAIN_SOURCE, where, params, { hits: SEARCH_SOURCES, summary: 'hit', ...rankBy(words) });
+  let where = `${callerFilter(params, principal)}${folderFilter(params, folderId)}`;
+  // Sources have no kind or participants; a date range filters on when the call or thread happened.
+  if (input.after) where += ` and occurredAt >= ${dayToMs(input.after, 'after')}`;
+  if (input.before) where += ` and occurredAt < ${dayToMs(input.before, 'before')}`;
+  if (words) where += ` and ${input.exact ? matchExact(params, words) : matchAny(params, words, 'chunk_embeddings', 50)}`;
+  if (input.order === 'newest') where += ' order by occurredAt desc';
+
+  return vespaRequest(BRAIN_SOURCE, where, params, { hits: SEARCH_SOURCES, summary: 'hit', ...(words ? rankBy(words, input.exact) : {}) });
+}
+
+/** What find-task looks for (must-haves-spec.md §3). Open tasks unless `state` says otherwise. */
+export interface TaskSearchInput {
+  /** One task by id, whatever its state. */
+  taskId?: string;
+  text?: UnreadableString;
+  /** Names as written in the tasks, in lower case. */
+  owner?: UnreadableString;
+  for?: UnreadableString;
+  state?: string;
+  limit?: number;
+}
+
+/** The brain's tasks (brain_page, pageType "task") matching the text and filters, with their whole file. */
+export function buildTaskSearch(input: TaskSearchInput, principal: BrainPrincipal, trackDocId: string | null): VespaRequest {
+  const params = new VespaQueryParams();
+  const limit = clampInt(input.limit, { min: 1, max: 20, fallback: 8 });
+
+  let where = `${callerFilter(params, principal)} and pageType contains ${params.bind('pageType', 'task')}`;
+  if (input.taskId) {
+    where += ` and slug contains ${params.bind('slug', input.taskId)}`;
+    return vespaRequest(BRAIN_PAGE, where, params, { hits: 1 });
+  }
+  if (input.state) {
+    where += ` and state contains ${params.bind('state', input.state)}`;
+  } else {
+    where += ` and (state contains ${params.bind('state', 'requested')} or state contains ${params.bind('state', 'committed')})`;
+  }
+  if (input.owner) where += ` and owner contains ${params.bind('owner', nameTermOf(input.owner))}`;
+  if (input.for) where += ` and for contains ${params.bind('for', nameTermOf(input.for))}`;
+  if (trackDocId) where += ` and partOf contains ${params.bind('partOf', trackDocId)}`;
+
+  const words = searchWordsOf({ keywords: input.text });
+  if (words) where += ` and ${matchAny(params, words, 'embedding', 50)}`;
+  return vespaRequest(BRAIN_PAGE, where, params, { hits: limit, ...(words ? rankBy(words) : {}) });
 }
 
 /**
@@ -292,7 +416,7 @@ export function buildPagesByDocId(docIds: readonly string[], principal: BrainPri
   if (docIds.length === 0) throw new ClawVespaError(400, 'No page to read.');
   const params = new VespaQueryParams();
   const matches = docIds.map((id) => `docId contains ${params.bind('docId', id)} or slug contains ${params.bind('slug', id)}`);
-  return vespaRequest(BRAIN_PAGE, `${callerFilter(params, principal)} and (${matches.join(' or ')})`, params, { hits: docIds.length });
+  return vespaRequest(BRAIN_PAGE, `${callerFilter(params, principal)}${pagesOnly(params)} and (${matches.join(' or ')})`, params, { hits: docIds.length });
 }
 
 /** At most this many docIds per titles request. */
@@ -309,13 +433,13 @@ export function buildPageTitles(docIds: readonly string[], principal: BrainPrinc
   const matches = docIds.map((id) => `docId contains ${params.bind('docId', id)} or slug contains ${params.bind('slug', id)}`);
   // A slug can match in both brains, so allow two hits per id.
   const hits = Math.min(docIds.length * 2, TITLES_MAX * 2);
-  return vespaRequest(BRAIN_PAGE, `${callerFilter(params, principal)} and (${matches.join(' or ')})`, params, { hits, summary: 'lean' });
+  return vespaRequest(BRAIN_PAGE, `${callerFilter(params, principal)}${pagesOnly(params)} and (${matches.join(' or ')})`, params, { hits, summary: 'lean' });
 }
 
 /** "Linked from": the pages whose links point at `docId`. */
 export function buildLinkedFrom(docId: string, principal: BrainPrincipal, hits: number): VespaRequest {
   const params = new VespaQueryParams();
-  const where = `${callerFilter(params, principal)} and links.value contains ${params.bind('links', docId)}`;
+  const where = `${callerFilter(params, principal)}${pagesOnly(params)} and links.value contains ${params.bind('links', docId)}`;
   return vespaRequest(BRAIN_PAGE, where, params, { hits, summary: 'lean' });
 }
 
@@ -338,6 +462,11 @@ export function buildFolders(principal: BrainPrincipal): VespaRequest {
 // ─────────────────────────────────────────────────────────────────────────────
 // 5. Cleaning up Vespa's answers
 // ─────────────────────────────────────────────────────────────────────────────
+
+/** What an answer may hold (AnswerPolicy), and whose Brain it is read for. */
+export interface BrainAnswerPolicy extends AnswerPolicy {
+  ownerId: string;
+}
 
 type Fields = Record<string, unknown>;
 
@@ -368,7 +497,7 @@ export function hitsOf(raw: unknown): { totalCount: number; hits: VespaHit[] } {
 /** The fields each kind of answer may carry. Anything else Vespa returns is dropped. */
 const PAGE_LIST_FIELDS = ['docId', 'slug', 'title', 'aliases', 'pageType', 'kind', 'date', 'state', 'folderIds', 'oneLiner', 'status', 'path', 'updatedAt'];
 /**
- * A page in full: the list fields, its text, and everything it refers to:
+ * A page in full: the list fields, its text (`body`; its generated sections are added by the route, brainGenerated.ts), and everything it refers to:
  * - `links`: the pages its text links to (number -> docId);
  * - `sources`: the source spans its facts cite;
  * - `partOf`: the project a track belongs to;
@@ -402,16 +531,21 @@ function relevanceOf(hit: VespaHit): number {
   return typeof hit.relevance === 'number' ? hit.relevance : 0;
 }
 
-/** A hit from another workspace is never answered (the query filter is the real check; this is a second one). */
-function isOtherWorkspace(fields: Fields, policy: AnswerPolicy): boolean {
-  return typeof fields['workspaceId'] === 'string' && fields['workspaceId'] !== policy.workspaceId;
+/**
+ * A hit that isn't the caller's is never answered (the query's filter is the real check; this is a second one): of another
+ * workspace, or a page, source or folder of a person's own Brain that is someone else's. A channel wiki's names its channel, and
+ * who may read it is that channel's access. A hit that doesn't say whose it is counts as not theirs.
+ */
+function isNotTheirs(fields: Fields, policy: BrainAnswerPolicy): boolean {
+  if (fields['workspaceId'] !== policy.workspaceId) return true;
+  return !fields['channelId'] && fields['ownerId'] !== policy.ownerId;
 }
 
 /**
  * Checks one string with `guardString`: on the encrypted path a text field must still be
  * ciphertext (else the route fails closed with 502); undefined means "drop it".
  */
-function checkedString(field: string, value: unknown, policy: AnswerPolicy): string | undefined {
+function checkedString(field: string, value: unknown, policy: BrainAnswerPolicy): string | undefined {
   return typeof value === 'string' ? guardString(field, value, policy) : undefined;
 }
 
@@ -419,7 +553,7 @@ function checkedString(field: string, value: unknown, policy: AnswerPolicy): str
  * Checks every string value of an object (a struct, or the plain `links` map), dropping the rest.
  * `nameOf(key)` is the field name each value is checked under.
  */
-function checkedObject(value: Fields, policy: AnswerPolicy, nameOf: (key: string) => string): Record<string, string> {
+function checkedObject(value: Fields, policy: BrainAnswerPolicy, nameOf: (key: string) => string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, inner] of Object.entries(value)) {
     const checked = checkedString(nameOf(key), inner, policy);
@@ -429,7 +563,7 @@ function checkedObject(value: Fields, policy: AnswerPolicy, nameOf: (key: string
 }
 
 /** One field's value, checked. Strings, arrays of strings or structs, and maps are supported. */
-function checkedValue(field: string, value: unknown, policy: AnswerPolicy): unknown {
+function checkedValue(field: string, value: unknown, policy: BrainAnswerPolicy): unknown {
   if (typeof value === 'number' || typeof value === 'boolean') return value;
   if (typeof value === 'string') return checkedString(field, value, policy);
 
@@ -454,7 +588,7 @@ function checkedValue(field: string, value: unknown, policy: AnswerPolicy): unkn
 }
 
 /** Only the allowed fields of a hit, each checked. */
-function allowedFields(fields: Fields, allowed: readonly string[], policy: AnswerPolicy): Fields {
+function allowedFields(fields: Fields, allowed: readonly string[], policy: BrainAnswerPolicy): Fields {
   const out: Fields = {};
   for (const name of allowed) {
     if (!(name in fields)) continue;
@@ -465,12 +599,12 @@ function allowedFields(fields: Fields, allowed: readonly string[], policy: Answe
 }
 
 /** Pages from a search (`full` false: list fields plus relevance) or a page read (`full` true: every field). */
-export function pageHitsOf(raw: unknown, policy: AnswerPolicy, full = false): { totalCount: number; pages: Fields[] } {
+export function pageHitsOf(raw: unknown, policy: BrainAnswerPolicy, full = false): { totalCount: number; pages: Fields[] } {
   const { totalCount, hits } = hitsOf(raw);
   const pages: Fields[] = [];
   for (const hit of hits) {
     const fields = fieldsOf(hit);
-    if (isOtherWorkspace(fields, policy)) continue;
+    if (isNotTheirs(fields, policy)) continue;
     if (full) pages.push(allowedFields(fields, PAGE_FULL_FIELDS, policy));
     else pages.push({ relevance: relevanceOf(hit), ...allowedFields(fields, PAGE_LIST_FIELDS, policy) });
   }
@@ -542,11 +676,11 @@ function asArray(value: unknown): unknown[] {
 }
 
 /** Sources from a search, each with only its best chunks (text still encrypted, span plain). */
-export function sourceHitsOf(raw: unknown, policy: AnswerPolicy): Fields[] {
+export function sourceHitsOf(raw: unknown, policy: BrainAnswerPolicy): Fields[] {
   const sources: Fields[] = [];
   for (const hit of hitsOf(raw).hits) {
     const fields = fieldsOf(hit);
-    if (isOtherWorkspace(fields, policy)) continue;
+    if (isNotTheirs(fields, policy)) continue;
 
     const texts = asArray(fields['chunks']);
     const spans = asArray(fields['chunkSpans']);
@@ -577,12 +711,12 @@ const SPAN = /^L(\d+)-(\d+)$/;
 export function sourceReadOf(
   raw: unknown,
   range: { from?: number; to?: number },
-  policy: AnswerPolicy,
+  policy: BrainAnswerPolicy,
 ): { source: Fields; chunks: Array<{ text: string; span: string }>; from: number; to: number; total: number } | null {
   const hit = hitsOf(raw).hits[0];
   if (!hit) return null;
   const fields = fieldsOf(hit);
-  if (isOtherWorkspace(fields, policy)) return null;
+  if (isNotTheirs(fields, policy)) return null;
 
   const texts = asArray(fields['chunks']);
   const spans = asArray(fields['chunkSpans']).map((span) => (typeof span === 'string' ? SPAN.exec(span) : null));
@@ -608,11 +742,11 @@ export function sourceReadOf(
 }
 
 /** The folder list: each folder's docId (as `folderId`) and its allowed fields. */
-export function foldersOf(raw: unknown, policy: AnswerPolicy): Fields[] {
+export function foldersOf(raw: unknown, policy: BrainAnswerPolicy): Fields[] {
   const folders: Fields[] = [];
   for (const hit of hitsOf(raw).hits) {
     const fields = fieldsOf(hit);
-    if (isOtherWorkspace(fields, policy)) continue;
+    if (isNotTheirs(fields, policy)) continue;
     const folderId = typeof fields['docId'] === 'string' ? { folderId: fields['docId'] } : {};
     folders.push({ ...folderId, ...allowedFields(fields, FOLDER_FIELDS, policy) });
   }

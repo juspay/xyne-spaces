@@ -1,5 +1,8 @@
 export const LOCAL_FOLDER_CONTEXT_TYPE = "local-folder";
 
+/** An attached item's kind and ids, which stay plain; its labels and activity data are sealed. */
+export const PLAIN_CONTEXT_KEYS = new Set(["type", "id", "threadId", "canvasRole", "eventCategory", "timestamp"]);
+
 export interface LocalFolderContextItem {
   type: typeof LOCAL_FOLDER_CONTEXT_TYPE;
   id: string;
@@ -44,8 +47,4 @@ export function toLocalFolderWorkspace(item: LocalFolderContextItem): LocalFolde
     : path.split(/[\\/]/).filter(Boolean).pop() ?? path;
   const branch = typeof metadata?.branch === "string" && metadata.branch.trim() ? metadata.branch.trim() : undefined;
   return { path, name, ...(branch ? { branch } : {}) };
-}
-
-export function localFolderUnavailableMessage(name: string): string {
-  return `This conversation is attached to a local folder (${name}), which needs the Xyne desktop app with a paired Codex or Claude CLI online.`;
 }

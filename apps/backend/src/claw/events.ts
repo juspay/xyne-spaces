@@ -19,7 +19,7 @@
  * An event that starts a run also carries a bot note (claw/botNote.ts) for the agent's replies.
  */
 
-import { createHash, randomUUID } from 'crypto';
+import { randomUUID } from 'crypto';
 import { UserType } from '@xyne/shared';
 import { config } from '@/config/env';
 import { findActiveAgentInstallRows } from '@/bypassAcl/workspace/claw';
@@ -27,7 +27,7 @@ import { logger } from '@/utils/logger';
 import { AppEventType, type BaseAppEvent } from '@/apps/types';
 import { db } from '@/database/client';
 import { externalBody } from '@/services/encryption/egress';
-import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, DATA_PLANE_AUDIENCE, SPACES_ISSUER, signSpacesJwt } from './jwt';
+import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, DATA_PLANE_AUDIENCE, SPACES_ISSUER, bodyHash, signSpacesJwt } from './jwt';
 import type { AgentInstall } from './agentApps';
 import { botNoteHeader } from './botNote';
 import { runApprovalFor } from './runApproval';
@@ -62,9 +62,7 @@ export function mintRunAgentToken(appId: string, messageId: string): string | un
   );
 }
 
-export function bodyHash(body: string): string {
-  return createHash('sha256').update(body, 'utf8').digest('hex');
-}
+export { bodyHash };
 
 /** Event token for `body`, or undefined when Spaces has no signing key. */
 export function mintEventToken(args: { agent: AgentInstall; senderUserId?: string; eventType: string; body: string }): string | undefined {

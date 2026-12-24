@@ -1,8 +1,11 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   argsHash,
   boundChallenge,
   canonicalJson,
+  deviceClient,
+  deviceCode,
+  isDeviceKey,
   intakeAad,
   isSealedText,
   ownChallenge,
@@ -24,9 +27,14 @@ import { b64url, enc, unb64url } from "./util";
 
 // The device's key lives in IndexedDB in a browser; here it is one in-memory slot.
 const held = vi.hoisted(() => ({ value: undefined as unknown }));
+/** The slot of a key waiting to be approved in a browser. */
+const waiting = vi.hoisted(() => ({ value: undefined as unknown }));
 vi.mock("./util", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./util")>()),
-  keySlot: () => ({ get: async () => held.value, put: async (v: unknown) => void (held.value = v), clear: async () => void (held.value = undefined) }),
+  keySlot: (name: string) => {
+    const s = name.endsWith("-pending") ? waiting : held;
+    return { get: async () => s.value, put: async (v: unknown) => void (s.value = v), clear: async () => void (s.value = undefined) };
+  },
 }));
 
 // The same vectors as the data plane's and claw-auth's tests: the browser signs argsHash, the
@@ -256,5 +264,107 @@ describe("agent texts", () => {
     held.value = undefined;
     await expect(textActivateSignature("t_a", 1, "activate")).rejects.toMatchObject({ status: 403, reason: "device-not-approved" });
     held.value = kept;
+  });
+});
+
+// An app that can't use passkeys has its device key approved in the user's browser.
+describe("a device key approved elsewhere", () => {
+  type Sent = { op: string; body: Record<string, unknown> };
+  let sent: Sent[];
+  let devices: Array<Record<string, unknown>>;
+  const client = () => deviceClient("https://spaces.test/devices", async () => "vouch");
+  const user = { name: "ana@example.test" };
+
+  beforeEach(() => {
+    [sent, devices, held.value, waiting.value] = [[], [], undefined, undefined];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: { body: string }) => {
+      const op = String(url).split("/").pop()!;
+      const body = JSON.parse(init.body) as Record<string, unknown>;
+      sent.push({ op, body });
+      const nonce = "n1";
+      const data =
+        op === "challenge" ? { nonce, challenge: await boundChallenge("approve", [body["devicePublicKey"] as string], nonce), credentialIds: ["AAAA"] }
+        : op === "approve" ? { deviceId: "dev_1", expiresAt: 4_000_000_000 }
+        : { passkeys: [], devices, delegations: [] };
+      return Response.json({ success: true, data });
+    }));
+    vi.stubGlobal("PublicKeyCredential", class {});
+    vi.stubGlobal("location", { hostname: "spaces.test" });
+    const four = new Uint8Array(4).buffer;
+    vi.stubGlobal("navigator", { userAgent: "Chrome/140", credentials: { get: vi.fn(async () => ({ id: "AAAA", response: { clientDataJSON: four, authenticatorData: four, signature: four } })) } });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+  const elsewhere = async () => (await client().approveElsewhere())!;
+  const idOf = async (publicKey: string) => `dev_${(await sha256Hex(publicKey)).slice(0, 32)}`;
+  const EXPIRES = 4_000_000_000;
+
+  it("approves the key in the link only with the code that app shows", async () => {
+    const { publicKey, code } = await elsewhere();
+    expect([isDeviceKey(publicKey), code]).toEqual([true, expect.stringMatching(/^[0-9A-HJKMNP-TV-Z]{8}$/)]);
+    sent = [];
+    for (const wrong of ["", "ABCD", await deviceCode("another")]) {
+      await expect(client().approveOther(user, publicKey, wrong)).rejects.toMatchObject({ reason: "wrong-code" });
+    }
+    await expect(client().approveOther(user, "not-a-key", await deviceCode("not-a-key"))).rejects.toMatchObject({ reason: "wrong-code" });
+    expect(sent).toEqual([]);
+
+    await client().approveOther(user, publicKey, ` ${code.slice(0, 4).toLowerCase()}-${code.slice(4)} `);
+    expect(sent.map((s) => s.op)).toEqual(["challenge", "approve"]);
+    expect(sent[0]!.body).toMatchObject({ purpose: "approve", devicePublicKey: publicKey });
+    expect(held.value).toBeUndefined(); // the approving browser keeps no key of it
+  });
+
+  it("waits until its own key is listed, then keeps it", async () => {
+    const { publicKey, approved } = await elsewhere();
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    devices = [{ id: "dev_9", label: "Chrome", createdAt: 1, expiresAt: 2 }];
+    const done = approved(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(held.value).toBeUndefined();
+    const id = await idOf(publicKey);
+    devices = [...devices, { id, label: "Xyne desktop app", createdAt: 1, expiresAt: EXPIRES }];
+    await vi.advanceTimersByTimeAsync(5_000);
+    await done;
+    expect(held.value).toMatchObject({ id, expiresAt: EXPIRES });
+    expect(waiting.value).toBeUndefined();
+  });
+
+  it("offers the same key again after a restart, and finds it approved meanwhile", async () => {
+    const first = await elsewhere();
+    const again = await elsewhere();
+    expect([again.publicKey, again.code]).toEqual([first.publicKey, first.code]);
+    const id = await idOf(first.publicKey);
+    devices = [{ id, label: "Xyne desktop app", createdAt: 1, expiresAt: EXPIRES }];
+    expect(await client().approveElsewhere()).toBeNull();
+    expect(held.value).toMatchObject({ id });
+    // Another window finds the app approved; once it is removed, a new key is made.
+    expect(await client().approveElsewhere()).toBeNull();
+    devices = [];
+    expect((await elsewhere()).publicKey).not.toBe(first.publicKey);
+  });
+
+  it("stops when told to, and gives up in the end, also when no answer comes", async () => {
+    const [a, b] = [await elsewhere(), await elsewhere()];
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    const stop = new AbortController();
+    const stopped = expect(a.approved(stop.signal)).rejects.toThrow();
+    stop.abort();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await stopped;
+    vi.stubGlobal("fetch", () => new Promise(() => undefined));
+    const late = expect(b.approved(new AbortController().signal)).rejects.toMatchObject({ reason: "approval-timeout" });
+    await vi.advanceTimersByTimeAsync(16 * 60_000);
+    await late;
+    expect(held.value).toBeUndefined();
+  });
+
+  it("keeps an app's device to its last minute, since it can't renew here", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Chrome/140 Electron/38", credentials: {} });
+    const soon = Math.floor(Date.now() / 1000) + 60;
+    [held.value, devices] = [{ id: "dev_1", expiresAt: soon }, [{ id: "dev_1", label: "App", createdAt: 1, expiresAt: soon }]];
+    await client().ensure(user, { recheck: true });
+    held.value = { id: "dev_1", expiresAt: soon - 120 };
+    await expect(client().ensure(user, { recheck: true })).rejects.toMatchObject({ reason: "passkeys-unsupported" });
   });
 });

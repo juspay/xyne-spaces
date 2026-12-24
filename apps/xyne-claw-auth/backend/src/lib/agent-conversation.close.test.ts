@@ -14,6 +14,7 @@ import { currentPrincipal, enterAs } from "../acl/principal.js";
 const state = vi.hoisted(() => ({
   cancels: [] as Array<{ sessionId: string; principal: unknown }>,
   signal: undefined as AbortSignal | undefined,
+  answer: undefined as Record<string, unknown> | undefined,
 }));
 
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
@@ -52,6 +53,7 @@ vi.mock("./message-queue.js", () => ({
   tryAcquireSlot: vi.fn(async () => "token-1"),
 }));
 vi.mock("./session-context.js", () => ({ setSession: vi.fn(async () => undefined) }));
+vi.mock("./data-plane.js", () => ({ sealHeld: vi.fn(async (_owner: unknown, texts: string[]) => texts.map(() => "⟦ref:r_held⟧")) }));
 vi.mock("./run-control.js", () => ({
   cancelRun: vi.fn(async (sessionId: string) => {
     state.cancels.push({ sessionId, principal: currentPrincipal() });
@@ -63,12 +65,23 @@ vi.mock("./run-control.js", () => ({
     return { ok: true, stream: {} };
   }),
 }));
-// The run streams until the caller leaves.
+// The run streams until the caller leaves, or ends with state.answer.
 vi.mock("./consume-claw-stream.js", () => ({
-  consumeAlreadyOpenStream: vi.fn(() => new Promise((resolve) => state.signal?.addEventListener("abort", () => resolve({ result: undefined })))),
+  consumeAlreadyOpenStream: vi.fn(() => state.answer ? Promise.resolve({ result: state.answer }) : new Promise((resolve) => state.signal?.addEventListener("abort", () => resolve({ result: undefined })))),
+}));
+vi.mock("./reveal-answer.js", () => ({
+  storedAnswer: async (_sid: string, p: unknown) => p,
+  revealForDelivery: async (_sid: string, p: Record<string, unknown>) => {
+    if (String(p["result"]).includes("r_gone")) throw new Error("plane down");
+    return { ...p, result: "The plan is ready" };
+  },
 }));
 
 const { handleAgentConversationTurn } = await import("./agent-conversation.js");
+const { agentRunRepository, chatMessageRepository } = await import("../repositories/index.js");
+const { sealHeld } = await import("./data-plane.js");
+const { setSession } = await import("./session-context.js");
+const { openRunStream } = await import("./run-control.js");
 
 let server: Server;
 let base: string;
@@ -100,5 +113,40 @@ describe("POST /agent-conversation: the caller leaves mid-turn", () => {
     await vi.waitFor(() => expect(state.cancels).toHaveLength(1));
     expect(state.cancels[0]!.sessionId).toMatch(/^conv-/);
     expect(state.cancels[0]!.principal).toMatchObject({ kind: "run", userId: "agent", ids: ["agent"], orgId: "org-1" });
+  });
+
+  it("holds the message sealed for its conversation: the session and the run carry the marker", async () => {
+    await vi.waitFor(() => expect(sealHeld).toHaveBeenCalled());
+    expect(sealHeld).toHaveBeenCalledWith(expect.objectContaining({ userId: "agent", agentId: "agent-1", conversationId: expect.stringMatching(/^agent-/) }), ["hi"], "held");
+    expect(setSession).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ task: "⟦ref:r_held⟧" }));
+    expect(openRunStream).toHaveBeenCalledWith(expect.objectContaining({ task: "⟦ref:r_held⟧" }), expect.anything());
+  });
+});
+
+describe("POST /agent-conversation: the turn's answer", () => {
+  it("is sent revealed and stored as it came", async () => {
+    state.answer = { status: "completed", result: "⟦ref:r_answer⟧" };
+    const res = await fetch(`${base}/agent-conversation`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ agentSlug: "colleague", workspaceId: "ws-1", conversationKey: "call-2", message: "hi" }),
+    });
+    expect(await res.text()).toContain('"text":"The plan is ready"');
+    await vi.waitFor(() => expect(agentRunRepository.finalize).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ result: "⟦ref:r_answer⟧" })));
+    expect(chatMessageRepository.create).toHaveBeenLastCalledWith(expect.objectContaining({ role: "assistant", content: "⟦ref:r_answer⟧" }));
+    expect(JSON.stringify([vi.mocked(chatMessageRepository.create).mock.calls, vi.mocked(agentRunRepository.finalize).mock.calls])).not.toContain("The plan is ready");
+  });
+
+  it("is an error frame, never the marker, when the data plane can't reveal it", async () => {
+    state.answer = { status: "completed", result: "⟦ref:r_gone⟧" };
+    const res = await fetch(`${base}/agent-conversation`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ agentSlug: "colleague", workspaceId: "ws-1", conversationKey: "call-3", message: "hi" }),
+    });
+    const body = await res.text();
+    expect(body).toContain("event: error");
+    expect(body).not.toContain("r_gone");
+    await vi.waitFor(() => expect(agentRunRepository.finalize).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ result: "⟦ref:r_gone⟧" })));
   });
 });

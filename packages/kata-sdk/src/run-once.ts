@@ -1,4 +1,4 @@
-import type { KataClient } from "./client.js";
+import { LIFETIME_SLACK_MS, type KataClient } from "./client.js";
 import type { Session } from "./session.js";
 
 /** A file written into the sandbox before the command runs. */
@@ -55,8 +55,6 @@ const DEFAULT_MAX_OUTPUT_FILE_BYTES = 25 * 1024 * 1024;
 const DEFAULT_MAX_OUTPUT_TOTAL_BYTES = 40 * 1024 * 1024;
 /** Past the command's own timeout: the `timeout -k` kill grace plus the final poll. */
 const KILL_GRACE_MS = 15_000;
-/** Past everything else, so the claim's shutdownTime never cuts a run short. */
-const LIFETIME_SLACK_MS = 5 * 60 * 1000;
 const JOB_POLL_MS = 500;
 const HOUSEKEEPING_TIMEOUT_MS = 30_000;
 

@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { declareComposeTemplate } from '../core/compose.js';
 import {
   vespaLabeledTextTemplate,
+  brainGeneratedTemplate,
   vespaMessageHasLinksTemplate,
   vespaMessageLinksTemplate,
   vespaMessageTextTemplate,
@@ -670,6 +671,10 @@ export const telephonyCallSummaryTemplate = declareComposeTemplate({
   inputs: z.object({ body: unreadableString() }),
 });
 
+/** How `textContains` matches a needle against the text. */
+export const TEXT_MATCH_MODES = ['contains', 'equals', 'startsWith', 'endsWith', 'gt', 'gte', 'lt', 'lte'] as const;
+export type TextMatchMode = (typeof TEXT_MATCH_MODES)[number];
+
 /**
  * Which of `needles` a sealed text contains (automation filters on an email's subject or body:
  * substring, case-insensitive unless `caseSensitive`), as a JSON list of the needles found, in
@@ -682,8 +687,12 @@ export const textContainsTemplate = declareComposeTemplate({
     text: unreadableString(),
     needles: z.array(z.string()),
     caseSensitive: z.boolean(),
-    /** How a needle matches: anywhere (filters, `contains` conditions), the whole text, or its start. */
-    mode: z.enum(['contains', 'equals', 'startsWith']).optional(),
+    /**
+     * How a needle matches: anywhere (filters, `contains` conditions), the whole text, its start or
+     * its end; or, for a text that is a number, greater or less than the needle read as a number
+     * (never when either is not a number).
+     */
+    mode: z.enum(TEXT_MATCH_MODES).optional(),
   }),
 });
 
@@ -913,6 +922,49 @@ export const gmailMessageTextTemplate = declareComposeTemplate({
 });
 
 /**
+ * A workflow step's text as its author wrote it, with the run's values put in: `template` is the
+ * author's text (sealed in the workflow definition, so the workflow worker never reads it) and
+ * `values` the run's value for each `{{name}}` in it, sealed or plain, as the engine resolved them
+ * (a list, not a record: the unreadable-input check follows arrays and objects). A name with no
+ * value becomes empty text; when a name is listed twice, the first wins. The result is sealed, like
+ * every compose result.
+ */
+export const workflowTextTemplate = declareComposeTemplate({
+  name: 'workflowText',
+  inputs: z.object({
+    template: unreadableString(),
+    values: z.array(z.object({ name: z.string().min(1), value: z.union([unreadableString(), z.string(), z.null()]) })),
+  }),
+});
+
+/** Around a value's name inside `workflowExpression`'s `input`: private-use characters no text holds. */
+export const WORKFLOW_EXPRESSION_VALUE_MARKS = { open: '\uE000', close: '\uE001' } as const;
+
+/**
+ * A workflow `{% expression %}` (JSONata) that reads sealed values of the run, evaluated where
+ * they can be read. `expression` is the author's source, plain like the rest of the workflow
+ * definition. `input` is the data it reads as JSON text, with each sealed value replaced by its
+ * name between WORKFLOW_EXPRESSION_VALUE_MARKS; `values` holds those values by name (a list: the
+ * unreadable-input check follows arrays and objects). The transformer puts the values back,
+ * evaluates under the workflow engine's rules (time, depth and list limits, no patterns, no
+ * `$eval`) and answers `{"text": ...}` (a text result as it is, a list or an object as JSON, none
+ * as empty text) or `{"plain": ...}` for a number or true/false.
+ *
+ * The one template whose result is not always sealed: the encryption service seals the text,
+ * and hands a number or true/false back readable as well (ComposeResult `plain`), so a run can
+ * count, compare and branch on it. That tells the caller as much as a condition on sealed text
+ * does (a yes/no), or a number computed from it; text is never handed back readable.
+ */
+export const workflowExpressionTemplate = declareComposeTemplate({
+  name: 'workflowExpression',
+  inputs: z.object({
+    expression: z.string().min(1).max(10_000),
+    input: z.string().max(2_000_000),
+    values: z.array(z.object({ name: z.string().min(1), value: unreadableString() })).max(5_000),
+  }),
+});
+
+/**
  * A sealed JSON object with the backend's own keys set over it (`{ ...json, ...patch }`): LiveKit room
  * metadata updated without the backend reading it. A `json` that is null, not JSON or not an object
  * counts as `{}` (as parseRoomMetadata did).
@@ -920,6 +972,59 @@ export const gmailMessageTextTemplate = declareComposeTemplate({
 export const jsonMergeTemplate = declareComposeTemplate({
   name: 'jsonMerge',
   inputs: z.object({ json: unreadableString().nullable(), patch: z.record(z.string(), z.json()) }),
+});
+
+/**
+ * LiveKit work that needs a token of ours: a server API call, a person's (or the Meet bot's) token for
+ * one room, or the call agent's to register as a worker. `canPublishSources` as LiveKit names them;
+ * absent: all, empty: none.
+ */
+export const livekitTokenOperationSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('api'), service: z.string(), method: z.string(), timeoutSecs: z.number().optional() }),
+  z.strictObject({
+    type: z.literal('join-token'),
+    room: z.string(),
+    identity: z.string(),
+    name: z.string().optional(),
+    metadata: z.string().optional(),
+    ttlSecs: z.number(),
+    canPublishSources: z.array(z.string()).optional(),
+  }),
+  z.strictObject({ type: z.literal('agent-token') }),
+]);
+
+export type LivekitTokenOperation = z.output<typeof livekitTokenOperationSchema>;
+
+/** Our LiveKit API key pair, plain, and the time in seconds: a build reads no clock. */
+const livekitKeyPairSchema = z.object({ apiKey: z.string().min(1), apiSecret: z.string().min(1), now: z.number().int() });
+
+export type LivekitKeyPair = z.output<typeof livekitKeyPairSchema>;
+
+/**
+ * A signed LiveKit token, as JSON `{ token, path? }` (@xyne/transform livekitToken, which decides what it
+ * may allow). Asked for by the encryption service itself (seal-event, target livekit), which alone opens
+ * the pair. `body`: an `api` operation's request JSON; `path`: where that call goes.
+ */
+export const livekitTokenTemplate = declareComposeTemplate({
+  name: 'livekitToken',
+  inputs: livekitKeyPairSchema.extend({ operation: livekitTokenOperationSchema, body: z.string().optional() }),
+});
+
+/** Whether LiveKit signed a webhook's token, as JSON `{ signedBodySha256 }`: the body hash in it, or null. Asked for as livekitToken is. */
+export const livekitWebhookTemplate = declareComposeTemplate({
+  name: 'livekitWebhook',
+  inputs: livekitKeyPairSchema.extend({ token: z.string() }),
+});
+
+/**
+ * The HMAC-SHA256 of a message under a sealed key, as lowercase hex: how a webhook's signature is
+ * checked without its signing secret being read (a workflow trigger's `secret` credential).
+ * `messageBase64` is the exact bytes received, base64. The result is sealed, like every compose
+ * result; the caller compares it with the signature the sender gave (text match, equals).
+ */
+export const hmacSha256HexTemplate = declareComposeTemplate({
+  name: 'hmacSha256Hex',
+  inputs: z.object({ key: unreadableString(), messageBase64: z.string() }),
 });
 
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
@@ -982,6 +1087,8 @@ export const COMPOSE_TEMPLATES = {
   mailMime: mailMimeTemplate,
   gmailMessageText: gmailMessageTextTemplate,
   jsonMerge: jsonMergeTemplate,
+  livekitToken: livekitTokenTemplate,
+  livekitWebhook: livekitWebhookTemplate,
   // the indexing orchestrator's search documents (indexingTemplates.ts)
   vespaMessageText: vespaMessageTextTemplate,
   vespaMessageLinks: vespaMessageLinksTemplate,
@@ -990,6 +1097,11 @@ export const COMPOSE_TEMPLATES = {
   vespaTextChunks: vespaTextChunksTemplate,
   vespaTicketDescriptionClean: vespaTicketDescriptionCleanTemplate,
   vespaLabeledText: vespaLabeledTextTemplate,
+  // a Brain page's generated sections (indexingTemplates.ts)
+  brainGenerated: brainGeneratedTemplate,
+  workflowText: workflowTextTemplate,
+  workflowExpression: workflowExpressionTemplate,
+  hmacSha256Hex: hmacSha256HexTemplate,
 } as const;
 
 export type ComposeTemplateName = keyof typeof COMPOSE_TEMPLATES;

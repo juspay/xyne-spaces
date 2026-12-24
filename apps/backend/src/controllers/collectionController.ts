@@ -1,10 +1,13 @@
 import type { Readable } from 'node:stream';
+import { uploadProblem } from '@xyne/brain-core';
+import { brainLocationOf, brainUploadTarget } from '@/services/brain/brainCollection';
 import { api } from '@xyne/spec';
 import { CollectionRepository } from '../database/repositories/collectionRepository';
 import { ContractError, controller, file as fileAnswer, type Reply } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 import { internal } from '@/api/settings.helpers';
-import { collectionUpload, versionUpload } from '@/middleware/upload';
+import { brainUploadLimiter } from '@/middleware/rateLimiters';
+import { brainUpload, collectionUpload, versionUpload } from '@/middleware/upload';
 import { logger } from '@/utils/logger';
 import { z } from 'zod';
 import { uploadFilesSchema, DuplicateStrategy } from '../validators/fileUploadValidator';
@@ -126,6 +129,14 @@ function buildHighlightSnippet(raw: string | undefined | null): string | null {
     return snippet.length > 3 ? snippet : null;
 }
 
+/** What the two upload routes hand to storeUploads. */
+type UploadInput = {
+    params: { collectionId: string };
+    body: { duplicateStrategy?: unknown; parentId?: unknown; sessionId?: unknown; paths?: unknown };
+    user?: AuthenticatedUser | undefined;
+    files?: Express.Multer.File[] | undefined;
+};
+
 export class CollectionController {
     private collectionRepository: CollectionRepository;
 
@@ -134,7 +145,12 @@ export class CollectionController {
     }
 
 /** POST /collections/:collectionId/upload (multipart `files`, up to 50; streamed to GCS by collectionUpload). */
-uploadFiles = controller(api.collections.upload, { upload: collectionUpload.array('files', 50) }, async (input) => {
+uploadFiles = controller(api.collections.upload, { upload: collectionUpload.array('files', 50) }, (input) => this.storeUploads(input, false));
+
+    /** POST /collections/:collectionId/brain-upload: files into the caller's own Brain, as the browser encrypted them (middleware brainUpload). */
+    uploadToBrain = controller(api.collections.uploadToBrain, { upload: brainUpload, rateLimit: brainUploadLimiter }, (input) => this.storeUploads(input, true));
+
+    private async storeUploads(input: UploadInput, toBrain: boolean) {
         try {
             const { collectionId } = input.params;
             const user = input.user;
@@ -175,17 +191,47 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
             const results: any[] = [];
             const errors: any[] = [];
 
+            // A Brain takes .txt and .md files of at most 1 MB, into sources/uploads only (brain-ingest-flow.md).
+            const brainTarget = await brainUploadTarget(collectionId, validatedData.parentId);
+            // Indexes of files not to store: in a Brain, anything that isn't a .txt/.md of at most 1 MB.
+            const skipped = new Set<number>();
+            // A Brain's files come only by its own route, where the browser encrypts them, and nothing else does.
+            if (!!brainTarget !== toBrain) {
+                await Promise.all(files.map((f) => storageService.deleteFile(f.path).catch(() => undefined)));
+                throw new ContractError(400, { error: toBrain ? 'This is not your Brain' : 'Reload the page to add files to your Brain' });
+            }
+            if (brainTarget) {
+                // The files were streamed to storage before this handler ran.
+                if ('refused' in brainTarget) {
+                    await Promise.all(files.map((f) => storageService.deleteFile(f.path).catch(() => undefined)));
+                    throw new ContractError(400, { error: brainTarget.refused });
+                }
+                // Folders may be uploaded too: they land inside sources/uploads (ensureFolderPath below).
+                // The allowed files go in; the rest are dropped and reported, so one stray file doesn't block the batch.
+                const problems = files.map((f) => uploadProblem(f.originalname, f.size));
+                problems.forEach((problem, i) => {
+                    if (!problem) return;
+                    skipped.add(i);
+                    errors.push({ fileName: files[i].originalname, error: problem });
+                });
+                await Promise.all([...skipped].map((i) => storageService.deleteFile(files[i].path).catch(() => undefined)));
+                if (skipped.size === files.length) throw new ContractError(400, { error: problems[0]! });
+            }
+
             logger.info(`[UPLOAD] Starting upload of ${files.length} files to collection ${collectionId}`);
 
             // parentFolderId: the immediate folder to upload into (defaults to root collection)
-            const baseParentFolderId = validatedData.parentId ?? collectionId;
+            const baseParentFolderId =
+                brainTarget && 'folderId' in brainTarget ? brainTarget.folderId : (validatedData.parentId ?? collectionId);
 
             for (let i = 0; i < files.length; i++) {
+                if (skipped.has(i)) continue;
                 const file = files[i];
                 const filePath = paths[i] || '';
 
                 try {
-                    if (this.isZipFile(file)) {
+                    // Never in a Brain: its files are checked by name and size, and a part's type is whatever the sender says.
+                    if (!brainTarget && this.isZipFile(file)) {
                         const strategyMap: Record<string, DuplicateStrategy> = {
                             skip: DuplicateStrategy.SKIP,
                             rename: DuplicateStrategy.RENAME,
@@ -286,7 +332,7 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
             }
             throw internal(error, '[UPLOAD] Error in uploadFiles:');
         }
-    });
+    }
 
     /**
      * POST /api/collections/:collectionId/upload-drive-link
@@ -321,6 +367,11 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
                 parentId: input.body.parentId || null,
                 sessionId: input.body.sessionId,
             });
+
+            // A Brain takes only what the person uploads (.txt/.md into sources/uploads) and their calls: no Drive import.
+            if (await brainUploadTarget(collectionId, validated.parentId)) {
+                throw new ContractError(400, { error: 'Google Drive files can\'t be imported into your Brain. Upload .txt or .md files instead.' });
+            }
 
             // Imports are OAuth-only: the user must have connected Google Drive so we
             // can read the file as them. No token → prompt the UI to connect.
@@ -518,12 +569,15 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
             if (existing) {
                 currentFolderId = existing.id;
             } else {
+                // A new folder takes its parent folder's scope (as createFolder does), so a folder
+                // uploaded into a Brain's sources/uploads stays a Brain source folder.
+                const parent = await this.collectionRepository.findCollectionById(currentFolderId);
                 const newFolder = await this.collectionRepository.createFolder({
                     parentFolderId: currentFolderId,
                     name: folderName,
                     ownerId,
-                    scopeType: collection.scopeType,
-                    scopeId: collection.scopeId,
+                    scopeType: parent?.scopeType ?? collection.scopeType,
+                    scopeId: parent?.scopeId ?? collection.scopeId,
                 });
                 currentFolderId = newFolder.id;
                 logger.info(`[UPLOAD] Auto-created folder: ${folderName}`);
@@ -949,6 +1003,12 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
             const file = input.files?.[0];
             if (!file) throw new ContractError(400, { error: 'No file provided' });
 
+            // This route's files are not encrypted by the browser, so nothing in a Brain is replaced through it.
+            if (await brainLocationOf(item)) {
+                await storageService.deleteFile(file.path).catch(() => undefined);
+                throw new ContractError(400, { error: 'Files in your Brain can\'t be replaced here: upload the new one to your Brain' });
+            }
+
             // File is already in GCS (streamed by versionUpload middleware)
             const newItem = await this.collectionRepository.createItemVersion({
                 currentItemId: item.id,
@@ -1023,6 +1083,10 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
             const { role } = await this.getCollectionOrRole(item.rootCollectionId, user.id, user.workspaceId);
             if (!role || role === CollectionRole.VIEWER) {
                 throw new ContractError(403, { error: 'Forbidden: Only editors and owners can restore versions' });
+            }
+            // A Brain's pages are written only by its build, and a source is known by its version: an old one never comes back.
+            if (await brainLocationOf(item)) {
+                throw new ContractError(400, { error: 'Files in your Brain can\'t go back to an older version. Upload the file again instead.' });
             }
 
             const restored = await this.collectionRepository.restoreItemVersion(item.id, versionId);

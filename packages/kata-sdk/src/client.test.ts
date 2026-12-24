@@ -82,3 +82,44 @@ it("hands its signer to the sessions it creates", async () => {
   expect(signCall).toHaveBeenCalledWith({ sandboxId: "box-1", namespace: "ns-1", port: 8888 }, 60);
   await session.destroy();
 });
+
+it("a one-shot sandbox lasts through its ready wait and its command", async () => {
+  const { client, createNamespacedCustomObject } = makeClient();
+  const start = Date.now();
+  await expect(client.withSession({ timeoutMs: 290_000, readyTimeoutMs: 1 }, async () => undefined)).rejects.toThrow();
+  const [{ body }] = createNamespacedCustomObject.mock.calls[0] as [{ body: { spec: { lifecycle: { shutdownTime: string } } } }];
+  expect(Date.parse(body.spec.lifecycle.shutdownTime) - start).toBeGreaterThan(290_000);
+});
+
+it("removes other processes' sandboxes that nobody used for their idle timeout, and no others", async () => {
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  // what each says of its last use, and how long ago it was made; the idle timeout is 10 minutes
+  const boxes: Record<string, [said: string | undefined, madeMinutesAgo: number]> = {
+    idle: ["601", 60],
+    used: ["599", 60],
+    unreachable: [undefined, 60],
+    garbled: ["", 60],
+    starting: ["unused", 20],
+    "never-used": ["unused", 40],
+  };
+  const items = Object.entries(boxes).map(([name, [, made]]) => ({
+    metadata: { name, creationTimestamp: minutesAgo(made), labels: { "xyne.ai/sandbox-owner": "o", "xyne.ai/sandbox-idle-ms": "600000" } },
+    spec: { sandboxTemplateRef: { name: "t" }, lifecycle: { shutdownTime: minutesAgo(-60) } },
+    status: { sandbox: { name } },
+  }));
+  const { client, deleteNamespacedCustomObject } = makeClient({ listNamespacedCustomObject: async () => ({ items }) });
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const said = boxes[new Headers(init.headers).get("X-Sandbox-ID")!]![0];
+    return said === undefined ? new Response("bad gateway", { status: 502 }) : Response.json({ stdout: `${said}\n` });
+  });
+  try {
+    expect(await client.removeIdleSessions()).toEqual(["idle", "never-used"]);
+    expect(deleteNamespacedCustomObject).toHaveBeenCalledTimes(2);
+    // one this process uses is looked after by its own timer
+    const mine = await client.findSessions("o");
+    expect(await client.removeIdleSessions()).toEqual([]);
+    await Promise.all(mine.map(({ session }) => session.destroy()));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

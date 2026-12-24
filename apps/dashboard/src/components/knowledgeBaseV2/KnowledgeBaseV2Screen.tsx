@@ -43,7 +43,10 @@ import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';
 import { mutators } from '../../zero/mutators';
 import { useAllVisibleChannels, useVisibleProjects } from '../../hooks/useChannels';
-import { EntryGridV2 } from '../../components/knowledgeBaseV2/components/EntryGridV2';
+import {
+  EntryGridV2,
+  type EntryAction,
+} from '../../components/knowledgeBaseV2/components/EntryGridV2';
 import { EntryListV2, ColumnDef } from '../../components/knowledgeBaseV2/components/EntryListV2';
 import {
   CollectionStatusDrawer,
@@ -164,6 +167,9 @@ function collectSubtreeFolderIds(
   }
   return [...ids];
 }
+
+/** A person's Brain root (backend services/brain/brainCollection.ts; @xyne/brain-core BRAIN_SCOPE). */
+const BRAIN_SCOPE_TYPE = 'BRAIN';
 
 export const KnowledgeBaseV2Screen: React.FC = () => {
   const navigate = useNavigate();
@@ -585,6 +591,32 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
     [globalCollections, channelNameById, projectNameById],
   );
 
+  // ── Brain ────────────────────────────────────────────────────────────
+  // A person's Brain is private and keeps a fixed layout (the backend refuses the rest), so its
+  // cards don't offer what would only fail: no Share anywhere, and Rename / Delete only for the
+  // person's own uploads (sources/uploads and folders in it).
+  const isBrainCollection = useCallback(
+    (id: string | null): boolean =>
+      !!id && globalCollections.byId(id)?.scopeType === BRAIN_SCOPE_TYPE,
+    [globalCollections],
+  );
+  const inBrainUploads = useMemo(() => {
+    const names = chain.map(folder => folder.name);
+    const sources = names.indexOf('sources');
+    return sources >= 0 && names[sources + 1] === 'uploads';
+  }, [chain]);
+  const entryActionAllowed = useCallback(
+    (entry: CollectionChild, action: EntryAction): boolean => {
+      // The collections list: the Brain card itself.
+      if (isAtRoot) return !isBrainCollection(entry.id);
+      // Inside a Brain.
+      if (!isBrainCollection(collectionId)) return true;
+      if (action === 'share') return false;
+      return inBrainUploads;
+    },
+    [isAtRoot, isBrainCollection, collectionId, inBrainUploads],
+  );
+
   // Open the per-collection ingestion status drawer (root badge click).
   const onOpenStatus = useCallback(
     (entry: CollectionChild): void => {
@@ -727,6 +759,8 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
         'rename',
         progressCallback,
         sessionId,
+        false,
+        isBrainCollection(collectionId),
       )
         .then(result => {
           completeUpload(uploadId, {
@@ -741,6 +775,7 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
     },
     [
       collectionId,
+      isBrainCollection,
       canEdit,
       spParentId,
       activeCollection?.name,
@@ -1127,14 +1162,17 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
                 <FolderOpen className='h-4 w-4' strokeWidth={1.75} />
                 Upload folder
               </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => setDriveLinkOpen(true)}
-                data-track-category='knowledge-base'
-                data-track-name='add-from-drive'
-              >
-                <Link2 className='h-4 w-4' strokeWidth={1.75} />
-                Add from Drive
-              </DropdownMenuItem>
+              {/* A Brain takes no Drive files (the backend refuses them). */}
+              {!isBrainCollection(collectionId) && (
+                <DropdownMenuItem
+                  onClick={() => setDriveLinkOpen(true)}
+                  data-track-category='knowledge-base'
+                  data-track-name='add-from-drive'
+                >
+                  <Link2 className='h-4 w-4' strokeWidth={1.75} />
+                  Add from Drive
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
           <input
@@ -1432,6 +1470,7 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
             onOpenStatus={onOpenStatus}
             onAskAI={onAskAIAboutEntry}
             onShare={onShare}
+            actionAllowed={entryActionAllowed}
             {...(isAtRoot ? { folderCaption: locationOf } : {})}
           />
         ) : (
@@ -1454,6 +1493,7 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
             onOpenStatus={onOpenStatus}
             onAskAI={onAskAIAboutEntry}
             onShare={onShare}
+            actionAllowed={entryActionAllowed}
             {...(isAtRoot
               ? {
                   resolveColumnValue: (entry, key): string | undefined =>

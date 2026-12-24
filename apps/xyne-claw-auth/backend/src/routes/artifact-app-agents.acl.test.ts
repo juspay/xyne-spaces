@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * before the run starts, and a run never goes into one someone else owns.
  */
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, dispatched: 0 }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, dispatched: 0, planeDown: false, expired: false }));
 
 vi.hoisted(async () => {
   const { randomBytes: bytes } = await import("node:crypto");
@@ -23,6 +23,12 @@ vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ incr: as
 vi.mock("../lib/run-control.js", () => ({
   runFor: vi.fn(async () => { state.dispatched += 1; throw new Error("no runtime in this test"); }),
   cancelRun: vi.fn(),
+}));
+vi.mock("../lib/reveal-answer.js", () => ({
+  revealForDelivery: async (_sid: string, p: { result: string }) => {
+    if (state.planeDown) throw new Error("data plane down");
+    return state.expired ? p : { ...p, result: "Revealed summary" };
+  },
 }));
 vi.mock("../db.js", async () => {
   const { memoryDb } = await import("../acl/memory-db.testkit.js");
@@ -42,10 +48,14 @@ const A: Principal = { kind: "user", userId: "user-a", ids: ["user-a"], orgId: "
 const appConversation = (userId: string) => `app_app-1_${createHash("sha256").update(userId).digest("hex").slice(0, 12)}_default`;
 
 async function run(p: Principal): Promise<number> {
-  const send = () => new Promise<number>((resolve, reject) => {
+  return (await call(p, "POST", "/runs")).status;
+}
+
+async function call(p: Principal, method: string, url: string): Promise<{ status: number; body: Record<string, any> }> {
+  const send = () => new Promise<{ status: number; body: Record<string, any> }>((resolve, reject) => {
     let status = 200;
     const req = {
-      method: "POST", url: "/runs", originalUrl: "/runs", path: "/runs",
+      method, url, originalUrl: url, path: url,
       headers: p.kind === "service" ? {} : { "x-user-id": p.userId, "x-org-id": p.orgId },
       body: { appId: "app-1", prompt: "go" }, query: {},
     } as unknown as Request;
@@ -53,10 +63,10 @@ async function run(p: Principal): Promise<number> {
       headersSent: false,
       status(code: number) { status = code; return this; },
       setHeader() { return this; },
-      json() { resolve(status); return this; },
+      json(body: Record<string, any>) { resolve({ status, body }); return this; },
     } as unknown as Response;
     (artifactAppAgentsRouter as unknown as { handle: (req: Request, res: Response, next: (err?: unknown) => void) => void })
-      .handle(req, res, (err?: unknown) => (err ? reject(err) : resolve(404)));
+      .handle(req, res, (err?: unknown) => (err ? reject(err) : resolve({ status: 404, body: {} })));
   });
   return runAs(p, send);
 }
@@ -65,6 +75,8 @@ const owners = () => (state.tables["Conversation"] ?? []).map((c) => `${String(c
 
 beforeEach(() => {
   state.dispatched = 0;
+  state.planeDown = false;
+  state.expired = false;
   state.tables = {
     ArtifactApp: [{ id: "app-1", ownerUserId: "user-a", workspaceId: "ws-1", orgId: "org-1", isArchived: false, visibility: "workspace", publishedVersionId: null }],
     ArtifactAppVersion: [],
@@ -90,4 +102,17 @@ describe("POST /artifact-app-agents/runs", () => {
     expect(owners()).toEqual([`${appConversation("user-a")}:user-b`]);
   });
 
+});
+
+describe("GET /artifact-app-agents/runs/:id", () => {
+  it("shows the app the answer revealed in memory, or no output when the data plane can't or its reveal window passed", async () => {
+    state.tables["ArtifactAppAgentRun"]!.push({ id: "aar-1", userId: "user-a", orgId: "org-1", appId: "app-1", sessionId: "sess-1", conversationId: "c-1", agentSlug: "helper", runKey: "default", prompt: "⟦ref:r_task⟧", status: "running", error: null, createdAt: new Date() });
+    state.tables["AgentRun"]!.push({ id: "ar-1", sessionId: "sess-1", userId: "user-a", orgId: "org-1", agentSlug: "helper", conversationId: "c-1", status: "completed", result: "⟦ref:r_out⟧", metadata: null });
+    expect((await call(A, "GET", "/runs/aar-1")).body["run"]).toMatchObject({ prompt: "", output: "Revealed summary" });
+    state.expired = true;
+    expect((await call(A, "GET", "/runs/aar-1")).body["run"]).toMatchObject({ output: null });
+    state.planeDown = true;
+    expect((await call(A, "GET", "/runs/aar-1")).body["run"]).toMatchObject({ output: null });
+    expect(state.tables["AgentRun"]![0]!["result"]).toBe("⟦ref:r_out⟧");
+  });
 });

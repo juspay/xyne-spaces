@@ -251,7 +251,6 @@ export const chainJudgeSchema = z.looseObject({
   sourceAgent: z.string().min(1),
   targetAgent: z.string().min(1),
   taskTemplate: z.string().optional(),
-  userQuery: z.string().optional(),
   judgeContext: z.string().optional(),
   // `.catch(undefined)` reproduces the handler's
   // `Array.isArray(x) ? x : undefined`: a non-array must not 400.

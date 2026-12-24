@@ -18,6 +18,7 @@ import {
   TransitReader,
 } from '../../../../../packages/xyne-claw-shared/browser/transit';
 import { isSealedText } from '../../../../../packages/xyne-claw-shared/browser/device';
+import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import type {
   ConversationHistory as ConversationHistoryType,
   Message,
@@ -237,6 +238,19 @@ const ClawTransitHistory = TransitHistory.extend({
   data: z.array(TransitMessage.extend({ agentSlug: z.string().nullish() })),
 });
 
+/** An opened card takes the action token the Spaces proxy minted on its sealed copy. */
+function withFlowTokens(
+  opened: ClawChatMessage,
+  sealed: ClawChatMessage | undefined,
+): ClawChatMessage {
+  if (!opened.uiFlows) return opened;
+  const uiFlows = opened.uiFlows.map((flow, i) => {
+    const token = sealed?.uiFlows?.[i]?.data?.['__xyneFlowToken'];
+    return token ? { ...flow, data: { ...flow.data, ['__xyneFlowToken']: token } } : flow;
+  });
+  return { ...opened, uiFlows };
+}
+
 /**
  * Claw transit runs (packages/xyne-claw-shared/browser/transit.ts) store answers and tool cards
  * as markers. Open them per agent (each agent's references are its own), then check each
@@ -247,11 +261,13 @@ async function openTransitHistory(
   history: ClawMessagesResponse,
   defaultAgentSlug: string,
 ): Promise<ClawMessagesResponse> {
+  // A rating's comment is a stored text of its own, not the chat's.
+  const ratings = await openClawTexts({ ...(history.ratingByMsgId ?? {}) });
   if (
     !JSON.stringify(history).includes('⟦ref:') ||
     !ClawTransitHistory.safeParse(history).success
   ) {
-    return history;
+    return { ...history, ratingByMsgId: ratings };
   }
   const messages = new Map(history.data.map(m => [m.id, m]));
   const invocations: Record<string, unknown[]> = { ...(history.invocationsByMsgId ?? {}) };
@@ -271,7 +287,7 @@ async function openTransitHistory(
     );
     try {
       const opened = await reader.openMarkers(conversationId, part);
-      for (const m of opened.messages) messages.set(m.id, m);
+      for (const m of opened.messages) messages.set(m.id, withFlowTokens(m, messages.get(m.id)));
       Object.assign(invocations, opened.invocations);
     } catch (err) {
       locked = true;
@@ -295,17 +311,10 @@ async function openTransitHistory(
       return content === undefined ? m : { ...m, content };
     }),
     ...(history.invocationsByMsgId ? { invocationsByMsgId: invocations } : {}),
+    ...(history.ratingByMsgId ? { ratingByMsgId: ratings } : {}),
     ...(locked ? { historyLocked: true } : {}),
   };
 }
-
-/** An answer whose sealed text this browser may not open yet: the card approves it, then reloads. */
-const HISTORY_LOCKED: NonNullable<Message['errorInfo']> = {
-  code: 'CLAW_HISTORY_LOCKED',
-  title: 'Approve this browser to read this chat',
-  message: 'Claw opens your chat history only in browsers you approved with your passkey.',
-  retryable: false,
-};
 
 /** An answer whose sealed text Claw no longer has. */
 const MESSAGE_GONE: NonNullable<Message['errorInfo']> = {
@@ -484,30 +493,36 @@ export async function fetchV2ConversationMessages(
     // reason as its text: show it as the live turn showed it, the card with the approve button.
     const approvalFailure =
       !isUser && msg.status === 'failed' ? getAskAIErrorInfo(msg.content) : undefined;
-    // An answer still holding markers after openTransitHistory: locked for this browser, or gone.
-    const unopened = !isUser && msg.status !== 'failed' && msg.content.includes('⟦ref:');
-    const errorInfo =
-      approvalFailure?.code === 'CLAW_DEVICE_REQUIRED'
+    const needsApproval = approvalFailure?.code === 'CLAW_DEVICE_REQUIRED';
+    // Still holding markers after openTransitHistory: locked for this browser, or gone.
+    const unopened = isUser ? isSealedText(msg.content) : msg.content.includes('⟦ref:');
+    const locked = !!response.data.historyLocked && (unopened || needsApproval);
+    const errorInfo = locked
+      ? undefined
+      : needsApproval
         ? approvalFailure
-        : unopened
-          ? response.data.historyLocked
-            ? HISTORY_LOCKED
-            : MESSAGE_GONE
+        : unopened && !isUser
+          ? MESSAGE_GONE
           : undefined;
 
     // A sealed question this browser couldn't open, or one that failed before it was sent.
     const questionLabel = !isUser
       ? undefined
-      : isSealedText(msg.content)
+      : unopened
         ? 'Encrypted message'
         : msg.status === 'failed' && !msg.content
           ? 'Message not sent'
           : undefined;
 
+    // A card this browser couldn't open is still { screenId, sealedJson }: it has nothing to draw.
+    const uiFlows = msg.uiFlows?.filter(flow => !hasAnyMarker(flow));
+    const followUpSuggestions = msg.followUpSuggestions?.filter(text => !hasAnyMarker(text));
+
     const mappedMessage: Message = {
       id: msg.id,
       type: isUser ? ('user' as const) : ('bot' as const),
-      content: errorInfo ? '' : (questionLabel ?? msg.content),
+      content: errorInfo || (locked && !isUser) ? '' : (questionLabel ?? msg.content),
+      ...(locked ? { locked: true } : {}),
       ...(questionLabel ? { textUnavailable: true } : {}),
       ...(errorInfo ? { errorInfo } : {}),
       timestamp: new Date(msg.createdAt),
@@ -519,9 +534,7 @@ export async function fetchV2ConversationMessages(
       toolOutputs: [],
       toolInvocations: msgToolInvocations,
       pendingActions,
-      ...(!isUser && msg.followUpSuggestions?.length
-        ? { followUpSuggestions: msg.followUpSuggestions }
-        : {}),
+      ...(!isUser && followUpSuggestions?.length ? { followUpSuggestions } : {}),
       ...(!isUser && runByMsgId?.[msg.id] ? { debugSessionId: runByMsgId[msg.id] } : {}),
       ...(!isUser && typeof msg.durationMs === 'number' ? { durationMs: msg.durationMs } : {}),
       // Seed 👍/👎 thumb state from the run's persisted rating (up→1, down→2).
@@ -533,7 +546,7 @@ export async function fetchV2ConversationMessages(
         : {}),
       // Read-only context pills for a user turn (persisted per message in claw-auth).
       ...(isUser && msg.attachedContext?.length ? { attachedContext: msg.attachedContext } : {}),
-      ...(!isUser && msg.uiFlows?.length ? { uiFlows: msg.uiFlows } : {}),
+      ...(!isUser && uiFlows?.length ? { uiFlows } : {}),
     };
 
     // Map attachments from claw format to frontend format
@@ -553,11 +566,14 @@ export async function fetchV2ConversationMessages(
     }
 
     // Map reasoning content from claw format
-    if (msg.reasoning && msg.reasoning.length > 0) {
+    if (msg.reasoning && msg.reasoning.length > 0 && !hasAnyMarker(msg.reasoning)) {
       mappedMessage.reasoning = msg.reasoning;
     }
     // The turn in order, for the step timeline (absent on older turns).
-    const parts = isUser ? null : normalizeAssistantParts(msg.parts);
+    // Text that stayed sealed has nothing to show.
+    const parts = isUser
+      ? null
+      : normalizeAssistantParts(msg.parts)?.filter(p => p.type === 'tool' || !hasAnyMarker(p.text));
     if (parts) mappedMessage.parts = parts;
 
     return mappedMessage;

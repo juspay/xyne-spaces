@@ -15,6 +15,7 @@ import { Prisma } from "@prisma/client";
 import type { ToolFacts } from "xyne-claw-shared";
 import { REF_MARKER_RE } from "xyne-claw-shared/text-refs";
 import { fastSubagentCallRows, reviewSampleRows } from "./fast-subagent-ops.js";
+import { PLATFORM_TEXT } from "./transit.js";
 
 /** Upper bounds in ms; a final overflow bucket is implied. */
 export const DURATION_BUCKETS_MS = [50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000, 120000, 300000] as const;
@@ -71,7 +72,6 @@ export interface RunToolSummary {
 }
 
 const CLF_CAPTURE_RE = /\[clf-([^#\s[\]]+)#\d+\]/gi;
-const DROPPED_END_RE = /^\(no result.*tool end event was not received\)$/;
 const ORPHAN_MARKER = "interrupted (orphaned run)";
 
 interface RawInvocation {
@@ -96,7 +96,7 @@ function bucketIndex(ms: number): number {
 
 /** A dropped end-event is a `running` row, or a swept row carrying the sentinel result with durationMs 0. */
 function isDroppedEnd(inv: RawInvocation, result: string): boolean {
-  return inv.status === "running" || DROPPED_END_RE.test(result);
+  return inv.status === "running" || result === PLATFORM_TEXT.toolEndDropped;
 }
 
 /** Runtime-appended invocations the model never called (follow-up chips and their diagnostics). */

@@ -28,6 +28,7 @@ const decision = z.object({
 /** An agent run a decision started. */
 const agentRun = z.object({
   agentSlug: z.string(),
+  conversationId: z.string().nullable(),
   status: z.string(),
   task: z.string(),
   result: z.string().nullable(),

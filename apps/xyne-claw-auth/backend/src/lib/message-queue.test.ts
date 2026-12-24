@@ -17,7 +17,7 @@ vi.mock("../logger.js", () => ({
   createLogger: () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-import { isSlotBusy, releaseSlot, tryAcquireSlot, getSlotOwner, attachSlotSession } from "./message-queue.js";
+import { isSlotBusy, releaseSlot, tryAcquireSlot, getSlotOwner, attachSlotSession, enqueueMessage, type QueuedMessage } from "./message-queue.js";
 
 describe("releaseSlot key scoping (twin-slot leak regression, 2026-08-19)", () => {
   beforeEach(() => {
@@ -146,5 +146,16 @@ describe("slot owner metadata (same-user interrupt source of truth)", () => {
     await attachSlotSession("conv-1", "ask-ai", "sess-9");
     expect(setLocal).not.toHaveBeenCalled();
     expect(pexpireLocal).toHaveBeenCalledWith("claw:busymeta:conv-1:ask-ai", expect.any(Number));
+  });
+});
+
+describe("enqueueMessage", () => {
+  it("gives the queue list a time to live, so held markers do not outlive their runs", async () => {
+    const evalMock = vi.fn(async () => [1, 1, 1, 1]);
+    getConnMock.mockReturnValue({ eval: evalMock });
+    await enqueueMessage({ conversationId: "c", agentSlug: "a", eventId: "e" } as QueuedMessage);
+    const args = evalMock.mock.calls[0] as unknown[];
+    expect(args[0]).toContain("EXPIRE");
+    expect(args[args.length - 1]).toBe(String(2 * 60 * 60));
   });
 });

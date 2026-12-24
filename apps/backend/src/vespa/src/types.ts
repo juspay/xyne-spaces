@@ -9,7 +9,6 @@ export const projectSchema = 'project';
 export const userSchema = 'user';
 export const fileSchema = 'file'
 export const memorySchema = 'memory';
-export const samTranscriptSchema = 'sam_transcript';
 export const mailSchema = 'mail';
 export const appSchema = 'app';
 export const callSchema = 'call';
@@ -22,7 +21,6 @@ export type VespaSchema =
   | typeof projectSchema
   | typeof fileSchema
   | typeof memorySchema
-  | typeof samTranscriptSchema
   | typeof mailSchema
   | typeof appSchema
   | typeof callSchema
@@ -36,7 +34,6 @@ export const VESPA_SCHEMAS: VespaSchema[] = [
   userSchema,
   fileSchema,
   memorySchema,
-  samTranscriptSchema,
   mailSchema,
   appSchema,
   callSchema
@@ -55,46 +52,6 @@ export interface Chapter {
   content: string;
 }
 
-export interface ActionItem {
-  timestamp: string;
-  assignee: string;
-  content: string;
-  deadLine?: string;
-}
-
-export interface QnA {
-  timestamp: string;
-  questioner: string;
-  answerer: string;
-  question: string;
-  answer: string;
-}
-
-export interface OtherItem {
-  content: string;
-  speaker: string;
-  tags: string[];
-}
-
-export interface AIAnalysis {
-  summary: string;
-  chapters: Chapter[];
-  action_items: ActionItem[];
-  q_n_a: QnA[];
-  others?: OtherItem[];
-}
-
-export interface SamTranscriptInput {
-  meetCode: string;
-  participants: string[];
-  platform: string;
-  type: string;
-  duration: string;
-  aiAnalysedData: AIAnalysis;
-  dateTime: string;
-  merchants: string[];
-}
-
 // Deprecated: Use VESPA_SCHEMAS instead
 
 export enum VespaDocType {
@@ -108,7 +65,6 @@ export enum VespaDocType {
   MEMORY = 'memory',
   FACT = 'fact',
   SOP = 'sop',
-  SAM_TRANSCRIPT = 'sam_transcript',
   MAIL = 'mail',
   APP = 'app',
   CALL = 'call'
@@ -464,21 +420,6 @@ export interface VespaFileSearchDocument extends VespaFileDocument {
   chunks_map_summary?: VespaChunkMeta[];
 }
 
-export interface VespaSamTranscriptDocument extends VespaDocument {
-  meetCode: string;
-  participants: string[];
-  platform: string;
-  type: string;
-  duration: string;
-  meetingSummary: string; // Extracted for Vespa-native embedding generation (renamed from 'summary' - reserved in Vespa)
-  chapters?: string;      // JSON.stringify'd Chapter[]
-  actionItems?: string;   // JSON.stringify'd ActionItem[]
-  others?: string;        // JSON.stringify'd OtherItem[] — free-form insights (speaker, content, tags)
-  qna?: string;           // JSON.stringify'd QnA[] — questions and answers from the meeting
-  dateTime: number;
-  merchants: string[];
-}
-
 export interface VespaMailDocument extends VespaDocument {
   threadId: string;
   parentThreadId?: string;
@@ -576,7 +517,6 @@ export type VespaSearchResult =
   | VespaUserDocument
   | VespaFileDocument
   | VespaMemoryDocument
-  | VespaSamTranscriptDocument
   | VespaMailDocument
   | VespaCallDocument
 
@@ -624,7 +564,6 @@ export type InsertDocument =
   | VespaUserDocument
   | VespaFileDocument
   | VespaMemoryDocument
-  | VespaSamTranscriptDocument
   | VespaMailDocument
   | VespaCallDocument
   | VespaAppDocument
@@ -638,7 +577,6 @@ export type SchemaDataMap = {
   [userSchema]: VespaUserDocument;
   [fileSchema]: VespaFileDocument;
   [memorySchema]: VespaMemoryDocument;
-  [samTranscriptSchema]: VespaSamTranscriptDocument;
   [mailSchema]: VespaMailDocument;
   [appSchema]: VespaAppDocument;
   [callSchema]: VespaCallDocument;
@@ -652,7 +590,6 @@ export const schemaToDocType: Partial<Record<VespaSchema, VespaDocType>> = {
   [userSchema]: VespaDocType.USER,
   [attachmentSchema]: VespaDocType.ATTACHMENT,
   [fileSchema]: VespaDocType.FILE,
-  [samTranscriptSchema]: VespaDocType.SAM_TRANSCRIPT,
   [mailSchema]: VespaDocType.MAIL,
   [appSchema]: VespaDocType.APP,
   [callSchema]: VespaDocType.CALL,

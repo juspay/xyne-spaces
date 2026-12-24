@@ -16,6 +16,7 @@ import { handleStop } from "./stop.js";
 import { announceGoalStart, replyGoalControl, runGoalIntercept } from "./goal.js";
 import { stripLeadingAgentMention } from "../strip-agent-mention.js";
 import { preDispatchSessionKey } from "../../surfaces/spaces/agent-progress.js";
+import { G4_PAUSED } from "../http.js";
 import type { CommandOutcome, PendingGoalStart, WebhookCommandCtx } from "./context.js";
 
 export type {
@@ -25,34 +26,6 @@ export type {
   WebhookCommandCtx,
   WebhookCommandPayload,
 } from "./context.js";
-
-async function startSequenceFromThread(ctx: WebhookCommandCtx, row: LoopCommandDefinition): Promise<void> {
-  const label = `Failed to start /${row.name}`;
-  const text = (ctx.userText ?? "").trim();
-  const rest = text.slice(text.toLowerCase().indexOf(`/${row.name}`) + row.name.length + 1).trim();
-  if (/^(status|stop|findings)\b/i.test(rest)) {
-    await ctx.reply(`Use \`/experiment ${rest.split(/\s+/)[0]!.toLowerCase()}\` for the step that is running.`, label);
-    return;
-  }
-  const { startSequence, sequenceSteps, stepText } = await import("../loop-sequence.js");
-  const result = await startSequence({
-    row,
-    conversationId: ctx.payload.conversationId,
-    channelId: ctx.payload.channelId,
-    agentSlug: ctx.agent.slug,
-    userId: ctx.payload.userId,
-    ...(rest ? { focus: rest } : {}),
-  });
-  if (!result.ok) {
-    await ctx.reply(result.error, label);
-    return;
-  }
-  const steps = sequenceSteps(result.sequence);
-  await ctx.reply(
-    [`**/${row.name} started** — ${steps.length} steps, one after another:`, ...steps.map((s, i) => `${i + 1}. \`${stepText(s, result.sequence.focus)}\``), "", "`/experiment status` shows the running step; `/experiment stop` stops the whole sequence."].join("\n"),
-    label,
-  );
-}
 
 async function resolveCustomLoopCommand(ctx: WebhookCommandCtx): Promise<CustomCommandMatch | { sequence: LoopCommandDefinition } | null> {
   const word = slashWord(ctx.userText);
@@ -81,10 +54,13 @@ export async function handleWebhookCommands(ctx: WebhookCommandCtx): Promise<Com
   const rawSlash = parseSlashCommand(ctx.userText);
   const slash =
     rawSlash ??
-    (ctx.autoGoalEnabled && !ctx.immediateTaskCommand ? parseSlashCommand(`/goal ${ctx.userText}`) : null);
+    // While /goal is paused an autoGoal agent's message is an ordinary turn.
+    (ctx.autoGoalEnabled && !G4_PAUSED && !ctx.immediateTaskCommand ? parseSlashCommand(`/goal ${ctx.userText}`) : null);
   const resolved = await resolveCustomLoopCommand(ctx);
+  // Off with /experiment: a step is a person's run with a task built here, which the data plane
+  // starts only for a task their device signed.
   if (resolved && "sequence" in resolved) {
-    await startSequenceFromThread(ctx, resolved.sequence);
+    await ctx.reply(`**/${resolved.sequence.name} is paused for now.**`, "Failed to send the paused notice");
     return { kind: "handled" };
   }
   const custom = resolved;
