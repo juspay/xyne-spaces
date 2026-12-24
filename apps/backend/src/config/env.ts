@@ -604,6 +604,18 @@ const envSchema = Joi.object({
   // Off on a stack with no Claw (no claw-auth to ask): every installed app is then an APP, never an AGENT.
   XYNE_CLAW_ENABLED: Joi.boolean().default(true),
   XYNE_CLAW_URL: Joi.string().uri().default('http://localhost:3002'),
+  // The keyless Xyne Colleague (apps/call-agent-backend colleague): dispatched into each call beside the
+  // transcriber, through the same path (liveKitService, kind `colleague`). Set: one agent, the LiveKit
+  // agent name its workers register under (`xyne-keyless-colleague`), as TRANSCRIPTION_AGENT_NAME is for
+  // the transcriber. Unset: Superposition's `colleague_agent_role` / `colleague_agent_roles` decide.
+  // Needs CALL_E2EE_KEY_SOURCE=encryption-service: refused at boot without it.
+  XYNE_COLLEAGUE_AGENT_NAME: Joi.string().allow('').default('').when('CALL_E2EE_KEY_SOURCE', {
+    not: 'encryption-service',
+    then: Joi.valid('').messages({ 'any.only': 'XYNE_COLLEAGUE_AGENT_NAME needs CALL_E2EE_KEY_SOURCE=encryption-service' }),
+  }),
+  // Its workers' /health (the call agent's PORT), checked before each dispatch like the transcriber's.
+  // Unset: no pre-check; the claim check after dispatch still applies.
+  XYNE_COLLEAGUE_AGENT_URL: Joi.string().allow('').default(''),
   // EC P-256 private key (PKCS#8 PEM) that signs Spaces→claw-auth delegation tokens
   // (services/clawDelegationToken.ts). claw-auth holds the public key.
   CLAW_DELEGATION_PRIVATE_KEY: Joi.string().allow('').default(''),
@@ -1545,6 +1557,10 @@ export const config = {
     fromEmail: envVars.EMAIL_FROM as string,
     fromName: envVars.EMAIL_FROM_NAME as string,
     proxyUrl: (envVars.EMAIL_PROXY_URL as string).trim(),
+  },
+  xyneColleague: {
+    agentName: envVars.XYNE_COLLEAGUE_AGENT_NAME as string,
+    healthUrl: envVars.XYNE_COLLEAGUE_AGENT_URL ? `${(envVars.XYNE_COLLEAGUE_AGENT_URL as string).replace(/\/+$/, '')}/health` : '',
   },
   microsoftGraph: {
     baseUrl: envVars.MICROSOFT_GRAPH_BASE_URL as string,

@@ -16,6 +16,7 @@ import { logger } from '@/utils/logger';
 import { v4 as uuidv4 } from 'uuid';
 import { sealedTranscriptInput, sealedTranscriptPlaceholder, transcriptService } from '@/services/transcriptService';
 import { Prisma } from '@prisma/client';
+import type { DbCall } from '@/database/db';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
 import z from 'zod';
@@ -103,6 +104,27 @@ const RegenerateSummarySchema = z.object({
   // Omitted → the creator's saved preference is used.
   modelType: z.enum(['fast', 'thinking']).optional(),
 });
+
+/**
+ * Dispatches the keyless Xyne Colleague into the call, as the transcriber is: its fields for the
+ * call's metadata, or none when no colleague is configured, the call isn't keyed by the encryption
+ * service (its session would be refused, and redispatched for nothing), or anything fails.
+ */
+async function dispatchColleague(call: DbCall, creatorId: string): Promise<Record<string, string>> {
+  try {
+    const agentName = await livekitService.resolveAgentNameForUser(creatorId, { roomName: call.externalId }, 'colleague');
+    if (!agentName) return {};
+    if (!(await callEncryptionService.isServiceKeyedForJoin(call, pinCallEncryptionKeyVersion))) {
+      logger.error(`[${call.externalId}] colleague_dispatch_skipped | reason=not_service_keyed`);
+      return {};
+    }
+    const dispatch = await livekitService.dispatchTranscriptionAgentForCall(call.externalId, agentName, 'colleague');
+    return livekitService.dispatchMetadata('colleague', agentName, dispatch?.dispatchId ?? null);
+  } catch (error) {
+    logger.error(`[${call.externalId}] colleague_dispatch_failed`, error);
+    return {};
+  }
+}
 
 export class CallController {
   private async cancelOtherActiveJoinRequests(
@@ -702,11 +724,19 @@ export class CallController {
       // auto-joins; every call must be dispatched. Best-effort, with its own retry
       // chain (dispatchTranscriptionAgentForCall); must not fail call creation.
       stage = 'transcription_agent_dispatch';
-      if (agentName) {
-        await livekitService.dispatchTranscriptionAgentForCall(callExternalId, agentName);
-      } else {
+      if (!agentName) {
         logger.error(`[${callExternalId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
       }
+      const startedCallId = pendingCallId;
+      await Promise.all([
+        agentName && livekitService.dispatchTranscriptionAgentForCall(callExternalId, agentName),
+        repositories.calls.findById(startedCallId).then(async (started) => {
+          const colleague = started ? await dispatchColleague(started, userId) : {};
+          if (started && Object.keys(colleague).length > 0) {
+            await repositories.calls.update(startedCallId, { metadata: { ...(started.metadata as Record<string, unknown> ?? {}), ...colleague } });
+          }
+        }),
+      ]);
 
       setTimeout(async () => {
         try {
@@ -947,18 +977,19 @@ export class CallController {
           metadata: roomMetadata,
         });
 
-        if (joinAgentName) {
-          const dispatch = await livekitService.dispatchTranscriptionAgentForCall(callId, joinAgentName);
-          await repositories.calls.update(activeCall.id, {
-            metadata: {
-              ...(activeCall.metadata as Record<string, unknown> ?? {}),
-              agentName: joinAgentName,
-              ...(dispatch?.dispatchId && { dispatchId: dispatch.dispatchId }),
-              dispatchStatus: dispatch ? 'dispatched' : 'failed',
-            },
-          });
-        } else {
+        if (!joinAgentName) {
           logger.error(`[${callId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
+        }
+        // Both agents at once, and one write of the fields they leave on the call.
+        const [dispatch, colleague] = await Promise.all([
+          joinAgentName ? livekitService.dispatchTranscriptionAgentForCall(callId, joinAgentName) : null,
+          dispatchColleague(activeCall, activeCall.createdByUserId),
+        ]);
+        const transcriber = joinAgentName ? livekitService.dispatchMetadata('transcription', joinAgentName, dispatch?.dispatchId ?? null) : {};
+        if (joinAgentName || Object.keys(colleague).length > 0) {
+          await repositories.calls.update(activeCall.id, {
+            metadata: { ...(activeCall.metadata as Record<string, unknown> ?? {}), ...transcriber, ...colleague },
+          });
         }
       }
 

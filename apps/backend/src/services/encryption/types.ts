@@ -179,6 +179,34 @@ export type OpenTranscriptionSessionInput = {
 };
 
 /**
+ * What the keyless Xyne Colleague (apps/call-agent-backend colleague) needs for a call, none of which
+ * it can open: the call key for the media service, a grant for the encryption service, and one Ming
+ * session: its ticket for the egress proxy and its audio key for the media service.
+ */
+export type ColleagueSession = {
+  /** The call key, for the media service's pinned key (PROXY_MEDIA_CLIENT_KEYS). */
+  callKeyForMedia: string;
+  /** The encryption service's own, for the colleague's control, status and renew routes. */
+  colleagueGrant: string;
+  /** Ming's URL and key (`MING_TARGET`), the voice prompt and the stream's key K, for the egress proxy. */
+  gatewayTicket: string;
+  /** K, for the media service. */
+  mediaVoiceKey: string;
+};
+
+export type OpenColleagueSessionInput = {
+  workspaceId: string;
+  /** The call's room name (externalId), as for the `CALL` key. */
+  callId: string;
+  /** The colleague's LiveKit identity: control messages name it. */
+  identity: string;
+  /** Its voice: sealed into the ticket, never given to the colleague. */
+  prompt: string;
+  /** The egress proxy, which talks to Ming. */
+  proxyClient: { role: 'egress'; version: number };
+};
+
+/**
  * A call recording's storage key for one of its two pinned clients: the recorder (egress),
  * which encrypts what it uploads, and the stitch worker, which reads it back. `grant` opens
  * only with that client's pinned key (derived with the proxy lane's server key `keyVersion`).
@@ -687,6 +715,11 @@ export interface EncryptionProvider {
   sealCallStorageKey(input: SealCallStorageKeyInput): Promise<CallStorageKey>;
   /** Opens a call for the split transcription pipeline. */
   openTranscriptionSession(input: OpenTranscriptionSessionInput): Promise<TranscriptionSession>;
+  /**
+   * The keyless Xyne Colleague's session for a call: everything sealed for the service that opens
+   * it, so the backend relaying it and the colleague carrying it read none of it.
+   */
+  openColleagueSession(input: OpenColleagueSessionInput): Promise<ColleagueSession>;
   /**
    * A call recording's storage key for its recorder or stitch worker: one key per recording
    * under the workspace's storage key, created by the recorder's first request. The backend

@@ -447,6 +447,18 @@ export class CallService {
       // Swallow: late-joiner sync is best-effort.
     }
   }
+
+  /**
+   * A control of the call's voice agent (Xyne Colleague), through the backend: the agent holds no
+   * call key, so it can't read the call's own (end-to-end encrypted) data messages, and the backend
+   * sends the control to it alone.
+   */
+  async sendColleagueControl(
+    callId: string,
+    body: { agent: string; command: 'talk' | 'stop' | 'ask' | 'approve'; newControllerId?: string },
+  ): Promise<void> {
+    await apiInstance.post(`/calls/${callId}/colleague-control`, body);
+  }
   /**
    * Get or lazily create the call's collaborative notes canvas.
    * Every occurrence of a recurring series resolves to the same canvas.

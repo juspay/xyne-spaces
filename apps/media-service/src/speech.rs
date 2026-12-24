@@ -6,20 +6,41 @@ use crate::audio::{MAX_GAP, RATE, Stretch, samples_between, shift};
 use crate::vad::{CONTEXT, Memory, Silero, WINDOW};
 use anyhow::Result;
 
-/// The agent's VAD settings (python-agent config/env.py).
+/// The agent's VAD settings (python-agent config/env.py). One threshold for every profile: what
+/// counts as speech does not depend on who listens.
 const ACTIVATION: f32 = 0.45;
 const DEACTIVATION: f32 = ACTIVATION - 0.15;
-/// Shorter voiced runs (a breath, a click) are not sent: the recogniser turns them into phantom words.
-const MIN_SPEECH: usize = RATE * 3 / 10;
-const MIN_SILENCE: usize = RATE * 4 / 10;
 /// Speech starts this much before it is noticed.
 const PREFIX: usize = RATE / 2;
-/// Speech without a pause is cut here, so its text is never long in coming.
-const MAX_UTTERANCE: usize = RATE * 30;
+
+/// How speech is cut into pieces.
+pub struct Profile {
+    min_speech: usize,
+    min_silence: usize,
+    /// Speech without a pause is cut here.
+    max_utterance: usize,
+}
+
+/// The transcription agent's: short pieces, so each caption is never long in coming. Shorter voiced
+/// runs (a breath, a click) are not sent: the recogniser turns them into phantom words.
+pub const TRANSCRIBE: Profile = Profile {
+    min_speech: RATE * 3 / 10,
+    min_silence: RATE * 4 / 10,
+    max_utterance: RATE * 30,
+};
+
+/// Xyne Colleague's turns (python-agent colleague `COLLEAGUE_TURN_SILENCE_SECONDS`): the whole of
+/// what someone says to it, ended by a longer pause; a cough is not a turn.
+pub const TURN: Profile = Profile {
+    min_speech: RATE * 4 / 10,
+    min_silence: RATE * 9 / 10,
+    max_utterance: RATE * 60,
+};
 /// Audio decoded again before the part that matters, for the Opus decoder to settle.
 pub const WARM_UP: usize = RATE * 8 / 100;
 
 pub struct State {
+    profile: &'static Profile,
     /// Everything before this RTP timestamp has been through the VAD.
     position: u32,
     /// Where the last speech ended: the next one starts no earlier.
@@ -65,8 +86,9 @@ pub fn find(
 }
 
 impl State {
-    pub fn at(ts: u32) -> Self {
+    pub fn with(profile: &'static Profile, ts: u32) -> Self {
         Self {
+            profile,
             position: ts,
             quiet_since: ts,
             speech: None,
@@ -79,10 +101,15 @@ impl State {
         self.position
     }
 
+    /// Speech is going on now, long enough to be sent: a click or a cough isn't speaking.
+    pub fn speaking(&self) -> bool {
+        self.speaking_since().is_some()
+    }
+
     /// Where the speech in progress starts, once it is long enough to be sent.
     pub fn speaking_since(&self) -> Option<u32> {
         let speech = self.speech.as_ref()?;
-        (speech.voiced >= MIN_SPEECH).then_some(speech.start)
+        (speech.voiced >= self.profile.min_speech).then_some(speech.start)
     }
 
     /// The first packet the next search needs.
@@ -126,7 +153,7 @@ impl State {
             speech.silence += WINDOW;
         }
         let length = samples_between(speech.start, self.position);
-        (speech.silence >= MIN_SILENCE || length >= MAX_UTTERANCE as i64)
+        (speech.silence >= self.profile.min_silence || length >= self.profile.max_utterance as i64)
             .then(|| self.finish(0))
             .flatten()
     }
@@ -136,7 +163,7 @@ impl State {
     fn finish(&mut self, tail: usize) -> Option<Range> {
         self.quiet_since = self.position;
         let speech = self.speech.take()?;
-        (speech.voiced >= MIN_SPEECH).then(|| Range {
+        (speech.voiced >= self.profile.min_speech).then(|| Range {
             start: speech.start,
             end: shift(self.position, tail as i64),
         })

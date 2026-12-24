@@ -51,7 +51,7 @@ func gateway(t *testing.T, streams ...func(*websocket.Conn)) (service, func() []
 		}
 	}))
 	t.Cleanup(server.Close)
-	return service{url: server.URL}, func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(delivered) }
+	return service{URL: server.URL}, func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(delivered) }
 }
 
 type captioned struct {

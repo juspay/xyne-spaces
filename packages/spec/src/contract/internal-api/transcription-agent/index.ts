@@ -36,24 +36,40 @@ export const transcriptionAgent = route('/transcription-agent', {
     response: z.object({ success: z.literal(true), message: z.string() }),
   },
   /**
-   * The call for an agent job, before it joins the room (`publicKey`, `dispatchId`). The agent carries
-   * the answer and opens none of it: the call key for the media service, the recogniser for the
-   * egress proxy, and the encryption service's own grant. Every answer after the call lookup is
-   * `Cache-Control: no-store`.
+   * The call for an agent job, before it joins the room (`publicKey`, `dispatchId`; the keyless Xyne
+   * Colleague also `identity`). The agent carries the answer and opens none of it: for the
+   * transcriber the call key for the media service, the recogniser for the egress proxy, and the
+   * encryption service's own grant; for the colleague, its own (below). Every answer after the call
+   * lookup is `Cache-Control: no-store`.
    */
   session: {
     method: 'POST',
     path: '/:callId/session',
     params: callId,
     body: z.unknown(),
-    response: z.object({
-      success: z.literal(true),
-      encrypted: z.boolean(),
-      /** Sent back as `x-agent-session` with every later request for this call; without it they are 403. */
-      sessionToken: z.string(),
-      mediaKey: z.string(),
-      sttTarget: z.string(),
-      grant: z.string(),
-    }),
+    response: z.union([
+      z.object({
+        success: z.literal(true),
+        encrypted: z.boolean(),
+        /** Sent back as `x-agent-session` with every later request for this call; without it they are 403. */
+        sessionToken: z.string(),
+        mediaKey: z.string(),
+        sttTarget: z.string(),
+        grant: z.string(),
+      }).strict(),
+      /**
+       * The keyless Xyne Colleague's: the call key for the media service, the encryption service's own
+       * grant, and one Ming session (its ticket for the egress proxy, its audio key for the media
+       * service). No session token: it calls none of the transcriber's routes.
+       */
+      z.object({
+        success: z.literal(true),
+        encrypted: z.boolean(),
+        callKeyForMedia: z.string(),
+        colleagueGrant: z.string(),
+        gatewayTicket: z.string(),
+        mediaVoiceKey: z.string(),
+      }).strict(),
+    ]),
   },
 });

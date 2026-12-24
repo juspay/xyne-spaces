@@ -1,5 +1,6 @@
 //! The service's own key and the call's: opening the call key the encryption service encrypted to
-//! this service, LiveKit's frame encryption, and the sealed hop to the egress gateway.
+//! this service, LiveKit's frame encryption, and the sealed hop to the egress gateway. For Xyne
+//! Colleague also its voice key K, which only this service and the gateway hold.
 
 use aes_gcm::aead::consts::U12;
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
@@ -77,6 +78,37 @@ impl Transit {
         Ok(CallKey::new(secret))
     }
 
+    /// Xyne Colleague's voice key: the encryption service's `<version>.base64(iv ‖ ct ‖ tag)` of
+    /// `{exp, callId, streamId, key}` under the `voice-key/v1` sibling of the transit key, refused
+    /// for any other call or once expired.
+    pub fn open_voice_key(&self, call_id: &str, value: &str, now_ms: u64) -> Result<VoiceKey> {
+        let (version, data) = value
+            .split_once('.')
+            .context("the voice key is malformed")?;
+        let server = self
+            .servers
+            .get(&version.parse()?)
+            .with_context(|| format!("server key {version} is not pinned"))?;
+        let key = self.derive(server, &[&self.point(), server], b"voice-key/v1")?;
+        let plain = open(&key, &unb64(data)?, b"").context("the voice key does not open")?;
+        let payload: serde_json::Value = serde_json::from_slice(&plain)?;
+        ensure!(
+            payload["callId"] == call_id,
+            "the voice key is for another call"
+        );
+        ensure!(
+            payload["exp"].as_u64().is_some_and(|exp| exp > now_ms),
+            "the voice key has expired"
+        );
+        let stream_id = payload["streamId"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .context("the voice key has no stream")?;
+        let k = unb64(payload["key"].as_str().context("the voice key is empty")?)?;
+        ensure!(k.len() == 32, "the voice key is not 32 bytes");
+        Ok(VoiceKey::new(call_id, stream_id, &k))
+    }
+
     fn point(&self) -> Vec<u8> {
         let point = self.secret.public_key().to_encoded_point(false);
         point.as_bytes().to_vec()
@@ -85,6 +117,11 @@ impl Transit {
     /// The transit scheme (encryption service `transit_keys.rs`): HKDF-SHA256 of the ECDH secret,
     /// salted with the client's and the server's points.
     fn agree(&self, peer: &[u8], salt: &[&[u8]; 2]) -> Result<[u8; 32]> {
+        self.derive(peer, salt, b"transit/v1")
+    }
+
+    /// The same ECDH and salt, for one purpose named by `info`.
+    fn derive(&self, peer: &[u8], salt: &[&[u8]; 2], info: &[u8]) -> Result<[u8; 32]> {
         let shared = p256::ecdh::diffie_hellman(
             self.secret.to_nonzero_scalar(),
             PublicKey::from_sec1_bytes(peer)
@@ -93,7 +130,7 @@ impl Transit {
         );
         let mut key = [0; 32];
         Hkdf::<Sha256>::new(Some(&salt.concat()), shared.raw_secret_bytes())
-            .expand(b"transit/v1", &mut key)
+            .expand(info, &mut key)
             .expect("32 bytes is a valid HKDF length");
         Ok(key)
     }
@@ -134,6 +171,66 @@ impl CallKey {
             )
             .map_err(|_| anyhow!("frame does not authenticate"))?;
         Ok([toc, &plain].concat())
+    }
+
+    /// An Opus packet as a LiveKit client sends it: the TOC byte in clear and as AAD, the rest
+    /// encrypted, then the IV, its length and key index 0 (the shared key's).
+    pub fn seal_frame(&self, opus: &[u8]) -> Vec<u8> {
+        let (toc, rest) = opus.split_at(1.min(opus.len()));
+        let iv = Aes128Gcm::generate_nonce(&mut OsRng);
+        let sealed = self
+            .frames
+            .encrypt(
+                &iv,
+                Payload {
+                    msg: rest,
+                    aad: toc,
+                },
+            )
+            .expect("aes-gcm seal");
+        [toc, &sealed, &iv, &[IV as u8, 0]].concat()
+    }
+}
+
+/// One Ming session's audio keys (HKDF of K, one per direction) and what each chunk is bound to:
+/// the gateway's `voice.rs` derives the same.
+pub struct VoiceKey {
+    pub stream_id: String,
+    call_id: String,
+    audio_in: [u8; 32],
+    audio_out: [u8; 32],
+}
+
+impl VoiceKey {
+    pub fn new(call_id: &str, stream_id: &str, k: &[u8]) -> Self {
+        let direction = |info: &[u8]| {
+            let mut key = [0; 32];
+            Hkdf::<Sha256>::new(None, k)
+                .expand(info, &mut key)
+                .expect("32 bytes is a valid HKDF length");
+            key
+        };
+        Self {
+            stream_id: stream_id.into(),
+            call_id: call_id.into(),
+            audio_in: direction(b"voice-in/v1"),
+            audio_out: direction(b"voice-out/v1"),
+        }
+    }
+
+    fn aad(&self, info: &str, seq: u64) -> Vec<u8> {
+        format!("{info}|{}|{}|{seq}", self.call_id, self.stream_id).into_bytes()
+    }
+
+    /// A chunk of the controller's audio for the gateway.
+    pub fn seal_in(&self, seq: u64, pcm: &[u8]) -> Vec<u8> {
+        seal(&self.audio_in, pcm, &self.aad("voice-in/v1", seq))
+    }
+
+    /// A chunk of Ming's audio from the gateway.
+    pub fn open_out(&self, seq: u64, sealed: &[u8]) -> Result<Vec<u8>> {
+        open(&self.audio_out, sealed, &self.aad("voice-out/v1", seq))
+            .context("the reply chunk is not this stream's")
     }
 }
 
