@@ -199,6 +199,20 @@ describe("redisWorkerConfig", () => {
     expect(cfg?.refreshScript).toContain("redis.call('GET', KEYS[1])");
   });
 
+  it("leaves TLS off when REDIS_TLS is false", () => {
+    const cfg = redisWorkerConfig({ REDIS_HOST: "redis.internal", REDIS_TLS: "false" });
+    expect(cfg?.options).not.toHaveProperty("tls");
+  });
+
+  it("hands the worker thread the IAM login instead of a password", () => {
+    const tlsCa = Buffer.from("-----BEGIN CERTIFICATE-----").toString("base64");
+    const env = { REDIS_HOST: "redis.internal", REDIS_PASSWORD: "p", REDIS_IAM_AUTH: "true", REDIS_TLS_CA: tlsCa };
+    const cfg = redisWorkerConfig(env);
+    expect(cfg?.iam).toMatchObject({ tlsCa });
+    expect(cfg?.options).not.toHaveProperty("password");
+    expect(() => structuredClone(cfg)).not.toThrow();
+  });
+
   it("refreshes the alive key well inside its own TTL", () => {
     expect(POD_ALIVE_REFRESH_INTERVAL_MS * 3).toBeLessThan(POD_ALIVE_TTL_SECONDS * 1_000);
     expect(OWNERSHIP_REFRESH_INTERVAL_MS * 3).toBeLessThan(OWNERSHIP_TTL_SECONDS * 1_000);

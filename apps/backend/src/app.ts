@@ -13,6 +13,7 @@ import { websocketService } from '@/services/websocketService';
 import { redisService } from '@/services/redisService';
 import { superpositionClient } from '@/services/superpositionClient';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
+import { registerQueueMetrics } from '@/services/otel/queueMetrics';
 // Side-effect import: boots the self-serve Slack migration workers when RUN_SLACK_MIGRATION_WORKERS
 // is set (previously pulled in via the now-removed /api/migration router).
 // DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
@@ -136,6 +137,7 @@ export class App {
   public async listen(): Promise<void> {
     // Initialize metrics
     initializeOpenTelemetry();
+    registerQueueMetrics();
 
     // Phase 2 Optimization: Parallelize initialization in TEST environment only
     const isTestEnv = config.isTestEnv;
