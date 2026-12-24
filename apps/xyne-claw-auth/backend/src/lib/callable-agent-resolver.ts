@@ -19,16 +19,21 @@
  */
 import type { Prisma } from "@prisma/client";
 import type { AppPrismaClient } from "../db.js";
-import { parseToolsConfig, stripPlatformConfigKeys } from "xyne-claw-shared";
+import { isAgentInvocableBy, parseToolsConfig, stripPlatformConfigKeys } from "xyne-claw-shared";
 import { resolveAgentProviderConfigs, type ProviderConfig } from "./agent-provider-config.js";
 import { resolveCustomSubagentsForRun, type CustomSubagentSpec } from "./subagent-resolver.js";
 import { createLogger } from "../logger.js";
+import { isAgentRunUser } from "./agent-owned-run.js";
 import { isOrgAdmin } from "../middleware/agent-acl.js";
 
 const log = createLogger("callable-agent-resolver");
 
 export type DelegationIdentityMode = "user" | "callee_app";
 export type DelegationTier = "standard" | "orchestrator";
+
+function mayInvoke(callee: { config: Prisma.JsonValue }, runningUserId?: string): boolean {
+  return isAgentRunUser(runningUserId) || isAgentInvocableBy(callee.config as Record<string, unknown> | null, runningUserId);
+}
 
 export function visibleAgentWhereForRunningUser(
   runningUserId?: string,
@@ -208,7 +213,7 @@ export async function resolveCallableAgentsForRun(
   const specs: CallableAgentSpec[] = [];
   for (const g of grants) {
     const callee = byId.get(g.calleeAgentId);
-    if (!callee) continue;
+    if (!callee || !mayInvoke(callee, opts.runningUserId)) continue;
     if (callee.id === callerAgentId) continue; // no self-delegation grant
     if (!visibleIds.has(callee.id)) {
       log.info(`[a2a] callee ${callee.slug} not visible to user ${opts.runningUserId ?? "anonymous"} — dropped`);
@@ -249,7 +254,7 @@ export async function resolveOrchestratorCallableAgentsForRun(
       NOT: { id: callerAgentId },
       ...visibilityBase,
     },
-    select: { id: true, slug: true, name: true, description: true },
+    select: { id: true, slug: true, name: true, description: true, config: true },
     orderBy: { name: "asc" },
   });
 
@@ -269,16 +274,18 @@ export async function resolveOrchestratorCallableAgentsForRun(
           NOT: { id: callerAgentId },
           ...visibilityBase,
         },
-        select: { id: true, slug: true, name: true, description: true },
+        select: { id: true, slug: true, name: true, description: true, config: true },
         orderBy: { name: "asc" },
       })
     : [];
 
   const bySlug = new Map<string, CallableAgentLightSpec>();
   for (const callee of globalCallees) {
+    if (!mayInvoke(callee, opts.runningUserId)) continue;
     bySlug.set(callee.slug, toLightweightCallableAgentSpec(callee, "user"));
   }
   for (const callee of grantedCallees) {
+    if (!mayInvoke(callee, opts.runningUserId)) continue;
     const mode = grantByCalleeId.get(callee.id) === "callee_app" ? "callee_app" : "user";
     bySlug.set(callee.slug, toLightweightCallableAgentSpec(callee, mode));
   }
@@ -320,7 +327,7 @@ export async function resolveCallableAgentSpecForOrchestratorCall(
     },
     select: { id: true },
   });
-  if (!visible) return { error: "Callee is not visible to the running user", status: 403 };
+  if (!visible || !mayInvoke(callee, args.userId)) return { error: "Callee is not visible to the running user", status: 403 };
 
   if (callee.scope === "global") {
     return { spec: await hydrateCallableAgentSpec(prisma, callee, "user"), callerOrgId: caller.orgId };

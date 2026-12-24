@@ -7,6 +7,7 @@ import type { SpacesEvent } from "../lib/spaces-delegation.js";
 import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { agentPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { prisma } from "../db.js";
+import { agentRunConversationId, isAgentRunUser } from "../lib/agent-owned-run.js";
 import { getSession, setSession, type SessionContext } from "../lib/session-context.js";
 import { getRecoveryContextForSession } from "../queue/run-recovery-worker.js";
 import type { Request, Response } from "express";
@@ -37,29 +38,58 @@ export async function automationPrincipal(body: Record<string, unknown>, agentSl
 }
 
 /**
- * The context a /result settles. The session the run token names first; when that session was
- * never registered (a /goal refire mints a fresh sessionId), one built from that session's own
- * AgentRun row: its person, agent, conversation and channel. No row, no context: a run token
- * settles only its own run, never a conversation the body names.
+ * Check the registered session or retry against the run principal and its row. A /goal
+ * continuation with a fresh session gets its context from the row. Null refuses settlement.
+ * Undefined lets a verified run with no conversation settle via its stored callback.
  */
-export async function resolveResultContext(sessionId: string): Promise<SessionContext | null> {
-  if (!sessionId) return null;
-  const registered = (await getSession(sessionId)) ?? (await getRecoveryContextForSession(sessionId));
-  if (registered) return registered;
+export async function resolveResultContext(sessionId: string): Promise<SessionContext | null | undefined> {
   const p = currentPrincipal();
-  if (p?.kind !== "run" || p.sessionId !== sessionId || !p.orgId) return null;
-  const run = await prisma.agentRun.findUnique({
-    where: { sessionId },
-    select: { userId: true, orgId: true, agentSlug: true, conversationId: true, channelId: true, workspaceId: true, task: true },
-  });
-  if (!run?.conversationId || run.orgId !== p.orgId || !p.ids.includes(run.userId)) {
-    log.warn(`[webhook/result] no context for session ${sessionId}: not registered and no run row of the token's run`);
-    return null;
+  if (!sessionId || p?.kind !== "run" || p.sessionId !== sessionId || !p.orgId) return null;
+  const registered: SessionContext | null = (await getSession(sessionId)) ?? (await getRecoveryContextForSession(sessionId));
+  const agentSlug = p.agentSlug ?? "assistant";
+  if (registered) {
+    const owner = registered.responseMode === "approval" ? registered.mentionedUserId : registered.senderId;
+    if (!p.ids.includes(owner) || (registered.targetUserId != null && !p.ids.includes(registered.targetUserId))) return null;
+    if (registered.agentSlug !== agentSlug || (registered.agentOrgId != null && registered.agentOrgId !== p.orgId)) return null;
   }
+
+  // Look up the token's session before applying the owner check. A callback can precede the row.
+  const run = await runAs(servicePrincipal("run-lookup"), () => prisma.agentRun.findUnique({
+    where: { sessionId },
+    select: {
+      userId: true, orgId: true, agentSlug: true, conversationId: true, channelId: true, workspaceId: true, task: true,
+      triggerSource: true, scheduledJobId: true, canvasConversationId: true,
+    },
+  }));
+  if (run && (run.orgId !== p.orgId || !p.ids.includes(run.userId) || run.agentSlug !== agentSlug)) return null;
+  if (!registered && !run) return null;
   const agent = await prisma.agent.findUnique({
-    where: { orgId_slug: { orgId: run.orgId, slug: run.agentSlug } },
+    where: { orgId_slug: { orgId: p.orgId, slug: agentSlug } },
     select: { id: true, spacesAppId: true, spacesAppUserId: true },
   });
+  if (registered) {
+    if (registered.agentId && registered.agentId !== agent?.id) return null;
+    if (registered.bot?.clawAgentId && registered.bot.clawAgentId !== agent?.id) return null;
+    if (run && registered.conversationId !== (run.conversationId ?? "")) {
+      // Forwarded agent automations keep the delivery thread for the queue. Each attempt
+      // runs in its own session's conversation. A desk canvas also has a stored binding.
+      if (run.triggerSource === "automation" && isAgentRunUser(p.userId) && (registered.resultForwardUrl || registered.externalResultCallback)) {
+        if (run.conversationId !== agentRunConversationId(sessionId)) return null;
+        if (run.canvasConversationId && registered.conversationId !== run.canvasConversationId) return null;
+      } else if (registered.triggerSource === "proactivity" && registered.resultForwardUrl && registered.suppressThreadReply) {
+        // Proactive drafts use the run conversation as their trace and keep the room for delivery.
+        if (!run.conversationId?.startsWith("proactivity_") || run.conversationId !== registered.traceId) return null;
+      } else if (run.scheduledJobId && run.conversationId?.startsWith(`scheduled_${run.scheduledJobId}_`)) {
+        // A scheduled fire has a one-shot conversation and may deliver to its job's thread.
+        const job = await prisma.scheduledJob.findUnique({ where: { id: run.scheduledJobId }, select: { conversationId: true } });
+        if (!job?.conversationId || registered.conversationId !== job.conversationId) return null;
+      } else {
+        return null;
+      }
+    }
+    return registered;
+  }
+  if (!run?.conversationId) return undefined;
   const ctx: SessionContext = {
     mentionedUserId: run.userId,
     senderId: run.userId,

@@ -1032,11 +1032,6 @@ router.post("/:id/trigger", requireService("xyne-spaces"), asyncHandler(async (r
     (ticketPayload?.["channelId"] as string | undefined) ??
     targetChannelId ?? "";
 
-  const senderId =
-    (triggerPayload?.["authorId"] as string | undefined) ??
-    (requesterPayload?.["email"] as string | undefined) ??
-    userId;
-
   const senderName =
     (authorPayload?.["name"] as string | undefined) ??
     (requesterPayload?.["name"] as string | undefined) ??
@@ -1131,7 +1126,7 @@ router.post("/:id/trigger", requireService("xyne-spaces"), asyncHandler(async (r
       if (entryAgentRecord && entryBot) {
         const sessionContext: SessionContext = {
           mentionedUserId: entryBot.botUserId || userId,
-          senderId, senderName, channelId,
+          senderId: effectiveUserId, senderName, channelId,
           channelName: channelId, conversationId,
           task, agentSlug: entryAgentSlug,
           agentId: entryAgentRecord.id,

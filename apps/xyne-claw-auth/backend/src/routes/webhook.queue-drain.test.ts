@@ -9,6 +9,7 @@ const m = vi.hoisted(() => ({
   redis: new Map<string, string>(),
   queue: [] as Array<Record<string, unknown>>,
   released: 0,
+  finalize: vi.fn(async () => undefined),
   posted: [] as Array<{ markdownText: string; metadata?: Record<string, any> }>,
   forwarded: [] as Array<{ url: string; body: Record<string, unknown> }>,
   as: [] as unknown[],
@@ -70,7 +71,7 @@ vi.mock("../repositories/index.js", () => ({
   userRepository: {},
   userAgentConfigRepository: {},
   agentShareRepository: {},
-  agentRunRepository: {},
+  agentRunRepository: { finalize: m.finalize },
   chatMessageRepository: {},
   agentChainWorkflowRepository: {},
   activeGoalRepository: {},
@@ -122,7 +123,7 @@ vi.mock("./tools.js", () => ({ buildAvailableToolsCatalog: vi.fn(() => ({})) }))
 vi.mock("../services/storageService.js", () => ({ gcsService: {} }));
 
 
-const { drainNextQueued } = await import("./webhook.js");
+const { drainNextQueued, handleRunResult } = await import("./webhook.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { agentRunConversationId } = await import("../lib/agent-owned-run.js");
 
@@ -142,6 +143,16 @@ const drain = () =>
 
 beforeEach(() => {
   Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], dispatched: [], as: [], startAnswer: null });
+});
+
+it("settles and drains only a matching result context", async () => {
+  m.redis.set("session:s-a", JSON.stringify({ agentSlug: "helper", conversationId: THREAD, senderId: "user-b", responseMode: "conversation" }));
+  m.queue = [mention()];
+  await runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" },
+    () => handleRunResult({ sessionId: "s-a", status: "completed", conversationId: THREAD, agentSlug: "helper" }));
+  expect(m.finalize).not.toHaveBeenCalled();
+  expect(m.queue).toHaveLength(1);
+  expect(m.released).toBe(0);
 });
 
 describe("a mention that waited", () => {

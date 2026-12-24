@@ -1479,7 +1479,8 @@ router.post(
       // decision 2026-07-14): delegation exercises the callee's provider
       // credentials/quota, so the callee owner is always consulted, even for
       // grants created by org admins.
-      const autoApprove = !!caller.ownerUserId && caller.ownerUserId === callee.ownerUserId;
+      const requester = principalOf(req);
+      const autoApprove = isSelf(requester, caller.ownerUserId) && isSelf(requester, callee.ownerUserId);
       if (!autoApprove && reason.length < 3) {
         res.status(400).json({ success: false, error: "requestReason is required when delegating to an agent owned by someone else" });
         return;

@@ -1,6 +1,8 @@
+import { randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const store = vi.hoisted(() => new Map<string, { value: string; ttl: number }>());
+vi.mock("../config.js", () => ({ CONFIG: { actionSigningKey: randomBytes(32) } }));
 vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
@@ -62,6 +64,18 @@ describe("a run's kept token", () => {
     expect(await runClawUserToken("run-1", "su-2", "ws-1")).toBeUndefined();
     expect(await runClawUserToken("run-1", "su-1", "ws-2")).toBeUndefined();
     expect(await runClawUserToken("run-2", "su-1", "ws-1")).toBeUndefined();
+  });
+
+  it("accepts only the original token under the run that kept it", async () => {
+    const token = userToken("su-1");
+    await rememberRunClawUserToken("run-1", token);
+    const entry = store.get("claw:run-user-token:run-1")!;
+    store.set("claw:run-user-token:run-2", entry);
+    expect(await runClawUserToken("run-2", "su-1", "ws-1")).toBeUndefined();
+    for (const value of [token, entry.value + "x"]) {
+      store.set("claw:run-user-token:run-1", { ...entry, value });
+      expect(await runClawUserToken("run-1", "su-1", "ws-1")).toBeUndefined();
+    }
   });
 
   it("is kept once expired, but not when absent or not a token", async () => {

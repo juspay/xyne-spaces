@@ -1,4 +1,6 @@
 import { buildAgentCardFlow, buildAgentSummaryFlow, hashSkillContent, MAX_AGENT_LIST_CARDS, withSpacesAppId, type AgentIdentity, type FlowDefinition } from "xyne-claw-shared";
+import { currentPrincipal, isPerson } from "../acl/principal.js";
+import { agentVisibleToUser } from "../repositories/agentRepository.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { agentRepository } from "../repositories/index.js";
@@ -48,12 +50,18 @@ export interface AgentCardIdentity {
   spacesAppId: string | undefined;
 }
 
+function visibleAgents(id: AgentCardIdentity) {
+  const p = currentPrincipal();
+  const ids = isPerson(p) && p.ids.includes(id.userId) ? p.ids : [id.userId];
+  return { orgId: id.orgId, ...agentVisibleToUser(ids) };
+}
+
 export async function renderAgentProfileCard(
   targetSlug: string,
   id: AgentCardIdentity,
   target: FlowCardTarget,
 ): Promise<FlowDefinition | null> {
-  const row = await agentRepository.findBySlug(targetSlug, id.orgId);
+  const row = await prisma.agent.findFirst({ where: { ...visibleAgents(id), slug: targetSlug } });
   if (!row) {
     log.info(`[agent-card] profile card skipped — no agent "${targetSlug}" in org ${id.orgId}`);
     return null;
@@ -88,11 +96,12 @@ export async function renderAgentSummaryCard(
   id: AgentCardIdentity,
   target: FlowCardTarget,
 ): Promise<FlowDefinition | null> {
+  const where = { ...visibleAgents(id), enabled: true };
   const [total, globalCount, sampleAgents] = await Promise.all([
-    prisma.agent.count({ where: { orgId: id.orgId, enabled: true } }),
-    prisma.agent.count({ where: { orgId: id.orgId, enabled: true, scope: "global" } }),
+    prisma.agent.count({ where }),
+    prisma.agent.count({ where: { ...where, scope: "global" } }),
     prisma.agent.findMany({
-      where: { orgId: id.orgId, enabled: true },
+      where,
       select: { slug: true, name: true, description: true },
       orderBy: { name: "asc" },
       take: AGENT_SUMMARY_SAMPLE,
@@ -139,7 +148,7 @@ export async function renderAgentProfileListCard(
 
   const rows = [];
   for (const slug of capped) {
-    const row = await agentRepository.findBySlug(slug, id.orgId);
+    const row = await prisma.agent.findFirst({ where: { ...visibleAgents(id), slug } });
     if (!row) {
       log.info(`[agent-card] list row skipped — no agent "${slug}" in org ${id.orgId}`);
       continue;

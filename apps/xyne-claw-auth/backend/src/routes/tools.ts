@@ -7,16 +7,18 @@ import { isPerson, isPersonInOrg, principalOf } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
 
 import { createLogger } from "../logger.js";
+import { requestWorkspaceHint } from "../lib/spaces-db.js";
 import { isVisibleInOrg } from "../lib/connector-visibility.js";
 import { gatewayCatalogSource, gatewayToolSelectionKey } from "../mcpgateway/key-format.js";
 import { requiresGatewayToolApproval } from "../mcpgateway/tool-approval.js";
 const log = createLogger("tools");
 
 const router = Router();
-const DEFAULT_GATEWAY_TENANT = process.env.ALLOWED_TENANTS
+const gatewayTenants = process.env.ALLOWED_TENANTS
   ?.split(",")
   .map((tenant) => tenant.trim())
-  .find((tenant) => tenant.length > 0);
+  .filter((tenant) => tenant.length > 0);
+const DEFAULT_GATEWAY_TENANT = gatewayTenants?.length === 1 ? gatewayTenants[0] : undefined;
 
 type CustomSubagentRow = {
   name: string;
@@ -382,7 +384,7 @@ export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefi
     // selectable like other integrations, but runtime execution is routed via
     // gateway instead of local MCP adapters.
     if (gatewayTenant) {
-      let gatewayRows = await prisma.serviceRegistry.findMany({
+      const gatewayRows = await prisma.serviceRegistry.findMany({
         where: { tenantUniqueId: gatewayTenant },
         select: {
           serviceName: true,
@@ -391,32 +393,6 @@ export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefi
         },
         orderBy: [{ serviceName: "asc" }],
       });
-
-      // Local-dev safety net: if the authenticated workspace tenant has no
-      // gateway rows but a default tenant is configured, fall back so the UI
-      // can still discover registered gateway tools.
-      if (
-        gatewayRows.length === 0
-        && tenantUniqueId
-        && DEFAULT_GATEWAY_TENANT
-        && tenantUniqueId !== DEFAULT_GATEWAY_TENANT
-        && process.env.NODE_ENV !== "production"
-      ) {
-        gatewayRows = await prisma.serviceRegistry.findMany({
-          where: { tenantUniqueId: DEFAULT_GATEWAY_TENANT },
-          select: {
-            serviceName: true,
-            backendId: true,
-            tools: true,
-          },
-          orderBy: [{ serviceName: "asc" }],
-        });
-        if (gatewayRows.length > 0) {
-          console.warn(
-            `[tools] using default gateway tenant (${DEFAULT_GATEWAY_TENANT}) as fallback for workspace tenant ${tenantUniqueId}`,
-          );
-        }
-      }
 
       for (const row of gatewayRows) {
         const source = gatewayCatalogSource(row.serviceName, row.backendId);
@@ -506,7 +482,7 @@ router.get("/available", guard({ who: ["user"], check: org.member }), asyncHandl
   const orgId = isPerson(p) ? p.orgId : undefined;
   if (!orgId) throw badRequest("orgId is required");
 
-  const tenantUniqueId = (req as Request & { user?: { workspaceId?: string } }).user?.workspaceId;
+  const tenantUniqueId = requestWorkspaceHint(req);
   const catalog = await buildAvailableToolsCatalog(tenantUniqueId, orgId);
   ok(res, catalog);
 }));

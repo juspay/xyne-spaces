@@ -3229,11 +3229,6 @@ export interface RunResultPayload {
 export async function handleRunResult(payload: RunResultPayload): Promise<void> {
   const sessionId = payload.sessionId ?? "";
 
-  // Free the twin concurrency slot on ANY terminal callback (completed /
-  // failed). Cheap no-op ZREM for non-twin sessions; the limiter's
-  // TTL prune is the backstop when a callback never arrives.
-  if (sessionId) void releaseTwinSlot(sessionId);
-
   // ── Mid-run message queue: this /result is the END of the active run for
   // this conversation. On EVERY exit path below (success, empty, failed, early
   // return, thrown error) the `finally` drains the next queued message or
@@ -3247,8 +3242,8 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
   // logical run id. Capture the root returned by recovery settlement and use
   // it only for the external callback identity.
   let externalCallbackSessionId = sessionId;
-  let resultConversationId = payload.conversationId ?? "";
-  let resultAgentSlug = payload.agentSlug ?? "";
+  let resultConversationId = "";
+  let resultAgentSlug = "";
   // Per-user twin FIFO scope for the finalizer's drain. MUST be declared at THIS
   // scope (not inside the try) so the approval-mode early return — the twin case —
   // still drains the right owner's queue in the finally. Empty for non-twin.
@@ -3256,6 +3251,9 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
   let dedupReleaseConversationId = "";
   let dedupReleaseAgentSlug = "";
   try {
+    const resolved = await resolveResultContext(sessionId);
+    if (resolved === null) return;
+    void releaseTwinSlot(sessionId);
     if (sessionId && payload.status === "failed" && payload.error === "sse stream broken") {
       const existingRun = await agentRunRepository.findBySessionId(sessionId).catch(() => null);
       if (existingRun && existingRun.status !== "running") {
@@ -3265,15 +3263,9 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       }
     }
 
-    let ctx = await resolveResultContext(sessionId);
-    if (!ctx) {
-      // Nothing of this run's to settle: never drain or release a queue the body named.
-      resultConversationId = "";
-      resultAgentSlug = "";
-    }
-    ctx = await ensureSessionContextOrg(ctx, sessionId);
-    resultConversationId = ctx?.conversationId ?? resultConversationId;
-    resultAgentSlug = ctx?.agentSlug ?? resultAgentSlug;
+    const ctx = await ensureSessionContextOrg(resolved ?? null, sessionId);
+    resultConversationId = ctx?.conversationId ?? "";
+    resultAgentSlug = ctx?.agentSlug ?? "";
     // Twin runs are drained per-owner (mentionedUserId = the twin owner). Only
     // digital-twin uses a user-scoped queue; everything else stays unscoped.
     resultUserScope = ctx?.agentSlug === "digital-twin" ? (ctx?.mentionedUserId ?? "") : "";
