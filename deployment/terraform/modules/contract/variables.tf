@@ -148,6 +148,7 @@ variable "managed_redis" {
     port     = number
     tls      = bool
     iam_auth = optional(bool, false)
+    tls_ca   = optional(string, "")
   })
   default = null
 }

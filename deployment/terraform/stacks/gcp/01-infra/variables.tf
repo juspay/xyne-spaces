@@ -358,7 +358,7 @@ variable "redis_tls" {
 }
 
 variable "redis_engine" {
-  description = "Managed Redis engine: redis (Memorystore for Redis, password auth) or valkey (Memorystore for Valkey, IAM auth)."
+  description = "Managed Redis engine: redis (password auth) or valkey (IAM auth)."
   type        = string
   default     = "redis"
 

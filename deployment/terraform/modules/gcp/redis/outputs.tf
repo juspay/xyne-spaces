@@ -16,12 +16,14 @@ output "redis" {
     port     = local.valkey_primary.port
     tls      = true
     iam_auth = true
+    tls_ca   = base64encode(join("\n", flatten(google_memorystore_instance.this[0].managed_server_ca[*].ca_certs[*].certificates)))
     } : {
     mode     = "managed"
     host     = google_redis_instance.this[0].host
     port     = google_redis_instance.this[0].port
     tls      = var.tls
     iam_auth = false
+    tls_ca   = ""
   }
 }
 
@@ -31,7 +33,7 @@ output "redis_auth" {
   sensitive = true
 }
 
-# Memorystore for Redis CA certificates; empty for valkey.
+# Redis CA certificates; for valkey they are redis.tls_ca.
 output "server_ca_certs" {
   value = var.engine == "valkey" ? [] : [for c in google_redis_instance.this[0].server_ca_certs : c.cert]
 }

@@ -4,12 +4,14 @@ import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { retryForever } from '@/utils/retry';
 
-// Memorystore for Valkey IAM auth: every client, including Bull's, connects with a fresh access token.
+// Valkey IAM auth: every client, including Bull's, connects with a fresh access token
+// over verified TLS, whatever username, password and TLS options it was given.
 if (config.redis.iamAuth) {
   installRedisIamAuth(Redis, {
+    tlsCa: config.redis.tlsCa,
     onTokenError: (error) => logger.error('[redis] failed to fetch IAM access token', { message: error.message }),
   });
-  logger.info('[redis] auth: IAM access token (Memorystore for Valkey)');
+  logger.info('[redis] auth: IAM access token (Valkey)');
   if (config.redis.password) logger.warn('[redis] REDIS_PASSWORD is ignored while REDIS_IAM_AUTH=true');
 }
 

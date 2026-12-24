@@ -18,6 +18,7 @@ export function redisConnectionOptions(env: NodeJS.ProcessEnv = process.env): Re
       tls: env["REDIS_TLS"] === "true" || env["REDIS_TLS"] === "1",
       password: env["REDIS_PASSWORD"],
       iamAuth: env["REDIS_IAM_AUTH"] === "true",
+      tlsCa: env["REDIS_TLS_CA"],
     },
     Redis,
     log,

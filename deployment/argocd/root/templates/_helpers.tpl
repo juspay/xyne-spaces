@@ -284,6 +284,9 @@ REDIS_HOST: {{ include "xyne-root.redisHost" .root | quote }}
 REDIS_PORT: {{ $r.port | default 6379 | toString | quote }}
 REDIS_TLS: {{ ternary "true" "false" ($r.tls | default false) | quote }}
 REDIS_IAM_AUTH: {{ ternary "true" "false" ($r.iamAuth | default false) | quote }}
+{{- if $r.iamAuth }}
+REDIS_TLS_CA: {{ $r.tlsCa | default "" | quote }}
+{{- end }}
 {{- end }}
 
 {{- define "xyne-root.publicUrl" -}}
@@ -567,9 +570,12 @@ pdb:
 
 {{- define "xyne-root.appValues.xyne-claw-mcp-service" -}}
 {{- $root := .root }}
-{{- $v := include "xyne-root.appBase" (dict "root" $root "xyneImage" true "pool" "general") | fromYaml }}
+{{- $v := include "xyne-root.appBase" (dict "root" $root "xyneImage" true "pool" "general" "identity" "clawMcp") | fromYaml }}
 {{- $env := dict "SPACES_BACKEND_URL" "http://xyne-backend" "XYNE_CLAW_AUTH_URL" "http://xyne-claw-auth:3003" "PUBLIC_SPACES_URL" (include "xyne-root.publicUrl" $root) }}
 {{- $env = mergeOverwrite $env (include "xyne-root.otelEnv" (dict "root" $root) | fromYaml) }}
+{{- if $root.Values.infra.redis.iamAuth }}
+{{- $env = mergeOverwrite $env (include "xyne-root.redisEnv" (dict "root" $root) | fromYaml) }}
+{{- end }}
 {{- $_ := set $v "env" $env }}
 {{- toYaml $v }}
 {{- end }}

@@ -26,9 +26,10 @@ variable "buckets" {
   default = {}
 }
 
-variable "redis_iam" {
-  type    = bool
-  default = false
+variable "redis_instance" {
+  description = "Full name of the Valkey instance the workloads log in to; empty without IAM auth."
+  type        = string
+  default     = ""
 }
 
 variable "signing_identities" {

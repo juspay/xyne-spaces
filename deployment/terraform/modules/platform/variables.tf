@@ -109,6 +109,7 @@ variable "redis" {
     port     = number
     tls      = bool
     iam_auth = optional(bool, false)
+    tls_ca   = optional(string, "")
   })
 
   validation {
@@ -175,6 +176,7 @@ variable "identities" {
     claw_auth          = object({ annotations = map(string), labels = map(string) })
     transcription      = object({ annotations = map(string), labels = map(string) })
     lighton            = optional(object({ annotations = map(string), labels = map(string) }), { annotations = {}, labels = {} })
+    claw_mcp           = optional(object({ annotations = map(string), labels = map(string) }), { annotations = {}, labels = {} })
     lb_controller      = optional(object({ annotations = map(string), labels = map(string) }), { annotations = {}, labels = {} })
     cluster_autoscaler = optional(object({ annotations = map(string), labels = map(string) }), { annotations = {}, labels = {} })
     external_dns       = optional(object({ annotations = map(string), labels = map(string) }), { annotations = {}, labels = {} })

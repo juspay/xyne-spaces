@@ -75,13 +75,13 @@ export function redisOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): Redis
       tls: /^(1|true)$/i.test(env["REDIS_TLS"] ?? ""),
       password: env["REDIS_PASSWORD"],
       iamAuth,
+      tlsCa: env["REDIS_TLS_CA"],
     },
     Redis,
     log,
   );
   return {
     ...connection,
-    // The access token names the user, so IAM auth sends no username.
     ...(!iamAuth && env["REDIS_USERNAME"] ? { username: env["REDIS_USERNAME"] } : {}),
     maxRetriesPerRequest: null,
     retryStrategy: (times) => Math.min(times * 200, 5_000),

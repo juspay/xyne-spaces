@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, afterEach, before, beforeEach, test } from 'node:test';
+import tls from 'node:tls';
+import { Redis } from 'ioredis';
+
+/** Stands in for the metadata server that issues tokens and for a Valkey server that takes them. */
+const USER = 'claw@project.iam.gserviceaccount.com';
+const dir = mkdtempSync(path.join(tmpdir(), 'redis-iam-'));
+const originalConnect = Redis.prototype.connect;
+let installRedisIamAuth, metadata, valkey, own, other;
+let answer; // 'token' | 'error' | 'hang'
+let logins, sockets, clients;
+
+function selfSigned(name) {
+  const key = path.join(dir, `${name}.key`);
+  const cert = path.join(dir, `${name}.crt`);
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', `/CN=${name}`, '-keyout', key, '-out', cert], { stdio: 'ignore' });
+  return { key: readFileSync(key, 'utf8'), cert: readFileSync(cert, 'utf8') };
+}
+
+const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
+
+before(async () => {
+  own = selfSigned('own');
+  other = selfSigned('other');
+  metadata = http.createServer((req, res) => {
+    if (answer === 'hang') return;
+    res.setHeader('Metadata-Flavor', 'Google');
+    res.setHeader('Content-Type', 'application/json');
+    if (answer === 'error') res.statusCode = 403;
+    if (req.url.endsWith('/email')) {
+      res.setHeader('Content-Type', 'text/plain');
+      return res.end(USER);
+    }
+    res.end(req.url.includes('/token') ? JSON.stringify({ access_token: 'token', expires_in: 1, token_type: 'Bearer' }) : '{}');
+  });
+  process.env.GCE_METADATA_HOST = `127.0.0.1:${await listen(metadata)}`;
+  process.env.HOME = process.env.CLOUDSDK_CONFIG = dir; // no credentials file of the developer's
+  delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
+  ({ installRedisIamAuth } = await import('../dist/index.js'));
+
+  valkey = tls.createServer({ key: own.key, cert: own.cert }, (socket) => {
+    let loggedIn = false;
+    sockets.add(socket);
+    socket.on('error', () => {});
+    socket.on('data', (data) => {
+      for (const command of data.toString().split(/(?=\*\d+\r\n\$)/)) {
+        const [name, ...args] = command.split('\r\n').filter((_, i) => i > 0 && i % 2 === 0);
+        if (name.toLowerCase() === 'auth') {
+          logins.push(args);
+          loggedIn = args[1] === 'token';
+          socket.write(loggedIn ? '+OK\r\n' : '-WRONGPASS invalid\r\n');
+        } else if (!loggedIn) socket.write('-NOAUTH Authentication required.\r\n');
+        else socket.write(name.toLowerCase() === 'info' ? '$17\r\nredis_version:7.2\r\n' : '+PONG\r\n');
+      }
+    });
+  });
+  valkey.on('tlsClientError', () => {});
+  await listen(valkey);
+});
+
+beforeEach(() => {
+  answer = 'token';
+  [logins, sockets, clients] = [[], new Set(), []];
+});
+afterEach(() => clients.forEach((c) => c.disconnect()));
+after(() => {
+  metadata.closeAllConnections();
+  metadata.close();
+  valkey.close();
+  sockets.forEach((s) => s.destroy());
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** A client of a class of its own, so each test installs its own hook. */
+function client(ca = own.cert, options = {}, tokenErrors = []) {
+  class Client extends Redis {}
+  Client.prototype.connect = originalConnect;
+  assert.equal(installRedisIamAuth(Client, { tlsCa: Buffer.from(ca).toString('base64'), onTokenError: (e) => tokenErrors.push(e.message) }), true);
+  const redis = new Client({ host: '127.0.0.1', port: valkey.address().port, retryStrategy: () => 50, maxRetriesPerRequest: null, ...options });
+  redis.on('error', () => {});
+  clients.push(redis);
+  return redis;
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('logs in as the service account on connect and reconnect, replacing the client login and TLS options', async () => {
+  const redis = client(own.cert, { username: 'stale', password: 'stale', tls: { rejectUnauthorized: false } });
+  assert.equal(await redis.ping(), 'PONG');
+  sockets.forEach((s) => s.destroy());
+  await sleep(200);
+  assert.equal(await redis.ping(), 'PONG');
+  assert.deepEqual(logins, [[USER, 'token'], [USER, 'token']]);
+});
+
+test('never sends the token to a server another CA signed', async () => {
+  const redis = client(other.cert, { tls: { rejectUnauthorized: false }, maxRetriesPerRequest: 1 });
+  await assert.rejects(redis.ping());
+  assert.deepEqual(logins, []);
+});
+
+test('a token request that hangs ends at the connect timeout, and the client recovers', async () => {
+  answer = 'hang';
+  const errors = [];
+  const redis = client(own.cert, { connectTimeout: 200 }, errors);
+  await assert.rejects(redis.ping(), /NOAUTH|WRONGPASS/);
+  assert.match(errors[0], /no access token after 200 ms/);
+  answer = 'token';
+  metadata.closeAllConnections();
+  await sleep(600);
+  assert.equal(await redis.ping(), 'PONG');
+});
+
+test('a client closed between reconnects can connect again', async () => {
+  const redis = client(own.cert, { retryStrategy: () => 5_000 });
+  await redis.ping();
+  sockets.forEach((s) => s.destroy());
+  await sleep(100);
+  assert.equal(redis.status, 'reconnecting');
+  redis.disconnect();
+  await redis.connect();
+  assert.equal(await redis.ping(), 'PONG');
+});
+
+test('a client closed while its token loads does not connect', async () => {
+  const redis = client();
+  const ping = redis.ping();
+  redis.disconnect();
+  await assert.rejects(ping, /Connection is closed/);
+  await sleep(100);
+  assert.deepEqual(logins, []);
+});
+
+test('needs a CA in base64', () => {
+  class Client extends Redis {}
+  assert.throws(() => installRedisIamAuth(Client, { tlsCa: '' }), /REDIS_TLS_CA/);
+  assert.throws(() => installRedisIamAuth(Client, { tlsCa: own.cert }), /REDIS_TLS_CA/);
+});

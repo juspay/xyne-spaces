@@ -1,7 +1,9 @@
 import { GoogleAuth } from 'google-auth-library';
 
 export interface RedisIamAuthOptions {
-  /** Called when a token cannot be fetched; the connect goes ahead with the previous password. */
+  /** The server's own CA, as base64 of its PEM. The token is only sent to a server it signed. */
+  tlsCa: string | undefined;
+  /** Called when a token cannot be fetched; the connect goes ahead with the previous one, if any. */
   onTokenError?: (error: Error) => void;
 }
 
@@ -10,7 +12,13 @@ interface RedisClient {
   status: string;
   manuallyClosing?: boolean;
   condition?: { select?: number | undefined; subscriber: unknown };
-  options: { db?: number | undefined; password?: string | undefined };
+  options: {
+    db?: number | undefined;
+    username?: string | undefined;
+    password?: string | undefined;
+    connectTimeout?: number | undefined;
+    tls?: object | undefined;
+  };
   connect(): Promise<void>;
 }
 
@@ -20,8 +28,10 @@ export interface RedisSettings {
   port: number;
   tls: boolean;
   password?: string | undefined;
-  /** Memorystore for Valkey: authenticate with an IAM access token instead of the password. */
+  /** Valkey: authenticate with an IAM access token instead of the password. */
   iamAuth: boolean;
+  /** Required with `iamAuth`: see RedisIamAuthOptions. */
+  tlsCa?: string | undefined;
 }
 
 export interface RedisConnectionOptions {
@@ -38,23 +48,23 @@ export interface RedisAuthLogger {
 
 /**
  * Host, port, TLS and auth for an ioredis client.
- * With `iamAuth`, installs the IAM hook on `RedisClass` and sends no password.
+ * With `iamAuth`, installs the IAM hook on `RedisClass`, which sets the login and TLS on each connect.
  */
 export function redisConnectionOptions(
   settings: RedisSettings,
   RedisClass: { prototype: object },
   logger: RedisAuthLogger,
 ): RedisConnectionOptions {
+  if (settings.iamAuth) {
+    useIamAuth(RedisClass, settings, logger);
+    return { host: settings.host, port: settings.port };
+  }
+
   const connection: RedisConnectionOptions = {
     host: settings.host,
     port: settings.port,
     ...(settings.tls ? { tls: { rejectUnauthorized: false } } : {}),
   };
-
-  if (settings.iamAuth) {
-    useIamAuth(RedisClass, logger);
-    return connection;
-  }
   if (settings.password) {
     return { ...connection, password: settings.password };
   }
@@ -62,29 +72,40 @@ export function redisConnectionOptions(
 }
 
 /** Every client created from `RedisClass`, including Bull's and BullMQ's, connects with a fresh access token. */
-function useIamAuth(RedisClass: { prototype: object }, logger: RedisAuthLogger): void {
+function useIamAuth(RedisClass: { prototype: object }, settings: RedisSettings, logger: RedisAuthLogger): void {
   const installed = installRedisIamAuth(RedisClass, {
+    tlsCa: settings.tlsCa,
     onTokenError: (error) => logger.error(`[redis] failed to fetch IAM access token: ${error.message}`),
   });
-  if (installed) logger.info('[redis] auth: IAM access token (Memorystore for Valkey)');
+  if (installed) logger.info('[redis] auth: IAM access token (Valkey)');
 }
 
 const patchedClasses = new WeakSet<object>();
 
 /**
- * Makes every client created from `RedisClass` (ioredis 5) use a fresh access token as its
- * password on each connect and reconnect, including the clients Bull and BullMQ create.
+ * Makes every client created from `RedisClass` (ioredis 5) log in as this workload's service account,
+ * with a fresh access token on each connect and reconnect, over TLS to a server `tlsCa` signed,
+ * including the clients Bull and BullMQ create. The client's own username, password and TLS options
+ * are replaced.
  * Returns true when it installs the hook, false when it was already installed.
  */
-export function installRedisIamAuth(RedisClass: { prototype: object }, options: RedisIamAuthOptions = {}): boolean {
+export function installRedisIamAuth(RedisClass: { prototype: object }, options: RedisIamAuthOptions): boolean {
   const proto = RedisClass.prototype as RedisClient;
   if (patchedClasses.has(proto)) return false;
+
+  const ca = Buffer.from(options.tlsCa ?? '', 'base64').toString('utf8');
+  if (!ca.includes('BEGIN CERTIFICATE')) throw new Error('REDIS_IAM_AUTH needs REDIS_TLS_CA: base64 of the CA PEM');
+  // The CA signs this one instance only, so its signature is the check. The name isn't compared:
+  // clients connect by IP, and Google doesn't document IPv4 addresses in the certificate.
+  const tls = { ca, rejectUnauthorized: true, checkServerIdentity: () => undefined };
+
   patchedClasses.add(proto);
 
   // google-auth-library probes the metadata server once and remembers a failure for good, so a pod
   // that starts before it answers would never get a token. A credentials file still comes first.
   process.env['METADATA_SERVER_DETECTION'] ??= 'assume-present';
   const auth = new GoogleAuth({ scopes: 'https://www.googleapis.com/auth/cloud-platform' });
+  let email: string | undefined;
   const originalConnect = proto.connect;
 
   // A client stays in status 'wait' while its token loads, so ioredis (on construction) and
@@ -106,8 +127,11 @@ export function installRedisIamAuth(RedisClass: { prototype: object }, options: 
     client.manuallyClosing = false;
     prepareOfflineQueue(client);
 
+    client.options.tls = tls;
     try {
-      client.options.password = await fetchToken();
+      const login = await withTimeout(fetchLogin(), client.options.connectTimeout || 10_000);
+      client.options.username = login.email;
+      client.options.password = login.token;
     } catch (error) {
       options.onTokenError?.(toError(error));
     }
@@ -118,10 +142,12 @@ export function installRedisIamAuth(RedisClass: { prototype: object }, options: 
     return originalConnect.call(client);
   }
 
-  async function fetchToken(): Promise<string> {
+  /** The server's ACL rules are per user, and the user is the service account's email. */
+  async function fetchLogin(): Promise<{ email: string; token: string }> {
     const token = await auth.getAccessToken();
-    if (!token) throw new Error('empty access token');
-    return token;
+    email ??= (await auth.getCredentials()).client_email;
+    if (!token || !email) throw new Error('no access token or service account email');
+    return { email, token };
   }
 
   return true;
@@ -130,6 +156,19 @@ export function installRedisIamAuth(RedisClass: { prototype: object }, options: 
 /** ioredis sets `condition` inside connect(); commands queued while the token loads read it. */
 function prepareOfflineQueue(client: RedisClient): void {
   client.condition ??= { select: client.options.db, subscriber: false };
+}
+
+/** A token request has no timeout of its own, and commands wait for it. */
+async function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no access token after ${timeoutMs} ms`)), timeoutMs);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function toError(error: unknown): Error {

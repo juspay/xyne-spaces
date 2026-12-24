@@ -2290,6 +2290,9 @@ importers:
       '@types/node':
         specifier: 20.19.43
         version: 20.19.43
+      ioredis:
+        specifier: 5.11.1
+        version: 5.11.1
       typescript:
         specifier: 5.9.3
         version: 5.9.3

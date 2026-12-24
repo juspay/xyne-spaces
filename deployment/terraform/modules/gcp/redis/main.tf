@@ -1,4 +1,4 @@
-# engine = "redis": Memorystore for Redis, password (AUTH string) auth.
+# engine = "redis": password (AUTH string) auth.
 resource "google_redis_instance" "this" {
   count = var.engine == "redis" ? 1 : 0
 
@@ -37,12 +37,12 @@ moved {
   to   = google_redis_instance.this[0]
 }
 
-# engine = "valkey": Memorystore for Valkey, IAM auth, reached over Private Service Connect.
+# engine = "valkey": IAM auth, reached over Private Service Connect.
 resource "google_network_connectivity_service_connection_policy" "this" {
   count = var.engine == "valkey" ? 1 : 0
 
   project       = var.project
-  name          = "${var.name}-memorystore"
+  name          = "${var.name}-valkey"
   location      = var.region
   service_class = "gcp-memorystore"
   network       = var.network

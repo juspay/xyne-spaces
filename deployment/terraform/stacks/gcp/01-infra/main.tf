@@ -243,12 +243,12 @@ module "storage" {
 module "iam" {
   source = "../../../modules/gcp/iam"
 
-  project      = var.project
-  name         = var.name
-  namespace    = var.namespace
-  worker_names = var.worker_names
-  buckets      = local.storage_managed ? module.storage[0].bucket_names : {}
-  redis_iam    = local.redis_valkey
+  project        = var.project
+  name           = var.name
+  namespace      = var.namespace
+  worker_names   = var.worker_names
+  buckets        = local.storage_managed ? module.storage[0].bucket_names : {}
+  redis_instance = local.redis_valkey ? "projects/${var.project}/locations/${var.region}/instances/${var.name}" : ""
 
   depends_on = [google_project_service.this]
 }

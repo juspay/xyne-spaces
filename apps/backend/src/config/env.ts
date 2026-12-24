@@ -798,6 +798,7 @@ const envSchema = Joi.object({
   REDIS_PASSWORD: Joi.string().allow('').default(''),
   REDIS_TLS: Joi.boolean().default(false),
   REDIS_IAM_AUTH: Joi.boolean().default(false),
+  REDIS_TLS_CA: Joi.string().allow('').default(''),
   DATA_SOURCE_ALLOW_PRIVATE_HOSTS: Joi.boolean().default(false),
   // 'shadow' records what archive inspection would refuse without blocking it;
   // 'enforce' blocks it. Start in shadow, switch to enforce once the logs are clean.
@@ -1714,6 +1715,7 @@ export const config = {
     password: envVars.REDIS_PASSWORD as string,
     tls: envVars.REDIS_TLS as boolean,
     iamAuth: envVars.REDIS_IAM_AUTH as boolean,
+    tlsCa: envVars.REDIS_TLS_CA as string,
   },
   dataSource: {
     allowPrivateHosts: envVars.DATA_SOURCE_ALLOW_PRIVATE_HOSTS as boolean,

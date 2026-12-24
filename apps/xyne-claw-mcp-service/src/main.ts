@@ -11,8 +11,9 @@
  *                               what the pods share (shared-state.ts); needed for more than one pod.
  *                               Its user needs only `~claw-mcp:* &claw-mcp:* +set +get +publish +subscribe
  *                               +unsubscribe +ping +info +client +select`
- *   REDIS_IAM_AUTH              "true": Memorystore for Valkey; log in with the pod's Google access token
- *                               instead of REDIS_USERNAME / REDIS_PASSWORD (IAM can't limit it to those keys)
+ *   REDIS_IAM_AUTH              "true": Valkey; log in with the pod's Google access token
+ *                               as its service account (the server's ACL policy limits it to those keys),
+ *                               over TLS checked against REDIS_TLS_CA (base64 PEM)
  *   MCP_MAX_SESSIONS            optional cap on live sessions
  *   MCP_NPM_DIR / MCP_PY_DIR    installed npm / Python MCP servers
  *   XYNE_CLAW_AUTH_URL          claw-auth, for the Spaces tools' attachment ingest relay

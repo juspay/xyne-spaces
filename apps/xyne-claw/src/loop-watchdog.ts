@@ -136,9 +136,10 @@ function connectRedis() {
   try {
     const mod = require(redis.modulePath);
     const Ctor = mod.Redis || mod.default || mod;
-    if (redis.iamModulePath) {
-      // Memorystore for Valkey IAM auth: the same hook the main thread installs (@xyne/redis-iam).
-      require(redis.iamModulePath).installRedisIamAuth(Ctor, {
+    if (redis.iam) {
+      // Valkey IAM auth: the same hook the main thread installs (@xyne/redis-iam).
+      require(redis.iam.modulePath).installRedisIamAuth(Ctor, {
+        tlsCa: redis.iam.tlsCa,
         onTokenError: (err) => {
           try { console.error("[loop-watchdog] failed to fetch IAM access token: " + String(err && err.message)); } catch {}
         },
@@ -372,7 +373,7 @@ setInterval(() => {
 
 export interface WatchdogRedisConfig {
   modulePath: string;
-  iamModulePath?: string | undefined;
+  iam?: { modulePath: string; tlsCa: string | undefined } | undefined;
   options: Record<string, unknown>;
   podAliveKey: string;
   podAliveTtlSeconds: number;
@@ -387,16 +388,21 @@ export function redisWorkerConfig(env: NodeJS.ProcessEnv = process.env): Watchdo
   const connection = redisConnectionOptions(env);
   if (!connection) return null;
   let modulePath: string;
-  let iamModulePath: string | undefined;
+  let iam: WatchdogRedisConfig["iam"];
   try {
     modulePath = createRequire(import.meta.url).resolve("ioredis");
-    if (env["REDIS_IAM_AUTH"] === "true") iamModulePath = createRequire(import.meta.url).resolve("@xyne/redis-iam");
+    if (env["REDIS_IAM_AUTH"] === "true") {
+      iam = {
+        modulePath: createRequire(import.meta.url).resolve("@xyne/redis-iam"),
+        tlsCa: env["REDIS_TLS_CA"],
+      };
+    }
   } catch {
     return null;
   }
   return {
     modulePath,
-    iamModulePath,
+    iam,
     options: {
       ...connection,
       connectTimeout: 3_000,
