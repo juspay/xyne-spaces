@@ -37,9 +37,12 @@ export interface AutomationDispatchOutcome {
 export type AutomationRunDispatcher = (run: QueuedAutomationRun) => Promise<AutomationDispatchOutcome>;
 
 let dispatcher: AutomationRunDispatcher | null = null;
+let onDropped: ((run: QueuedAutomationRun, error: string) => Promise<void>) | null = null;
 
-export function setAutomationRunDispatcher(fn: AutomationRunDispatcher | null): void {
+/** `dropped`: told of a queued run that will never start, whose caller waits for a result. */
+export function setAutomationRunDispatcher(fn: AutomationRunDispatcher | null, dropped: typeof onDropped = null): void {
   dispatcher = fn;
+  onDropped = dropped;
 }
 
 export function agentRunQueueKey(orgId: string | null | undefined, agentSlug: string): string {
@@ -264,6 +267,10 @@ async function dispatchNext(agentKey: string): Promise<boolean> {
   }
   log.error(
     `dropped queued run agent=${agentKey} session=${run.sessionId} status=${outcome.status} body=${JSON.stringify(outcome.body).slice(0, 200)}`,
+  );
+  const body = (typeof outcome.body === "string" ? safeJson(outcome.body) : outcome.body) as { error?: unknown } | null | undefined;
+  await onDropped?.(run, typeof body?.error === "string" ? body.error : "the run could not be started").catch((err: unknown) =>
+    log.error(`could not report dropped run agent=${agentKey} session=${run.sessionId}: ${errMsg(err)}`),
   );
   return true;
 }

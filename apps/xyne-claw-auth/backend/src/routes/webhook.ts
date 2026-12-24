@@ -2133,6 +2133,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     ...(msg.runApproval && !msg.runCard
       ? { runApproval: msg.runApproval, runMessage: msg.runMessage ?? msg.eventId, ...(msg.spacesAgent ? { spacesAgent: msg.spacesAgent } : {}) }
       : {}),
+    ...(own && msg.spacesAgent ? { spacesAgent: msg.spacesAgent } : {}),
   };
   const res = await runFor({
     userId: msg.userId,
@@ -2163,6 +2164,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     fastMode: fastModeEnabled,
   }, {
     userId: msg.userId,
+    ...(own && msg.spacesAgent ? { spacesAgent: msg.spacesAgent } : {}),
     ...(own && deskCanvasOf(msg.conversationId) ? { canvasConversationId: msg.conversationId } : {}),
     // The sender's approval for this message (it names the message, eventId, or the card it
     // clicked and the click); without it the data plane refuses the run, as it would have
@@ -2325,6 +2327,14 @@ setAutomationRunDispatcher(async (run) => {
   const mockReq = { body: replayBody, headers: {} } as unknown as Request;
   await handleAutomationWebhook(mockReq, mockRes, run.agentSlug, run.orgId, { queuedRunAdmitted: true });
   return { status, body };
+}, async (run, error) => {
+  const { callbackUrl, callbackSecretEnc } = run.body;
+  if (typeof callbackUrl !== "string" || !callbackUrl) return;
+  if (typeof callbackSecretEnc === "string") {
+    await sendStoredExternalResultCallback({ url: callbackUrl, encryptedSecret: callbackSecretEnc }, { sessionId: run.sessionId, status: "failed", result: "", error });
+  } else {
+    await forwardResult(callbackUrl, { sessionId: run.sessionId, status: "failed", error }, "");
+  }
 });
 
 export async function handleAutomationWebhook(
@@ -2369,12 +2379,16 @@ async function handleAutomationWebhookAs(
     sdlcContext?: Record<string, unknown>;
     /** "agent": the run is the agent's own, no person in it (POST /automation, lib/agent-owned-run.ts). */
     runAs?: "agent";
+    /** Spaces' note for the run, which the data plane checks. */
+    clawRunAgent?: string;
   };
 
   // A Spaces automation fires on events nobody triggered: its run is the agent's own.
   const { sessionId, callbackUrl, callbackSecret } = payload;
   let { context } = payload;
   let task = payload.task;
+  // Goes with the run through every queue and retry.
+  const runNote = typeof payload.clawRunAgent === "string" && payload.clawRunAgent ? { spacesAgent: payload.clawRunAgent } : {};
   const agentSlug = pathAgentSlug;
   if (payload.agentSlug && payload.agentSlug !== pathAgentSlug) {
     res
@@ -2554,6 +2568,7 @@ async function handleAutomationWebhookAs(
         task: task!,
         eventType: "automation",
         runConversationId,
+        ...runNote,
         ...(context ? { context } : {}),
         resultForwardUrl: callbackUrl!,
         resolveMentions: true,
@@ -2580,6 +2595,7 @@ async function handleAutomationWebhookAs(
     const sessionContext: SessionContext = {
       mentionedUserId: automationBotUserId,
       senderId: AGENT_RUN_USER,
+      ...runNote,
       senderName: "Automation",
       // conversationId/channelId may be absent for new-conversation automations.
       // The resolve-and-forward path doesn't read them; default to "" so the
@@ -2782,7 +2798,7 @@ async function handleAutomationWebhookAs(
       },
       // A desk canvas's run: its row binds the canvas (acl/policies/runtime.ts canvasRun), since an
       // agent's own run is moved to a conversation of its own above.
-      { userId: AGENT_RUN_USER, ...(deskCanvasOf(payload.conversationId) ? { canvasConversationId: payload.conversationId! } : {}) },
+      { userId: AGENT_RUN_USER, ...runNote, ...(deskCanvasOf(payload.conversationId) ? { canvasConversationId: payload.conversationId! } : {}) },
     );
   } catch (err) {
     clog.error(
@@ -2860,6 +2876,7 @@ async function handleAutomationWebhookAs(
     const recoveryCtx: RecoverySessionContext = {
       mentionedUserId: automationBotUserId,
       senderId: AGENT_RUN_USER,
+      ...runNote,
       senderName: "Automation",
       channelId: payload.channelId ?? "",
       channelName: payload.channelName ?? payload.channelId ?? "",

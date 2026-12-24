@@ -31,7 +31,7 @@ import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 import { sealCard } from "../lib/card-signing.js";
-import { RUN_APPROVAL_REQUIRED } from "../lib/approval-retry.js";
+import { OWN_RUN_NOTE_REFUSED, RUN_APPROVAL_REQUIRED } from "../lib/approval-retry.js";
 
 const log = createLogger("provider-retry");
 
@@ -83,7 +83,7 @@ export interface RetryRedispatch {
   runApproval?: string;
   /** The Spaces message the run answers, which the signature names (a thread or DM run). */
   message?: string;
-  /** Spaces' signed word for which agent that message went to (SessionContext.spacesAgent). */
+  /** Spaces' signed word for which agent that message went to, or its note for the agent's own run (SessionContext.spacesAgent). */
   spacesAgent?: string;
   /** The run being retried: its row's binding (job, desk canvas, workspace) is copied to the retry's. */
   fromSessionId?: string;
@@ -246,7 +246,7 @@ async function redispatch(job: ProviderRetryJob): Promise<RetryStart> {
     const started = principal ? await runAs(principal, () => rerun(job.redispatch)) : await rerun(job.redispatch);
     if (!started.ok) {
       log.warn(`[capacity-retry] redispatch refused token=${job.retryToken}: ${started.error}`);
-      return started.error === RUN_APPROVAL_REQUIRED ? "ended" : "failed";
+      return started.error === RUN_APPROVAL_REQUIRED || started.error === OWN_RUN_NOTE_REFUSED ? "ended" : "failed";
     }
     // Started once: a card that couldn't be updated must not start it again.
     await redisService.getConnection().del(ctxKey(job.retryToken)).catch(() => 0);
@@ -293,6 +293,7 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
         // The retry's row holds its own run's marker, not the copied one (its conversation may differ).
         ...(row ? { onTask: async (marker: string) => void (await agentRunRepository.setTask(retry.sessionId, marker)) } : {}),
         ...(deviceSignature ? { browser: { deviceSignature, ...(r.message ? { signed: { message: r.message, ...(r.spacesAgent ? { spacesAgent: r.spacesAgent } : {}) } } : {}) } } : {}),
+        ...(isAgentRunUser(r.userId) && r.spacesAgent ? { spacesAgent: r.spacesAgent } : {}),
       },
     );
   } catch (err) {
@@ -354,10 +355,16 @@ async function processRetryJob(bullJob: Job<ProviderRetryJob>): Promise<void> {
   const state = await probe(job);
 
   if (state === "available") {
-    if ((await redispatch(job)) === "started") {
+    const outcome = await redispatch(job);
+    if (outcome === "started") {
       await cancelProviderRetry(job.retryToken); // stop any sibling attempts
       await updateCard(job, "retrying");
       log.info(`[capacity-retry] token=${job.retryToken} provider back — re-dispatched (attempt ${job.attempt})`);
+      return;
+    }
+    // Its note is refused for good; a person's approval has its own window below.
+    if (outcome === "ended" && job.automation) {
+      log.warn(`[capacity-retry] token=${job.retryToken} can't be started again — stopping`);
       return;
     }
     // Dispatch itself failed (not a capacity issue) — fall through to backoff.

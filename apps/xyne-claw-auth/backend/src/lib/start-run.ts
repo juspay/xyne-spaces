@@ -66,7 +66,7 @@ import { toolUsageRankFor, wantsToolUsageRank } from "./tool-usage-rank.js";
 import { runMemoryFields } from "./run-memory.js";
 import { createLogger } from "../logger.js";
 import type { SessionContext } from "../routes/webhook.js";
-import { RUN_APPROVAL_REQUIRED } from "./approval-retry.js";
+import { OWN_RUN_NOTE_REFUSED, RUN_APPROVAL_REQUIRED } from "./approval-retry.js";
 import { getAgentBotAuth, type BotRef } from "./spaces-bot.js";
 
 const log = createLogger("run");
@@ -429,6 +429,9 @@ export interface StartRunInput {
   taskCommand?: string | undefined;
   /** The thread message a mention run replies to: the runtime reads it before the first turn. */
   replyToMessage?: string | undefined;
+  /** For a run the agent owns: Spaces' signed word that an event of its own started it (Spaces'
+   *  claw/events.ts mintOwnRunToken). The data plane starts no such run without it. */
+  spacesAgent?: string | undefined;
   authenticatedUserId?: string | undefined;
   headerOrgId?: string | undefined;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
@@ -1276,9 +1279,9 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         spacesHistory: SpacesHistoryRequest.safeParse((body as { spacesHistory?: unknown }).spacesHistory).data,
         // The user's approval: their browser's device signature; or, for a scheduled job's fire,
         // the delegation they signed for that job (the data plane checks its task, context and
-        // conversation). A run the agent owns needs none (lib/agent-owned-run.ts). Without
-        // either, the data plane refuses the run.
-        ...(isAgentRunUser(resolved.userId) ? {} : runApprovalFor({ deviceSignature, signed, scheduledJobId, continues })),
+        // conversation); or, for a run the agent owns, Spaces' note (lib/agent-owned-run.ts).
+        // Without one, the data plane refuses the run.
+        ...(isAgentRunUser(resolved.userId) ? (input.spacesAgent ? { approval: { spacesAgent: input.spacesAgent } } : {}) : runApprovalFor({ deviceSignature, signed, scheduledJobId, continues })),
       });
       sealedCallableAgents = callableAgentsWithSession.map((spec, i) => {
         const configs = callableConfigs[i];
@@ -1294,6 +1297,9 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       }
       if (/\/v1\/runs\/start 403: (no-delegation|delegation-expired)/.test(errMsg(err))) {
         return { ok: false, status: 403, error: JOB_APPROVAL_ENDED };
+      }
+      if (/\/v1\/runs\/start 403: own-run-note/.test(errMsg(err))) {
+        return { ok: false, status: 403, error: OWN_RUN_NOTE_REFUSED };
       }
       return { ok: false, status: 503, error: "Could not start the run" };
     }
@@ -1640,11 +1646,23 @@ export function runApprovalFor(a: {
 }
 
 export async function startRun(input: StartRunInput): Promise<StartRunResult> {
+  let preparation: PrepareRunResult;
   try {
-    const preparation = await prepareRun(input);
-    if (!preparation.ok) return preparation;
-    const prepared = preparation.prepared;
+    preparation = await prepareRun(input);
+  } catch (err) {
+    log.error("[run] Error preparing the run:", err);
+    return { ok: false, status: 502, error: "Failed to reach agent service" };
+  }
+  if (!preparation.ok) return preparation;
+  const { prepared } = preparation;
+  const started = await startPrepared(prepared);
+  // Spaces' note has one live run: this one, which no pod will take, would hold back its retry.
+  if (!started.ok && isAgentRunUser(input.body["userId"] as string | undefined)) await cancelDataPlaneRun(prepared.sessionId);
+  return started;
+}
 
+async function startPrepared(prepared: PreparedRun): Promise<StartRunResult> {
+  try {
     // A desk canvas's run: its row binds the canvas (acl/policies/runtime.ts canvasRun), so it is
     // written before the run can call back. No row, no run.
     if (prepared.canvasConversationId) {

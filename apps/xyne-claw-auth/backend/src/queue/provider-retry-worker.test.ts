@@ -83,6 +83,12 @@ describe("Retry now", () => {
     expect(mocks.store.has("capacity-retry-cancel:tok")).toBe(true);
   });
 
+  it("is over when Spaces' note for the agent's own run is refused", async () => {
+    mocks.runFor.mockResolvedValue({ ok: false, status: 403, error: "Spaces' note for this agent run is missing or no longer valid" });
+    stored({ userId: "agent", eventType: "automation", spacesAgent: "spaces-note" });
+    expect(await retryNowByToken("tok", ["agent"])).toBe("ended");
+  });
+
   it("leaves the automatic retries running after a failure that may pass", async () => {
     mocks.runFor.mockResolvedValue({ ok: false, status: 503, error: "Could not start the run" });
     stored();
@@ -101,8 +107,9 @@ describe("the worker's redispatch acts as the retried run", () => {
   it("an agent-owned automation runs as the agent's own run principal, in the agent's org", async () => {
     let seen: unknown;
     mocks.runFor.mockImplementation(async () => { seen = currentPrincipal(); return { ok: true, sessionId: "s" }; });
-    stored({ userId: "agent", eventType: "automation", workspaceId: "ws-1" });
+    stored({ userId: "agent", eventType: "automation", workspaceId: "ws-1", spacesAgent: "spaces-note" });
     expect(await retryNowByToken("tok", ["agent"])).toBe("started");
+    expect(mocks.runFor.mock.calls[0]![1]).toMatchObject({ userId: "agent", spacesAgent: "spaces-note" });
     expect(seen).toMatchObject({ kind: "run", userId: "agent", ids: ["agent"], orgId: "o", agentSlug: "a", workspaceId: "ws-1" });
   });
 
