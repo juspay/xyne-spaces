@@ -279,3 +279,25 @@ export const requireWorkspaceId = (attributes: unknown, method: string): string 
 export const notBacked = (method: string, reason: string): never => {
   throw new Error(`workflows persistence: ${method} is not available — ${reason}`);
 };
+
+// ─── JSON values ─────────────────────────────────────────────────────────────
+
+/** `value` with every string in it, at any depth and in order, replaced by `map`'s answer. */
+export const mapStrings = (value: unknown, map: (text: string) => string): unknown => {
+  if (typeof value === 'string') return map(value);
+  if (Array.isArray(value)) return value.map((item) => mapStrings(item, map));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, mapStrings(inner, map)]));
+  }
+  return value;
+};
+
+/** Every string in `value`, at any depth, in the order `mapStrings` visits them. */
+export const stringsOf = (value: unknown): string[] => {
+  const out: string[] = [];
+  mapStrings(value, (text) => {
+    out.push(text);
+    return text;
+  });
+  return out;
+};

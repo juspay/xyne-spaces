@@ -236,6 +236,11 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return out;
 }
 
+/** The bytes standard base64 holds: the inverse of bytesToBase64. */
+export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+}
+
 /** Base64 of a text's UTF-8 bytes. */
 export function textToBase64(text: string): string {
   return bytesToBase64(utf8Bytes(text));

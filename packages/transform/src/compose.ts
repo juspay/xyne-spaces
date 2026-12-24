@@ -23,7 +23,7 @@ import { applyCustomEmojis, type CustomEmojiRef } from './utils/customEmoji.js';
 import { livekitToken, livekitWebhook } from './utils/livekit.js';
 import { fillPriorityPrompt, formatSummaryPrompt, stripHtmlText } from './utils/llmPromptText.js';
 import { outermostJsonObject } from './extract.js';
-import { buildMailMime, bytesToBase64, textToBase64, toBase64Url } from './utils/mailMime.js';
+import { base64ToBytes, buildMailMime, bytesToBase64, textToBase64, toBase64Url } from './utils/mailMime.js';
 import { UNKNOWN_GROUP_MARKER, replaceUnknownGroupMentions } from './utils/unknownGroupMentions.js';
 import { buildCallSummary } from './utils/callSummary.js';
 import { blocksToMarkdown, docOf, getServerEditor, rebuildDocDiff, replaceBodyDiff, restoreCustomBlocks, withServerEditor, YSWEET_XML_FRAGMENT } from './utils/canvas.js';
@@ -35,6 +35,9 @@ import { upsertManagedDescription } from './utils/calendarDescription.js';
 import { buildSealedTranscriptDocument } from './utils/transcriptFormat.js';
 import { linkPreviewFromHtml } from './utils/linkPreviewPage.js';
 import { buildKeywordMatches, buildNotificationPreview } from './utils/notificationPreview.js';
+import { hmacSha256Hex } from './utils/hmacSha256Hex.js';
+import { fillWorkflowText } from './utils/workflowText.js';
+import { evaluateWorkflowExpression } from './utils/workflowExpression.js';
 import { type MessageType } from '@xyne/spec';
 import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
 
@@ -53,7 +56,7 @@ import type { z } from 'zod';
 type ComposeBuilders = { [N in ComposeTemplateName]: (inputs: z.input<(typeof COMPOSE_TEMPLATES)[N]['inputs']>) => string | Promise<string> };
 
 // Canvas templates: `doc` is a y-sweet doc and `update` a change to it, both Yjs v1, base64.
-const stateOf = (doc: string) => Uint8Array.from(atob(doc), c => c.charCodeAt(0));
+const stateOf = (doc: string) => base64ToBytes(doc);
 const blocksOf = (state: Uint8Array) => getServerEditor().yDocToBlocks(docOf(state), YSWEET_XML_FRAGMENT) as unknown[];
 const withMarkdown = async (blocks: unknown[]) => ({ blocks: canonicalBlocks(blocks), markdown: await blocksToMarkdown(blocks) });
 const parseMarkdown = async (markdown: string) => (await getServerEditor().tryParseMarkdownToBlocks(markdown)) as unknown[];
@@ -274,8 +277,33 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     // As the automation filters and conditions matched: case-insensitive unless asked.
     const norm = (s: string) => (caseSensitive ? s : s.toLowerCase());
     const haystack = norm(text(value));
-    const matches = (needle: string) =>
-      mode === 'equals' ? haystack === needle : mode === 'startsWith' ? haystack.startsWith(needle) : haystack.includes(needle);
+    // A number comparison holds only between two finite numbers, read as the engine reads them
+    // (Number): text that is not one never matches.
+    const asNumber = (s: string) => (s.trim() === '' ? NaN : Number(s));
+    const compare = (needle: string, holds: (a: number, b: number) => boolean) => {
+      const [a, b] = [asNumber(haystack), asNumber(needle)];
+      return Number.isFinite(a) && Number.isFinite(b) && holds(a, b);
+    };
+    const matches = (needle: string) => {
+      switch (mode) {
+        case 'equals':
+          return haystack === needle;
+        case 'startsWith':
+          return haystack.startsWith(needle);
+        case 'endsWith':
+          return haystack.endsWith(needle);
+        case 'gt':
+          return compare(needle, (a, b) => a > b);
+        case 'gte':
+          return compare(needle, (a, b) => a >= b);
+        case 'lt':
+          return compare(needle, (a, b) => a < b);
+        case 'lte':
+          return compare(needle, (a, b) => a <= b);
+        default:
+          return haystack.includes(needle);
+      }
+    };
     return JSON.stringify(needles.filter(needle => matches(norm(needle))));
   },
   botMentionQuestionHtml: inputs =>
@@ -388,6 +416,9 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     const clipped = text.length > inputs.max ? `${text.slice(0, inputs.max)}…` : text;
     return inputs.form === 'clip' ? clipped : clipped.replace(/"{3,}/g, '"').replace(/`/g, "'");
   },
+  workflowText: inputs => fillWorkflowText(inputs.template as unknown as string, inputs.values as unknown as { name: string; value: string | null }[]),
+  hmacSha256Hex: inputs => hmacSha256Hex(inputs.key as unknown as string, inputs.messageBase64),
+  workflowExpression: inputs => evaluateWorkflowExpression(inputs.expression, inputs.input, inputs.values as unknown as { name: string; value: string }[]),
   promptText: inputs => {
     let text = inputs.text as unknown as string;
     if (inputs.trim) text = text.trim();

@@ -1,5 +1,5 @@
 import type { EncryptedTableConfig } from '@xyne/shared';
-import type { DerivedFacts, FieldFacts, ExtractorParams } from '@xyne/spec';
+import type { DerivedFacts, FieldFacts, ExtractorParams, TextMatchMode } from '@xyne/spec';
 import type { ProcessingResult } from '@/services/fileProcessor/types';
 import type { CanvasBlob } from '@xyne/crypto/canvasBlob';
 
@@ -24,7 +24,22 @@ export type RequestRule = {
  * API name (`routeNames.of(contract)`). The typed framework gates every API by it: a skipTransform
  * rule runs no encryption step, any other rule goes through transform-request, no rule is refused.
  */
-export type RequestRules = ReadonlyMap<string, { version: number; rules: ReadonlyMap<string, RequestRule> }>;
+export type RequestRules = ReadonlyMap<string, { version: number; rules: ReadonlyMap<string, RequestRule>; runJson: ReadonlyMap<string, RunJsonRule> }>;
+
+/**
+ * A RUN_JSON rule of a client manifest (`workflowRun`): which text in a workflow run's saved JSON
+ * stays plaintext, by key name (@xyne/spec StoredJsonKeyRule). The manifest is the one place it is
+ * written; the backend seals run data by it and takes no list from anywhere else.
+ */
+export type RunJsonRule = {
+  plaintextKeys: readonly string[];
+  plaintextEndings: readonly string[];
+  sealedUnder: readonly string[];
+  /** Keys plaintext only below the dotted keys named (`form.fields` → `name`). */
+  plaintextUnder: Readonly<Record<string, readonly string[]>>;
+  /** Keys holding a URL stored with its address plain and the rest sealed piece by piece, as the step input split leaves it. */
+  addressPlainKeys: readonly string[];
+};
 
 export type TransitServerKey = {
   version: number;
@@ -374,11 +389,12 @@ export type TransitCaller = {
    * the voice agent, Xyne Colleague (`voice-agent` row of service_keys), Claw's data plane for a
    * Claw agent's token that asks (claw/agentApps.ts), or the Vespa encryption gateway as the
    * recipient of index documents (`vespa-gateway` row of service_keys; `transformResponse`, and
-   * `transformRequest` with operation vespaGateway.twins for the twins it seals back).
+   * `transformRequest` with operation vespaGateway.twins for the twins it seals back), or the
+   * workflow worker (its sealed writes only: `transformRequest` with the workflow.seal rule).
    * The encryption service then uses its apps server keys and the key pinned for this role and
    * version, and refuses an `authToken` alongside it.
    */
-  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'meet-bot' | 'claw' | 'vespa-gateway'; version: number };
+  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'meet-bot' | 'claw' | 'vespa-gateway' | 'workflow'; version: number };
   authToken?: string;
   /**
    * Accept `authToken` past its expiry (signature still checked): a websocket's handshake
@@ -621,8 +637,8 @@ export type MatchTextInput = {
   text: string;
   needles: string[];
   caseSensitive?: boolean;
-  /** How a needle matches: anywhere (default), the whole text, or its start. */
-  mode?: 'contains' | 'equals' | 'startsWith';
+  /** How a needle matches (TEXT_MATCH_MODES): anywhere by default. */
+  mode?: TextMatchMode;
 };
 
 export type MatchKeywordsInput = {
@@ -764,6 +780,13 @@ export interface EncryptionProvider {
    * ciphertext for the client of one workspace login.
    */
   notificationPreviewForLogin(workspaceAccessId: string, preview: string): Promise<string>;
+  /**
+   * A workflow form the browser sealed whole, as transform-request stored it (tagged as a workflow
+   * form), split into the form with each string encrypted on its own under the workspace's key;
+   * keys, numbers and booleans as they are (`POST /internal/encryption/server/split-workflow-form`).
+   * Refused for a value not stored as a workflow form.
+   */
+  splitWorkflowForm(input: { entityId: string; value: string }): Promise<Record<string, unknown>>;
   /**
    * Storage ciphertext (ENC:v1|<dekId>|…) in `body` comes back as transit ciphertext
    * (ENC:v1|tk-…|…) for the client of `caller`, and plaintext configured fields are

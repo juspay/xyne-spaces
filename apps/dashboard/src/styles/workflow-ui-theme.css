@@ -166,12 +166,9 @@
 }
 
 /*
- * Ask AI is not available here: its agent and builder routes need Claw / an LLM provider, which
- * stay disabled. The package renders these controls unconditionally and has no prop to hide them.
+ * A conversation flow's Ask AI screen is not available here: its agent needs Claw / an LLM
+ * provider, which stay disabled. The package offers it unconditionally and has no prop to hide it.
  */
-.xyne-workflow-ui [role="menuitem"][title="an agent answers until they leave"],
-.xyne-workflow-ui button[title="Ask AI"],
-.xyne-workflow-ui button[title="Close AI assistant"],
-.xyne-workflow-ui button[title="Ask AI about this run"] {
+.xyne-workflow-ui [role="menuitem"][title="an agent answers until they leave"] {
   display: none;
 }
