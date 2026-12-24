@@ -3447,14 +3447,26 @@ export function proofErrorText(reason: string): string {
 export const listDevices = devices.list;
 
 export type AccessRequest = { agentId: string; slug: string; name: string; grants: AgentGrant[] };
-export type AccessRequests = { orgId: string | null; orgAdmin?: boolean; requests: AccessRequest[]; names: Record<string, string> };
+/** The org's own login for `server`: granted to every agent, or to `agents` (ids). `saved`: there is one now. */
+export type SharedLogin = { server: string; saved: boolean; everyAgent: boolean; agents: string[] };
+/** The agent of a grant of the org's own login to every agent (backend lib/agent-grants.ts). */
+export const EVERY_AGENT = "*";
+export type AccessRequests = { orgId: string | null; orgAdmin?: boolean; requests: AccessRequest[]; shared: SharedLogin[]; names: Record<string, string> };
 
 /** Agents using others' connections not yet granted, for an org admin (backend agents /grant-requests). */
 export async function accessRequests(userId: string): Promise<AccessRequests> {
   const data = await request<{ success: boolean; data: AccessRequests }>(`${AUTH_API_URL}/api/v1/agents/grant-requests`, {
     headers: { "x-user-id": userId },
   });
-  return data.data;
+  const { requests, shared = [], names, ...rest } = data.data as Omit<AccessRequests, "shared"> & { shared?: SharedLogin[] };
+  // "Every agent" is only ever offered by its own button, never as an agent with a name.
+  const one = (id: string) => id !== EVERY_AGENT;
+  return {
+    ...rest,
+    requests: requests.filter((r) => one(r.agentId)),
+    shared: shared.map((s) => ({ ...s, agents: s.agents.filter(one) })),
+    names: Object.fromEntries(Object.entries(names).filter(([id]) => one(id))),
+  };
 }
 
 /** Grant (or remove) `grants` for an agent with the user's passkey: an org admin's (Touch ID). */

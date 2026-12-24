@@ -24,7 +24,8 @@
  *                             others' credentials approved for the org's agents, or one agent's
  *   POST /devices/agent-grants-change { action: "agent-grant-add" | "agent-grant-remove", agent, grants:
  *                             [{ server, credential }], challenge, assertion } → { grants }: an org admin
- *                             grants others' connections to an agent with their passkey
+ *                             grants others' connections to an agent (or the org's own to every
+ *                             agent, "*") with their passkey
  *                             ("agent-grant" challenge); the data plane checks the admin
  *   POST /devices/admins    → { admins: [{ user, addedBy, addedAt }] }: the user's org's admins
  *   POST /devices/admins-change { action: "org-admin-add" | "org-admin-remove", target, challenge,
@@ -73,7 +74,8 @@ import { forgetOrgAdmins } from "../middleware/agent-acl.js";
 import { forgetLlmEndpoints } from "../lib/llm-endpoints.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
-import { guard } from "../acl/guard.js";
+import { guard, type Check } from "../acl/guard.js";
+import { EVERY_AGENT } from "../lib/agent-grants.js";
 import { member } from "../acl/policies/org.js";
 import { orgAgent } from "../acl/policies/agent.js";
 import { personInOrg, principalOf, type Principal, type PersonPrincipal } from "../acl/principal.js";
@@ -151,7 +153,10 @@ function browserOrRevoke(p: Principal, req: Request): boolean {
   return member(p) && (via === "session" || (via === "delegation" && req.params["op"] === "revoke"));
 }
 
-router.post("/:op", guard({ who: ["user"], body: { agent: orgAgent }, check: browserOrRevoke }), async (req: Request<{ op: string }>, res: Response) => {
+/** An agent of the caller's org, or every one of them (a grant of the org's own login). */
+const grantedAgent: Check = (p, id) => id === EVERY_AGENT || orgAgent(p, id);
+
+router.post("/:op", guard({ who: ["user"], body: { agent: grantedAgent }, check: browserOrRevoke }), async (req: Request<{ op: string }>, res: Response) => {
   const { op } = req.params;
   const schema = Object.hasOwn(BODIES, op) ? BODIES[op] : undefined;
   if (!schema) {

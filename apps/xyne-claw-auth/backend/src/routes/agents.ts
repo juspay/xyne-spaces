@@ -565,8 +565,8 @@ router.get("/spaces-registrations", guard({ who: ["user"], check: member }), asy
 
 /**
  * Access requests for an org admin (lib/agent-grants.ts `grantRequests`): others' connections the
- * org's agents use and haven't been granted, to grant with their passkey (devices
- * agent-grants-change). Anyone else gets none. Listing grants nothing: the data plane checks the
+ * org's agents use and haven't been granted, and the org's own logins, to grant with their passkey
+ * (devices agent-grants-change). Anyone else gets none. Listing grants nothing: the data plane checks the
  * admin and the passkey.
  */
 router.get("/grant-requests", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
@@ -575,7 +575,7 @@ router.get("/grant-requests", guard({ who: ["user"], check: member }), asyncHand
   const who = orgId && viewerId ? { orgId, userId: viewerId } : null;
   const { admins } = (who ? await deviceCall("admins", who, {}).catch(() => ({ admins: [] })) : { admins: [] }) as { admins?: Array<{ user: string }> };
   if (!who || !(admins ?? []).some((a) => a.user === who.userId)) {
-    ok(res, { orgId: orgId ?? null, orgAdmin: false, requests: [], names: {} });
+    ok(res, { orgId: orgId ?? null, orgAdmin: false, requests: [], shared: [], names: {} });
     return;
   }
   ok(res, { orgId: who.orgId, orgAdmin: true, ...(await grantRequests(who)) });

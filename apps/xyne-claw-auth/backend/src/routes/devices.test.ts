@@ -194,6 +194,9 @@ describe("devices router callers", () => {
     expect((await call("agent-grants-change", { ...change, user: "victim" }, user)).status).toBe(200);
     expect(mocks.deviceCall).toHaveBeenLastCalledWith("agent-grants-change", { orgId: "org-1", userId: "user-1" }, change);
     expect((await call("challenge", { purpose: "agent-grant", action: "agent-grant-add", agent: "agent-5", grants }, user)).status).toBe(200);
+    const everyAgent = { ...change, agent: "*", grants: [{ server: "github", credential: "global" }] };
+    expect((await call("agent-grants-change", everyAgent, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("agent-grants-change", { orgId: "org-1", userId: "user-1" }, everyAgent);
     expect((await call("agent-grants-change", { ...change, grants: [] }, user)).status).toBe(400);
     expect((await call("agent-grants-change", { ...change, action: "agent-grant-all" }, user)).status).toBe(400);
     expect((await call("agent-grants-change", change, { userId: "user-1", orgId: "org-1", via: "delegation" })).status).toBe(404);
