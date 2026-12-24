@@ -5,7 +5,7 @@ import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { resolveSpacesAccess, type SpacesAccess } from "../surfaces/spaces/user-auth.js";
-import { spacesUserIdForClawUser } from "./users-jit.js";
+import { CLAW_USER_TOKEN_HEADER } from "./spaces-request-auth.js";
 import { SpacesApiError, spacesFetch } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { agentRequestRepository } from "../repositories/index.js";
 import { writeAuditLog } from "./audit.js";
@@ -136,9 +136,12 @@ export async function resolveSdlcHubContextForUser(
 }
 
 /** claw-auth calling Spaces' internal SDLC routes as itself (a signed service assertion per request). */
-function spacesServiceAuth(): { serviceSigner: (method: string, path: string) => Record<string, string>; baseUrl: string } | undefined {
-  if (!serviceSigningConfigured()) return undefined;
-  return { serviceSigner: (method, path) => serviceAuthHeaders("xyne-spaces", method, path), baseUrl: CONFIG.spacesInternalUrl };
+function spacesServiceAuth(token: string | undefined): { serviceSigner: (method: string, path: string) => Record<string, string>; baseUrl: string } | undefined {
+  if (!token || !serviceSigningConfigured()) return undefined;
+  return {
+    serviceSigner: (method, path) => ({ ...serviceAuthHeaders("xyne-spaces", method, path), [CLAW_USER_TOKEN_HEADER]: token }),
+    baseUrl: CONFIG.spacesInternalUrl,
+  };
 }
 
 /** Document: legacy markdown, or a content blob of a keyed canvas. */
@@ -153,13 +156,13 @@ export interface SdlcHubKnowledge {
   isHubAdmin?: boolean;
 }
 
-export async function loadSdlcHubKnowledge(channelId: string, userId: string): Promise<SdlcHubKnowledge | undefined> {
-  const auth = spacesServiceAuth();
+export async function loadSdlcHubKnowledge(channelId: string, token: string | undefined): Promise<SdlcHubKnowledge | undefined> {
+  const auth = spacesServiceAuth(token);
   if (!auth) return undefined;
   const response = (await spacesFetch(
     "/api/internal/sdlc/agent/hub-knowledge",
     // Runs at every SDLC run start, which the 30 s default would stall.
-    { method: "POST", body: JSON.stringify({ channelId, actorUserId: userId }), signal: AbortSignal.timeout(5_000) },
+    { method: "POST", body: JSON.stringify({ channelId }), signal: AbortSignal.timeout(5_000) },
     auth,
   )) as Omit<Partial<SdlcHubKnowledge>, "documents"> & { documents?: HubKnowledgeDocument[] };
   return {
@@ -226,11 +229,10 @@ export function hubRunSkillWhere(skillIds: string[], orgId: string): Prisma.Skil
 /** What a hub adds to one user's run: the Hub Knowledge text and the Linked Skills it may load. */
 export async function loadHubRunContext(
   channelId: string,
-  // Hub membership is keyed by the Spaces user id.
-  spacesUserId: string,
+  token: string | undefined,
   orgId: string,
 ): Promise<{ text?: string; skills: HubRunSkill[] }> {
-  const hub = await loadSdlcHubKnowledge(channelId, spacesUserId);
+  const hub = await loadSdlcHubKnowledge(channelId, token);
   if (!hub) return { skills: [] };
   // Every channel run reaches here, and only a hub has links.
   const skills =
@@ -261,17 +263,15 @@ export async function loadHubRunContext(
  * Links a skill made during a hub run to that hub, then asks a claw admin to make it global: until then
  * no hub run loads it. A non-admin's skill, or one made outside a hub, stays personal with no request.
  */
-export async function linkSdlcHubSkill(channelId: string, userId: string, skillId: string): Promise<void> {
-  const auth = spacesServiceAuth();
+export async function linkSdlcHubSkill(channelId: string, token: string | undefined, skillId: string): Promise<void> {
+  const auth = spacesServiceAuth(token);
   if (!auth) return;
-  // Spaces checks hub membership by the Spaces user id. Callers pass it when they have it; a Claw id is converted.
-  const actorUserId = await spacesUserIdForClawUser(userId);
   const result = (await spacesFetch(
     "/api/internal/sdlc/agent/hub-skill",
-    { method: "POST", body: JSON.stringify({ channelId, actorUserId, skillId }), signal: AbortSignal.timeout(5_000) },
+    { method: "POST", body: JSON.stringify({ channelId, skillId }), signal: AbortSignal.timeout(5_000) },
     auth,
   ).catch((err: unknown) => {
-    if (err instanceof SpacesApiError && err.status === 403) return { linked: false };
+    if (err instanceof SpacesApiError && (err.status === 401 || err.status === 403)) return { linked: false };
     throw err;
   })) as { linked?: boolean };
   if (!result.linked) return;

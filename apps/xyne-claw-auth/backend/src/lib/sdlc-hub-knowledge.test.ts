@@ -3,9 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../config.js", () => ({ CONFIG: {} }));
 vi.mock("../db.js", () => ({ prisma: {} }));
 vi.mock("./spaces-db.js", () => ({}));
-vi.mock("xyne-claw-shared/mcp/xyne-spaces-client", () => ({}));
+const fetchHub = vi.hoisted(() => vi.fn().mockResolvedValue({}));
+vi.mock("xyne-claw-shared/mcp/xyne-spaces-client", () => ({ spacesFetch: fetchHub }));
+vi.mock("./service-assertion.js", () => ({
+  serviceSigningConfigured: () => true,
+  serviceAuthHeaders: () => ({ assertion: "service" }),
+}));
 
-const { hubRunSkillWhere, renderSdlcHubKnowledge } = await import("./sdlc-repository-context.js");
+const { hubRunSkillWhere, renderSdlcHubKnowledge, loadHubRunContext, linkSdlcHubSkill } = await import("./sdlc-repository-context.js");
 
 describe("renderSdlcHubKnowledge", () => {
   it("gives pinned items in full and lists the other files by canvasId", () => {
@@ -44,5 +49,27 @@ describe("hubRunSkillWhere", () => {
       enabled: true,
       scope: "global",
     });
+  });
+});
+
+describe("hub requests", () => {
+  it("omits knowledge and linking when the run has no user token", async () => {
+    fetchHub.mockClear();
+    expect(await loadHubRunContext("hub", undefined, "org")).toEqual({ skills: [] });
+    await linkSdlcHubSkill("hub", undefined, "skill");
+    expect(fetchHub).not.toHaveBeenCalled();
+  });
+
+  it("sends the user token alongside the service assertion on both calls", async () => {
+    fetchHub.mockClear();
+    await loadHubRunContext("hub", "token", "org");
+    await linkSdlcHubSkill("hub", "token", "skill");
+    expect(fetchHub.mock.calls.map(([path, init, auth]) => ({
+      body: JSON.parse(init.body),
+      headers: auth.serviceSigner(init.method, path),
+    }))).toEqual([
+      { body: { channelId: "hub" }, headers: { assertion: "service", "x-xyne-claw-user-token": "token" } },
+      { body: { channelId: "hub", skillId: "skill" }, headers: { assertion: "service", "x-xyne-claw-user-token": "token" } },
+    ]);
   });
 });

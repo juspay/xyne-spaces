@@ -2068,7 +2068,7 @@ export class ClawActionRefusedError extends Error {
 }
 
 export async function approveClawAction(
-  req: { headers?: { cookie?: string }; userId: string; workspaceId: string },
+  req: { headers?: { cookie?: string }; user: { id: string; workspaceId: string; memberId: string } },
   payload: {
     sessionId?: string;
     actionId?: string;
@@ -2099,13 +2099,14 @@ export async function approveClawAction(
     ...(payload.subagentId ? { subagentId: payload.subagentId } : {}),
   };
 
-  const note = await agentRunNote(req.workspaceId, agentSlug, { kind: 'chat', person: req.userId });
+  const note = await agentRunNote(req.user.workspaceId, agentSlug, { kind: 'chat', person: req.user.id });
   const response = await clawFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      ...extractUserIdHeader(req.userId),
+      ...extractUserIdHeader(req.user.id),
       ...extractCookieHeader(req),
+      ...clawUserTokenHeader(req.user),
       ...note,
     },
     body: JSON.stringify({

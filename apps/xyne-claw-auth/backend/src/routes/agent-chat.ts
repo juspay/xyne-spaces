@@ -1,6 +1,7 @@
 import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
 import { isBotSend } from "../lib/bot-send.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
+import { clawUserTokenFromRequest } from "../lib/spaces-request-auth.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
@@ -4511,10 +4512,7 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
     if (result.createdSkillId && typeof hubChannelId === "string") {
       const { linkSdlcHubSkill } = await import("../lib/sdlc-repository-context.js");
       // Detached: the skill exists by now, so a failed link must not fail the approval.
-      // The session's own Spaces id names the right workspace for a user who is in two.
-      const spacesCallerId = req.headers["x-spaces-user-id"];
-      const linkUserId = typeof spacesCallerId === "string" && spacesCallerId ? spacesCallerId : callerUserId;
-      void linkSdlcHubSkill(hubChannelId, linkUserId, result.createdSkillId).catch((err: unknown) =>
+      void linkSdlcHubSkill(hubChannelId, clawUserTokenFromRequest(req), result.createdSkillId).catch((err: unknown) =>
         log.warn(`[agent-chat] create-skill hub link failed: ${errMsg(err)}`),
       );
     }

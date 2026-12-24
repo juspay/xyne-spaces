@@ -8,6 +8,7 @@ import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { errMsg } from "./errors.js";
 import { resolveProjectInstructions } from "./project-context.js";
+import { runClawUserToken } from "./spaces-request-auth.js";
 import { loadHubRunContext, resolveSdlcHubContextForUser } from "./sdlc-repository-context.js";
 import {
   chatMessageRepository,
@@ -988,22 +989,35 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         interactive: !isScheduledOrAutomationEvent(eventType),
       });
     }
+    const requestedSessionId = (body as { sessionId?: unknown }).sessionId;
+    const internalSessionId =
+      isInternalRun &&
+      typeof requestedSessionId === "string" &&
+      /^[A-Za-z0-9_-]{1,128}$/.test(requestedSessionId)
+        ? requestedSessionId
+        : undefined;
+    const sessionId = internalSessionId ?? randomUUID();
+    // The workspace the run is in, recorded once here: its token carries it (workspace-scoped access,
+    // acl/policies) and its sandbox tools see that workspace's profiles. The dispatch's workspace
+    // when it names one (an automation's, a queued run's); an agent's own run has only that.
+    const dispatchedWorkspaceId = typeof body["workspaceId"] === "string" && body["workspaceId"].trim() ? body["workspaceId"].trim() : undefined;
+    const runWorkspaceId = isAgentRunUser(resolved.userId)
+      ? (dispatchedWorkspaceId ?? null)
+      : await getWorkspaceIdForUser(resolved.userId, "start-run", dispatchedWorkspaceId).catch(() => null);
     let hubSkills: ReturnType<typeof toRunSkill>[] = [];
-    if (effectiveChannelId) {
+    const hubWorkspaceId = sdlcAgentRunContext?.["workspaceId"] ?? runWorkspaceId;
+    if (
+      effectiveChannelId && internalSessionId && !agentOwned && !isScheduledOrAutomationEvent(eventType) &&
+      typeof hubWorkspaceId === "string" && (!runWorkspaceId || hubWorkspaceId === runWorkspaceId)
+    ) {
       try {
-        // Hub Knowledge membership (channelParticipant.userId) is keyed by the
-        // workspace-scoped Spaces id, while resolved.userId is the canonical
-        // Claw id — convert before the lookup or the filter matches nothing
-        // and hub knowledge silently drops out of the run context. The hub
-        // context carries the run's workspace, which disambiguates users
-        // holding memberships in two Spaces workspaces.
-        const hubWorkspaceRaw = sdlcAgentRunContext?.["workspaceId"];
-        const hubWorkspaceId =
-          typeof hubWorkspaceRaw === "string" && hubWorkspaceRaw.trim() ? hubWorkspaceRaw.trim() : undefined;
-        const hubKnowledgeUserId = await spacesUserIdForClawUser(resolved.userId, hubWorkspaceId);
-        const hub = await loadHubRunContext(effectiveChannelId, hubKnowledgeUserId, agent.orgId);
-        hubSkills = hub.skills.map(toRunSkill);
-        if (hub.text) mergedContext = mergedContext ? `${hub.text}\n\n${mergedContext}` : hub.text;
+        const spacesUserId = await spacesUserIdForClawUser(resolved.userId, hubWorkspaceId);
+        const token = await runClawUserToken(sessionId, spacesUserId, hubWorkspaceId);
+        if (token) {
+          const hub = await loadHubRunContext(effectiveChannelId, token, agent.orgId);
+          hubSkills = hub.skills.map(toRunSkill);
+          if (hub.text) mergedContext = mergedContext ? `${hub.text}\n\n${mergedContext}` : hub.text;
+        }
       } catch (err) {
         log.warn("[run] failed to load SDLC Hub Knowledge:", errMsg(err));
       }
@@ -1041,26 +1055,11 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
             })
           : [];
 
-    const requestedSessionId = (body as { sessionId?: unknown }).sessionId;
-    const internalSessionId =
-      isInternalRun &&
-      typeof requestedSessionId === "string" &&
-      /^[A-Za-z0-9_-]{1,128}$/.test(requestedSessionId)
-        ? requestedSessionId
-        : undefined;
-    const sessionId = internalSessionId ?? randomUUID();
     const bodyIdempotencyKey =
       typeof requestedIdempotencyKey === "string" && requestedIdempotencyKey.trim().length > 0
         ? requestedIdempotencyKey.trim()
         : undefined;
     const idempotencyKey = isInternalRun ? (bodyIdempotencyKey ?? sessionId) : randomUUID();
-    // The workspace the run is in, recorded once here: its token carries it (workspace-scoped access,
-    // acl/policies) and its sandbox tools see that workspace's profiles. The dispatch's workspace
-    // when it names one (an automation's, a queued run's); an agent's own run has only that.
-    const dispatchedWorkspaceId = typeof body["workspaceId"] === "string" && body["workspaceId"].trim() ? body["workspaceId"].trim() : undefined;
-    const runWorkspaceId = isAgentRunUser(resolved.userId)
-      ? (dispatchedWorkspaceId ?? null)
-      : await getWorkspaceIdForUser(resolved.userId, "start-run", dispatchedWorkspaceId).catch(() => null);
     const sessionToken = mintSessionToken({
       sessionId,
       userId: resolved.userId,
