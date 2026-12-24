@@ -178,11 +178,15 @@ async function runClaimedJob(
     abortRunForOwnershipLoss(sessionId);
   });
   let outcome: RunOutcome;
+  let begun = false;
   let timedOut = false;
   try {
     const result = await raceRunDeadline(
       executeRunFromPayload(payload, {
-        onDrainRequested: async () => "reschedule",
+        onDrainRequested: async (b) => {
+          begun = b;
+          return "reschedule";
+        },
         isFencedOut: () => fencedOut,
       }),
       limitMs,
@@ -211,7 +215,19 @@ async function runClaimedJob(
   if (outcome === "rescheduled") {
     metric.count("run_queue_rescheduled", { agent, session: sessionId });
     await postProgressLabel(payload, "🕒 Re-queued — will resume shortly").catch(() => {});
+    // The next pod tells the agent it was interrupted, instead of sending the task again.
+    if (begun) {
+      await job.updateData({ ...job.data, resumedFromHandoff: true }).catch((err: Error) => {
+        clog.warn(`[run-queue] resume not marked session=${sessionId}: ${err.message}`);
+      });
+    }
     await job.moveToDelayed(Date.now() + 1_000, token);
+    throw new DelayedError();
+  }
+  if (outcome === "held") {
+    metric.count("run_queue_held", { agent, session: sessionId });
+    clog.warn(`[run-queue] session=${sessionId} can't be claimed yet — trying again later`);
+    await job.moveToDelayed(Date.now() + OWNER_DEFER_MS, token);
     throw new DelayedError();
   }
   if (outcome === "failed") {

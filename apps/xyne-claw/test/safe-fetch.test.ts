@@ -147,3 +147,21 @@ describe("outbound fetches name what they call", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("createStreamingFetch", () => {
+  it("waits for a silent server as long as quietMs says", async () => {
+    vi.unstubAllGlobals();
+    const { createServer } = await import("node:http");
+    const { createStreamingFetch } = await import("xyne-claw-shared/mcp/safe-fetch");
+    const server = createServer((_req, res) => void setTimeout(() => res.end("done"), 1_500));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+    try {
+      const get = (quietMs: number) => createStreamingFetch({ allowHosts: ["127.0.0.1"], quietMs })(url).then((r) => r.text());
+      await expect(get(100)).rejects.toMatchObject({ cause: { code: "UND_ERR_HEADERS_TIMEOUT" } });
+      expect(await get(10_000)).toBe("done");
+    } finally {
+      server.close();
+    }
+  });
+});

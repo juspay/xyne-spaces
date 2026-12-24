@@ -10,6 +10,7 @@ const m = vi.hoisted(() => ({
   started: { ok: false, status: 403, error: "start refused" } as { ok: boolean; status?: number; error?: string; sessionId?: string },
   failed: [] as Array<[string, string]>,
   dispatched: [] as Array<Record<string, unknown>>,
+  browsers: [] as unknown[],
 }));
 
 vi.mock("bullmq", () => ({
@@ -36,7 +37,7 @@ vi.mock("../lib/data-plane.js", () => plane);
 vi.mock("./run-execution-queue.js", () => ({ isRunWaitingInQueue: vi.fn(async () => false) }));
 vi.mock("../services/storageService.js", () => ({ gcsService: { getFileBuffer: async () => { throw new Error("404"); } } }));
 vi.mock("../lib/run-control.js", () => ({
-  runFor: vi.fn(async (body: Record<string, unknown>) => (m.dispatched.push(body), m.started)),
+  runFor: vi.fn(async (body: Record<string, unknown>, who: { browser?: unknown }) => (m.dispatched.push(body), m.browsers.push(who.browser), m.started)),
 }));
 vi.mock("../repositories/index.js", () => ({
   agentRunRepository: {
@@ -51,6 +52,7 @@ initRunRecoveryWorker();
 beforeEach(() => {
   m.failed = [];
   m.dispatched = [];
+  m.browsers = [];
   m.redis = new Map([["run-recovery:root-1", JSON.stringify({
     rootSessionId: "root-1", activeSessionId: "root-1", status: "running", retriesUsed: 0, maxRetries: 3,
     timeoutMs: 60_000, retryBackoffMs: 1_000, lastHeartbeatAt: 0, retryScheduled: true, lastError: null,
@@ -72,6 +74,21 @@ describe("a recovery retry the run start refuses", () => {
     m.started = { ok: true, sessionId: "started" };
     await m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
     expect(m.failed).toEqual([]);
+  });
+});
+
+describe("a recovery retry of a run a person approved", () => {
+  it("is started with the approval as it was given, and without one when there is none", async () => {
+    m.started = { ok: true, sessionId: "started" };
+    const plain = m.redis.get("run-recovery:root-1")!;
+    const card = { action: "agent-call-run", values: {} };
+    const state = JSON.parse(plain);
+    Object.assign(state.sessionContext, { runApproval: "approval", runMessage: "msg-1", runCard: card, spacesAgent: "agent-word" });
+    m.redis.set("run-recovery:root-1", JSON.stringify(state));
+    await m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
+    m.redis.set("run-recovery:root-1", plain);
+    await m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
+    expect(m.browsers).toEqual([{ deviceSignature: "approval", signed: { message: "msg-1", card, spacesAgent: "agent-word" } }, undefined]);
   });
 });
 

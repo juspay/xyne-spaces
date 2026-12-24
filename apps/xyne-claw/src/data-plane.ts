@@ -40,6 +40,7 @@ import { serviceAuthHeaders } from "./service-assertion.js";
 import { REF_MARKER_RE, TEXT_MARKER_RE, collectRefMarkers, collectTextMarkers, hasMarker, isTextId, refOf } from "./markers.js";
 import { artifactSignal, checkReplyFormat, isSealedJson, runPush, toolErrorClass, type ReplyFormatCheck, type ResultSectionLimits, type RunPush, type SealForClaimRequest, type ToolFacts } from "xyne-claw-shared";
 import { heldFor, type HeldCitation, type HeldDebug } from "./citations.js";
+import { slowReplyDispatcher } from "./http-dispatcher.js";
 import { internalFetch, registerInternalOrigin } from "./safe-fetch.js";
 
 const log = createLogger("data-plane");
@@ -71,6 +72,10 @@ const CREDENTIAL_REF_CLAIM = "xyne_cref";
 const MAX_REQUEST_BYTES = 64 * 1024 * 1024;
 /** Set by agent.ts on the main agent's model calls: the call's number in the run. */
 export const REPLY_STEP_HEADER = "x-claw-reply-step";
+/** Names who hears that a model call's output is still arriving (watchModelProgress). */
+export const PROGRESS_HEADER = "x-claw-progress";
+/** The data plane's word for that: it holds a text until it's complete, so a long one is otherwise silent. */
+const PROGRESS_FRAME = ": claw_progress\n\n";
 
 /** This pod's run-binding key. Only the public half leaves the process, at claim. */
 const POD_KEY = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -101,7 +106,7 @@ const TicketReply = z.object({
 
 /** Any refused call's body, read leniently. */
 const ErrorReply = z
-  .object({ error: z.string().optional().catch(undefined), providerStatus: z.number().optional().catch(undefined) })
+  .object({ error: z.string().optional().catch(undefined), code: z.string().optional().catch(undefined), providerStatus: z.number().optional().catch(undefined) })
   .catch({});
 type ErrorReply = z.infer<typeof ErrorReply>;
 
@@ -275,7 +280,7 @@ async function postJson<T>(
   signal: AbortSignal,
   refused?: (status: number, err: ErrorReply) => Error | undefined,
 ): Promise<T> {
-  const res = await internalFetch(url, { method: "POST", headers, body, signal, ...(typeof body === "string" ? {} : { duplex: "half" }) } as RequestInit);
+  const res = await internalFetch(url, { method: "POST", headers, body, signal, dispatcher: slowReplyDispatcher(), ...(typeof body === "string" ? {} : { duplex: "half" }) } as unknown as RequestInit);
   // A reply cut off on its way is no reply: read as an empty one it would pass for a call that did nothing.
   const reply: unknown = await res.json().catch((err: unknown) => {
     if (res.ok) throw new Error(`${what}: unreadable reply: ${errorText(err)}`);
@@ -311,14 +316,14 @@ async function op<T>(
   return out;
 }
 
-/** The run could not be claimed, so none of it ran here. `refused`: another pod has it, or it has ended. */
+/** The run could not be claimed, so none of it ran here. `refused`: another pod has it, or it has ended; `held`: a pod still has it, for now. */
 export class RunNotStartedError extends Error {
-  constructor(message: string, readonly refused = false) {
+  constructor(message: string, readonly refused = false, readonly held = false) {
     super(message);
   }
 }
 
-const notStarted = (what: string) => (status: number, err: ErrorReply) => new RunNotStartedError(`${what}: ${status} ${err.error ?? ""}`.trim(), status < 500);
+const notStarted = (what: string) => (status: number, err: ErrorReply) => new RunNotStartedError(`${what}: ${status} ${err.error ?? ""}`.trim(), status < 500, err.code === "lease-held");
 const asNotStarted = (err: unknown) => (err instanceof RunNotStartedError ? err : new RunNotStartedError(`data plane: run not claimed: ${errorText(err)}`));
 
 /** How long to ask again for a ticket while claw-auth fails or can't be reached, and how often. Each ticket replaces the last. */
@@ -396,6 +401,21 @@ async function endDataPlaneRun(run: DataPlaneRun): Promise<void> {
   await op(run, "/v1/runs/end", {}, z.unknown()).catch((err) => log.warn(`[data-plane] end session=${run.sessionId}: ${errorText(err)}`));
 }
 
+/** How long a handover waits for work held on the run: this pod is shutting down. */
+const HANDOVER_HOLD_MS = 10_000;
+
+/**
+ * Give the run back, so the next pod can claim it at once; this pod can no longer act on it. When
+ * the call fails (or the data plane doesn't know it), the lease lapses by itself.
+ */
+async function releaseDataPlaneRun(run: DataPlaneRun): Promise<void> {
+  await Promise.race([Promise.allSettled([...run.holds]), new Promise((resolve) => setTimeout(resolve, HANDOVER_HOLD_MS).unref())]);
+  clearInterval(run.keepalive);
+  runsByHandle.delete(run.handle);
+  run.cards.clear();
+  await op(run, "/v1/runs/release", {}, z.unknown()).catch((err) => log.warn(`[data-plane] release session=${run.sessionId}: ${errorText(err)}`));
+}
+
 /** How long a run stays open after its task for work held on it. */
 const HOLD_LIMIT_MS = 90_000;
 
@@ -411,13 +431,15 @@ export function holdDataPlaneRun(work: Promise<unknown>): void {
   work.then(release, release);
 }
 
-/** Claim the run (until `stop`), run `fn` with it as the current run, then end it (after any held work). */
-export async function withDataPlaneRun<T>(sessionId: string, sessionToken: string, fn: () => Promise<T>, stop?: AbortSignal): Promise<T> {
+/** Claim the run (until `stop`), run `fn` with it as the current run, then end it (after any held work), or release it when `handedOver` says another pod goes on with it. */
+export async function withDataPlaneRun<T>(sessionId: string, sessionToken: string, fn: () => Promise<T>, stop?: AbortSignal, handedOver?: () => boolean): Promise<T> {
   const run = await claimDataPlaneRun(sessionId, sessionToken, stop);
   try {
     return await current.run(run, fn);
   } finally {
-    if (run.holds.size === 0) {
+    if (handedOver?.()) {
+      await releaseDataPlaneRun(run);
+    } else if (run.holds.size === 0) {
       await endDataPlaneRun(run);
     } else {
       const limit = new Promise((resolve) => setTimeout(resolve, HOLD_LIMIT_MS).unref());
@@ -708,6 +730,15 @@ function credentialFrom(req: IncomingMessage): string | undefined {
   }
 }
 
+const progressWatchers = new Map<string, () => void>();
+
+/** Call `onProgress` while the output of model calls sent with PROGRESS_HEADER `id` keeps arriving, until `stop`. */
+export function watchModelProgress(onProgress: () => void): { id: string; stop: () => void } {
+  const id = randomUUID();
+  progressWatchers.set(id, onProgress);
+  return { id, stop: () => progressWatchers.delete(id) };
+}
+
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -761,8 +792,10 @@ async function handleShim(req: IncomingMessage, res: ServerResponse): Promise<vo
   // data plane refuses them. The reply-step header becomes `reply`: stream this reply to the user.
   const headers: Record<string, string> = {};
   let step: number | undefined;
+  const progressId = String(req.headers[PROGRESS_HEADER] ?? "");
   for (const [k, v] of Object.entries(req.headers)) {
     const name = k.toLowerCase();
+    if (name === PROGRESS_HEADER) continue;
     if (name === REPLY_STEP_HEADER) {
       step = StepHeader.safeParse(v).data;
       continue;
@@ -810,6 +843,8 @@ async function handleShim(req: IncomingMessage, res: ServerResponse): Promise<vo
     while ((end = buf.indexOf("\n\n")) >= 0) {
       const frame = buf.slice(0, end + 2);
       buf = buf.slice(end + 2);
+      // Passed on too: a comment to pi, but its connection isn't silent (undici ends one after five minutes).
+      if (frame === PROGRESS_FRAME) progressWatchers.get(progressId)?.();
       if (frame.startsWith("event: claw_ref\n")) {
         try {
           const data = ClawRefEvent.parse(JSON.parse(frame.slice(frame.indexOf("data: ") + 6)));

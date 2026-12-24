@@ -1983,7 +1983,18 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           timeoutMs: CONFIG.runRecoveryTimeoutMs,
           retryBackoffMs: CONFIG.runRecoveryBackoffMs,
           dispatchPayload,
-          sessionContext,
+          // With the click's signature: a retry is started with it again.
+          sessionContext: {
+            ...sessionContext,
+            ...(cardRun?.deviceSignature && cardRun.signed && "message" in cardRun.signed
+              ? {
+                  runApproval: cardRun.deviceSignature,
+                  runMessage: cardRun.signed.message,
+                  ...(cardRun.signed.card ? { runCard: cardRun.signed.card } : {}),
+                  ...(cardRun.signed.spacesAgent ? { spacesAgent: cardRun.signed.spacesAgent } : {}),
+                }
+              : {}),
+          },
         }).catch((err) => {
           log.warn("[flow-action] agent-call: registerRunRecovery failed", {
             error: errMsg(err),

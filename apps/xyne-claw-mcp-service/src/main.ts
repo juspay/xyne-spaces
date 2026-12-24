@@ -30,6 +30,7 @@ import { setMcpServersHost } from "xyne-claw-shared/mcp/spaces-tools/host";
 import { clawAuthUrl } from "xyne-claw-shared/tools/claw-auth-url";
 import { AssertionVerifier, callerKeysFromEnv } from "./auth.js";
 import { createMcpServiceApp } from "./app.js";
+import { finishCalls } from "./finish-calls.js";
 import { poolCloseAll } from "./pool.js";
 import { checkChildSandbox } from "./child-sandbox.js";
 import { childBaseEnv } from "./child-env.js";
@@ -85,12 +86,15 @@ server.requestTimeout = 0;
 server.headersTimeout = 65_000;
 server.keepAliveTimeout = 61_000;
 
+/** How long calls in progress may finish after SIGTERM: the pod has 60 s, and the MCP servers must close in it too. */
+const SHUTDOWN_GRACE_MS = 50_000;
+
 let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
-  log.info(`[mcp-service] ${signal}: closing sessions`);
-  server.close();
+  log.info(`[mcp-service] ${signal}: finishing calls, then closing sessions`);
+  await finishCalls(server, SHUTDOWN_GRACE_MS);
   await poolCloseAll();
   shared.stop();
   process.exit(0);

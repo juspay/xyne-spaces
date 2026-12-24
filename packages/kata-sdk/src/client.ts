@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { CustomObjectsApi, KubeConfig } from "@kubernetes/client-node";
-import { Session } from "./session.js";
-import type { CreateSessionOptions, ExecResult, KataClientOptions, SandboxCallSigner } from "./types.js";
+import { DEFAULT_IDLE_TIMEOUT_MS, Session } from "./session.js";
+import type { CreateSessionOptions, ExecResult, FoundSession, KataClientOptions, SandboxCallSigner } from "./types.js";
 
 const GROUP = "extensions.agents.x-k8s.io";
 const SANDBOXES_GROUP = "agents.x-k8s.io";
@@ -12,7 +12,9 @@ const DEFAULT_NAMESPACE = "xyne-apps";
 const DEFAULT_TEMPLATE = "kata-workspace-template";
 const DEFAULT_SESSION_TIMEOUT_MS = 60 * 60 * 1000;
 const DEFAULT_READY_TIMEOUT_MS = 120 * 1000;
-const ONE_SHOT_SESSION_TIMEOUT_MS = 60 * 1000;
+const ONE_SHOT_COMMAND_TIMEOUT_MS = 60 * 1000;
+/** Past the ready wait and the command, so the claim's shutdownTime never cuts a one-shot short. */
+export const LIFETIME_SLACK_MS = 5 * 60 * 1000;
 // Minimum spacing between SandboxClaim creations on one client instance.
 // SandboxClaims CoW-clone off the template's source VolumeSnapshot; GCP
 // throttles per-source-snapshot CreateVolume ops, so bursts trip a
@@ -20,6 +22,11 @@ const ONE_SHOT_SESSION_TIMEOUT_MS = 60 * 1000;
 const DEFAULT_MIN_CREATE_SPACING_MS = 10_000;
 /** Claim annotation that carries the signed list of repositories the sandbox may use through the git-gateway. */
 export const GIT_SCOPE_ANNOTATION = "xyne.ai/git-scope";
+/** Labels on the claim of a sandbox made for an owner (CreateSessionOptions.owner). */
+const OWNER_LABEL = "xyne.ai/sandbox-owner";
+const IDLE_LABEL = "xyne.ai/sandbox-idle-ms";
+/** Claims with an owner this process made or found: findSessions gives only others. */
+const ownedClaims = new Set<string>();
 
 function sleep(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -136,6 +143,11 @@ export class KataClient {
       annotations = { [GIT_SCOPE_ANNOTATION]: token };
     }
 
+    const labels = options.owner
+      ? { ...options.labels?.(), [OWNER_LABEL]: options.owner, [IDLE_LABEL]: String(options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS) }
+      : undefined;
+    if (labels) ownedClaims.add(claimName);
+
     await this.k8sClient.createNamespacedCustomObject({
       group: GROUP,
       version: VERSION,
@@ -149,6 +161,7 @@ export class KataClient {
           namespace,
           // only a claim with a list gets the annotation
           ...(annotations ? { annotations } : {}),
+          ...(labels ? { labels } : {}),
         },
         spec: {
           sandboxTemplateRef: {
@@ -179,22 +192,72 @@ export class KataClient {
       k8sClient: this.k8sClient,
       ...(this.signCall && { signCall: this.signCall }),
       ...(options.idleTimeoutMs !== undefined && { idleTimeoutMs: options.idleTimeoutMs }),
+      ...(options.owner && { kept: true }),
     });
+  }
+
+  /**
+   * The live sandboxes other processes made for `owner`, oldest first; each is given once. Each
+   * stays as it was made: its claim, signed list and shutdownTime don't change.
+   */
+  async findSessions(owner: string): Promise<FoundSession[]> {
+    const namespace = this.namespace;
+    const list: unknown = await this.k8sClient.listNamespacedCustomObject({
+      group: GROUP,
+      version: VERSION,
+      namespace,
+      plural: SANDBOX_CLAIMS_PLURAL,
+      labelSelector: `${OWNER_LABEL}=${owner}`,
+    });
+    const items = isRecord(list) && Array.isArray(list["items"]) ? (list["items"] as unknown[]) : [];
+    const found = items.flatMap((claim): FoundSession[] => {
+      const claimName = getNestedString(claim, ["metadata", "name"]);
+      const sandboxId = getNestedString(claim, ["status", "sandbox", "name"]);
+      const template = getNestedString(claim, ["spec", "sandboxTemplateRef", "name"]);
+      const endsAt = Date.parse(getNestedString(claim, ["spec", "lifecycle", "shutdownTime"]) ?? "");
+      if (!claimName || !sandboxId || !template || !(endsAt > Date.now()) || ownedClaims.has(claimName)) return [];
+      if (getNestedString(claim, ["metadata", "deletionTimestamp"])) return [];
+      const metadata = (claim as { metadata: { labels?: Record<string, string> } }).metadata;
+      const labels = metadata.labels ?? {};
+      if (labels[OWNER_LABEL] !== owner) return [];
+      ownedClaims.add(claimName);
+      const idleTimeoutMs = Number(labels[IDLE_LABEL]);
+      const gitScope = getNestedString(claim, ["metadata", "annotations", GIT_SCOPE_ANNOTATION]);
+      return [{
+        session: new Session({
+          sandboxId,
+          claimName,
+          namespace,
+          routerUrl: this.routerUrl,
+          k8sClient: this.k8sClient,
+          ...(this.signCall && { signCall: this.signCall }),
+          ...(idleTimeoutMs > 0 && { idleTimeoutMs }),
+          kept: true,
+          found: true,
+        }),
+        template,
+        ...(gitScope !== undefined && { gitScope }),
+        labels,
+        createdAt: Date.parse(getNestedString(claim, ["metadata", "creationTimestamp"]) ?? "") || 0,
+      }];
+    });
+    return found.sort((a, b) => a.createdAt - b.createdAt);
   }
 
   async exec(cmd: string, options: CreateSessionOptions = {}): Promise<ExecResult> {
-    return this.withSession(options, (session) => session.commands.run(cmd, options.timeoutMs ?? ONE_SHOT_SESSION_TIMEOUT_MS));
+    return this.withSession(options, (session) => session.commands.run(cmd, options.timeoutMs ?? ONE_SHOT_COMMAND_TIMEOUT_MS));
   }
 
-  /** `use` a sandbox made for it, destroyed after. */
+  /** `use` a sandbox made for it, destroyed after. `timeoutMs` is what `use` needs once the sandbox is ready. */
   async withSession<T>(options: CreateSessionOptions, use: (session: Session) => Promise<T>): Promise<T> {
+    const readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
     const session = await this.createSession({
       ...options,
-      timeoutMs: ONE_SHOT_SESSION_TIMEOUT_MS,
+      timeoutMs: readyTimeoutMs + (options.timeoutMs ?? ONE_SHOT_COMMAND_TIMEOUT_MS) + LIFETIME_SLACK_MS,
     });
 
     try {
-      await session.waitUntilReady(options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
+      await session.waitUntilReady(readyTimeoutMs);
       return await use(session);
     } finally {
       await session.destroy();

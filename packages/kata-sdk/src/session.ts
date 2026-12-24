@@ -9,7 +9,10 @@ const SANDBOX_CLAIMS_PLURAL = "sandboxclaims";
 const SANDBOX_PORT = 8888;
 /** One call: the router checks the signature when the call starts, however long it then runs. */
 const CALL_LIFETIME_SECONDS = 60;
-const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+export const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+/** In a kept sandbox: touched while it is used, by whichever process uses it. */
+const LAST_USED_FILE = "/tmp/.sandbox-last-used";
+const LAST_USED_EVERY_MS = 60_000;
 
 function sleep(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -29,6 +32,8 @@ export class Session {
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly idleTimeoutMs: number;
   private readonly exitHandler: () => void;
+  private readonly kept: boolean;
+  private lastMarkedAt: number;
 
   constructor(options: SessionConstructorOptions) {
     this.id = options.sandboxId;
@@ -42,8 +47,14 @@ export class Session {
     this.files = new FilesystemModule(this);
 
     this.exitHandler = () => { void this.destroy(); };
-    process.once("SIGTERM", this.exitHandler);
-    process.once("SIGINT", this.exitHandler);
+    this.kept = options.kept === true;
+    this.lastMarkedAt = options.found ? 0 : Date.now();
+    // A kept sandbox stays when this process stops: the process that takes over finds it again
+    // (KataClient.findSessions), and the claim's shutdownTime removes it if none does.
+    if (!this.kept) {
+      process.once("SIGTERM", this.exitHandler);
+      process.once("SIGINT", this.exitHandler);
+    }
     // Do NOT register uncaughtException/unhandledRejection handlers.
     // Node doesn't actually terminate on those by default, but registering
     // a one-shot here means *any unrelated rejection in the host process*
@@ -122,7 +133,11 @@ export class Session {
 
   async request(pathname: string, init: RequestInit): Promise<Response> {
     this.resetIdleTimer();
+    this.markUsed();
+    return this.send(pathname, init);
+  }
 
+  private async send(pathname: string, init: RequestInit): Promise<Response> {
     const headers = new Headers(init.headers);
     for (const [name, value] of Object.entries(this.sandboxHeaders())) headers.set(name, value);
 
@@ -146,10 +161,47 @@ export class Session {
     return (await response.json()) as T;
   }
 
-  private resetIdleTimer(): void {
+  private resetIdleTimer(delayMs = this.idleTimeoutMs): void {
     this.clearIdleTimer();
-    this.idleTimer = setTimeout(() => { void this.destroy(); }, this.idleTimeoutMs);
+    this.idleTimer = setTimeout(() => { void this.idleTimeoutPassed(); }, delayMs);
     this.idleTimer.unref();
+  }
+
+  /** Not used by this process for the idle timeout. A kept sandbox goes only if no other process used it either. */
+  private async idleTimeoutPassed(): Promise<void> {
+    if (this.kept) {
+      const firedTimer = this.idleTimer;
+      const unusedMs = await this.unusedForMs().catch(() => Infinity);
+      // used here while that was asked: its timer was set again
+      if (this.idleTimer !== firedTimer) return;
+      if (unusedMs < this.idleTimeoutMs) return this.resetIdleTimer(this.idleTimeoutMs - unusedMs);
+    }
+    await this.destroy();
+  }
+
+  private async unusedForMs(): Promise<number> {
+    const response = await this.execute(`echo $(( $(date +%s) - $(stat -c %Y ${LAST_USED_FILE}) ))`);
+    const seconds = Number.parseInt(String(((await response.json()) as { stdout?: unknown }).stdout), 10);
+    return Number.isFinite(seconds) ? seconds * 1000 : Infinity;
+  }
+
+  /** Note in a kept sandbox that it is in use, now and then. */
+  private markUsed(): void {
+    if (!this.kept) return;
+    const now = Date.now();
+    if (now - this.lastMarkedAt < Math.min(LAST_USED_EVERY_MS, this.idleTimeoutMs / 4)) return;
+    this.lastMarkedAt = now;
+    void this.execute(`touch ${LAST_USED_FILE}`).catch(() => undefined);
+  }
+
+  /** A command of the session's own, which doesn't count as use. */
+  private execute(command: string): Promise<Response> {
+    return this.send("/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ command }),
+      signal: AbortSignal.timeout(10_000),
+    });
   }
 
   private clearIdleTimer(): void {

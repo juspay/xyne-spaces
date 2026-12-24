@@ -82,3 +82,11 @@ it("hands its signer to the sessions it creates", async () => {
   expect(signCall).toHaveBeenCalledWith({ sandboxId: "box-1", namespace: "ns-1", port: 8888 }, 60);
   await session.destroy();
 });
+
+it("a one-shot sandbox lasts through its ready wait and its command", async () => {
+  const { client, createNamespacedCustomObject } = makeClient();
+  const start = Date.now();
+  await expect(client.withSession({ timeoutMs: 290_000, readyTimeoutMs: 1 }, async () => undefined)).rejects.toThrow();
+  const [{ body }] = createNamespacedCustomObject.mock.calls[0] as [{ body: { spec: { lifecycle: { shutdownTime: string } } } }];
+  expect(Date.parse(body.spec.lifecycle.shutdownTime) - start).toBeGreaterThan(290_000);
+});

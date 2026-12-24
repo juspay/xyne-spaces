@@ -37,7 +37,7 @@ const CLAIMS_RE = /^\/apis\/extensions\.agents\.x-k8s\.io\/v1alpha1\/namespaces\
 const SANDBOX_RE = /^\/apis\/agents\.x-k8s\.io\/v1alpha1\/namespaces\/([^/]+)\/sandboxes\/([^/?]+)/;
 
 export interface ClaimBody {
-  metadata: { name: string; namespace: string; annotations?: Record<string, string> };
+  metadata: { name: string; namespace: string; annotations?: Record<string, string>; labels?: Record<string, string> };
   spec: { sandboxTemplateRef: { name: string }; lifecycle: { shutdownPolicy: string; shutdownTime: string } };
 }
 
@@ -55,7 +55,7 @@ export interface FakeK8s {
 
 export async function startFakeK8s(): Promise<FakeK8s> {
   const claimBodies: string[] = [];
-  const stored = new Map<string, unknown>();
+  const stored = new Map<string, ClaimBody>();
   const server = createServer(async (req, res) => {
     const raw = await readBody(req);
     const path = req.url ?? "";
@@ -64,6 +64,11 @@ export async function startFakeK8s(): Promise<FakeK8s> {
       res.end(JSON.stringify(body));
     };
     const claim = CLAIMS_RE.exec(path);
+    if (claim && req.method === "GET" && !claim[2]) {
+      const [label, value] = (new URL(path, "http://k8s.test").searchParams.get("labelSelector") ?? "").split("=");
+      const items = [...stored.values()].filter((body) => body.metadata.labels?.[label!] === value);
+      return send(200, { items: items.map((body) => ({ ...body, status: { sandbox: { name: `sbx-${body.metadata.name}` } } })) });
+    }
     if (claim && req.method === "POST" && !claim[2]) {
       claimBodies.push(raw);
       const body = JSON.parse(raw) as ClaimBody;

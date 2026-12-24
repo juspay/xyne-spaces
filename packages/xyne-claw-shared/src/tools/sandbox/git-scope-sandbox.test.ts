@@ -133,7 +133,7 @@ describe("sandbox-create", () => {
     const [claim] = claimsSince(before);
     expect(claimsSince(before)).toHaveLength(1);
     expect(claim!.metadata.annotations).toBeUndefined();
-    expect(Object.keys(claim!.metadata)).toEqual(["name", "namespace"]);
+    expect(Object.keys(claim!.metadata)).toEqual(["name", "namespace", "labels"]);
     expect(claim!.spec.sandboxTemplateRef.name).toBe("kata-workspace-template");
     expect(signer.requests.length).toBe(requests);
   });

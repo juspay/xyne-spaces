@@ -22,6 +22,7 @@
 import { isAgentRunUser } from "./agent-owned-run.js";
 import { internalFetch } from "./safe-fetch.js";
 import { createHash, randomUUID } from "node:crypto";
+import { Agent } from "undici";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { CONFIG } from "../config.js";
@@ -191,6 +192,9 @@ export function sealedTaskRefusal(err: unknown): { status: number; error: string
 /** History opens carry up to 500 texts. */
 const MAX_REPLY_BYTES = 64 * 1024 * 1024;
 
+/** `timeoutMs` is each call's deadline: undici's own five-minute wait for a reply's headers is shorter than MCP_TIMEOUT_MS. */
+const slowReplies = new Agent({ headersTimeout: 0 });
+
 const AnyObject = z.record(z.string(), z.unknown());
 const ErrorReply = z.object({ error: z.string() });
 
@@ -211,7 +215,8 @@ async function call<S extends z.ZodType>(
         method: "POST",
         headers: { "content-type": "application/json", ...serviceAuthHeaders("xyne-claw-data-plane", "POST", path), ...headers },
         body: JSON.stringify(body),
-      },
+        dispatcher: slowReplies,
+      } as unknown as RequestInit,
       { timeoutMs, maxResponseBytes: MAX_REPLY_BYTES },
     );
   } catch (err) {

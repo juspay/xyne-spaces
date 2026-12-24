@@ -1,6 +1,6 @@
 import { detectStall, firstTokenLimitMs } from "./stall-check.js";
 import { hasMarker } from "./markers.js";
-import { checkReplyFormatAnywhere, currentDataPlaneRun, extractToolCall, learnRefFacts, matchCounts, REPLY_STEP_HEADER, putTexts, requireRun, sealCardlessEnd, sealToolResults, takeToolCard } from "./data-plane.js";
+import { checkReplyFormatAnywhere, currentDataPlaneRun, extractToolCall, learnRefFacts, matchCounts, PROGRESS_HEADER, REPLY_STEP_HEADER, putTexts, requireRun, sealCardlessEnd, sealToolResults, takeToolCard, watchModelProgress } from "./data-plane.js";
 import {
   createAgentSession,
   AuthStorage,
@@ -332,12 +332,15 @@ export interface RunResult {
 export class RunHandoffError extends Error {
   readonly lastTurn: number;
   readonly aborted: boolean;
+  /** The task had reached the session: the next pod continues it instead of sending it again. */
+  readonly begun: boolean;
 
-  constructor(payload: { lastTurn: number; aborted?: boolean }) {
+  constructor(payload: { lastTurn: number; aborted?: boolean; begun?: boolean }) {
     super(payload.aborted ? "Run handoff requested after aborting in-flight turn" : "Run handoff requested at turn boundary");
     this.name = "RunHandoffError";
     this.lastTurn = payload.lastTurn;
     this.aborted = payload.aborted === true;
+    this.begun = payload.begun === true;
   }
 }
 
@@ -1904,8 +1907,9 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     lastHandoffTurn = Math.max(lastHandoffTurn, turn);
     handoff?.onTurnBoundary(lastHandoffTurn);
   };
+  let begun = false;
   const buildHandoffError = (): RunHandoffError =>
-    new RunHandoffError({ lastTurn: lastHandoffTurn, aborted: handoff?.isCapAborted() === true });
+    new RunHandoffError({ lastTurn: lastHandoffTurn, aborted: handoff?.isCapAborted() === true, begun });
   let waitForCapAbortIdle: (() => Promise<void>) | undefined;
   let sessionReadyForFinalArchive = false;
   // Set when the transcript is sealed (encryption on): flushed before the final archive.
@@ -2855,6 +2859,15 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         }
       : undefined;
 
+  // The data plane holds each text and thinking block until it's complete; meanwhile it says that
+  // the model's output is arriving, which counts here as a delta would (not as time to first token).
+  const modelProgress = watchModelProgress(() => {
+    lastActivityAt = Date.now();
+    awaitingFirstTokenSince = null;
+  });
+  const watchedStreamFn = session.agent.streamFn;
+  session.agent.streamFn = (streamModel, streamContext, streamOptions) =>
+    watchedStreamFn(streamModel, streamContext, { ...streamOptions, headers: { ...streamOptions?.headers, [PROGRESS_HEADER]: modelProgress.id } });
   try {
   // Build a lookup of toolName → progressLabels[] from subagent tools.
   // Each invocation picks one at random so long-running tools cycle labels
@@ -3400,6 +3413,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       throw buildCancelledError();
     }
     if (handoff?.isRequested() === true && handoff?.isUserCancelled() !== true) throw buildHandoffError();
+    begun = true;
     await withAbort(makePrompt());
   };
 
@@ -4105,6 +4119,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     stopStreamRateTimer();
     reportProgress.stop();
     if (stallWatchdog) clearInterval(stallWatchdog);
+    modelProgress.stop();
     metric.observe("tool_calls_per_run", toolBudget.calls, {
       session: sessionId ?? conversationId ?? "unknown",
       agent: progressMeta?.agentSlug ?? "unknown",

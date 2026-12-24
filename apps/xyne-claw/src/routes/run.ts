@@ -282,6 +282,8 @@ export interface ActiveRunControl {
   handoffRequested?: boolean;
   handoffCapFired?: boolean;
   handoffLastTurn?: number;
+  /** The run goes back to the queue: its data-plane run is released, not ended. */
+  handedOver?: boolean;
   handoffCapTimer?: ReturnType<typeof setTimeout>;
   /** True when the abort came from the SIGTERM drain deadline (pod shutdown),
    *  not from anything the run did. The failure callback prefixes its error
@@ -1446,13 +1448,16 @@ export function abortTelemetry(
 
 /**
  * Run a task bound to its data-plane run (data-plane.ts): claimed by this pod first, ended
- * after. Throws when the run can't be claimed (another pod holds it, or the data plane is
+ * after (released when it goes back to the queue). Throws when the run can't be claimed (another pod holds it, or the data plane is
  * down), before any of the task runs.
  */
 export async function processTask(...args: Parameters<typeof processBoundTask>): Promise<void> {
   const [sessionId, sessionToken] = args;
+  const active = activeRuns.get(sessionId);
+  // Another pod goes on with it: it goes back to the queue, or another one took it over (not one stopped or out of time).
+  const handedOver = () => isFencedSession(sessionId) || (active?.handedOver === true && !active.userCancelled && !active.abandoned);
   // The run's token for every call to claw-auth inside it (clawAuthHeaders), on every path.
-  return withRunSessionToken(sessionToken, () => withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args), activeRuns.get(sessionId)?.abortController.signal));
+  return withRunSessionToken(sessionToken, () => withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args), active?.abortController.signal, handedOver));
 }
 
 async function processBoundTask(
@@ -4786,9 +4791,11 @@ async function processBoundTask(
   } catch (err) {
     if (err instanceof RunHandoffError) {
       if (execution?.hooks?.onDrainRequested) {
-        const decision = await execution.hooks.onDrainRequested();
+        const decision = await execution.hooks.onDrainRequested(err.begun);
         if (decision === "reschedule") {
           execution.outcome = "rescheduled";
+          const active = activeRuns.get(sessionId);
+          if (active) active.handedOver = true;
           log(`Run rescheduled for drain: ${sessionId} lastTurn=${err.lastTurn}`);
           return;
         }
