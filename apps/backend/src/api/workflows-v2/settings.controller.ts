@@ -21,10 +21,13 @@ import type {
 import type { AnalyticsSummaryResult, ApprovalAnalyticsResult, TopError } from '@xyne/workflow-sdk/client';
 import type { ConversationAnalytics } from '@xyne/workflow-sdk/conversational-flow';
 import { ContractError, controller, type InvalidRequest, type Reply } from '@/framework/api';
+import { adminOrOwner } from '@/framework/dashboardAccess';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { buildRouteRequest, ctxOf, packageRoute, routeFailure } from '@/workflowsV2/router';
 import type { XyneCtx } from '@/workflowsV2/types';
+import { backfillCredentials, backfillRuns } from '@/workflowsV2/encryption/backfill';
+import { runDataEncrypted } from '@/workflowsV2/encryption/storedRunJson';
 import { workflowText } from '@/workflowsV2/encryption/workflowForm';
 
 // ─── Workflows (/workflows-v2/...): analytics, schema metadata, credentials. Session ──────────────
@@ -52,6 +55,7 @@ const contracts = {
   analytics: api.workflowsV2.analytics,
   schema: api.workflowsV2.schema,
   credentials: api.workflowsV2.credentials,
+  maintenance: api.workflowsV2.maintenance,
 };
 type Out<S extends z.ZodType> = z.output<S>;
 
@@ -295,4 +299,26 @@ export const workflowsCredentialsReplace = controller(contracts.credentials.repl
 /** POST /workflows-v2/credentials/:name/revoke: revoke a credential; its summary. */
 export const workflowsCredentialsRevoke = controller(contracts.credentials.revoke, { ...options }, async ({ params, body, headers, user }, reply) =>
   answer<Out<typeof contracts.credentials.revoke.response>>(KEYS.credentialsRevoke, await run(KEYS.credentialsRevoke, { params, body, headers, user }), reply),
+);
+
+// ── Maintenance ──
+
+/** A workspace owner or admin sweeps the whole workspace (database access scoped to it, not to their own rows). */
+const maintenanceOptions = { ...options, workspaceScoped: true, checks: { admin: adminOrOwner() } };
+
+/** The workspace being backfilled: the caller's own. 409 where stored data is not encrypted. */
+function maintenanceWorkspace(user: AuthenticatedUser | undefined): string {
+  if (!user?.workspaceId) throw new ContractError(401, { error: 'Workspace not found for user' });
+  if (!runDataEncrypted()) throw new ContractError(409, { error: 'Stored data is not encrypted in this deployment: there is nothing to backfill to' });
+  return user.workspaceId;
+}
+
+/** POST /workflows-v2/maintenance/backfill-credentials: the workspace's credentials, in the stored form new ones have. */
+export const workflowsBackfillCredentials = controller(contracts.maintenance.backfillCredentials, maintenanceOptions, async ({ user }) =>
+  backfillCredentials(maintenanceWorkspace(user)),
+);
+
+/** POST /workflows-v2/maintenance/backfill-runs: one page of the workspace's runs and their steps, in the stored form new ones have. */
+export const workflowsBackfillRuns = controller(contracts.maintenance.backfillRuns, maintenanceOptions, async ({ query, user }) =>
+  backfillRuns(maintenanceWorkspace(user), { ...(query.after ? { after: query.after } : {}), ...(query.limit ? { limit: Number(query.limit) } : {}) }),
 );

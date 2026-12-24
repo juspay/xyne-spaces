@@ -438,6 +438,39 @@ export const workflowsV2Credentials = route('/credentials', {
   },
 });
 
+// ── Maintenance (a workspace owner or admin, once per workspace) ──
+
+/** What a backfill did to the rows it read. `next` is where to go on from; null when there are no more. */
+export const backfillResult = z.strictObject({
+  scanned: z.number(),
+  changed: z.number(),
+  /** Left alone: already in the stored form, or a run that is still going. */
+  skipped: z.number(),
+  failed: z.number(),
+  next: z.string().nullable(),
+});
+
+/**
+ * Rows written before run data and credentials were stored encrypted, brought to the form new
+ * rows have, for the caller's workspace. Each call may be repeated: a row already in that form is
+ * skipped. 403 for anyone but an owner or admin; 409 where stored data is not encrypted.
+ */
+export const workflowsV2Maintenance = route('/maintenance', {
+  /** Every credential of the workspace: each secret field as workspace ciphertext. */
+  backfillCredentials: {
+    method: 'POST',
+    path: '/backfill-credentials',
+    response: backfillResult,
+  },
+  /** One page of the workspace's runs, oldest first, with their steps: `after` is the last answer's `next`. */
+  backfillRuns: {
+    method: 'POST',
+    path: '/backfill-runs',
+    query: z.object({ after: z.string().optional(), limit: z.string().regex(/^\d+$/).optional() }),
+    response: backfillResult,
+  },
+});
+
 // ── Webhooks (no login: the workflow's trigger verifies the sender) ──
 
 /** What the provider sent on the query string (a handshake's `hub.challenge`, say): the provider's own. */

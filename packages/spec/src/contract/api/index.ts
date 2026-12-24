@@ -664,6 +664,7 @@ export const auth = defineAuth(api, {
     analytics: 'session',
     schema: 'session',
     credentials: 'session',
+    maintenance: 'session',
     webhooks: { handshake: 'public', receive: 'public' },
   },
   clawAgents: {
