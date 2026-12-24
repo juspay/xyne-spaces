@@ -295,9 +295,6 @@ export function transformHit(
     // present); `text` doesn't exist on the attachment schema.
     const chunksVal = Array.isArray(chunks) ? (chunks as string[]).join("\n") : String(chunks ?? "");
     context = [String(f["description"] ?? ""), chunksVal].filter(Boolean).join("\n") || textVal;
-  } else if (docType === "sam_transcript") {
-    title = String(f["title"] ?? f["meetingTitle"] ?? "Transcript");
-    context = String(f["meetingSummary"] ?? textVal);
   } else if (docType === "mail") {
     // subject comes back with Vespa <hi>…</hi> highlight markup on query
     // matches (`bolding: on` in mail.sd) — strip it; this string becomes the
@@ -548,7 +545,7 @@ export async function callVespa(payload: Record<string, unknown>, endpoint: stri
  * - channel (chat_container):
  *     A channel the user is a member of OR a public channel
  *     (`permissions contains <userId> or isPrivate contains "false"`).
- * - user / project / sam_transcript / memory:
+ * - user / project / memory:
  *     NO permissions field exists, so a membership guard is impossible. These
  *     are public / workspace-isolated by design (workspaceId at top level).
  * - default:
@@ -584,7 +581,6 @@ export function aclConditionForSchema(schema: string, userId: string, _yql: stri
     // No `permissions` field — public / workspace-isolated, left unguarded.
     case "user":
     case "project":
-    case "sam_transcript":
       return null;
     default:
       // Fail closed: unknown source still gets a membership guard.
