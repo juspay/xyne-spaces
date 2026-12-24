@@ -5,6 +5,7 @@ import {
   firePendingMutator,
   getAllPending,
   getCurrentSessionId,
+  isAutoRetryEligible,
   removePending,
   subscribePending,
   updatePending,
@@ -20,15 +21,21 @@ const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /** The Zero client the queue was last handed to. Its writes live in memory and go with it. */
 let queueClientId: string | null = null;
 
+const isOwn = (zero: Zero, { senderId, workspaceId }: PendingMessage): boolean =>
+  senderId === zero.userID && (workspaceId === null || workspaceId === zero.context.workspaceId);
+
+/** `usePendingQueue` sends whatever is queued as whoever is signed in, so the rest leaves the queue. */
+const holdOthers = (zero: Zero): void =>
+  getAllPending()
+    .filter(entry => !isOwn(zero, entry) && isAutoRetryEligible(entry))
+    .forEach(({ messageId }) => updatePending(messageId, { zeroStateAtSend: 'disconnected' }));
+
 /** Rejected messages are left out: they need a manual retry. */
 const getOwn = (zero: Zero): PendingMessage[] =>
   getAllPending()
     .filter(
       entry =>
-        entry.senderId === zero.userID &&
-        (entry.workspaceId === null || entry.workspaceId === zero.context.workspaceId) &&
-        !entry.mutatorAppError &&
-        Date.now() - entry.timestamp < MAX_AGE_MS,
+        isOwn(zero, entry) && !entry.mutatorAppError && Date.now() - entry.timestamp < MAX_AGE_MS,
     )
     .sort((a, b) => a.timestamp - b.timestamp);
 
@@ -71,6 +78,7 @@ export function usePendingResend(): void {
   const isConnected = useConnectionState().name === 'connected';
 
   useEffect(() => {
+    holdOthers(zero);
     // After a restart or a manual reconnect, whatever was not confirmed goes back in the queue.
     if (queueClientId !== zero.clientID) {
       queueClientId = zero.clientID;
