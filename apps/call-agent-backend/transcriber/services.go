@@ -27,12 +27,7 @@ type services struct {
 	backend, media, gateway, encryption service
 }
 
-// service is one of them and how the agent proves itself there: a fixed header, its session, or (the
-// encryption service) a signed assertion per call.
-type service struct {
-	url, header, secret, session string
-	signer                       *Signer
-}
+type service struct{ url, header, secret, session string }
 
 func newServices(backend, media, gateway, encryption service) *services {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -250,13 +245,6 @@ func (s *services) once(ctx context.Context, to service, path string, timeout ti
 	}
 	if to.session != "" {
 		req.Header.Set("x-agent-session", to.session)
-	}
-	if to.signer != nil {
-		assertion, err := to.signer.assertion("xyne-encryption", http.MethodPost, req.URL.Path, body)
-		if err != nil {
-			return err
-		}
-		req.Header.Set("x-service-assertion", assertion)
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {

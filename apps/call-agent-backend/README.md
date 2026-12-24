@@ -42,12 +42,10 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 | `MEDIA_SERVICE_URL`, `MEDIA_SERVICE_TOKEN` | required | |
 | `GATEWAY_URL` | required | the egress proxy |
 | `ENCRYPTION_SERVICE_URL` | required | only the routes a grant opens are called |
-| `CALL_AGENT_SIGNING_KEY` | required | the agent's own P-256 private key (PKCS#8 PEM, a secret): every call to the encryption service carries its service assertion (`x-service-assertion`, iss `xyne-call-agent`, bound to the body); the public half is the `xyne-call-agent` row in that service's `service_keys`, under the kid below |
-| `CALL_AGENT_SIGNING_KEY_ID` | required | that key's id, a UUID: the JWT `kid`, unique in `service_keys`; the encryption service finds the key (and so the service) by it alone |
 | `TRANSCRIPTION_BUCKET_NAME` | required | written with the pod's Google identity |
 | `STORAGE_EMULATOR_HOST` | none | local only |
 | `MAX_CALLS` | `200` | calls per pod; beyond it the pod reports itself full |
-| `SECRETS_KMS_KEY_NAME` | none | on the cluster: the KMS key of the secrets (the API keys, the token and the signing key above), each a file of ciphertext in `/etc/secrets/kms` |
+| `SECRETS_KMS_KEY_NAME` | none | on the cluster: the KMS key of the secrets (the API keys and the token above), each a file of ciphertext in `/etc/secrets/kms` |
 | `PORT` | `8080` | `/health`: 200 only while registered with LiveKit |
 
 Network out: LiveKit (only `/agent` and `/rtc`, through `HTTPS_PROXY` where one is set; its media over

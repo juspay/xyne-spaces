@@ -44,22 +44,14 @@ func main() {
 		slog.Error("storage_client_failed", "error", err)
 		os.Exit(1)
 	}
-	// The agent's own key for its calls to the encryption service; its public half is the
-	// `xyne-call-agent` row in that service's service_keys, found by this kid alone.
-	signer, err := transcriber.NewSigner(need("CALL_AGENT_SIGNING_KEY"), need("CALL_AGENT_SIGNING_KEY_ID"))
-	if err != nil {
-		slog.Error("signing_key_invalid", "name", "CALL_AGENT_SIGNING_KEY", "error", err)
-		os.Exit(1)
-	}
 	agent := transcriber.New(transcriber.Config{
-		BackendURL:       needURL("BACKEND_URL"),
-		BackendKey:       need("TRANSCRIPTION_AGENT_API_KEY"),
-		MediaURL:         needURL("MEDIA_SERVICE_URL"),
-		MediaToken:       need("MEDIA_SERVICE_TOKEN"),
-		GatewayURL:       needURL("GATEWAY_URL"),
-		EncryptionURL:    needURL("ENCRYPTION_SERVICE_URL"),
-		EncryptionSigner: signer,
-		Bucket:           gcs.Bucket(need("TRANSCRIPTION_BUCKET_NAME")),
+		BackendURL:    needURL("BACKEND_URL"),
+		BackendKey:    need("TRANSCRIPTION_AGENT_API_KEY"),
+		MediaURL:      needURL("MEDIA_SERVICE_URL"),
+		MediaToken:    need("MEDIA_SERVICE_TOKEN"),
+		GatewayURL:    needURL("GATEWAY_URL"),
+		EncryptionURL: needURL("ENCRYPTION_SERVICE_URL"),
+		Bucket:        gcs.Bucket(need("TRANSCRIPTION_BUCKET_NAME")),
 		// On unless set to false: the switch back to whole utterances while streaming is new.
 		STTStreaming: os.Getenv("STT_STREAMING") != "false",
 	})
