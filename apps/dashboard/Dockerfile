@@ -43,8 +43,10 @@ COPY packages/xyne-claw-shared/src/citation-sanitizer.ts packages/xyne-claw-shar
 COPY packages/xyne-claw-shared/src/mcp/canonical-json.ts packages/xyne-claw-shared/src/mcp/canonical-json.ts
 COPY packages/xyne-claw-shared/src/task-command-names.ts packages/xyne-claw-shared/src/task-command-names.ts
 COPY packages/xyne-claw-shared/src/text-refs.ts packages/xyne-claw-shared/src/text-refs.ts
-# Card-click run rule, imported by relative path from flowActionService.
+# Card-click run rule and scheduled job approval, imported by relative path from flowActionService
+# and FlowRenderer.
 COPY packages/xyne-claw-shared/src/flow/card-runs.ts packages/xyne-claw-shared/src/flow/card-runs.ts
+COPY packages/xyne-claw-shared/src/flow/job-approval.ts packages/xyne-claw-shared/src/flow/job-approval.ts
 
 # Copy source code LAST to maximize caching
 COPY apps/dashboard apps/dashboard
