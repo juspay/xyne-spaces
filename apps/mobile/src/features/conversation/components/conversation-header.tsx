@@ -240,7 +240,11 @@ function ConversationHeaderTitle({
         {({ pressed }) => (
           <HeaderGlass width='100%' style={TITLE_CAPSULE_STYLE[kind]}>
             {/* Only the words dim on press: the glass under them stays whole. */}
-            <View style={[styles.titleRow, TITLE_ROW_GAP_STYLE[kind], pressed && styles.pressed]}>
+            <View
+              // Android would otherwise create this view on press, which can crash while closing.
+              collapsable={false}
+              style={[styles.titleRow, TITLE_ROW_GAP_STYLE[kind], pressed && styles.pressed]}
+            >
               {placeholder ?? (
                 <>
                   {avatar ?? leading}
