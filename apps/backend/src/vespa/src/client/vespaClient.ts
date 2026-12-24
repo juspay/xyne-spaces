@@ -5,7 +5,7 @@ import { consoleLogger, getErrorMessage } from '../utils';
 import { cleanDocumentFields } from '../../../utils/vespaTextValidation';
 import type { InsertDocument, VespaSchema } from '../types';
 import { config as appConfig } from '@/config/env';
-import { gatewayTwinsToDek } from '@/services/encryption/transformForRecipient';
+import { gatewayTwinsToDek, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
 import { isCanvasChunk } from '@xyne/shared/crypto/canvasBlob';
 import { currentWorkspaceId } from '@/database/tenant/context';
 
@@ -404,14 +404,18 @@ class VespaClient {
     }
   }
 
-  /** The search run on Vespa from this process (through the transform-only gateway when configured). */
+  /**
+   * The search run on Vespa from this process (through the transform-only gateway when configured). Words the caller
+   * passed on encrypted (the brain's searches) are re-encrypted to the gateway, which alone opens them.
+   */
   async searchDirect<T>(
-    payload: object,
+    searched: object,
     { privateQuery = false, encryptedSummaries = false, workspaceId }: { privateQuery?: boolean; encryptedSummaries?: boolean; workspaceId?: string } = {},
   ): Promise<T> {
     const url = `${this.queryEndpoint}/search/`;
 
     try {
+      const payload = await sealForVespaGateway(searched, { workspaceId });
       // Through the transform-only gateway: it rewrites the request, this client runs it on Vespa.
       let rewritten: { request: object; encSummaries: boolean } | undefined;
       if (this.gatewayUrl) {
