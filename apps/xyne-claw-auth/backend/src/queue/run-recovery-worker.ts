@@ -22,6 +22,8 @@ const log = createLogger("run-recovery-worker");
 
 const RECOVERY_PREFIX = "run-recovery:";
 const SESSION_TO_ROOT_PREFIX = "run-recovery-session:";
+/** The root sessions whose recovery is running, scored by when their state expires (ms). */
+const RUNNING_INDEX = "run-recovery-running";
 const RECOVERY_TTL_SECONDS = 24 * 60 * 60;
 const QUEUE_NAME = "agent-run-recovery";
 
@@ -416,9 +418,20 @@ async function loadState(rootSessionId: string): Promise<RunRecoveryState | null
 }
 
 async function saveState(state: RunRecoveryState): Promise<void> {
+  const id = state.rootSessionId;
   // The error is stored as its class; the branches here read the raw text from memory.
   const stored = { ...state, lastError: state.lastError && runErrorClass(state.lastError) };
-  await redisService.getConnection().set(stateKey(state.rootSessionId), JSON.stringify(stored), "EX", RECOVERY_TTL_SECONDS);
+  const tx = redisService.getConnection().multi().set(stateKey(id), JSON.stringify(stored), "EX", RECOVERY_TTL_SECONDS);
+  if (state.status === "running") tx.zadd(RUNNING_INDEX, Date.now() + RECOVERY_TTL_SECONDS * 1000, id);
+  else tx.zrem(RUNNING_INDEX, id);
+  for (const [err] of (await tx.exec()) ?? []) if (err) throw err;
+}
+
+/** The root sessions with a running recovery; those whose state has expired are dropped first. */
+async function runningRecoveries(): Promise<string[]> {
+  const conn = redisService.getConnection();
+  await conn.zremrangebyscore(RUNNING_INDEX, "-inf", Date.now());
+  return conn.zrange(RUNNING_INDEX, 0, -1);
 }
 
 async function mapSessionToRoot(sessionId: string, rootSessionId: string): Promise<void> {
@@ -767,21 +780,16 @@ const MAX_REARM_AGE_MS = Number(process.env["RUN_RECOVERY_MAX_REARM_AGE_MS"] ?? 
 // can't reach Redis directly). Remove the env on the next deploy.
 const PURGE_ON_START = process.env["RUN_RECOVERY_PURGE_ON_START"] === "true";
 
-/** Delete ALL run-recovery state keys. One-shot emergency cleanup. */
+/** Delete the state of every running recovery. One-shot emergency cleanup. */
 async function purgeAllRecoveryState(): Promise<void> {
   const conn = redisService.getConnection();
   let purged = 0;
   try {
-    for (const prefix of [RECOVERY_PREFIX, SESSION_TO_ROOT_PREFIX]) {
-      let cursor = "0";
-      do {
-        const [next, keys] = await conn.scan(cursor, "MATCH", `${prefix}*`, "COUNT", 200);
-        cursor = next;
-        if (keys.length > 0) {
-          await conn.del(...keys);
-          purged += keys.length;
-        }
-      } while (cursor !== "0");
+    for (const rootSessionId of await runningRecoveries()) {
+      const state = await loadState(rootSessionId);
+      const sessions = state ? [state.activeSessionId, ...state.sessionHistory] : [];
+      purged += await conn.del(stateKey(rootSessionId), ...sessions.map(sessionMapKey));
+      await conn.zrem(RUNNING_INDEX, rootSessionId);
     }
     log.warn(`[run-recovery] PURGE_ON_START: deleted ${purged} recovery key(s) — nothing will re-arm this boot. Unset RUN_RECOVERY_PURGE_ON_START after this deploy.`);
   } catch (err) {
@@ -790,59 +798,51 @@ async function purgeAllRecoveryState(): Promise<void> {
 }
 
 async function rearmRunningRecoveries(): Promise<void> {
-  const conn = redisService.getConnection();
-  const pattern = `${RECOVERY_PREFIX}*`;
-  let cursor = "0";
   let running = 0;
   let rearmed = 0;
   let expired = 0;
   try {
-    do {
-      const [next, keys] = await conn.scan(cursor, "MATCH", pattern, "COUNT", 200);
-      cursor = next;
-      for (const key of keys) {
-        const rootSessionId = key.slice(RECOVERY_PREFIX.length);
-        const state = await loadState(rootSessionId);
-        if (!state || state.status !== "running") continue;
-        running++;
-        // Strongest guard: if the run actually FINISHED (result marker in GCS)
-        // but its completion callback was lost, mark it completed — never
-        // re-arm/re-dispatch finished work. This is the direct fix for the
-        // boot re-arm resurrecting completed runs (2026-06-11).
-        if (await runAlreadyCompleted(recoveryIdempotencyKey(state))) {
-          state.status = "completed";
-          state.retryScheduled = false;
-          await saveState(state);
-          await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
-          expired++;
-          continue;
-        }
-        // Guard against resurrecting a state that's been `running` far too long
-        // (its completion ack was lost). Re-dispatching it re-runs a finished
-        // task. Mark it exhausted so it can never re-fire on this or any future
-        // restart.
-        const age = Date.now() - state.lastHeartbeatAt;
-        if (age > MAX_REARM_AGE_MS) {
-          state.status = "exhausted";
-          state.retryScheduled = false;
-          state.lastError = `stale on startup re-arm (heartbeat ${Math.round(age / 60000)}m old) — not resurrected`;
-          await saveState(state);
-          await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
-          expired++;
-          continue;
-        }
-        // Fire after the remaining timeout window; clamp so a long-stale run
-        // (heartbeat older than timeoutMs) gets checked almost immediately.
-        const remaining = Math.max(1_000, state.timeoutMs - age);
-        await scheduleWatchdog(state.rootSessionId, state.activeSessionId, remaining);
-        rearmed++;
+    for (const rootSessionId of await runningRecoveries()) {
+      const state = await loadState(rootSessionId);
+      if (!state || state.status !== "running") continue;
+      running++;
+      // Strongest guard: if the run actually FINISHED (result marker in GCS)
+      // but its completion callback was lost, mark it completed — never
+      // re-arm/re-dispatch finished work. This is the direct fix for the
+      // boot re-arm resurrecting completed runs (2026-06-11).
+      if (await runAlreadyCompleted(recoveryIdempotencyKey(state))) {
+        state.status = "completed";
+        state.retryScheduled = false;
+        await saveState(state);
+        await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
+        expired++;
+        continue;
       }
-    } while (cursor !== "0");
+      // Guard against resurrecting a state that's been `running` far too long
+      // (its completion ack was lost). Re-dispatching it re-runs a finished
+      // task. Mark it exhausted so it can never re-fire on this or any future
+      // restart.
+      const age = Date.now() - state.lastHeartbeatAt;
+      if (age > MAX_REARM_AGE_MS) {
+        state.status = "exhausted";
+        state.retryScheduled = false;
+        state.lastError = `stale on startup re-arm (heartbeat ${Math.round(age / 60000)}m old) — not resurrected`;
+        await saveState(state);
+        await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
+        expired++;
+        continue;
+      }
+      // Fire after the remaining timeout window; clamp so a long-stale run
+      // (heartbeat older than timeoutMs) gets checked almost immediately.
+      const remaining = Math.max(1_000, state.timeoutMs - age);
+      await scheduleWatchdog(state.rootSessionId, state.activeSessionId, remaining);
+      rearmed++;
+    }
     if (running > 0) {
       log.info(`[run-recovery] Startup re-arm: re-scheduled ${rearmed}/${running} running recoveries (${expired} stale → exhausted)`);
     }
   } catch (err) {
-    log.error("[run-recovery] Startup re-arm scan failed:", errMsg(err));
+    log.error("[run-recovery] Startup re-arm failed:", errMsg(err));
   }
 }
 
@@ -853,7 +853,7 @@ export function initRunRecoveryWorker(): void {
     concurrency: 3,
     // Tolerate transient stalls during deploy/restart churn before failing a
     // job — a single missed lock-renewal (which happens on graceful shutdown)
-    // shouldn't dead-letter a watchdog. The startup re-arm scan below is the
+    // shouldn't dead-letter a watchdog. The startup re-arm below is the
     // durable backstop, but this avoids losing the job in the first place.
     maxStalledCount: 3,
   });

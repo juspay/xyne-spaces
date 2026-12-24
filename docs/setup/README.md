@@ -15,6 +15,7 @@ matches what you are doing.
 | Understand what each background service does | [Services](services.md) |
 | Receive Gmail notifications without a public endpoint | [Gmail delivery](gmail-pubsub-delivery.md) |
 | Set up the keys Spaces, claw-auth and the claw runtime sign with | [Service keys](service-keys.md) |
+| See which Redis keys each Claw service uses | [Claw services and Redis](claw-redis.md) |
 | Run the mobile app (iOS / Android) | [Mobile developer setup](../../apps/mobile/DEV_SETUP.md) |
 | Fix something that broke | [Troubleshooting](troubleshooting.md) |
 
