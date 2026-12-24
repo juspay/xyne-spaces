@@ -1,180 +1,192 @@
 /**
- * What git-read may ask of git: it only reads the repository it is in. The sandbox's workspace
- * server applies these rules to a sealed call and the runtime to a plain one, so the server has its
- * own copy of this file (claw-deployments/kata-infra/agent-workspace/src/git-read-rules.ts, and the
- * private repository's agent-workspace). The copies are the same, byte for byte.
+ * What git-read may ask of git: it only reads the repository it is in. Each subcommand has the
+ * options it takes, and anything else is refused.
+ *
+ * Kept the same in four places: this file, the workspace server's copy of it
+ * (claw-deployments/kata-infra/agent-workspace/src/git-read-rules.ts, and the private repository's
+ * agent-workspace), and the data plane, which checks a sealed call before it seals it (private
+ * apps/claw-encryption/src/plane/git_read.rs). The messages name an argument by its place, never
+ * by its text: the runtime may read them.
  */
 
-const SUBCOMMANDS = new Set([
-  "fetch", "show", "grep", "diff", "log", "ls-tree", "ls-files",
-  "blame", "branch", "rev-parse", "cat-file", "shortlog", "describe", "tag",
-]);
-// Flags that could change something even under an allowed subcommand (`branch -D`).
-const DENIED_FLAGS = new Set([
-  "-d", "-D", "--delete", "-m", "-M", "--move", "-f", "--force",
-  "--set-upstream", "--set-upstream-to", "-u", "--track",
-]);
+interface Options {
+  /** Groups whose options it takes too. */
+  readonly use?: readonly string[];
+  /** Letters as getopt has them: "n:" takes a value, "M::" one written right after it. */
+  readonly short: string;
+  /** Takes a count as an option: -5. */
+  readonly number?: boolean;
+  /** "--x", "--x=" for one that takes a value, "--x[=]" for one that may. */
+  readonly long: readonly string[];
+}
+
+// JSON, so that the data plane's copy (git_read.json) can be compared with it.
+const OPTIONS: Readonly<Record<string, Options>> = {
+  "+patch": { "short": "pusabwRWzU:M::C::B::S:G:I:l:", "long": [
+    "--patch --no-patch --patch-with-stat --patch-with-raw --raw --stat[=] --stat-width=",
+    "--stat-name-width= --stat-count= --compact-summary --shortstat --numstat --dirstat[=] --summary",
+    "--name-only --name-status --unified= --inter-hunk-context= --function-context --minimal",
+    "--patience --histogram --diff-algorithm= --indent-heuristic --no-indent-heuristic --word-diff[=]",
+    "--word-diff-regex= --color-words[=] --color[=] --no-color --color-moved[=] --no-color-moved",
+    "--renames --no-renames --find-renames[=] --find-copies[=] --find-copies-harder --diff-filter=",
+    "--find-object= --pickaxe-regex --pickaxe-all --ignore-all-space --ignore-space-change",
+    "--ignore-space-at-eol --ignore-cr-at-eol --ignore-blank-lines --ignore-matching-lines= --text",
+    "--binary --full-index --abbrev[=] --no-abbrev --relative[=] --no-relative --src-prefix=",
+    "--dst-prefix= --line-prefix= --no-prefix --default-prefix --output-indicator-new=",
+    "--output-indicator-old= --output-indicator-context= --exit-code --check --submodule[=]",
+    "--ignore-submodules[=] --no-ext-diff --no-textconv --skip-to= --rotate-to="
+  ] },
+  "+commits": { "short": "n:iEFPcmgt", "number": true, "long": [
+    "--max-count= --skip= --since= --after= --until= --before= --author= --committer= --grep=",
+    "--all-match --invert-grep --regexp-ignore-case --basic-regexp --extended-regexp --fixed-strings",
+    "--perl-regexp --all --branches[=] --tags[=] --remotes[=] --glob= --exclude= --not --merges",
+    "--no-merges --min-parents= --max-parents= --first-parent --reverse --date= --date-order",
+    "--topo-order --author-date-order --format= --pretty[=] --abbrev-commit --no-abbrev-commit",
+    "--oneline --graph --decorate[=] --no-decorate --decorate-refs= --decorate-refs-exclude= --source",
+    "--parents --children --left-right --left-only --right-only --cherry --cherry-pick --cherry-mark",
+    "--ancestry-path[=] --boundary --full-history --dense --sparse --simplify-merges",
+    "--simplify-by-decoration --show-pulls --walk-reflogs --no-walk[=] --do-walk --cc --diff-merges=",
+    "--no-diff-merges --root --follow --no-notes --no-mailmap --mailmap --full-diff --expand-tabs[=]",
+    "--no-expand-tabs --encoding="
+  ] },
+  "log": { "use": ["+patch", "+commits"], "short": "L:", "long": [] },
+  "show": { "use": ["+patch", "+commits"], "short": "", "long": [] },
+  "diff": { "use": ["+patch"], "short": "0123", "long": [
+    "--cached --staged --merge-base --quiet --cc --base --ours --theirs"
+  ] },
+  "shortlog": { "use": ["+commits"], "short": "snew::", "long": [
+    "--summary --numbered --email --group="
+  ] },
+  "grep": { "short": "iInhHlLcvwWpEFGPaoqrze:A:B:C:m:", "number": true, "long": [
+    "--cached --untracked --recurse-submodules --exclude-standard --no-exclude-standard --ignore-case",
+    "--word-regexp --invert-match --line-number --column --count --files-with-matches",
+    "--files-without-match --name-only --only-matching --basic-regexp --extended-regexp",
+    "--fixed-strings --perl-regexp --text --no-textconv --heading --break --show-function",
+    "--function-context --context= --after-context= --before-context= --max-depth= --max-count= --and",
+    "--or --not --all-match --recursive --no-recursive --full-name --null --threads= --color[=]",
+    "--no-color --quiet"
+  ] },
+  "ls-tree": { "short": "drtlz", "long": [
+    "--long --name-only --name-status --object-only --full-name --full-tree --abbrev[=] --format="
+  ] },
+  "ls-files": { "short": "cdmosiuktvzx:", "long": [
+    "--cached --deleted --modified --others --stage --ignored --unmerged --killed --directory",
+    "--no-empty-directory --deduplicate --exclude= --exclude-standard --error-unmatch --full-name",
+    "--recurse-submodules --with-tree= --abbrev[=] --eol --format="
+  ] },
+  "blame": { "short": "wltsepfnbcL:M::C::", "long": [
+    "--porcelain --line-porcelain --incremental --show-name --show-number --show-email --show-stats",
+    "--root --date= --since= --reverse --first-parent --ignore-rev= --abbrev= --color-lines",
+    "--color-by-age --minimal --no-progress"
+  ] },
+  "rev-parse": { "short": "q", "long": [
+    "--verify --quiet --short[=] --abbrev-ref[=] --symbolic --symbolic-full-name --all --branches[=]",
+    "--tags[=] --remotes[=] --show-toplevel --show-prefix --show-cdup --git-dir --absolute-git-dir",
+    "--git-common-dir --is-inside-work-tree --is-inside-git-dir --is-bare-repository",
+    "--is-shallow-repository --show-object-format[=]"
+  ] },
+  "cat-file": { "short": "ptse", "long": [
+    "--batch[=] --batch-check[=] --batch-all-objects --unordered"
+  ] },
+  "describe": { "short": "", "long": [
+    "--all --tags --long --always --contains --exact-match --first-parent --abbrev[=] --candidates=",
+    "--match= --exclude= --dirty[=] --broken[=]"
+  ] },
+  "branch": { "short": "arvqil", "long": [
+    "--all --remotes --verbose --quiet --list --contains= --no-contains= --merged= --no-merged=",
+    "--points-at= --show-current --sort= --format= --ignore-case --column[=] --no-column --abbrev[=]",
+    "--no-abbrev --color[=] --no-color --omit-empty"
+  ] },
+  "tag": { "short": "lin::", "long": [
+    "--list --contains= --no-contains= --merged= --no-merged= --points-at= --sort= --format=",
+    "--ignore-case --column[=] --no-column --color[=] --no-color --omit-empty"
+  ] },
+  "fetch": { "short": "pqvtnak46j:", "long": [
+    "--all --prune --tags --no-tags --depth= --deepen= --shallow-since= --shallow-exclude=",
+    "--unshallow --update-shallow --filter= --refetch --no-recurse-submodules --jobs= --quiet",
+    "--verbose --progress --no-progress --dry-run --append --atomic --keep --ipv4 --ipv6 --porcelain"
+  ] }
+};
+
+type Takes = "nothing" | "value" | "maybe";
+interface Known {
+  readonly names: ReadonlyMap<string, Takes>;
+  readonly number: boolean;
+}
+
+function known(sub: string): Known {
+  const names = new Map<string, Takes>();
+  let number = false;
+  for (const { short, long, number: count } of [...(OPTIONS[sub]!.use ?? []), sub].map((group) => OPTIONS[group]!)) {
+    for (const [, letter, colons] of short.matchAll(/([^:])(:*)/g)) names.set(`-${letter!}`, colons === "" ? "nothing" : colons === ":" ? "value" : "maybe");
+    for (const name of long.flatMap((line) => line.split(" "))) {
+      if (name.endsWith("[=]")) names.set(name.slice(0, -3), "maybe");
+      else if (name.endsWith("=")) names.set(name.slice(0, -1), "value");
+      else names.set(name, "nothing");
+    }
+    number ||= count === true;
+  }
+  return { names, number };
+}
+const SUBCOMMANDS = Object.keys(OPTIONS).filter((name) => !name.startsWith("+"));
+const KNOWN: ReadonlyMap<string, Known> = new Map(SUBCOMMANDS.map((sub) => [sub, known(sub)]));
+
+/** The options that make git branch and git tag list: without one, a name is a new branch or tag. */
+const LISTS = new Set(["-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"]);
 
 /** Why git-read doesn't run these arguments, the subcommand first; null when it may. */
 export function gitReadProblem(args: readonly unknown[]): string | null {
   const texts = args.filter((a) => typeof a === "string");
   if (texts.length !== args.length) return "all args must be strings.";
-  const [sub, ...rest] = texts;
-  if (sub === undefined) return "args required.";
-  if (!SUBCOMMANDS.has(sub)) return `'${sub}' is not a read-only git subcommand. Allowed: ${[...SUBCOMMANDS].join(", ")}.`;
-  let afterSeparator = false;
-  for (const a of rest) {
-    if (DENIED_FLAGS.has(a)) return `flag '${a}' can mutate state and is not allowed in git-read.`;
-    // nothing that makes git run a program, read config or programs from somewhere else, or write a file
-    const problem = gitReadArgProblem(sub, a, afterSeparator);
-    if (problem) return `${problem}, so it is not allowed in git-read.`;
-    if (a === "--") afterSeparator = true;
-  }
-  const refProblem = gitReadRefProblem(texts);
-  return refProblem && `${refProblem}, so it is not allowed in git-read.`;
-}
+  if (texts.length === 0) return "args required.";
+  const sub = texts[0]!;
+  const options = KNOWN.get(sub);
+  if (!options) return `the first of args is not a read-only git subcommand. Allowed: ${SUBCOMMANDS.join(", ")}.`;
 
-// Long options git-read refuses, and why. An option is refused when it is one of these OR a
-// shortening of one: git accepts any unambiguous start of a long option (--upload-pa=x is
-// --upload-pack=x), so a check on the exact name is not a check. `only` limits an entry to the
-// subcommands where the option has that meaning (--verify checks a signature for tag, and only
-// resolves a name for rev-parse).
-const GIT_READ_DENY_LONG: ReadonlyArray<{ readonly option: string; readonly why: string; readonly only?: readonly string[] }> = [
-  // run a program
-  { option: "--upload-pack", why: "names the program git runs for the other end, which is run here for a local path" },
-  { option: "--receive-pack", why: "names the program git runs for the other end" },
-  { option: "--exec", why: "names the program git runs for the other end" },
-  { option: "--open-files-in-pager", why: "makes git open the matching files in a program" },
-  { option: "--ext-diff", why: "runs an external diff program" },
-  { option: "--textconv", why: "runs a conversion program" },
-  { option: "--filters", why: "runs filter programs" },
-  { option: "--show-signature", why: "runs a signature-checking program" },
-  { option: "--edit-description", why: "opens an editor" },
-  { option: "--sign", why: "runs a signing program", only: ["tag"] },
-  { option: "--local-user", why: "runs a signing program", only: ["tag"] },
-  { option: "--verify", why: "runs a signature-checking program", only: ["tag"] },
-  { option: "--edit", why: "opens an editor", only: ["tag"] },
-  { option: "--annotate", why: "opens an editor", only: ["tag"] },
-  // change where git reads config or finds its programs
-  { option: "--config-env", why: "changes where git reads config from" },
-  { option: "--exec-path", why: "changes where git finds its programs" },
-  { option: "--git-dir", why: "changes which repository (and config) git reads" },
-  { option: "--work-tree", why: "changes which folder git works in" },
-  { option: "--namespace", why: "changes which refs git reads" },
-  // read a file that is not the repository's
-  { option: "--no-index", why: "reads files outside the repository" },
-  { option: "--contents", why: "reads a file outside the repository" },
-  { option: "--ignore-revs-file", why: "reads a file outside the repository" },
-  { option: "--exclude-from", why: "reads a file outside the repository" },
-  { option: "--file", why: "reads a file outside the repository" },
-  // write a file
-  { option: "--output", why: "writes the result to a file" },
-  // change a local branch or tag: the long spellings of DENIED_FLAGS
-  { option: "--delete", why: "deletes a branch or tag" },
-  { option: "--move", why: "renames a branch" },
-  { option: "--copy", why: "copies a branch" },
-  { option: "--force", why: "overwrites a branch or tag" },
-  { option: "--set-upstream-to", why: "changes a branch's settings" },
-  { option: "--track", why: "changes a branch's settings" },
-  { option: "--update-head-ok", why: "lets a fetch move the checked-out branch" },
-];
-// Real options whose name is the start of a refused one, and that git therefore never reads as a
-// shortening of it: --text (of --textconv), --filter (of --filters), --exclude (of --exclude-from).
-const GIT_READ_REAL_OPTIONS = new Set(["--text", "--filter", "--exclude"]);
-
-// Short options that take a value, per subcommand: in "-xVALUE" what follows x is x's value, not
-// more options ("-eTODO" is a pattern, not -e -T -O -D -O).
-const GIT_READ_SHORT_WITH_VALUE: Readonly<Record<string, string>> = { grep: "efABCmO", blame: "L", fetch: "jo", branch: "u", tag: "mFun" };
-// Short options refused inside a group of short options ("-vD" is "-v -D"), per subcommand. The
-// single flags (-d, -D, -m, -M, -f, -u) are DENIED_FLAGS; this is the same flags, and the
-// ones below, when they are written inside a group.
-const GIT_READ_SHORT_DENIED: Readonly<Record<string, { readonly letters: string; readonly why: string }>> = {
-  grep: { letters: "Of", why: "makes git grep open the matching files in a program, or reads patterns from a file" },
-  blame: { letters: "S", why: "reads a file outside the repository" },
-  "ls-files": { letters: "X", why: "reads a file outside the repository" },
-  fetch: { letters: "fu", why: "lets a fetch overwrite a branch or move the checked-out one" },
-  branch: { letters: "dDmMcCfu", why: "deletes, renames, copies or overwrites a branch, or changes its settings" },
-  tag: { letters: "dfmFusvea", why: "deletes, overwrites, signs, checks or writes a tag, which can run a program" },
-};
-
-/** The option letters of a group of short options, up to and including the first one that takes a value. */
-function shortOptionLetters(sub: string, arg: string): string {
-  const withValue = GIT_READ_SHORT_WITH_VALUE[sub] ?? "";
-  let letters = "";
-  for (const letter of arg.slice(1)) {
-    letters += letter;
-    if (withValue.includes(letter)) break;
-  }
-  return letters;
-}
-
-/** The options that make git branch and git tag list: a name after one is a pattern, not a new branch or tag. */
-const LISTS = /^(?:-l|--list|--(?:no-)?contains|--(?:no-)?merged|--points-at)(?:=|$)/;
-
-/**
- * Why these git-read arguments (the subcommand first) would change a branch or tag, or null.
- * fetch takes the remote's name and refs only: "a:b" says which local ref to write. branch and tag
- * take a name only once a listing option came, with nothing before it that could take it as a value.
- */
-export function gitReadRefProblem(args: readonly string[]): string | null {
-  const [sub, ...rest] = args;
-  if (sub === "fetch") {
-    const bad = rest.find((a) => a.startsWith("+") || (!a.startsWith("-") && a.includes(":")) || /^--(?:refm|stdi)/.test(a));
-    return bad === undefined ? null : `'${bad}' can write a local ref: fetch a branch by its name`;
-  }
-  if (sub !== "branch" && sub !== "tag") return null;
-  const unlist = rest.find((a) => /^--no-l/.test(a));
-  if (unlist) return `option '${unlist}' turns listing off`;
-  const first = rest.find((a) => !/^-[avrq]+$/.test(a));
-  if (first !== undefined && LISTS.test(first)) return null;
-  const name = rest.find((a) => !a.startsWith("-"));
-  return name === undefined ? null : `git ${sub} would create '${name}': pass --list first to look for it`;
-}
-
-/**
- * Why a git-read argument is refused, or null when it may pass. Checked for every argument after
- * the subcommand. `sub` is the subcommand; `afterSeparator` says a "--" came before this argument.
- *
- * Refused: every way of making git run a program (an option that names one, a helper transport,
- * an editor, a signing or diff program), every option that says where git reads config or finds
- * its programs, an option that writes a file, and every spelling of the flags that change a
- * local branch or tag, and every way of reading a file that is not the repository's.
- */
-export function gitReadArgProblem(sub: string, arg: string, afterSeparator: boolean): string | null {
-  if (sub === "fetch") {
-    // "<helper>::<address>" makes git run a helper program for the transport (ext:: runs any command).
-    // Only fetch takes a repository; elsewhere "a::b" is a search pattern or a path.
-    if (/^[A-Za-z0-9+.-]+::/.test(arg)) return `'${arg}' names a helper transport, which runs a program`;
-    // after "--" every argument is a repository or a ref: one that starts with "-" is an option in disguise
-    if (afterSeparator && arg.startsWith("-")) return `'${arg}' starts with "-" where a repository or ref is expected`;
-  }
-  // git diff compares any two files when one is outside the repository
-  if (sub === "diff" && (afterSeparator || !arg.startsWith("-")) && (arg.startsWith("/") || /(?:^|\/)\.\.(?:\/|$)/.test(arg))) {
-    return `'${arg}' is not a path inside the repository`;
-  }
-  // after "--" nothing is an option
-  if (afterSeparator || !arg.startsWith("-") || arg === "-" || arg === "--") return null;
-
-  if (arg.startsWith("--")) {
-    const name = arg.split("=")[0]!;
-    // a real option of its own, which git never reads as a shortening of a longer one
-    if (GIT_READ_REAL_OPTIONS.has(name)) return null;
-    // rev-parse --git-dir only prints where the repository is
-    if (sub === "rev-parse" && arg === "--git-dir") return null;
-    for (const denied of GIT_READ_DENY_LONG) {
-      if (denied.only && !denied.only.includes(sub)) continue;
-      if (denied.option.startsWith(name)) return `option '${name}' ${name === denied.option ? "" : `(read by git as ${denied.option}) `}${denied.why}`;
+  const names: number[] = [];
+  let lists = false;
+  let separated = false;
+  let value = false; // the option before this argument takes it as its value
+  for (let i = 1; i < texts.length; i++) {
+    const arg = texts[i]!;
+    const at = `argument ${i + 1}`;
+    const option = !separated && arg.startsWith("-") && arg !== "-";
+    if (!option) {
+      // Also of an option's value: git may read it as a name.
+      if (sub === "diff" && (arg.startsWith("/") || arg.split("/").includes(".."))) return `${at} is not a path inside the repository.`;
+      if (sub === "fetch" && (arg.startsWith("-") || arg.startsWith("+") || arg.includes(":"))) return `${at} is not the name of a remote or a branch: fetch takes "origin" and branch names, and an option's value after "=".`;
+      if (!value) names.push(i);
+      value = false;
+      continue;
     }
-    return null;
+    if (value) return `${at} starts with "-" where the option before it takes a value: write the two as one argument.`;
+    if (arg === "--") {
+      separated = true;
+      continue;
+    }
+    if (options.number && /^-[0-9]+$/.test(arg)) continue;
+    const refused = `${at} is not an option git-read takes for ${sub}. Write an option's name in full, or leave it out.`;
+    if (arg.startsWith("--")) {
+      const end = arg.indexOf("=");
+      const name = end < 0 ? arg : arg.slice(0, end);
+      const takes = options.names.get(name);
+      if (!takes || (takes === "nothing" && end >= 0)) return refused;
+      value = takes === "value" && end < 0;
+      lists ||= LISTS.has(name);
+      continue;
+    }
+    const letters = [...arg.slice(1)];
+    for (const [n, letter] of letters.entries()) {
+      const takes = options.names.get(`-${letter}`);
+      if (!takes) return refused;
+      lists ||= LISTS.has(`-${letter}`);
+      if (takes === "nothing") continue;
+      value = takes === "value" && n === letters.length - 1;
+      break; // the rest is its value
+    }
   }
-
-  // "-c" needs no rule of its own. As "config" it only exists BEFORE the subcommand, and git-read's
-  // first argument must be the subcommand. After one it is a count (grep), a combined diff (log,
-  // show, diff) or "copy a branch", and that last one is refused with the other branch letters below.
-  const denied = GIT_READ_SHORT_DENIED[sub];
-  if (denied) {
-    const hit = [...shortOptionLetters(sub, arg)].find((letter) => denied.letters.includes(letter));
-    if (hit) return `option '-${hit}' ${denied.why}`;
-  }
+  if ((sub === "branch" || sub === "tag") && !lists && names.length > 0) return `argument ${names[0]! + 1} would be a new ${sub}: pass --list to look for one.`;
+  // A remote by its name, never a path to another repository.
+  if (sub === "fetch" && names.length > 0 && !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(texts[names[0]!]!)) return `argument ${names[0]! + 1} is not the name of a remote.`;
   return null;
 }

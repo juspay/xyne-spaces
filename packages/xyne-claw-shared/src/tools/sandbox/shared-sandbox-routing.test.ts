@@ -285,22 +285,17 @@ describe("git-read in a shared sandbox", () => {
       expect(await gitRead.execute({ repo: "billing", args }, ctx)).toMatch(message);
     };
 
-    // the security review's example: fetch from a local path, with the "program on the other end" set to a command
-    await refused(["fetch", `--upload-pack=touch ${marker}`, repoDir], /^Error: option '--upload-pack' names the program git runs for the other end/);
-    // its shortened spelling, which git reads as the same option
-    await refused(["fetch", `--upload-pa=touch ${marker}`, repoDir], /^Error: option '--upload-pa' \(read by git as --upload-pack\)/);
-    // a helper transport, and an option where a repository is expected
-    await refused(["fetch", `ext::touch ${marker}`], /names a helper transport/);
-    await refused(["fetch", "--", `--upload-pack=touch ${marker}`, repoDir], /starts with "-" where a repository or ref is expected/);
-    // grep's "open the matching files in a program", alone and inside a group of short options
-    await refused(["grep", `-Otouch ${marker}`, "hello"], /^Error: option '-O' makes git grep open the matching files in a program/);
-    await refused(["grep", `-nOtouch ${marker}`, "hello"], /^Error: option '-O' makes git grep open the matching files in a program/);
-    await refused(["grep", `--open-files-in-pager=touch ${marker}`, "hello"], /makes git open the matching files in a program/);
-    // writing a file
-    await refused(["log", `--output=${marker}`, "-1"], /^Error: option '--output' writes the result to a file/);
-    // deleting a branch through a group of short options, or a shortened long one
-    await refused(["branch", "-vD", "victim"], /^Error: option '-D' deletes, renames, copies or overwrites a branch/);
-    await refused(["branch", "--del", "victim"], /^Error: option '--del' \(read by git as --delete\) deletes a branch or tag/);
+    const option = /^Error: argument \d is not an option git-read takes for/;
+    await refused(["fetch", `--upload-pack=touch ${marker}`, repoDir], option);
+    await refused(["fetch", `--upload-pa=touch ${marker}`, repoDir], option);
+    await refused(["fetch", `ext::touch ${marker}`], /not the name of a remote/);
+    await refused(["fetch", repoDir], /not the name of a remote/);
+    await refused(["fetch", "--", `--upload-pack=touch ${marker}`, repoDir], /not the name of a remote/);
+    await refused(["grep", `-Otouch ${marker}`, "hello"], option);
+    await refused(["grep", `-nOtouch ${marker}`, "hello"], option);
+    await refused(["log", `--output=${marker}`, "-1"], option);
+    await refused(["branch", "-vD", "victim"], option);
+    await refused(["branch", "--del", "victim"], option);
 
     expect(ran).toEqual([]);
     expect(existsSync(marker)).toBe(false);
@@ -308,7 +303,8 @@ describe("git-read in a shared sandbox", () => {
   }, 30_000);
 
   it("ordinary read commands still work, really run", async () => {
-    realRepo("billing");
+    const upstream = realRepo("upstream");
+    execFileSync("git", ["-C", realRepo("billing"), "remote", "add", "origin", `file://${upstream}`], { stdio: "pipe" });
     const { sandboxRepoSetup, gitRead } = await freshTools();
     const ctx = chat();
     expect(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, ctx)).not.toMatch(/^Error/);
@@ -345,7 +341,7 @@ describe("git-read in a shared sandbox", () => {
       ["rev-parse", "--abbrev-ref", "HEAD"],
       ["shortlog", "-sn", "HEAD"],
       ["tag", "-l"],
-      ["fetch", "--depth", "1", "--filter=blob:none", join(scratch, "workspace", "billing"), "main"],
+      ["fetch", "--depth", "1", "--filter=blob:none", "origin", "main"],
     ];
     for (const args of ordinary) {
       const answer = await gitRead.execute({ repo: "billing", args }, ctx);
