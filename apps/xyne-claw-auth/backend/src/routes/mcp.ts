@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { listStoredConnectionTools, listToolsForUser, prepareDispatch, type DispatchCredentials } from "../mcp/runner.js";
-import { dataPlaneRunFor, listRunCredential, runTools } from "../lib/data-plane.js";
+import { CREDENTIAL_NOT_GRANTED, dataPlaneRunFor, listRunCredential, runTools } from "../lib/data-plane.js";
 import { connectionTarget } from "../lib/mcp-connection-relay.js";
 import type { SealedMcpCredential } from "../lib/mcp-credential-vault.js";
 import { recordServerTools } from "../tool-sync.js";
@@ -1186,12 +1186,21 @@ interface McpListingContext {
   spacesAppId: string | undefined;
 }
 
+/** A connection no org admin granted to the run's agent on this server. */
+export class ConnectionNotGrantedError extends Error {}
+
+/**
+ * The listing of a connection that isn't granted to the run's agent. Not thrown inside the fetch: a
+ * failed one makes the runner skip the server for this person for a while, whichever agent asks.
+ */
+const NOT_GRANTED: McpToolInfo[] = [];
+
 /**
  * A stored connection's tools for this run. claw-auth can't list it (it never opens the row):
  * the run's token lists the row, and the data plane opens and lists it (POST /v1/runs/tools).
  * What comes back also feeds the tool catalog (tool-sync.ts).
  */
-async function listStoredForRun(
+export async function listStoredForRun(
   sessionId: string,
   userId: string,
   serverType: string,
@@ -1200,17 +1209,22 @@ async function listStoredForRun(
   agentSlug: string | undefined,
   instance: string | undefined,
 ) {
-  return listStoredConnectionTools(
+  let asked = false;
+  const list = () => listStoredConnectionTools(
     userId,
     serverType,
     serverName,
     sealed,
     async () => {
+      asked = true;
       await listRunCredential(sessionId, sealed.scope);
       const target = await connectionTarget(userId, serverType, sealed, agentSlug, instance);
       const listed = (await runTools(sessionId, [{ key: serverType, credential: sealed.scope, ...target }])).get(serverType);
       if (!listed) throw new Error(`${serverType}: the data plane returned no listing`);
-      if (!Array.isArray(listed)) throw new Error(`${serverType}: ${listed.error}`);
+      if (!Array.isArray(listed)) {
+        if (listed.error === CREDENTIAL_NOT_GRANTED) return NOT_GRANTED;
+        throw new Error(`${serverType}: ${listed.error}`);
+      }
       void recordServerTools(serverType, listed).catch((err: unknown) => log.warn(`[mcp/tools] catalog record failed for ${serverType}:`, err));
       return listed;
     },
@@ -1218,6 +1232,12 @@ async function listStoredForRun(
     instance,
     { cutoff: true },
   );
+  let serverTools = await list();
+  // Runs of one person share a listing in progress, so a refusal this run didn't ask for may be
+  // about another agent.
+  while (serverTools.tools === NOT_GRANTED && !asked) serverTools = await list();
+  if (serverTools.tools === NOT_GRANTED) throw new ConnectionNotGrantedError(`${serverType}: ${CREDENTIAL_NOT_GRANTED}`);
+  return serverTools;
 }
 
 async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId }: McpListingContext) {
@@ -1241,24 +1261,27 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
   // resolves to 0 tools and gets skipped. Existing user/agent/global sources
   // win — the call-time pin in credentials-loader already routes the
   // subagent's own calls to its own identity.
-  let subagentListingEntries: SubagentMcpListingEntry[] = [];
-  if (sessionAgentTools) {
+  const loadSubagentEntries = async (existingServerTypes: ReadonlySet<string>): Promise<SubagentMcpListingEntry[]> => {
+    if (!sessionAgentTools) return [];
+    let found: SubagentMcpListingEntry[] = [];
     try {
-      subagentListingEntries = await loadSubagentMcpListingEntries({
+      found = await loadSubagentMcpListingEntries({
         orgId: sessionAgentOrgId,
         subagentNames: sessionAgentTools.toolsConfig?.subagents ?? [],
-        existingServerTypes: new Set(entries.map((e) => e.serverType)),
+        existingServerTypes,
       });
     } catch (err) {
       log.error(`[mcp/tools] subagent connection listing failed for agent=${sessionAgentTools.slug}:`, err);
     }
-    if (subagentListingEntries.length > 0) {
+    if (found.length > 0) {
       log.info(
         `[mcp/tools] subagent-sourced servers agent=${sessionAgentTools.slug} ` +
-        `${subagentListingEntries.map((e) => `${e.serverType}<-${e.subagentName}`).join(",")}`,
+        `${found.map((e) => `${e.serverType}<-${e.subagentName}`).join(",")}`,
       );
     }
-  }
+    return found;
+  };
+  const subagentListingEntries = await loadSubagentEntries(new Set(entries.map((e) => e.serverType)));
 
   // Fallback: if no xyne-spaces connection exists, try using the agent's app token.
   // Skipped under the automation app-mode swap — that path must NOT re-list the
@@ -1293,8 +1316,8 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
 
   const listingPhaseStartedAt = Date.now();
   const serverMs: Array<[string, number]> = [];
-  const subagentResultsPromise = Promise.allSettled(
-    subagentListingEntries.map(async (entry) => {
+  const listSubagentEntries = (found: SubagentMcpListingEntry[]) => Promise.allSettled(
+    found.map(async (entry) => {
       if (!(await resolveConnectorDefinitionForUser(entry.serverType, userId))) return null;
       const serverTools = await listStoredForRun(sessionId, userId, entry.serverType, entry.serverName, entry.sealed, agentSlug, `subagent:${entry.instanceSlug}`);
       return {
@@ -1303,6 +1326,7 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
       } satisfies McpServerTools;
     }),
   );
+  const subagentResultsPromise = listSubagentEntries(subagentListingEntries);
   const results = await Promise.allSettled(
     listingEntries.map(async (entry) => {
       const entryStartedAt = Date.now();
@@ -1367,6 +1391,23 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
   }
 
   const [appTokenToolsResult, subagentResults] = await Promise.all([appTokenToolsPromise, subagentResultsPromise]);
+
+  // A connection this agent isn't granted serves none of its calls, so it doesn't stand in for a
+  // subagent's own on that server.
+  const notGranted = new Set(
+    listingEntries
+      .filter((_, i) => {
+        const result = results[i]!;
+        return result.status === "rejected" && result.reason instanceof ConnectionNotGrantedError;
+      })
+      .map((entry) => entry.serverType),
+  );
+  if (notGranted.size > 0) {
+    const listed = [...entries, ...subagentListingEntries].map((e) => e.serverType);
+    const own = await loadSubagentEntries(new Set(listed.filter((type) => !notGranted.has(type))));
+    subagentListingEntries.push(...own);
+    subagentResults.push(...(await listSubagentEntries(own)));
+  }
   const slowest = serverMs.reduce<[string, number] | null>((max, cur) => (!max || cur[1] > max[1] ? cur : max), null);
   log.info(
     `[mcp/tools] timing agent=${agentSlug ?? "-"} setupMs=${listingPhaseStartedAt - listingStartedAt} ` +

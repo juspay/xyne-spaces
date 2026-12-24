@@ -951,10 +951,14 @@ const RunToolsList = z.union([
   z.object({ key: z.string(), error: z.string() }),
 ]);
 
+/** The entry's error when no org admin granted the connection to the run's agent on that server. */
+export const CREDENTIAL_NOT_GRANTED = "credential-not-granted";
+
 /**
  * A run's tool listing for its stored connections (POST /v1/runs/tools). Each credential must
- * already be listed in the run's token (listRunCredential). Keyed by entry key; a server that
- * failed to list comes back as an error string.
+ * already be listed in the run's token (listRunCredential), and be one its tool calls may use: the
+ * person's or agent's own, or one an org admin granted the agent (CREDENTIAL_NOT_GRANTED). Keyed
+ * by entry key; a server that failed to list comes back as an error string.
  */
 export async function runTools(sessionId: string, entries: RunToolsEntry[]): Promise<Map<string, DataPlaneToolDescriptor[] | { error: string }>> {
   const out = new Map<string, DataPlaneToolDescriptor[] | { error: string }>();
