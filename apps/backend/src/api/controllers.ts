@@ -157,7 +157,7 @@ export { listClawDesks, queryDeskMetrics } from '@/api/desk-metrics/claw/claw.co
 export { clawChannelInfo, clawListChannels } from '@/api/channels/claw/claw.controller';
 export { clawAttachmentsFromConversation, clawBoardFields, clawBulkTags, clawCanvasFromThread, clawFlowGroupBacklog, clawFlowGroupSkip, clawFlowRunExportPdf, clawKanbanCounts, clawKanbanTrackCounts, clawLatestEmailTags, clawMerge, clawMyBoardIds, clawReleaseReportPublish, clawUnmerge, clawUpdateTicket, clawWorkflowMetrics, clawCreateTicket, clawListTickets, clawTicketRefs, clawGetTicket } from '@/api/tickets/claw/claw.controller';
 export { ticketCreate, ticketUpdate } from '@/api/tickets/tickets.controller';
-export { clawActivityProfile, clawAreaSearch, clawBrainFolders, clawBrainPage, clawBrainSearch, clawBrainSource, clawBrainTitles, clawCorpusScan, clawEvidencePack, clawKbChunks, clawKbDocSearch, clawKbSearch, clawQueryIntent, clawSearch, clawVespaSchema } from '@/api/vespa-search/claw/claw.controller';
+export { clawActivityProfile, clawAreaSearch, clawBrainBuildClaim, clawBrainBuildFinish, clawBrainBuildItem, clawBrainCallSource, clawBrainFileRead, clawBrainFolders, clawBrainPage, clawBrainPagesCheck, clawBrainPageVersions, clawBrainPageWrite, clawBrainSearch, clawBrainSource, clawBrainTaskId, clawBrainTaskSearch, clawBrainTaskVersions, clawBrainTaskWrite, clawBrainTitles, clawCorpusScan, clawEvidencePack, clawKbChunks, clawKbDocSearch, clawKbSearch, clawQueryIntent, clawSearch, clawVespaSchema, vespaBrainLink } from '@/api/vespa-search/claw/claw.controller';
 export { clawAccessibleCollections, clawCollectionItems, clawDownloadCollectionItem } from '@/api/collections/claw/claw.controller';
 export {
   clawAgentCancel,
@@ -250,7 +250,7 @@ export { memoryCleanupAll, memoryDelete, memoryDeleteSessions, memoryIndex, memo
 export { vespaSchema, vespaSearch, vespaSearchIntent } from '@/api/vespa-search/vespa-search.controller';
 export { internalSdlcAgentRegistered, internalSdlcHubKnowledge, internalSdlcHubSkill, internalSdlcRepositoryContext } from '@/api/internal/sdlc.controller';
 export { internalDeadTransitKeyOwners, internalTransitKeyOwnerInWorkspace } from '@/api/internal/transitKeyOwners.controller';
-export { internalAutodraftCallback, internalAutomationClawCallback, internalCallAiClawCallback, internalClawCanvasKey, internalClawUserProfile, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
+export { internalAutodraftCallback, internalAutomationClawCallback, internalBrainBuildEnded, internalBrainRetryGivenUp, internalCallAiClawCallback, internalClawCanvasKey, internalClawUserProfile, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
 export { internalTransitProxyClientManifest, internalTransitProxyVerifyToken } from '@/api/internal/transitProxy.controller';
 export { bitbucketWebhook, githubWorkspaceWebhook, qaAlertsWebhook } from '@/api/webhooks/webhooks.controller';
 export { livekitWebhook } from '@/api/livekit/livekit.controller';

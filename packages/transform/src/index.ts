@@ -8,7 +8,7 @@
 export * from './extract.js';
 export { forgetParsedGmailMessage } from './utils/gmailMessage.js';
 // Compose: each declared template's build (declarations are in @xyne/spec).
-export { COMPOSE_BUILDERS, runComposeTemplate } from './compose.js';
+export { COMPOSE_BUILDERS, fillBrainGenerated, runComposeTemplate } from './compose.js';
 export { extractPlainTextFromHtml, messagePlainText } from './indexing/messageText.js';
 export { extractLinksFromContent } from './indexing/messageLinks.js';
 export { chunkPlainText, cleanTicketDescriptionHtml } from './indexing/ticketText.js';
@@ -37,3 +37,4 @@ export { CALL_PROVIDER_IDS, type CallProviderId, cleanEmailBodyHtml, cleanEmailB
 export { extractPrNumbers, extractPrUrls, normalisePrUrl } from './utils/prRefs.js';
 export { applyCustomEmojis, collectShortcodeNames, type CustomEmojiRef } from './utils/customEmoji.js';
 export { buildMailMime, bytesToBase64, textToBase64, toBase64Url, type MailMimeAttachment, type MailMimeInput } from './utils/mailMime.js';
+export { setBrainHashKey } from './utils/brain/ids.js';

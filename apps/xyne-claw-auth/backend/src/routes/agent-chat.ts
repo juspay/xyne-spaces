@@ -114,6 +114,7 @@ import { resolveSdlcRepositoryForUser } from "../lib/sdlc-repository-context.js"
 import { attachArtifactToApp, type ArtifactAppTarget } from "../lib/artifact-app-session.js";
 import { createLogger } from "../logger.js";
 import { internalFetch, safeFetch } from "../lib/safe-fetch.js";
+import { BRAIN_BUILD_AGENT_SLUG } from "xyne-claw-shared/mcp/spaces-tool-names";
 import type { Agent } from "@prisma/client";
 import { mapWithConcurrency } from "../lib/concurrency.js";
 import { checked, guard, type GuardSpec } from "../acl/guard.js";
@@ -4203,7 +4204,10 @@ async function sendConversationList(
       await chatMessageRepository.conversationAgentGroupsForUser(userIds, scope),
     );
     const { agentSlug } = opts;
-    const entries = agentSlug ? all.filter((entry) => entry.agentSlugs.includes(agentSlug)) : all;
+    // The Brain agent's runs live in the person's DM with it (its card and the card's thread): its
+    // conversations are not chats, so they stay out of the chat history.
+    const chats = all.filter((entry) => !entry.agentSlugs.every((slug) => slug === BRAIN_BUILD_AGENT_SLUG));
+    const entries = agentSlug ? chats.filter((entry) => entry.agentSlugs.includes(agentSlug)) : chats;
     const resolve = async (list: ConversationEntry[]): Promise<ConversationListRow[]> => {
       const meta = await chatConversationMetaRepository
         .forConversationsAnyAgent([...new Set(list.map((entry) => entry.conversationId))], userIds)

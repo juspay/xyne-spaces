@@ -22,7 +22,7 @@ import {
   parseTicketEtaManagement,
 } from '@xyne/shared';
 import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
-import { asService, inWorkspace } from '@/bypassAcl/base';
+import { asService, asSystem, inWorkspace } from '@/bypassAcl/base';
 import { catchUpEmailSource, refetchEmailSource, syncSocialMediaSources } from '@/bypassAcl/emailFetchServices';
 import { skipIndexDelete } from '@/bypassAcl/indexDeleteServices';
 import { forEachWorkspace, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
@@ -50,6 +50,7 @@ import type { DelayedMessageJobData } from '@/queues/delayedMessageQueue';
 import type { ProactiveEpisodeJob } from '@/queues/proactiveEpisodeQueue';
 import type { ScheduledMessageJobData } from '@/queues/scheduledMessageQueue';
 import { activityService } from '@/services/activity/activityService';
+import { brainFileForJob, handleBrainFile } from '@/services/brain/brainIndexer';
 import { callActivationService } from '@/services/callActivationService';
 import { callSideEffectService } from '@/services/callSideEffectService';
 import { conversationService } from '@/services/conversationService';
@@ -2821,6 +2822,38 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 		// 		return;
 		// 	}
 		// }
+
+		// A file in a person's Brain goes to the brain's schemas, never to `file` (brain-ingest-flow.md):
+		// brain files stay out of KB search, and out of the indexing orchestrator's file path.
+		if (schema === fileSchema && app === SubApp.COLLECTIONS) {
+			// A job that names no workspace (the KB upload routes queue them so) runs unscoped, and the ACL layer refuses its
+			// reads: find the file system-wide, then handle a Brain file in its own workspace.
+			const brainFile = job.data.workspaceId
+				? await brainFileForJob(docId)
+				: await asSystem(['CollectionItem', 'Collection'], 'vespa file worker: whether a job that names no workspace is for a Brain file', () => brainFileForJob(docId));
+			if (brainFile && !job.data.workspaceId) {
+				job.data.workspaceId = brainFile.loc.root.workspaceId;
+				return processVespaFileJobInWorkspace(brainFile.loc.root.workspaceId, job);
+			}
+			if (brainFile) {
+				if (!config.vespa.brainIngestEnabled) {
+					// Brain ingest is off: the file stays stored, unindexed, and must not show as pending forever.
+					if (jobType !== 'delete') {
+						await updateVespaFileCollectionItemStatus(docId, app, IngestionStatus.COMPLETED);
+					}
+					return;
+				}
+				// As for every other file: a delete job counts only once the file's row is deleted.
+				if (jobType === 'delete' && (await skipIndexDelete(job, (message) => logger.warn(`[VESPA_FILE_WORKER] ${message}`)))) {
+					return;
+				}
+				const indexing = jobType !== 'delete';
+				if (indexing) await updateVespaFileCollectionItemStatus(docId, app, IngestionStatus.PROCESSING);
+				await handleBrainFile(brainFile, jobType);
+				if (indexing) await updateVespaFileCollectionItemStatus(docId, app, IngestionStatus.COMPLETED);
+				return;
+			}
+		}
 
 		// Check if file indexing is enabled
 		if (jobType === 'feed' && schema === fileSchema && !config.enableFileIndexing) {

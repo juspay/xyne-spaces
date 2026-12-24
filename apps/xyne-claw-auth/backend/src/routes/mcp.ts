@@ -18,6 +18,8 @@ import { resolveConnectorDefinitionForUser, isWriteTool } from "../mcp/connector
 import { orgCredentialsFallBack } from "../lib/connector-availability.js";
 import { userOrgId } from "../lib/connector-visibility.js";
 import { BITBUCKET_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/bitbucket";
+import { BRAIN_BUILD_AGENT_SLUG, isBrainBuildTool } from "xyne-claw-shared/mcp/spaces-tool-names";
+import { answersOnlyItsPerson, BRAIN_READ_REFUSED, isBrainReadTool } from "../lib/brain-answers.js";
 import { GITHUB_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/github";
 import { GITHUB_INSIGHTS_TOOLS } from "xyne-claw-shared/mcp/connector-tools/github-insights";
 import { GRAFANA_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/grafana";
@@ -1665,6 +1667,18 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     const { getSession: getRunSession } = await import("./webhook.js");
     const proactivityCtx = await getRunSession(req.params.sessionId).catch(() => null);
     let callParams = params ?? {};
+    // The brain's build tools write the person's brain without an approval card: only a Brain agent
+    // run may call them (the runtime doesn't offer them to other agents either).
+    if (isBrainBuildTool(tool) && (proactivityCtx?.rootAgentSlug ?? proactivityCtx?.agentSlug) !== BRAIN_BUILD_AGENT_SLUG) {
+      log.warn(`[mcp/call] brain build tool refused outside the Brain agent ${serverType}/${tool} session=${req.params.sessionId}`);
+      res.json({ success: true, data: { content: "Only the Brain agent can build the brain.", isError: true } });
+      return;
+    }
+    if (isBrainReadTool(tool) && !(await answersOnlyItsPerson(req.params.sessionId, proactivityCtx))) {
+      log.info(`[mcp/call] brain read refused where others read the answer ${tool} session=${req.params.sessionId}`);
+      res.json({ success: true, data: { content: BRAIN_READ_REFUSED, isError: true } });
+      return;
+    }
     if (isProactivityRun(proactivityCtx?.triggerSource)) {
       if (withheld) {
         needArgs("proactivity");

@@ -9,7 +9,11 @@ import { isClientFileEncryption } from './clientFileEncryption';
 import { config } from '@/config/env';
 import { db } from '../database/client';
 import { runInRequestContext } from '../database/tenant/context';
+import { BRAIN_UPLOAD_MAX_BYTES, uploadProblem } from '@xyne/brain-core';
 import { AttachmentUploadStatus, isHeicBuffer } from '@xyne/shared';
+import type { RequestHandler } from 'express';
+import { findBrainRoot } from '@/services/brain/brainCollection';
+import { getEncryptionProvider } from '@/services/encryption/provider';
 import { workflowStorage } from '@/workflowsV2/adapters/storage';
 import { uploadAttachmentStream } from '../services/attachmentNaming';
 
@@ -804,7 +808,7 @@ export const uploadConfig = multer({
 
 // Factory: creates a streaming Multer storage engine that pipes files directly to GCS.
 // scopeIdParam — the req.params key to use as the GCS scopeId (e.g. 'collectionId', 'itemId').
-function makeCollectionStreamingStorage(scopeIdParam: string): multer.StorageEngine {
+function makeCollectionStreamingStorage(scopeIdParam: string, accepts?: (fileName: string) => boolean): multer.StorageEngine {
   return inRequestContext({
     _handleFile(req, file, cb) {
       const scopeId = req.params?.[scopeIdParam];
@@ -814,7 +818,14 @@ function makeCollectionStreamingStorage(scopeIdParam: string): multer.StorageEng
         return;
       }
 
-      uploadScreened(file.stream, file.originalname, file.mimetype, (body) =>
+      // A Brain takes only its own file types: another file is read off the request and never stored (the controller names it).
+      if (accepts && !accepts(file.originalname)) {
+        file.stream.resume();
+        file.stream.once('end', () => cb(null, { path: '', filename: file.originalname, size: 0 }));
+        file.stream.once('error', cb);
+        return;
+      }
+      const store = (body: Readable) =>
         storageService.uploadStream(body, {
           filename: file.originalname || `upload-${Date.now()}`,
           contentType: file.mimetype || 'application/octet-stream',
@@ -824,8 +835,12 @@ function makeCollectionStreamingStorage(scopeIdParam: string): multer.StorageEng
             originalName: file.originalname,
             uploadedAt: new Date().toISOString(),
           },
-        }),
-      ).then((result) => {
+        });
+      // A client-encrypted file can't be read here: the encryption service refuses an executable as it stores it.
+      const stored = isClientFileEncryption(req)
+        ? store(file.stream)
+        : uploadScreened(file.stream, file.originalname, file.mimetype, store);
+      stored.then((result) => {
         logger.info(`[COLLECTION-UPLOAD] Streamed to GCS: ${file.originalname} -> ${result.path} (${result.size} bytes)`);
         cb(null, { path: result.path, filename: result.filename, size: result.size });
       }).catch((error) => {
@@ -939,6 +954,42 @@ export const collectionUpload = multer({
   fileFilter: uploadFileFilter,
   limits: { fileSize: 100 * 1024 * 1024, files: 50 },
 });
+
+/** A Brain file is at most 1 MB; what arrives is a little more, encrypted by the browser. The controller checks the file's own size. */
+const BRAIN_UPLOAD_LIMITS = { fileSize: 2 * BRAIN_UPLOAD_MAX_BYTES, files: 50 };
+
+const brainFiles = multer({
+  storage: makeCollectionStreamingStorage('collectionId', (fileName) => uploadProblem(fileName, 0) === null),
+  limits: BRAIN_UPLOAD_LIMITS,
+}).array('files', BRAIN_UPLOAD_LIMITS.files);
+
+/** Whether the app encrypts the files it uploads, by the same settings it reads (GET /transit/config; dashboard fileEncryptionActive). */
+async function appEncryptsFiles(): Promise<boolean> {
+  return config.enc.enableDbEncryption && (await getEncryptionProvider().getClientConfig()).apiClientEncryptionEnabled;
+}
+
+/** Files into the caller's own Brain: whose Brain it is comes first, so nothing is read or stored for anyone else. */
+export const brainUpload: RequestHandler = (req, res, next) => {
+  const user = req.user;
+  if (!user?.workspaceId) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
+  Promise.all([findBrainRoot(user.id, user.workspaceId), isClientFileEncryption(req) ? true : appEncryptsFiles().then((encrypts) => !encrypts)])
+    .then(([root, asTheAppSends]) => {
+      if (root?.id !== req.params['collectionId']) {
+        res.status(403).json({ error: 'Forbidden: This is not your Brain' });
+        return;
+      }
+      // Nobody but the encryption service reads a Brain's files, so a readable one is not taken.
+      if (!asTheAppSends) {
+        res.status(400).json({ error: 'Reload the page to add files to your Brain: they must arrive encrypted' });
+        return;
+      }
+      brainFiles(req, res, next);
+    })
+    .catch(next);
+};
 
 export const versionUpload = multer({
   storage: makeCollectionStreamingStorage('itemId'),

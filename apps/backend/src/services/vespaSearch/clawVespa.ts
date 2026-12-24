@@ -948,8 +948,8 @@ const ENC_TWINS: Record<string, ReadonlySet<string>> = {
   project: new Set(['description', 'name']),
   // The second brain (clawBrain.ts): every hashed brain field has a twin, so none is hashed-only.
   brain_page: new Set([
-    'affects', 'aliases', 'body', 'causedBy', 'embedText', 'identifiers', 'links', 'nameKeys', 'oneLiner', 'partOf', 'participants', 'path',
-    'slug', 'supersedes', 'title',
+    'affects', 'aliases', 'body', 'causedBy', 'embedText', 'identifiers', 'links', 'nameKeys', 'oneLiner', 'partOf', 'participants',
+    'path', 'slug', 'supersedes', 'title',
   ]),
   brain_source: new Set(['chunks', 'identifiers', 'origin', 'synopsis', 'title', 'url']),
   brain_folder: new Set(['name', 'path']),

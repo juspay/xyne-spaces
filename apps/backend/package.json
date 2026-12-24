@@ -93,6 +93,7 @@
     "@types/unzipper": "0.10.11",
     "@types/yauzl": "2.10.3",
     "@xdevplatform/chat-xdk-server": "0.7.6",
+    "@xyne/brain-core": "workspace:*",
     "@xyne/cache": "workspace:*",
     "@xyne/connector-sdk": "0.1.6",
     "@xyne/crypto": "workspace:*",

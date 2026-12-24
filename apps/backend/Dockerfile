@@ -28,6 +28,7 @@ COPY packages/transform/package.json        packages/transform/
 COPY packages/crypto/package.json           packages/crypto/
 COPY packages/storage/package.json          packages/storage/
 COPY packages/cache/package.json            packages/cache/
+COPY packages/brain-core/package.json       packages/brain-core/
 COPY packages/redis-iam/package.json        packages/redis-iam/
 COPY packages/litellm-client/package.json   packages/litellm-client/
 COPY packages/orchestrator/package.json     packages/orchestrator/
@@ -52,6 +53,7 @@ COPY packages/transform     packages/transform
 COPY packages/crypto        packages/crypto
 COPY packages/storage       packages/storage
 COPY packages/cache         packages/cache
+COPY packages/brain-core    packages/brain-core
 COPY packages/redis-iam     packages/redis-iam
 COPY packages/litellm-client packages/litellm-client
 COPY packages/orchestrator  packages/orchestrator
@@ -60,7 +62,7 @@ COPY apps/backend           apps/backend
 COPY scripts                scripts
 
 # backend consumes both from their built dist/
-RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/crypto --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/redis-iam --filter @xyne/litellm-client --filter @xyne/orchestrator --filter @xyne/file-extract run build
+RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/crypto --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/brain-core --filter @xyne/redis-iam --filter @xyne/litellm-client --filter @xyne/orchestrator --filter @xyne/file-extract run build
 
 # Cache-busting argument to ensure db:generate always runs
 ARG CACHEBUST=1

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { generateKeyPairSync, randomUUID, sign, type KeyObject } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, sign, type KeyObject } from "node:crypto";
 
 const pem = (k: KeyObject, type: "pkcs8" | "spki") => k.export({ type, format: "pem" } as never).toString();
 const claw = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -31,7 +31,7 @@ vi.mock("../redis.js", () => ({
 }));
 
 import { CONFIG } from "../config.js";
-import { authenticateCaller, queryHash, requireDataPlaneSave, requireService, serviceAuthHeaders, signServiceAssertion, signedQuery, verifyServiceAssertion } from "./service-assertion.js";
+import { authenticateCaller, queryHash, requireDataPlaneSave, requireService, serviceAuthHeaders, signServiceAssertion, signedBody, signedQuery, verifyServiceAssertion } from "./service-assertion.js";
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
 function forge(key: ReturnType<typeof generateKeyPairSync>["privateKey"], claims: Record<string, unknown>, header: Record<string, unknown> = {}) {
@@ -151,6 +151,21 @@ describe("service assertions", () => {
     const unsigned = req(spacesToken({}), query);
     expect(await authenticateCaller(unsigned, ["xyne-spaces"])).toBe("xyne-spaces");
     expect(signedQuery(unsigned)).toBe(false);
+  });
+
+  it("binds a signed body (bh): only the body as it was signed is marked so", async () => {
+    const path = "/claw/api/v1/internal/brain-card";
+    const body = JSON.stringify({ spacesUserId: "su-1", workspaceId: "ws-1" });
+    const bh = createHash("sha256").update(body).digest("hex");
+    const seen = async (claims: Record<string, unknown>, received: string) => {
+      const req = { method: "POST", originalUrl: path, rawBody: Buffer.from(received), headers: { "x-service-assertion": forge(spaces.privateKey, { iss: "xyne-spaces", htm: "POST", htu: path, ...claims }, { kid: "spaces-1" }) } } as never;
+      return [await authenticateCaller(req, ["xyne-spaces"]), signedBody(req)];
+    };
+    expect(await seen({ bh }, body)).toEqual(["xyne-spaces", true]);
+    expect(await seen({ bh }, body.replace("su-1", "su-2"))).toEqual(["xyne-spaces", false]);
+    expect(await seen({}, body)).toEqual(["xyne-spaces", false]);
+    const sent = serviceAuthHeaders("xyne-spaces", "POST", path, body)["x-service-assertion"]!;
+    expect(JSON.parse(Buffer.from(sent.split(".")[1]!, "base64url").toString())).toMatchObject({ bh });
   });
 
   it("requireService: 401 without an assertion (an old shared key is just ignored)", async () => {

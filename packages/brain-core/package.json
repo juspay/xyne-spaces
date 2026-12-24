@@ -1,0 +1,32 @@
+{
+  "name": "@xyne/brain-core",
+  "version": "0.1.0",
+  "description": "The second brain's page and source rules: parsing, validation, chunking, ids and generated sections. Pure, no I/O; shared by the backend and Claw's brain tools.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "prepare": "npm run build",
+    "test": "tsc && node --test \"test/*.test.mjs\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=18.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "typescript": "5.9.3",
+    "yaml": "2.9.0"
+  }
+}

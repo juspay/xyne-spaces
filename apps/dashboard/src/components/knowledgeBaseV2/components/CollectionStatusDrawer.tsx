@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { Drawer as DrawerPrimitive } from 'vaul';
 import { Folder, X } from 'lucide-react';
-import { IngestionStatus } from '@xyne/shared';
+import { collectionItemName, IngestionStatus } from '@xyne/shared';
 import { cn } from '../../../utils/classNames';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { queries } from '../../../zero/queries';
@@ -89,7 +89,7 @@ export const CollectionStatusDrawer: React.FC<CollectionStatusDrawerProps> = ({
       : (files ?? []);
     const list = scoped.map(f => ({
       id: f.id,
-      name: f.name,
+      name: collectionItemName(f),
       size: f.attachment?.size ?? 0,
       state: stateOf(f.ingestionStatus),
     }));

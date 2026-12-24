@@ -12,7 +12,7 @@
  *   3. user-answer                    — Agent question answered via radio/select
  *
  * A click that starts an agent run (cardClickStartsRun: a write approved and continued, answers,
- * a plan approved, a proposed agent run, a /goal started) runs only with the clicking browser's
+ * a plan approved, a proposed agent run, a /goal started, a brain build) runs only with the clicking browser's
  * signature for it (`runSignature`): the card's message, the action and the values sent. The
  * data plane words the run from that click; claw-auth writes no instructions for it, only
  * `context` (the tool result, the answers, the plan's steps) and a label for its own records.
@@ -34,7 +34,7 @@ import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/space
 import { claimEventJti } from "../lib/spaces-event-replay.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import type { FlowDefinition } from "xyne-claw-shared";
-import { FORK_TO_CONVERSATION_TOOL, cardClickStartsRun } from "xyne-claw-shared";
+import { BRAIN_RETRY_ACTION_ID, BRAIN_STOP_ACTION_ID, FORK_TO_CONVERSATION_TOOL, cardClickStartsRun } from "xyne-claw-shared";
 import { mdToMrkdwn, FlowBuilder, buildWriteResultFlow, buildPlanFlow, buildUserQuestionFlow, buildAgentCardFlow, userQuestionOptionLabel, PLAN_COMPONENT_ID, AGENT_COMPONENT_ID, AGENT_EDITS_STATE_KEY } from "xyne-claw-shared";
 import {
   clearActivePlanCard,
@@ -2001,6 +2001,192 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         proposalChannelId,
         proposalSpacesAppId,
       );
+      return;
+    }
+
+    // ── Brain build ("Build all" on a person's brain card) ─────────────────────
+    // Posted by lib/brain-card.ts in the person's DM with the Brain agent. Only the brain's owner
+    // may click it; the click starts the brain-builder run in the card's conversation as them,
+    // with the Claw user token Spaces minted for this click. The card stays: the backend updates
+    // its counts as the build claims and finishes items. A second click while a build runs is
+    // answered here (the conversation's slot) or by spaces-brain-start-build ("Already building").
+    if (actionType === "brain-build") {
+      const {
+        brainBuildStarted,
+        checkBrainBuildClick,
+        clearBrainStopRequest,
+        endDeadBrainBuild,
+        forgetUnstartedBrainBuild,
+        keepBrainBuildApproval,
+        markBrainBuildStarting,
+        noRunAlive,
+        redrawBrainCard,
+        rememberBrainBuildRun,
+        requestBrainStop,
+        retryGivenUpSources,
+      } = await import("../lib/brain-card.js");
+      const { BRAIN_BUILDER_AGENT_SLUG, BRAIN_BUILD_RUN_CONTEXT } = await import("xyne-claw-shared/brain-builder");
+      const clickWorkspaceId = flowWorkspace.getStore();
+      const click = await checkBrainBuildClick(data, { actionId, rawCallerUserId, workspaceId: clickWorkspaceId });
+      if (!click.ok) {
+        res.status(click.status).json({ type: "error", message: click.message } satisfies AppActionResponse);
+        return;
+      }
+      // Stop (the card's button while a build runs): cancel the Brain agent's runs in the card's
+      // conversation, as /stop does. Starts nothing, so it needs no run signature. The run's end then
+      // stops its batch (brainBuildRunEnded), starts no next one, and the card shows Continue.
+      if (actionId === BRAIN_STOP_ACTION_ID) {
+        const { reconcileStoppedRuns } = await import("./webhook.js");
+        const { conversationId, ownerUserId, workspaceId } = click.binding;
+        // First, so a run being started right now sees it too.
+        await requestBrainStop(conversationId);
+        const stopped = await reconcileStoppedRuns(conversationId, BRAIN_BUILDER_AGENT_SLUG);
+        const dead = noRunAlive(stopped) ? await endDeadBrainBuild(conversationId, { spacesUserId: ownerUserId, workspaceId }) : null;
+        const stopping = stopped.stopped > 0 || dead === "starting";
+        res.json({ type: "ack", message: stopping ? "Stopping your brain build…" : "No build is running." } satisfies AppActionResponse);
+        return;
+      }
+      // Try again (sources given up on): they wait for the next Build all again. Starts nothing either.
+      if (actionId === BRAIN_RETRY_ACTION_ID) {
+        try {
+          await retryGivenUpSources({ spacesUserId: click.binding.ownerUserId, workspaceId: click.binding.workspaceId });
+          res.json({ type: "ack", message: "They're waiting again. Build your brain to try them." } satisfies AppActionResponse);
+        } catch (err) {
+          log.warn("[flow-action] brain-build: could not retry given-up sources", { error: errMsg(err) });
+          res.status(502).json({ type: "error", message: "Could not do that just now. Try again in a moment." } satisfies AppActionResponse);
+        }
+        return;
+      }
+      if (!callerUserId || !clickWorkspaceId) {
+        res.status(403).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
+        return;
+      }
+      // The build acts as the person: without their token it could read and write nothing.
+      const clawUserToken = res.locals["clawUserToken"] as string | undefined;
+      if (!clawUserToken) {
+        res.status(422).json({ type: "error", message: "Could not start the build as you. Reload Spaces and try again." } satisfies AppActionResponse);
+        return;
+      }
+      // The agent whose app the click came to (the agent route's :appId): one per org.
+      const clickAppId = String(req.params["appId"] ?? "").trim();
+      const brainAgent = clickAppId ? await findAgentForFlow(BRAIN_BUILDER_AGENT_SLUG, clickAppId, clickOrg()) : null;
+      if (!brainAgent || brainAgent.slug !== BRAIN_BUILDER_AGENT_SLUG) {
+        res.status(422).json({ type: "error", message: "The Brain agent is no longer available" } satisfies AppActionResponse);
+        return;
+      }
+      const { channelId: brainChannelId, conversationId: brainConversationId } = click.binding;
+      // The run's replies and its end are tracked through its session, which needs the agent's bot
+      // here: without it the run would hold the conversation's slot with nothing to release it.
+      const botUserId = (await getAgentBotAuth(brainAgent.id, clickWorkspaceId))?.botUserId ?? "";
+      if (!botUserId) {
+        res.status(422).json({ type: "error", message: "The Brain agent is not set up in this workspace yet. Ask an admin to add it to Spaces." } satisfies AppActionResponse);
+        return;
+      }
+
+      const slotToken = await tryAcquireSlot(brainConversationId, brainAgent.slug);
+      if (!slotToken) {
+        res.json({ type: "ack", message: "Your brain is already being built." } satisfies AppActionResponse);
+        return;
+      }
+      // The click's token is kept under the run's id before the run starts, so its first Spaces
+      // call (spaces-brain-start-build) already finds it. One id per click: the run's idempotency.
+      const runSessionId = randomUUID();
+      await rememberRunClawUserToken(runSessionId, clawUserToken);
+      const eventId = `brain-build_${runSessionId}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128);
+      const buildLabel = "Build my brain (Build all)";
+      const fastModeEnabled = await resolveFastMode(brainConversationId, brainAgent.slug, brainAgent.config);
+      const dispatchPayload = {
+        sessionId: runSessionId,
+        userId: callerUserId,
+        task: buildLabel,
+        context: BRAIN_BUILD_RUN_CONTEXT,
+        conversationId: brainConversationId,
+        // Each build starts with no chat history (R18): the messages still go to the card's DM, but
+        // the run's session is its own, so a long-lived Brain chat never fills the context (no
+        // compaction mid-build, no reference limit). What earlier builds did is in the brain itself.
+        piSessionConversationId: `${brainConversationId}__build__${runSessionId}`,
+        agentSlug: brainAgent.slug,
+        orgId: brainAgent.orgId,
+        eventType: "APP_MENTIONED",
+        traceId: eventId,
+        callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
+        progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
+        channelId: brainChannelId,
+        idempotencyKey: eventId,
+        fastMode: fastModeEnabled,
+      };
+      // How the run's replies and its end come back (webhook.ts), set once it has started.
+      const sessionContext = {
+        mentionedUserId: botUserId,
+        senderId: callerUserId,
+        senderName: "",
+        channelId: brainChannelId,
+        channelName: brainChannelId,
+        conversationId: brainConversationId,
+        task: buildLabel,
+        agentId: brainAgent.id,
+        agentOrgId: brainAgent.orgId,
+        agentSlug: brainAgent.slug,
+        responseMode: "conversation" as const,
+        bot: flowBot(brainAgent.id),
+        spacesAppId: brainAgent.spacesAppId ?? "",
+        spacesAppUserId: botUserId,
+        traceId: eventId,
+        rootAgentSlug: brainAgent.slug,
+      };
+      // This is now the conversation's build run: when it ends, however it ends, Spaces is told
+      // (webhook.ts / run recovery → brainBuildRunEnded), so a batch it leaves unfinished stops at
+      // once, and a batch that finished while more waits starts the next one (lib/brain-card.ts).
+      await clearBrainStopRequest(brainConversationId);
+      await markBrainBuildStarting(runSessionId);
+      await rememberBrainBuildRun(brainConversationId, {
+        sessionId: runSessionId,
+        spacesUserId: click.binding.ownerUserId,
+        workspaceId: click.binding.workspaceId,
+        clawUserId: callerUserId,
+        batch: 1,
+        startedAt: Date.now(),
+        dispatchPayload,
+        sessionContext,
+      });
+      // The card shows the build under way (with Stop) at once, not only once the batch is claimed.
+      void redrawBrainCard(click.binding.workspaceId, click.binding.ownerUserId);
+      // Stored before the run starts: its first tool call is checked against it (a Brain agent run).
+      const { setSession } = await import("./webhook.js");
+      await setSession(runSessionId, sessionContext);
+      const run = await runFor(dispatchPayload, { userId: callerUserId, ...(cardRun ? { browser: cardRun } : {}) });
+      if (!run.ok) {
+        const { drainNextQueued } = await import("./webhook.js");
+        await drainNextQueued(brainConversationId, brainAgent.slug, slotToken).catch(() => {});
+        await forgetUnstartedBrainBuild(brainConversationId, runSessionId);
+        const msg = run.error || `dispatch failed with HTTP ${run.status}`;
+        res.status(422).json({ type: "error", message: `Could not start the build. ${msg}` } satisfies AppActionResponse);
+        return;
+      }
+
+      if (run.sessionId !== runSessionId) await setSession(run.sessionId, sessionContext);
+      // The click's approved run, which every next batch continues (pinned: a chat approved later in this DM can't replace it).
+      await keepBrainBuildApproval(brainConversationId, runSessionId, callerUserId).catch((err) =>
+        log.warn("[flow-action] brain-build: approved run not kept", { error: errMsg(err) }),
+      );
+      await registerRunRecovery({
+        rootSessionId: run.sessionId,
+        // The watchdog only ends a run that went silent (the card then shows Continue): a Build all run
+        // can't be re-sent, it starts only with the click's own signature.
+        maxRetries: 0,
+        timeoutMs: CONFIG.runRecoveryTimeoutMs,
+        retryBackoffMs: CONFIG.runRecoveryBackoffMs,
+        dispatchPayload,
+        sessionContext,
+      }).catch((err) => {
+        log.warn("[flow-action] brain-build: registerRunRecovery failed", { error: errMsg(err) });
+      });
+      // Last: a Stop clicked while the run was starting cancels it now (and its watchdog with it).
+      await brainBuildStarted(brainConversationId, runSessionId).catch((err) =>
+        log.warn("[flow-action] brain-build: Stop during the start not checked", { error: errMsg(err) }),
+      );
+
+      res.json({ type: "ack", message: "Building your brain…" } satisfies AppActionResponse);
       return;
     }
 

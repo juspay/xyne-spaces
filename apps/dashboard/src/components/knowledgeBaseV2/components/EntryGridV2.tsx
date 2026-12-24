@@ -33,7 +33,12 @@ interface EntryGridV2Props {
    *  entries only; defaults to "Folder" when omitted. The collections root
    *  view passes "Collection" / "Empty collection". */
   folderCaption?: (entry: CollectionChild) => string;
+  /** Per-card veto for Share / Rename / Delete (e.g. a Brain's fixed layout); every action is allowed when omitted. */
+  actionAllowed?: (entry: CollectionChild, action: EntryAction) => boolean;
 }
+
+/** The entry actions a screen may switch off per entry. */
+export type EntryAction = 'share' | 'rename' | 'delete';
 
 function colsFor(width: number): number {
   if (width >= 1280) return 5;
@@ -74,7 +79,10 @@ export const EntryGridV2: React.FC<EntryGridV2Props> = ({
   scrollParentRef,
   folderCaption,
   onOpenStatus,
+  actionAllowed,
 }) => {
+  const allows = (entry: CollectionChild, action: EntryAction): boolean =>
+    actionAllowed?.(entry, action) ?? true;
   const cols = useResponsiveCols();
   const rowCount = Math.ceil(entries.length / cols);
 
@@ -121,9 +129,9 @@ export const EntryGridV2: React.FC<EntryGridV2Props> = ({
                       folder={e}
                       onClick={() => onOpen(e)}
                       {...(folderCaption ? { caption: folderCaption(e) } : {})}
-                      onDelete={onDelete ? () => onDelete(e) : undefined}
-                      onRename={onRename ? () => onRename(e) : undefined}
-                      onShare={onShare ? () => onShare(e) : undefined}
+                      onDelete={onDelete && allows(e, 'delete') ? () => onDelete(e) : undefined}
+                      onRename={onRename && allows(e, 'rename') ? () => onRename(e) : undefined}
+                      onShare={onShare && allows(e, 'share') ? () => onShare(e) : undefined}
                       onAskAI={onAskAI ? () => onAskAI(e) : undefined}
                       onOpenStatus={onOpenStatus}
                       isRenaming={isRenaming}
@@ -134,10 +142,10 @@ export const EntryGridV2: React.FC<EntryGridV2Props> = ({
                     <FileCardV2
                       file={e}
                       onClick={() => onOpen(e)}
-                      onDelete={onDelete ? () => onDelete(e) : undefined}
-                      onRename={onRename ? () => onRename(e) : undefined}
+                      onDelete={onDelete && allows(e, 'delete') ? () => onDelete(e) : undefined}
+                      onRename={onRename && allows(e, 'rename') ? () => onRename(e) : undefined}
                       onAskAI={onAskAI ? () => onAskAI(e) : undefined}
-                      onShare={onShare ? () => onShare(e) : undefined}
+                      onShare={onShare && allows(e, 'share') ? () => onShare(e) : undefined}
                       isRenaming={isRenaming}
                       onRenameCommit={commitFor}
                       onRenameCancel={onRenameCancel}

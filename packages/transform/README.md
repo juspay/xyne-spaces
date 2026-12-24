@@ -35,10 +35,12 @@ Nothing else lives at the top of `src/`.
 | Slack messages | `slack/`: Block Kit → HTML, Block Kit → flow card, mrkdwn, mentions. Used by the bot message builds; the backend imports it as `@xyne/transform/slack`. |
 | Email and calls | `mailMime.ts`, `callInvitation.ts`, `callInvitationIcs.ts` |
 | AI prompts | `llmPromptText.ts` |
+| Brain files | `brain/`: reads a decrypted Brain page, source or task into its index data. The transformer runs it for `/extract-file` and imports it as `@xyne/transform/utils/brain/*`; it is not in the package entry. A copy of `@xyne/brain-core`'s reading code: `test/brain-read.test.mjs` fails when the two differ. |
 | Small helpers | `heic.ts`, `sdlc.ts`, `formEntityValueColumns.ts`, `json.ts` |
 | Compose only | `composeHelpers.ts` (pieces several builds share) |
 
-Every file here is used by `extract.ts` or `compose.ts`, directly or through another util. A helper
+Every file here is used by `extract.ts` or `compose.ts`, directly or through another util,
+except `brain/`, which the transformer runs itself. A helper
 nothing here uses belongs in `@xyne/shared` or the backend instead.
 
 ## Where new code goes

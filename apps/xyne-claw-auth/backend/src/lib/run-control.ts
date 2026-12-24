@@ -12,6 +12,7 @@ import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
+import { noteRunStopped } from "./brain-run-stops.js";
 import { fetchClawRunWithRetry } from "./claw-fetch.js";
 import { consumeAlreadyOpenStream, type ConsumeClawStreamOptions, type ConsumeClawStreamResult } from "./consume-claw-stream.js";
 import { cancelDataPlaneRun } from "./data-plane.js";
@@ -38,6 +39,8 @@ export interface RunFor {
   browser?: BrowserRun | undefined;
   /** A /goal loop turn after the first (StartRunInput.goalTurn). */
   goalTurn?: StartRunInput["goalTurn"];
+  /** The approved run that turn continues, when the caller kept it (StartRunInput.continuesRun). */
+  continuesRun?: StartRunInput["continuesRun"];
   /** The command the runtime expands (StartRunInput.taskCommand). */
   taskCommand?: string | undefined;
   /** Writes the run's marker into the caller's rows before the run is dispatched (StartRunInput.onTask). */
@@ -56,7 +59,7 @@ export interface RunFor {
   background?: boolean | undefined;
 }
 
-function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, taskCommand, onTask, makeTitle, canvasConversationId }: RunFor, wantsSse: boolean): StartRunInput {
+function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, continuesRun, taskCommand, onTask, makeTitle, canvasConversationId }: RunFor, wantsSse: boolean): StartRunInput {
   const user = userId?.trim() || undefined;
   return {
     // Through JSON, as the body used to travel: undefined fields are dropped.
@@ -67,6 +70,7 @@ function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, br
     ...(resolveSpacesAuth ? { resolveSpacesAuth } : {}),
     ...(browser ? { browser } : {}),
     ...(goalTurn ? { goalTurn } : {}),
+    ...(continuesRun ? { continuesRun } : {}),
     ...(taskCommand ? { taskCommand } : {}),
     ...(onTask ? { onTask } : {}),
     ...(makeTitle ? { makeTitle } : {}),
@@ -237,6 +241,8 @@ export interface RunControlResult {
 async function controlRun(action: "cancel" | "interrupt-with-reply", sessionId: string, userId: string): Promise<RunControlResult> {
   if (!sessionId) return { status: 400, body: { success: false, error: "sessionId is required" } };
   if (!userId.trim()) return { status: 400, body: { success: false, error: "the run's user is required" } };
+  // A stopped brain build batch must not start the next one, whatever its run reports at the end.
+  await noteRunStopped(sessionId);
   const url = `${CONFIG.xyneClawUrl}/run/${encodeURIComponent(sessionId)}/${action}`;
   try {
     const clawRes = await internalFetch(url, {

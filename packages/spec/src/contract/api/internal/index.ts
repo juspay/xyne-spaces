@@ -139,6 +139,39 @@ export const internal = route('/internal', {
     response: callbackResponse,
   },
   /**
+   * A person's brain build run ended, however it ended (xyne-claw-auth, when the run's result comes
+   * back or its recovery gives up). The backend stops the batch the run left unfinished, so the
+   * brain card shows Continue at once. Claw-only: claw-auth's service assertion. 404 when the person isn't in
+   * the workspace.
+   */
+  brainBuildEnded: {
+    method: 'POST',
+    path: '/claw/brain-build-ended',
+    body: z.object({
+      userId: z.string().trim().min(1).max(128),
+      workspaceId: z.string().trim().min(1).max(128),
+      /** When the run that ended started (ms): only a batch it claimed is stopped. */
+      runStartedAt: z.number().int().positive().optional(),
+      /** The person pressed Stop: the items left unfinished don't lose a try. */
+      stoppedByPerson: z.boolean().optional(),
+    }),
+    response: z.object({ success: z.literal(true), stopped: z.boolean(), waiting: z.number(), lastBatchFailed: z.boolean() }),
+  },
+  /**
+   * The person clicked Try again on their brain card: the sources given up on (3 failed tries) wait for
+   * the next Build all again. claw-auth checks that the clicker is the brain's owner; the backend, that this
+   * person is in this workspace (404 otherwise).
+   */
+  brainRetryGivenUp: {
+    method: 'POST',
+    path: '/claw/brain-retry-given-up',
+    body: z.object({
+      userId: z.string().trim().min(1).max(128),
+      workspaceId: z.string().trim().min(1).max(128),
+    }),
+    response: z.object({ success: z.literal(true), retried: z.number() }),
+  },
+  /**
    * The Spaces profile xyne-claw-auth creates its own user row from, the first time that user
    * reaches it (claw-auth has no access to the Spaces DB). Body `{ userId }`, checked by the
    * controller. Claw-only: `x-s2s-key` must be XYNE_CLAW_S2S_KEY.

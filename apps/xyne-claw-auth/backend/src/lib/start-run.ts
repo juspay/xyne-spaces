@@ -43,7 +43,7 @@ import { mintSessionToken } from "./session-tokens.js";
 import { runEncryptionScopeToken, runScopeOwner } from "./encryption-scope-token.js";
 import type { BrowserRun, RunSigned } from "./transit.js";
 import { runFiles } from "./run-files.js";
-import { approvedRunIn, cancelDataPlaneRun, handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, sealedTaskRefusal, SpacesHistoryRequest, type AttachedRef, type DataPlaneRun, type GoalTurn, type RunApproval, type RunTokenScope } from "./data-plane.js";
+import { approvedRunIn, cancelDataPlaneRun, handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, sealedTaskRefusal, SpacesHistoryRequest, type ApprovedRun, type AttachedRef, type DataPlaneRun, type GoalTurn, type RunApproval, type RunTokenScope } from "./data-plane.js";
 import { resolveCanonicalUserIdOrSelf, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "./users-jit.js";
 import {
   resolveAgentProviderConfigs,
@@ -420,6 +420,11 @@ export interface StartRunInput {
    * its records; it is not sent. Never for a message a person sent.
    */
   goalTurn?: GoalTurn | undefined;
+  /**
+   * With `goalTurn`: the approved run to continue, when the caller kept it (a brain build's batches
+   * continue the Build all click's run). Without it, the conversation's latest approved run.
+   */
+  continuesRun?: ApprovedRun | undefined;
   /** The command the runtime expands for this run when the task doesn't start with it (autoGoal). */
   taskCommand?: string | undefined;
   /** The thread message a mention run replies to: the runtime reads it before the first turn. */
@@ -1218,7 +1223,9 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     // A /goal loop turn: the run the user approved in this conversation, if there is one. Its
     // reply goes to that run's browser key, which the data plane requires of a continuation.
     const approvedRun =
-      !deviceSignature && input.goalTurn && conversationId ? await approvedRunIn(resolved.userId, conversationId) : undefined;
+      !deviceSignature && input.goalTurn && conversationId
+        ? (input.continuesRun ?? (await approvedRunIn(resolved.userId, conversationId)))
+        : undefined;
     const continues = approvedRun && input.goalTurn ? { continues: approvedRun.runId, ...input.goalTurn } : undefined;
     const transitKey = approvedRun ? approvedRun.transitKey : input.browser?.transitKey;
     // A scheduled job's fire runs under the delegation its owner signed for it (the worker names it).

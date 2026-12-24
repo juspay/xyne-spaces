@@ -3,6 +3,7 @@ import { CollectionItem } from '@prisma/client';
 import { IngestionStatus, CollectionRole, AttachmentEntityType } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
 import { v4 as uuidv4 } from 'uuid';
+import type { UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { updateCollectionTx } from '@/bypassAcl/transactions/collectionRepository';
 import { createItemVersionTx } from '@/bypassAcl/transactions/collectionRepository';
@@ -238,6 +239,8 @@ export class CollectionRepository {
         ownerId: string;
         workspaceId: string;
         ingestionStatus?: IngestionStatus;
+        /** What people see the file as, sealed, when `name` is only an id (a Brain page). */
+        shownName?: UnreadableString;
     }): Promise<CollectionItem> {
         const item = await this.db.collectionItem.create({
             data: {
@@ -261,7 +264,7 @@ export class CollectionRepository {
                 entityId: item.id,
                 workspaceId: data.workspaceId,
                 storageProvider: 'GCS',
-                originalFilename: toDisplayFilename(data.name),
+                originalFilename: data.shownName ?? toDisplayFilename(data.name),
                 mimetype: data.mimeType,
                 size: data.fileSize,
                 url: data.storageKey,
@@ -511,6 +514,8 @@ export class CollectionRepository {
         uploadedById: string;
         workspaceId: string;
         ingestionStatus: IngestionStatus;
+        /** As in createFileItem. */
+        shownName?: UnreadableString;
     }): Promise<CollectionItem> {
         const current = await this.db.collectionItem.findUniqueOrThrow({
             where: { id: data.currentItemId },
