@@ -149,10 +149,12 @@ export interface DesktopApproval {
 export async function startDesktopApproval(): Promise<DesktopApproval | null> {
   const member = authActor.getSnapshot().context.user?.memberId;
   if (!member) throw new Error('no signed-in member to approve the app for');
-  // The website, not this app's own host: passkeys are used only there.
-  const { data } = await apiInstance.get<{ origin: string }>('/claw-agents/web-origin');
   const pending = await devices.approveElsewhere();
   if (!pending) return null;
+  // The website, not this app's own host: passkeys are used only there.
+  const { data } = await apiInstance.get<{ origin: string }>('/claw-agents/web-origin', {
+    timeout: 10_000,
+  });
   const { publicKey, code, approved } = pending;
   const about = new URLSearchParams({ key: publicKey, member });
   return {

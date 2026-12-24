@@ -9,7 +9,7 @@ import type { ClawDeviceApprovalProps } from './ClawDeviceApproval.types';
 type Step = 'idle' | 'busy' | 'waiting' | 'sent' | 'timed-out' | 'failed' | 'unfinished';
 
 const STOPPED: Partial<Record<Step, string>> = {
-  'timed-out': "The app wasn't approved in time. Try again to get a new code.",
+  'timed-out': "The app wasn't approved in time. Try again.",
   failed: "Couldn't approve this app. Try again.",
   unfinished: "This app is approved, but the last step didn't finish. Try again.",
 };
@@ -28,6 +28,7 @@ export function ApproveInBrowser({
   const [approval, setApproval] = useState<DesktopApproval | null>(null);
   const { copied, copy } = useCopyButton();
   const waiting = useRef<AbortController | null>(null);
+  const openPageButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => (): void => waiting.current?.abort(), []);
   // The approval can take minutes: what to do after it is the latest the card was given.
@@ -100,6 +101,8 @@ export function ApproveInBrowser({
           onPointerDownOutside={event => event.preventDefault()}
           title='Approve this app in your browser'
           description='Type the code on the page that opened, then use your passkey.'
+          // Not Cancel, which would end the wait on a stray Enter.
+          focusRef={openPageButton}
           mobileVariant='dialog'
           className='w-[calc(100vw-2rem)] max-w-sm'
         >
@@ -139,6 +142,7 @@ export function ApproveInBrowser({
                 {copied ? 'Copied' : 'Copy link'}
               </Button>
               <Button
+                ref={openPageButton}
                 size='sm'
                 variant='outline'
                 onClick={() => openPage(approval.link)}

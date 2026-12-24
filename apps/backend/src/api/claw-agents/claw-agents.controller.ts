@@ -1,7 +1,7 @@
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
-import { config } from '@/config/env';
+import { getFrontendUrl } from '@/utils/publicUrls';
 import { agentBotDirectoryUser, agentBotFindUsers, agentBotGroupsByAlias, findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from '@/claw/passkeyVouch';
 import { ClawAgentError, mintAgentAppToken } from '@/claw/agentApps';
@@ -150,7 +150,7 @@ export const clawAgentPasskeyVouch = controller(api.clawAgents.passkeyVouch, asy
  * host: the desktop app asks from its own host.
  */
 export const clawAgentWebOrigin = controller(api.clawAgents.webOrigin, async () =>
-  answering(async () => ({ success: true as const, origin: new URL(config.frontendUrl).origin })),
+  answering(async () => ({ success: true as const, origin: new URL(getFrontendUrl()).origin })),
 );
 
 /**
