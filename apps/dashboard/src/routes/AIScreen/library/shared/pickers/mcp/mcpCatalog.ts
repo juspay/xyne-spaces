@@ -104,9 +104,7 @@ function expandLegacyNames(
   const legacy = new Set(names.filter(name => direct.includes(name)));
   if (legacy.size === 0) return [...direct];
   const scoped = catalog.flatMap(entry =>
-    entry.tools
-      .filter(tool => legacy.has(tool.name))
-      .map(tool => toolSelectionKey(entry, tool)),
+    entry.tools.filter(tool => legacy.has(tool.name)).map(tool => toolSelectionKey(entry, tool)),
   );
   return [...new Set([...direct.filter(key => !legacy.has(key)), ...scoped])];
 }
@@ -118,9 +116,7 @@ export function unlistedDirectKeys(
 ): string[] {
   const known = new Set(
     catalog.flatMap(entry =>
-      entry.tools.flatMap(tool =>
-        [toolSelectionKey(entry, tool), tool.name],
-      ),
+      entry.tools.flatMap(tool => [toolSelectionKey(entry, tool), tool.name]),
     ),
   );
   return selection.direct.filter(key => !known.has(key));

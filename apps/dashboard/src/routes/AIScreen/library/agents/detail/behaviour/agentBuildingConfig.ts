@@ -24,7 +24,9 @@ function toolsOf(config: Record<string, unknown> | undefined): Record<string, un
 function nothingSelected(tools: Record<string, unknown>): boolean {
   const palette = tools['openPalette'];
   return (
-    TOOL_LISTS.every(key => strings(tools[key]).every(value => key === 'direct' && value.startsWith('gateway:'))) &&
+    TOOL_LISTS.every(key =>
+      strings(tools[key]).every(value => key === 'direct' && value.startsWith('gateway:')),
+    ) &&
     palette !== 'read' &&
     palette !== 'all'
   );

@@ -64,11 +64,7 @@ export function buildCatalogDigest(catalog: AvailableTools | null | undefined): 
 }
 
 function draftSummary(draft: WizardState): string[] {
-  const tools = [
-    ...draft.tools.subagents,
-    ...draft.tools.direct,
-    ...draft.tools.custom,
-  ];
+  const tools = [...draft.tools.subagents, ...draft.tools.direct, ...draft.tools.custom];
   return [
     '[Agent draft — the user is building this right now. It has NOT been created.]',
     `Name: ${draft.name.trim() || '(unset)'}`,
@@ -80,11 +76,7 @@ function draftSummary(draft: WizardState): string[] {
 }
 
 function toolNames(state: WizardState): string[] {
-  return [
-    ...state.tools.subagents,
-    ...state.tools.direct,
-    ...state.tools.custom,
-  ];
+  return [...state.tools.subagents, ...state.tools.direct, ...state.tools.custom];
 }
 
 function unsavedFields(saved: WizardState, draft: WizardState): string[] {

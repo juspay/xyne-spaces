@@ -109,9 +109,7 @@ export const useCreateClawAgent = (): UseMutationResult<Agent, Error, WizardSubm
       });
 
       const hasTools =
-        s.tools.subagents.length > 0 ||
-        s.tools.direct.length > 0 ||
-        s.tools.custom.length > 0;
+        s.tools.subagents.length > 0 || s.tools.direct.length > 0 || s.tools.custom.length > 0;
       const hasSkills = s.skillIds.length > 0;
       const hasResearch = hasResearchConfig(s);
 

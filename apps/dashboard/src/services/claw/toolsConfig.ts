@@ -52,10 +52,7 @@ export function toolsDirty(config: ConfigBag, draft: ToolsDraft): boolean {
 /** Merges the toolbox draft onto the existing config. */
 export function applyTools(config: ConfigBag, draft: ToolsDraft): Record<string, unknown> {
   const next: Record<string, unknown> = { ...(config ?? {}) };
-  const hasAny =
-    draft.subagents.length > 0 ||
-    draft.direct.length > 0 ||
-    draft.custom.length > 0;
+  const hasAny = draft.subagents.length > 0 || draft.direct.length > 0 || draft.custom.length > 0;
   if (hasAny) {
     next['tools'] = {
       subagents: draft.subagents,

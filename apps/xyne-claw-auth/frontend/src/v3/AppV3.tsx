@@ -271,6 +271,7 @@ export function AppV3() {
               </div>
             } />
             <Route path="/v3/approval" element={<Navigate to="/v3/dashboard" replace />} />
+            <Route path="/v3/gateway-registry" element={<Navigate to="/v3/mcp" replace />} />
 
             <Route
               path="/v3/admin"

@@ -263,8 +263,7 @@ export function ToolboxPicker({
     for (const t of availableTools.writeTools)
       if (suggestedNames.has(t.name)) directSet.add(t.name);
     for (const tools of Object.values(availableTools.serverTools))
-      for (const t of tools)
-        if (suggestedNames.has(t.name)) directSet.add(t.name);
+      for (const t of tools) if (suggestedNames.has(t.name)) directSet.add(t.name);
     for (const g of availableTools.customGroups)
       for (const t of g.tools) if (suggestedNames.has(t.name)) customSet.add(t.slug);
     onChange({

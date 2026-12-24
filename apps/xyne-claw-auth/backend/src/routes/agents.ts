@@ -4142,7 +4142,7 @@ router.post(
         try {
           await assertSafeOutboundUrl(baseUrl, { allowLoopbackInDev: true });
         } catch {
-          res.status(400).json({ success: false, error: "baseUrl must be a public https(s) endpoint" });
+          res.status(400).json({ success: false, error: "baseUrl must be a public https endpoint" });
           return;
         }
       }

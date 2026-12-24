@@ -1701,7 +1701,10 @@ export function resolveAgentToolsConfig(
 ): AgentToolsConfig | undefined {
   const stored = parseToolsConfig(agentConfig);
   if (stored && !isEmptyToolsSelection(stored)) return stored;
-  return delegationTier === "orchestrator" ? undefined : (stored ?? {});
+  // Entries parseToolsConfig drops still make it a saved selection: one that now grants nothing.
+  const saved = agentConfig?.["tools"] as AgentToolsConfig | undefined;
+  const nothingSaved = !stored || isEmptyToolsSelection(saved ?? {});
+  return delegationTier === "orchestrator" && nothingSaved ? undefined : (stored ?? {});
 }
 
 /**
@@ -1711,7 +1714,7 @@ export function resolveAgentToolsConfig(
  */
 export function isEmptyToolsSelection(config: AgentToolsConfig): boolean {
   const raw = config as Record<string, unknown>;
-  const lists = ["subagents", "direct", "custom", "callableAgents"];
+  const lists = ["subagents", "direct", "custom", "callableAgents", "gateway"];
   const anyListed = lists.some((key) => Array.isArray(raw[key]) && (raw[key] as unknown[]).length > 0);
   const palette = raw["openPalette"];
   return !anyListed && palette !== "read" && palette !== "all";

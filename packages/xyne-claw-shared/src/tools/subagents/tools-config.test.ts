@@ -24,6 +24,12 @@ describe("resolveAgentToolsConfig — what a run enforces", () => {
     expect(resolveAgentToolsConfig({ tools }, "standard")).toEqual({ direct: ["github__search"] });
   });
 
+  it("gives an orchestrator whose saved picks are all retired an empty selection", () => {
+    expect(resolveAgentToolsConfig({ tools: { gateway: ["jira"] } }, "orchestrator")).toEqual({});
+    expect(resolveAgentToolsConfig({ tools: { direct: ["gateway:jira:primary:search"] } }, "orchestrator")).toEqual({ direct: [] });
+    expect(resolveAgentToolsConfig({ tools: { gateway: [], direct: [] } }, "orchestrator")).toBeUndefined();
+  });
+
   it("enforces a real selection as-is for every tier", () => {
     const tools = { subagents: ["grafana"], direct: ["spaces-whoami"] };
     expect(resolveAgentToolsConfig({ tools }, "standard")).toBe(tools);

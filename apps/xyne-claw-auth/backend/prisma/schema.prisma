@@ -2847,7 +2847,7 @@ model SearchEvalResult {
 
 // ==========================================
 // MCP Gateway Registry Tables
-// Backend services dynamically register their tools here
+// These tables are no longer used.
 // ==========================================
 
 model ServiceRegistry {
@@ -2869,10 +2869,7 @@ model ServiceRegistry {
   @@map("service_registry")
 }
 
-/// Pending self-service MCP-gateway registrations awaiting admin approval.
-/// A UI registration lands here as `pending`; on approval it is written to
-/// `service_registry` (which is therefore always "approved and live").
-/// Each belongs to the org that sent it; `tenantUniqueId` is the gateway tenant, as in `service_registry`.
+/// This registration request table is no longer used.
 model GatewayServiceRequest {
   id                String    @id @default(uuid())
   tenantUniqueId    String    @map("tenant_unique_id")
