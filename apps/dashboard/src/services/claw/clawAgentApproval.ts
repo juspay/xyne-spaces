@@ -2,7 +2,7 @@
  * The user's approval for the Claw agent runs a message starts. Claw starts a run only with the
  * user's device signature (packages/xyne-claw-shared/browser/device.ts): when a message reaches
  * an agent (it mentions a user of type AGENT, or it is in a DM with one), this browser signs a
- * run for the message's conversation and the message itself (its id, never its text: Claw's data
+ * run for the agent, conversation and message (its id, never its text: Claw's data
  * plane reads the message and writes the run's instruction), the send carries it, and Spaces hands
  * it to the agent with the event (claw/events.ts).
  *
@@ -10,7 +10,7 @@
  * the agent replies that it needs the user's approval, naming the message in its `clawApproval`
  * metadata; the button on that reply approves this browser and starts it (startAfterApproval).
  */
-import { ChannelScopeType, UserType } from '@xyne/shared';
+import { ChannelScopeType } from '@xyne/shared';
 import type { Zero } from '@rocicorp/zero';
 import {
   currentDevice,
@@ -22,36 +22,23 @@ import { clawRequest } from './clawRequest';
 
 const MENTION = /<span\b[^>]*\bdata-user-id=["']([^"']+)["'][^>]*>/g;
 
-/** Whether any of `userIds` is an agent. */
-async function anyAgent(zero: Zero, userIds: string[]): Promise<boolean> {
-  if (userIds.length === 0) return false;
-  // `complete`: from the server when not synced yet (an agent's bot user often isn't).
-  const users = await Promise.all(
-    userIds.map(userId => zero.run(queries.getUserById({ userId }), { type: 'complete' })),
+// A DM goes to its agent even when the message also mentions another one.
+async function messageAgents(zero: Zero, { html, channelId }: AgentMessage): Promise<string[]> {
+  const ids = new Set(
+    [...html.matchAll(MENTION)].map(m => m[1]).filter((id): id is string => !!id),
   );
-  return users.some(u => u?.userType === UserType.AGENT);
-}
-
-/** Whether `html` mentions an agent. */
-async function mentionsAgent(zero: Zero, html: string): Promise<boolean> {
-  const ids = [
-    ...new Set([...html.matchAll(MENTION)].map(m => m[1]).filter((id): id is string => !!id)),
-  ];
-  return anyAgent(zero, ids);
-}
-
-/**
- * Whether `channelId` is a DM with an agent: Spaces hands every message there to the agent (a
- * DIRECT_MESSAGE event, messages-handler handleDMChannelMessage), mention or not.
- */
-async function dmWithAgent(zero: Zero, channelId: string): Promise<boolean> {
   const channel = await zero.run(queries.getChannelById({ channelId }), { type: 'complete' });
-  if (channel?.scopeType !== ChannelScopeType.DM) return false;
-  const apps = await zero.run(queries.channelAppParticipants({ channelId }), { type: 'complete' });
-  return anyAgent(
-    zero,
-    apps.map(p => p.userId),
-  );
+  if (channel?.scopeType === ChannelScopeType.DM) {
+    const apps = await zero.run(queries.channelAppParticipants({ channelId }), {
+      type: 'complete',
+    });
+    for (const app of apps) ids.add(app.userId);
+  }
+  if (!ids.size) return [];
+  const installs = await zero.run(queries.getAgentInstalls({ userIds: [...ids] }), {
+    type: 'complete',
+  });
+  return [...new Set(installs.map(i => i.appId))];
 }
 
 /** The message being sent, as Spaces will hand it to an agent. */
@@ -74,10 +61,9 @@ export async function agentRunApproval(
   message: AgentMessage,
 ): Promise<string | undefined> {
   try {
-    const reachesAgent =
-      (await mentionsAgent(zero, message.html)) || (await dmWithAgent(zero, message.channelId));
-    if (!reachesAgent || !(await currentDevice())) return undefined;
-    return await messageRunSignature(message.conversationId, message.messageId);
+    const agents = await messageAgents(zero, message);
+    if (!agents.length || !(await currentDevice())) return undefined;
+    return await messageRunSignature(message.conversationId, message.messageId, agents);
   } catch (err) {
     logger.warn(LogEvent.FRONTEND_ERROR, {
       type: 'claw_device',
@@ -126,7 +112,6 @@ export async function startAfterApproval(request: ClawApprovalRequest): Promise<
   if (!request.messageId || !request.agent) {
     throw new Error('This request is from an older reply. Send your message again.');
   }
-  // The button goes straight to claw-auth, not through Spaces, so it names the agent itself.
   const deviceSignature = await messageRunSignature(
     request.conversationId,
     request.messageId,

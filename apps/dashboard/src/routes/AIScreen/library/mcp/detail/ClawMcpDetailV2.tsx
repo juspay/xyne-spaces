@@ -449,7 +449,9 @@ const ClawMcpDetailV2 = (): ReactElement => {
               </div>
             )}
 
-            {connected && server && <McpConnectionDelegations serverType={server.type} />}
+            {connected && server && (
+              <McpConnectionDelegations serverType={server.type} catalog={entry.tools} />
+            )}
 
             {server && (
               <div className='flex w-full items-start gap-3'>

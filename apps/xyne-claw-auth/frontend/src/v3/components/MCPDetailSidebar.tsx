@@ -22,6 +22,9 @@ import { ServerIcon } from "./ui/ServerIcon";
 import { Badge } from "./ui/Badge";
 import { Switch } from "./ui/Switch";
 import {
+  connectionApproval,
+  getAvailableTools,
+  type IntegrationToolEntry,
   listConnectionDelegations,
   setConnectionDelegation,
   type ConnectionDelegation,
@@ -173,17 +176,25 @@ const DELEGATION_TOGGLES: ReadonlyArray<{ feature: ConnectionFeature; label: str
  * for the passkey.
  */
 function ConnectionDelegations({ userId, serverType }: { userId: string; serverType: string }) {
+  const [catalog, setCatalog] = useState<IntegrationToolEntry[]>([]);
   const [delegations, setDelegations] = useState<ConnectionDelegation[] | null>(null);
   const [busy, setBusy] = useState<ConnectionFeature | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    setCatalog([]);
+    setDelegations(null);
+    setError(null);
+    getAvailableTools().then(({ integrations }) => {
+      const entry = integrations.find(i => i.kind === "mcp" && i.slug === serverType);
+      if (!cancelled && entry) setCatalog([...entry.readTools, ...entry.writeTools]);
+    }).catch(() => { if (!cancelled) setError("Couldn't load tools."); });
     listConnectionDelegations()
       .then((list) => { if (!cancelled) setDelegations(list); })
       .catch(() => { if (!cancelled) setError("Couldn't load these settings."); });
     return () => { cancelled = true; };
-  }, [serverType]);
+  }, [serverType, userId]);
 
   const granted = (feature: ConnectionFeature) =>
     delegations?.find((d) => d.server === serverType && d.feature === feature);
@@ -192,11 +203,11 @@ function ConnectionDelegations({ userId, serverType }: { userId: string; serverT
     return end ? ` On until ${new Date(end * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}.` : "";
   };
 
-  async function toggle(feature: ConnectionFeature, next: boolean) {
+  async function toggle(feature: ConnectionFeature, tools: string[], next: boolean) {
     setBusy(feature);
     setError(null);
     try {
-      await setConnectionDelegation(userId, { server: serverType, feature }, next);
+      await setConnectionDelegation(userId, { server: serverType, feature, tools }, next);
       setDelegations(await listConnectionDelegations());
     } catch (err) {
       setError(passkeyFailureText(err, "Couldn't change this setting."));
@@ -209,20 +220,24 @@ function ConnectionDelegations({ userId, serverType }: { userId: string; serverT
     <div data-id="mcp-sidebar-delegations">
       <SectionCaption>Use without this browser</SectionCaption>
       <MetaCard>
-        {DELEGATION_TOGGLES.map((t) => (
-          <div key={t.feature} className="flex items-center justify-between gap-3 px-4 py-3">
-            <div className="min-w-0">
-              <div className="text-[13px] text-xyne-fg-primary">{t.label}</div>
-              <div className="text-[12px] text-xyne-fg-tertiary">{t.hint}{until(t.feature)}</div>
+        {DELEGATION_TOGGLES.map((t) => {
+          const { active, tools, label } = connectionApproval(t.feature, catalog, granted(t.feature));
+          return (
+            <div key={t.feature} className="flex items-center justify-between gap-3 px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-[13px] text-xyne-fg-primary">{t.label}</div>
+                <div className="text-[12px] text-xyne-fg-tertiary">{t.hint}{active && until(t.feature)}</div>
+                <div className="break-words text-[12px] text-xyne-fg-tertiary">{label}</div>
+              </div>
+              <Switch
+                checked={active}
+                onChange={(next) => void toggle(t.feature, tools, next)}
+                disabled={delegations === null || busy !== null || (!active && !tools.length)}
+                ariaLabel={t.label}
+              />
             </div>
-            <Switch
-              checked={!!granted(t.feature)}
-              onChange={(next) => void toggle(t.feature, next)}
-              disabled={delegations === null || busy !== null}
-              ariaLabel={t.label}
-            />
-          </div>
-        ))}
+          );
+        })}
       </MetaCard>
       {error && <div className="mt-2 text-[12px] text-xyne-error-fg">{error}</div>}
     </div>

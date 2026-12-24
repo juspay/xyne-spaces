@@ -335,10 +335,12 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
             if (writeCall) deviceSignature = await clawToolSignature(writeCall);
             if (job) deviceSignature = await clawJobSignature(job);
             if (cardRun) {
-              runSignature = await clawCardRunSignature(cardRun.conversation, cardRun.message, {
-                action: cardRun.action,
-                values,
-              });
+              runSignature = await clawCardRunSignature(
+                cardRun.conversation,
+                cardRun.message,
+                { action: cardRun.action, values },
+                cardRun.agent,
+              );
             }
           } catch (signError) {
             toast.error(

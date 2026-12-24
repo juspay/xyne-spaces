@@ -59,6 +59,7 @@ import {
   TicketReferenceRelation,
   DelayedMessageStatus,
   RecapEntityType,
+  UserStatus,
   UserType,
   ViewAccessEntityType,
   ChannelPublishedEntityType,
@@ -6833,6 +6834,16 @@ dmChannelsLatestMessagesPaginated: defineQuery(
 
   // Apps Queries
   // (getAllAppsPaginated removed — it returned every app across all orgs unscoped.)
+
+  getAgentInstalls: defineQuery(
+    z.object({ userIds: z.array(z.string()) }),
+    ({ ctx, args: { userIds } }) =>
+      zql.installed_apps
+        .where('userId', 'IN', userIds)
+        .whereExists('user', u =>
+          u.where('workspaceId', ctx.workspaceId).where('userType', UserType.AGENT).where('status', UserStatus.ACTIVE),
+        ),
+  ),
 
   // Installed view — apps installed in the caller's workspace (workspace via the app user).
   getWorkspaceInstalledApps: defineQuery(
