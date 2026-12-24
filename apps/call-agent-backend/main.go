@@ -1,5 +1,6 @@
 // call-agent-backend runs a LiveKit agent: it registers with LiveKit, accepts the calls the agent is
-// dispatched to and hands each to the agent's own package, transcriber. See README.md.
+// dispatched to and hands each to the agent's own package: transcriber, or colleague (the keyless
+// Xyne Colleague) when AGENT_NAME is xyne-keyless-colleague. See README.md.
 package main
 
 import (
@@ -16,6 +17,7 @@ import (
 	"github.com/livekit/protocol/logger"
 	lksdk "github.com/livekit/server-sdk-go/v2"
 
+	"github.com/juspay/xyne-spaces/apps/call-agent-backend/colleague"
 	"github.com/juspay/xyne-spaces/apps/call-agent-backend/transcriber"
 )
 
@@ -24,7 +26,14 @@ type config struct {
 	// The backend, which gives the token to register with.
 	backendURL, backendKey string
 	maxCalls               int
+	// How the agent shows in a call, and whether it publishes audio.
+	identity func(jobID string) string
+	name     string
+	speaks   bool
 }
+
+// keylessColleague is the agent name the backend dispatches the keyless Xyne Colleague under.
+const keylessColleague = "xyne-keyless-colleague"
 
 func main() {
 	logger.InitFromConfig(&logger.Config{Level: "warn", JSON: true}, "call-agent-backend")
@@ -38,23 +47,6 @@ func main() {
 		slog.Error("secrets_failed", "error", err)
 		os.Exit(1)
 	}
-	// The pod's identity, or STORAGE_EMULATOR_HOST, which answers the JSON reads only.
-	gcs, err := storage.NewClient(ctx, storage.WithJSONReads())
-	if err != nil {
-		slog.Error("storage_client_failed", "error", err)
-		os.Exit(1)
-	}
-	agent := transcriber.New(transcriber.Config{
-		BackendURL:    needURL("BACKEND_URL"),
-		BackendKey:    need("TRANSCRIPTION_AGENT_API_KEY"),
-		MediaURL:      needURL("MEDIA_SERVICE_URL"),
-		MediaToken:    need("MEDIA_SERVICE_TOKEN"),
-		GatewayURL:    needURL("GATEWAY_URL"),
-		EncryptionURL: needURL("ENCRYPTION_SERVICE_URL"),
-		Bucket:        gcs.Bucket(need("TRANSCRIPTION_BUCKET_NAME")),
-		// On unless set to false: the switch back to whole utterances while streaming is new.
-		STTStreaming: os.Getenv("STT_STREAMING") != "false",
-	})
 	w := &worker{
 		cfg: config{
 			livekitURL: need("LIVEKIT_URL"),
@@ -62,9 +54,39 @@ func main() {
 			backendURL: needURL("BACKEND_URL"),
 			backendKey: need("TRANSCRIPTION_AGENT_API_KEY"),
 			maxCalls:   200,
+			identity:   func(jobID string) string { return "agent-" + jobID },
 		},
-		runCall: agent.Run,
-		calls:   map[string]func(){},
+		calls: map[string]func(){},
+	}
+	// One agent per deployment, by the name it is dispatched under.
+	if w.cfg.agentName == keylessColleague {
+		w.runCall = colleague.New(colleague.Config{
+			BackendURL:    needURL("BACKEND_URL"),
+			BackendKey:    need("TRANSCRIPTION_AGENT_API_KEY"),
+			MediaURL:      needURL("MEDIA_SERVICE_URL"),
+			MediaToken:    need("MEDIA_SERVICE_TOKEN"),
+			GatewayURL:    needURL("GATEWAY_URL"),
+			EncryptionURL: needURL("ENCRYPTION_SERVICE_URL"),
+		}).Run
+		w.cfg.identity, w.cfg.name, w.cfg.speaks = colleague.Identity, colleague.Name, true
+	} else {
+		// The pod's identity, or STORAGE_EMULATOR_HOST, which answers the JSON reads only.
+		gcs, err := storage.NewClient(ctx, storage.WithJSONReads())
+		if err != nil {
+			slog.Error("storage_client_failed", "error", err)
+			os.Exit(1)
+		}
+		w.runCall = transcriber.New(transcriber.Config{
+			BackendURL:    needURL("BACKEND_URL"),
+			BackendKey:    need("TRANSCRIPTION_AGENT_API_KEY"),
+			MediaURL:      needURL("MEDIA_SERVICE_URL"),
+			MediaToken:    need("MEDIA_SERVICE_TOKEN"),
+			GatewayURL:    needURL("GATEWAY_URL"),
+			EncryptionURL: needURL("ENCRYPTION_SERVICE_URL"),
+			Bucket:        gcs.Bucket(need("TRANSCRIPTION_BUCKET_NAME")),
+			// On unless set to false: the switch back to whole utterances while streaming is new.
+			STTStreaming: os.Getenv("STT_STREAMING") != "false",
+		}).Run
 	}
 	if n, err := strconv.Atoi(os.Getenv("MAX_CALLS")); err == nil && n > 0 {
 		w.cfg.maxCalls = n

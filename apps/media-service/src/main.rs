@@ -1,7 +1,9 @@
 //! media-service: a call's audio, and nothing else. It is the only service in the transcription
 //! pipeline that can open the call's audio. The call agent streams it one participant's encrypted
 //! frames over a WebSocket, GET /calls/{callId}/audio, and gets back what they said, piece by
-//! piece, encrypted for the egress gateway. See README.md.
+//! piece, encrypted for the egress gateway. Xyne Colleague, which holds no key either, has
+//! GET /calls/{callId}/voice: its turns out to Ming, Ming's replies back into the call (`voice.rs`).
+//! See README.md.
 
 mod audio;
 mod crypto;
@@ -9,6 +11,7 @@ mod secrets;
 mod speech;
 mod track;
 mod vad;
+mod voice;
 
 use anyhow::{Context, Result};
 use axum::Router;
@@ -87,6 +90,7 @@ fn env(name: &str) -> Result<String> {
 async fn serve(app: Arc<App>) -> Result<()> {
     let router = Router::new()
         .route("/calls/{call_id}/audio", get(connect))
+        .route("/calls/{call_id}/voice", get(connect_voice))
         .route("/healthz", get(|| async { "ok" }))
         .with_state(app);
     let addr = std::env::var("LISTEN_ADDR").unwrap_or_else(|_| "0.0.0.0:8090".into());
@@ -107,17 +111,9 @@ async fn connect(
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    let expected = format!("Bearer {}", app.token);
-    // Digests compare in constant time with respect to the token.
-    let same = |v: &[u8]| Sha256::digest(v) == Sha256::digest(&expected);
-    if !headers
-        .get("authorization")
-        .is_some_and(|v| same(v.as_bytes()))
-    {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    let Ok(place) = app.places.clone().try_acquire_owned() else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    let place = match admit(&app, &headers) {
+        Ok(place) => place,
+        Err(status) => return status.into_response(),
     };
     let upgrade = upgrade.max_message_size(MAX_MESSAGE);
     upgrade.on_upgrade(async move |socket| {
@@ -126,6 +122,42 @@ async fn connect(
             tracing::warn!(call_id, error = %format!("{e:#}"), "track_failed");
         }
     })
+}
+
+async fn connect_voice(
+    State(app): State<Arc<App>>,
+    Path(call_id): Path<String>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let place = match admit(&app, &headers) {
+        Ok(place) => place,
+        Err(status) => return status.into_response(),
+    };
+    let upgrade = upgrade.max_message_size(MAX_MESSAGE);
+    upgrade.on_upgrade(async move |socket| {
+        let _place = place;
+        if let Err(e) = converse(app, &call_id, socket).await {
+            tracing::warn!(call_id, error = %format!("{e:#}"), "voice_failed");
+        }
+    })
+}
+
+/// The token, and a place on this pod.
+fn admit(app: &App, headers: &HeaderMap) -> Result<tokio::sync::OwnedSemaphorePermit, StatusCode> {
+    let expected = format!("Bearer {}", app.token);
+    // Digests compare in constant time with respect to the token.
+    let same = |v: &[u8]| Sha256::digest(v) == Sha256::digest(&expected);
+    if !headers
+        .get("authorization")
+        .is_some_and(|v| same(v.as_bytes()))
+    {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    app.places
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
 }
 
 /// Answers each message with what it finished. On an error the connection closes, and the agent
@@ -161,6 +193,71 @@ async fn listen(app: Arc<App>, call_id: &str, mut socket: WebSocket) -> Result<(
         track = Some(next);
         socket.send(Message::Text(heard.into())).await?;
     }
+}
+
+/// Xyne Colleague's call: each message gets one answer (`voice.rs`). On an error the connection
+/// closes; the colleague starts again with a new Ming session.
+async fn converse(app: Arc<App>, call_id: &str, mut socket: WebSocket) -> Result<()> {
+    let mut voice: Option<voice::Voice> = None;
+    loop {
+        let received = tokio::time::timeout(GONE_AFTER, socket.recv()).await;
+        let text = match received.context("the colleague is gone")?.transpose()? {
+            Some(Message::Text(text)) => text,
+            Some(Message::Close(_)) | None => return Ok(()),
+            Some(_) => continue,
+        };
+        let (app, call_id) = (app.clone(), call_id.to_string());
+        let work = move || -> Result<(Option<voice::Voice>, String)> {
+            let message: voice::Message = serde_json::from_str(&text)?;
+            let mut voice = voice;
+            let answer = if let voice::Message::Start { key, voice_key } = message {
+                anyhow::ensure!(voice.is_none(), "started twice");
+                let stream = app.transit.open_voice_key(&call_id, &voice_key, now_ms())?;
+                voice = Some(voice::Voice::new(
+                    &call_id,
+                    app.call_key(&call_id, &key)?,
+                    stream,
+                )?);
+                serde_json::json!({ "type": "started" })
+            } else {
+                let Some(v) = voice.as_mut() else {
+                    anyhow::bail!("the first message must be start");
+                };
+                match message {
+                    voice::Message::Start { .. } => unreachable!("handled above"),
+                    voice::Message::VoiceKey { voice_key } => {
+                        v.set_stream(app.transit.open_voice_key(
+                            &call_id,
+                            &voice_key,
+                            now_ms(),
+                        )?)?;
+                        serde_json::json!({ "type": "ok" })
+                    }
+                    voice::Message::Hear { frames, end, reset } => {
+                        vad::with(&app.silero_model, |silero| {
+                            v.hear(silero, frames, end, reset)
+                        })?
+                    }
+                    voice::Message::Say { seq, data } => v.say(seq, &data)?,
+                    voice::Message::SayEnd => v.say_end()?,
+                    voice::Message::Drop => {
+                        v.drop_reply()?;
+                        serde_json::json!({ "type": "ok" })
+                    }
+                }
+            };
+            Ok((voice, answer.to_string()))
+        };
+        let (next, answer) = tokio::task::spawn_blocking(work).await??;
+        voice = next;
+        socket.send(Message::Text(answer.into())).await?;
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 impl App {

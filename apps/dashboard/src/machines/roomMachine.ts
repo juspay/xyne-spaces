@@ -2813,6 +2813,26 @@ export const roomMachine = setup({
                   reliable: true,
                 },
               );
+              // The data message is end-to-end encrypted: the other browsers read it (a request,
+              // its answer), a keyless agent can't. The backend sends the agent its control.
+              // The room's name is the call's external id: set by starting a call and by joining one
+              // (callId is only set by joining).
+              const callId = context.externalId ?? context.callId;
+              if (!callId || event.command === 'deny') return;
+              callService
+                .sendColleagueControl(callId, {
+                  agent: event.agent,
+                  command: event.command,
+                  ...(event.command === 'approve' &&
+                    request && { newControllerId: request.requesterId }),
+                })
+                .catch((error: unknown) =>
+                  logger.error(Event.LIVEKIT_ROOM_EVENT, {
+                    eventName: 'colleague_control_failed',
+                    command: event.command,
+                    error: error instanceof Error ? error.message : String(error),
+                  }),
+                );
             },
             assign({
               voiceAgents: ({ context, event }) => {

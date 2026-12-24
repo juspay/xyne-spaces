@@ -238,6 +238,7 @@ export { otherUserCallParticipants, otherUserScheduledCalls } from '@/api/calls/
 export { declineCall, deleteCallRecording, endCallForAll, getCallChatHistory, getCallParticipants, getOrCreateNotesCanvas, hideCall, inviteUsers, listCallRecordings, muteAllParticipants, muteParticipant, processTranscript, renameCallRecording, sealedTranscript, startCallRecording, stopCallRecording, translateTranscript, updateCallLabels, updateMeetingStatus, updateRingStatus } from '@/api/calls/call/call.controller';
 export { cancelScheduledCall, updateScheduledCall } from '@/api/calls/call/scheduled.controller';
 export { removeCallParticipant, setHostControls, setTranscriptDisposition, setTranscriptionState } from '@/api/calls/call/host-controls.controller';
+export { sendColleagueControl } from '@/api/calls/call/colleague-control.controller';
 export { meetCallback } from '@/api/meet/meet.controller';
 export { addCanvasLabels, canvasLabels, canvasLabelSuggestions, canvasMentions, createCanvas, removeCanvasLabels, uploadCanvasAttachment, saveCanvasVersionRoute, canvasVersionContent } from '@/api/canvas/canvas.controller';
 export { canvasMarkdownRead, canvasMarkdownUpdate } from '@/controllers/canvasController';

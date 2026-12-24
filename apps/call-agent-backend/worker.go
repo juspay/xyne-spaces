@@ -98,8 +98,8 @@ func (w *worker) session(ctx context.Context) error {
 		Type:      livekit.JobType_JT_ROOM,
 		AgentName: w.cfg.agentName,
 		Version:   "call-agent-backend/1",
-		// Subscribe and publish data (captions); never publish media.
-		AllowedPermissions: &livekit.ParticipantPermission{CanSubscribe: true, CanPublishData: true, Agent: true},
+		// Subscribe and publish data (captions, status); media only for an agent that speaks.
+		AllowedPermissions: &livekit.ParticipantPermission{CanSubscribe: true, CanPublishData: true, CanPublish: w.cfg.speaks, Agent: true},
 	}}})
 	if err != nil {
 		return err
@@ -137,7 +137,7 @@ func (w *worker) session(ctx context.Context) error {
 			available := w.active() < w.cfg.maxCalls
 			slog.Info("job_offered", "job_id", job.Id, "room", job.Room.GetName(), "available", available)
 			_ = w.send(&livekit.WorkerMessage{Message: &livekit.WorkerMessage_Availability{Availability: &livekit.AvailabilityResponse{
-				JobId: job.Id, Available: available, ParticipantIdentity: "agent-" + job.Id,
+				JobId: job.Id, Available: available, ParticipantIdentity: w.cfg.identity(job.Id), ParticipantName: w.cfg.name,
 			}}})
 		case *livekit.ServerMessage_Assignment:
 			w.start(ctx, m.Assignment)

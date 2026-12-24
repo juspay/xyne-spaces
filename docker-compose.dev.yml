@@ -213,8 +213,32 @@ services:
     extra_hosts:
       - "host.containers.internal:host-gateway"
 
+  # --- The keyless Xyne Colleague (XYNE_COLLEAGUE_AGENT_NAME=xyne-keyless-colleague) ---
+  # The same image as a voice agent: started by the same script (with `colleague`), which also runs
+  # the gateway's Ming session and fills in the empty values.
+  colleague:
+    profiles: [xyne-colleague]
+    build:
+      context: .
+      dockerfile: apps/call-agent-backend/Dockerfile
+    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-colleague
+    environment:
+      - AGENT_NAME=xyne-keyless-colleague
+      - LIVEKIT_URL=ws://livekit:7880
+      - LIVEKIT_API_KEY=localdevkey
+      - LIVEKIT_API_SECRET=localdevsecret
+      - BACKEND_URL=http://host.containers.internal:3001
+      - MEDIA_SERVICE_URL=http://media-service:8090
+      - GATEWAY_URL=${GATEWAY_URL:-}
+      - ENCRYPTION_SERVICE_URL=${COLLEAGUE_ENCRYPTION_URL:-}
+      - MEDIA_SERVICE_TOKEN=${MEDIA_SERVICE_TOKEN:-}
+      - TRANSCRIPTION_AGENT_API_KEY=${TRANSCRIPTION_AGENT_API_KEY:-}
+    extra_hosts:
+      - "host.containers.internal:host-gateway"
+
   media-service:
-    profiles: [xyne-transcriber]
+    # Both keyless agents' audio.
+    profiles: [xyne-transcriber, xyne-colleague]
     build:
       context: .
       dockerfile: apps/media-service/Dockerfile

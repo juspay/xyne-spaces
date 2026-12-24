@@ -209,6 +209,23 @@ export const call = route('', {
     body: z.object({ enabled: z.boolean() }),
     response: z.object({ success: z.literal(true), enabled: z.boolean() }),
   },
+  /**
+   * A participant's control of a voice agent in the call (Xyne Colleague): talk, stop, ask for
+   * control, or hand it on (approve). Sent to the agent by the server, which holds no call key, as
+   * the browsers' own data messages are end-to-end encrypted and the agent holds none either.
+   */
+  colleagueControl: {
+    method: 'POST',
+    path: '/:callId/colleague-control',
+    params: callParams,
+    body: z.object({
+      agent: z.string().min(1).max(200),
+      command: z.enum(['talk', 'stop', 'ask', 'approve']),
+      /** approve: who gets control (the one who asked). */
+      newControllerId: z.string().min(1).max(200).optional(),
+    }),
+    response: z.object({ success: z.literal(true) }),
+  },
   /** Build the transcript attachment and summary now (the "View Transcript" retry). */
   processTranscript: {
     method: 'POST',

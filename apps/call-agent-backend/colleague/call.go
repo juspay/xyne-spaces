@@ -1,0 +1,639 @@
+package colleague
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/juspay/xyne-spaces/apps/call-agent-backend/agent"
+	"github.com/livekit/protocol/livekit"
+	lksdk "github.com/livekit/server-sdk-go/v2"
+	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
+)
+
+const (
+	// How often the person in control's new audio goes to the media service.
+	hearEvery = 200 * time.Millisecond
+	// A microphone silent this long (muted) has ended its speech.
+	idleAfter = time.Second
+	// A frame of the colleague's voice.
+	frameEvery = 20 * time.Millisecond
+	// Control messages are small: a bigger packet is not read.
+	maxControlPacket = 1024
+	// Lines of what Ming said, kept for its next session.
+	maxKeptLines = 40
+	// The grant lasts 4 hours (the encryption service's GRANT_TTL_MS): the colleague leaves before,
+	// and the backend dispatches another with a new session.
+	leaveAfter = 4*time.Hour - 10*time.Minute
+	// After a failed try for a new Ming session, how long before the next.
+	retryAfter = 5 * time.Second
+)
+
+// Events from LiveKit and the gateway, handled in the call's loop one at a time.
+type (
+	// dataIn is a data message from the server: the backend's control for this colleague
+	// (POST /calls/:callId/colleague-control), for the person it signed in.
+	dataIn       struct{ payload []byte }
+	joinedEvt    struct{ id string }
+	leftEvt      struct{ id string }
+	publishedEvt struct{}
+	gatewayEvt   struct {
+		gen int
+		f   fromGateway
+	}
+	gatewayGone struct {
+		gen int
+		err error
+	}
+	// connected: a new Ming session and its media service, opened in the background (or not).
+	connected struct {
+		gateway *gatewayConn
+		media   *mediaConn
+		err     error
+	}
+)
+
+// call is one call the colleague is in. Only run's goroutine touches what is not under a lock.
+type call struct {
+	id, identity string
+	s            *services
+	sess         session
+	room         *lksdk.Room
+	ctx          context.Context
+	events       chan any
+
+	brain   brain
+	mic     *mic
+	speaker *speaker
+
+	media   *mediaConn
+	gateway *gatewayConn
+	gen     int       // the gateway session's: frames of an older one are ignored
+	broken  bool      // the media service or Ming session is lost (or due): a new one is opened
+	opening bool      // a new one is being opened, in the background
+	retryAt time.Time // not before this after a failed try
+	reset   bool      // the next audio heard is someone else's, or starts again
+
+	speaking  bool            // the person in control was speaking at the last answer
+	turn      []chunk         // the turn in hand, sealed for the gateway
+	replying  string          // the reply whose audio is being made
+	cancelled map[string]bool // replies stopped here: their late audio is not played
+	pending   map[string][]string
+	kept      []string
+}
+
+// Run is the colleague in the job's call until the room is gone, the server ends the job (`ended`)
+// or the worker shuts down (`shutdown`).
+func (co *Colleague) Run(shutdown context.Context, url, token string, job *livekit.Job, ended <-chan struct{}) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := &call{
+		id: job.Room.GetName(), identity: Identity(job.Id), s: co.services, ctx: ctx,
+		events: make(chan any, 256), mic: &mic{}, cancelled: map[string]bool{}, pending: map[string][]string{},
+	}
+	var err error
+	if c.sess, err = c.s.session(ctx, c.id, job.DispatchId, c.identity); err != nil {
+		return err
+	}
+
+	left := make(chan struct{}, 1)
+	cb := lksdk.NewRoomCallback()
+	cb.OnDataPacket = func(data lksdk.DataPacket, params lksdk.DataReceiveParams) {
+		// Control comes from the server only (no participant sent it). People's own data messages
+		// are end-to-end encrypted and this colleague holds no key: the SDK drops those.
+		user, ok := data.(*lksdk.UserDataPacket)
+		var ignored string
+		switch {
+		case !ok:
+			return
+		case params.SenderIdentity != "":
+			ignored = "not_from_the_server"
+		case len(user.Payload) > maxControlPacket:
+			ignored = "too_big"
+		}
+		if ignored != "" {
+			slog.Info("data_packet_ignored", "call_id", c.id, "reason", ignored, "sender", params.SenderIdentity, "bytes", len(user.Payload))
+			return
+		}
+		c.post(dataIn{user.Payload})
+	}
+	cb.OnParticipantConnected = func(rp *lksdk.RemoteParticipant) { c.post(joinedEvt{rp.Identity()}) }
+	cb.OnParticipantDisconnected = func(rp *lksdk.RemoteParticipant) { c.post(leftEvt{rp.Identity()}) }
+	cb.OnTrackPublished = func(*lksdk.RemoteTrackPublication, *lksdk.RemoteParticipant) { c.post(publishedEvt{}) }
+	cb.OnTrackSubscribed = func(remote *webrtc.TrackRemote, _ *lksdk.RemoteTrackPublication, rp *lksdk.RemoteParticipant) {
+		if remote.Kind() == webrtc.RTPCodecTypeAudio {
+			if gen, ok := c.mic.follows(rp.Identity()); ok {
+				go c.read(remote, gen)
+			}
+		}
+	}
+	cb.OnDisconnected = func() {
+		slog.Info("room_left", "call_id", c.id, "reason", c.room.DisconnectReason().String())
+		select {
+		case left <- struct{}{}:
+		default:
+		}
+	}
+	// Nobody is heard until someone takes control.
+	c.room = lksdk.NewRoom(cb)
+	if err := c.room.JoinWithToken(url, token, lksdk.WithAutoSubscribe(false)); err != nil {
+		return err
+	}
+	defer c.room.Disconnect()
+	if c.speaker, err = newSpeaker(c.room); err != nil {
+		return err
+	}
+	go c.speaker.run(ctx)
+	// Ming's session opens in the background: control works without it.
+	c.broken = true
+	c.open(&c.sess.voice)
+	defer c.hangUp()
+	slog.Info("call_joined", "call_id", c.id, "job_id", job.Id)
+	c.announce(nil, nil)
+
+	tick := time.NewTicker(hearEvery)
+	defer tick.Stop()
+	leave := time.After(leaveAfter)
+	for {
+		select {
+		case e := <-c.events:
+			c.handle(e)
+		case <-tick.C:
+			c.tick()
+		case <-left:
+			return nil
+		case <-ended:
+			return nil
+		case <-shutdown.Done():
+			return nil
+		case <-leave:
+			slog.Info("grant_ending", "call_id", c.id)
+			return nil
+		}
+	}
+}
+
+func (c *call) post(e any) {
+	select {
+	case c.events <- e:
+	case <-c.ctx.Done():
+	}
+}
+
+// open has a Ming session (`v`, or a new one told what was said) and its media service opened in
+// the background; the call's loop takes them up when they are (`connected`).
+func (c *call) open(v *voice) {
+	if c.opening {
+		return
+	}
+	c.opening = true
+	kept := append([]string(nil), c.kept...)
+	go func() {
+		var out connected
+		if v == nil {
+			var renewed voice
+			if renewed, out.err = c.s.renew(c.ctx, c.sess.Grant, kept); out.err == nil {
+				v = &renewed
+			}
+		}
+		if out.err == nil {
+			out.gateway, out.media, out.err = c.dial(*v)
+		}
+		c.post(out)
+	}()
+}
+
+// dial opens a Ming session through the gateway, and the media service for it.
+func (c *call) dial(v voice) (*gatewayConn, *mediaConn, error) {
+	gateway, err := c.s.openGateway(c.ctx, v.GatewayTicket)
+	if err != nil {
+		return nil, nil, err
+	}
+	media, err := c.s.openMedia(c.ctx, c.id, session{CallKeyForMedia: c.sess.CallKeyForMedia, voice: v})
+	if err != nil {
+		gateway.close()
+		return nil, nil, err
+	}
+	return gateway, media, nil
+}
+
+// adopt makes an opened Ming session and media service the call's.
+func (c *call) adopt(gateway *gatewayConn, media *mediaConn) {
+	c.hangUp()
+	c.gen++
+	c.gateway, c.media, c.reset, c.speaking, c.turn, c.replying, c.broken = gateway, media, true, false, nil, "", false
+	c.brain.turns, c.brain.replying = 0, ""
+	go func(g *gatewayConn, gen int) {
+		err := g.read(func(f fromGateway) { c.post(gatewayEvt{gen, f}) })
+		c.post(gatewayGone{gen, err})
+	}(gateway, c.gen)
+}
+
+// connect opens and adopts `v` at once (tests).
+func (c *call) connect(v voice) error {
+	gateway, media, err := c.dial(v)
+	if err == nil {
+		c.adopt(gateway, media)
+	}
+	return err
+}
+
+func (c *call) hangUp() {
+	if c.gateway != nil {
+		c.gateway.close()
+		c.gateway = nil
+	}
+	if c.media != nil {
+		c.media.close()
+		c.media = nil
+	}
+}
+
+// renew asks for a new Ming session told what was said; the current one serves until it is open.
+func (c *call) renew() {
+	c.open(nil)
+}
+
+func (c *call) handle(e any) {
+	switch e := e.(type) {
+	case dataIn:
+		m, ok := controlFor(e.payload, c.identity)
+		if !ok {
+			slog.Info("control_ignored", "call_id", c.id)
+			return
+		}
+		c.do(c.brain.on(intentOf(m, c.nameOf)))
+	case joinedEvt:
+		c.announce(c.brain.controller, []string{e.id})
+	case leftEvt:
+		c.do(c.brain.on(left{e.id}))
+	case publishedEvt:
+		c.subscribe()
+	case gatewayEvt:
+		if e.gen == c.gen {
+			c.fromGateway(e.f)
+		}
+	case gatewayGone:
+		if e.gen == c.gen && c.ctx.Err() == nil {
+			slog.Warn("ming_session_lost", "call_id", c.id, "error", e.err)
+			c.broken = true
+		}
+	case connected:
+		c.opening = false
+		if e.err != nil {
+			slog.Warn("voice_not_ready", "call_id", c.id, "error", e.err)
+			c.broken, c.retryAt = true, time.Now().Add(retryAfter)
+			return
+		}
+		c.adopt(e.gateway, e.media)
+		slog.Info("voice_ready", "call_id", c.id, "lines", len(c.kept))
+	}
+}
+
+// controlFor is a server data message as a control message for `identity`: not ok when it is not
+// one, or names another agent, or no sender.
+func controlFor(payload []byte, identity string) (message, bool) {
+	var m message
+	if json.Unmarshal(payload, &m) != nil || m.Agent != identity || m.From.ID == "" {
+		return message{}, false
+	}
+	switch m.Type {
+	case "ai_voice_toggle", "ai_control_request", "ai_control_transfer":
+		return m, true
+	}
+	return message{}, false
+}
+
+// intentOf is a control message as the brain takes it: who sent it is the backend's word (their
+// login), and each person's name is the room's (`nameOf`).
+func intentOf(m message, nameOf func(id string) string) control {
+	kind := map[string]string{"ai_control_request": "request", "ai_control_transfer": "transfer"}[m.Type]
+	if m.Type == "ai_voice_toggle" {
+		kind = map[bool]string{true: "voice_on", false: "voice_off"}[m.Enabled]
+	}
+	return control{Kind: kind, From: person{m.From.ID, nameOf(m.From.ID)}, To: person{m.NewControllerID, nameOf(m.NewControllerID)}}
+}
+
+// nameOf is a participant's name as LiveKit has it in the room; its identity when it has none.
+func (c *call) nameOf(id string) string {
+	if c.room != nil && id != "" {
+		if p := c.room.GetParticipantByIdentity(id); p != nil && p.Name() != "" {
+			return p.Name()
+		}
+	}
+	return id
+}
+
+func (c *call) fromGateway(f fromGateway) {
+	switch f.Type {
+	case "response_started":
+		c.replying = f.ResponseID
+		c.do(c.brain.on(replyStarted{f.ResponseID}))
+	case "audio":
+		if c.cancelled[f.ResponseID] || c.media == nil {
+			return
+		}
+		out, err := c.media.say(chunk{f.Seq, f.Data})
+		c.play(out, err)
+	case "line":
+		c.pending[f.ResponseID] = append(c.pending[f.ResponseID], f.Data)
+	case "response_done":
+		cancelled := f.Cancelled || c.cancelled[f.ResponseID]
+		if !cancelled && c.media != nil {
+			out, err := c.media.sayEnd()
+			c.play(out, err)
+		}
+		if f.ResponseID == c.replying {
+			c.replying = ""
+		}
+		c.do(c.brain.on(replyDone{f.ResponseID, cancelled}))
+		delete(c.pending, f.ResponseID)
+	case "error":
+		slog.Warn("ming_error", "call_id", c.id, "code", f.Code)
+		if f.Code == "session_full" {
+			c.do(c.brain.on(sessionFull{}))
+		}
+	}
+}
+
+func (c *call) play(out frames, err error) {
+	if err != nil {
+		slog.Warn("media_lost", "call_id", c.id, "error", err)
+		c.broken = true
+		return
+	}
+	c.speaker.enqueue(out.Frames)
+}
+
+// tick sends the person in control's new audio to the media service, and tells the brain what it heard.
+func (c *call) tick() {
+	if c.broken {
+		if !c.opening && time.Now().After(c.retryAt) {
+			c.renew()
+		}
+		return
+	}
+	fs, end := c.mic.take()
+	if len(fs) == 0 && !end && !c.reset {
+		return
+	}
+	h, err := c.media.hear(fs, end, c.reset)
+	if err != nil {
+		slog.Warn("media_lost", "call_id", c.id, "error", err)
+		c.broken = true
+		return
+	}
+	c.reset = false
+	if h.Speaking && !c.speaking {
+		c.do(c.brain.on(speechStarted{c.speaker.busy()}))
+	}
+	c.speaking = h.Speaking
+	for _, t := range h.Turns {
+		slog.Info("colleague_turn", "call_id", c.id, "ms", t.Ms)
+		c.turn = t.Chunks
+		c.do(c.brain.on(turnEnded{c.speaker.busy()}))
+	}
+}
+
+// do carries out the brain's actions.
+func (c *call) do(actions []any) {
+	for _, a := range actions {
+		switch a := a.(type) {
+		case listen:
+			c.mic.follow(a.To)
+			c.reset, c.turn = true, nil
+			c.subscribe()
+		case announce:
+			c.announce(a.Controller, nil)
+		case greet:
+			c.send(map[string]any{"type": "greet", "name": a.Name, "previous": nonEmpty(a.Previous)})
+		case release:
+			c.send(map[string]any{"type": "left", "name": a.Name})
+		case stop:
+			if c.replying != "" {
+				c.cancelled[c.replying] = true
+				c.send(map[string]any{"type": "cancel"})
+				c.replying = ""
+			}
+			if c.media != nil {
+				if err := c.media.drop(); err != nil {
+					c.broken = true
+				}
+			}
+			c.speaker.clear()
+		case sendTurn:
+			for _, ch := range c.turn {
+				c.send(map[string]any{"type": "audio", "seq": ch.Seq, "data": ch.Data})
+			}
+			c.send(map[string]any{"type": "commit"})
+			c.turn = nil
+		case dropTurn:
+			c.turn = nil
+		case keepLine:
+			c.kept = append(c.kept, c.pending[a.ID]...)
+			if len(c.kept) > maxKeptLines {
+				c.kept = c.kept[len(c.kept)-maxKeptLines:]
+			}
+		case renew:
+			c.renew()
+		}
+	}
+}
+
+func nonEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// send writes to the Ming session; a failed write loses it.
+func (c *call) send(v any) {
+	if c.gateway == nil {
+		return
+	}
+	if err := c.gateway.send(v); err != nil {
+		slog.Warn("ming_session_lost", "call_id", c.id, "error", err)
+		c.broken = true
+	}
+}
+
+// subscribe follows the person in control's microphone and nothing else.
+func (c *call) subscribe() {
+	target, _ := c.mic.target()
+	for _, rp := range c.room.GetRemoteParticipants() {
+		for _, pub := range rp.TrackPublications() {
+			p, ok := pub.(*lksdk.RemoteTrackPublication)
+			if !ok || p.Kind() != lksdk.TrackKindAudio {
+				continue
+			}
+			want := target != "" && rp.Identity() == target && p.Source() == livekit.TrackSource_MICROPHONE
+			if err := p.SetSubscribed(want); err != nil {
+				slog.Warn("subscribe_failed", "call_id", c.id, "error", err)
+			}
+		}
+	}
+}
+
+// announce tells the room (or `to`) who has control, and the tile's status, as packets the
+// encryption service encrypted with the call key.
+func (c *call) announce(controller *person, to []string) {
+	controlled := map[string]any{"type": "ai_controller_changed"}
+	if controller != nil {
+		controlled["controller"], controlled["controllerName"] = controller.ID, controller.Name
+	}
+	status := map[string]any{"type": "colleague_status", "working": false, "ready": false}
+	for _, s := range []map[string]any{controlled, status} {
+		p, err := c.s.status(c.ctx, c.sess.Grant, s)
+		if err != nil {
+			slog.Warn("status_not_sent", "call_id", c.id, "error", err)
+			continue
+		}
+		c.publish(p, to)
+	}
+}
+
+func (c *call) publish(p packet, to []string) {
+	if err := agent.Publish(c.room, p, to...); err != nil {
+		slog.Warn("publish_failed", "call_id", c.id, "error", err)
+	}
+}
+
+// read collects the frames of the person in control's microphone until it is gone or someone else
+// has control.
+func (c *call) read(remote *webrtc.TrackRemote, gen int) {
+	sif := c.room.SifTrailer()
+	for {
+		pkt, _, err := remote.ReadRTP()
+		if err != nil || !c.mic.add(gen, pkt.SequenceNumber, pkt.Timestamp, pkt.Payload, sif) {
+			return
+		}
+	}
+}
+
+// mic is the person in control's microphone: whose it is, and its frames not yet sent.
+type mic struct {
+	mu     sync.Mutex
+	who    string
+	gen    int
+	frames []frame
+	last   time.Time
+	ended  bool
+}
+
+func (m *mic) follow(p *person) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.who, m.gen, m.frames, m.ended = "", m.gen+1, nil, true
+	if p != nil {
+		m.who = p.ID
+	}
+}
+
+func (m *mic) target() (string, int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.who, m.gen
+}
+
+// follows reports whether `identity`'s microphone is the one to hear, and its generation.
+func (m *mic) follows(identity string) (int, bool) {
+	who, gen := m.target()
+	return gen, who != "" && who == identity
+}
+
+// add keeps a frame of generation `gen`; false once that generation is over.
+func (m *mic) add(gen int, seq uint16, ts uint32, payload, sif []byte) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if gen != m.gen {
+		return false
+	}
+	// The server fills a mute with frames of its own, which end with the room's trailer.
+	if len(payload) == 0 || (len(sif) > 0 && bytes.HasSuffix(payload, sif)) {
+		return true
+	}
+	m.frames = append(m.frames, frame{Seq: seq, TS: ts, Payload: payload})
+	m.last, m.ended = time.Now(), false
+	return true
+}
+
+// take returns the frames not yet sent, and whether the speech in them ends (the microphone went quiet).
+func (m *mic) take() ([]frame, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	fs := m.frames
+	m.frames = nil
+	end := len(fs) == 0 && !m.ended && time.Since(m.last) > idleAfter
+	if end {
+		m.ended = true
+	}
+	return fs, end
+}
+
+// speaker is the colleague's microphone track: frames the media service encrypted, played in time.
+type speaker struct {
+	track *lksdk.LocalTrack
+	mu    sync.Mutex
+	queue [][]byte
+}
+
+func newSpeaker(room *lksdk.Room) (*speaker, error) {
+	track, err := lksdk.NewLocalSampleTrack(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2})
+	if err != nil {
+		return nil, err
+	}
+	// Marked encrypted: its frames are, by the media service with the call key, as every client's are.
+	opts := &lksdk.TrackPublicationOptions{Name: "xyne-colleague-voice", Source: livekit.TrackSource_MICROPHONE, Encryption: livekit.Encryption_GCM}
+	if _, err := room.LocalParticipant.PublishTrack(track, opts); err != nil {
+		return nil, err
+	}
+	return &speaker{track: track}, nil
+}
+
+func (s *speaker) run(ctx context.Context) {
+	tick := time.NewTicker(frameEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		s.mu.Lock()
+		var next []byte
+		if len(s.queue) > 0 {
+			next, s.queue = s.queue[0], s.queue[1:]
+		}
+		s.mu.Unlock()
+		if next != nil {
+			if err := s.track.WriteSample(media.Sample{Data: next, Duration: frameEvery}, nil); err != nil && !errors.Is(err, context.Canceled) {
+				slog.Warn("voice_frame_lost", "error", err)
+			}
+		}
+	}
+}
+
+func (s *speaker) enqueue(frames [][]byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.queue = append(s.queue, frames...)
+}
+
+func (s *speaker) clear() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.queue = nil
+}
+
+// busy reports whether the colleague's voice is still to be heard.
+func (s *speaker) busy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.queue) > 0
+}

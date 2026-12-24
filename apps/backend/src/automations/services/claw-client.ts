@@ -159,6 +159,17 @@ class ClawClient {
     }
     return json;
   }
+
+  /** Xyne Colleague's voice prompt as a claw admin set it (null: the backend's built-in one). */
+  async getXyneColleagueVoicePrompt(): Promise<string | null> {
+    const url = `${this.authUrl}/claw/api/v1/internal/xyne-colleague/config`;
+    const res = await fetch(url, { method: 'GET', headers: this.serviceHeaders('GET', url), signal: AbortSignal.timeout(5_000) });
+    if (!res.ok) throw new Error(`[claw-client] getXyneColleagueVoicePrompt: HTTP ${res.status}`);
+    const json = (await res.json().catch(() => null)) as { success?: unknown; data?: { voicePrompt?: unknown } } | null;
+    const prompt = json?.success === true ? json.data?.voicePrompt : undefined;
+    if (prompt !== null && typeof prompt !== 'string') throw new Error('[claw-client] getXyneColleagueVoicePrompt: bad response shape');
+    return prompt;
+  }
 }
 
 async function resolveAppSigningSecret(spacesAppId: string, agentSlug: string): Promise<string> {

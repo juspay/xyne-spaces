@@ -1,6 +1,7 @@
 # call-agent-backend
 
-Transcribes calls as a LiveKit agent worker. It decides what happens in a call and asks the other
+Transcribes calls as a LiveKit agent worker, or, as the keyless Xyne Colleague, talks in them (see
+[Xyne Colleague](#xyne-colleague)). It decides what happens in a call and asks the other
 services for the output. It holds no call key and sees no audio or text, only what those services
 encrypted.
 
@@ -42,7 +43,7 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 | `MEDIA_SERVICE_URL`, `MEDIA_SERVICE_TOKEN` | required | |
 | `GATEWAY_URL` | required | the egress proxy |
 | `ENCRYPTION_SERVICE_URL` | required | only the routes a grant opens are called |
-| `TRANSCRIPTION_BUCKET_NAME` | required | written with the pod's Google identity |
+| `TRANSCRIPTION_BUCKET_NAME` | required (transcriber) | written with the pod's Google identity |
 | `STORAGE_EMULATOR_HOST` | none | local only |
 | `MAX_CALLS` | `200` | calls per pod; beyond it the pod reports itself full |
 | `SECRETS_KMS_KEY_NAME` | none | on the cluster: the KMS key of the secrets (the API keys and the token above), each a file of ciphertext in `/etc/secrets/kms` |
@@ -56,11 +57,51 @@ go vet ./... && go test ./...
 docker build -f apps/call-agent-backend/Dockerfile .   # from the repo root
 ```
 
+## Xyne Colleague
+
+With `AGENT_NAME=xyne-keyless-colleague` this service is Xyne Colleague, the voice agent people talk
+to in a call, with no key either: it joins as `agent-voice-colleague-<job>` ("Xyne Colleague") and
+publishes a microphone track.
+
+```
+LiveKit ── control msgs, encrypted ──► colleague ── encrypted status ──► LiveKit
+LiveKit ── the controller's mic ─────►    │  ◄── its voice, encrypted ── media service
+                                          │ 1. media service (/calls/{id}/voice): turns out, sealed for the gateway;
+                                          │    Ming's reply in, Opus frames encrypted with the call key
+                                          │ 2. gateway (/v1/voice): a Ming session, every frame sealed
+                                          │ 3. encryption service: control messages opened, status sealed,
+                                          │    a new Ming session told what was said
+                                          └► backend: session
+```
+
+- **Relay and brain.** `colleague/call.go` carries what the services seal for one another;
+  `colleague/brain.go` decides from intents alone (who asked for control, speech started, a turn
+  ended, a reply started or finished) and never sees audio, text or a message's body.
+- **Session.** The backend answers its dispatches (role `colleague`) with the call key for the media
+  service, the encryption service's grant, and a Ming session: a ticket for the gateway and its key K
+  for the media service. This needs `CALL_E2EE_KEY_SOURCE=encryption-service`, and the backend's
+  `XYNE_COLLEAGUE_AGENT_NAME=xyne-keyless-colleague`.
+- **Control.** As the dashboard's rules have it: anyone takes control when nobody has it, the person
+  in control lets go or hands it on. Browsers encrypt their data messages and the colleague holds no
+  key, so the dashboard also asks the backend (`POST /calls/:callId/colleague-control`), which sends
+  the control to this colleague alone as a server data message. Who sent it is the backend's word,
+  from their login, as an identity only (the backend reads no names): the colleague has each name
+  from the room. It takes control only from the server, never from a participant.
+- **Hearing and speaking.** Only the controller's microphone is subscribed. A turn ends after 0.9 s of
+  silence and goes to Ming whole; talking over the colleague stops it. Ming's reply is played as it
+  comes, 20 ms a frame.
+- **Ming sessions.** A new one after 8 turns, when Ming refuses more audio, or when a connection is
+  lost: the encryption service seals a new ticket and K, with what Ming said so far.
+- **Leaving.** Its grant lasts 4 hours: it leaves before, and the backend dispatches another.
+
+It needs the same settings as the transcriber, except the bucket.
+
 ## Layout
 
 - `main.go`, `worker.go`, `secrets.go`: what any agent needs. The settings, `/health`, and the
   LiveKit worker, which registers, accepts calls and hands each to the agent.
 - `transcriber/`: xyne-transcriber, all of it.
+- `colleague/`: the keyless Xyne Colleague.
 
 Another agent is another package beside `transcriber/` with a `Run` like its own, given to the worker
 in `main.go`. Run it as its own deployment, so that neither can take the other down and each holds

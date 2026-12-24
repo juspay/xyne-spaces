@@ -1,20 +1,15 @@
 package transcriber
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/juspay/xyne-spaces/apps/call-agent-backend/agent"
 )
 
 // How long the media service may take over one message.
@@ -27,7 +22,7 @@ type services struct {
 	backend, media, gateway, encryption service
 }
 
-type service struct{ url, header, secret, session string }
+type service = agent.Service
 
 func newServices(backend, media, gateway, encryption service) *services {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -76,10 +71,7 @@ type utterance struct {
 }
 
 // packet is a data packet encrypted with the call key, as everyone in the room expects it.
-type packet struct {
-	IV    []byte `json:"iv"`
-	Value []byte `json:"value"`
-}
+type packet = agent.Packet
 
 type speakerRef struct {
 	Name     string `json:"name"`
@@ -110,7 +102,7 @@ func (s *services) session(ctx context.Context, callID, dispatchID string) (out 
 
 func (s *services) transcriptReady(ctx context.Context, callID, token string, report map[string]any) error {
 	backend := s.backend
-	backend.session = token
+	backend.Session = token
 	return s.post(ctx, backend, "/"+url.PathEscape(callID)+"/transcript-ready", 15*time.Second, report, nil)
 }
 
@@ -121,14 +113,7 @@ type stream struct {
 }
 
 func (s *services) openStream(ctx context.Context, callID string) (*stream, error) {
-	ctx, cancel := context.WithTimeout(ctx, mediaTimeout)
-	defer cancel()
-	path := "/calls/" + url.PathEscape(callID) + "/audio"
-	header := http.Header{s.media.header: {s.media.secret}}
-	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, "ws"+strings.TrimPrefix(s.media.url, "http")+path, header)
-	if errors.Is(err, websocket.ErrBadHandshake) {
-		return nil, statusError{path, resp.StatusCode}
-	}
+	conn, err := agent.Dial(ctx, s.media, "/calls/"+url.PathEscape(callID)+"/audio", mediaTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -145,11 +130,7 @@ func (s *stream) send(a audio) (out heard, err error) {
 	return out, err
 }
 
-func (s *stream) close() {
-	bye := websocket.FormatCloseMessage(websocket.CloseNormalClosure, "")
-	_ = s.conn.WriteControl(websocket.CloseMessage, bye, time.Now().Add(time.Second))
-	_ = s.conn.Close()
-}
+func (s *stream) close() { agent.CloseSocket(s.conn) }
 
 // transcribe returns the utterance's text, encrypted for the encryption service.
 func (s *services) transcribe(ctx context.Context, target string, u utterance) (string, error) {
@@ -161,12 +142,12 @@ func (s *services) transcribe(ctx context.Context, target string, u utterance) (
 		Status int
 		Body   *string
 	}
-	err := retry(ctx, func() error {
-		if err := s.once(ctx, s.gateway, "/deliver", 70*time.Second, body, &out); err != nil {
+	err := agent.Retry(ctx, func() error {
+		if err := agent.Once(ctx, s.http, s.gateway, "/deliver", 70*time.Second, body, &out); err != nil {
 			return err
 		}
 		if out.Body == nil { // the recogniser's own refusal, e.g. 429
-			return statusError{"/deliver: the recogniser", out.Status}
+			return agent.StatusError{What: "/deliver: the recogniser", Status: out.Status}
 		}
 		return nil
 	})
@@ -194,69 +175,7 @@ func (s *services) updateTranscript(ctx context.Context, grant string, stored []
 	return out, err
 }
 
-type statusError struct {
-	what   string
-	status int
-}
-
-func (e statusError) Error() string { return fmt.Sprintf("%s answered %d", e.what, e.status) }
-
-// post sends `in` and reads the answer into `out`, retrying what may pass later: network errors,
-// 429, 5xx and the statuses in `alsoRetry`. Every route it is used for can be repeated safely.
+// post sends `in` and reads the answer into `out`, retrying what may pass later (agent.Post).
 func (s *services) post(ctx context.Context, to service, path string, timeout time.Duration, in, out any, alsoRetry ...int) error {
-	return retry(ctx, func() error { return s.once(ctx, to, path, timeout, in, out) }, alsoRetry...)
-}
-
-func retry(ctx context.Context, do func() error, alsoRetry ...int) error {
-	for attempt := 1; ; attempt++ {
-		err := do()
-		var status statusError
-		final := errors.As(err, &status) && status.status < 500 && status.status != http.StatusTooManyRequests && !slices.Contains(alsoRetry, status.status)
-		if err == nil || final || attempt == 4 || !sleep(ctx, time.Duration(attempt*attempt)*300*time.Millisecond) {
-			return err
-		}
-	}
-}
-
-// sleep reports whether it slept the whole time: false when ctx ended first.
-func sleep(ctx context.Context, d time.Duration) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-time.After(d):
-		return true
-	}
-}
-
-func (s *services) once(ctx context.Context, to service, path string, timeout time.Duration, in, out any) error {
-	body, err := json.Marshal(in)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, to.url+path, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if to.header != "" {
-		req.Header.Set(to.header, to.secret)
-	}
-	if to.session != "" {
-		req.Header.Set("x-agent-session", to.session)
-	}
-	resp, err := s.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body) // so the connection can be used again
-		return statusError{path, resp.StatusCode}
-	}
-	if out == nil {
-		return nil
-	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return agent.Post(ctx, s.http, to, path, timeout, in, out, alsoRetry...)
 }

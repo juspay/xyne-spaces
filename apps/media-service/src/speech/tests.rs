@@ -19,11 +19,11 @@ fn samples(range: &Range) -> (i64, i64) {
 
 #[test]
 fn speech_starts_before_it_is_noticed_and_ends_after_silence() {
-    let mut state = State::at(0);
+    let mut state = State::with(&TRANSCRIBE, 0);
     let second = WINDOWS_PER_SECOND;
     let found = hear(&mut state, &[(0.1, second), (0.9, second), (0.1, second)]);
     let noticed = ((second + 1) * WINDOW) as i64;
-    let silent = ((2 * second + MIN_SILENCE.div_ceil(WINDOW)) * WINDOW) as i64;
+    let silent = ((2 * second + TRANSCRIBE.min_silence.div_ceil(WINDOW)) * WINDOW) as i64;
     assert_eq!(
         found.iter().map(samples).collect::<Vec<_>>(),
         [(noticed - PREFIX as i64, silent)]
@@ -36,7 +36,7 @@ fn speech_starts_before_it_is_noticed_and_ends_after_silence() {
 
 #[test]
 fn a_click_is_not_speech_and_a_monologue_is_cut() {
-    let mut state = State::at(0);
+    let mut state = State::with(&TRANSCRIBE, 0);
     assert!(hear(&mut state, &[(0.9, 3), (0.1, WINDOWS_PER_SECOND)]).is_empty());
     let found = hear(&mut state, &[(0.9, 65 * WINDOWS_PER_SECOND)]);
     assert_eq!(found.len(), 2);
@@ -44,14 +44,14 @@ fn a_click_is_not_speech_and_a_monologue_is_cut() {
     assert!(
         lengths
             .into_iter()
-            .all(|l| l < (MAX_UTTERANCE + WINDOW) as i64)
+            .all(|l| l < (TRANSCRIBE.max_utterance + WINDOW) as i64)
     );
     assert_eq!(found[0].end, found[1].start, "nothing is lost at the cut");
 }
 
 #[test]
 fn what_is_kept_covers_the_speech_in_progress() {
-    let mut state = State::at(0);
+    let mut state = State::with(&TRANSCRIBE, 0);
     hear(&mut state, &[(0.1, 100)]);
     assert_eq!(
         samples_between(state.keep(), state.position),

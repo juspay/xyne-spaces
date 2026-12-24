@@ -1,15 +1,16 @@
 import {
   RoomServiceClient,
   AgentDispatchClient,
+  DataPacket_Kind,
   TrackSource,
   TwirpError,
   type ParticipantInfo,
 } from 'livekit-server-sdk';
 import { createLiveKitClient, gatewayToken, mergeRoomMetadataSealed } from './livekitGateway';
-import { isHumanParticipant, isTranscriptionAgentParticipant } from './livekitParticipants';
+import { isHumanParticipant, isTranscriptionAgentParticipant, isVoiceAgentIdentity } from './livekitParticipants';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
-import { redisService } from '@/services/redisService';
+import { redisService, type AgentDispatchRole } from '@/services/redisService';
 import { repositories } from '@/database/repositories';
 import { superpositionClient } from '@/services/superpositionClient';
 import { CallStatus, DEFAULT_HOST_CONTROLS, normalizeHostControls, type HostControls } from '@xyne/shared';
@@ -34,7 +35,8 @@ const AGENT_HEALTH_CHECK_TIMEOUT_MS = 3 * 1000;
 
 interface ConfiguredTranscriptionAgent {
   agentName: string;
-  url: string;
+  /** Its health check; null: none, the claim check alone decides. */
+  url: string | null;
 }
 
 /**
@@ -92,6 +94,51 @@ function nextRedispatchDelayMs(retryIndex: number): number {
 
 type RedispatchOutcome = 'dispatched' | 'dispatch_failed' | 'cooldown_active' | 'agent_present' | 'room_inactive' | 'no_humans' | 'error';
 const TERMINAL_REDISPATCH_OUTCOMES = new Set<RedispatchOutcome>(['agent_present', 'room_inactive', 'no_humans']);
+
+/**
+ * The call agents dispatched into a call, each through the same code: the transcriber, and the
+ * keyless Xyne Colleague. Each kind has its own roles (Superposition flag and config, or one agent
+ * from env), its own pinned fields in the call's metadata, and its own retries and presence check,
+ * so one never stands in for the other.
+ */
+interface CallAgentSpec {
+  /** One agent as the default role, from env; '' means Superposition decides. */
+  envAgentName: () => string;
+  /** Where that env agent says it is healthy; null: no pre-check (the claim check still runs). */
+  envHealthUrl: () => string | null;
+  roleFlag: string;
+  rolesConfigKey: string;
+  /** The call metadata fields this kind pins. */
+  metadata: { agentName: string; dispatchId: string; dispatchStatus: string };
+  /** A dispatched job's participant identity that is this kind's. */
+  ownsIdentity: (identity: string) => boolean;
+  /** A participant that is an agent of this kind, when the room's dispatches can't be read. */
+  isAgent: (participant: ParticipantInfo) => boolean;
+}
+
+const CALL_AGENTS: Record<AgentDispatchRole, CallAgentSpec> = {
+  transcription: {
+    envAgentName: () => config.transcriptionAgentName,
+    envHealthUrl: () => `${config.pythonAgentUrl.replace(/\/+$/, '')}/health`,
+    roleFlag: TRANSCRIPTION_AGENT_ROLE_FLAG,
+    rolesConfigKey: TRANSCRIPTION_AGENT_ROLES_CONFIG_KEY,
+    metadata: { agentName: 'agentName', dispatchId: 'dispatchId', dispatchStatus: 'dispatchStatus' },
+    ownsIdentity: (identity) => !isVoiceAgentIdentity(identity),
+    isAgent: isTranscriptionAgentParticipant,
+  },
+  colleague: {
+    envAgentName: () => config.xyneColleague.agentName,
+    envHealthUrl: () => config.xyneColleague.healthUrl || null,
+    roleFlag: 'colleague_agent_role',
+    rolesConfigKey: 'colleague_agent_roles',
+    metadata: { agentName: 'colleagueAgentName', dispatchId: 'colleagueDispatchId', dispatchStatus: 'colleagueDispatchStatus' },
+    ownsIdentity: isVoiceAgentIdentity,
+    isAgent: (participant) => isVoiceAgentIdentity(participant.identity),
+  },
+};
+
+/** Per kind: the transcriber's keys are main's own, so its in-flight watches and cooldowns carry on. */
+const agentKey = (kind: AgentDispatchRole, roomName: string) => (kind === 'transcription' ? roomName : `${kind}:${roomName}`);
 
 export {
   isAgentParticipant,
@@ -221,15 +268,16 @@ export class LiveKitService {
    * actual flag being created in Superposition's dashboard (outside this repo) — confirm
    * the real key name before relying on this in anything but a test environment.
    */
-  async resolveAgentNameForUser(userId: string, context: { roomName?: string } = {}): Promise<string | null> {
+  async resolveAgentNameForUser(userId: string, context: { roomName?: string } = {}, kind: AgentDispatchRole = 'transcription'): Promise<string | null> {
     const tag = context.roomName ? `[${context.roomName}] ` : '';
+    const spec = CALL_AGENTS[kind];
     let role: string;
-    if (config.transcriptionAgentName) {
+    if (spec.envAgentName()) {
       role = DEFAULT_TRANSCRIPTION_AGENT_ROLE;
     } else {
       try {
         role = await superpositionClient.getStringValue(
-          TRANSCRIPTION_AGENT_ROLE_FLAG,
+          spec.roleFlag,
           NO_EXPLICIT_DISPATCH,
           { userId },
         );
@@ -238,19 +286,19 @@ export class LiveKitService {
         // falling back to DEFAULT_TRANSCRIPTION_AGENT_ROLE — a Superposition outage must
         // not suddenly hand every production user a second explicit-dispatch agent.
         // Automatic dispatch is still there regardless, so this fails safe either way.
-        logger.error(`${tag}transcription_agent_role_resolution_failed | userId=${userId}, error=${error}, falling_back_to=no_explicit_dispatch`);
+        logger.error(`${tag}transcription_agent_role_resolution_failed | kind=${kind}, userId=${userId}, error=${error}, falling_back_to=no_explicit_dispatch`);
         return null;
       }
     }
 
-    const roleSource = config.transcriptionAgentName ? 'env' : 'superposition';
-    logger.info(`${tag}transcription_agent_role_resolved | userId=${userId}, role=${role}, source=${roleSource}`);
+    const roleSource = spec.envAgentName() ? 'env' : 'superposition';
+    logger.info(`${tag}transcription_agent_role_resolved | kind=${kind}, userId=${userId}, role=${role}, source=${roleSource}`);
 
     if (role === NO_EXPLICIT_DISPATCH) {
-      logger.info(`${tag}transcription_agent_dispatch_not_applicable | userId=${userId}, reason=role_is_none`);
+      logger.info(`${tag}transcription_agent_dispatch_not_applicable | kind=${kind}, userId=${userId}, reason=role_is_none`);
       return null;
     }
-    return this.resolveAgentName(role, context);
+    return this.resolveAgentName(role, context, kind);
   }
 
   /**
@@ -261,16 +309,14 @@ export class LiveKitService {
    * A deployment without Superposition sets TRANSCRIPTION_AGENT_NAME instead: one agent, as
    * the 'default' role, health-checked at the agent's own PYTHON_AGENT_URL.
    */
-  private async getConfiguredAgentRoles(): Promise<Record<string, ConfiguredTranscriptionAgent>> {
-    if (config.transcriptionAgentName) {
+  private async getConfiguredAgentRoles(kind: AgentDispatchRole = 'transcription'): Promise<Record<string, ConfiguredTranscriptionAgent>> {
+    const spec = CALL_AGENTS[kind];
+    if (spec.envAgentName()) {
       return {
-        [DEFAULT_TRANSCRIPTION_AGENT_ROLE]: {
-          agentName: config.transcriptionAgentName,
-          url: `${config.pythonAgentUrl.replace(/\/+$/, '')}/health`,
-        },
+        [DEFAULT_TRANSCRIPTION_AGENT_ROLE]: { agentName: spec.envAgentName(), url: spec.envHealthUrl() },
       };
     }
-    const value = await superpositionClient.getObjectValue(TRANSCRIPTION_AGENT_ROLES_CONFIG_KEY, {});
+    const value = await superpositionClient.getObjectValue(spec.rolesConfigKey, {});
     return (value ?? {}) as unknown as Record<string, ConfiguredTranscriptionAgent>;
   }
 
@@ -282,7 +328,8 @@ export class LiveKitService {
    * doubt, since the claim-check remains the real authority regardless of which way this
    * check turns out to be wrong.
    */
-  private async checkAgentHealthy(url: string, context: { roomName?: string } = {}): Promise<boolean> {
+  private async checkAgentHealthy(url: string | null, context: { roomName?: string } = {}): Promise<boolean> {
+    if (!url) return true;
     const tag = context.roomName ? `[${context.roomName}] ` : '';
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), AGENT_HEALTH_CHECK_TIMEOUT_MS);
@@ -313,9 +360,9 @@ export class LiveKitService {
    * isn't claimable moments later is a different situation, handled by the retry loop
    * below, not by silently jumping to another role mid-attempt.
    */
-  async resolveAgentName(role: TranscriptionAgentRole, context: { roomName?: string } = {}): Promise<string | null> {
+  async resolveAgentName(role: TranscriptionAgentRole, context: { roomName?: string } = {}, kind: AgentDispatchRole = 'transcription'): Promise<string | null> {
     const tag = context.roomName ? `[${context.roomName}] ` : '';
-    const roles = await this.getConfiguredAgentRoles();
+    const roles = await this.getConfiguredAgentRoles(kind);
     logger.info(`${tag}transcription_agent_roles_loaded | configured_roles=${Object.keys(roles).join(',') || 'none'}, requested_role=${role}`);
 
     const primary = roles[role];
@@ -349,27 +396,27 @@ export class LiveKitService {
   }
 
   /** Bare explicit-dispatch call — best-effort, never throws. Returns null on failure. */
-  private async dispatchTranscriptionAgent(roomName: string, agentName: string) {
+  private async dispatchTranscriptionAgent(roomName: string, agentName: string, kind: AgentDispatchRole = 'transcription') {
     try {
       const dispatch = await this.agentDispatch.createDispatch(roomName, agentName);
-      logger.info(`[${roomName}] transcription_agent_dispatched | dispatch_id=${dispatch.id}, agent=${agentName}`);
+      logger.info(`[${roomName}] transcription_agent_dispatched | kind=${kind}, dispatch_id=${dispatch.id}, agent=${agentName}`);
       // The agent's /session call must name a dispatch recorded here; LiveKit can't invent one.
       // An unrecorded dispatch would be refused forever, so it counts as a failed dispatch.
-      if (!(await this.recordDispatch(roomName, dispatch.id))) {
+      if (!(await this.recordDispatch(roomName, dispatch.id, kind))) {
         await this.agentDispatch.deleteDispatch(dispatch.id, roomName).catch(() => undefined);
         return null;
       }
       return dispatch;
     } catch (error) {
-      logger.error(`[${roomName}] transcription_agent_dispatch_failed | agent=${agentName}, error=${error}`);
+      logger.error(`[${roomName}] transcription_agent_dispatch_failed | kind=${kind}, agent=${agentName}, error=${error}`);
       return null;
     }
   }
 
-  private async recordDispatch(roomName: string, dispatchId: string): Promise<boolean> {
+  private async recordDispatch(roomName: string, dispatchId: string, role: AgentDispatchRole = 'transcription'): Promise<boolean> {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
-        await redisService.recordAgentDispatch(dispatchId, roomName, AGENT_DISPATCH_RECORD_TTL_SECONDS);
+        await redisService.recordAgentDispatch(dispatchId, roomName, AGENT_DISPATCH_RECORD_TTL_SECONDS, role);
         return true;
       } catch (error) {
         logger.error(`[${roomName}] agent_dispatch_record_failed | dispatch_id=${dispatchId}, attempt=${attempt}, error=${error}`);
@@ -378,27 +425,26 @@ export class LiveKitService {
     return false;
   }
 
-
   /**
    * Explicitly dispatches `agentName` into `roomName` for a real call. Fire-and-forget
    * from the caller's perspective: on success, schedules a one-shot check ~9s later
    * (`checkDispatchClaimed`) that arms the crash-redispatch loop if nothing claimed it.
    * On the `createDispatch` call itself throwing, arms the same loop immediately.
    */
-  async dispatchTranscriptionAgentForCall(roomName: string, agentName: string): Promise<{ dispatchId: string } | null> {
-    const dispatch = await this.dispatchTranscriptionAgent(roomName, agentName);
+  async dispatchTranscriptionAgentForCall(roomName: string, agentName: string, kind: AgentDispatchRole = 'transcription'): Promise<{ dispatchId: string } | null> {
+    const dispatch = await this.dispatchTranscriptionAgent(roomName, agentName, kind);
     if (!dispatch) {
-      void this.ensureTranscriptionAgent(roomName, agentName, { reason: 'initial_dispatch_call_failed' });
+      void this.ensureTranscriptionAgent(roomName, agentName, { reason: 'initial_dispatch_call_failed' }, kind);
       return null;
     }
 
-    this.scheduleClaimCheck(roomName, dispatch.id, agentName, { allowFallback: true });
+    this.scheduleClaimCheck(roomName, dispatch.id, agentName, { allowFallback: true }, kind);
     return { dispatchId: dispatch.id };
   }
 
-  private scheduleClaimCheck(roomName: string, dispatchId: string, agentName: string, options: { allowFallback: boolean }): void {
+  private scheduleClaimCheck(roomName: string, dispatchId: string, agentName: string, options: { allowFallback: boolean }, kind: AgentDispatchRole = 'transcription'): void {
     const timer = setTimeout(() => {
-      this.checkDispatchClaimed(roomName, dispatchId, agentName, options.allowFallback).catch((error) => {
+      this.checkDispatchClaimed(roomName, dispatchId, agentName, options.allowFallback, kind).catch((error) => {
         logger.warn(`[${roomName}] dispatch_claim_check_failed | dispatch_id=${dispatchId}, error=${error}`);
       });
     }, DISPATCH_CLAIM_CHECK_DELAY_MS);
@@ -408,7 +454,7 @@ export class LiveKitService {
     // claim check can't see that, so look for the agent in the room itself; presence-gated.
     const joinTimer = setTimeout(() => {
       this.joinCheckTimers.delete(dispatchId);
-      void this.ensureTranscriptionAgent(roomName, agentName, { reason: 'dispatched_agent_not_in_room' });
+      void this.ensureTranscriptionAgent(roomName, agentName, { reason: 'dispatched_agent_not_in_room' }, kind);
     }, AGENT_JOIN_CHECK_DELAY_MS);
     joinTimer.unref?.();
     this.joinCheckTimers.set(dispatchId, joinTimer);
@@ -439,7 +485,7 @@ export class LiveKitService {
    * under an in-progress call is a bigger, more disruptive change (would need a
    * user-visible signal / manual control, not an automatic silent swap).
    */
-  private async checkDispatchClaimed(roomName: string, dispatchId: string, agentName: string, allowFallback: boolean): Promise<void> {
+  private async checkDispatchClaimed(roomName: string, dispatchId: string, agentName: string, allowFallback: boolean, kind: AgentDispatchRole = 'transcription'): Promise<void> {
     const claimed = await this.isDispatchClaimed(roomName, dispatchId);
     if (claimed) return;
 
@@ -450,13 +496,13 @@ export class LiveKitService {
       // don't fast-fallback here: defer to the presence-checked redispatch path, which
       // will see the original agent is already there and no-op if so.
       logger.warn(`[${roomName}] dispatch_claim_check_indeterminate | dispatch_id=${dispatchId}, agent=${agentName}`);
-      await this.ensureTranscriptionAgent(roomName, agentName, { reason: 'dispatch_claim_check_indeterminate' });
+      await this.ensureTranscriptionAgent(roomName, agentName, { reason: 'dispatch_claim_check_indeterminate' }, kind);
       return;
     }
 
-    logger.error(`[${roomName}] transcription_agent_dispatch_unclaimed | dispatch_id=${dispatchId}, agent=${agentName}, allow_fallback=${allowFallback}`);
+    logger.error(`[${roomName}] transcription_agent_dispatch_unclaimed | kind=${kind}, dispatch_id=${dispatchId}, agent=${agentName}, allow_fallback=${allowFallback}`);
 
-    const fallbackAgentName = allowFallback ? await this.resolveFallbackAgentName(agentName) : null;
+    const fallbackAgentName = allowFallback ? await this.resolveFallbackAgentName(agentName, kind) : null;
     if (fallbackAgentName) {
       logger.error(`[${roomName}] transcription_agent_fallback_to_default | from=${agentName}, to=${fallbackAgentName}, reason=dispatch_unclaimed`);
       // The fallback arms its own checks under its own name. Drop the replaced dispatch too:
@@ -465,16 +511,16 @@ export class LiveKitService {
       await this.agentDispatch
         .deleteDispatch(dispatchId, roomName)
         .catch((error) => logger.warn(`[${roomName}] replaced_dispatch_delete_failed | dispatch_id=${dispatchId}, error=${error}`));
-      await this.dispatchFallbackAgent(roomName, fallbackAgentName);
+      await this.dispatchFallbackAgent(roomName, fallbackAgentName, kind);
       return;
     }
 
-    await this.ensureTranscriptionAgent(roomName, agentName, { reason: 'dispatch_unclaimed' });
+    await this.ensureTranscriptionAgent(roomName, agentName, { reason: 'dispatch_unclaimed' }, kind);
   }
 
   /** Null when there's nothing to fall back to (default IS the agent that just failed, or isn't configured). */
-  private async resolveFallbackAgentName(failedAgentName: string): Promise<string | null> {
-    const roles = await this.getConfiguredAgentRoles();
+  private async resolveFallbackAgentName(failedAgentName: string, kind: AgentDispatchRole = 'transcription'): Promise<string | null> {
+    const roles = await this.getConfiguredAgentRoles(kind);
     const fallback = roles[DEFAULT_TRANSCRIPTION_AGENT_ROLE];
     if (!fallback || fallback.agentName === failedAgentName) return null;
     return fallback.agentName;
@@ -486,27 +532,38 @@ export class LiveKitService {
    * nothing left to substitute, so that path drops into the ordinary unbounded
    * crash-redispatch loop like any other "agent missing" case).
    */
-  private async dispatchFallbackAgent(roomName: string, fallbackAgentName: string): Promise<void> {
-    const dispatch = await this.dispatchTranscriptionAgent(roomName, fallbackAgentName);
+  private async dispatchFallbackAgent(roomName: string, fallbackAgentName: string, kind: AgentDispatchRole = 'transcription'): Promise<void> {
+    const dispatch = await this.dispatchTranscriptionAgent(roomName, fallbackAgentName, kind);
 
     const call = await repositories.calls.findByExternalId(roomName);
     if (call) {
       await repositories.calls.update(call.id, {
-        metadata: {
-          ...(call.metadata as Record<string, unknown> ?? {}),
-          agentName: fallbackAgentName,
-          ...(dispatch?.id && { dispatchId: dispatch.id }),
-          dispatchStatus: dispatch ? 'fallback_dispatched' : 'failed',
-        },
+        metadata: { ...(call.metadata as Record<string, unknown> ?? {}), ...this.dispatchMetadata(kind, fallbackAgentName, dispatch?.id ?? null, 'fallback_dispatched') },
       });
     }
 
     if (!dispatch) {
-      void this.ensureTranscriptionAgent(roomName, fallbackAgentName, { reason: 'fallback_dispatch_call_failed' });
+      void this.ensureTranscriptionAgent(roomName, fallbackAgentName, { reason: 'fallback_dispatch_call_failed' }, kind);
       return;
     }
 
-    this.scheduleClaimCheck(roomName, dispatch.id, fallbackAgentName, { allowFallback: false });
+    this.scheduleClaimCheck(roomName, dispatch.id, fallbackAgentName, { allowFallback: false }, kind);
+  }
+
+  /** The call metadata fields that pin `kind`'s agent: its name, its dispatch, and how that went. */
+  dispatchMetadata(kind: AgentDispatchRole, agentName: string, dispatchId: string | null, dispatched = 'dispatched'): Record<string, string> {
+    const keys = CALL_AGENTS[kind].metadata;
+    return {
+      [keys.agentName]: agentName,
+      ...(dispatchId && { [keys.dispatchId]: dispatchId }),
+      [keys.dispatchStatus]: dispatchId ? dispatched : 'failed',
+    };
+  }
+
+  /** The agent of `kind` a call was pinned to, from its metadata. */
+  pinnedAgentName(kind: AgentDispatchRole, metadata: unknown): string | undefined {
+    const value = (metadata as Record<string, unknown> | null)?.[CALL_AGENTS[kind].metadata.agentName];
+    return typeof value === 'string' && value ? value : undefined;
   }
 
   /** Null means the check itself failed — genuinely unknown, not "confirmed unclaimed". */
@@ -530,6 +587,7 @@ export class LiveKitService {
   private async roomAgentDispatches(
     roomName: string,
     agentName: string,
+    kind: AgentDispatchRole = 'transcription',
   ): Promise<{ identities: Set<string>; unclaimed: string[] } | null> {
     try {
       const dispatches = await this.agentDispatch.listDispatch(roomName);
@@ -539,7 +597,8 @@ export class LiveKitService {
         const jobs = dispatch.state?.jobs ?? [];
         for (const job of jobs) {
           const identity = job.state?.participantIdentity;
-          if (identity) identities.add(identity);
+          // Only this kind's: another call agent in the room doesn't stand in for it.
+          if (identity && CALL_AGENTS[kind].ownsIdentity(identity)) identities.add(identity);
         }
         if (dispatch.agentName === agentName && !jobs.some((job) => job.state?.workerId)) {
           unclaimed.push(dispatch.id);
@@ -557,11 +616,12 @@ export class LiveKitService {
     roomName: string,
     agentName: string,
     options: { excludeIdentity?: string; reason: string; attempt?: number },
+    kind: AgentDispatchRole = 'transcription',
   ): Promise<RedispatchOutcome> {
     const { excludeIdentity, reason, attempt = 0 } = options;
 
     try {
-      if (!(await this.acquireRedispatchCooldown(roomName))) {
+      if (!(await this.acquireRedispatchCooldown(roomName, kind))) {
         logger.info(`[${roomName}] agent_redispatch_skipped | reason=cooldown_active, trigger=${reason}`);
         return 'cooldown_active';
       }
@@ -587,10 +647,10 @@ export class LiveKitService {
         return 'no_humans';
       }
 
-      const roomDispatches = await this.roomAgentDispatches(roomName, agentName);
+      const roomDispatches = await this.roomAgentDispatches(roomName, agentName, kind);
       const agentStillPresent = roomDispatches
         ? remaining.some((p) => roomDispatches.identities.has(p.identity))
-        : remaining.some(isTranscriptionAgentParticipant);
+        : remaining.some(CALL_AGENTS[kind].isAgent);
 
       if (agentStillPresent) {
         logger.info(`[${roomName}] agent_redispatch_stopped | reason=agent_already_present, trigger=${reason}`);
@@ -606,9 +666,9 @@ export class LiveKitService {
           .catch((error) => logger.warn(`[${roomName}] agent_stale_dispatch_delete_failed | dispatch_id=${staleId}, error=${error}`));
       }
 
-      logger.info(`[${roomName}] agent_redispatch_attempt | attempt=${attempt}, trigger=${reason}, agent=${agentName}, humans=${remaining.filter(isHumanParticipant).length}`);
+      logger.info(`[${roomName}] agent_redispatch_attempt | kind=${kind}, attempt=${attempt}, trigger=${reason}, agent=${agentName}, humans=${remaining.filter(isHumanParticipant).length}`);
 
-      const dispatch = await this.dispatchTranscriptionAgent(roomName, agentName);
+      const dispatch = await this.dispatchTranscriptionAgent(roomName, agentName, kind);
       return dispatch ? 'dispatched' : 'dispatch_failed';
     } catch (error) {
       logger.error(`[${roomName}] agent_redispatch_failed | trigger=${reason}, error=${error}`);
@@ -617,8 +677,9 @@ export class LiveKitService {
   }
 
   /** Backoff loop — retries until the agent rejoins, the call ends, everyone leaves, or MAX_REDISPATCH_ATTEMPTS rounds. */
-  private scheduleRedispatchWatch(roomName: string, agentName: string, excludeIdentity?: string, retryIndex = 0): void {
-    if (this.redispatchWatchers.has(roomName)) return;
+  private scheduleRedispatchWatch(roomName: string, agentName: string, excludeIdentity?: string, retryIndex = 0, kind: AgentDispatchRole = 'transcription'): void {
+    const key = agentKey(kind, roomName);
+    if (this.redispatchWatchers.has(key)) return;
     if (retryIndex >= MAX_REDISPATCH_ATTEMPTS) {
       logger.error(`[${roomName}] agent_redispatch_gave_up | attempts=${retryIndex}, agent=${agentName}`);
       return;
@@ -628,21 +689,21 @@ export class LiveKitService {
     logger.info(`[${roomName}] agent_redispatch_watch_scheduled | retry_index=${retryIndex}, next_check_in_ms=${delayMs}`);
 
     const timer = setTimeout(async () => {
-      this.redispatchWatchers.delete(roomName);
+      this.redispatchWatchers.delete(key);
 
       const outcome = await this.redispatchTranscriptionAgentIfMissing(roomName, agentName, {
         excludeIdentity,
         reason: 'redispatch_watch',
         attempt: retryIndex + 1,
-      });
+      }, kind);
 
       if (!TERMINAL_REDISPATCH_OUTCOMES.has(outcome)) {
-        this.scheduleRedispatchWatch(roomName, agentName, excludeIdentity, retryIndex + 1);
+        this.scheduleRedispatchWatch(roomName, agentName, excludeIdentity, retryIndex + 1, kind);
       }
     }, delayMs);
 
     timer.unref?.();
-    this.redispatchWatchers.set(roomName, timer);
+    this.redispatchWatchers.set(key, timer);
   }
 
   /** Entry point for "the transcription agent is missing" — one immediate attempt, then a backoff watch. */
@@ -650,26 +711,30 @@ export class LiveKitService {
     roomName: string,
     agentName: string,
     options: { excludeIdentity?: string; reason: string },
+    kind: AgentDispatchRole = 'transcription',
   ): Promise<void> {
-    const outcome = await this.redispatchTranscriptionAgentIfMissing(roomName, agentName, options);
+    const outcome = await this.redispatchTranscriptionAgentIfMissing(roomName, agentName, options, kind);
     if (!TERMINAL_REDISPATCH_OUTCOMES.has(outcome)) {
-      this.scheduleRedispatchWatch(roomName, agentName, options.excludeIdentity);
+      this.scheduleRedispatchWatch(roomName, agentName, options.excludeIdentity, 0, kind);
     }
   }
 
   /** Tear down a room's retry chain because its call ended. */
   cancelRedispatchWatch(roomName: string): void {
-    const timer = this.redispatchWatchers.get(roomName);
-    if (!timer) return;
-    clearTimeout(timer);
-    this.redispatchWatchers.delete(roomName);
-    logger.info(`[${roomName}] agent_redispatch_watch_cancelled | reason=call_ended`);
+    for (const kind of Object.keys(CALL_AGENTS) as AgentDispatchRole[]) {
+      const key = agentKey(kind, roomName);
+      const timer = this.redispatchWatchers.get(key);
+      if (!timer) continue;
+      clearTimeout(timer);
+      this.redispatchWatchers.delete(key);
+      logger.info(`[${roomName}] agent_redispatch_watch_cancelled | kind=${kind}, reason=call_ended`);
+    }
   }
 
   /** Fails OPEN: if Redis is down the feature must not silently switch off. */
-  private async acquireRedispatchCooldown(roomName: string): Promise<boolean> {
+  private async acquireRedispatchCooldown(roomName: string, kind: AgentDispatchRole = 'transcription'): Promise<boolean> {
     try {
-      return await redisService.set(redispatchCooldownKey(roomName), String(Date.now()), REDISPATCH_COOLDOWN_SECONDS, true);
+      return await redisService.set(redispatchCooldownKey(agentKey(kind, roomName)), String(Date.now()), REDISPATCH_COOLDOWN_SECONDS, true);
     } catch (error) {
       logger.warn(`[${roomName}] agent_redispatch_cooldown_unavailable | proceeding_without_guard, error=${error}`);
       return true;
@@ -756,6 +821,29 @@ export class LiveKitService {
     const participants = await this.roomService.listParticipants(roomName);
     logger.info(`Listed ${participants.length} participants in room ${roomName}`);
     return participants;
+  }
+
+  /**
+   * The participant in the room, or null when it is not there (or the room is gone). Through
+   * ListParticipants: the methods the gateway signs for the backend do not include GetParticipant.
+   */
+  async findParticipant(roomName: string, identity: string): Promise<ParticipantInfo | null> {
+    try {
+      return (await this.roomService.listParticipants(roomName)).find((p) => p.identity === identity) ?? null;
+    } catch (error) {
+      if (isLiveKitNotFoundError(error)) return null;
+      throw error;
+    }
+  }
+
+  /**
+   * A reliable data message from the server to `identities` only. Not end-to-end encrypted (the
+   * server holds no call key), so it carries control, never call content.
+   */
+  async sendDataTo(roomName: string, identities: string[], payload: unknown): Promise<void> {
+    await this.roomService.sendData(roomName, new TextEncoder().encode(JSON.stringify(payload)), DataPacket_Kind.RELIABLE, {
+      destinationIdentities: identities,
+    });
   }
 
   async removeParticipant(roomName: string, participantIdentity: string): Promise<void> {

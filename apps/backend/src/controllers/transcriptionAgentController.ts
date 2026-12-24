@@ -1,4 +1,4 @@
-import { CallStatus, CallType } from '@xyne/shared';
+import { CallStatus, CallType, isVoiceAgentIdentity } from '@xyne/shared';
 import { z } from 'zod';
 import type { DbCall } from '@/database/db';
 import { repositories } from '@/database/repositories';
@@ -11,6 +11,7 @@ import { callEncryptionService } from '@/services/callEncryptionService';
 import { findCallInItsWorkspace, pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
+import { colleagueVoicePrompt } from '@/services/xyneColleagueVoice';
 // import { CallController } from './callController';
 
 /**
@@ -33,6 +34,8 @@ const callSessionBodySchema = z.object({
   publicKey: z.string().refine((value) => callEncryptionService.isUsableAgentPublicKey(value), 'publicKey must be a 32-byte X25519 key'),
   /** The LiveKit dispatch this job belongs to (`ctx.job.dispatch_id`). */
   dispatchId: z.string().min(1).max(128),
+  /** The keyless Xyne Colleague's LiveKit identity (`agent-voice-…`): the call's control messages name it. */
+  identity: z.string().min(1).max(256).optional(),
 });
 
 /**
@@ -176,6 +179,10 @@ class TranscriptionAgentController {
         return { status: 403, body: { success: false, error: 'Dispatch not recognised', reason: `dispatch_${claim}` } };
       }
 
+      // The kind recorded at dispatch decides, never the caller.
+      if ((await redisService.agentDispatchRole(dispatchId)) === 'colleague') {
+        return await this.colleagueSessionAnswer(call, dispatchId, parsed.data.identity);
+      }
       return await this.sessionAnswer(call, dispatchId);
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed`, error);
@@ -202,6 +209,36 @@ class TranscriptionAgentController {
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed | reason=transcription_session, dispatch_id=${dispatchId}`, error);
       return { status: 503, body: { success: false, error: 'Transcription session unavailable' } };
+    }
+  }
+
+  /**
+   * The keyless Xyne Colleague's session: relayed, and opened by neither side of it. Its grant
+   * lasts 4 hours; a colleague still in a call then leaves, and is dispatched again like any call
+   * agent that left (livekitWebhookController), with a session of its own.
+   */
+  private async colleagueSessionAnswer(call: DbCall, dispatchId: string, identity: string | undefined): Promise<AgentAnswer> {
+    const callId = call.externalId;
+    if (!identity || !isVoiceAgentIdentity(identity)) {
+      return { status: 400, body: { success: false, error: 'identity must be the colleague\'s LiveKit identity' } };
+    }
+    if (!(await callEncryptionService.isServiceKeyedForJoin(call, pinCallEncryptionKeyVersion))) {
+      logger.error(`[${callId}] agent_call_session_refused | reason=not_service_keyed, role=colleague, dispatch_id=${dispatchId}`);
+      return { status: 409, body: { success: false, error: 'The keyless colleague needs a call keyed by the encryption service', reason: 'not_service_keyed' } };
+    }
+    try {
+      const session = await getEncryptionProvider().openColleagueSession({
+        workspaceId: call.workspaceId,
+        callId,
+        identity,
+        prompt: await colleagueVoicePrompt(),
+        proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+      });
+      logger.info(`[${callId}] agent_call_session_issued | recipient=colleague, dispatch_id=${dispatchId}`);
+      return { status: 200, body: { success: true, encrypted: true, sessionToken: signAgentSession({ callId, dispatchId }), ...session } };
+    } catch (error) {
+      logger.error(`[${callId}] agent_call_session_failed | reason=colleague_session, dispatch_id=${dispatchId}`, error);
+      return { status: 503, body: { success: false, error: 'Colleague session unavailable' } };
     }
   }
 }

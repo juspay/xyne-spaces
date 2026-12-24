@@ -78,6 +78,9 @@ export interface SdlcResourceChangedEvent {
   kind: string;
 }
 
+/** Whose dispatch: the transcriber's, or the keyless Xyne Colleague's, whose /session answers differently. */
+export type AgentDispatchRole = 'transcription' | 'colleague';
+
 class RedisService {
   private redis: Redis | null = null;
   private publisher: Redis | null = null;
@@ -267,10 +270,22 @@ class RedisService {
     return this.redis.get(`ozonetel:call-ticket:${workspaceId}:${callId}`);
   }
 
-  /** Every agent dispatch the backend creates, so /session only answers for real ones. */
-  async recordAgentDispatch(dispatchId: string, roomName: string, ttlSeconds: number): Promise<void> {
+  /**
+   * Every agent dispatch the backend creates, so /session only answers for real ones, and for the
+   * agent it was made for (`role`). Written before the dispatch itself, so a dispatch is never read
+   * without it.
+   */
+  async recordAgentDispatch(dispatchId: string, roomName: string, ttlSeconds: number, role: AgentDispatchRole = 'transcription'): Promise<void> {
     if (!this.redis) throw new Error('Redis not initialized');
+    if (role !== 'transcription') {
+      await this.redis.set(`agent-dispatch-role:${dispatchId}`, role, 'EX', ttlSeconds);
+    }
     await this.redis.set(`agent-dispatch:${dispatchId}`, roomName, 'EX', ttlSeconds);
+  }
+
+  async agentDispatchRole(dispatchId: string): Promise<AgentDispatchRole> {
+    if (!this.redis) throw new Error('Redis not initialized');
+    return (await this.redis.get(`agent-dispatch-role:${dispatchId}`)) === 'colleague' ? 'colleague' : 'transcription';
   }
 
   /**

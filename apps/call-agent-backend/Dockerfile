@@ -1,5 +1,5 @@
-# Call agent backend: joins calls as xyne-transcriber, without the call key, and has the other
-# services do what needs one. Build from the repo root:
+# Call agent backend: joins calls as xyne-transcriber or the keyless Xyne Colleague, without the
+# call key, and has the other services do what needs one. Build from the repo root:
 #   docker build -f apps/call-agent-backend/Dockerfile .
 FROM mirror.gcr.io/library/golang:1.26-bookworm AS build
 WORKDIR /src

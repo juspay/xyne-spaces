@@ -104,6 +104,25 @@ const RegenerateSummarySchema = z.object({
   modelType: z.enum(['fast', 'thinking']).optional(),
 });
 
+/**
+ * The keyless Xyne Colleague into a call, through the transcriber's dispatch path (its own roles,
+ * claim check and redispatch): pinned on the call row, so it is dispatched again if it leaves.
+ * Best effort: never fails the call.
+ */
+async function dispatchColleague(callExternalId: string, callRowId: string, creatorId: string): Promise<void> {
+  try {
+    const agentName = await livekitService.resolveAgentNameForUser(creatorId, { roomName: callExternalId }, 'colleague');
+    if (!agentName) return;
+    const dispatch = await livekitService.dispatchTranscriptionAgentForCall(callExternalId, agentName, 'colleague');
+    const call = await repositories.calls.findById(callRowId);
+    await repositories.calls.update(callRowId, {
+      metadata: { ...(call?.metadata as Record<string, unknown> ?? {}), ...livekitService.dispatchMetadata('colleague', agentName, dispatch?.dispatchId ?? null) },
+    });
+  } catch (error) {
+    logger.error(`[${callExternalId}] colleague_dispatch_failed`, error);
+  }
+}
+
 export class CallController {
   private async cancelOtherActiveJoinRequests(
     userId: string,
@@ -707,6 +726,7 @@ export class CallController {
       } else {
         logger.error(`[${callExternalId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
       }
+      await dispatchColleague(callExternalId, pendingCallId, userId);
 
       setTimeout(async () => {
         try {
@@ -960,6 +980,7 @@ export class CallController {
         } else {
           logger.error(`[${callId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
         }
+        await dispatchColleague(callId, activeCall.id, activeCall.createdByUserId);
       }
 
       // Removed users re-enter through the admit queue.

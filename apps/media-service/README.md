@@ -22,6 +22,29 @@ When a connection is lost, the agent opens another, to any pod, and sends the fr
 They cover everything it got no answer for, so nothing is missed or heard twice. `401`: wrong token.
 `503`: this pod is full.
 
+`GET /calls/{callId}/voice` is a WebSocket for Xyne Colleague (`apps/call-agent-backend/colleague`),
+which holds no key either: one per call, each message answered once.
+
+| colleague | answer |
+|---|---|
+| `{type:"start", key, voiceKey}` (first) | `{type:"started"}` |
+| `{type:"voice_key", voiceKey}` (a new Ming session) | `{type:"ok"}` |
+| `{type:"hear", frames, end?, reset?}` | `{type:"heard", speaking, turns: [{ms, chunks: [{seq, data}]}], keep}` |
+| `{type:"say", seq, data}` | `{type:"frames", frames, ms}` |
+| `{type:"say_end"}` / `{type:"drop"}` | the reply's last frames / `{type:"ok"}` |
+
+- `key` is the call key, as for `/audio`. `voiceKey` is the Ming session's key K, sealed for this
+  service by the encryption service (`colleague/session`, `colleague/renew`); the egress gateway gets
+  the same K in its ticket. HKDF of K gives one key per direction (`voice-in/v1`, `voice-out/v1`).
+- `hear`: the person in control's frames, as for `/audio`; `reset` when someone else has control.
+  Turns are cut with a longer pause than captions (0.9 s; at least 0.4 s of speech) and go out as
+  200 ms chunks of 16-bit 24 kHz audio sealed for the gateway (AAD
+  `voice-in/v1|<callId>|<streamId>|<seq>`, numbered from 0 for each stream). `speaking`: someone is
+  talking now, so the colleague can stop its reply.
+- `say`: a chunk of Ming's reply as the gateway sealed it (AAD `voice-out/v1|…|<seq>`, in order). The
+  answer is 20 ms Opus frames encrypted with the call's key exactly as a LiveKit client sends them,
+  for the colleague to publish unchanged. `say_end` sends the rest; `drop` throws it away.
+
 **Scale.** A participant costs about 1% of a core while their microphone is on; a pod takes 80 per
 core. Add pods on CPU (HPA): new connections reach them at once, and the agent renews each one after
 ten minutes.
@@ -36,7 +59,7 @@ ten minutes.
 | `SECRETS_KMS_KEY_NAME` | none | on the cluster: the KMS key of the two secrets (the client key and the token), each a file of ciphertext in `/etc/secrets/kms` |
 | `LISTEN_ADDR` | `0.0.0.0:8090` | |
 
-Network: the call agent in; out, only KMS and the metadata server, at startup.
+Network: the call agent and Xyne Colleague in; out, only KMS and the metadata server, at startup.
 
 ```
 cargo test   # with --include-ignored: real speech through lost connections (src/track/tests.rs)

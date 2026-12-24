@@ -528,17 +528,18 @@ export class LiveKitWebhookController {
     // Skip agent participants early — but trigger recovery: the agent leaving mid-call
     // needs a redispatch to the SAME pinned agent, not a silent skip. This is what keeps
     // a call transcribed through a worker crash once explicit dispatch has replaced the
-    // ambient automatic-dispatch pool. A voice agent leaving needs no recovery.
+    // ambient automatic-dispatch pool. The keyless Xyne Colleague (a voice agent) is recovered the
+    // same way, as its own kind.
     if (participant.identity.startsWith('agent-')) {
       logger.info(`[LiveKit Webhook] Skipping agent participant: ${participant.identity}`);
-      if (isVoiceAgentIdentity(participant.identity)) return;
+      const kind = isVoiceAgentIdentity(participant.identity) ? 'colleague' : 'transcription';
       const leftCall = await repositories.calls.findByExternalId(callId).catch(() => null);
-      const pinnedAgentName = (leftCall?.metadata as { agentName?: string } | null)?.agentName;
+      const pinnedAgentName = livekitService.pinnedAgentName(kind, leftCall?.metadata);
       if (pinnedAgentName) {
         livekitService.ensureTranscriptionAgent(callId, pinnedAgentName, {
           excludeIdentity: participant.identity,
           reason: 'participant_left',
-        }).catch((error) => {
+        }, kind).catch((error) => {
           logger.error(`[LiveKit Webhook] ensure_transcription_agent_failed | room=${callId}, error=${error}`);
         });
       } else {
