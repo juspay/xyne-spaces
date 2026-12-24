@@ -1262,6 +1262,17 @@ const TextVersion = z.object({
 });
 export type TextVersion = z.infer<typeof TextVersion>;
 
+/** Whether text `id` is the one of `target`'s slot; false too for a text the actor may not read. */
+export async function isTextOf(actor: TextActor, id: string, target: TextTarget): Promise<boolean> {
+  try {
+    const of = await call("/v1/texts/versions", { id }, z.object({ kind: z.string(), slot: z.string() }), textScope(actor, ["decrypt"]));
+    return of.kind === target.kind && of.slot === target.slot;
+  } catch (err) {
+    if (err instanceof DataPlaneError && (err.status === 403 || err.status === 404)) return false;
+    throw err;
+  }
+}
+
 /** A text's versions, metadata only. */
 export async function textVersions(actor: TextActor, id: string): Promise<TextVersion[]> {
   return (await call("/v1/texts/versions", { id }, z.object({ versions: z.array(TextVersion) }), textScope(actor, ["decrypt"]))).versions;
@@ -1285,7 +1296,7 @@ export async function copyText(
   return call("/v1/texts/copy", input, PutTextResult, textScope(actor, ["encrypt", "decrypt"]));
 }
 
-/** Every version of these texts of the actor's org (their rows are going). */
+/** Every version of these texts, of those the actor may write (their rows are going). */
 export async function deleteTexts(actor: TextActor, ids: string[]): Promise<number> {
   if (!ids.length) return 0;
   return (await call("/v1/texts/delete", { ids }, z.object({ deleted: z.number() }), textScope(actor, ["encrypt"]))).deleted;
