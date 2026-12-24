@@ -107,7 +107,7 @@ async function resolveToolsChange(
   userId: string,
   slug: string,
 ): Promise<AgentToolsChange> {
-  const catalog = await buildAvailableToolsCatalog(undefined, orgId);
+  const catalog = await buildAvailableToolsCatalog(orgId);
   const beforeIds = toolIdsFromConfig(config);
   const current = await resolveAgentCapabilities(
     beforeIds,

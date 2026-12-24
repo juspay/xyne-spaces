@@ -5,14 +5,6 @@ import { getSubagentDefinition,
 } from "xyne-claw-shared";
 import type { McpServerTools, McpToolInfo } from "../mcp/types.js";
 import type { KnownMcpTool } from "../lib/mcp-tool-name-index.js";
-import {
-  gatewayCatalogSource,
-  gatewayToolSelectionKey,
-  parseGatewayCatalogSource,
-  parseGatewayToolSelectionKey,
-} from "../mcpgateway/key-format.js";
-
-export type GatewayServerTarget = { serviceName: string; backendId?: string };
 
 export function normToolKey(value: string): string {
   return value.toLowerCase().replace(/_/g, "-");
@@ -27,9 +19,6 @@ export type AgentToolAllowSet = {
   customNorm: Set<string>;
   scopedToolExact: Set<string>;
   scopedToolNorm: Set<string>;
-  gatewayServices: Set<string>;
-  gatewaySources: Set<string>;
-  gatewayToolKeys: Set<string>;
 };
 
 function addAllowKey(exact: Set<string>, norm: Set<string>, value: string | undefined): void {
@@ -78,9 +67,6 @@ export function buildAgentToolAllowSet(config: AgentToolsConfig): AgentToolAllow
     customNorm: new Set(),
     scopedToolExact: new Set(),
     scopedToolNorm: new Set(),
-    gatewayServices: new Set(),
-    gatewaySources: new Set(),
-    gatewayToolKeys: new Set(),
   };
 
   for (const entry of config.subagents ?? []) {
@@ -90,15 +76,6 @@ export function buildAgentToolAllowSet(config: AgentToolsConfig): AgentToolAllow
   }
 
   for (const entry of config.direct ?? []) {
-    const gatewayTool = parseGatewayToolSelectionKey(entry);
-    if (gatewayTool) {
-      const key = gatewayToolSelectionKey(gatewayTool.serviceName, gatewayTool.backendId, gatewayTool.toolName);
-      allow.gatewayToolKeys.add(key);
-      addScopedToolKey(allow, gatewayTool.source, gatewayTool.toolName);
-      addScopedToolKey(allow, `${gatewayTool.serviceName}/${gatewayTool.backendId}`, gatewayTool.toolName);
-      continue;
-    }
-
     const scoped = parseScopedDoubleUnderscore(entry);
     if (scoped) {
       addScopedToolKey(allow, scoped.serverKey, scoped.toolName);
@@ -112,19 +89,6 @@ export function buildAgentToolAllowSet(config: AgentToolsConfig): AgentToolAllow
     addAllowKey(allow.customExact, allow.customNorm, entry);
   }
 
-  for (const entry of config.gateway ?? []) {
-    const gatewaySource = parseGatewayCatalogSource(entry);
-    if (gatewaySource) {
-      allow.gatewaySources.add(gatewaySource.source);
-      allow.gatewayServices.add(gatewaySource.serviceName);
-      addAllowKey(allow.serverExact, allow.serverNorm, gatewaySource.source);
-      addAllowKey(allow.serverExact, allow.serverNorm, gatewaySource.serviceName);
-      continue;
-    }
-    addAllowKey(allow.serverExact, allow.serverNorm, entry);
-    allow.gatewayServices.add(entry);
-  }
-
   return allow;
 }
 
@@ -132,19 +96,10 @@ export function isMcpServerAllowedByAgentAllowSet(
   allow: AgentToolAllowSet,
   serverType: string,
   serverName: string,
-  parseGatewayServerType: (serverType: string) => GatewayServerTarget | null,
 ): boolean {
-  if (
+  return (
     hasAllowKey(allow.serverExact, allow.serverNorm, serverType) ||
     hasAllowKey(allow.serverExact, allow.serverNorm, serverName)
-  ) {
-    return true;
-  }
-
-  const gatewayTarget = parseGatewayServerType(serverType);
-  return !!gatewayTarget && (
-    allow.gatewayServices.has(gatewayTarget.serviceName) ||
-    (gatewayTarget.backendId ? allow.gatewaySources.has(gatewayCatalogSource(gatewayTarget.serviceName, gatewayTarget.backendId)) : false)
   );
 }
 
@@ -153,17 +108,8 @@ export function isMcpToolAllowedByAgentAllowSet(
   serverType: string,
   serverName: string,
   tool: Pick<McpToolInfo, "name" | "selectionKey">,
-  parseGatewayServerType: (serverType: string) => GatewayServerTarget | null,
 ): boolean {
-  if (isMcpServerAllowedByAgentAllowSet(allow, serverType, serverName, parseGatewayServerType)) return true;
-
-  const gatewayTarget = parseGatewayServerType(serverType);
-  if (gatewayTarget) {
-    if (allow.gatewayServices.has(gatewayTarget.serviceName)) return true;
-    if (gatewayTarget.backendId && allow.gatewayToolKeys.has(gatewayToolSelectionKey(gatewayTarget.serviceName, gatewayTarget.backendId, tool.name))) {
-      return true;
-    }
-  }
+  if (isMcpServerAllowedByAgentAllowSet(allow, serverType, serverName)) return true;
 
   const scopedCandidates = [
     [serverType, tool.name],
@@ -203,13 +149,12 @@ export function isMcpToolAllowedByAgentConfig(
   serverType: string,
   serverName: string,
   toolNameOrInfo: string | Pick<McpToolInfo, "name" | "selectionKey">,
-  parseGatewayServerType: (serverType: string) => GatewayServerTarget | null,
   /** Whether the connector marks this tool a write — only used by the open-palette fallback below. */
   isWriteTool?: boolean,
 ): boolean {
   if (!config) return true;
   const tool = typeof toolNameOrInfo === "string" ? { name: toolNameOrInfo } : toolNameOrInfo;
-  if (isMcpToolAllowedByAgentAllowSet(buildAgentToolAllowSet(config), serverType, serverName, tool, parseGatewayServerType)) {
+  if (isMcpToolAllowedByAgentAllowSet(buildAgentToolAllowSet(config), serverType, serverName, tool)) {
     return true;
   }
   // Open palette is checked last so it never overrides an explicit grant —
@@ -297,7 +242,6 @@ export function subagentReferencingTool(
 export function filterMcpServerToolsForAgentConfig(
   serverTools: McpServerTools,
   config: AgentToolsConfig | undefined,
-  parseGatewayServerType: (serverType: string) => GatewayServerTarget | null,
   subagentRefs?: SubagentToolRefs[],
   /** Out-param: names of custom subagents whose references kept tools alive on this server. */
   retainedForSubagents?: Set<string>,
@@ -305,13 +249,13 @@ export function filterMcpServerToolsForAgentConfig(
   if (!config) return serverTools;
   if (shouldBypassMcpToolAgentFilter(serverTools.serverType)) return serverTools;
   const allow = buildAgentToolAllowSet(config);
-  if (isMcpServerAllowedByAgentAllowSet(allow, serverTools.serverType, serverTools.serverName, parseGatewayServerType)) {
+  if (isMcpServerAllowedByAgentAllowSet(allow, serverTools.serverType, serverTools.serverName)) {
     return serverTools;
   }
   const palette = openPaletteModeFromTools(config);
   const writes = new Set(serverTools.writeTools ?? []);
   const tools = serverTools.tools.filter((tool) => {
-    if (isMcpToolAllowedByAgentAllowSet(allow, serverTools.serverType, serverTools.serverName, tool, parseGatewayServerType)) {
+    if (isMcpToolAllowedByAgentAllowSet(allow, serverTools.serverType, serverTools.serverName, tool)) {
       return true;
     }
     const subagent = subagentRefs ? subagentReferencingTool(subagentRefs, tool) : null;
@@ -342,21 +286,20 @@ export function mcpServerMayServeAgentConfig(input: {
   serverType: string;
   serverName: string;
   knownTools: ReadonlyArray<KnownMcpTool> | null;
-  parseGatewayServerType: (serverType: string) => GatewayServerTarget | null;
   subagentRefs?: SubagentToolRefs[];
 }): boolean {
-  const { config, serverType, serverName, knownTools, parseGatewayServerType } = input;
+  const { config, serverType, serverName, knownTools } = input;
   if (!config) return true;
   if (shouldBypassMcpToolAgentFilter(serverType)) return true;
   if (openPaletteModeFromTools(config) !== "off") return true;
   const allow = buildAgentToolAllowSet(config);
-  if (isMcpServerAllowedByAgentAllowSet(allow, serverType, serverName, parseGatewayServerType)) return true;
+  if (isMcpServerAllowedByAgentAllowSet(allow, serverType, serverName)) return true;
   if (scopedPicksNameServer(allow, serverType, serverName)) return true;
   if (!knownTools) return true;
   const refs = input.subagentRefs ?? [];
   return knownTools.some(
     (tool) =>
-      isMcpToolAllowedByAgentAllowSet(allow, serverType, serverName, tool, parseGatewayServerType) ||
+      isMcpToolAllowedByAgentAllowSet(allow, serverType, serverName, tool) ||
       subagentReferencingTool(refs, tool) !== null,
   );
 }

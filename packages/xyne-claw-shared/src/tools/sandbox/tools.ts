@@ -12,8 +12,7 @@ import { gitReadProblem } from "./git-read-rules.js";
 import { hasRange, positiveInt, sliceLines } from "./read-range.js";
 import { cleanRepoAddress, normalizeRepoUrl } from "./repo-url.js";
 // asks for a sandbox's signed repo list
-import { CUSTOM_PROFILE_ANSWER, fetchOnlyNote, requestGitScope, whyNoPush, type PushAnswer, type RunPush } from "./git-scope-signer.js";
-import { gitScopeReposForProfile } from "../../git-scope/repos.js";
+import { CUSTOM_PROFILE_NOTE, fetchOnlyNote, requestGitScope, whyNoPush, type PushAnswer, type RunPush } from "./git-scope-signer.js";
 import { readUnverifiedGitScope } from "../../git-scope/token.js";
 import { isSharedSandboxProfileKey } from "./shared-profile-keys.js";
 import { builtInTemplate, isBuiltInProfile } from "./repo-config-source.js";
@@ -122,8 +121,6 @@ interface SandboxScope {
   canPush: boolean;
   /** Fetch only because the run it was made for may not push, not because of its profile. */
   limited: boolean;
-  /** Made for a custom profile with repositories: fetch only for every run. */
-  custom?: true;
 }
 const SESSION_SCOPE = new Map<string, SandboxScope>();
 /** No signed list at all. */
@@ -158,9 +155,8 @@ export function isLimitedSandbox(session: Session): boolean {
   return SESSION_SCOPE.get(session.id)?.limited === true;
 }
 
-/** `push` for a tool's answer: says so when the sandbox is fetch only because of who started the run, or its custom profile. */
+/** `push` for a tool's answer: says so when the sandbox is fetch only because of who started the run. */
 async function pushNote(scope: SandboxScope | undefined, context: ToolExecutionContext): Promise<{ push?: string }> {
-  if (scope?.custom) return { push: fetchOnlyNote(CUSTOM_PROFILE_ANSWER) };
   if (!scope?.limited) return {};
   const answer = await mayPush(context);
   return answer.mayPush ? {} : { push: fetchOnlyNote(answer) };
@@ -489,10 +485,7 @@ function refusalHint(profileKey: string, builtIn: boolean, template: string, ref
   if (refusal.includes("template-disk") && builtIn) {
     return `The built-in profile "${profileKey}" shares its template with another one whose repositories aren't on its list, so it gets no sandbox. An org's edit doesn't change that; use another profile.`;
   }
-  if (refusal.includes("template-disk")) {
-    return `An admin has to move the profile to a template that holds no code (${NO_CODE_TEMPLATES.join(", ")}), or to a built-in profile's template with all of that profile's repositories on its list.`;
-  }
-  return "";
+  return builtIn ? "" : CUSTOM_PROFILE_NOTE;
 }
 
 /**
@@ -500,9 +493,9 @@ function refusalHint(profileKey: string, builtIn: boolean, template: string, ref
  * signs it; the runtime asks the data plane, for the current run. `config` is the profile as the
  * run loaded it. `scope` is what the list allows, set once it is signed.
  *
- * A built-in the org edited is still a built-in (isBuiltInProfile): nothing of the edit is sent,
- * and the vault signs its own copy's repositories, for its own copy's template. Any other
- * profile's repositories go with the request, and so do a shared read-only sandbox's.
+ * No repository is ever sent: the vault signs its own copy's, for its own copy's template, and
+ * refuses a profile it has no copy of. A built-in the org edited is still a built-in
+ * (isBuiltInProfile): nothing of the edit is sent. A shared read-only sandbox needs a built-in too.
  */
 function gitScopeOptions(context: ToolExecutionContext, profileKey: string, config: RepoSetupConfig, use: { sharedSandbox?: true } = {}) {
   // A shared read-only sandbox's list (every repo of that sandbox) is asked for only by the code
@@ -510,7 +503,6 @@ function gitScopeOptions(context: ToolExecutionContext, profileKey: string, conf
   // that profile is refused, whatever led it here.
   if (isSharedSandboxProfileKey(profileKey) && !use.sharedSandbox) throw new Error(sharedSandboxProfileError(profileKey).replace(/^Error: /, ""));
   const scope: SandboxScope = { canPush: true, limited: false };
-  const builtIn = !use.sharedSandbox && isBuiltInProfile(config);
   return {
     scope,
     // kata-sdk calls this hook right before it creates the claim; if it throws, no claim is made
@@ -525,20 +517,14 @@ function gitScopeOptions(context: ToolExecutionContext, profileKey: string, conf
           // whole unix seconds; kata-sdk gives the claim's exact end time: round up, so the
           // list never ends before the sandbox does
           exp: Math.ceil(claim.endTime.getTime() / 1000),
-          // an address that can't be written as host/path fails here: a list never misses a repository
-          ...(builtIn ? {} : { repos: gitScopeReposForProfile({ ...config, slug: profileKey }) }),
         },
-        (refusal) => refusalHint(profileKey, builtIn, claim.template, refusal),
+        (refusal) => refusalHint(profileKey, isBuiltInProfile(config), claim.template, refusal),
       );
       const read = readUnverifiedGitScope(token);
       const repos = read.ok ? read.payload.repos : [];
       scope.canPush = !read.ok || repos.some((entry) => entry.access === "rw");
-      // a shared sandbox and a custom profile only fetch, whatever the run may do
+      // a shared sandbox only fetches, whatever the run may do
       if (use.sharedSandbox) return token;
-      if (!builtIn) {
-        if (repos.length > 0) scope.custom = true;
-        return token;
-      }
       context.push?.note(push);
       scope.limited = !push.mayPush && repos.length > 0;
       return token;

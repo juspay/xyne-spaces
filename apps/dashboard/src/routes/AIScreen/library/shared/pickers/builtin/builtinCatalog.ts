@@ -80,7 +80,6 @@ function normalize(selection: ToolboxSelection): BuiltinSelection {
     subagents: selection.subagents,
     direct: selection.direct,
     custom: selection.custom,
-    gateway: selection.gateway ?? [],
   };
 }
 

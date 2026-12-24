@@ -53,9 +53,11 @@ const SKILL_NAME = process.env["SKILL_NAME"] ?? "CAM templates";
 const SKILL_CONTENT = `# ${SKILL_NAME}
 
 Template files for the credit-appraisal-agent. The PDF at
-\`template.pdf\` is the bank's CAM AcroForm — call \`inspect-pdf-form\` on
-it first to discover the exact field names, then call \`fill-pdf-form\`
-with a values JSON keyed by those names.
+\`template.pdf\` is the bank's CAM AcroForm — copy it into a
+sandbox with \`sandbox-copy-in\` (skillPath \`${SKILL_SLUG}/template.pdf\`).
+There, use the npm package \`pdf-lib\` (install it first) to list the exact
+field names, fill the fields by those names, and save the filled PDF. Send it
+with \`sandbox-deliver-files\`.
 `;
 const MAX_FILE_BYTES = 1_000_000;
 const MAX_BUNDLE_BYTES = 5_000_000;

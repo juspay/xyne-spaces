@@ -117,8 +117,9 @@ describe("a read-only run is sent to the shared sandbox that holds its repositor
     expect(claims).toHaveLength(1);
     expect(claims[0]!.spec.sandboxTemplateRef.name).toBe("sbx-git-template");
     expectList(claims[0]!, "sbx-git", PRIVATE_LIST);
-    // its repositories go with the request, in standard form
-    expect(signer.requests.at(-1)).toMatchObject({ profileKey: "sbx-git", tpl: "sbx-git-template", repos: PRIVATE_LIST });
+    // the list is the vault's own: no repository goes with the request
+    expect(signer.requests.at(-1)).toMatchObject({ profileKey: "sbx-git", tpl: "sbx-git-template" });
+    expect(signer.requests.at(-1)).not.toHaveProperty("repos");
     // the clone script was started once in that sandbox, right after the claim, with the asked repository first
     expect(router.jobs.slice(jobsBefore).map((j) => [j.sandbox, j.command])).toEqual([[sandboxOf(claims[0]!), "bash '/etc/sandbox/clone-repos.sh' 'billing'"]]);
   }, 30_000);

@@ -3235,7 +3235,7 @@ function GlobalMcpTab({
 function ViewAgentBody({ agent }: { agent: Agent }) {
   const cfgTools = (
     agent.config as
-      | { tools?: { subagents?: string[]; direct?: string[]; custom?: string[]; gateway?: string[]; callableAgents?: string[] } }
+      | { tools?: { subagents?: string[]; direct?: string[]; custom?: string[]; callableAgents?: string[] } }
       | undefined
   )?.tools;
   const subagents = cfgTools?.subagents ?? [];
