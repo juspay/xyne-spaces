@@ -640,7 +640,7 @@ const envSchema = Joi.object({
   // fetch is routed through it instead of connecting directly. Empty = direct (default).
   LINK_PREVIEW_EGRESS_PROXY_URL: Joi.string().allow('').default(''),
   // The backend's own P-256 private key (PKCS#8 PEM) for its calls to the encryption service, used
-  // for nothing else; its public half is the encryption service's `xyne-spaces` sign row (service_keys).
+  // for nothing else; its public half is the encryption service's `xyne-spaces` row (service_keys, kid `spaces-encryption`).
   ENCRYPTION_BACKEND_PRIVATE_KEY: Joi.string().allow('').default(''),
   // The encryption service's public keys for its signed calls here: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   ENCRYPTION_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),

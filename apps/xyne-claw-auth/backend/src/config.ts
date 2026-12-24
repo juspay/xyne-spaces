@@ -207,7 +207,7 @@ export const CONFIG = {
   // public ingress out of the path. Falls back to spacesBackendUrl so dev /
   // single-node deploys keep working without setting two envs.
   spacesInternalUrl: process.env["SPACES_INTERNAL_URL"] ?? process.env["SPACES_BACKEND_URL"] ?? "http://localhost:3001",
-  // claw-auth's own canvas key, pinned in the encryption service as its `claw-auth` encrypt row of
+  // claw-auth's own canvas key, pinned in the encryption service as its `claw-auth` row of
   // service_keys: `<version>:<64 hex P-256 scalar>` (the version is not used), and Enc's
   // PROXY_TRANSIT_SERVER_KEYS public halves `<version>:<base64 point>,...`. Canvas grants come from the
   // backend (/api/internal/claw-canvas-key); claw-auth never calls the encryption service.

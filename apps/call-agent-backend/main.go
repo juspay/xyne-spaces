@@ -45,7 +45,7 @@ func main() {
 		os.Exit(1)
 	}
 	// The agent's own key for its calls to the encryption service; its public half is the
-	// `xyne-call-agent` sign row in that service's service_keys.
+	// `xyne-call-agent` row in that service's service_keys, under this kid.
 	kid := os.Getenv("CALL_AGENT_SIGNING_KEY_ID")
 	if kid == "" {
 		kid = "call-agent-1"

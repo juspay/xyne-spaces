@@ -42,8 +42,8 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 | `MEDIA_SERVICE_URL`, `MEDIA_SERVICE_TOKEN` | required | |
 | `GATEWAY_URL` | required | the egress proxy |
 | `ENCRYPTION_SERVICE_URL` | required | only the routes a grant opens are called |
-| `CALL_AGENT_SIGNING_KEY` | required | the agent's own P-256 private key (PKCS#8 PEM, a secret): every call to the encryption service carries its service assertion (`x-service-assertion`, iss `xyne-call-agent`, bound to the body); the public half is the `xyne-call-agent` sign row in that service's `service_keys` |
-| `CALL_AGENT_SIGNING_KEY_ID` | `call-agent-1` | that key's id (the JWT `kid`) |
+| `CALL_AGENT_SIGNING_KEY` | required | the agent's own P-256 private key (PKCS#8 PEM, a secret): every call to the encryption service carries its service assertion (`x-service-assertion`, iss `xyne-call-agent`, bound to the body); the public half is the `xyne-call-agent` row in that service's `service_keys`, under the kid below |
+| `CALL_AGENT_SIGNING_KEY_ID` | `call-agent-1` | that key's id (the JWT `kid`, and its row's `kid`) |
 | `TRANSCRIPTION_BUCKET_NAME` | required | written with the pod's Google identity |
 | `STORAGE_EMULATOR_HOST` | none | local only |
 | `MAX_CALLS` | `200` | calls per pod; beyond it the pod reports itself full |
