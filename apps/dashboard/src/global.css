@@ -4223,10 +4223,12 @@
   .call-detail-canvas-editor {
     background: transparent !important;
     min-height: 60vh;
+    position: static !important;
   }
 
-  .call-detail-canvas-editor > .flex-1 {
+  .call-detail-canvas-editor > .flex-1 > .overflow-auto {
     padding-top: 0 !important;
+    overflow: visible !important;
   }
 
   .call-detail-canvas-editor .bn-container,
@@ -4236,9 +4238,8 @@
   }
 
   .call-detail-canvas-editor .bn-editor {
-    padding-inline: 0 !important;
+    padding: 0 !important;
   }
-
   .bot-markdown-content .wmde-markdown,
   .bot-markdown-content-call-summary .wmde-markdown {
     background: transparent !important;

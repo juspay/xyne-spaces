@@ -18,6 +18,13 @@ export function isMeetNotetakerCall(call: NotetakerCarrier | null | undefined): 
   return call?.callOrigin === CallOrigin.MEET_LINK;
 }
 
+/** A call sent by Meet link, or a calendar meeting whose room is a Meet. */
+export function isGoogleMeetCall(
+  call: (NotetakerCarrier & { roomLink?: string | null }) | null | undefined,
+): boolean {
+  return isMeetNotetakerCall(call) || looksLikeMeetingLink(call?.roomLink ?? '');
+}
+
 /**
  * The title a notetaker call shows until its AI title arrives: "Google Meet (abc-defg-hij)".
  * Null for any other call, and for one whose title is set.
