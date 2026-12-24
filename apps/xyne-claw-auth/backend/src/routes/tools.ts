@@ -9,15 +9,9 @@ import * as org from "../acl/policies/org.js";
 
 import { createLogger } from "../logger.js";
 import { isVisibleInOrg } from "../lib/connector-visibility.js";
-import { gatewayCatalogSource, gatewayToolSelectionKey } from "../mcpgateway/key-format.js";
-import { requiresGatewayToolApproval } from "../mcpgateway/tool-approval.js";
 const log = createLogger("tools");
 
 const router = Router();
-const DEFAULT_GATEWAY_TENANT = process.env.ALLOWED_TENANTS
-  ?.split(",")
-  .map((tenant) => tenant.trim())
-  .find((tenant) => tenant.length > 0);
 
 type CustomSubagentRow = {
   name: string;
@@ -99,10 +93,8 @@ export type IntegrationToolEntry = {
 export type Integration = {
   slug: string;
   label: string;
-  kind: "mcp" | "builtin" | "custom" | "gateway";
+  kind: "mcp" | "builtin" | "custom";
   connected: boolean;
-  /** Populated only for kind=="gateway". Lists every backendId registered under this serviceName. */
-  backendIds?: string[];
   readTools: IntegrationToolEntry[];
   writeTools: IntegrationToolEntry[];
   /** How many agents currently select tools from this integration — powers the
@@ -126,41 +118,6 @@ export type AvailableToolsCatalog = {
   integrations: Integration[];
 };
 
-// Single source of truth for the agent-config catalog. Used by /available
-// (which returns it as-is) and by /agents/suggest-tools (which feeds a
-// compressed form to the LLM). Don't fork — keep both surfaces in sync.
-type GatewayToolDescriptor = {
-  name: string;
-  description: string;
-  method?: string;
-  requiresApproval?: boolean;
-  isWriteTool?: boolean;
-};
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function parseGatewayTools(rawTools: unknown): GatewayToolDescriptor[] {
-  if (!Array.isArray(rawTools)) return [];
-  const parsed: GatewayToolDescriptor[] = [];
-  for (const entry of rawTools) {
-    if (!isRecord(entry) || typeof entry.name !== "string") continue;
-    parsed.push({
-      name: entry.name,
-      description: typeof entry.description === "string" ? entry.description : "",
-      ...(typeof entry.method === "string" ? { method: entry.method.toUpperCase() } : {}),
-      ...(typeof entry.requiresApproval === "boolean" ? { requiresApproval: entry.requiresApproval } : {}),
-      ...(typeof entry.isWriteTool === "boolean" ? { isWriteTool: entry.isWriteTool } : {}),
-    });
-  }
-  return parsed;
-}
-
-function gatewayDisplayLabel(serviceName: string, backendId: string): string {
-  return `${humanise(serviceName)} (${backendId})`;
-}
-
 /**
  * The catalog rows an org may see. The tool table is shared (keyed by source, no org): an MCP
  * tool of a server the org can't see (another org's custom connector) is left out.
@@ -176,9 +133,9 @@ export async function hiddenToolSources(orgId: string): Promise<Set<string>> {
   return new Set(servers.filter((server) => !isVisibleInOrg(server, orgId)).map((server) => `mcp:${server.type}`));
 }
 
-export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefined, orgId: string): Promise<AvailableToolsCatalog> {
-  const gatewayTenant = tenantUniqueId ?? DEFAULT_GATEWAY_TENANT;
-  const { SUBAGENT_DEFINITIONS } = await import("xyne-claw-shared");
+/** Org-visible tools for /available and /agents/suggest-tools. */
+export async function buildAvailableToolsCatalog(orgId: string): Promise<AvailableToolsCatalog> {
+  const { SUBAGENT_DEFINITIONS, parseToolsConfig } = await import("xyne-claw-shared");
 
   // Get MCP servers (available integrations): built-ins, and this org's approved custom connectors.
   const servers = (await prisma.mcpServer.findMany({ include: { custom: { select: { orgId: true, status: true } } }, orderBy: { name: "asc" } }))
@@ -302,7 +259,6 @@ export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefi
     }
 
     const integrations: Integration[] = [];
-    const gatewayIntegrationSlugsByService = new Map<string, string[]>();
 
     // 1) MCP-backed integrations (Slack, Jira, Airtable, ...). One card
     //    per registered server type — connected status comes from whether
@@ -382,84 +338,6 @@ export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefi
       });
     }
 
-    // 4) MCP Gateway services (service_registry). These are tenant-scoped and
-    // selectable like other integrations, but runtime execution is routed via
-    // gateway instead of local MCP adapters.
-    if (gatewayTenant) {
-      let gatewayRows = await prisma.serviceRegistry.findMany({
-        where: { tenantUniqueId: gatewayTenant },
-        select: {
-          serviceName: true,
-          backendId: true,
-          tools: true,
-        },
-        orderBy: [{ serviceName: "asc" }],
-      });
-
-      // Local-dev safety net: if the authenticated workspace tenant has no
-      // gateway rows but a default tenant is configured, fall back so the UI
-      // can still discover registered gateway tools.
-      if (
-        gatewayRows.length === 0
-        && tenantUniqueId
-        && DEFAULT_GATEWAY_TENANT
-        && tenantUniqueId !== DEFAULT_GATEWAY_TENANT
-        && process.env.NODE_ENV !== "production"
-      ) {
-        gatewayRows = await prisma.serviceRegistry.findMany({
-          where: { tenantUniqueId: DEFAULT_GATEWAY_TENANT },
-          select: {
-            serviceName: true,
-            backendId: true,
-            tools: true,
-          },
-          orderBy: [{ serviceName: "asc" }],
-        });
-        if (gatewayRows.length > 0) {
-          console.warn(
-            `[tools] using default gateway tenant (${DEFAULT_GATEWAY_TENANT}) as fallback for workspace tenant ${tenantUniqueId}`,
-          );
-        }
-      }
-
-      for (const row of gatewayRows) {
-        const source = gatewayCatalogSource(row.serviceName, row.backendId);
-        const slugsForService = gatewayIntegrationSlugsByService.get(row.serviceName) ?? [];
-        slugsForService.push(source);
-        gatewayIntegrationSlugsByService.set(row.serviceName, slugsForService);
-        const seenTools = new Set<string>();
-        const serviceTools = parseGatewayTools(row.tools).filter((tool) => {
-          if (seenTools.has(tool.name)) return false;
-          seenTools.add(tool.name);
-          return true;
-        });
-        const entries = serviceTools.map((tool) => ({
-          slug: gatewayToolSelectionKey(row.serviceName, row.backendId, tool.name),
-          name: tool.name,
-          description: tool.description,
-          riskLevel: classifyRisk(tool.name, requiresGatewayToolApproval(tool)),
-        } satisfies IntegrationToolEntry));
-
-        if (entries.length === 0) continue;
-
-        serverTools[source] = entries.map((entry) => ({
-          slug: entry.slug,
-          name: entry.name,
-        }));
-
-        integrations.push({
-          slug: source,
-          label: gatewayDisplayLabel(row.serviceName, row.backendId),
-          kind: "gateway",
-          backendIds: [row.backendId],
-          connected: true,
-          usageCount: 0,
-          readTools: entries.filter((e) => e.riskLevel === "read"),
-          writeTools: entries.filter((e) => e.riskLevel !== "read"),
-        });
-      }
-    }
-
     // Popularity: how many agents currently reference each integration, so the
     // picker can surface "most used by other agents" first. An agent references
     // an integration if its config.tools picks any of that integration's tool
@@ -474,7 +352,7 @@ export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefi
     const usage = new Map<string, number>();
     const agentConfigs = await prisma.agent.findMany({ where: { orgId }, select: { config: true } });
     for (const a of agentConfigs) {
-      const t = (a.config as { tools?: { custom?: string[]; direct?: string[]; subagents?: string[]; gateway?: string[] } } | null)?.tools;
+      const t = parseToolsConfig(a.config as Record<string, unknown> | null);
       if (!t) continue;
       const refs = new Set<string>();
       for (const s of [...(t.custom ?? []), ...(t.direct ?? [])]) {
@@ -484,14 +362,6 @@ export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefi
       for (const s of t.subagents ?? []) {
         const ig = subagentToIntegration.get(s);
         if (ig) refs.add(ig);
-      }
-      for (const s of t.gateway ?? []) {
-        const gatewaySlugs = gatewayIntegrationSlugsByService.get(s);
-        if (gatewaySlugs) {
-          for (const slug of gatewaySlugs) refs.add(slug);
-        } else {
-          refs.add(s);
-        }
       }
       for (const ig of refs) usage.set(ig, (usage.get(ig) ?? 0) + 1);
     }
@@ -510,8 +380,7 @@ router.get("/available", guard({ who: ["user"], check: org.member }), asyncHandl
   const orgId = isPerson(p) ? p.orgId : undefined;
   if (!orgId) throw badRequest("orgId is required");
 
-  const tenantUniqueId = (req as Request & { user?: { workspaceId?: string } }).user?.workspaceId;
-  const catalog = await buildAvailableToolsCatalog(tenantUniqueId, orgId);
+  const catalog = await buildAvailableToolsCatalog(orgId);
   ok(res, catalog);
 }));
 

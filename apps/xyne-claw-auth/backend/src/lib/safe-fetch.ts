@@ -11,7 +11,6 @@ import { CONFIG } from "../config.js";
 
 export {
   assertSafeOutboundUrl,
-  isAllowlistedPrivateOrigin,
   privateOrigins,
   safeFetch,
   SafeFetchError,

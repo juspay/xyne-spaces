@@ -1243,7 +1243,6 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
       "tools": {
         "custom": [],
         "direct": [],
-        "gateway": [],
         "subagents": [],
         "openPalette": "all",
         "callableAgents": []

@@ -7,6 +7,7 @@ import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { AutomationStatus } from '../automations/types/status';
 import { toDisplayFilename } from '@/utils/filename';
 import { buildAutomationMetadata, parseAutomationMetadata } from '../automations/types/workflow-adapter';
+import { prepareConfigJsonForSave } from '../automations/engine/webhook-step-encryption';
 import {
   UserType,
   ChannelRole,
@@ -16922,7 +16923,8 @@ export function createMutators(
             eventType,
             status: 'DRAFT',
             automationSeriesId: automationSeriesId ?? id,
-            context: configJson,
+            // A draft is stored as an active automation is: see prepareConfigJsonForSave.
+            context: prepareConfigJsonForSave(configJson, automationSeriesId ?? id),
             metadata: metadata,
             ticketId: null,
             workspaceId: ctx.workspaceId,
@@ -16965,7 +16967,9 @@ export function createMutators(
             updatedAt: timestamp,
             ...(name !== undefined && { workflowName: name }),
             ...(metadata !== undefined && { metadata }),
-            ...(configJson !== undefined && { context: configJson }),
+            ...(configJson !== undefined && {
+              context: prepareConfigJsonForSave(configJson, existing.automationSeriesId ?? existing.id),
+            }),
             ...(configJson !== undefined && eventType !== undefined && { eventType }),
           });
           logger.info(`[Mutator] automations.update OK id=${id}`);

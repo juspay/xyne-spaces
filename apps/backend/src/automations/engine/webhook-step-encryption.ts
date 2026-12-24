@@ -194,3 +194,19 @@ export function openStepSecretHeaders(
   }
   return out;
 }
+
+/**
+ * An automation's stored config (JSON text) with the secret header values of its webhook steps
+ * stored as `encryptWebhookStepHeaders` stores them. Text that is not a config is returned as it is.
+ */
+export function prepareConfigJsonForSave(configJson: string, seriesId: string): string {
+  let config: unknown;
+  try {
+    config = JSON.parse(configJson);
+  } catch {
+    return configJson;
+  }
+  if (!config || typeof config !== 'object') return configJson;
+  const changed = encryptWebhookStepHeaders((config as { steps?: unknown }).steps, seriesId);
+  return changed ? JSON.stringify(config) : configJson;
+}
