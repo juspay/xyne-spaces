@@ -40,7 +40,7 @@ const INCLUDE_TOOLS_SKILLS = {
   // layer (webhook.ts, agent-chat.ts, etc.) can forward each skill's
   // attached files to claw's /run payload. Without this nested include,
   // only SKILL.md content reaches the worker session and any tool needing
-  // a sibling file off the skill dir (e.g. fill-pdf-form looking for
+  // a sibling file off the skill dir (e.g. sandbox-copy-in of
   // cam-templates/template.pdf) gets ENOENT.
   skills: { include: { skill: { include: { files: true } } } },
   // Knowledge Base grants — opaque foreign ids into the spaces backend. We
