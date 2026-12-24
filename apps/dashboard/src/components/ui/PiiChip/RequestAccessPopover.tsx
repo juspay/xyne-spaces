@@ -217,7 +217,7 @@ export function RequestAccessPopover({ token, onDone }: RequestAccessPopoverProp
           aria-busy={checking}
           // The label stays as it is while the backend is asked: the answer comes in a moment, and
           // a second wording in between only reads as a flicker. The control dims instead.
-          className={`cursor-pointer rounded text-[0.92em] text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${checking ? 'opacity-60' : ''}`}
+          className={`cursor-pointer rounded text-[0.92em] text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${checking ? 'opacity-60' : ''}`}
           onClick={(event): void => {
             // The row or link behind must not get this click, nor follow its default action.
             // Radix skips its own toggle once the default is prevented, so it is done here.

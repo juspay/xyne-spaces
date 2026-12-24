@@ -16,17 +16,16 @@ interface SocialMediaReplyComposerProps {
   trackingCategory: string;
 }
 
+/**
+ * The text of a stored draft, for the plain textarea: line breaks kept, tags gone, entities read
+ * once. The HTML parser does this (nothing in it runs), where a chain of replacements can leave a
+ * tag behind or decode `&amp;lt;` twice. A hidden-value token becomes its placeholder (`[PHONE]`).
+ */
 function toPlainText(value: string): string {
-  // A hidden-value token becomes its placeholder (`[PHONE]`).
-  return stripDlpTokens(value)
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .trim();
+  const doc = new DOMParser().parseFromString(stripDlpTokens(value), 'text/html');
+  doc.querySelectorAll('br').forEach(lineBreak => lineBreak.replaceWith('\n'));
+  doc.querySelectorAll('p').forEach(paragraph => paragraph.append('\n'));
+  return (doc.body.textContent ?? '').replace(/\u00a0/g, ' ').trim();
 }
 
 export const SocialMediaReplyComposer = ({
