@@ -10,7 +10,9 @@ import { createHash, createPrivateKey, createPublicKey, randomBytes, sign, timin
  *
  * The header is `v1.<caller>.<time in ms>.<nonce>.<SHA-256 of the body, hex>.<signature>`. The signature covers the
  * caller, the method, the path, the time, the nonce and that hash, so it is good for that one request only: it is
- * refused once it is older than MAX_AGE_MS, and a second time within that window.
+ * refused once it is older than MAX_AGE_MS, and a second time within that window by the process that saw it first.
+ * Seen nonces are kept in the memory of each process, not shared: another replica, or this one after a restart, takes
+ * the same header again until it is older than MAX_AGE_MS.
  *
  * The hash travels in the header so the signature is checked before the body is read (a request that is not a listed
  * caller's is refused without holding its body); the body is then compared with the hash.
@@ -139,7 +141,7 @@ export interface RequestVerifier {
 }
 
 export function createRequestVerifier(callers: Map<string, CallerEntry>, now: () => number = Date.now): RequestVerifier {
-  /** Nonce -> when it stops mattering. Insertion order is time order, so the oldest are first. */
+  /** Nonce -> when it stops mattering, for this process only. Insertion order is time order, so the oldest are first. */
   const seen = new Map<string, number>();
 
   function forget(time: number): void {
