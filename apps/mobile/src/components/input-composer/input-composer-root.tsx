@@ -341,9 +341,11 @@ const RootComponent = ({
 
   const commitText = useCallback(
     (next: string): void => {
+      // The input reports a draft it was just given back as well; only a change is an edit.
+      const isEdit = next !== textRef.current;
       textRef.current = next;
       plainTextSyncedRef.current = true;
-      scheduleDraftPersist();
+      if (isEdit) scheduleDraftPersist();
       syncSendUi();
     },
     [scheduleDraftPersist, syncSendUi],
