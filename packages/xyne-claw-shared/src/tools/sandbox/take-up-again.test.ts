@@ -36,6 +36,7 @@ beforeEach(() => {
   conversation += 1;
   signer.pushAnswer = () => ({ mayPush: true });
   router.stdoutFor = null;
+  router.starting = false;
 });
 
 async function newProcess() {
@@ -165,6 +166,7 @@ it.each([["none", false], ["", true]])("a sandbox with less time left than a lon
   try {
     const again = await setUpAgain(await newProcess());
     expect(again.sessionId === sessionId).toBe(kept);
+    if (!kept) expect(again.note).toMatch(new RegExp(`${sessionId}.*ignored files and running jobs were not carried over.*reached by its id`));
     if (kept) expect(again.note).toMatch(/ends at .* in 1(49|50) minutes.*push before then/);
   } finally {
     vi.useRealTimers();
@@ -218,15 +220,19 @@ it("a branch rewritten on origin is taken, unless the sandbox added to it: then 
 }, 30_000);
 
 it("a new branch is cut from the sandbox's own commits on its base, but from origin's default branch", async () => {
-  const { commit, checkout, log } = await clone();
+  const { sh, commit, checkout, log, work } = await clone();
   checkout("dev");
   commit("app", "mine");
   checkout("feature", "dev");
   expect(log("feature")).toEqual(["mine", "one"]);
   checkout("main");
   commit("app", "stray");
-  checkout("other-feature", "main");
+  const stray = sh("cd app && git rev-parse --short HEAD");
+  sh("cd app && git push -q origin dev feature");
+  expect(checkout("other-feature", "main")).toEqual([`saved main refs/claw/dropped/main-${stray}`]);
   expect(log("other-feature")).toEqual(["one"]);
+  expect(log(`refs/claw/dropped/main-${stray}`)).toEqual(["stray", "one"]);
+  expect(work()).toBe("");
 }, 30_000);
 
 it("knows whether a sandbox holds work that origin doesn't have", async () => {
@@ -240,6 +246,10 @@ it("knows whether a sandbox holds work that origin doesn't have", async () => {
   expect(work()).toBe("");
   sh("cd app && git push -q origin feature");
   expect(work()).toBe("none");
+  sh("cd app && git worktree add -q --detach ../tree");
+  expect(work()).toBe("none");
+  sh("touch tree/new");
+  expect(work()).toBe("");
 }, 30_000);
 
 it("a new sandbox in place of a dead one says that the work in it is lost", async () => {
@@ -259,4 +269,33 @@ it("a new sandbox in place of a dead one says that the work in it is lost", asyn
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }
+}, 30_000);
+
+it("a sandbox that is still starting is waited for before it is used, and its setup is done", async () => {
+  const { sessionId } = JSON.parse(await (await newProcess()).sandboxCreate.execute({}, chat()));
+  sandboxSays("missing", "none");
+  router.starting = true;
+  const again = setUpAgain(await newProcess());
+  expect(await Promise.race([again, new Promise((r) => setTimeout(() => r("waiting"), 5_000))])).toBe("waiting");
+  router.starting = false;
+  expect(await again).toMatchObject({ sessionId, stepsStarted: true });
+}, 30_000);
+
+it("a sandbox that never started is replaced without a word on lost work", async () => {
+  const { sessionId } = JSON.parse(await (await newProcess()).sandboxCreate.execute({}, chat()));
+  const tools = await newProcess();
+  const { Session } = await import("@xyne/kata-sdk");
+  vi.spyOn(Session.prototype, "waitUntilReady").mockRejectedValue(new Error("Timed out"));
+  const again = JSON.parse(await tools.sandboxCreate.execute({}, chat()));
+  expect(again.sessionId).not.toBe(sessionId);
+  expect(again.note).toBe(`The conversation's previous sandbox ${sessionId} didn't start in time.`);
+});
+
+it("a setup whose state can't be read is not taken for a finished one", async () => {
+  const tools = await newProcess();
+  await tools.sandboxCreate.execute({}, chat());
+  router.starting = true;
+  const jobs = router.jobs.length;
+  expect(await tools.sandboxRepoSetup.execute({ write: true, branchName: "feature" }, chat())).toContain("how far its setup got is unknown");
+  expect(router.jobs.length).toBe(jobs);
 }, 30_000);
