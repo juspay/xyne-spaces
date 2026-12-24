@@ -118,7 +118,6 @@ vi.mock("../surfaces/spaces/client.js", () => ({
     state.cards.push(body);
   }),
 }));
-vi.mock("../mcp/adapters/fleet-stats.js", () => ({ normalizeError: (e: string) => e }));
 vi.mock("../lib/reveal-answer.js", () => ({ revealAnswerKeepFiles: (_req: unknown, _res: unknown, next: () => void) => next() }));
 // Agent visibility is acl/policies/agent.ts's (its relation filters are beyond the testkit).
 vi.mock("../acl/policies/agent.js", () => {

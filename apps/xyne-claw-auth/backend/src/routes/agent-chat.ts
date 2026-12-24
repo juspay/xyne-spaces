@@ -470,7 +470,6 @@ async function persistAssistantResult(args: {
   status: "completed" | "failed" | "cancelled";
   orgId: string;
   attachments?: CallbackAttachment[];
-  toolInvocations?: unknown;
   sessionId?: string;
   /** Branching: when set, UPDATE this pre-created assistant placeholder row
    *  instead of creating a new one. The placeholder is reserved at /chat
@@ -2496,13 +2495,12 @@ function turnAnswer(body: Record<string, unknown>): string | undefined {
 /** `body` is the result as delivered: every reader takes it; the stores take `stored`. */
 async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun, stored: Record<string, unknown>, body: Record<string, unknown>): Promise<void> {
   const { slug, convId, callbackId } = at;
-  const { status, error, pendingActions, sessionId, toolsUsed, toolInvocations, attachments, provider, model, fastMode } = body as {
+  const { status, error, pendingActions, sessionId, toolsUsed, attachments, provider, model, fastMode } = body as {
     status?: string;
     error?: string;
     pendingActions?: Array<Record<string, unknown>>;
     sessionId?: string;
     toolsUsed?: string[];
-    toolInvocations?: unknown;
     tokenUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
     attachments?: CallbackAttachment[];
     provider?: string;
@@ -2599,7 +2597,6 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
         status: finalStatus,
         ...(at.workspaceId ? { workspaceId: at.workspaceId } : {}),
         ...(attachments?.length ? { attachments } : {}),
-        ...(toolInvocations !== undefined ? { toolInvocations } : {}),
         ...(sessionId ? { sessionId } : {}),
         ...(chatMessageId ? { assistantMessageId: chatMessageId } : {}),
         ...(provider ? { runProvider: provider } : {}),

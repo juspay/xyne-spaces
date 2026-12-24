@@ -1287,7 +1287,7 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
     agentRunRepository.finalize(payload.sessionId, {
       status,
       result: stored.result ?? null,
-      error: errorClass,
+      error: payload.error ?? null,
       ...(payload.provider !== undefined ? { provider: payload.provider } : {}),
       ...(payload.model !== undefined ? { model: payload.model } : {}),
       ...(payload.toolsUsed ? { toolsUsed: payload.toolsUsed } : {}),

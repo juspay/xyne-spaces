@@ -45,6 +45,7 @@ import { dispatchLocalHarnessRun, pinnedModelForProvider, resolveLocalHarnessTar
 import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/mcp/mention-transform";
 import { type RunDispatchResult } from "../lib/dispatch-run.js";
 import { startRun, type StartRunResult } from "../lib/start-run.js";
+import { sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
 import { dataPlaneRunFor, hasPasskey, heldOwnerOfRun, runInputMarkers, sealHeld } from "../lib/data-plane.js";
 import { rememberRunClawUserToken, takeEventClawUserToken } from "../lib/spaces-request-auth.js";
 import { keepApprovalRetry, RUN_APPROVAL_REQUIRED, runApprovalNotice, type ApprovalRetry } from "../lib/approval-retry.js";
@@ -2413,8 +2414,7 @@ async function handleAutomationWebhookAs(
     res.status(400).json({ success: false, error: "orgId is required" });
     return;
   }
-  const clawUserId = AGENT_RUN_USER;
-  const senderDisplayName = "Automation";
+  const runConversationId = agentRunConversationId(sessionId!);
   const agent = await agentRepository.findBySlug(agentSlug, automationOrgId);
   if (!agent) {
     clog.warn(
@@ -2502,7 +2502,7 @@ async function handleAutomationWebhookAs(
   // queued replay arrives with them already).
   try {
     const sealed = await sealHeld(
-      { orgId: agent.orgId, userId: AGENT_RUN_USER, agentId: agent.id, conversationId: agentRunConversationId(sessionId!) },
+      { orgId: agent.orgId, userId: AGENT_RUN_USER, agentId: agent.id, conversationId: runConversationId },
       [task!, context ?? ""],
       "held",
     );
@@ -2545,13 +2545,13 @@ async function handleAutomationWebhookAs(
         conversationId: payload.conversationId,
         channelId: payload.channelId ?? "",
         ...(payload.channelName ? { channelName: payload.channelName } : {}),
-        userId: clawUserId,
+        userId: AGENT_RUN_USER,
         agentSlug,
         orgId: agent.orgId,
         ...(payload.workspaceId ? { workspaceId: payload.workspaceId } : {}),
         task: task!,
         eventType: "automation",
-        runConversationId: agentRunConversationId(sessionId!),
+        runConversationId,
         ...(context ? { context } : {}),
         resultForwardUrl: callbackUrl!,
         resolveMentions: true,
@@ -2577,8 +2577,8 @@ async function handleAutomationWebhookAs(
   if (interpose) {
     const sessionContext: SessionContext = {
       mentionedUserId: automationBotUserId,
-      senderId: clawUserId,
-      senderName: senderDisplayName,
+      senderId: AGENT_RUN_USER,
+      senderName: "Automation",
       // conversationId/channelId may be absent for new-conversation automations.
       // The resolve-and-forward path doesn't read them; default to "" so the
       // typed context stays valid.
@@ -2663,7 +2663,7 @@ async function handleAutomationWebhookAs(
   const resultToken = interpose
     ? mintSessionToken({
         sessionId: sessionId!,
-        userId: clawUserId,
+        userId: AGENT_RUN_USER,
         agentSlug,
         ...(agent.spacesAppId ? { spacesAppId: agent.spacesAppId } : {}),
         orgId: agent.orgId,
@@ -2752,7 +2752,7 @@ async function handleAutomationWebhookAs(
         agentSlug,
         orgId: agent.orgId,
         task,
-        userId: clawUserId,
+        userId: AGENT_RUN_USER,
         eventType: "automation",
         // SDLC callers are callback-driven and only need the accepted session
         // id here. Without detached mode this request enters the SSE bridge,
@@ -2773,14 +2773,14 @@ async function handleAutomationWebhookAs(
         ...(context ? { context } : {}),
         // The agent's own run gets its own conversation: the Spaces thread's history is the
         // people's who mentioned the agent there, sealed for them.
-        conversationId: agentRunConversationId(sessionId!),
+        conversationId: runConversationId,
         ...(payload.channelId ? { channelId: payload.channelId } : {}),
         ...(payload.workspaceId ? { workspaceId: payload.workspaceId } : {}),
         progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
       },
       // A desk canvas's run: its row binds the canvas (acl/policies/runtime.ts canvasRun), since an
       // agent's own run is moved to a conversation of its own above.
-      { userId: clawUserId, ...(deskCanvasOf(payload.conversationId) ? { canvasConversationId: payload.conversationId! } : {}) },
+      { userId: AGENT_RUN_USER, ...(deskCanvasOf(payload.conversationId) ? { canvasConversationId: payload.conversationId! } : {}) },
     );
   } catch (err) {
     clog.error(
@@ -2833,10 +2833,10 @@ async function handleAutomationWebhookAs(
   // automation engine, which owns its own retry; we deliberately don't layer on.
   if (interpose && status >= 200 && status < 300) {
     const recoveryPayload = {
-      userId: clawUserId,
+      userId: AGENT_RUN_USER,
       task: task!,
       // The run's own conversation, where its text is sealed: a retry stays in it.
-      conversationId: agentRunConversationId(sessionId!),
+      conversationId: runConversationId,
       agentSlug,
       orgId: agent.orgId,
       eventType: "automation",
@@ -2857,8 +2857,8 @@ async function handleAutomationWebhookAs(
     };
     const recoveryCtx: RecoverySessionContext = {
       mentionedUserId: automationBotUserId,
-      senderId: clawUserId,
-      senderName: senderDisplayName,
+      senderId: AGENT_RUN_USER,
+      senderName: "Automation",
       channelId: payload.channelId ?? "",
       channelName: payload.channelName ?? payload.channelId ?? "",
       conversationId: payload.conversationId ?? "",
@@ -3106,6 +3106,39 @@ async function publishThreadArtifactShare(
   } catch (err) {
     clog.warn(`[webhook/result] design share publish failed (non-fatal): ${errMsg(err)}`);
   }
+}
+
+/**
+ * The run's answer as the conversation's next assistant message, chained so a chat follow-up resumes
+ * this run's pi session, with the files it made (the chat reads chat_attachments). The write is not awaited.
+ */
+async function saveAssistantTurn(
+  ctx: SessionContext,
+  sessionId: string,
+  runOwnerId: string,
+  stored: { result?: string | undefined; reasoning?: string | undefined },
+  attachments: RunAttachment[] | undefined,
+): Promise<void> {
+  const { conversationId, agentSlug, agentOrgId } = ctx;
+  if (!stored.result?.trim() || !conversationId || !agentSlug || !agentOrgId) return;
+  const parentId = await chatMessageRepository.latestMessageId(conversationId, agentSlug).catch(() => null);
+  chatMessageRepository.create({
+    conversationId,
+    agentSlug,
+    userId: runOwnerId,
+    orgId: agentOrgId,
+    ...(parentId ? { parentId } : {}),
+    role: "assistant",
+    content: stored.result,
+    status: "completed",
+    ...(stored.reasoning ? { reasoning: stored.reasoning } : {}),
+  })
+    .then(async (msg) => {
+      const created = await persistCallbackAttachments(msg.id, runOwnerId, attachments);
+      const command = (await runInputMarkers(sessionId))?.command ?? null;
+      await publishThreadArtifactShare(ctx, await ingestDeliveredFiles(ctx, runOwnerId, msg.id, created, command), command);
+    })
+    .catch((e) => clog.warn("Failed to save assistant ChatMessage", { error: errMsg(e) }));
 }
 
 router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), guard(session.RUN_SESSION_BODY), revealAnswerKeepFiles, async (req: Request, res: Response) => {
@@ -4036,31 +4069,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   // result to the caller instead of posting a bot DM. No placeholder was posted
   // (suppressed at dispatch), so nothing to clean up.
   if (ctx.resultForwardUrl) {
-    if (stored.result?.trim() && ctx.conversationId && ctx.agentSlug && ctx.agentOrgId) {
-      const parentId = await chatMessageRepository.latestMessageId(ctx.conversationId, ctx.agentSlug).catch(() => null);
-      chatMessageRepository.create({
-        conversationId: ctx.conversationId,
-        agentSlug: ctx.agentSlug,
-        userId: runOwnerId,
-        orgId: ctx.agentOrgId,
-        ...(parentId ? { parentId } : {}),
-        role: "assistant",
-        content: stored.result,
-        status: "completed",
-        ...(stored.reasoning ? { reasoning: stored.reasoning } : {}),
-      })
-        // Files the agent produced must land in chat_attachments too — the
-        // run-stream (interactive chat) path persists them, but this branch
-        // silently dropped them, so pipeline/automation runs never showed
-        // their reports as attachments.
-        .then(async (msg) => ({ msg, created: await persistCallbackAttachments(msg.id, runOwnerId, payload.attachments) }))
-        .then(async ({ msg, created }) => {
-          const command = (await runInputMarkers(sessionId))?.command ?? null;
-          const delivered = await ingestDeliveredFiles(ctx, runOwnerId, msg.id, created, command);
-          await publishThreadArtifactShare(ctx, delivered, command);
-        })
-        .catch((e) => log.warn("Failed to save assistant ChatMessage", { error: errMsg(e) }));
-    }
+    await saveAssistantTurn(ctx, sessionId, runOwnerId, stored, payload.attachments);
     // Automation reply: resolve the agent's plain `@Name` mentions into
     // clickable/notifying Spaces mentions before forwarding, so the
     // downstream REPLY_ON_MESSAGE posts a real tag rather than dead text.
@@ -4125,32 +4134,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   }
 
   // Persist the assistant response as a ChatMessage (transcript) — fire-and-forget
-  if (stored.result?.trim() && ctx.conversationId && ctx.agentSlug && ctx.agentOrgId) {
-    // Same chaining as the forward branch above — keeps the tree linear so a
-    // follow-up in chat resumes THIS run's pi session instead of branching.
-    const parentId = await chatMessageRepository.latestMessageId(ctx.conversationId, ctx.agentSlug).catch(() => null);
-    chatMessageRepository.create({
-      conversationId: ctx.conversationId,
-      agentSlug: ctx.agentSlug,
-      userId: runOwnerId,
-      orgId: ctx.agentOrgId,
-      ...(parentId ? { parentId } : {}),
-      role: "assistant",
-      content: stored.result,
-      status: "completed",
-      ...(stored.reasoning ? { reasoning: stored.reasoning } : {}),
-    })
-      // Same as the forward branch: keep agent-produced files on the
-      // transcript row (Spaces gets them as posted files, but the claw chat
-      // UI reads chat_attachments).
-      .then(async (msg) => ({ msg, created: await persistCallbackAttachments(msg.id, runOwnerId, payload.attachments) }))
-      .then(async ({ msg, created }) => {
-        const command = (await runInputMarkers(sessionId))?.command ?? null;
-        const delivered = await ingestDeliveredFiles(ctx, runOwnerId, msg.id, created, command);
-        await publishThreadArtifactShare(ctx, delivered, command);
-      })
-      .catch((e) => log.warn("Failed to save assistant ChatMessage", { error: errMsg(e) }));
-  }
+  await saveAssistantTurn(ctx, sessionId, runOwnerId, stored, payload.attachments);
 
   // ── Plan mode Turn 1: post the plan card and short-circuit ──
   // claw's propose-plan terminal tool ends the turn with an EMPTY result plus a
@@ -4915,7 +4899,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
 
           const taskTemplate = selected.edge.taskTemplate ?? selected.nextNode.taskTemplate ?? "{{result}}";
           const interpolatedTask = interpolateChainTask(taskTemplate, {
-            result: storedResultText.slice(0, 4000),
+            result: sliceOutsideMarkers(storedResultText, 0, 4000),
             agentSlug: ctx.agentSlug,
             channelId: ctx.channelId,
             conversationId: ctx.conversationId,

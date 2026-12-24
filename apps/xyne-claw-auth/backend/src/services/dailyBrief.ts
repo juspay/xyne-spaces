@@ -303,11 +303,7 @@ async function generateBriefAsUser(userId: string, opts: GenerateBriefOptions): 
         `[daily-brief] run for ${userId} finished without a dailyBrief payload (lastEvent=${streamResult.lastEventName}, error=${streamResult.errorReason ?? "none"})`,
       );
       await generatedContentRepository.markFailed(userId, DAILY_BRIEF_KIND, dateBucket);
-      await closeBriefTurn(
-        "failed",
-        "The brief run finished without producing a brief. Please try regenerating it.",
-        stored,
-      );
+      await closeBriefTurn("failed", PLATFORM_TEXT.runFailed, stored, "The brief run finished without producing a brief");
       recordDailyBriefGenerated(trigger, "failed", Date.now() - startedAt, attempt);
       return null;
     }

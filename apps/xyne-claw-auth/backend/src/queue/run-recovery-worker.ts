@@ -10,8 +10,8 @@ import { systemNote } from "../lib/notice-format.js";
 import { createLogger } from "../logger.js";
 import { isRunWaitingInQueue } from "./run-execution-queue.js";
 import type { BotRef } from "../lib/spaces-bot.js";
-import { runInputMarkers, type SpacesHistoryRequest } from "../lib/data-plane.js";
-import { isRefsOnly } from "xyne-claw-shared/text-refs";
+import type { SpacesHistoryRequest } from "../lib/data-plane.js";
+import { withRunMarkers } from "../lib/session-context.js";
 import { runFor } from "../lib/run-control.js";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { runAs, type Principal } from "../acl/principal.js";
@@ -889,23 +889,6 @@ export async function closeRunRecoveryWorker(): Promise<void> {
   }
 }
 
-async function withRunMarkers(
-  sessionId: string,
-  dispatchPayload: RecoveryDispatchPayload,
-  sessionContext: RecoverySessionContext,
-): Promise<{ dispatchPayload: RecoveryDispatchPayload; sessionContext: RecoverySessionContext }> {
-  const plain = (t: string | undefined) => t !== undefined && !isRefsOnly(t);
-  if (![dispatchPayload.task, dispatchPayload.context, sessionContext.task].some(plain)) return { dispatchPayload, sessionContext };
-  const markers = await runInputMarkers(sessionId);
-  if (!markers) throw new Error(`session ${sessionId} has plain text and no stored run to take its markers from`);
-  const { context, ...rest } = dispatchPayload;
-  const marked = plain(context) ? markers.context : context;
-  return {
-    dispatchPayload: { ...rest, task: plain(rest.task) ? markers.task : rest.task, ...(marked ? { context: marked } : {}) },
-    sessionContext: { ...sessionContext, task: plain(sessionContext.task) ? markers.task : sessionContext.task },
-  };
-}
-
 export async function registerRunRecovery(params: {
   rootSessionId: string;
   maxRetries: number;
@@ -915,7 +898,8 @@ export async function registerRunRecovery(params: {
   sessionContext: RecoverySessionContext;
 }): Promise<void> {
   // Redis holds the run's own markers, never its text: a retry starts again with them.
-  const { dispatchPayload, sessionContext } = await withRunMarkers(params.rootSessionId, params.dispatchPayload, params.sessionContext);
+  const dispatchPayload = await withRunMarkers(params.rootSessionId, params.dispatchPayload);
+  const sessionContext = await withRunMarkers(params.rootSessionId, params.sessionContext);
   const state: RunRecoveryState = {
     rootSessionId: params.rootSessionId,
     activeSessionId: params.rootSessionId,

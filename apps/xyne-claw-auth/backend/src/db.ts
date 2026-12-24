@@ -131,7 +131,7 @@ export const RUN_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, R
   ArtifactComment: { body: refs, anchor: (v) => nothing(v) || (isObject(v) && refs(v["quote"])) },
 };
 
-export const RUN_ERROR_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+const RUN_ERROR_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   AgentRun: ["error", "lastRetryReason"],
   ScheduledJobRun: ["error"],
   ArtifactAppAgentRun: ["error"],

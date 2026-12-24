@@ -3016,7 +3016,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
     // a clean failed/cancelled turn. The reason is logged (below) for triage.
     const terminalStatus = sawCancelled ? "cancelled" : "failed";
     const technicalReason = consumeResult.errorReason
-      ?? "Claw SSE stream ended without a done frame";
+      ?? PLATFORM_TEXT.noDoneFrame;
     const userFacingError = sawCancelled ? PLATFORM_TEXT.requestCancelled : PLATFORM_TEXT.interrupted;
 
     // One structured line to disambiguate deploy-SIGKILL vs OOM vs idle-timeout

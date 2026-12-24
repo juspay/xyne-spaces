@@ -78,12 +78,12 @@ function oneLine(text: string, max: number): string {
 }
 
 /** The label as a bot may post it: a sealed label's marker is refused, so the card names the job by a constant. */
-export function postableLabel(label: string | null | undefined): string | undefined {
+function postableLabel(label: string | null | undefined): string | undefined {
   const text = label?.trim();
   return text && !isTextMarker(text) ? text : undefined;
 }
 
-export function jobCardName(job: Pick<JobCardJob, "label">): string {
+function jobCardName(job: Pick<JobCardJob, "label">): string {
   const label = postableLabel(job.label);
   return label ? oneLine(label, 80) : "Scheduled job";
 }

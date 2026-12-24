@@ -26,7 +26,7 @@ import { randomUUID } from "node:crypto";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
-import { PLATFORM_TEXT, sealedTurnMessage } from "./transit.js";
+import { isPlatformText, PLATFORM_TEXT, sealedTurnMessage } from "./transit.js";
 import { runErrorClass } from "./run-error-class.js";
 
 const log = createLogger("chat-run-record");
@@ -286,10 +286,8 @@ export function finalTurnFields(args: {
   return { parts: null, ...(reasoning ? { reasoning } : {}) };
 }
 
-const PLATFORM_NOTICES = new Set<string>(Object.values(PLATFORM_TEXT));
-
 /** A failed turn's answer for its error: the notice for a known one (a code or a notice), else `fallback`. */
 export function widgetErrorContent(error: unknown, fallback: string): string {
   if (error === "session_locked" || error === "sessionLocked") return PLATFORM_TEXT.sessionLocked;
-  return sealedTurnMessage(error) ?? (typeof error === "string" && PLATFORM_NOTICES.has(error) ? error : fallback);
+  return sealedTurnMessage(error) ?? (typeof error === "string" && isPlatformText(error) ? error : fallback);
 }

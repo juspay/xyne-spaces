@@ -357,15 +357,18 @@ export async function clearPlanExecMeta(conversationId: string, agentSlug: strin
 }
 
 /**
- * `ctx` with its `task` and `rootTask` as markers: a plain one becomes the run's own task marker.
- * Throws when it is plain and the session has no stored run to take a marker from.
+ * `ctx` with its `task`, `rootTask` and `context` as markers: a plain one becomes the run's own marker.
+ * Throws when one is plain and the session has no stored run to take a marker from.
  */
-export async function withRunMarkers<T extends { task?: string | undefined; rootTask?: string | undefined }>(sessionId: string, ctx: T): Promise<T> {
+export async function withRunMarkers<T extends { task?: string | undefined; rootTask?: string | undefined; context?: string }>(sessionId: string, ctx: T): Promise<T> {
   const plain = (t: string | undefined) => t !== undefined && !isRefsOnly(t);
-  if (!plain(ctx.task) && !plain(ctx.rootTask)) return ctx;
-  const task = (await runInputMarkers(sessionId))?.task;
-  if (!task) throw new Error(`session ${sessionId} has plain task text and no stored run to take its marker from`);
-  return { ...ctx, ...(plain(ctx.task) ? { task } : {}), ...(plain(ctx.rootTask) ? { rootTask: task } : {}) };
+  if (![ctx.task, ctx.rootTask, ctx.context].some(plain)) return ctx;
+  const markers = await runInputMarkers(sessionId);
+  if (!markers) throw new Error(`session ${sessionId} has plain text and no stored run to take its markers from`);
+  const { task, context } = markers;
+  const marked = { ...ctx, ...(plain(ctx.task) ? { task } : {}), ...(plain(ctx.rootTask) ? { rootTask: task } : {}), ...(plain(ctx.context) && context ? { context } : {}) };
+  if (plain(marked.context)) delete marked.context;
+  return marked;
 }
 
 /**

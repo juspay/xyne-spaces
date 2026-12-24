@@ -110,7 +110,7 @@ export async function resolveSkillUpdateRequest(
 }
 
 /** The reject body: the reviewer's note sealed here for the request, so claw-auth stores only its marker. */
-const sealedNote = (requestId: string, note: string | undefined): Promise<{ note?: string }> =>
+export const sealedNote = (requestId: string, note: string | undefined): Promise<{ note?: string }> =>
   withSealedClawTexts<{ note?: string }>(note ? { note } : {}, {
     note: ['request-note', { requestId }],
   });
