@@ -19,7 +19,7 @@ import { config } from '@/config/env';
 import { isKmsEnabled } from '@/config/kmsSecrets';
 import { livekitDirect } from '@/services/encryption/livekitDirect';
 import { getEncryptionProvider } from '@/services/encryption/provider';
-import type { LivekitOperation, SealEventTarget } from '@/services/encryption/types';
+import type { LivekitOperation, SealEventInput, SealEventTarget } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
 import { recordApiEgress } from '@/services/otel/apiMetrics';
 
@@ -213,9 +213,11 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
 
 /**
  * A LiveKit operation, done with our LiveKit API key pair. An `api` call's answer comes back as
- * sendExternal's.
+ * sendExternal's; any other's is a LivekitAnswer.
  *
- * - Gateway on: the gateway does it; this process holds the pair only as ciphertext.
+ * - Gateway on: the encryption service opens the pair, which this process holds only as ciphertext, and
+ *   signs. An `api` call comes back sealed and the gateway sends it, as any request; a token or a
+ *   webhook check is the encryption service's own answer and never reaches the gateway.
  * - Gateway off and encryption off (local, the public build): done here, with the plain pair.
  * - Gateway off but encryption on, or the pair is KMS ciphertext: it fails. It never falls back to
  *   signing here.
@@ -238,12 +240,18 @@ export async function sendLivekit(
       ok = answer.status < 400;
       return { ...answer, viaGateway: false };
     }
-    const { sealed } = await getEncryptionProvider().sealEvent({
+    const event: SealEventInput = {
       proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
       target: { type: 'livekit', apiKey: config.livekit.apiKey, apiSecret: config.livekit.apiSecret, operation },
       body: externalBody(body ?? {}),
       ...(workspaceId ? { workspaceId } : {}),
-    });
+    };
+    if (operation.type !== 'api') {
+      const answer = await getEncryptionProvider().answerLivekit(event);
+      ok = true;
+      return { status: 200, body: answer, viaGateway: false };
+    }
+    const { sealed } = await getEncryptionProvider().sealEvent(event);
     const response = await deliver(sealed, name, 'livekit', signal);
     ok = response.status < 400;
     return response;

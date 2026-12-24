@@ -922,6 +922,37 @@ export const jsonMergeTemplate = declareComposeTemplate({
   inputs: z.object({ json: unreadableString().nullable(), patch: z.record(z.string(), z.json()) }),
 });
 
+/**
+ * LiveKit work that needs a token of ours: a server API call, a person's (or the Meet bot's) token for
+ * one room, or the call agent's to register as a worker. `canPublishSources` as LiveKit names them;
+ * absent: all, empty: none.
+ */
+export const livekitClaimsOperationSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('api'), service: z.string(), method: z.string(), timeoutSecs: z.number().optional() }),
+  z.strictObject({
+    type: z.literal('join-token'),
+    room: z.string(),
+    identity: z.string(),
+    name: z.string().optional(),
+    metadata: z.string().optional(),
+    ttlSecs: z.number(),
+    canPublishSources: z.array(z.string()).optional(),
+  }),
+  z.strictObject({ type: z.literal('agent-token') }),
+]);
+
+export type LivekitClaimsOperation = z.output<typeof livekitClaimsOperationSchema>;
+
+/**
+ * What a LiveKit token may allow, as JSON `{ claims, ttlSecs, path? }` (@xyne/transform livekitClaims).
+ * Asked for by the encryption service itself (seal-event, target livekit), which signs the claims with
+ * our key pair; the pair is never an input. `body`: an `api` operation's request JSON.
+ */
+export const livekitClaimsTemplate = declareComposeTemplate({
+  name: 'livekitClaims',
+  inputs: z.object({ operation: livekitClaimsOperationSchema, body: z.string().optional() }),
+});
+
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
   linkPreview: linkPreviewTemplate,
@@ -982,6 +1013,7 @@ export const COMPOSE_TEMPLATES = {
   mailMime: mailMimeTemplate,
   gmailMessageText: gmailMessageTextTemplate,
   jsonMerge: jsonMergeTemplate,
+  livekitClaims: livekitClaimsTemplate,
   // the indexing orchestrator's search documents (indexingTemplates.ts)
   vespaMessageText: vespaMessageTextTemplate,
   vespaMessageLinks: vespaMessageLinksTemplate,

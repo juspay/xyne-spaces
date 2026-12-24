@@ -20,6 +20,7 @@ import { extractFlowJSONFromHtml, resolveMentionsFromHtml } from './utils/appCom
 import { buildAppFlowMessage } from './utils/appFlowMessage.js';
 import { RADAR_EDITOR_HTML, RADAR_THREAD_PREVIEW_CHARS, applySteps, appsStyleContent, asStored, escapeHtmlText, isStrippedControl, joinMailText, slackStyleContent, stripJoinedHtmlText, summaryReplyPoints, text } from './utils/composeHelpers.js';
 import { applyCustomEmojis, type CustomEmojiRef } from './utils/customEmoji.js';
+import { livekitClaims } from './utils/livekitClaims.js';
 import { fillPriorityPrompt, formatSummaryPrompt, stripHtmlText } from './utils/llmPromptText.js';
 import { outermostJsonObject } from './extract.js';
 import { buildMailMime, bytesToBase64, textToBase64, toBase64Url } from './utils/mailMime.js';
@@ -186,6 +187,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     }
     return JSON.stringify({ ...base, ...patch });
   },
+  livekitClaims: ({ operation, body }) => JSON.stringify(livekitClaims(operation, body)),
   jsonText: ({ json, key }) => {
     const texts = JSON.parse(json) as Record<string, unknown>;
     const text = Object.hasOwn(texts, key) ? texts[key] : undefined;

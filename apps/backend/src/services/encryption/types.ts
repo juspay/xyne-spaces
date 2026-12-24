@@ -196,16 +196,19 @@ export type SealRecordingStorageKeyInput = {
   proxyClient: { role: 'recording' | 'stitch'; version: number };
 };
 
-/** LiveKit work done by the egress gateway with our LiveKit API key pair (a `livekit` SealEventTarget). */
+/** LiveKit work that needs our LiveKit API key pair, which only the encryption service opens (a `livekit` SealEventTarget). */
 export type LivekitOperation =
-  /** A server API call; the gateway signs it with the permission the method needs, and allows only the methods it knows. */
+  /** A server API call: sealed with its signed token, for the egress gateway to send. Only the methods @xyne/transform livekitClaims knows. */
   | { type: 'api'; service: string; method: string; timeoutSecs?: number }
   /** Answers `{ token }`: to join one room. `canPublishSources` as LiveKit names them; absent: all. */
   | { type: 'join-token'; room: string; identity: string; name?: string; metadata?: string; ttlSecs: number; canPublishSources?: string[] }
   /** Answers `{ token }`: for the call agent to register as a worker. */
   | { type: 'agent-token' }
-  /** Answers `{ valid }`: whether LiveKit signed this webhook token over a body with this SHA-256 (base64). */
-  | { type: 'verify-webhook'; token: string; bodySha256: string };
+  /** Answers `{ signedBodySha256 }`: the SHA-256 (base64) of the body LiveKit signed this webhook token for; null when LiveKit did not sign it. */
+  | { type: 'verify-webhook'; token: string };
+
+/** What a LiveKit operation other than `api` answers. */
+export type LivekitAnswer = { token?: string; signedBodySha256?: string | null };
 
 /** Where a sealed request goes, and how (see EncryptionProvider.sealEvent). */
 export type SealEventTarget =
@@ -221,8 +224,9 @@ export type SealEventTarget =
   /** A desk mailbox's Gmail, People or OAuth token call, POST by default; a GET's or a token's answer is encrypted for this lane. */
   | { type: 'gmail'; path: string; authorization?: string; method?: 'GET'; encryptReply?: boolean }
   /**
-   * LiveKit work the egress gateway does with our LiveKit API key pair, given as KMS ciphertext (base64)
-   * that only the encryption service opens, inside the seal. `body`: an `api` operation's request, else `{}`.
+   * LiveKit work with our LiveKit API key pair, given as KMS ciphertext (base64) that only the encryption
+   * service opens. It signs what the transformer's livekitClaims allows; the pair is in no seal. An `api`
+   * operation is sealed (sealEvent), with `body` as its request; any other is answered (answerLivekit).
    */
   | { type: 'livekit'; apiKey: string; apiSecret: string; operation: LivekitOperation }
   /**
@@ -723,6 +727,8 @@ export interface EncryptionProvider {
    * proxy can open it, and whoever relays it can't change where it goes or what it says.
    */
   sealEvent(input: SealEventInput): Promise<{ sealed: string }>;
+  /** A `livekit` target's token or webhook check: answered by the encryption service, nothing is sealed or sent. */
+  answerLivekit(input: SealEventInput): Promise<LivekitAnswer>;
   /**
    * Transit-encrypted fields the rule marks
    * `client: true` come back as workspace-DEK ciphertext (`transform: MASTER_DEK`, ready to

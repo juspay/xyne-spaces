@@ -20,11 +20,11 @@ interface LiveKitRpc {
 type Facts = Record<string, FieldFacts>;
 type Raw = Record<string, unknown>;
 
-// Everything LiveKit goes through sendLivekit. With the egress gateway on, the gateway signs our API
-// calls and tokens and checks webhooks, and this process has no usable key pair. With no gateway and
-// no encryption, sendLivekit does the same work itself.
+// Everything LiveKit goes through sendLivekit. With the egress gateway on, the encryption service signs
+// our API calls and tokens and checks webhooks, the gateway only sends the API calls, and this process
+// has no usable key pair. With no gateway and no encryption, sendLivekit does the same work itself.
 
-/** For a token or a webhook's check, which the gateway answers itself. */
+/** For a token or a webhook's check, which the encryption service answers itself. */
 const SIGNING_TIMEOUT_MS = 5_000;
 const WEBHOOK_ATTEMPTS = 3;
 
@@ -33,24 +33,25 @@ async function livekitAnswer(operation: LivekitOperation): Promise<Raw> {
   return rawOf(answer.body);
 }
 
-/** A LiveKit token signed by the gateway, which decides its permissions. */
+/** A signed LiveKit token; its permissions are livekitClaims' (@xyne/transform), not the caller's. */
 export async function gatewayToken(operation: Extract<LivekitOperation, { type: 'join-token' | 'agent-token' }>): Promise<string> {
   const { token } = await livekitAnswer(operation);
-  if (typeof token !== 'string' || !token) throw new Error(`Egress gateway answered no ${operation.type}`);
+  if (typeof token !== 'string' || !token) throw new Error(`No ${operation.type} in the answer`);
   return token;
 }
 
 /**
- * Whether LiveKit signed this webhook. The gateway gets the body's hash, not the body. Throws when it
- * can't be asked, after a few tries: the event is then neither valid nor forged.
+ * Whether LiveKit signed this webhook: the encryption service checks the token, and the body must have
+ * the hash LiveKit signed in it. Throws when it can't be asked, after a few tries: the event is then
+ * neither valid nor forged.
  */
 export async function gatewayVerifiesWebhook(body: Buffer, token: string): Promise<boolean> {
-  const operation = { type: 'verify-webhook', token, bodySha256: createHash('sha256').update(body).digest('base64') } as const;
   for (let attempt = 1; ; attempt++) {
     try {
-      const { valid } = await livekitAnswer(operation);
-      if (typeof valid !== 'boolean') throw new Error('Egress gateway answered no webhook check');
-      return valid;
+      const { signedBodySha256 } = await livekitAnswer({ type: 'verify-webhook', token });
+      if (signedBodySha256 === null) return false;
+      if (typeof signedBodySha256 !== 'string' || !signedBodySha256) throw new Error('No webhook check in the answer');
+      return signedBodySha256 === createHash('sha256').update(body).digest('base64');
     } catch (error) {
       if (attempt === WEBHOOK_ATTEMPTS) throw error;
       await new Promise((resolve) => setTimeout(resolve, attempt * 200));

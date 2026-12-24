@@ -25,6 +25,7 @@ import type {
   OpenFileChunksInput,
   ProvisionEntityInput,
   ProvisionEntityResult,
+  LivekitAnswer,
   SealEventInput,
   SealFileChunksInput,
   StorageObjectKey,
@@ -201,6 +202,9 @@ const provider: EncryptionProvider = {
 
   async sealEvent(_input: SealEventInput): Promise<{ sealed: string }> {
     return unsupported('sealEvent');
+  },
+  async answerLivekit(_input: SealEventInput): Promise<LivekitAnswer> {
+    return unsupported('answerLivekit');
   },
   async sealFileChunks(_input: SealFileChunksInput): Promise<FileChunksResult> {
     return unsupported('sealFileChunks');
