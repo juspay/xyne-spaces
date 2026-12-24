@@ -49,7 +49,11 @@ import {
   markSealed,
   urlPieceCiphertext,
 } from '../encryption/embeddedSealed';
-import { isStorageCiphertext, storeGatewayReply } from '../encryption/workflowTransit';
+import {
+  isStorageCiphertext,
+  storeGatewayReply,
+  workflowTransitRequired,
+} from '../encryption/workflowTransit';
 import { attrsOf, mapStrings, stringsOf } from '../utils';
 
 export class SealedRequestError extends Error {
@@ -344,6 +348,24 @@ export class SpacesApiAdapter extends DefaultApiAdapter {
 const FORM_BODY_REFUSAL =
   'A form-encoded or multipart body cannot carry encrypted content. Send it as a JSON body, or use the value in the URL or a header.';
 
+/**
+ * Turned off while run data is encrypted: a file's name is sealed in the run, so the part would
+ * carry `filename="ENC:v1|…"`, and its contents are an encrypted container this worker cannot
+ * open. Comes back when the encryption service builds the upload from the file's reference.
+ */
+const FILE_UPLOAD_REFUSAL =
+  'File attachments in an HTTP request are not available yet with encryption on. Remove the files from the form-data body.';
+
+/** Whether a multipart body attaches any file: an enabled entry of `files` with a value. */
+function attachesFiles(body: unknown): boolean {
+  const { mode, files } = (body ?? {}) as { mode?: unknown; files?: unknown };
+  if (mode !== 'formdata' || !Array.isArray(files)) return false;
+  return files.some((file) => {
+    const { value, enabled } = (file ?? {}) as { value?: unknown; enabled?: unknown };
+    return enabled !== false && value !== undefined && value !== null;
+  });
+}
+
 /** Whether any field of a form-encoded or multipart body holds a sealed value, in its key or its text. */
 function sealedInFormBody(body: unknown): boolean {
   const { mode, fields } = (body ?? {}) as { mode?: unknown; fields?: unknown };
@@ -401,6 +423,8 @@ export function prepareSealedHttpRequests(steps: ReadonlyArray<object>): void {
       // that cannot be read here, and a form-encoded one hides the value's marks.
       if (sealedInFormBody(stepConfig?.body))
         throw new SealedRequestError(`HTTP_REQUEST: ${FORM_BODY_REFUSAL}`);
+      if (workflowTransitRequired() && attachesFiles(stepConfig?.body))
+        throw new SealedRequestError(`HTTP_REQUEST: ${FILE_UPLOAD_REFUSAL}`);
       const run = (callArgs: unknown[]): Promise<unknown> =>
         stepRedirects.run({ follow: stepConfig?.followRedirects !== false }, () =>
           (original as (...a: unknown[]) => Promise<unknown>).apply(this, callArgs)
