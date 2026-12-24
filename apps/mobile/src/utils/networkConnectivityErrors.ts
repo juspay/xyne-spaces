@@ -3,6 +3,11 @@ import type { MtlsHealthResult } from '@/src/services/MtlsApiService';
 const OFFLINE_OR_TRANSIENT = new RegExp(
   [
     'network request failed',
+    // Axios, and every failed request on Android (MtlsNetworkClient)
+    'network error',
+    // iOS (URLSession)
+    'network connection was lost',
+    'hostname could not be found',
     'the internet connection appears to be offline',
     'network is unreachable',
     'connection refused',

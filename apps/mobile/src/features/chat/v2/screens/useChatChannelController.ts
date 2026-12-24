@@ -364,6 +364,8 @@ export function useChatChannelController(
     if (!channelId || isLinkResolving) return;
     releaseChatOpen(chatOpenAttemptId);
   }, [channelId, chatOpenAttemptId, isLinkResolving, screenOpenIdentityKey]);
+  const channelIdRef = useRef(channelId);
+  channelIdRef.current = channelId;
   const editingTargetRef = useRef<ChatInputEditingMessage | null>(null);
   const setEditingTargetState = useCallback((target: ChatInputEditingMessage | null): void => {
     editingTargetRef.current = target;
@@ -689,9 +691,14 @@ export function useChatChannelController(
             content: transformedHtml,
           }),
         );
-        subscribeMutationRestore(mutation, () => {
-          Alert.alert('Failed to update message', 'Please try again.');
-          restore();
+        subscribeMutationRestore(mutation, hint => {
+          Alert.alert('Failed to update message', hint);
+          // Reopening the edit remounts the composer, so the text goes back as
+          // the edit's own content. Another edit begun meanwhile stays as it is, and
+          // an edit never reopens in a channel it was not made in.
+          if (!editingTargetRef.current && channelIdRef.current === channelId) {
+            setEditingTargetState({ ...editingTarget, content: transformedHtml });
+          }
         });
         // Editing re-emits the message list and collapses the composer (the
         // editing banner and populated draft are gone). When the user is at the

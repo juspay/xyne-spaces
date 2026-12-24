@@ -341,9 +341,11 @@ const RootComponent = ({
 
   const commitText = useCallback(
     (next: string): void => {
+      // The input reports a draft it was just given back as well; only a change is an edit.
+      const isEdit = next !== textRef.current;
       textRef.current = next;
       plainTextSyncedRef.current = true;
-      scheduleDraftPersist();
+      if (isEdit) scheduleDraftPersist();
       syncSendUi();
     },
     [scheduleDraftPersist, syncSendUi],
@@ -577,6 +579,7 @@ const RootComponent = ({
     // paint before restore fires.
     const restore = (): void => {
       restoreComposerSnapshot(snapshot);
+      scheduleDraftPersist();
     };
 
     try {
@@ -599,6 +602,7 @@ const RootComponent = ({
     onSendRef,
     resetComposerAndInput,
     restoreComposerSnapshot,
+    scheduleDraftPersist,
     setIsSending,
     suppressDraftSyncRef,
     syncSendUi,
@@ -682,6 +686,7 @@ const RootComponent = ({
         if (result.type === 'error') throw new Error(result.error.message);
       } catch (error) {
         restoreComposerSnapshot(snapshot);
+        scheduleDraftPersist();
         throw error;
       }
     },
@@ -696,6 +701,7 @@ const RootComponent = ({
       isSendingRef,
       resetComposerAndInput,
       restoreComposerSnapshot,
+      scheduleDraftPersist,
       suppressDraftSyncRef,
       threadId,
       zeroRef,

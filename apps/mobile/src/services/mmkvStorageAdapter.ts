@@ -8,6 +8,7 @@ import {
 } from '@xyne/shared/machines';
 
 import { lotusStorage } from './localStorage';
+import { isSharedCacheImportKey } from '@/src/storage/mmkv/keyPolicy';
 import { getActiveWorkspaceId } from '@/src/utils/activeWorkspace';
 import { registerPersistedChatWindowReader } from '@/src/features/chat/navigation/restorePersistedChatWindow';
 import { containsChatWindowTarget } from '@/src/features/chat/navigation/chatWindowContainment';
@@ -634,7 +635,7 @@ class MmkvStorageService implements StorageAdapter {
   }
 
   async dropAllUserDatabases(): Promise<void> {
-    const keys = lotusStorage.getAllKeys().filter((key: string) => key.startsWith(DB_PREFIX));
+    const keys = lotusStorage.getAllKeys().filter(isSharedCacheImportKey);
     for (const key of keys) {
       lotusStorage.remove(key);
     }

@@ -13,7 +13,12 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react-native';
-import { getStatus, removePending, usePendingByMessageId } from '@xyne/shared/messages';
+import {
+  getCurrentSessionId,
+  getStatus,
+  removePending,
+  usePendingByMessageId,
+} from '@xyne/shared/messages';
 import { useCallback, useMemo, type ReactNode } from 'react';
 import { Alert, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
@@ -31,6 +36,8 @@ import { haptics } from '@/src/utils/haptics';
 import { useZero } from '@/src/hooks/useZero';
 import { useUserBookmarks } from '@/src/hooks/useUserBookmarks';
 import { mutators } from '@/src/zero/mutators';
+import { subscribeMutationRestore } from '@/src/zero/awaitMutation';
+import { toast } from '@/src/ui/toast';
 import { buildWebMessageLink } from '@/src/utils/messageDeepLink';
 import { getActiveWorkspaceId } from '@/src/utils/activeWorkspace';
 import { normalizeWorkspaceIdForLink } from '@/src/utils/deepLinkWorkspace';
@@ -119,7 +126,14 @@ export const useMessageActions = ({
     removePending(pending.messageId);
     closeActionSheet();
   }, [closeActionSheet, pending]);
-  const canDeletePending = pending ? !pending.mutatorFired || pending.mutatorAppError : false;
+  const isOwnPending = pending !== null && pending.senderId === zero.userID;
+  // Not while Zero may still deliver it: a send fired while connected stays in its queue.
+  const canDeletePending =
+    isOwnPending &&
+    (!pending.mutatorFired ||
+      pending.mutatorAppError ||
+      pending.sessionId !== getCurrentSessionId() ||
+      ['disconnected', 'error', 'closed'].includes(pending.zeroStateAtSend));
 
   const flags = useMemo(() => {
     if (!message) return null;
@@ -270,18 +284,17 @@ export const useMessageActions = ({
   const handleSendToChannel = useCallback(() => {
     if (!messageId) return;
     closeActionSheet(() => {
-      try {
-        void zero.mutate(
+      subscribeMutationRestore(
+        zero.mutate(
           mutators.messages.updateShowInChannel({
             messageId,
             showInChannel: true,
             childConversationId: uuidv4(),
             timestamp: Date.now(),
           }),
-        );
-      } catch {
-        Alert.alert('Failed to send to channel', 'Please try again.');
-      }
+        ),
+        hint => toast.error(`Couldn't send to the channel. ${hint}`),
+      );
     });
   }, [closeActionSheet, messageId, zero]);
 
@@ -381,30 +394,24 @@ export const useMessageActions = ({
 
   const handleTogglePin = useCallback(() => {
     if (!target) return;
-    void zero.mutate(mutators.conversations.togglePin({ conversationId: target.conversationId }));
+    subscribeMutationRestore(
+      zero.mutate(mutators.conversations.togglePin({ conversationId: target.conversationId })),
+      hint => toast.error(`Couldn't ${target.isPinned ? 'unpin' : 'pin'} the message. ${hint}`),
+    );
     closeActionSheet();
   }, [closeActionSheet, target, zero]);
 
   const handleToggleBookmark = useCallback(() => {
     if (!messageId) return;
-    if (isBookmarked) {
-      void zero.mutate(
-        mutators.bookmark.remove({
-          entityId: messageId,
-          entityType: BookmarkEntityType.MESSAGE,
-          timestamp: Date.now(),
-        }),
-      );
-    } else {
-      void zero.mutate(
-        mutators.bookmark.add({
-          entityId: messageId,
-          entityType: BookmarkEntityType.MESSAGE,
-          bookmarkId: uuidv4(),
-          timestamp: Date.now(),
-        }),
-      );
-    }
+    const entity = { entityId: messageId, entityType: BookmarkEntityType.MESSAGE };
+    const timestamp = Date.now();
+    subscribeMutationRestore(
+      isBookmarked
+        ? zero.mutate(mutators.bookmark.remove({ ...entity, timestamp }))
+        : zero.mutate(mutators.bookmark.add({ ...entity, bookmarkId: uuidv4(), timestamp })),
+      hint =>
+        toast.error(`Couldn't ${isBookmarked ? 'remove the bookmark' : 'add a bookmark'}. ${hint}`),
+    );
     closeActionSheet();
   }, [closeActionSheet, isBookmarked, messageId, zero]);
 
@@ -414,10 +421,10 @@ export const useMessageActions = ({
     closeActionSheet(() => openReminderOptions(reminderTarget));
   }, [closeActionSheet, openReminderOptions, target]);
 
-  const handleMarkAsUnread = useCallback(async () => {
+  const handleMarkAsUnread = useCallback(() => {
     if (!target || !messageId) return;
     onBeforeMarkUnread?.();
-    try {
+    subscribeMutationRestore(
       zero.mutate(
         mutators.channel.markChannelUnreadFrom({
           channelId: target.channelId,
@@ -428,12 +435,13 @@ export const useMessageActions = ({
               : target.conversationId,
           timestamp: Date.now(),
         }),
-      );
-      closeActionSheet();
-    } catch {
-      onMarkUnreadFailure?.();
-      Alert.alert('Error', 'Could not mark as unread');
-    }
+      ),
+      hint => {
+        onMarkUnreadFailure?.();
+        toast.error(`Couldn't mark as unread. ${hint}`);
+      },
+    );
+    closeActionSheet();
   }, [closeActionSheet, context, messageId, onBeforeMarkUnread, onMarkUnreadFailure, target, zero]);
 
   const handleDelete = useCallback(() => {
@@ -446,13 +454,13 @@ export const useMessageActions = ({
         style: 'destructive',
         onPress: (): void => {
           closeActionSheet(() => {
-            try {
-              void zero.mutate(mutators.messages.delete({ messageId }));
-              void haptics.success();
-            } catch {
-              void haptics.error();
-              Alert.alert('Failed to delete message', 'Please try again.');
-            }
+            subscribeMutationRestore(
+              zero.mutate(mutators.messages.delete({ messageId })),
+              hint => toast.error(`Couldn't delete the message. ${hint}`),
+              result => {
+                if (result === 'ok') void haptics.success();
+              },
+            );
           });
         },
       },
@@ -479,7 +487,7 @@ export const useMessageActions = ({
           icon: <RotateCcw size={20} color={foreground} />,
           label: 'Retry Send',
           onPress: handlePendingRetry,
-          visible: isFailed,
+          visible: isFailed && isOwnPending,
         },
         {
           id: 'pending-delete',
@@ -630,6 +638,7 @@ export const useMessageActions = ({
     visibility,
     pending,
     canDeletePending,
+    isOwnPending,
     handlePendingRetry,
     handlePendingDelete,
   ]);

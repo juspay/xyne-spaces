@@ -110,20 +110,30 @@ function DmRowSkeleton({ index }: { index: number }): ReactElement {
 type DmListSkeletonProps = {
   rows: number;
   accessibilityLabel: string;
+  /** Off for placeholders that wait below the list, so they cost no frames. */
+  isPulsing?: boolean;
 };
 
 /** `rows` placeholder rows under one shared pulse. */
-export function DmListSkeleton({ rows, accessibilityLabel }: DmListSkeletonProps): ReactElement {
+export function DmListSkeleton({
+  rows,
+  accessibilityLabel,
+  isPulsing = true,
+}: DmListSkeletonProps): ReactElement {
   const pulse = useSharedValue(1);
 
   useEffect(() => {
+    if (!isPulsing) return undefined;
     pulse.value = withRepeat(
       withTiming(0.55, { duration: 800, easing: Easing.inOut(Easing.ease) }),
       -1,
       true,
     );
-    return (): void => cancelAnimation(pulse);
-  }, [pulse]);
+    return (): void => {
+      cancelAnimation(pulse);
+      pulse.value = 1;
+    };
+  }, [isPulsing, pulse]);
 
   const animatedStyle = useAnimatedStyle(() => ({ opacity: pulse.value }));
 

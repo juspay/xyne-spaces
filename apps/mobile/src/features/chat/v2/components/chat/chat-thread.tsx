@@ -441,6 +441,8 @@ function ChatThreadInner({
   const zero = useZero();
   const zeroRef = useRef(zero);
   zeroRef.current = zero;
+  const threadIdRef = useRef(threadId);
+  threadIdRef.current = threadId;
   const [zeroDrafts] = useQuery(queries.userDrafts());
   const existingZeroDraftContentRef = useRef('');
   existingZeroDraftContentRef.current =
@@ -2333,9 +2335,13 @@ function ChatThreadInner({
               content: transformedHtml,
             }),
           ),
-          () => {
-            Alert.alert('Failed to update message', 'Please try again.');
-            restore();
+          hint => {
+            Alert.alert('Failed to update message', hint);
+            // Reopening the edit remounts the composer, so the text goes back as
+            // the edit's own content. Another edit begun meanwhile stays as it is, and
+            // an edit never reopens in a thread it was not made in.
+            if (threadIdRef.current !== threadId) return;
+            setEditingTarget(current => current ?? { ...editingTarget, content: transformedHtml });
           },
         );
         // Editing re-emits the thread and collapses the composer (editing

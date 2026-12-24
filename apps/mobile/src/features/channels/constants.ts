@@ -8,6 +8,8 @@ import { DURATION, ICON_SIZE } from '@/src/design-system/tokens';
  */
 export const CHANNEL_ROW_HEIGHT = 56;
 export const CHANNEL_ROW_PADDING_X = 16;
+/** Rows drawn beyond each edge of the screen, so a fling does not outrun them. */
+export const CHANNEL_ROWS_OVERSCAN = 12;
 
 /** The slot the channel glyph sits in. */
 export const CHANNEL_ICON_SLOT = 40;

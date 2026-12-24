@@ -14,7 +14,8 @@ const ENROLLMENT_CACHE_KEY = '@lotus_is_enrolled';
 
 export function EnrollmentProvider({ children }: { children: React.ReactNode }) {
   const skipEnrollment = skipsDeviceEnrollmentGate();
-  const cachedEnrollment = getBoolean(ENROLLMENT_CACHE_KEY);
+  // Only a saved `true` is trusted; anything else is checked again at startup.
+  const cachedEnrollment = getBoolean(ENROLLMENT_CACHE_KEY) || null;
   const [isEnrolled, setIsEnrolledState] = useState<boolean | null>(
     skipEnrollment ? true : cachedEnrollment,
   );

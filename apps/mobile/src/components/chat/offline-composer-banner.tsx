@@ -15,17 +15,17 @@ export type OfflineBannerViewProps = {
 };
 
 type OfflineComposerBannerProps = {
-  /** When true, the banner shows edit-copy instead of draft-copy. */
+  /** When true, the banner shows edit-copy instead of message-copy. */
   isEditing?: boolean;
   /** Draws the banner instead of the amber / green pill; the fade in and out stay. */
   View?: ComponentType<OfflineBannerViewProps> | undefined;
 };
 
-/** The offline copy, for drafts or for an edit in progress. */
+/** The offline copy, for new messages or for an edit in progress. */
 const offlineBannerMessage = (isEditing: boolean): string =>
   isEditing
     ? "You're offline. Edits can't be saved until you reconnect."
-    : "You're offline. Messages will be saved as drafts until you reconnect.";
+    : "You're offline. Messages will send when you reconnect.";
 
 // Tailwind amber/green palette — mirrors dashboard's ChatInput banner.
 const OFFLINE_COLORS = {
