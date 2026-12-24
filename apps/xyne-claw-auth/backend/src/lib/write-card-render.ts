@@ -4,9 +4,11 @@ import { createLogger } from "../logger.js";
 import { buildAgentUpdateCardFlow } from "./agent-update-card.js";
 import { isAgentRunUser } from "./agent-owned-run.js";
 import { errMsg } from "./errors.js";
+import { botSendRecipient, isBotSend } from "./bot-send.js";
 import { postFlowCard, type XyneAiCardTarget } from "./flow-card-delivery.js";
 import { mentionShorthandToText } from "xyne-claw-shared/mcp/mention-transform";
 import { looksLikeMemberIdList } from "./spaces-post-target.js";
+import { clawAgentIdForSlug } from "../surfaces/spaces/user-auth.js";
 
 const log = createLogger("write-card");
 
@@ -83,7 +85,12 @@ function fieldList(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-export function formatActionDescription(tool: string, params: Record<string, unknown>, options?: { channelName?: string }): string {
+export function formatActionDescription(tool: string, params: Record<string, unknown>, options?: { channelName?: string; recipient?: string }): string {
+  // The bot's own send: who it reaches (lib/bot-send.ts botSendRecipient), and all of what it says.
+  if (options?.recipient) {
+    return [`**Send Message as the Agent**`, ``, `**To:** ${options.recipient}`, ...argumentLines("message", String(params["content"] ?? ""))].join("\n");
+  }
+
   if (tool === "user-send-message") {
     const fullContent = mentionShorthandToText(params["content"] as string ?? "");
     const content = fullContent.slice(0, 300);
@@ -244,21 +251,23 @@ export function formatActionDescription(tool: string, params: Record<string, unk
   // approver reads is what runs (repo, branch, diff, recipient). Short single-line values inline,
   // the rest in a code block; values are always code, so the agent's text can't render as a
   // link, image or formatting on the card.
-  const lines = [`**${tool}**`, ``];
-  for (const [key, value] of Object.entries(params)) {
-    if (value == null) continue;
-    const label = /^[\w.-]+$/.test(key) ? `**${key}:**` : `**\`${key.replace(/`/g, "'")}\`:**`;
-    const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
-    if (typeof value === "string" && text.length <= 200 && !text.includes("\n") && !text.includes("`")) {
-      lines.push(`${label} \`${text}\``);
-      continue;
-    }
-    const shown = text.length > MAX_APPROVAL_VALUE_CHARS ? text.slice(0, MAX_APPROVAL_VALUE_CHARS) : text;
-    const fence = "`".repeat(Math.max(3, longestBacktickRun(shown) + 1));
-    lines.push(label, `${fence}${typeof value === "string" ? "" : "json"}`, shown, fence);
-    if (shown.length < text.length) lines.push(`_…${text.length - shown.length} more characters not shown_`);
-  }
-  return lines.join("\n");
+  return [`**${tool}**`, ``, ...Object.entries(params).flatMap(([key, value]) => argumentLines(key, value))].join("\n");
+}
+
+function argumentLines(key: string, value: unknown): string[] {
+  if (value == null) return [];
+  const label = /^[\w.-]+$/.test(key) ? `**${key}:**` : `**\`${key.replace(/`/g, "'")}\`:**`;
+  const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+  if (typeof value === "string" && text.length <= 200 && !text.includes("\n") && !text.includes("`")) return [`${label} \`${text}\``];
+  const shown = text.length > MAX_APPROVAL_VALUE_CHARS ? text.slice(0, MAX_APPROVAL_VALUE_CHARS) : text;
+  const fence = "`".repeat(Math.max(3, longestBacktickRun(shown) + 1));
+  return [
+    label,
+    `${fence}${typeof value === "string" ? "" : "json"}`,
+    shown,
+    fence,
+    ...(shown.length < text.length ? [`_…${text.length - shown.length} more characters not shown_`] : []),
+  ];
 }
 
 /** Per-argument cap on an approval card for a tool with no card of its own. */
@@ -386,9 +395,13 @@ export async function renderXyneAiWriteApprovalCard(args: {
     return null;
   }
 
+  // Posted by the agent that queued it, in the person's own workspace.
+  const recipient = isBotSend(action.serverType, action.tool)
+    ? await botSendRecipient(action.params, { clawAgentId: await clawAgentIdForSlug(action.queuedBy ?? target.agentSlug, target.orgId) }, target.userId)
+    : undefined;
   const { flow } = await buildWriteApprovalCardFlow(
     cardAction,
-    formatActionDescription(cardAction.tool, cardAction.params),
+    formatActionDescription(cardAction.tool, cardAction.params, recipient ? { recipient } : undefined),
     target.orgId,
   );
   const posted = await postFlowCard(

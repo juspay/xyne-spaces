@@ -5,8 +5,8 @@
  * under the data plane's call record (servers.ts); the connection comes from the call's environment
  * (call-env.ts).
  *
- * No user approval is required — the bot acts autonomously using its own app token
- * (XYNE_SPACES_APP_TOKEN, from the adapter's buildCommand).
+ * The bot acts with its own app token (XYNE_SPACES_APP_TOKEN, from the adapter's buildCommand). Its
+ * send needs approval when it leaves the run's own chat (the data plane decides).
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { callEnv } from "../call-env.js";
@@ -52,6 +52,8 @@ const SEND_MESSAGE_TOOL = {
     "(b) run-completion pings to a different thread / channel, " +
     "(c) scheduled-job alerts the bot fires autonomously, " +
     "(d) when the user explicitly says 'post this to #other-channel as the bot'. " +
+    "" +
+    "A message anywhere but the thread you run in, or to anyone but the person you run for, waits for approval. " +
     "" +
     "Wrong uses: ANY normal answer to the user's current question (just return the text — the framework posts it). " +
     "" +

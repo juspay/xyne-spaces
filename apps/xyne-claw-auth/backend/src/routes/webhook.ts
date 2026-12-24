@@ -79,6 +79,7 @@ import { publishLiveEvent } from "../lib/live-conversation-bus.js";
 import { deliverXyneAiFlow, resolveXyneAiCardTarget } from "../lib/flow-card-delivery.js";
 import { renderAgentProfileCard, renderAgentProfileListCard, renderAgentSummaryCard } from "../lib/agent-card-render.js";
 import { renderConnectorSuggestCard, renderProviderSuggestCard } from "../lib/connector-card-render.js";
+import { botSendRecipient, isBotSend } from "../lib/bot-send.js";
 import { buildWriteApprovalCardFlow, formatActionDescription, mintWriteCardAction, readPendingWriteAction } from "../lib/write-card-render.js";
 import { unregisteredUserTemplate } from "../constants.js";
 import {
@@ -631,7 +632,10 @@ async function pendingActionTargetValidation(
   action: Record<string, unknown>,
   ctx: ApprovalCardTarget,
   bot: BotRef,
-): Promise<{ error: string | null; channelName?: string }> {
+): Promise<{ error: string | null; channelName?: string; recipient?: string }> {
+  if (isBotSend(String(action["serverType"]), String(action["tool"]))) {
+    return { error: null, recipient: await botSendRecipient(recordParam(action["params"]), bot, ctx.senderId) };
+  }
   const conversationId = pendingActionTargetConversationId(action);
   const channelId = pendingActionTargetChannelId(action);
 
@@ -796,7 +800,7 @@ async function postWriteApprovalAction(args: {
   action: Record<string, unknown>;
   ctx: ApprovalCardTarget;
   token: BotRef;
-  targetValidation: { channelName?: string };
+  targetValidation: { channelName?: string; recipient?: string };
   runOwnerId?: string | undefined;
 }): Promise<boolean> {
   const { action, ctx, token, targetValidation } = args;
