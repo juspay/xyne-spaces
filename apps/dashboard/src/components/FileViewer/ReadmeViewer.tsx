@@ -196,10 +196,29 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
         </h6>
       ),
       p: ({ children }) => <p className='text-foreground leading-relaxed mb-4'>{children}</p>,
-      a: ({ href, children }) => {
+      a: ({ id, href, children }) => {
         const brainTarget = isBrain ? brainLinkTarget(href) : null;
         if (brainTarget) return <BrainLink target={brainTarget}>{children}</BrainLink>;
-        // Brain pages are written by an agent from other people's words: a link out shows where it goes.
+        // Brain pages are written by an agent from other people's words: a link out shows where it goes. A link
+        // within the page (a footnote's number, and back) stays one.
+        if (noOutside && href?.startsWith('#')) {
+          return (
+            <a
+              id={id}
+              href={href}
+              className='text-action-primary cursor-pointer'
+              onClick={event => {
+                // rehype-sanitize prefixes every id once more, and leaves the links to them as they were.
+                event.preventDefault();
+                handleHeadingClick(`user-content-${href.slice(1)}`);
+              }}
+              data-track-category='FileViewer'
+              data-track-name='open-brain-footnote'
+            >
+              {children}
+            </a>
+          );
+        }
         if (noOutside) {
           return (
             <span>
@@ -224,7 +243,11 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
       ol: ({ children }) => (
         <ol className='list-decimal pl-6 mb-4 space-y-1 text-foreground'>{children}</ol>
       ),
-      li: ({ children }) => <li className='text-foreground leading-relaxed'>{children}</li>,
+      li: ({ id, children }) => (
+        <li id={id} className='text-foreground leading-relaxed'>
+          {children}
+        </li>
+      ),
       strong: ({ children }) => (
         <strong className='font-semibold text-foreground'>{children}</strong>
       ),
@@ -297,7 +320,7 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
         );
       },
     }),
-    [isBrain, noOutside],
+    [isBrain, noOutside, handleHeadingClick],
   );
 
   // ----- Rendering (safe conditional) -----
