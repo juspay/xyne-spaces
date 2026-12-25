@@ -744,7 +744,9 @@ export async function updateParticipantResponse(participantId: string, response:
       where: { id: participantId },
       data: {
         response,
-        joinedAt
+        joinedAt,
+        // A rejoin must clear the earlier leave, or the user counts as gone from the call.
+        ...(response === InvitationResponse.ACCEPTED && { leftAt: null }),
       }
     });
     queueCallVespaFeed(participant.callId, { source: CallVespaFeedSource.CallRepositoryUpdateParticipantResponse });

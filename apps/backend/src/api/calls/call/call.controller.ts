@@ -125,8 +125,10 @@ export const inviteUsers = controller(
       const call = await repositories.calls.findByExternalId(callId);
       if (!call) throw new ContractError(404, { success: false, error: 'Call not found' });
 
+      // A removed, declined or departed user keeps a row: only the creator or someone in the call invites.
       const callerParticipant = await repositories.calls.findParticipant(call.id, userId);
-      if (!callerParticipant && call.createdByUserId !== userId) {
+      const inCall = callerParticipant?.response === InvitationResponse.ACCEPTED && callerParticipant.leftAt === null;
+      if (!inCall && call.createdByUserId !== userId) {
         throw new ContractError(403, { success: false, error: 'You are not a participant of this call' });
       }
       if (call.status !== 'ACTIVE') throw new ContractError(400, { success: false, error: 'Call is not active' });
