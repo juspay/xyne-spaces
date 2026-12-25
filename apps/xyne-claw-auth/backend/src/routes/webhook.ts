@@ -218,7 +218,7 @@ function modelRefusalNotice(rawErr: string): string | null {
     case "404":
       return "I couldn't respond: this agent's model wasn't found at its provider. Pick another model in the agent's settings.";
     default:
-      return "I couldn't respond: the model provider rejected this request, for example because it's too large or has an attachment the model can't read. Try a shorter message, or ask without the attachment.";
+      return "I couldn't respond: the model provider rejected this request. If your message is long or has an attachment, try a shorter one or leave the attachment out. Otherwise start a new thread and try again.";
   }
 }
 
