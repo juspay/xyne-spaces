@@ -132,6 +132,7 @@ function SectionCaption({
 export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
   const [w, setW] = useState<State>(INIT);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const researchOptionsAsked = useRef(false);
   const u = useCallback((p: Partial<State>) => setW((prev) => ({ ...prev, ...p })), []);
 
   const effectiveSlug = w.slugManual ? w.slug : slugify(w.name);
@@ -145,7 +146,9 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
 
   useEffect(() => {
     if (w.step !== 2) return;
-    if (w.researchAgentProducts.length || w.researchAgentRepositories.length || w.researchAgentOptionsLoading) return;
+    // Once per opening: a deployment without the Research Agent has no options to load.
+    if (researchOptionsAsked.current) return;
+    researchOptionsAsked.current = true;
     u({ researchAgentOptionsLoading: true });
     Promise.all([
       listResearchAgentProducts().catch(() => [] as ResearchAgentOption[]),
@@ -153,7 +156,7 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
     ])
       .then(([researchAgentProducts, researchAgentRepositories]) => u({ researchAgentProducts, researchAgentRepositories }))
       .finally(() => u({ researchAgentOptionsLoading: false }));
-  }, [w.step, w.researchAgentProducts.length, w.researchAgentRepositories.length, w.researchAgentOptionsLoading, u]);
+  }, [w.step, u]);
 
   // The AI-suggested starter toolkit + refine flow now lives inside
   // ToolboxPicker (shared with the config page). The wizard just passes

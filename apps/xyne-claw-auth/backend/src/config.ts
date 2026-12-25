@@ -460,12 +460,6 @@ export const CONFIG = {
         "are external ecosystem entities. Juspay itself is the operator, NOT an external " +
         "organisation — never classify Juspay (or its own products/teams) as ORGANISATION.",
   },
-  researchAgentBaseUrl: (
-    process.env["RESEARCH_AGENT_BASE_URL"] ??
-    "<research-agent-url>"
-  ).replace(/\/+$/, ""),
-  /** API key for Research Agent */
-  researchAgentApiKey: process.env["RESEARCH_AGENT_API_KEY"] ?? "",
 } as const;
 
 // Prod safety gate: the claw-auth → session-MCP relay and the run callbacks
