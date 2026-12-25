@@ -46,6 +46,18 @@ export interface BrowserImportProfile {
  * Mirrors `SpacesMcpStatus` in apps/electron/src/services/spaces-mcp.ts. `expired` and
  * `other_deployment` come only from desktop builds that kept the sign-in in a file.
  */
+/** The emailed code a Spaces MCP key verification waits for. Mirrors the desktop app's. */
+export interface SpacesMcpCodeRequest {
+  /** Where the code was sent, masked. */
+  maskedEmail: string;
+  /** When the code stops working, in epoch milliseconds. */
+  expiresAt: number;
+  /** Tries left, once a wrong code was entered. */
+  attemptsLeft?: number;
+  /** Whether the code entered last was wrong. */
+  wrongCode: boolean;
+}
+
 export type SpacesMcpStatus =
   | {
       state: 'signed_in';
@@ -55,6 +67,8 @@ export type SpacesMcpStatus =
       /** Where the sign-in is kept, e.g. "the macOS Keychain". Absent from builds that kept it in a file. */
       storedIn?: string;
     }
+  /** Signed in, but the sign-in's encryption key is not verified yet. Desktop builds with key verification only. */
+  | { state: 'unverified'; code?: SpacesMcpCodeRequest; storedIn?: string }
   | { state: 'signed_out' }
   | { state: 'expired'; expiredAt: number }
   | { state: 'invalid' }
@@ -65,7 +79,8 @@ export type SpacesMcpStatus =
 
 export type SpacesMcpSignInResult =
   | { ok: true; status: SpacesMcpStatus }
-  | { ok: false; message: string };
+  /** `status` is set (from desktop builds with key verification) when the sign-in is saved but its key is not verified. */
+  | { ok: false; message: string; status?: SpacesMcpStatus };
 
 export type SpacesMcpSignOutResult =
   | { ok: true; status: SpacesMcpStatus; notice?: string }
@@ -268,6 +283,12 @@ export interface ElectronAPI {
   signInSpacesMcp?: () => Promise<SpacesMcpSignInResult>;
   /** End the sign-in on Spaces and remove it from the OS credential store. */
   signOutSpacesMcp?: () => Promise<SpacesMcpSignOutResult>;
+  /** Verify the saved sign-in's encryption key, having Spaces email a code if it needs one. Absent before key verification. */
+  verifySpacesMcpKey?: () => Promise<SpacesMcpSignInResult>;
+  /** The emailed 6-digit code. */
+  submitSpacesMcpCode?: (code: string) => Promise<SpacesMcpSignInResult>;
+  /** Have Spaces email a new code. */
+  resendSpacesMcpCode?: () => Promise<SpacesMcpSignInResult>;
   onWindowModeChanged: (callback: (data: { compact: boolean }) => void) => () => void;
   onRecordingSystemSuspend: (callback: () => void) => () => void;
   onRecordingStopForTeardown?: (callback: () => void) => () => void;

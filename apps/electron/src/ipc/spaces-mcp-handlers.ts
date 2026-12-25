@@ -1,10 +1,29 @@
 import { ipcMain } from 'electron';
 import log from 'electron-log/main';
 import { isMainWindowSender } from './handlers';
-import { getSpacesMcpStatus, signInSpacesMcp, signOutSpacesMcp } from '../services/spaces-mcp';
+import {
+  getSpacesMcpStatus,
+  resendSpacesMcpCode,
+  signInSpacesMcp,
+  signOutSpacesMcp,
+  submitSpacesMcpCode,
+  verifySpacesMcpKey,
+  type SpacesMcpSignInResult,
+} from '../services/spaces-mcp';
+
+const NOT_MAIN_WINDOW = { ok: false, message: 'Sign in from the main Xyne Spaces window.' } as const;
+
+/** Logged without the session, the code or where it was sent: the outcome and, on failure, why. */
+function logOutcome(action: string, result: SpacesMcpSignInResult): void {
+  log.info(`[spaces-mcp] ${action}`, {
+    ok: result.ok,
+    ...(result.status ? { state: result.status.state } : {}),
+    ...(result.ok ? {} : { message: result.message }),
+  });
+}
 
 /**
- * Spaces MCP sign-in, sign-out and status, for the Developers tab.
+ * Spaces MCP sign-in, key verification, sign-out and status, for the Developers tab.
  *
  * They act on the user's account and its credential on disk, so only the
  * main window's top-level page may call them. Anywhere else they answer
@@ -23,11 +42,31 @@ export function setupSpacesMcpIpcHandlers(): void {
   });
 
   ipcMain.handle('spaces-mcp:sign-in', async (event) => {
-    if (!isMainWindowSender(event)) {
-      return { ok: false, message: 'Sign in from the main Xyne Spaces window.' };
-    }
+    if (!isMainWindowSender(event)) return NOT_MAIN_WINDOW;
     const result = await signInSpacesMcp();
-    log.info('[spaces-mcp] sign-in', result.ok ? { ok: true, state: result.status.state } : result);
+    logOutcome('sign-in', result);
+    return result;
+  });
+
+  ipcMain.handle('spaces-mcp:verify', async (event) => {
+    if (!isMainWindowSender(event)) return NOT_MAIN_WINDOW;
+    const result = await verifySpacesMcpKey();
+    logOutcome('verify', result);
+    return result;
+  });
+
+  ipcMain.handle('spaces-mcp:submit-code', async (event, code: unknown) => {
+    if (!isMainWindowSender(event)) return NOT_MAIN_WINDOW;
+    if (typeof code !== 'string' || !/^\d{6}$/.test(code)) return { ok: false, message: 'The code is 6 digits.' };
+    const result = await submitSpacesMcpCode(code);
+    logOutcome('submit code', result);
+    return result;
+  });
+
+  ipcMain.handle('spaces-mcp:resend-code', async (event) => {
+    if (!isMainWindowSender(event)) return NOT_MAIN_WINDOW;
+    const result = await resendSpacesMcpCode();
+    logOutcome('resend code', result);
     return result;
   });
 
