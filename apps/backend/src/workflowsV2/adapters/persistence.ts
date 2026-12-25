@@ -85,6 +85,7 @@ import {
   encodeSeek,
   findStepTitle,
   leafStepId,
+  attrsOf,
   parseConfigOrNull,
   readTagsFromMetadata,
   notBacked,
@@ -98,9 +99,26 @@ import {
   toTriggerDraftRecord,
   toWorkflowRecord,
 } from '../utils';
-import { createExecutionTx } from '@/bypassAcl/transactions/adaptersPersistence';
+import {
+  createCredentialWithOwnerTx,
+  createExecutionTx,
+  createFolderWithOwnerTx,
+  createWorkflowWithOwnerTx,
+  updateWorkflowWithAssigneesTx,
+  replaceCredentialAccessTx,
+} from '@/bypassAcl/transactions/adaptersPersistence';
 import { sealRunJson } from '../encryption/storedRunJson';
 import { credentialDataToStore, storedCredentialValues } from '../encryption/sealedCredential';
+import {
+  assignedGates,
+  credentialPermissionId,
+  deleteGrantsFor,
+  gateKey,
+  gateStepId,
+  grantedIds,
+} from '../permissions';
+import { collectStepAssignees } from '../stepAssignees';
+import { WorkflowResourceType } from '../rolePolicy';
 
 // ─── Adapter ─────────────────────────────────────────────────────────────────
 
@@ -151,12 +169,12 @@ const pickGate = <T extends { status: string | null; stepExecutorType: string }>
 
 /** Runs in the approvals queue; mirrors `pickGate`. AND-wrapped: `APPROVER_GATE_STEPS` has its own `OR`. */
 const pendingApprovalWhere = (
-  filter: XyneFilter,
+  visibleWorkflows: Prisma.WorkflowWhereInput,
   workflowIds?: readonly string[],
 ): Prisma.WorkflowExecutionWhereInput => ({
   ...WORKFLOWS_SCOPE,
   status: EXECUTION_EXTERNAL_WAIT,
-  workflow: { workspaceId: filter.workspaceId, ...WORKFLOWS_SCOPE },
+  workflow: visibleWorkflows,
   workflowSteps: {
     some: {
       AND: [
@@ -174,6 +192,105 @@ const pendingApprovalWhere = (
   ...(workflowIds && workflowIds.length > 0 ? { workflowId: { in: [...workflowIds] } } : {}),
 });
 
+/**
+ * The workflows a caller may see: in their workspace and, for a person, public or one they hold a
+ * role on. An app's bot user (`unrestricted`) keeps the whole workspace. The ids come first so the
+ * page query stays one indexed read; a user's grants are a short list.
+ */
+const visibleWorkflowsWhere = async (filter: XyneFilter): Promise<Prisma.WorkflowWhereInput> => {
+  if (filter.unrestricted) return { workspaceId: filter.workspaceId, ...WORKFLOWS_SCOPE };
+  const ids = await grantedIds(filter.workspaceId, filter.userId, WorkflowResourceType.Workflow);
+  return {
+    workspaceId: filter.workspaceId,
+    ...WORKFLOWS_SCOPE,
+    OR: [{ isPublic: true }, ...(ids.length > 0 ? [{ id: { in: ids } }] : [])],
+  };
+};
+
+/**
+ * As {@link visibleWorkflowsWhere}, for credentials: those the caller holds a role on, or public.
+ * `unrestricted` here is an app bot or a workspace admin (authorizer.visibleFilter), who see all.
+ */
+const visibleCredentialsWhere = async (filter: XyneFilter): Promise<Prisma.WorkflowCredentialWhereInput> => {
+  if (filter.unrestricted) return { workspaceId: filter.workspaceId };
+  const prefix = credentialPermissionId(filter.workspaceId, '');
+  const names = (await grantedIds(filter.workspaceId, filter.userId, WorkflowResourceType.Credential))
+    .filter((id) => id.startsWith(prefix))
+    .map((id) => id.slice(prefix.length));
+  return {
+    workspaceId: filter.workspaceId,
+    OR: [{ isPublic: true }, ...(names.length > 0 ? [{ name: { in: names } }] : [])],
+  };
+};
+
+/**
+ * An allow-list's workflow ids, without repeats, each a workflow of this workspace (archived ones
+ * too: they may be restored). Anything else is refused, never stored.
+ */
+const workspaceWorkflowIds = async (workspaceId: string, ids: readonly string[]): Promise<string[]> => {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return unique;
+  const found = await db.workflow.count({ where: { workspaceId, id: { in: unique }, ...WORKFLOWS_SCOPE } });
+  if (found !== unique.length) throw new Error('Every workflow on a credential allow-list must be a workflow of this workspace');
+  return unique;
+};
+
+/** Whether a credential's allow-list names this workflow. No workflow: not allowed. */
+const allowsWorkflow = async (workspaceId: string, credentialId: string, workflowId: string | undefined): Promise<boolean> =>
+  workflowId !== undefined &&
+  (await db.workflowCredentialAccess.findFirst({ where: { workspaceId, credentialId, workflowId }, select: { workflowId: true } })) !== null;
+
+/** The host attributes a credential carries: its tenant and whether it is public (authorizer.ts). */
+const credentialAttrs = (row: { workspaceId: string; isPublic: boolean }): XyneResourceAttrs => ({
+  workspaceId: row.workspaceId,
+  isPublic: row.isPublic,
+});
+
+/** As {@link visibleWorkflowsWhere}, for folders. */
+const visibleFoldersWhere = async (filter: XyneFilter): Promise<Prisma.WorkflowFolderWhereInput> => {
+  if (filter.unrestricted) return { workspaceId: filter.workspaceId };
+  const ids = await grantedIds(filter.workspaceId, filter.userId, WorkflowResourceType.Folder);
+  return {
+    workspaceId: filter.workspaceId,
+    OR: [{ isPublic: true }, ...(ids.length > 0 ? [{ id: { in: ids } }] : [])],
+  };
+};
+
+/**
+ * Which workflows' parked runs reach a caller's approvals inbox: the ones they can see, plus, as in
+ * xyne-search, any workflow with a step they are named an approver on. A run of a workflow they
+ * can only reach that way counts only when it is parked on one of THEIR steps (`keep`).
+ */
+const approvalInboxScope = async (
+  filter: XyneFilter,
+): Promise<{
+  workflows: Prisma.WorkflowWhereInput;
+  byApproverOnly: boolean;
+  keep: (workflowId: string, isPublic: boolean, stepName: string) => boolean;
+}> => {
+  const visible = await visibleWorkflowsWhere(filter);
+  const assigned = filter.unrestricted ? [] : await assignedGates(filter.workspaceId, filter.userId);
+  if (assigned.length === 0) return { workflows: visible, byApproverOnly: false, keep: () => true };
+
+  const granted = new Set(await grantedIds(filter.workspaceId, filter.userId, WorkflowResourceType.Workflow));
+  const mine = new Set(assigned.map((gate) => gateKey(gate.workflowId, gate.stepId)));
+  return {
+    workflows: {
+      OR: [
+        visible,
+        {
+          workspaceId: filter.workspaceId,
+          ...WORKFLOWS_SCOPE,
+          id: { in: [...new Set(assigned.map((gate) => gate.workflowId))] },
+        },
+      ],
+    },
+    byApproverOnly: true,
+    keep: (workflowId, isPublic, stepName) =>
+      isPublic || granted.has(workflowId) || mine.has(gateKey(workflowId, gateStepId(stepName))),
+  };
+};
+
 export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> {
   // ── Workflow definitions ───────────────────────────────────────────────────
 
@@ -189,8 +306,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     const seek = page.cursor !== undefined ? decodeSeek(page.cursor) : null;
     const rows = await db.workflow.findMany({
       where: {
-        workspaceId: filter.workspaceId,
-        ...WORKFLOWS_SCOPE,
+        ...(await visibleWorkflowsWhere(filter)),
         ...NOT_ARCHIVED,
         ...(page.folderId !== undefined ? { folderId: page.folderId } : {}),
         ...(seek ? seekTimeDesc(seek) : {}),
@@ -228,8 +344,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     const limit = params.limit;
     const rows = await db.workflow.findMany({
       where: {
-        workspaceId: filter.workspaceId,
-        ...WORKFLOWS_SCOPE,
+        ...(await visibleWorkflowsWhere(filter)),
         status: WorkflowStatus.PENDING_APPROVAL,
       },
       // `id` breaks ties, which is what makes the cursor stable.
@@ -260,12 +375,13 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     onPage: (page: ConversationFact[]) => void,
   ): Promise<{ truncated: boolean }> {
     let after: { createdAt: Date; id: string } | undefined;
+    const visibleWorkflows = await visibleWorkflowsWhere(filter);
     for (;;) {
       const runs = await db.workflowExecution.findMany({
         where: {
           ...WORKFLOWS_SCOPE,
           workflowId: params.workflowId,
-          workflow: { workspaceId: filter.workspaceId, ...WORKFLOWS_SCOPE },
+          workflow: visibleWorkflows,
           // `lte` repeats the cursor as a plain range so the index scan starts at it; the OR below only settles ties.
           createdAt: { gte: params.since, lt: params.until, ...(after ? { lte: after.createdAt } : {}) },
           ...(after
@@ -345,13 +461,14 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     filter: XyneFilter,
     workflowIds?: readonly string[],
   ): Promise<PendingApprovalRow[]> {
+    const scope = await approvalInboxScope(filter);
     const executions = await db.workflowExecution.findMany({
-      where: pendingApprovalWhere(filter, workflowIds),
+      where: pendingApprovalWhere(scope.workflows, workflowIds),
       select: {
         id: true,
         workflowId: true,
         createdAt: true,
-        workflow: { select: { metadata: true } },
+        workflow: { select: { metadata: true, isPublic: true } },
         workflowSteps: {
           where: APPROVER_GATE_STEPS,
           select: { stepName: true, status: true, stepExecutorType: true },
@@ -364,7 +481,10 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       const gate = pickGate(execution.workflowSteps);
       // A run can report EXTERNAL_WAIT a moment before its step row lands. It is
       // not yet a reviewable gate, so it is not yet in the queue.
-      return gate?.stepName ? [{ execution, stepName: gate.stepName }] : [];
+      if (!gate?.stepName) return [];
+      return scope.keep(execution.workflowId, execution.workflow?.isPublic ?? false, gate.stepName)
+        ? [{ execution, stepName: gate.stepName }]
+        : [];
     });
 
     // One config read and parse per workflow, not per run.
@@ -448,7 +568,10 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
 
   /** The sidebar badge wants a number, so this is its own statement, not a page. */
   async countPendingApprovals(filter: XyneFilter): Promise<number> {
-    return db.workflowExecution.count({ where: pendingApprovalWhere(filter) });
+    const scope = await approvalInboxScope(filter);
+    // A step approver's runs are counted per step, which SQL here cannot say; the pass can.
+    if (scope.byApproverOnly) return (await this.pendingApprovalRows(filter)).length;
+    return db.workflowExecution.count({ where: pendingApprovalWhere(scope.workflows) });
   }
 
   /** Describes the WHOLE visible set, which is why it is not derived from a page. */
@@ -509,7 +632,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
   ): Promise<{ total: number; byFolder: Record<string, { total: number; active: number }> }> {
     const grouped = await db.workflow.groupBy({
       by: ['folderId', 'status'],
-      where: { workspaceId: filter.workspaceId, ...WORKFLOWS_SCOPE, ...NOT_ARCHIVED },
+      where: { ...(await visibleWorkflowsWhere(filter)), ...NOT_ARCHIVED },
       _count: { _all: true },
     });
 
@@ -562,10 +685,8 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     attributes?: ResourceAttributes<'workflow'>;
   }): Promise<string> {
     const workspaceId = requireWorkspaceId(data.attributes, 'createWorkflow');
-    const row = await db.workflow.create({
-      data: {
+    const row = await createWorkflowWithOwnerTx(workspaceId, attrsOf(data.attributes)?.createdByUserId, {
         ...(data.id ? { id: data.id } : {}),
-        workspaceId,
         workflowType: WORKFLOWS_TYPE,
         status: data.status,
         context: data.config,
@@ -574,9 +695,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
         summary: data.summary ?? null,
         folderId: data.folderId,
         workflowName: readNameFromMetadata(data.metadata),
-      },
-      select: { id: true },
-    });
+    }, collectStepAssignees(data.config));
     return row.id;
   }
 
@@ -605,6 +724,11 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
 
     // updateMany, not update: it lets the WORKFLOWS_SCOPE narrowing ride along, so an id
     // belonging to an automation can never be mutated through this adapter.
+    if (data.config !== undefined) {
+      // A new definition may name different step approvers: both change in one transaction.
+      await updateWorkflowWithAssigneesTx(id, WORKFLOWS_SCOPE, patch, collectStepAssignees(data.config));
+      return;
+    }
     await db.workflow.updateMany({ where: { id, ...WORKFLOWS_SCOPE }, data: patch });
   }
 
@@ -618,12 +742,15 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
   async listFolders(filter: XyneFilter, page: CursorPage): Promise<Paged<FolderRecord>> {
     const seek = page.cursor !== undefined ? decodeSeek(page.cursor) : null;
     const [name, id] = seek ?? [];
+    const visible = await visibleFoldersWhere(filter);
     const rows = await db.workflowFolder.findMany({
       where: {
-        workspaceId: filter.workspaceId,
-        ...(name !== undefined && id !== undefined
-          ? { OR: [{ name: { gt: name } }, { AND: [{ name }, { id: { gt: id } }] }] }
-          : {}),
+        AND: [
+          visible,
+          ...(name !== undefined && id !== undefined
+            ? [{ OR: [{ name: { gt: name } }, { AND: [{ name }, { id: { gt: id } }] }] }]
+            : []),
+        ],
       },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
       take: page.limit + 1,
@@ -663,17 +790,13 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
   }): Promise<string> {
     const workspaceId = requireWorkspaceId(data.attributes, 'createFolder');
     const now = new Date();
-    const row = await db.workflowFolder.create({
-      data: {
-        ...(data.id ? { id: data.id } : {}),
-        workspaceId,
-        name: data.name,
-        metadata: data.metadata,
-        parentId: data.parentId ?? null,
-        createdAt: now,
-        updatedAt: now,
-      },
-      select: { id: true },
+    const row = await createFolderWithOwnerTx(workspaceId, attrsOf(data.attributes)?.createdByUserId, {
+      ...(data.id ? { id: data.id } : {}),
+      name: data.name,
+      metadata: data.metadata,
+      parentId: data.parentId ?? null,
+      createdAt: now,
+      updatedAt: now,
     });
     return row.id;
   }
@@ -688,6 +811,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
 
   async deleteFolder(id: string): Promise<void> {
     await db.workflowFolder.deleteMany({ where: { id } });
+    await deleteGrantsFor(WorkflowResourceType.Folder, id);
   }
   // ── Execution lifecycle ────────────────────────────────────────────────────
 
@@ -765,8 +889,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       where: {
         ...WORKFLOWS_SCOPE,
         workflow: {
-          workspaceId: filter.workspaceId,
-          ...WORKFLOWS_SCOPE,
+          ...(await visibleWorkflowsWhere(filter)),
           ...(params.folderId !== undefined ? { folderId: params.folderId } : {}),
         },
         ...(params.workflowId !== undefined ? { workflowId: params.workflowId } : {}),
@@ -943,7 +1066,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     const after = seek?.[0];
     const rows = await db.workflowCredential.findMany({
       where: {
-        workspaceId: filter.workspaceId,
+        ...(await visibleCredentialsWhere(filter)),
         ...(after !== undefined ? { name: { gt: after } } : {}),
       },
       select: CREDENTIAL_SUMMARY_SELECT,
@@ -954,7 +1077,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     const hasMore = rows.length > page.limit;
     const items = (hasMore ? rows.slice(0, page.limit) : rows).map((row) => ({
       summary: toCredentialSummary(row),
-      attributes: { workspaceId: row.workspaceId } satisfies XyneResourceAttrs,
+      attributes: credentialAttrs(row),
     }));
     const last = hasMore ? rows[page.limit - 1] : undefined;
     return last ? { items, nextCursor: encodeSeek([last.name]) } : { items };
@@ -965,12 +1088,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       where: { workspaceId: filter.workspaceId, name },
       select: CREDENTIAL_SUMMARY_SELECT,
     });
-    return row
-      ? {
-          summary: toCredentialSummary(row),
-          attributes: { workspaceId: row.workspaceId } satisfies XyneResourceAttrs,
-        }
-      : null;
+    return row ? { summary: toCredentialSummary(row), attributes: credentialAttrs(row) } : null;
   }
 
   async createCredential(
@@ -988,10 +1106,14 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       throw new Error(`Credential "${input.name}" already exists`);
     }
 
+    // No list: no workflow may use it until one is set. No hosts either: its secret goes nowhere
+    // until someone who can manage it names them (PUT /workflows-v2/credentials/:name/hosts).
+    const allowed = await workspaceWorkflowIds(workspaceId, input.allowedWorkflowIds ?? []);
     const now = new Date();
-    const row = await db.workflowCredential.create({
-      data: {
-        workspaceId,
+    const row = await createCredentialWithOwnerTx(
+      workspaceId,
+      attrsOf(attributes)?.createdByUserId,
+      {
         name: input.name,
         credType: input.credType,
         authType: input.authType,
@@ -1000,9 +1122,32 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
         createdAt: now,
         updatedAt: now,
       },
-      select: CREDENTIAL_SUMMARY_SELECT,
-    });
+      allowed,
+      CREDENTIAL_SUMMARY_SELECT
+    );
     return toCredentialSummary(row);
+  }
+
+  /**
+   * Replace the workflows allowed to use a credential: only these from now on, and none when the
+   * list is empty (resolveCredential enforces it). The router has checked credential:manage and
+   * that the caller can read each added workflow; this keeps the list inside the workspace.
+   */
+  async updateCredentialAccess(
+    attributes: ResourceAttributes<'credential'>,
+    name: string,
+    workflowIds: readonly string[],
+  ): Promise<CredentialSummary | null> {
+    const workspaceId = requireWorkspaceId(attributes, 'updateCredentialAccess');
+    const existing = await db.workflowCredential.findUnique({
+      where: { workspaceId_name: { workspaceId, name } },
+      select: { id: true },
+    });
+    if (!existing) return null;
+    const allowed = await workspaceWorkflowIds(workspaceId, workflowIds);
+    return toCredentialSummary(
+      await replaceCredentialAccessTx(workspaceId, existing.id, allowed, CREDENTIAL_SUMMARY_SELECT)
+    );
   }
 
   async replaceCredentialValues(
@@ -1013,14 +1158,20 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     const workspaceId = requireWorkspaceId(attributes, 'replaceCredentialValues');
     const existing = await db.workflowCredential.findUnique({
       where: { workspaceId_name: { workspaceId, name } },
-      select: { authType: true },
+      select: { authType: true, allowedHosts: true },
     });
     if (!existing) return null;
     const validated = validateCredentialValues(existing.authType as CredentialAuthType, values);
     const row = await db.workflowCredential.update({
       where: { workspaceId_name: { workspaceId, name } },
       data: {
-        data: await credentialDataToStore(existing.authType as CredentialAuthType, validated, workspaceId),
+        // New values keep the hosts the credential already has.
+        data: await credentialDataToStore(
+          existing.authType as CredentialAuthType,
+          validated,
+          workspaceId,
+          existing.allowedHosts
+        ),
         status: CREDENTIAL_ACTIVE,
         updatedAt: new Date(),
       },
@@ -1060,22 +1211,30 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
    * tenant the run acts as); the test route has no execution, so it passes trusted
    * workspace attributes directly. Revoked credentials resolve to null so a step fails
    * closed.
+   *
+   * It resolves only for a workflow on the credential's allow-list (workflow_credential_access):
+   * the step's running workflow, or the workflow whose attributes are passed (activation, webhooks,
+   * trigger hooks, builder options; utils.toWorkflowRecord puts its id there). No row, or no
+   * workflow to check (a new, unsaved workflow's builder options): null, as for a missing one.
    */
   async resolveCredential(
     workflowOrAttributes: WorkflowContext['workflow'] | ResourceAttributes<'workflow'>,
     name: string,
   ): Promise<ResolvedCredential | null> {
-    const attributes =
+    const workflow =
       workflowOrAttributes && typeof workflowOrAttributes === 'object' && 'attributes' in workflowOrAttributes
-        ? (workflowOrAttributes as WorkflowContext['workflow']).attributes
-        : workflowOrAttributes;
+        ? (workflowOrAttributes as WorkflowContext['workflow'])
+        : undefined;
+    const attributes = workflow ? workflow.attributes : workflowOrAttributes;
     const workspaceId = requireWorkspaceId(attributes, 'resolveCredential');
+    const workflowId = workflow?.id ?? attrsOf(attributes)?.workflowId;
 
     const row = await db.workflowCredential.findUnique({
       where: { workspaceId_name: { workspaceId, name } },
-      select: { name: true, credType: true, authType: true, status: true, data: true },
+      select: { id: true, name: true, credType: true, authType: true, status: true, data: true },
     });
     if (!row || row.status !== CREDENTIAL_ACTIVE) return null;
+    if (!(await allowsWorkflow(workspaceId, row.id, workflowId))) return null;
 
     const values = storedCredentialValues(row.data);
     const auth = validateCredentialAuth(row.authType as CredentialAuthType, values);
