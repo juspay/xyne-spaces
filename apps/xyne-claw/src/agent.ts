@@ -92,6 +92,7 @@ import { installLlmCallMetrics } from "./llm-call-metrics.js";
 import { withUsageScope } from "./llm-usage.js";
 import { LlmTurnRecorder, type LlmCallStat } from "./llm-turn-stats.js";
 import { installFastMode, isAdaptiveThinkingClaudeModel } from "./model-speed.js";
+import { dropOutdatedThinking } from "./outdated-thinking.js";
 import { installToolBudget } from "./tool-budget.js";
 import { TurnParts, type TurnPart } from "./turn-parts.js";
 import type { FastToolRuntimeController } from "./tool-catalog.js";
@@ -2305,6 +2306,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       ? { requested: "fast", ...installFastMode(session.agent, model) }
       : { requested: "standard", applied: false, reason: "standard speed requested" }
     : undefined;
+  dropOutdatedThinking(session.agent);
   installLlmCallMetrics(session.agent, sessionId ?? conversationId ?? "unknown", {
     fastMode: fastMode === true,
     usage: { purpose: "main", serviceTier: debugSpeed?.applied ? "fast" : "standard" },

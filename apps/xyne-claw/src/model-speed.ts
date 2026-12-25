@@ -97,12 +97,16 @@ function isOAuthApiKey(apiKey: string | undefined): boolean {
 
 /** Build the `anthropic-beta` value: extend whatever the caller already set,
  *  otherwise re-state pi-ai's OAuth betas when the key is an OAuth token. */
-export function fastModeBetaHeader(existing: string | undefined, apiKey: string | undefined): string {
+export function withAnthropicBeta(existing: string | undefined, apiKey: string | undefined, beta: string): string {
   const base = existing
     ? existing.split(",").map((s) => s.trim()).filter(Boolean)
     : isOAuthApiKey(apiKey) ? [...OAUTH_BETAS] : [];
-  if (!base.includes(FAST_MODE_BETA)) base.push(FAST_MODE_BETA);
+  if (!base.includes(beta)) base.push(beta);
   return base.join(",");
+}
+
+export function fastModeBetaHeader(existing: string | undefined, apiKey: string | undefined): string {
+  return withAnthropicBeta(existing, apiKey, FAST_MODE_BETA);
 }
 
 export interface FastModeInstallResult {

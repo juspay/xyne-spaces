@@ -56,6 +56,7 @@ import type { ClawStreamMeta, DecideQuestion } from "xyne-claw-shared";
 import { takeCitations, recordCitations, takeDebug, recordDebug } from "./citations.js";
 import { isSealedJson } from "xyne-claw-shared";
 import { writeSessionSkills, deleteSessionSkills } from "./session-skills.js";
+import { dropOutdatedThinking } from "./outdated-thinking.js";
 import { installLlmCallMetrics } from "./llm-call-metrics.js";
 import { type LlmCallStat } from "./llm-turn-stats.js";
 import { installStreamModelFallback } from "./stream-model-fallback.js";
@@ -1099,6 +1100,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           resourceLoader: childResourceLoader,
         });
         sessionRef = session;
+        dropOutdatedThinking(session.agent);
         installLlmCallMetrics(session.agent, parentSessionId ?? `subagent-${def.name}`, {
           usage: {
             purpose: "subagent",
