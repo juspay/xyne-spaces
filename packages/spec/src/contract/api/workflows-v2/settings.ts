@@ -573,6 +573,17 @@ export const workflowsV2Maintenance = route("/maintenance", {
     }),
     response: backfillResult,
   },
+  /**
+   * Every workflow, folder and credential that has no owner (made before roles existed) gets
+   * `userId` as its owner and is made public. Not tied to encryption: answers where it is off too.
+   * 404 when `userId` is not a person in the workspace.
+   */
+  backfillOwners: {
+    method: "POST",
+    path: "/backfill-owners",
+    body: z.strictObject({ userId: z.string().min(1) }),
+    response: backfillResult,
+  },
 });
 
 // ── Webhooks (no login: the workflow's trigger verifies the sender) ──

@@ -180,14 +180,23 @@ const APPROVAL_POLICY = {
   triggers: {},
 } as const satisfies ApprovalConfig;
 
+// Through the proxy a workflow reaches only WORKFLOW_EGRESS_ALLOWED_HOSTS; with none set the SDK
+// refuses every such request ("*" lets the proxy decide). Said once here, not only in failed runs.
+if (config.ssrf.egressProxyUrl && !config.ssrf.workflowEgressAllowedHosts) {
+  logger.warn(
+    'WORKFLOW_EGRESS_ALLOWED_HOSTS is not set: every HTTP request from a workflow will be refused. ' +
+      'Set the hosts workflows may call, or "*" to let the egress proxy decide.'
+  );
+}
+
 const executor = new WorkflowExecutor(persistence, connectors, services, {
   eventBus,
   baseUrl: BASE_URL,
   // Direct egress is blocked; the SDK's HTTP steps must go through the same proxy as safeWebhookFetch,
-  // and name only an allowed host when a list is set (the SDK cannot check addresses behind a proxy).
+  // and name an allowed host (the SDK cannot check addresses behind a proxy). No list: none allowed.
   egressProxy: {
     url: config.ssrf.egressProxyUrl,
-    ...(config.ssrf.workflowEgressAllowedHosts ? { allowedHosts: config.ssrf.workflowEgressAllowedHosts } : {}),
+    allowedHosts: config.ssrf.workflowEgressAllowedHosts,
   },
   storage,
   logger: sdkLogger,
