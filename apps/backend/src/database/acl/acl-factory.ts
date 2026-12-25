@@ -554,6 +554,10 @@ export class ACLFactory {
       return new BaseQueryACL(ctx, prisma)
     case 'workflowCredentialAccess':
       return new BaseQueryACL(ctx, prisma)
+    case 'workflowAttachment':
+      return new BaseQueryACL(ctx, prisma)
+    case 'workflowAttachmentLink':
+      return new BaseQueryACL(ctx, prisma)
     case 'workflowFolder':
       return new BaseQueryACL(ctx, prisma)
     case 'workflowTriggerDraft':

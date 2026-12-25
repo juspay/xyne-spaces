@@ -27,6 +27,7 @@ import { logger } from '@/utils/logger';
 import { buildRouteRequest, ctxOf, packageRoute, routeFailure } from '@/workflowsV2/router';
 import type { XyneCtx } from '@/workflowsV2/types';
 import { backfillCredentials, backfillRuns } from '@/workflowsV2/encryption/backfill';
+import { BackfillOwnerNotFoundError, backfillOwners } from '@/workflowsV2/ownerBackfill';
 import { runDataEncrypted } from '@/workflowsV2/encryption/storedRunJson';
 import { workflowText } from '@/workflowsV2/encryption/workflowForm';
 
@@ -323,6 +324,22 @@ function maintenanceWorkspace(user: AuthenticatedUser | undefined): string {
 export const workflowsBackfillCredentials = controller(contracts.maintenance.backfillCredentials, maintenanceOptions, async ({ user }) =>
   backfillCredentials(maintenanceWorkspace(user)),
 );
+
+/**
+ * POST /workflows-v2/maintenance/backfill-owners: `userId` becomes the owner of every workflow,
+ * folder and credential in the caller's workspace that has none, and each is made public.
+ */
+export const workflowsBackfillOwners = controller(contracts.maintenance.backfillOwners, maintenanceOptions, async ({ body, user }) => {
+  if (!user?.workspaceId) throw new ContractError(401, { error: 'Workspace not found for user' });
+  try {
+    const result = await backfillOwners(user.workspaceId, body.userId);
+    logger.info(`[workflows] ${user.id} backfilled owners for workspace ${user.workspaceId} to ${body.userId}: ${JSON.stringify(result)}`);
+    return result;
+  } catch (err) {
+    if (err instanceof BackfillOwnerNotFoundError) throw new ContractError(404, { error: err.message });
+    throw err;
+  }
+});
 
 /** POST /workflows-v2/maintenance/backfill-runs: one page of the workspace's runs and their steps, in the stored form new ones have. */
 export const workflowsBackfillRuns = controller(contracts.maintenance.backfillRuns, maintenanceOptions, async ({ query, user }) =>

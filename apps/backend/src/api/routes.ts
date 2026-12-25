@@ -914,6 +914,7 @@ import {
   workflowsCredentialsUpdateAccess,
   workflowsBackfillCredentials,
   workflowsBackfillRuns,
+  workflowsBackfillOwners,
   workflowsWebhookHandshake,
   workflowsWebhookReceive,
 } from './controllers';
@@ -2316,6 +2317,7 @@ export const routes = implement(api, {
     maintenance: {
       backfillCredentials: workflowsBackfillCredentials,
       backfillRuns: workflowsBackfillRuns,
+      backfillOwners: workflowsBackfillOwners,
     },
     webhooks: {
       handshake: workflowsWebhookHandshake,

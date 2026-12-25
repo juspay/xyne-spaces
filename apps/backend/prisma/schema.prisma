@@ -10,7 +10,7 @@ generator client {
 
 generator zero {
   provider      = "prisma-generator-zero"
-  excludeTables = ["WorkspaceJoinRequest", "AiProvisioningStatus", "OrgLLMServiceAccountCredential", "OrganizationDomain", "QuestionnaireResponse", "ExternalSource", "WorkflowFolder", "WorkflowCredential", "WorkflowTriggerDraft", "WorkflowAuditEntry", "WorkflowResourcePermission", "WorkflowCredentialAccess", "AgentConversationShare", "OrgMemberCredential"]
+  excludeTables = ["WorkspaceJoinRequest", "AiProvisioningStatus", "OrgLLMServiceAccountCredential", "OrganizationDomain", "QuestionnaireResponse", "ExternalSource", "WorkflowFolder", "WorkflowCredential", "WorkflowTriggerDraft", "WorkflowAuditEntry", "WorkflowResourcePermission", "WorkflowCredentialAccess", "WorkflowAttachment", "WorkflowAttachmentLink", "AgentConversationShare", "OrgMemberCredential"]
 }
 
 datasource db {
@@ -477,6 +477,7 @@ model Workflow {
   deskAutoLabelRuleReferences DeskAutoLabelRuleReference[]
   triggerDrafts      WorkflowTriggerDraft[]
   credentialAccess   WorkflowCredentialAccess[]
+  attachmentLinks    WorkflowAttachmentLink[]
 
   @@index([ticketId])
   @@index([ticketId, createdAt, id])
@@ -738,6 +739,47 @@ model WorkflowCredentialAccess {
   @@index([workflowId])
   @@index([workspaceId])
   @@map("workflow_credential_access")
+  @@schema("workflow")
+}
+
+/// A file stored for an SDK workflow (uploads, webhook deliveries, files a step writes): what it is
+/// and who stored it. What uses it is WorkflowAttachmentLink. The bytes are in object storage under
+/// `handle`. Who may open or use it: src/workflowsV2/attachmentAccess.ts.
+model WorkflowAttachment {
+  id               String   @id @default(cuid())
+  handle           String   @unique // the storage key the package hands around
+  workspaceId      String // denormalized tenant key (the key's own)
+  uploadedByUserId String? // null when a webhook, an API caller or a run's step stored it
+  fileName         String
+  mimeType         String
+  sizeBytes        Int
+  createdAt        DateTime @default(now())
+
+  links WorkflowAttachmentLink[]
+
+  @@index([workspaceId])
+  @@map("workflow_attachments")
+  @@schema("workflow")
+}
+
+/// One use of a workflow file: by a workflow (executionId null) or by one of its runs. Anyone who
+/// can read that workflow or run may open the file, and the workflow's runs may read it.
+model WorkflowAttachmentLink {
+  id           String   @id @default(cuid())
+  attachmentId String
+  workflowId   String
+  executionId  String? // null for a link to the workflow itself, not to one run
+  workspaceId  String // denormalized tenant key (the file's)
+  createdAt    DateTime @default(now())
+
+  attachment WorkflowAttachment @relation(fields: [attachmentId], references: [id], onDelete: Cascade)
+  workflow   Workflow           @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@index([attachmentId])
+  @@index([executionId])
+  @@index([workflowId])
+  @@index([workspaceId])
+  @@map("workflow_attachment_links")
   @@schema("workflow")
 }
 
