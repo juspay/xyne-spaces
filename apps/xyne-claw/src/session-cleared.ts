@@ -10,6 +10,11 @@ function transcriptCreatedAt(file: string): number | undefined {
   return at && file.endsWith(SEALED_SESSION_EXT) ? Date.parse(`${at[1]}T${at[2]}:${at[3]}:${at[4]}.${at[5]}Z`) : undefined;
 }
 
+/** Whether a transcript was created at `since` or later, by this pod's own clock. */
+export function createdSince(transcript: string, since: number): boolean {
+  return (transcriptCreatedAt(transcript) ?? 0) >= since;
+}
+
 /**
  * Whether a session's file is from before `clearedAt` (0: never cleared). A transcript is as old as
  * its creation: a late write or upload of it makes it no newer. Another file goes by its last change.

@@ -27,7 +27,7 @@ import { childDir } from "./safe-id.js";
 import { sweepWorkspaces } from "./workspace.js";
 import { sweepSessionSkills } from "./session-skills.js";
 import { createLogger } from "./logger.js";
-import { fromBeforeClear, keptAfterClear } from "./session-cleared.js";
+import { createdSince, fromBeforeClear, keptAfterClear } from "./session-cleared.js";
 import { branchSealedSession, currentTranscript, hasSealedSession, newTranscriptPath, readSealedLines, SEALED_SESSION_EXT } from "./sealed-session.js";
 import { findSealedSessionFiles, resealSessionDir } from "./sealed-transfer.js";
 const log = createLogger("session-store");
@@ -208,11 +208,16 @@ export async function deleteSession(conversationId: string): Promise<void> {
   // Before the archive, so that a run starting while that goes makes its own folder and keeps it.
   // Moved aside, because a file written into it meanwhile would make the delete fail.
   const dir = sessionDir(conversationId);
-  const doomed = `${dir}.stale-${Date.now()}`;
-  await rename(dir, doomed).catch((err: NodeJS.ErrnoException) => {
-    if (err.code !== "ENOENT") throw err;
-  });
-  await rm(doomed, { recursive: true, force: true }).catch(() => {}); // the sweep deletes what is left
+  const transcript = await currentTranscript(dir).catch(() => null);
+  if (transcript && createdSince(transcript, clearedAt.getTime())) {
+    await dropClearedTranscripts(dir, clearedAt.getTime()); // a run began a new session here while the mark was written
+  } else {
+    const doomed = `${dir}.stale-${Date.now()}`;
+    await rename(dir, doomed).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "ENOENT") throw err;
+    });
+    await rm(doomed, { recursive: true, force: true }).catch(() => {}); // the sweep deletes what is left
+  }
   const done = (await gcsDeleteSession(conversationId, clearedAt)) !== "failed";
   // Debug runs live under their OWN GCS prefix, not inside the session archive,
   // so clearing a session used to leave its traces behind indefinitely.

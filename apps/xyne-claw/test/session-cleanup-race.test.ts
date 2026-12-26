@@ -307,6 +307,22 @@ describe("a cleared session", () => {
     expect([local("conv-first"), saved("conv-first")]).toEqual([null, null]);
   });
 
+  it("leaves the session a run here begins while the mark is written", async () => {
+    write("conv-begins", "turn 1", HOUR);
+    s.onMark = () => {
+      rmSync(store.sessionDir("conv-begins"), { recursive: true });
+      write("conv-begins", "new turn", 0, NEW);
+    };
+    await store.deleteSession("conv-begins");
+    expect([local("conv-begins"), local("conv-begins", NEW)]).toEqual([null, "new turn"]);
+    // One from just before the clear goes.
+    s.onMark = undefined;
+    const before = named(50);
+    write("conv-just", "turn 1", 0, before);
+    await store.deleteSession("conv-just");
+    expect(local("conv-just", before)).toBeNull();
+  });
+
   it("doesn't hide a newer archive when another call takes it out of the copy", async () => {
     mark("conv-other", 60 * HOUR);
     const since = named(50 * HOUR);
