@@ -85,6 +85,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::future::join_all;
@@ -282,9 +283,9 @@ impl Planner {
                 node: index,
                 narrowed: false,
                 query: MultiTableReadQuery::single(SingleTableReadQuery {
-                    filter: main.filter.assuming_true(&|leaf| {
+                    filter: Arc::new(main.filter.assuming_true(&|leaf| {
                         leaf.comparison_operator == ComparisonOperator::EXISTS
-                    }),
+                    })),
                     ..main.clone()
                 }),
                 cap,
@@ -1022,7 +1023,7 @@ mod tests {
         assert_eq!(counts.len(), 3);
         assert_eq!((counts[0].node, counts[0].narrowed), (0, false));
         assert_eq!(
-            counts[0].query.main_table.filter,
+            *counts[0].query.main_table.filter,
             Where::AND(vec![Where::condition(
                 "status",
                 ComparisonOperator::EQ,
@@ -1031,7 +1032,7 @@ mod tests {
         );
         assert!(counts[0].query.joins.is_empty());
         assert_eq!((counts[1].node, counts[1].narrowed), (0, true));
-        assert_eq!(counts[1].query.main_table.filter, filter);
+        assert_eq!(*counts[1].query.main_table.filter, filter);
         assert_eq!(counts[1].query.main_table.limit, u32::MAX);
         assert_eq!(counts[1].query.joins, query.joins);
         assert_eq!((counts[2].node, counts[2].narrowed), (1, false));
@@ -1782,7 +1783,7 @@ mod tests {
         );
         assert_eq!(asked, vec!["messages", "channels", "users"]);
         let planned = outcome.expect("planned");
-        assert_eq!(planned.main_table.filter, filter, "the leaves stay");
+        assert_eq!(*planned.main_table.filter, filter, "the leaves stay");
         assert_eq!(planned.joins[0].driver, Driver::Main);
         assert!(!planned.joins[0].is_inner, "the LEFT edge is untouched");
         assert_eq!(
@@ -2035,8 +2036,10 @@ mod tests {
             let cursor = Where::condition("id", ComparisonOperator::GT, "m9");
             let mut turned = messages_in("c1", 50);
             turned.uncursored = Some(turned.query.clone());
-            turned.query.main_table.filter =
-                Where::AND(vec![turned.query.main_table.filter.clone(), cursor.clone()]);
+            turned.query.main_table.filter = Arc::new(Where::AND(vec![
+                (*turned.query.main_table.filter).clone(),
+                cursor.clone(),
+            ]));
             let has_cursor = |query: &MultiTableReadQuery| {
                 query.main_table.filter.leaf_conditions().into_iter().any(|leaf| {
                     Where::Condition(leaf.clone()) == cursor

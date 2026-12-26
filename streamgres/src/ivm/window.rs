@@ -123,6 +123,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::{FetchKind, SingleTableIVM, SingleTableUpdate};
 use crate::model::{
@@ -454,6 +455,16 @@ impl Window {
     /// Whether `key` is held.
     fn holds(&self, key: &DataFrameKey) -> bool {
         self.held.contains_key(key)
+    }
+
+    /// The first `n` keys in best → worst order: the rows a
+    /// smaller-limit registration of the same shape needs, and no more.
+    pub(super) fn best_keys(&self, n: usize) -> Vec<DataFrameKey> {
+        self.entries
+            .iter()
+            .take(n)
+            .map(|(_, key)| key.clone())
+            .collect()
     }
 
     /// Take one key out of the entries, leaving its page state as it is
@@ -844,7 +855,7 @@ impl Window {
     /// held row whose value worsened in place past the frontier keeps its
     /// slot but is not among them: storage may hold better rows that were
     /// never fetched.
-    fn covers(&self, wanted: usize) -> bool {
+    pub(super) fn covers(&self, wanted: usize) -> bool {
         let Some(frontier) = &self.frontier else {
             return self.settled() >= wanted;
         };
@@ -1176,8 +1187,8 @@ pub fn order_cmp(a: &Value, b: &Value) -> Ordering {
     }
     let a_nan = matches!(a, Value::Float(f) if f.is_nan());
     let b_nan = matches!(b, Value::Float(f) if f.is_nan());
-    let a_numeric = matches!(a, Value::Int(_) | Value::Float(_));
-    let b_numeric = matches!(b, Value::Int(_) | Value::Float(_));
+    let a_numeric = matches!(a, Value::Int(_) | Value::Float(_) | Value::Numeric(_));
+    let b_numeric = matches!(b, Value::Int(_) | Value::Float(_) | Value::Numeric(_));
     if a_nan && b_numeric && !b_nan {
         return Ordering::Greater;
     }
@@ -1192,13 +1203,15 @@ pub fn order_cmp(a: &Value, b: &Value) -> Ordering {
 fn rank(value: &Value) -> u8 {
     match value {
         Value::Bool(_) => 0,
-        Value::Int(_) | Value::Float(_) => 1,
+        Value::Int(_) | Value::Float(_) | Value::Numeric(_) => 1,
         Value::String(_) => 2,
-        Value::Date(_) => 3,
+        Value::Date(_) | Value::Day(_) | Value::Timestamp(_) => 3,
         Value::Datetime(_) => 4,
-        Value::List(_) => 5,
-        Value::Map(_) | Value::Set(_) => 6,
-        Value::Null => 7,
+        Value::Time(_) => 5,
+        Value::List(_) => 6,
+        Value::Map(_) | Value::Set(_) => 7,
+        Value::Bytes(_) | Value::Raw(_) | Value::Json(_) => 8,
+        Value::Null => 9,
     }
 }
 
@@ -1277,6 +1290,18 @@ impl SingleTableIVM {
     /// Whether `sub`'s page has stopped reaching further.
     pub(super) fn page_capped(&self, sub: SubId) -> bool {
         self.windows.get(&sub).is_some_and(Window::capped)
+    }
+
+    /// The coverage frontier of `sub`'s window — the worst order value
+    /// still counted as covered, beyond which storage may hold rows this
+    /// window has not fetched — or `None` when storage is exhausted or
+    /// `sub` has no window.  The inspection view of a donor's readiness:
+    /// `Some` means the donor is covering only up to its frontier, `None`
+    /// means it holds every matching row.  Not a public API — used by
+    /// integration tests and internal audits only.
+    #[doc(hidden)]
+    pub fn frontier_of(&self, sub: SubId) -> Option<Vec<Value>> {
+        self.windows.get(&sub)?.frontier()
     }
 
     /// The state of `sub`'s page, and the window's in words (held rows,
@@ -1456,11 +1481,11 @@ impl SingleTableIVM {
         if limit == 0 {
             return;
         }
-        let mut parts = vec![query.filter.clone()];
+        let mut parts = vec![(*query.filter).clone()];
         parts.extend(threshold);
         let refill_query = SingleTableReadQuery {
             table: query.table.clone(),
-            filter: Where::AND(parts),
+            filter: Arc::new(Where::AND(parts)),
             order_by: query.order_by.clone(),
             limit,
         };
