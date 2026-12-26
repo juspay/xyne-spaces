@@ -59,6 +59,8 @@ export interface UpdateAgentPayload {
   color?: string;
   modelId?: string;
   config?: Record<string, unknown>;
+  /** The save changes only `config.privacy` (who may use the agent); the rest stays as stored. */
+  configPart?: 'privacy';
   skills?: string[];
   knowledgeBase?: Array<{ collectionId: string; fileId?: string | null }>;
   kbScope?: 'COLLECTIONS' | 'USER';

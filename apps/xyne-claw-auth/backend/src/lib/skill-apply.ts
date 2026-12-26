@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { hasAnyMarker } from "xyne-claw-shared/text-refs";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 
@@ -51,6 +52,9 @@ export async function applyCreateSkill(
 
   if (!name || !content.trim() || !slug) {
     return { status: "invalid", error: "Skill name, slug and content are required." };
+  }
+  if (hasAnyMarker([name, description])) {
+    return { status: "invalid", error: "The skill's name and description must be plain text." };
   }
   if (!/^[a-z0-9-]+$/.test(slug) || slug.startsWith("-") || slug.endsWith("-") || slug.includes("--")) {
     return {

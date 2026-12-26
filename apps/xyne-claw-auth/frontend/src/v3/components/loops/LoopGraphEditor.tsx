@@ -21,7 +21,6 @@ import {
 import "@xyflow/react/dist/style.css";
 import { ArrowLeftIcon, CircleDashedIcon, FlagCheckeredIcon, PlayIcon, PlusIcon, TreeStructureIcon, XIcon } from "@phosphor-icons/react";
 import { createLoopCommand, getLoopTemplates, listLoopCommands, publishLoopCommand, updateLoopCommand } from "../../../lib/api";
-import { openStoredTexts } from "../../../lib/transit";
 import type { LoopCommandRow, LoopTemplateCatalogue } from "../../../lib/api";
 import { Button } from "../ui/Button";
 import { useSnackbar } from "../ui/Snackbar";
@@ -98,11 +97,11 @@ function EditorInner() {
 
   useEffect(() => {
     void Promise.all([getLoopTemplates(), listLoopCommands()])
-      .then(async ([c, r]) => {
+      .then(([c, r]) => {
         setCatalogue(c);
         setRows(r);
-        const found = editId ? r.find((x) => x.id === editId) : undefined;
-        const existing = found ? await openStoredTexts(found) : null;
+        // A sequence has no stored text: it is edited as it came.
+        const existing = editId ? r.find((x) => x.id === editId) : undefined;
         if (editId && !existing) setLoadError("This loop command was not found or you cannot edit it.");
         if (existing) {
           setRow(existing);

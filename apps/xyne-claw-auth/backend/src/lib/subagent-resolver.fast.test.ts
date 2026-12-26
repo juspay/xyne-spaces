@@ -17,6 +17,9 @@ const base = {
   tools: { custom: ["xor-decide"] },
 };
 
+/** A stored text's marker: only the stored-text fields take one. */
+const MARKER = `⟦text:t_${"a".repeat(24)}⟧`;
+
 const CHECKS = [
   { id: "failure", question: "Is this a real failure?", type: "yesno" },
   { id: "cause", question: "Cause?", type: "choice", options: { db: "database", auth: "auth" } },
@@ -64,6 +67,11 @@ describe("fast subagent fields", () => {
     [{ model: "open fast; drop" }, "model"],
     [{ budget: { maxToolCalls: 0 } }, "budget.maxToolCalls"],
     [{ budget: { maxToolCalls: 500 } }, "budget.maxToolCalls"],
+    [{ description: `About ${MARKER}` }, "description"],
+    [{ paramDescription: MARKER }, "paramDescription"],
+    [{ progressLabels: [MARKER] }, "progressLabels"],
+    [{ tools: { custom: [MARKER] } }, "tools"],
+    [{ checks: [{ ...CHECKS[0], question: MARKER }] }, "checks"],
   ])("rejects %j", async (extra, field) => {
     const err = await validate(extra).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ValidationError);

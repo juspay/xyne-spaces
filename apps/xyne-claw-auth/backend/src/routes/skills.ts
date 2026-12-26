@@ -35,11 +35,16 @@ import { asyncHandler, ok, badRequest, notFound, conflict, HttpError } from "../
 import { TEXT_AGENT, activateText, ensureText, rejectText } from "../lib/data-plane.js";
 import { TextInput, textSource } from "./texts.js";
 import type { SkillFileInput } from "../repositories/skillRepository.js";
-import { isTextMarker, parseTextMarker, textMarker } from "xyne-claw-shared/text-refs";
+import { hasAnyMarker, isTextMarker, parseTextMarker, textMarker } from "xyne-claw-shared/text-refs";
 
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 const log = createLogger("skills");
+
+/** A skill's name and description are plain text: a marker belongs in its body and files only. */
+function requirePlainMeta(name: unknown, description: unknown): void {
+  if (hasAnyMarker([name, description])) throw badRequest("name and description must be plain text, not a stored text's marker");
+}
 
 const router = Router();
 /** Routes a running agent calls for its user; mounted under /internal/skills. */
@@ -165,6 +170,7 @@ router.post("/import", guard({ who: ["user"], check: org.member }), asyncHandler
     const skill = await readSkill(tree, path);
     if (!skill) { fail("No valid SKILL.md in this folder"); continue; }
     const slug = (pick.slug ?? skill.name).trim();
+    if (hasAnyMarker(skill.description)) { fail("The description must be plain text"); continue; }
     if (!isValidSkillSlug(slug)) { fail(`"${slug}" is not a valid slug`); continue; }
     if (ctx.isImported(skillSourceKey(ref.owner, ref.repo, path))) { fail("Already imported"); continue; }
     const { files, error } = await readSkillFiles(tree, path);
@@ -229,6 +235,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
     source?: string;
   };
 
+  requirePlainMeta(name, description);
   const contentInput = TextInput.safeParse(typeof content === "string" ? content.trim() : content);
   if (!slug || !contentInput.success || contentInput.data === "") {
     throw badRequest("slug and content are required");
@@ -311,6 +318,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: skillAcl.edit } }), 
     enabled?: boolean;
   };
 
+  requirePlainMeta(name, description);
   const data: Record<string, unknown> = {};
   if (name !== undefined) data.name = name.trim();
   if (description !== undefined) data.description = description.trim();

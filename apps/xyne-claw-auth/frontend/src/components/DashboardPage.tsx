@@ -248,7 +248,7 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
   const loadSkills = useCallback(async () => {
     setSkillsLoading(true);
     try {
-      setSkills(await openStoredTexts(await listSkills(userId))); // every row shows its content
+      setSkills(await openStoredTexts(await listSkills(userId), ["content"])); // every row shows its content
     } catch (err) {
       console.error("[dashboard] load skills error:", err);
     } finally {

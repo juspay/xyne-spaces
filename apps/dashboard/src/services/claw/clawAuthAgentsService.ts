@@ -39,9 +39,13 @@ export async function getClawAgentDetail(slug: string): Promise<Agent> {
  * updated agent. Requires edit permission server-side (throws 403 otherwise).
  */
 export async function updateClawAgent(slug: string, payload: UpdateAgentPayload): Promise<Agent> {
-  const body = await withSealedClawTexts(payload, {
-    systemPrompt: ['agent-prompt', { agentSlug: slug }],
-  });
+  // A save with `config` keeps who may use the agent as stored, unless it is about just that.
+  const body = await withSealedClawTexts(
+    { configPart: 'rest', ...payload },
+    {
+      systemPrompt: ['agent-prompt', { agentSlug: slug }],
+    },
+  );
   return clawApiRequest<Agent>(`/agents/${encodeURIComponent(slug)}`, {
     method: 'PUT',
     body: JSON.stringify(body),

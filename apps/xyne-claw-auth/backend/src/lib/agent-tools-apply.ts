@@ -24,6 +24,7 @@
  */
 
 import { promptOnCard } from "xyne-claw-shared";
+import { hasAnyMarker } from "xyne-claw-shared/text-refs";
 import { prisma } from "../db.js";
 import { errMsg } from "./errors.js";
 import {
@@ -35,6 +36,7 @@ import {
 import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { resolveAgentCapabilities, toConfigTools, unknownToolsNote } from "./agent-card.js";
 import { writeAuditLog } from "./audit.js";
+import { shownUrl, validateConnectorConfig } from "./connector-config.js";
 import { isBuiltInConnector } from "./connector-visibility.js";
 import { storeText } from "./data-plane.js";
 import { createLogger } from "../logger.js";
@@ -54,6 +56,8 @@ export const AGENT_TOOL_SLUGS = new Set([
 export type ApplyResult =
   | { ok: true; message: string; note?: string }
   | { ok: false; error: string };
+
+const PLAIN_ONLY = "A subagent's description, parameter description and progress labels must be plain text.";
 
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const strList = (v: unknown): string[] =>
@@ -284,6 +288,8 @@ async function createSubagent(params: Record<string, unknown>, userId: string): 
     return { ok: false, error: "Subagent description, system prompt and parameter description are all required." };
   }
 
+  if (hasAnyMarker([description, paramDescription, params["progressLabels"]])) return { ok: false, error: PLAIN_ONLY };
+
   const orgId = await orgOf(userId);
   if (!orgId) return { ok: false, error: "Could not resolve your organization to create the subagent." };
 
@@ -322,6 +328,7 @@ async function createSubagent(params: Record<string, unknown>, userId: string): 
 async function updateSubagent(params: Record<string, unknown>, userId: string): Promise<ApplyResult> {
   const name = kebab(str(params["name"]));
   if (!name) return { ok: false, error: "The subagent's name is required." };
+  if (hasAnyMarker([params["description"], params["paramDescription"]])) return { ok: false, error: PLAIN_ONLY };
 
   const orgId = await orgOf(userId);
   if (!orgId) return { ok: false, error: "Could not resolve your organization." };
@@ -417,6 +424,11 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
   const orgId = await orgOf(userId);
   if (!orgId) return { ok: false, error: "Could not resolve your organization to add the MCP server." };
 
+  const credentialForm = { fields: cfg.headerNames.map((h) => ({ name: h, label: h, type: "password" })) };
+  const httpConfigTemplate = { url: cfg.url, headers: Object.fromEntries(cfg.headerNames.map((h) => [h, `{{${h}}}`])) };
+  const refused = validateConnectorConfig({ transport: "http", httpConfigTemplate, credentialForm });
+  if (refused) return { ok: false, error: refused };
+
   // A pending custom connector: it runs for no one until an admin of the org approves it
   // (/servers/publish-requests). Header names become the credential form the user fills.
   const created = await prisma.mcpServer.create({
@@ -431,11 +443,8 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
         create: {
           org: { connect: { id: orgId } },
           ownerUserId: userId,
-          credentialForm: { fields: cfg.headerNames.map((h) => ({ name: h, label: h, type: "password" })) },
-          httpConfigTemplate: {
-            url: cfg.url,
-            headers: Object.fromEntries(cfg.headerNames.map((h) => [h, `{{${h}}}`])),
-          },
+          credentialForm,
+          httpConfigTemplate,
         },
       },
     },
@@ -446,9 +455,9 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
     eventType: "MCP_SERVER_CREATED",
     targetId: created.id,
     description: `agent-proposed MCP server "${cfg.name}" (${type}) submitted for admin approval from a create-mcp card`,
-    metadata: { url: cfg.url, headerNames: cfg.headerNames },
+    metadata: { url: shownUrl(cfg.url), headerNames: cfg.headerNames },
   }).catch(() => {});
-  log.info(`[create-mcp] submitted ${type} url=${cfg.url} by=${userId} headers=${cfg.headerNames.length} for admin approval`);
+  log.info(`[create-mcp] submitted ${type} url=${shownUrl(cfg.url)} by=${userId} headers=${cfg.headerNames.length} for admin approval`);
 
   const note =
     cfg.headerNames.length > 0

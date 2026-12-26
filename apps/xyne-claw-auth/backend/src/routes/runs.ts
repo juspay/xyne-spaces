@@ -11,6 +11,8 @@ import { revealForDelivery } from "../lib/reveal-answer.js";
 import { citationTokensOf } from "../lib/data-plane.js";
 import { renderClaudeCodeJsonl, renderMarkdown, renderClaudeProjectZip, type SessionExportRun } from "../lib/session-export.js";
 import { prisma } from "../db.js";
+import { TextInput, textSource } from "./texts.js";
+import type { RatingComment } from "../repositories/agentRunRepository.js";
 import { withoutRunText } from "../lib/metric-sessions.js";
 import { asyncHandler, ok, badRequest, forbidden, notFound } from "../lib/http.js";
 
@@ -508,6 +510,15 @@ router.get("/:sessionId", guard({ who: ["user"], params: { sessionId: own } }), 
   }
 });
 
+/** The comment sent with a rating: sealed by the browser, or (Spaces, a tab from before) as text. Null when none is sent, undefined when it isn't a text. */
+export function ratingComment(req: Request): RatingComment | undefined {
+  const { comment } = req.body as { comment?: unknown };
+  if (comment === undefined || comment === null) return null;
+  const sent = TextInput.safeParse(comment);
+  if (!sent.success) return undefined;
+  return typeof sent.data === "string" ? sent.data : textSource(req, sent.data);
+}
+
 // POST /runs/by-message/:chatMessageId/rate — thumbs up/down + optional comment,
 // keyed by the assistant ChatMessage id (available to the client the instant a
 // turn completes, unlike the run sessionId which lags behind a /messages fetch).
@@ -521,16 +532,21 @@ router.post(
         res.status(401).json({ success: false, error: "Unauthorized" });
         return;
       }
-      const { rating, comment } = req.body as { rating?: string; comment?: string | null };
+      const { rating } = req.body as { rating?: string };
+      const comment = ratingComment(req);
       if (rating !== "up" && rating !== "down") {
         res.status(400).json({ success: false, error: "rating must be 'up' or 'down'" });
+        return;
+      }
+      if (comment === undefined) {
+        res.status(400).json({ success: false, error: "comment must be a text" });
         return;
       }
       const result = await agentRunRepository.rateByChatMessageId(
         req.params.chatMessageId,
         getRequesterAliases(req),
         rating,
-        comment ?? null,
+        comment,
       );
       if (result.count === 0) {
         res.status(404).json({ success: false, error: "Run not found for message" });
@@ -552,9 +568,14 @@ router.post("/:sessionId/rate", guard({ who: ["user"], params: { sessionId: own 
       res.status(401).json({ success: false, error: "Unauthorized" });
       return;
     }
-    const { rating, comment } = req.body as { rating?: string; comment?: string | null };
+    const { rating } = req.body as { rating?: string };
+    const comment = ratingComment(req);
     if (rating !== "up" && rating !== "down") {
       res.status(400).json({ success: false, error: "rating must be 'up' or 'down'" });
+      return;
+    }
+    if (comment === undefined) {
+      res.status(400).json({ success: false, error: "comment must be a text" });
       return;
     }
     const run = await agentRunRepository.findBySessionId(req.params.sessionId);
@@ -566,7 +587,7 @@ router.post("/:sessionId/rate", guard({ who: ["user"], params: { sessionId: own 
       res.status(403).json({ success: false, error: "Forbidden" });
       return;
     }
-    await agentRunRepository.rate(req.params.sessionId, getRequesterAliases(req), rating, comment ?? null);
+    await agentRunRepository.rate(req.params.sessionId, getRequesterAliases(req), rating, comment);
     res.json({ success: true });
   } catch (err) {
     log.error("[runs] rate error:", err);

@@ -150,8 +150,6 @@ interface Props {
   largeHeight?: string;
   /** When set, the violet AI suggest + refine strip renders using this context. */
   suggestContext?: { systemPrompt?: string; description?: string };
-  /** Auto-fetch a suggestion on first mount (wizard behavior). Default false. */
-  autoSuggest?: boolean;
   /** Optional Research-Agent context block (product/repository pins). */
   researchAgent?: ResearchAgentConfig;
   /** Optional A2A delegated agents control surface. Uses host-owned grant/config handlers. */
@@ -180,7 +178,6 @@ export function ToolboxPicker({
   variant,
   largeHeight,
   suggestContext,
-  autoSuggest = false,
   researchAgent,
   delegatedAgents,
   showCaption = true,
@@ -203,7 +200,6 @@ export function ToolboxPicker({
   const [suggestionDismissed, setSuggestionDismissed] = useState(false);
   const [suggestionError, setSuggestionError] = useState<string | null>(null);
   const [refineIntent, setRefineIntent] = useState("");
-  const didAutoSuggest = useRef(false);
   const [delegationBusy, setDelegationBusy] = useState<string | null>(null);
   const [pendingDeleteGrant, setPendingDeleteGrant] = useState<AgentDelegationGrant | null>(null);
   const [pendingBulkAgentDelete, setPendingBulkAgentDelete] = useState(false);
@@ -296,18 +292,6 @@ export function ToolboxPicker({
     const desc = suggestContext?.description?.trim();
     return { systemPrompt: sp || undefined, description: !sp ? desc : undefined };
   }, [suggestContext]);
-
-  // Auto-fire once on mount (wizard); waits for tools so chips can reflect.
-  // Skip when a selection already exists — re-entering the step after picking
-  // tools shouldn't re-suggest (matches V1's "suggest once" behavior).
-  useEffect(() => {
-    if (!autoSuggest || didAutoSuggest.current || !suggestContext || !availableTools) return;
-    if (value.subagents.length || value.direct.length || value.custom.length || (value.callableAgents?.length ?? 0) > 0) return;
-    const intent = (suggestContext.systemPrompt || "").trim() || (suggestContext.description || "").trim();
-    if (!intent) return;
-    didAutoSuggest.current = true;
-    void fetchSuggestion(suggestPayload());
-  }, [autoSuggest, suggestContext, availableTools, value, fetchSuggestion, suggestPayload]);
 
   const reRollSuggestion = () => { if (suggestContext) void fetchSuggestion(suggestPayload()); };
   const handleRefine = async () => {

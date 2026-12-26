@@ -1414,7 +1414,7 @@ function PendingBatches({ agentSlug, onChange }: { agentSlug: string; onChange: 
   async function approveBatch(batchId: string, sessionIds?: string[]): Promise<void> {
     setActingBatchId(batchId);
     try {
-      const res = await fetch(`/claw/api/v1/memory/batches/${batchId}/approve`, {
+      const res = await fetch(`/claw/api/v1/memory/batches/${encodeURIComponent(batchId)}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(sessionIds ? { sessionIds } : {}),
@@ -1437,7 +1437,7 @@ function PendingBatches({ agentSlug, onChange }: { agentSlug: string; onChange: 
     if (!confirm("Reject this entire batch? No memories will be created from these sessions.")) return;
     setActingBatchId(batchId);
     try {
-      const res = await fetch(`/claw/api/v1/memory/batches/${batchId}/reject`, { method: "POST" });
+      const res = await fetch(`/claw/api/v1/memory/batches/${encodeURIComponent(batchId)}/reject`, { method: "POST" });
       if (res.ok) {
         await load();
         onChange();
@@ -1508,7 +1508,7 @@ function BatchCard({
   useEffect(() => {
     if (!expanded || previews !== null) return;
     setLoadingPreviews(true);
-    fetch(`/claw/api/v1/memory/batches/${batch.id}`)
+    fetch(`/claw/api/v1/memory/batches/${encodeURIComponent(batch.id)}`)
       .then((r) => r.json())
       .then((data) => {
         if (data.success) {

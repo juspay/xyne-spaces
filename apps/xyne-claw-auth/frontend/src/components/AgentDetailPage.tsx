@@ -2071,7 +2071,7 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
       if (autoToolCitations) existingConfig.autoToolCitations = true;
       else delete existingConfig.autoToolCitations;
       await updateAgent(agent.slug, {
-        systemPrompt: prompt,
+        ...(prompt !== (agent.systemPrompt ?? "") ? { systemPrompt: prompt } : {}),
         skills: selectedSkillIds,
         // In USER scope the server ignores knowledgeBase[] and clears any
         // stored grants; skip the field so the payload reflects intent.

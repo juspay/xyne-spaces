@@ -60,6 +60,20 @@ export function isAgentInvocableBy(
 }
 
 /**
+ * `config` as a save stores it, with who may invoke the agent decided here: a valid `privacy` block
+ * sets it ("everyone" is stored as no block); a config that leaves it out keeps the `stored` one, so
+ * a save of other settings never changes it. `part` says what the save is about, so that it leaves
+ * the other half as stored: "privacy" takes only that block, "rest" everything but it.
+ */
+export function withAgentPrivacy(config: Record<string, unknown>, stored: unknown, part?: unknown): Record<string, unknown> {
+  const { privacy: sent, ...sentRest } = config;
+  const { privacy: kept, ...storedRest } = (stored && typeof stored === "object" ? stored : {}) as Record<string, unknown>;
+  const privacy = (part === "rest" ? undefined : normalizeAgentPrivacy(sent)) ?? normalizeAgentPrivacy(kept);
+  const rest = part === "privacy" ? storedRest : sentRest;
+  return privacy?.mode === "whitelist" ? { ...rest, privacy } : rest;
+}
+
+/**
  * Normalize a privacy block submitted from the agent-settings UI into the
  * canonical stored shape (or undefined to clear it → back to "everyone").
  * Dedupes the whitelist and drops non-string ids. "whitelist" with an empty

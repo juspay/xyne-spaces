@@ -16,6 +16,7 @@
 import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
 import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict } from "../lib/http.js";
+import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
 import { prisma } from "../db.js";
 import type { CredentialField } from "../mcp/types.js";
 import { getCredentialFieldsByServerType } from "../mcp/connector-definitions.js";
@@ -26,45 +27,13 @@ import * as org from "../acl/policies/org.js";
 import * as connector from "../acl/policies/connector.js";
 import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
 import { isOAuthConnector } from "./oauth-token.js";
+import { isRecord, shownHttpConfig, shownUrl, validateConnectorConfig } from "../lib/connector-config.js";
 import { isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { connectorApprovalTarget } from "xyne-claw-shared/mcp/connector-address";
 
 const router = Router();
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-function isAbsoluteHttpUrl(value: string): boolean {
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
-/**
- * A custom connector's config: http only. A stdio connector would spawn a process inside the
- * gateway from database text, so stdio connectors exist only as code-reviewed adapters.
- */
-function validateConnectorConfig(input: {
-  transport: "stdio" | "http";
-  launchConfigTemplate?: Prisma.InputJsonValue | undefined;
-  httpConfigTemplate?: Prisma.InputJsonValue | undefined;
-}): string | null {
-  if (input.transport === "stdio" || input.launchConfigTemplate) {
-    return "stdio connectors cannot be registered via the API. Add a code-reviewed static adapter, or register an http (remote) MCP connector instead.";
-  }
-  const http: unknown = input.httpConfigTemplate;
-  if (!isRecord(http)) return "http transport requires HTTP Config JSON";
-  const url = http["url"];
-  if (typeof url !== "string" || url.trim().length === 0) return "HTTP Config JSON must include non-empty url";
-  if (!url.includes("{{") && !isAbsoluteHttpUrl(url)) return "HTTP Config JSON url must be an absolute http(s) URL";
-  return null;
-}
 
 type ServerWithCustom = Prisma.McpServerGetPayload<{ include: { custom: true } }>;
 
@@ -161,12 +130,18 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
   if (isBuiltInConnector(serverType)) throw conflict(`"${serverType}" is a built-in connector; its definition is in code`);
   if (!url || typeof url !== "string" || url.trim().length === 0) throw badRequest("url is required");
 
-  const validationError = validateConnectorConfig({
-    transport: transport === "stdio" ? "stdio" : "http",
-    launchConfigTemplate,
-    httpConfigTemplate,
-  });
-  if (validationError) throw badRequest(validationError);
+  const existing = await prisma.mcpServer.findUnique({ where: { type: serverType }, include: { custom: true } });
+  // A new name or description on the same HTTP config: the config is kept as it was saved.
+  const saved = existing?.custom?.orgId === orgId ? existing.custom : undefined;
+  const stored = saved && url.trim() === existing?.url ? saved.httpConfigTemplate : undefined;
+  const unchanged = !!stored && !launchConfigTemplate && (httpConfigTemplate === undefined || canonicalJson(httpConfigTemplate) === canonicalJson(stored));
+  let refused: string | null = null;
+  if (saved && !unchanged && !launchConfigTemplate && httpConfigTemplate === undefined) {
+    refused = "A saved connector's address is changed in Claw's web app, together with its headers";
+  } else if (!unchanged) {
+    refused = validateConnectorConfig({ url, transport: transport === "stdio" ? "stdio" : "http", launchConfigTemplate, httpConfigTemplate, credentialForm: credentialForm ?? saved?.credentialForm });
+  }
+  if (refused) throw badRequest(refused);
 
   const registry = {
     name: name.trim(),
@@ -179,13 +154,12 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
   // exactly this definition. An edit keeps the optional fields it doesn't send.
   const review = { status: "pending", reviewedByUserId: null, reviewedAt: null, reviewNote: null };
   const sent = {
-    httpConfigTemplate: httpConfigTemplate as Prisma.InputJsonValue,
+    httpConfigTemplate: (unchanged ? stored : httpConfigTemplate) as Prisma.InputJsonValue,
     ...(credentialForm !== undefined ? { credentialForm } : {}),
     ...(healthcheckSpec !== undefined ? { healthcheckSpec } : {}),
     ...(writeToolPolicy !== undefined ? { writeToolPolicy } : {}),
   };
 
-  const existing = await prisma.mcpServer.findUnique({ where: { type: serverType }, include: { custom: true } });
   if (!existing) {
     const server = await prisma.mcpServer
       .create({
@@ -202,7 +176,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
       eventType: "MCP_CONNECTOR_CREATED",
       targetId: server.id,
       description: `Created custom MCP connector ${server.type} (${server.name}) in org ${orgId}`,
-      metadata: { type: server.type, orgId, httpConfigTemplate: server.custom?.httpConfigTemplate ?? null, credentialForm: server.custom?.credentialForm ?? null },
+      metadata: { type: server.type, orgId, httpConfigTemplate: shownHttpConfig(server.custom?.httpConfigTemplate), credentialForm: server.custom?.credentialForm ?? null },
     });
     res.status(201).json({ success: true, data: catalogRow(server) });
     return;
@@ -226,8 +200,8 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
     metadata: {
       type: server.type,
       orgId,
-      before: { url: existing.url, httpConfigTemplate: existing.custom.httpConfigTemplate, credentialForm: existing.custom.credentialForm },
-      after: { url: server.url, httpConfigTemplate: server.custom?.httpConfigTemplate ?? null, credentialForm: server.custom?.credentialForm ?? null },
+      before: { url: shownUrl(existing.url), httpConfigTemplate: shownHttpConfig(existing.custom.httpConfigTemplate), credentialForm: existing.custom.credentialForm },
+      after: { url: shownUrl(server.url), httpConfigTemplate: shownHttpConfig(server.custom?.httpConfigTemplate), credentialForm: server.custom?.credentialForm ?? null },
     },
   });
   res.status(201).json({ success: true, data: catalogRow(server) });
@@ -307,7 +281,7 @@ router.post("/publish-requests/:id/approve", guard({ who: ["user"], params: { id
     eventType: "MCP_CONNECTOR_EDIT_APPROVED",
     targetId: server.id,
     description: `Approved custom MCP connector ${server.type} in org ${orgId}`,
-    metadata: { type: server.type, orgId, httpConfigTemplate: server.custom.httpConfigTemplate },
+    metadata: { type: server.type, orgId, httpConfigTemplate: shownHttpConfig(server.custom.httpConfigTemplate) },
   });
   ok(res, catalogRow(updated));
 }));
@@ -333,7 +307,7 @@ router.delete("/:id", guard({ who: ["user"], params: { id: connector.customEdit 
   const { requesterId, orgId } = requesterInOrg(req);
   const server = await customInOrg(req.params.id, orgId);
   await prisma.mcpServer.delete({ where: { id: server.id } });
-  // The definition as it was, so a deleted connector can be restored from the audit log.
+  // The definition as it was, so a deleted connector can be restored from the audit log (typed values aside).
   await writeAuditLog({
     actorUserId: requesterId,
     eventType: "MCP_CONNECTOR_DELETED",
@@ -342,12 +316,12 @@ router.delete("/:id", guard({ who: ["user"], params: { id: connector.customEdit 
     metadata: {
       type: server.type,
       name: server.name,
-      url: server.url,
-      httpConfigTemplate: server.custom.httpConfigTemplate,
+      url: shownUrl(server.url),
+      httpConfigTemplate: shownHttpConfig(server.custom.httpConfigTemplate),
       credentialForm: server.custom.credentialForm,
     },
   });
   ok(res);
 }));
 
-export { router as serversRouter, validateConnectorConfig };
+export { router as serversRouter };

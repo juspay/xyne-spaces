@@ -51,6 +51,9 @@ interface DesignStudioContextValue {
   publishMessages: (messages: Message[]) => void;
   setPendingEdit: (edit: PendingDesignEdit | null) => void;
   readPendingEdit: () => PendingDesignEdit | null;
+  /** How many messages were sent from here, counted by noteSend. */
+  sends: number;
+  noteSend: () => void;
 }
 
 const DesignStudioContext = createContext<DesignStudioContextValue | null>(null);
@@ -109,6 +112,9 @@ export function DesignStudioProvider({ children }: { children: ReactNode }): Rea
 
   const readPendingEdit = useCallback((): PendingDesignEdit | null => pendingEditRef.current, []);
 
+  const [sends, setSends] = useState(0);
+  const noteSend = useCallback((): void => setSends(n => n + 1), []);
+
   const designAvailable = useMemo(() => {
     if (designVersions(messages).length > 0) return true;
     const lastUser = [...messages].reverse().find(m => m.type === 'user');
@@ -135,6 +141,8 @@ export function DesignStudioProvider({ children }: { children: ReactNode }): Rea
       publishMessages,
       setPendingEdit,
       readPendingEdit,
+      sends,
+      noteSend,
     }),
     [
       messages,
@@ -144,6 +152,8 @@ export function DesignStudioProvider({ children }: { children: ReactNode }): Rea
       publishMessages,
       setPendingEdit,
       readPendingEdit,
+      sends,
+      noteSend,
     ],
   );
 

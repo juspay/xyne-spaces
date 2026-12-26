@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { validateConnectorConfig } from "./servers.js";
+import { validateConnectorConfig } from "../lib/connector-config.js";
 
 function httpUrl(url: string): string | null {
-  return validateConnectorConfig({ transport: "http", httpConfigTemplate: { url } });
+  const fields = [...url.matchAll(/\{\{(\w+)\}\}/g)].map(([, name]) => ({ name }));
+  return validateConnectorConfig({ transport: "http", httpConfigTemplate: { url }, credentialForm: { fields } });
 }
 
 function mcpRemoteArg(arg: string): string | null {

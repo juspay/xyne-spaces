@@ -73,7 +73,7 @@ export function SkillSlideOver({
   onDeleteRequest,
 }: SkillSlideOverProps) {
   const { show: showSnackbar } = useSnackbar();
-  const skill = useOpenedTexts(listed);
+  const skill = useOpenedTexts(listed, "content");
 
   /* Meta editing */
   const [editingMeta, setEditingMeta] = useState(false);
