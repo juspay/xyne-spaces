@@ -51,7 +51,7 @@ const SKIPPED_SECRET_KINDS = new Set(["NETRC_PASSWORD", "AUTH_HEADER", "ENV_SECR
 // A search has no parameters to check, so it gets the two that matter back, with a digit in the
 // value: "DB_PASSWORD=Xk9mP2" and "Bearer 9f8e7d6c5b4a", not "token: expired" or "Bearer authentication".
 const SEARCH_SECRETS: Array<[string, RegExp]> = [
-  ["ENV_SECRET", /\b\w{0,64}(?:token|secret|passw(?:or)?d|api[_-]?key|private[_-]?key|access[_-]?key|credentials?)\s*[:=]\s*["']?(?=[^\s"']*\d)[^\s"']{6,}/i],
+  ["ENV_SECRET", /\b\w{0,64}(?:token|secret|passw(?:or)?d|api[_-]?key|private[_-]?key|access[_-]?key|credentials?)\s*[:=]\s*["']?(?=[^\s"']{0,999}\d)[^\s"']{6,}/i],
   ["AUTH_HEADER", /\b(?:bearer|basic)\s+(?=[\w.~+/=-]*\d)[\w.~+/=-]{12,}/i],
 ];
 const NESTED_URL_CREDENTIALS = /:\/\/[^/:@\s?#]+:[^/@\s?#]+@/;
@@ -59,9 +59,11 @@ const SENSITIVE_PARAM = /(?:token|secret|password|passwd|pwd|api[_-]?key|private
 const PAGINATION_PARAM = /(?:page|next|continuation|sync|cursor)[_-]?token$/i;
 const MIN_SENSITIVE_VALUE_CHARS = 6;
 
+// Each looks only from the start of a run of its characters, and ENV_SECRET above only so far for
+// its digit: a search has no length limit, so the time must grow with the text's length.
 // The lookahead keeps package versions ("pkg@1.0.0-beta.js") from reading as an address.
-const EMAIL = /[a-z0-9._%+-]+@(?!v?\d+\.)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/i;
-const UPI_ID = /[a-z0-9._-]{2,}@(?:ok(?:hdfcbank|icici|axis|sbi)|ybl|ibl|axl|paytm|upi|apl)\b/i;
+const EMAIL = /(?<![a-z0-9._%+-])[a-z0-9._%+-]+@(?!v?\d+\.)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/i;
+const UPI_ID = /(?<![a-z0-9._-])[a-z0-9._-]{2,}@(?:ok(?:hdfcbank|icici|axis|sbi)|ybl|ibl|axl|paytm|upi|apl)\b/i;
 // The fourth letter of a PAN is the holder type.
 const PAN = /(?<![a-z0-9])[a-z]{3}[abcfghljtp][a-z]\d{4}[a-z](?![a-z0-9])/i;
 // A bare 10-digit number is too often an article id, so a phone needs a +country code or a telling name.
