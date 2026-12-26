@@ -40,7 +40,15 @@ describe("update-agent", () => {
   it("says where to approve a prompt that needs a signature, and changes nothing", async () => {
     m.storeText.mockRejectedValue(new (DataPlaneError as unknown as new (s: number, r: string) => Error)(403, "text-needs-signature"));
     const outcome = await applyAgentToolAction("update-agent", { ...params, name: "New" }, "user-1");
-    expect(outcome).toMatchObject({ ok: false, error: expect.stringContaining("approve this in Xyne Spaces") });
+    expect(outcome).toMatchObject({ ok: false, error: expect.stringContaining("approve this in Xyne Spaces"), reason: "device-signature-required" });
     expect(m.update).not.toHaveBeenCalled();
+  });
+
+  it("names why a signature was refused, so the browser can sign again", async () => {
+    const refuse = (status: number, reason: string) => m.storeText.mockRejectedValueOnce(new (DataPlaneError as unknown as new (s: number, r: string) => Error)(status, reason));
+    refuse(403, "device-unknown");
+    expect(await applyAgentToolAction("update-agent", params, "user-1")).toMatchObject({ ok: false, reason: "device-unknown" });
+    refuse(503, "vault unavailable");
+    expect(await applyAgentToolAction("update-agent", params, "user-1")).not.toHaveProperty("reason");
   });
 });

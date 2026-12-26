@@ -97,7 +97,7 @@ export async function executeWriteAction(
         const outcome = await applyAgentToolAction(tool, params, userId, approval.proof && "deviceSignature" in approval.proof
           ? { ...approval.claims, deviceSignature: approval.proof.deviceSignature }
           : undefined);
-        if (!outcome.ok) return { ok: false, content: "", error: outcome.error };
+        if (!outcome.ok) return { ok: false, content: "", error: outcome.error, ...(outcome.reason ? { reason: outcome.reason } : {}) };
         return { ok: true, content: outcome.note ? `${outcome.message}\n\n${outcome.note}` : outcome.message };
       }
     }

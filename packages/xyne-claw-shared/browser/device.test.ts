@@ -8,6 +8,7 @@ import {
   isDeviceKey,
   intakeAad,
   isSealedText,
+  oauthStartSignature,
   ownChallenge,
   sealConnectorFields,
   sealTask,
@@ -252,6 +253,13 @@ describe("agent texts", () => {
     ["text-edit", () => textEditSignature("o1", "t_a", 3, [{ oldText: "a", newText: "b" }]), async () => ({ org: "o1", id: "t_a", base: 3, edits: await sha256Hex('[{"newText":"b","oldText":"a"}]') })],
   ])("%s claims", async (op, sign, claims) => {
     expect(await payload(await sign())).toMatchObject({ op, ...(await claims()), v: 1 });
+  });
+
+  it("oauth-start names the picked connector and the credential, and only a person's own", async () => {
+    const google = { keyId: "k", publicKey: "p", org: "org-a", user: "u1", path: "creds/mcp/user/srv-google", kind: "mcp:google" };
+    expect(await payload(await oauthStartSignature(google, "google"))).toMatchObject({ op: "oauth-start", org: "org-a", user: "u1", path: "creds/mcp/user/srv-google", kind: "mcp:google" });
+    await expect(oauthStartSignature(google, "slack")).rejects.toThrow(/another connector/);
+    await expect(oauthStartSignature({ ...google, path: "creds/mcp/global/srv-google" }, "google")).rejects.toThrow(/another connector/);
   });
 
   it("binds the open order and the edits, and carries no edit text", async () => {

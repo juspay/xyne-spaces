@@ -26,6 +26,7 @@ import {
   deviceClient,
   forgetDevice,
   forkSignature,
+  oauthStartSignature,
   HttpError,
   type PendingDevice,
   jobSignature,
@@ -366,14 +367,28 @@ export async function clawConnectorBox(
   return signedBox(intake, await sealConnectorFields(intake, fields), user);
 }
 
+/** The device signature that starts signing in to the connector the user picked (`intake` as above). */
+export async function clawOAuthStartSignature(
+  intake: CredentialIntake,
+  serverType: string,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<string> {
+  await stillApproved(user);
+  return oauthStartSignature(intake, serverType);
+}
+
+/** Asks whether this browser is still approved (it can be revoked elsewhere) before signing. */
+async function stillApproved(user: ClawPasskeyUser): Promise<void> {
+  const failed = await approveClawDevice(user);
+  if (failed) throw new ClawDeviceSigningError(failed);
+}
+
 async function signedBox(
   intake: CredentialIntake,
   box: IntakeBox,
   user: ClawPasskeyUser,
 ): Promise<IntakeBox & { deviceSignature: string }> {
-  // Asks whether this browser is still approved (it can be revoked elsewhere) before signing.
-  const failed = await approveClawDevice(user);
-  if (failed) throw new ClawDeviceSigningError(failed);
+  await stillApproved(user);
   const { path, kind, agent } = intake;
   const deviceSignature = await credentialSignature({ path, kind, agent, box: box.sealed });
   return { ...box, deviceSignature };
@@ -558,6 +573,7 @@ export async function clawConnectorAddressPasskeyHeaders(
 const PROOF_ERROR_TEXT: Record<string, string> = {
   'device-signature-required': "Approve in Spaces from a browser you've approved.",
   'device-not-approved': "Approve in Spaces from a browser you've approved.",
+  'device-unknown': "This browser's approval has expired or was revoked.",
   'delegation-missing': 'Allow this connection on WhatsApp in its settings.',
   'admin-passkey-required': 'Confirm with your passkey to do this.',
   'connector-address-not-approved': 'An org admin needs to approve this connector first.',

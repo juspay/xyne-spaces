@@ -9,6 +9,7 @@ import { clawApiRequest } from './clawRequest';
 import {
   clawConnectionHeaders,
   clawConnectorBox,
+  clawOAuthStartSignature,
   signedInPasskeyUser,
   type CredentialIntake,
 } from './clawDevice';
@@ -17,16 +18,15 @@ import { appHandback } from './clawOAuthHandback';
 
 /**
  * What a save sends for a connector's typed fields: `{ box }`, encrypted in this browser for the
- * data plane (`intakePath` names the row it is for) and signed by its device; `{}` when nothing was
- * typed. claw-auth never sees the values.
+ * data plane (`intakePath` names the row it is for) and signed by its device, also when there was
+ * nothing to type. claw-auth never sees the values.
  */
 export async function connectorCredentialsBody(
   intakePath: string,
   userId: string,
   credentials: Record<string, string>,
-): Promise<{ box?: Awaited<ReturnType<typeof clawConnectorBox>> }> {
+): Promise<{ box: Awaited<ReturnType<typeof clawConnectorBox>> }> {
   const typed = Object.fromEntries(Object.entries(credentials).filter(([, v]) => v.trim() !== ''));
-  if (Object.keys(typed).length === 0) return {};
   const intake = await clawApiRequest<CredentialIntake>(intakePath, { userId });
   return { box: await clawConnectorBox(intake, typed) };
 }
@@ -225,17 +225,22 @@ export async function checkAgentMcpHealth(
  * Every OAuth connector — google, microsoft and any `oauth: true` type —
  * exposes `/oauth/<type>/authorize` and answers with `{ authUrl }`; the caller
  * redirects the browser there. Mirrors claw's own connect path rather than
- * inventing a second one, so both UIs start the identical flow.
+ * inventing a second one, so both UIs start the identical flow. This browser
+ * signs the start, for the credential claw-auth names (`…/intake`).
  */
 export async function startMcpOAuth(userId: string, serverType: string): Promise<string> {
-  const data = await clawApiRequest<{ authUrl: string }>(
-    `/users/${encodeURIComponent(userId)}/oauth/${encodeURIComponent(serverType)}/authorize`,
-    {
-      method: 'POST',
-      body: JSON.stringify({ returnTo: currentOAuthReturnTo(), app: await appHandback() }),
-      userId,
-    },
-  );
+  const path = `/users/${encodeURIComponent(userId)}/oauth/${encodeURIComponent(serverType)}`;
+  const intake = await clawApiRequest<CredentialIntake>(`${path}/intake`, { userId });
+  const deviceSignature = await clawOAuthStartSignature(intake, serverType);
+  const data = await clawApiRequest<{ authUrl: string }>(`${path}/authorize`, {
+    method: 'POST',
+    body: JSON.stringify({
+      deviceSignature,
+      returnTo: currentOAuthReturnTo(),
+      app: await appHandback(),
+    }),
+    userId,
+  });
   return data.authUrl;
 }
 

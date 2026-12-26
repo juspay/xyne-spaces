@@ -1009,6 +1009,20 @@ export async function credentialSignature(c: { path: string; kind: string; agent
   return deviceSignature({ op: "credential", path: c.path, kind: c.kind, ...(c.agent ? { agent: c.agent } : {}), sealed });
 }
 
+/** What a connector's credential is called in a box and a signature (data plane connect.rs `intake_kind`). */
+const connectorKind = (serverType: string) => `mcp:${serverType}`;
+
+/**
+ * This device's signature starting the sign-in to `serverType`, the connector the person picked
+ * (op "oauth-start"), for their own credential named by `intake` (the org, person and path a typed
+ * connector's box is sealed for). An intake for another connector, or not a person's, is not signed.
+ */
+export async function oauthStartSignature(intake: CredentialIntake, serverType: string): Promise<string> {
+  const kind = connectorKind(serverType);
+  if (intake.kind !== kind || !intake.path.startsWith("creds/mcp/user/")) throw new Error("This sign-in is for another connector. Try again.");
+  return deviceSignature({ op: "oauth-start", org: intake.org, user: intake.user, path: intake.path, kind });
+}
+
 /** This device's signature for forking `conversationId` into another of this user's conversations
  *  with the same agent (op "refs-copy"): the data plane copies its history only with it. */
 export async function forkSignature(conversationId: string): Promise<string> {
