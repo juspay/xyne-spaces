@@ -1,4 +1,4 @@
-/** The address approved for a custom connector is taken back at the data plane before its row changes. */
+/** What was approved for a custom connector is taken back at the data plane before its row changes; an approval covers its URL and headers. */
 import type { Request, Response, Router } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
   steps: [] as string[],
   row: {} as Record<string, unknown>,
   forget: vi.fn(),
+  passkey: vi.fn(),
 }));
 
 vi.hoisted(() => {
@@ -18,11 +19,16 @@ vi.mock("../db.js", () => ({
       findUnique: async () => m.row,
       update: async () => { m.steps.push("update"); return m.row; },
       delete: async () => { m.steps.push("delete"); return m.row; },
+      findUniqueOrThrow: async () => m.row,
     },
-    customConnector: { findFirst: async () => ({ ownerUserId: "author" }) },
+    customConnector: {
+      updateMany: async () => { m.steps.push("approve"); return { count: 1 }; },
+      findFirst: async () => ({ ownerUserId: "author" }),
+    },
   },
 }));
 vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), forgetConnectorAddress: m.forget }));
+vi.mock("../lib/admin-passkey.js", async (importOriginal) => ({ ...(await importOriginal<object>()), requireAdminPasskey: m.passkey }));
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: vi.fn(async () => undefined) }));
 vi.mock("../middleware/agent-acl.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -34,6 +40,7 @@ vi.mock("../middleware/agent-acl.js", async (importOriginal) => ({
 const { runAs } = await import("../acl/principal.js");
 const { DataPlaneError } = await import("../lib/data-plane.js");
 const { serversRouter } = await import("./servers.js");
+const { connectorApprovalTarget } = await import("xyne-claw-shared/mcp/connector-address");
 
 function call(userId: string, method: string, url: string, body: Row = {}): Promise<number> {
   return runAs({ kind: "user", userId, ids: [userId], orgId: "org-1" }, () => new Promise<number>((resolve) => {
@@ -77,4 +84,27 @@ it("asks nothing for a person who may not change the connector", async () => {
   expect(await call("someone", "DELETE", "/srv-1")).toBe(404);
   expect(await call("someone", "POST", "/", edit)).toBe(403);
   expect(m.forget).not.toHaveBeenCalled();
+});
+
+describe("an approval", () => {
+  const approve = () => call("admin", "POST", "/publish-requests/srv-1/approve");
+  // An address, so nothing is looked up.
+  const template = { url: "https://203.0.114.1/{{workspace}}/sse", headers: { Authorization: "Bearer {{token}}" } };
+  const pending = (httpConfigTemplate: Row) => void Object.assign(m.row["custom"] as Row, { status: "pending", httpConfigTemplate });
+  beforeEach(() => {
+    m.row["url"] = "";
+    m.passkey.mockReset().mockImplementation(async (_req: Request, action: string, target: string) => void m.steps.push(`${action} ${target}`));
+  });
+
+  it("asks the passkey for the URL and headers of the row", async () => {
+    pending(template);
+    expect(await approve()).toBe(200);
+    expect(m.steps).toEqual([`mcp-connector-approve ${await connectorApprovalTarget("acme-crm", template)}`, "approve"]);
+  });
+
+  it("is refused without a passkey for a URL whose host a field could change", async () => {
+    pending({ ...template, url: "https://203.0.113.0{{x}}/" });
+    expect(await approve()).toBe(400);
+    expect(m.steps).toEqual([]);
+  });
 });

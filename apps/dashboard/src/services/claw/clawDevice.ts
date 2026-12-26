@@ -532,7 +532,7 @@ const PROOF_ERROR_TEXT: Record<string, string> = {
   'device-not-approved': "Approve in Spaces from a browser you've approved.",
   'delegation-missing': 'Allow this connection on WhatsApp in its settings.',
   'admin-passkey-required': 'Confirm with your passkey to do this.',
-  'connector-address-not-approved': "An org admin needs to approve this connector's address first.",
+  'connector-address-not-approved': 'An org admin needs to approve this connector first.',
   'passkey-cancelled': 'Passkey prompt cancelled.',
   'passkeys-unsupported': 'This needs a browser with passkeys, not the desktop app.',
   'no-passkey': 'Add a passkey in Settings → Devices first.',
