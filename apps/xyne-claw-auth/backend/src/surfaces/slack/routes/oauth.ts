@@ -1,27 +1,23 @@
 /**
- * Slack OAuth install flow: /oauth/start mints single-use state and redirects
- * to Slack consent; /oauth/callback exchanges the code, encrypts the bot
- * token, and records the install (per-agent app or org-level legacy path).
+ * Slack OAuth installs of per-agent apps. /oauth/callback takes Slack's redirect; the install itself
+ * runs at the finish step (lib/oauth-state.ts), as the signed-in admin who started it: it exchanges
+ * the code, encrypts the bot token and records the install.
  */
-import { Router, type Request, type Response } from "express";
-import { CONFIG } from "../../../config.js";
+import { Router } from "express";
 import { guard } from "../../../acl/guard.js";
-import { userPrincipal } from "../../../acl/identity.js";
-import { runAs } from "../../../acl/principal.js";
 import { prisma } from "../../../db.js";
-import { asyncHandler } from "../../../lib/http.js";
+import { oauthCallback, onOAuthFinish, type FinishResult } from "../../../lib/oauth-state.js";
 import { createLogger } from "../../../logger.js";
+import { isOrgAdmin } from "../../../middleware/agent-acl.js";
 import { encryptSurfaceSecret, decryptSurfaceSecret } from "../../../lib/surface-resolver.js";
 import { slackClientWithoutToken, slackErrorCode } from "../api.js";
+import { SLACK_OAUTH_TYPE } from "../const.js";
 import { slackCallbackUri } from "../manifest.js";
-import { takeOAuthState, type SlackOAuthState } from "../oauth-state.js";
 import { objectPayload } from "./shared.js";
 import { getSlackSurface, listConnectionsForTeam, recordInstall } from "../store.js";
-import type { SlackConnectOutcomeParam } from "./types.js";
 
 const log = createLogger("slack-oauth");
 export const oauthRouter = Router();
-const router = oauthRouter;
 
 interface SlackOAuthResponse {
   ok?: boolean;
@@ -32,123 +28,84 @@ interface SlackOAuthResponse {
   team?: { id?: string; name?: string };
 }
 
-function frontendOrganizationUrl(param: SlackConnectOutcomeParam, value: string): string {
-  const url = new URL("v3/organizations", CONFIG.frontendUrl);
-  url.searchParams.set(param, value);
-  return url.toString();
-}
+const refused = (error: string): FinishResult => ({ ok: false, error });
 
-// Slack redirects the browser here; the one-time OAuth state names the install and who started it, and
-// the install is made as them.
-router.get("/oauth/callback", guard({ who: ["public"] }), asyncHandler(async (req: Request, res: Response) => {
-  const state = await takeOAuthState(req.query["state"]);
-  if (!state) {
-    res.status(400).json({ success: false, error: "Invalid or expired Slack OAuth state" });
-    return;
-  }
+// Slack redirects the browser here; the code is parked for the finish step.
+oauthRouter.get("/oauth/callback", guard({ who: ["public"] }), oauthCallback(SLACK_OAUTH_TYPE));
+
+onOAuthFinish(SLACK_OAUTH_TYPE, async (userId, code, surfaceAgentId) => {
   try {
-    await runAs(await userPrincipal(state.userId, undefined), () => finishInstall(state, req, res));
+    return await finishInstall(userId, code, surfaceAgentId);
   } catch (err) {
-    log.error("[surfaces-slack] OAuth callback failed", {
+    log.error("[surfaces-slack] OAuth install failed", {
       errorType: err instanceof Error ? err.name : "UnknownError",
     });
-    res.redirect(frontendOrganizationUrl("slack_error", "connection_failed"));
+    return refused("connection_failed");
   }
-}));
+});
 
-async function finishInstall(state: SlackOAuthState, req: Request, res: Response): Promise<void> {
-  const oauthError = typeof req.query["error"] === "string" ? req.query["error"] : "";
-  if (oauthError) {
-    res.redirect(frontendOrganizationUrl("slack_error", oauthError));
-    return;
+async function finishInstall(userId: string, code: string, surfaceAgentId: string): Promise<FinishResult> {
+  // Installs are always per-agent-app: credentials come from the app's
+  // SurfaceAgent row (minted via apps.manifest.create), never from env.
+  const perAgent = await prisma.surfaceAgent.findUnique({
+    where: { id: surfaceAgentId },
+    include: { agent: { select: { orgId: true, slug: true } } },
+  });
+  const orgId = perAgent?.agent?.orgId;
+  if (!perAgent || !orgId || !perAgent.clientId || !perAgent.encryptedClientSecret) {
+    return refused("invalid_surface_agent");
   }
-  const code = typeof req.query["code"] === "string" ? req.query["code"].trim() : "";
-  if (!code) {
-    res.redirect(frontendOrganizationUrl("slack_error", "missing_authorization_code"));
-    return;
-  }
+  // As when the install was started: an admin of the agent's org.
+  if (!(await isOrgAdmin(userId, orgId))) return refused("requires_organization_admin");
 
+  let tokens: SlackOAuthResponse;
   try {
-    // Installs are always per-agent-app: credentials come from the app's
-    // SurfaceAgent row (minted via apps.manifest.create), never from env.
-    const perAgent = await prisma.surfaceAgent.findUnique({
-      where: { id: state.surfaceAgentId },
-      include: { agent: { select: { orgId: true, slug: true } } },
-    });
-    const clientId = perAgent?.clientId ?? "";
-    const encryptedClientSecret = perAgent?.encryptedClientSecret ?? "";
-    if (!perAgent || perAgent.agent?.orgId !== state.orgId || !clientId || !encryptedClientSecret) {
-      res.redirect(frontendOrganizationUrl("slack_error", "invalid_surface_agent"));
-      return;
-    }
-    const credentials = {
-      clientId,
-      clientSecret: decryptSurfaceSecret(encryptedClientSecret, "Slack client secret"),
-    };
-    let tokens: SlackOAuthResponse;
-    try {
-      tokens = (await slackClientWithoutToken().oauth.v2.access({
-        client_id: credentials.clientId,
-        client_secret: credentials.clientSecret,
-        code,
-        redirect_uri: slackCallbackUri(),
-      })) as SlackOAuthResponse;
-    } catch (error) {
-      const code = slackErrorCode(error);
-      if (code === undefined) throw error;
-      log.warn(`[surfaces-slack] Slack token exchange failed: ${code}`);
-      res.redirect(frontendOrganizationUrl("slack_error", code));
-      return;
-    }
-
-    const teamId = tokens.team?.id?.trim() ?? "";
-    const teamName = tokens.team?.name?.trim() ?? "";
-    const accessToken = tokens.access_token?.trim() ?? "";
-    const botUserId = tokens.bot_user_id?.trim() ?? "";
-    const appId = tokens.app_id?.trim() ?? "";
-    if (!teamId || !teamName || !accessToken.startsWith("xoxb-") || !botUserId || !appId) {
-      res.redirect(frontendOrganizationUrl("slack_error", "invalid_oauth_response"));
-      return;
-    }
-
-    const surface = await getSlackSurface();
-    if (!surface) {
-      log.error("[surfaces-slack] Slack Surface catalog row is missing");
-      res.redirect(frontendOrganizationUrl("slack_error", "slack_surface_not_initialized"));
-      return;
-    }
-
-    const workspaceConnections = await listConnectionsForTeam(surface.id, teamId);
-    if (workspaceConnections.some((connection) => connection.orgId !== state.orgId)) {
-      log.warn(`[surfaces-slack] rejected workspace ${teamId}: owned by another organization`);
-      res.redirect(frontendOrganizationUrl("slack_error", "workspace_connected_to_another_organization"));
-      return;
-    }
-
-    if (perAgent) {
-      const existingWorkspace = workspaceConnections.find((connection) => connection.orgId === state.orgId);
-      const existingWorkspaceConfig = objectPayload(existingWorkspace?.config) ?? {};
-      await recordInstall({
-        orgId: state.orgId,
-        surfaceId: surface.id,
-        surfaceTenantId: teamId,
-        tenantName: teamName,
-        workspaceConfig: existingWorkspaceConfig,
-        surfaceAgentId: perAgent.id,
-        externalAppId: appId,
-        encryptedBotToken: encryptSurfaceSecret(accessToken),
-        botUserId,
-        installedByUserId: state.userId,
-      });
-      log.info(`[surfaces-slack] installed per-agent app ${appId} for org ${state.orgId}`);
-      res.redirect(frontendOrganizationUrl("slack_connected", "true"));
-      return;
-    }
-
-  } catch (err) {
-    log.error("[surfaces-slack] OAuth callback failed", {
-      errorType: err instanceof Error ? err.name : "UnknownError",
-    });
-    res.redirect(frontendOrganizationUrl("slack_error", "connection_failed"));
+    tokens = (await slackClientWithoutToken().oauth.v2.access({
+      client_id: perAgent.clientId,
+      client_secret: decryptSurfaceSecret(perAgent.encryptedClientSecret, "Slack client secret"),
+      code,
+      redirect_uri: slackCallbackUri(),
+    })) as SlackOAuthResponse;
+  } catch (error) {
+    const slackError = slackErrorCode(error);
+    if (slackError === undefined) throw error;
+    log.warn(`[surfaces-slack] Slack token exchange failed: ${slackError}`);
+    return refused(slackError);
   }
+
+  const teamId = tokens.team?.id?.trim() ?? "";
+  const teamName = tokens.team?.name?.trim() ?? "";
+  const accessToken = tokens.access_token?.trim() ?? "";
+  const botUserId = tokens.bot_user_id?.trim() ?? "";
+  const appId = tokens.app_id?.trim() ?? "";
+  if (!teamId || !teamName || !accessToken.startsWith("xoxb-") || !botUserId || !appId) {
+    return refused("invalid_oauth_response");
+  }
+
+  const surface = await getSlackSurface();
+  if (!surface) {
+    log.error("[surfaces-slack] Slack Surface catalog row is missing");
+    return refused("slack_surface_not_initialized");
+  }
+
+  const workspaceConnections = await listConnectionsForTeam(surface.id, teamId);
+  if (workspaceConnections.some((connection) => connection.orgId !== orgId)) {
+    log.warn(`[surfaces-slack] rejected workspace ${teamId}: owned by another organization`);
+    return refused("workspace_connected_to_another_organization");
+  }
+
+  await recordInstall({
+    orgId,
+    surfaceId: surface.id,
+    surfaceTenantId: teamId,
+    tenantName: teamName,
+    workspaceConfig: objectPayload(workspaceConnections[0]?.config) ?? {},
+    surfaceAgentId: perAgent.id,
+    externalAppId: appId,
+    encryptedBotToken: encryptSurfaceSecret(accessToken),
+    botUserId,
+    installedByUserId: userId,
+  });
+  log.info(`[surfaces-slack] installed per-agent app ${appId} for org ${orgId}`);
+  return { ok: true };
 }

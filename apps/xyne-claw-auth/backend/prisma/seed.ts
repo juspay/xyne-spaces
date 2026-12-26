@@ -6,6 +6,7 @@ import { SDLC_AGENT_SLUG, getAllCustomTools } from "xyne-claw-shared";
 import { sdlcAgentDesiredState } from "../src/lib/sdlc-agent-sync.js";
 import { TEXT_AGENT, storeText } from "../src/lib/data-plane.js";
 import { agentRepository } from "../src/repositories/index.js";
+import { seededConfig } from "../src/lib/seed-permissions.js";
 
 const prisma = new PrismaClient();
 
@@ -26,6 +27,22 @@ async function seedSkill(skill: { id: string; orgId: string }, content: string):
   const put = await storeText({ orgId: skill.orgId, userId: TEXT_AGENT }, "skill-body", { orgId: skill.orgId, skillId: skill.id }, { plain: content, reason: "seed" }, { ifChanged: true });
   await prisma.skill.update({ where: { id: skill.id }, data: { content: put.marker } });
 }
+
+/** The code's config for an agent, with the stricter tool permissions its row already has. */
+async function configFor<T extends object>(orgId: string, slug: string, config: T): Promise<T> {
+  const row = await prisma.agent.findUnique({ where: { orgId_slug: { orgId, slug } }, select: { config: true } });
+  return seededConfig(config, row?.config);
+}
+
+/** Attach a tool to an agent as "allow", or keep the permission it already has there. */
+async function attachTool(agentId: string, toolId: string): Promise<void> {
+  await prisma.agentTool.upsert({
+    where: { agentId_toolId: { agentId, toolId } },
+    create: { agentId, toolId, permission: "allow" },
+    update: {},
+  });
+}
+
 const SKILLS_DIR = join(SEED_DIR, "..", "..", "..", "xyne-claw", "skills");
 
 function readSkillFile(name: string): string | null {
@@ -361,13 +378,13 @@ Some tools (like creating tickets or scheduling calls) require user approval bef
       name: "Assistant",
       description: "Acts as the user's digital representative — the default agent for all calls.",
       isDefault: true,
-      config: {
+      config: await configFor(defaultOrg.id, "assistant", {
         toolPermissions: {
           "xyne-spaces__spaces-create-ticket": "ask",
           "xyne-spaces__spaces-send-ticket-email": "ask",
           "xyne-spaces__spaces-schedule-call": "ask",
         },
-      },
+      }),
     },
   }).then((agent) => seedPrompt(agent, ASSISTANT_PROMPT));
   console.log("[seed] Upserted assistant agent (default)");
@@ -433,7 +450,7 @@ You ARE the user. Not "the user's assistant" or "an AI representing the user". T
       name: "Digital Twin",
       description: DIGITAL_TWIN_DESCRIPTION,
       color: "#8b5cf6",
-      config: DIGITAL_TWIN_CONFIG,
+      config: await configFor(defaultOrg.id, "digital-twin", DIGITAL_TWIN_CONFIG),
     },
   }).then((agent) => seedPrompt(agent, DIGITAL_TWIN_PROMPT));
   console.log("[seed] Upserted digital-twin agent");
@@ -651,7 +668,7 @@ You:
     update: {
       name: "Ask AI",
       description: "Intelligent assistant for workspace search, document creation, codebase research, and data analysis.",
-      config: {
+      config: await configFor(defaultOrg.id, "ask-ai", {
         // Opt into the shared knowledge bank — injects the `memory-search`
         // tool. Used for SOPs, decisions, past mistakes, and debugging
         // context captured from past sessions; the tool description keeps
@@ -716,7 +733,7 @@ You:
           { toolName: "spaces-vespa-search", skillSlug: "Spaces Citations", when: "after", prompt: "These results carry [clf-…#n] citation tokens. Cite every claim you draw from them, verbatim." },
           { toolName: "kb-search", skillSlug: "Spaces Citations", when: "after", prompt: "These KB chunks carry [clf-…#n] citation tokens. Cite every claim you draw from them, verbatim." }
         ]
-      }
+      }),
     },
   }).then((agent) => seedPrompt(agent, ASK_AI_PROMPT));
   console.log("[seed] Upserted ask-ai agent with spaces, artifacts subagents and genius tool");
@@ -733,7 +750,7 @@ You:
   const sdlcAgent = await prisma.agent.upsert({
     where: { orgId_slug: { orgId: defaultOrg.id, slug: SDLC_AGENT_SLUG } },
     create: { slug: SDLC_AGENT_SLUG, orgId: defaultOrg.id, systemPrompt: "", ...sdlcAgentRow },
-    update: sdlcAgentRow,
+    update: { ...sdlcAgentRow, config: await configFor(defaultOrg.id, SDLC_AGENT_SLUG, sdlcAgentRow.config) },
   }).then((agent) => seedPrompt(agent, sdlcDesired.systemPrompt));
 
   const askAiSharedBindings = await prisma.agentProviderCredentials.findMany({
@@ -786,11 +803,7 @@ You:
     const tool = await prisma.tool.findUnique({ where: { slug } });
     if (!tool) continue;
     sdlcAgentToolIds.push(tool.id);
-    await prisma.agentTool.upsert({
-      where: { agentId_toolId: { agentId: sdlcAgent.id, toolId: tool.id } },
-      create: { agentId: sdlcAgent.id, toolId: tool.id, permission: "allow" },
-      update: { permission: "allow" },
-    });
+    await attachTool(sdlcAgent.id, tool.id);
   }
   await prisma.agentTool.deleteMany({
     where: { agentId: sdlcAgent.id, toolId: { notIn: sdlcAgentToolIds } },
@@ -802,11 +815,7 @@ You:
     where: { slug: "genius-analytics" },
   });
   if (geniusAnalyticsTool) {
-    await prisma.agentTool.upsert({
-      where: { agentId_toolId: { agentId: askAIAgent.id, toolId: geniusAnalyticsTool.id } },
-      create: { agentId: askAIAgent.id, toolId: geniusAnalyticsTool.id, permission: "allow" },
-      update: { permission: "allow" },
-    });
+    await attachTool(askAIAgent.id, geniusAnalyticsTool.id);
     console.log("[seed] Attached genius-analytics tool to ask-ai agent");
   }
 
@@ -814,11 +823,7 @@ You:
     where: { slug: "genius-investigation" },
   });
   if (geniusInvestigationTool) {
-    await prisma.agentTool.upsert({
-      where: { agentId_toolId: { agentId: askAIAgent.id, toolId: geniusInvestigationTool.id } },
-      create: { agentId: askAIAgent.id, toolId: geniusInvestigationTool.id, permission: "allow" },
-      update: { permission: "allow" },
-    });
+    await attachTool(askAIAgent.id, geniusInvestigationTool.id);
     console.log("[seed] Attached genius-investigation tool to ask-ai agent");
   }
 
@@ -827,11 +832,7 @@ You:
     where: { slug: "query-codebase" },
   });
   if (queryCodebaseTool) {
-    await prisma.agentTool.upsert({
-      where: { agentId_toolId: { agentId: askAIAgent.id, toolId: queryCodebaseTool.id } },
-      create: { agentId: askAIAgent.id, toolId: queryCodebaseTool.id, permission: "allow" },
-      update: { permission: "allow" },
-    });
+    await attachTool(askAIAgent.id, queryCodebaseTool.id);
     console.log("[seed] Attached query-codebase tool to ask-ai agent");
   }
 
@@ -840,11 +841,7 @@ You:
     where: { slug: "review-pull-request" },
   });
   if (reviewPullRequestTool) {
-    await prisma.agentTool.upsert({
-      where: { agentId_toolId: { agentId: askAIAgent.id, toolId: reviewPullRequestTool.id } },
-      create: { agentId: askAIAgent.id, toolId: reviewPullRequestTool.id, permission: "allow" },
-      update: { permission: "allow" },
-    });
+    await attachTool(askAIAgent.id, reviewPullRequestTool.id);
     console.log("[seed] Attached review-pull-request tool to ask-ai agent");
   }
 
@@ -853,11 +850,7 @@ You:
     where: { slug: "generate-image" },
   });
   if (generateImageTool) {
-    await prisma.agentTool.upsert({
-      where: { agentId_toolId: { agentId: askAIAgent.id, toolId: generateImageTool.id } },
-      create: { agentId: askAIAgent.id, toolId: generateImageTool.id, permission: "allow" },
-      update: { permission: "allow" },
-    });
+    await attachTool(askAIAgent.id, generateImageTool.id);
     console.log("[seed] Attached generate-image tool to ask-ai agent");
   }
 
@@ -866,11 +859,7 @@ You:
     where: { slug: "visualize" },
   });
   if (visualizeTool) {
-    await prisma.agentTool.upsert({
-      where: { agentId_toolId: { agentId: askAIAgent.id, toolId: visualizeTool.id } },
-      create: { agentId: askAIAgent.id, toolId: visualizeTool.id, permission: "allow" },
-      update: { permission: "allow" },
-    });
+    await attachTool(askAIAgent.id, visualizeTool.id);
     console.log("[seed] Attached visualize tool to ask-ai agent");
   }
 
@@ -1263,7 +1252,7 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
   const xyneAgent = await prisma.agent.upsert({
     where: { orgId_slug: { orgId: defaultOrg.id, slug: "xyne" } },
     create: { slug: "xyne", orgId: defaultOrg.id, systemPrompt: "", ...xyneAgentRow },
-    update: xyneAgentRow,
+    update: { ...xyneAgentRow, config: await configFor(defaultOrg.id, "xyne", xyneAgentRow.config) },
   }).then((agent) => seedPrompt(agent, XYNE_PROMPT));
 
   // Same shared LLM bindings as ask-ai (as for sdlc-agent above), so a fresh
@@ -1553,12 +1542,12 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
     update: {
       name: "Xyne Doctor",
       description: "Investigates bugs in the xyne-spaces codebase, implements fixes, and creates PRs.",
-      config: {
+      config: await configFor(defaultOrg.id, "doctor-agent", {
         repoUrl: "ssh://git@github.com/example-org/xyne-spaces.git",
         toolPermissions: {
           "xyne-spaces__spaces-create-ticket": "ask",
         },
-      },
+      }),
     },
   }).then((agent) => seedPrompt(agent, DOCTOR_AGENT_PROMPT));
   console.log("[seed] Upserted doctor-agent");
@@ -1576,11 +1565,7 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
         where: { slug },
       });
       if (tool) {
-        await prisma.agentTool.upsert({
-          where: { agentId_toolId: { agentId: doctorAgent.id, toolId: tool.id } },
-          create: { agentId: doctorAgent.id, toolId: tool.id, permission: "allow" },
-          update: { permission: "allow" },
-        });
+        await attachTool(doctorAgent.id, tool.id);
       }
     }
   }
@@ -1680,11 +1665,7 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
       where: { slug },
     });
     if (tool) {
-      await prisma.agentTool.upsert({
-        where: { agentId_toolId: { agentId: googleAgent.id, toolId: tool.id } },
-        create: { agentId: googleAgent.id, toolId: tool.id, permission: "allow" },
-        update: { permission: "allow" },
-      });
+      await attachTool(googleAgent.id, tool.id);
     }
   }
   console.log(`[seed] Upserted google-agent with ${googleToolSlugs.length} tools`);
@@ -1749,11 +1730,7 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
       where: { slug },
     });
     if (tool) {
-      await prisma.agentTool.upsert({
-        where: { agentId_toolId: { agentId: microsoftAgent.id, toolId: tool.id } },
-        create: { agentId: microsoftAgent.id, toolId: tool.id, permission: "allow" },
-        update: { permission: "allow" },
-      });
+      await attachTool(microsoftAgent.id, tool.id);
     }
   }
   console.log(`[seed] Upserted microsoft-agent with ${microsoftToolSlugs.length} tools`);
@@ -1847,11 +1824,7 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
       where: { slug },
     });
     if (tool) {
-      await prisma.agentTool.upsert({
-        where: { agentId_toolId: { agentId: sandboxAgent.id, toolId: tool.id } },
-        create: { agentId: sandboxAgent.id, toolId: tool.id, permission: "allow" },
-        update: { permission: "allow" },
-      });
+      await attachTool(sandboxAgent.id, tool.id);
     }
   }
   console.log(`[seed] Upserted sandbox-agent with ${sandboxToolSlugs.length} tools`);
@@ -1967,13 +1940,13 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
     update: {
       name: "Claw",
       description: "Claw concierge — answers platform questions and suggests the right agent for any task.",
-      config: {
+      config: await configFor(defaultOrg.id, "claw", {
         tools: {
           subagents: [],
           direct: [],
           custom: [],
         },
-      },
+      }),
     },
   }).then((agent) => seedPrompt(agent, CLAW_PROMPT));
   console.log("[seed] Upserted claw concierge agent");
@@ -2023,7 +1996,7 @@ Every request names an operation and carries everything you need in the Addition
     update: {
       name: "Call Intelligence",
       description: "Generates call and recording summaries, titles, labels, ticket suggestions and summary-template drafts for Xyne Spaces.",
-      config: callIntelligenceConfig,
+      config: await configFor(defaultOrg.id, "call-intelligence", callIntelligenceConfig),
     },
   }).then((agent) => seedPrompt(agent, CALL_INTELLIGENCE_PROMPT));
   console.log("[seed] Upserted call-intelligence agent");

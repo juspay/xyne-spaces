@@ -230,6 +230,8 @@ export interface StartRunInput {
   workspaceId?: string | null;
   /** A retry of a run that used its person's own credential: it resumes that run's session, so it is as private. */
   usedUserToken?: boolean;
+  /** The run is about to be dispatched: a failed row under its session id (an earlier attempt's) is set running again. */
+  restart?: boolean;
 }
 
 export interface FinalizeRunInput {
@@ -618,6 +620,9 @@ export const agentRunRepository = {
       // attribution should be the sole writer (pass __persistedByCaller).
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
         const existing = await prisma.agentRun.findUnique({ where: { sessionId: input.sessionId } });
+        if (existing && input.restart && existing.status === "failed") {
+          return await prisma.agentRun.update({ where: { sessionId: input.sessionId }, data: { status: "running", completedAt: null, error: null } });
+        }
         if (existing) return existing;
       }
       throw err;

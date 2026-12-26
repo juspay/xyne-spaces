@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * before the run starts, and a run never goes into one someone else owns.
  */
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, dispatched: 0, planeDown: false, expired: false }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, dispatched: 0, runFor: undefined as undefined | ((body: Record<string, unknown>, who: { onTask: (marker: string) => Promise<void> }) => Promise<unknown>), planeDown: false, expired: false }));
 
 vi.hoisted(async () => {
   const { randomBytes: bytes } = await import("node:crypto");
@@ -21,9 +21,12 @@ vi.mock("../lib/callable-agent-resolver.js", () => ({ visibleAgentWhereForRunnin
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ incr: async () => 1, expire: async () => 1 }) } }));
 // The run itself doesn't start here: the claim comes before it.
 vi.mock("../lib/run-control.js", () => ({
-  runFor: vi.fn(async () => { state.dispatched += 1; throw new Error("no runtime in this test"); }),
+  runFor: vi.fn(async (body, who) => { if (state.runFor) return state.runFor(body, who); state.dispatched += 1; throw new Error("no runtime in this test"); }),
   cancelRun: vi.fn(),
 }));
+vi.mock("../lib/callback-binding.js", () => ({ bindRun: vi.fn(async () => undefined) }));
+vi.mock("../lib/agent-provider-config.js", () => ({ resolveAgentProviderConfigs: async () => ({ providerConfigs: {}, providerOrder: [] }) }));
+vi.mock("../lib/fast-mode.js", () => ({ resolveFastMode: async () => false }));
 vi.mock("../lib/reveal-answer.js", () => ({
   revealForDelivery: async (_sid: string, p: { result: string }) => {
     if (state.planeDown) throw new Error("data plane down");
@@ -75,6 +78,7 @@ const owners = () => (state.tables["Conversation"] ?? []).map((c) => `${String(c
 
 beforeEach(() => {
   state.dispatched = 0;
+  state.runFor = undefined;
   state.planeDown = false;
   state.expired = false;
   state.tables = {
@@ -84,6 +88,7 @@ beforeEach(() => {
     ArtifactAppAgentRun: [],
     AgentRun: [],
     Conversation: [],
+    ChatMessage: [],
   };
 });
 
@@ -102,6 +107,26 @@ describe("POST /artifact-app-agents/runs", () => {
     expect(owners()).toEqual([`${appConversation("user-a")}:user-b`]);
   });
 
+  it("writes the run's row before it is dispatched, and closes it when the run doesn't start", async () => {
+    const marker = `⟦ref:r_${"a".repeat(24)}⟧`;
+    let started = true;
+    const atDispatch: unknown[] = [];
+    state.runFor = async (body, who) => {
+      await who.onTask(marker);
+      atDispatch.push(state.tables["AgentRun"]!.at(-1)?.["sessionId"] === body["sessionId"]);
+      return started ? { ok: true, sessionId: body["sessionId"], task: marker } : { ok: false, status: 503, error: "no" };
+    };
+    expect(await run(A)).toBe(202);
+    expect(atDispatch).toEqual([true]);
+    expect(state.tables["AgentRun"]).toMatchObject([{ userId: "user-a", triggerSource: "app", task: marker, status: "running", workspaceId: "ws-1" }]);
+
+    state.tables["ArtifactAppAgentRun"] = [];
+    state.tables["AgentRun"] = [];
+    started = false;
+    expect(await run(A)).toBe(502);
+    expect(state.tables["AgentRun"]).toMatchObject([{ status: "failed" }]);
+    expect(state.tables["ChatMessage"]!.at(-1)).toMatchObject({ role: "assistant", status: "failed" });
+  });
 });
 
 describe("GET /artifact-app-agents/runs/:id", () => {

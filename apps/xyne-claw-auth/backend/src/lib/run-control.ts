@@ -20,11 +20,11 @@ import { armHeadlessFinalizeCheck, isScheduledOrAutomationEvent, postBrokenSseTe
 import { internalFetch } from "./safe-fetch.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { ActAsRefused, asOwnerOnApproval, asPerson } from "./act-as.js";
-import { AGENT_RUN_USER } from "./agent-owned-run.js";
+import { AGENT_RUN_USER, isAgentRunUser } from "./agent-owned-run.js";
 import { claimAtCreation, ownerOf } from "../acl/policies/conversation.js";
 import { currentPrincipal, isPersonInOrg } from "../acl/principal.js";
 import { conversationKind } from "./conversation-kind.js";
-import { persistRunStart, prepareRun, startRun, type StartRunInput, type StartRunResult } from "./start-run.js";
+import { failRunStart, persistRunStart, persistUserMessage, prepareRun, startRun, type StartRunInput, type StartRunResult } from "./start-run.js";
 import type { BrowserRun } from "./transit.js";
 
 const log = createLogger("run-control");
@@ -117,8 +117,8 @@ export type RunStream =
   | { ok: false; status: number; error: string };
 
 /**
- * Start a run and return the runtime's event stream. The run is recorded once
- * the runtime accepts it. If the stream ends without a `done` frame (the reader
+ * Start a run and return the runtime's event stream. The run is recorded before
+ * the runtime gets it. If the stream ends without a `done` frame (the reader
  * cancelled, or the connection broke), the run is either left to finish through
  * its callback or failed, as the HTTP route used to do.
  */
@@ -131,6 +131,15 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
   if (!preparation.ok) return { ok: false, status: preparation.status, error: preparation.error };
   const prepared = preparation.prepared;
   const { sessionId, sessionToken, forwardBody, conversationId, agentSlug, eventType, callbackUrl } = prepared;
+
+  // Spaces' note has one live run at a time: one that didn't start would hold back its retry.
+  const release = async () => {
+    if (isAgentRunUser(who.userId)) await cancelDataPlaneRun(sessionId);
+  };
+  if (!(await persistRunStart(prepared))) {
+    await release();
+    return { ok: false, status: 503, error: "try again" };
+  }
 
   let clawRes: globalThis.Response;
   try {
@@ -145,15 +154,19 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
     );
   } catch (err) {
     log.error(`[run-control] claw unreachable (sessionId=${sessionId}): ${errMsg(err)}`);
+    await failRunStart(prepared, err);
+    await release();
     return { ok: false, status: 502, error: "Failed to reach agent service" };
   }
   if (!clawRes.ok || !clawRes.body) {
     const errText = await clawRes.text().catch(() => "");
     log.error(`[run-control] claw SSE returned ${clawRes.status}: ${errText.slice(0, 300)}`);
+    await failRunStart(prepared, errText || `HTTP ${clawRes.status}`);
+    await release();
     return { ok: false, status: clawRes.status || 502, error: errText || "Failed to reach agent service" };
   }
 
-  await persistRunStart(prepared);
+  await persistUserMessage(prepared);
 
   const upstream = (clawRes.body as ReadableStream<Uint8Array>).getReader();
   const parser = new ClawSseParser();
