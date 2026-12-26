@@ -25,10 +25,10 @@ record_history() {
   dir="$(dirname "$schema")/migrations"
   names="$(grep -v '^[[:space:]]*$' "$list" | while read -r name; do [ -f "$dir/$name/migration.sql" ] && printf '%s\n' "$name"; done)"
   [ -n "$names" ] || return 0
-  "$prisma" migrate resolve --applied "$(printf '%s\n' "$names" | head -n 1)" --schema "$schema"
+  has_history "$schema" || "$prisma" migrate resolve --applied "$(printf '%s\n' "$names" | head -n 1)" --schema "$schema"
   printf '%s\n' "$names" | tail -n +2 | while read -r name; do
     sum="$(sha256sum "$dir/$name/migration.sql" | cut -c1-64)"
-    printf "INSERT INTO \"_prisma_migrations\" (id, checksum, migration_name, started_at, finished_at, applied_steps_count) VALUES (gen_random_uuid()::text, '%s', '%s', now(), now(), 1);\n" "$sum" "$name"
+    printf "INSERT INTO \"_prisma_migrations\" (id, checksum, migration_name, started_at, finished_at, applied_steps_count) SELECT gen_random_uuid()::text, '%s', '%s', now(), now(), 1 WHERE NOT EXISTS (SELECT 1 FROM \"_prisma_migrations\" WHERE migration_name = '%s');\n" "$sum" "$name" "$name"
   done > /tmp/history.sql
   if [ -s /tmp/history.sql ]; then
     "$prisma" db execute --file /tmp/history.sql --schema "$schema"
@@ -41,37 +41,35 @@ migrate() {
   schema="$2"
   baseline="$(dirname "$schema")/baseline"
   shift 2
-  seeded=0
-  if [ ! -f "$baseline/migrations.txt" ] || has_history "$schema"; then
-    echo "$schema: applying pending migrations"
-  elif has_table "$schema" _xyne_baseline || is_empty "$schema"; then
+  fresh=0
+  if [ -f "$baseline/migrations.txt" ] && { has_table "$schema" _xyne_baseline || { ! has_history "$schema" && is_empty "$schema"; }; }; then
+    fresh=1
     if has_table "$schema" _xyne_baseline; then
       echo "$schema: resuming an interrupted baseline"
     else
       echo "$schema: empty database, applying the baseline"
-      "$prisma" db execute --file "$baseline/schema.sql" --schema "$schema"
-      printf '%s\n' 'CREATE TABLE "_xyne_baseline" ("appliedAt" TIMESTAMPTZ NOT NULL DEFAULT now());' | "$prisma" db execute --stdin --schema "$schema"
+      { cat "$baseline/schema.sql"; printf '%s\n' 'CREATE TABLE "_xyne_baseline" ("appliedAt" TIMESTAMPTZ NOT NULL DEFAULT now());'; } | "$prisma" db execute --stdin --schema "$schema"
     fi
     if [ -f "$baseline/extras.sql" ]; then
       "$prisma" db execute --file "$baseline/extras.sql" --schema "$schema"
     fi
-    for seed in "$@"; do
-      echo "seeding with $seed"
-      "$tsx" "$seed"
-    done
-    seeded=1
     record_history "$schema" "$baseline/migrations.txt"
-    printf '%s\n' 'DROP TABLE "_xyne_baseline";' | "$prisma" db execute --stdin --schema "$schema"
+  elif [ ! -f "$baseline/migrations.txt" ] || has_history "$schema"; then
+    echo "$schema: applying pending migrations"
   else
     echo "$schema: the database has tables but no _prisma_migrations history; refusing to guess. Record the history with prisma migrate resolve and re-run." >&2
     exit 1
   fi
   "$prisma" migrate deploy --schema "$schema"
-  if [ "$reseed" = 1 ] && [ "$seeded" = 0 ]; then
+  # The seeds write through the current Prisma client, so they need every migration applied.
+  if [ "$reseed" = 1 ] || [ "$fresh" = 1 ]; then
     for seed in "$@"; do
-      echo "reseeding with $seed"
+      echo "seeding with $seed"
       "$tsx" "$seed"
     done
+  fi
+  if [ "$fresh" = 1 ]; then
+    printf '%s\n' 'DROP TABLE "_xyne_baseline";' | "$prisma" db execute --stdin --schema "$schema"
   fi
 }
 {{- range (.Values.migrations | default dict).schemas }}
