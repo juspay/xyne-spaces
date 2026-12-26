@@ -1,7 +1,8 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { CustomObjectsApi } from "@kubernetes/client-node";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { AnswerTooLargeError } from "./answers.js";
 import { Session } from "./session.js";
 import type { SandboxCallSigner } from "./types.js";
 
@@ -130,62 +131,138 @@ it("a kept sandbox whose last use can't be read stays, until its claim's end", a
   }
 });
 
-it("tries a deletion that failed again, and at once when it is asked again", async () => {
-  vi.useFakeTimers();
-  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  try {
-    let fails = 5;
-    const { s, deleted } = watched({}, () => {
-      if (fails-- > 0) throw Object.assign(new Error("not now"), { code: 503 });
-    });
-    await expect(s.destroy()).rejects.toThrow("not now");
-    await expect(s.destroy()).rejects.toThrow("not now");
-    await vi.advanceTimersByTimeAsync(4_000);
-    expect(fails).toBe(3);
-    // after 5 s, 30 s, 2 min and 5 min
-    await vi.advanceTimersByTimeAsync(460_000);
-    expect(deleted).toEqual(["claim-1"]);
-    expect(String(logged.mock.calls[0])).toBe("Failed to delete SandboxClaim claim-1 in ns-1: 503");
-  } finally {
+/** A deletion that fails while `failing`, and how often it was tried. */
+function flaky() {
+  const state = { failing: true, tries: 0 };
+  return { state, onDelete: () => {
+    state.tries += 1;
+    if (state.failing) throw Object.assign(new Error("not now"), { code: 503 });
+  } };
+}
+
+describe("a deletion that fails", () => {
+  let logged: MockInstance;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
     logged.mockRestore();
     vi.useRealTimers();
-  }
-});
+  });
 
-it("a deletion the API never answers fails, and is tried again", async () => {
-  vi.useFakeTimers();
-  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  try {
+  it("is tried again until it works, and then no more", async () => {
+    const { state, onDelete } = flaky();
+    const listeners = process.listenerCount("SIGTERM");
+    const { s, deleted } = watched({}, onDelete);
+    await expect(s.destroy()).rejects.toThrow("not now");
+    expect(String(logged.mock.calls[0])).toBe("Failed to delete SandboxClaim claim-1 in ns-1: 503");
+    await vi.advanceTimersByTimeAsync(160_000);
+    expect(state.tries).toBe(4);
+    state.failing = false;
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(deleted).toEqual(["claim-1"]);
+    // cleaned up as by a deletion that worked at once: no listener, no timer
+    expect(process.listenerCount("SIGTERM")).toBe(listeners);
+    await vi.advanceTimersByTimeAsync(86_400_000);
+    expect(state.tries).toBe(5);
+  });
+
+  it("is tried for a day at most", async () => {
+    const { state, onDelete } = flaky();
+    const { s } = watched({ idleTimeoutMs: 7 * 86_400_000 }, onDelete);
+    await expect(s.destroy()).rejects.toThrow("not now");
+    await vi.advanceTimersByTimeAsync(2 * 86_400_000);
+    expect(state.tries).toBe(301);
+    state.failing = false;
+    await s.destroy();
+  });
+
+  it("is tried at once when it is asked for again, and then no more", async () => {
+    const { state, onDelete } = flaky();
+    const { s } = watched({}, onDelete);
+    await expect(s.destroy()).rejects.toThrow("not now");
+    state.failing = false;
+    await s.destroy();
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(state.tries).toBe(2);
+  });
+
+  it("fails when the API never answers, and is tried again", async () => {
     let first = true;
     const { s, deleted } = watched({}, () => (first ? ((first = false), new Promise(() => undefined)) : undefined));
     const failed = expect(s.destroy()).rejects.toThrow("took too long");
     await vi.advanceTimersByTimeAsync(40_000);
     await failed;
     expect(deleted).toEqual(["claim-1"]);
-  } finally {
-    logged.mockRestore();
-    vi.useRealTimers();
-  }
-});
+  });
 
-it("an unused kept sandbox that can't be deleted is asked again before the next try", async () => {
-  vi.useFakeTimers();
-  try {
-    let unusedS = 600;
-    let fails = true;
+  it("of a kept sandbox waits until nobody uses it", async () => {
+    let unusedS = 0;
     vi.stubGlobal("fetch", async () => Response.json({ stdout: `${unusedS}\n` }));
-    const { deleted } = watched({ kept: true, idleTimeoutMs: 600_000 }, () => {
-      if (fails) throw new Error("not now");
-    });
-    await vi.advanceTimersByTimeAsync(600_000);
-    fails = false;
+    const { state, onDelete } = flaky();
+    const { s, deleted } = watched({ kept: true, idleTimeoutMs: 600_000 }, onDelete);
+    await expect(s.destroy()).rejects.toThrow("not now");
+    state.failing = false;
     // another process took it up
-    unusedS = 0;
-    await vi.advanceTimersByTimeAsync(500_000);
-    expect(deleted).toEqual([]);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(state.tries).toBe(1);
     unusedS = 600;
     await vi.advanceTimersByTimeAsync(600_000);
     expect(deleted).toEqual(["claim-1"]);
+  });
+
+  it.each([true, false])("for being unused is put off by the next use (kept: %s)", async (kept) => {
+    let unusedS = 600;
+    vi.stubGlobal("fetch", async () => Response.json({ stdout: `${unusedS}\n` }));
+    const { state, onDelete } = flaky();
+    const { s, deleted } = watched({ kept, idleTimeoutMs: 600_000 }, onDelete);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(state.tries).toBe(1);
+    state.failing = false;
+    await vi.advanceTimersByTimeAsync(200_000);
+    unusedS = 0;
+    await s.request("/a", { method: "GET" });
+    await vi.advanceTimersByTimeAsync(599_000);
+    expect(state.tries).toBe(1);
+    unusedS = 600;
+    await vi.advanceTimersByTimeAsync(601_000);
+    expect(deleted).toEqual(["claim-1"]);
+  });
+
+  it("for being unused leaves the timer of a call made meanwhile", async () => {
+    vi.stubGlobal("fetch", async () => new Response("ok"));
+    let refuse = (_: Error) => {};
+    let tries = 0;
+    const { s } = watched({ idleTimeoutMs: 1_200_000 }, () => (tries++ ? undefined : new Promise((_, reject) => (refuse = reject))));
+    await vi.advanceTimersByTimeAsync(1_200_000);
+    await s.request("/a", { method: "GET" });
+    refuse(new Error("not now"));
+    await vi.advanceTimersByTimeAsync(1_199_000);
+    expect(tries).toBe(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(tries).toBe(2);
+  });
+
+  it("for being unused is tried again when nobody uses it", async () => {
+    const { state, onDelete } = flaky();
+    const { deleted } = watched({ idleTimeoutMs: 600_000 }, onDelete);
+    await vi.advanceTimersByTimeAsync(600_000);
+    state.failing = false;
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(deleted).toEqual(["claim-1"]);
+  });
+});
+
+it("waits out an idle timeout longer than a timer can be", async () => {
+  vi.useFakeTimers();
+  try {
+    const looked = vi.fn(async () => Response.json({ stdout: "0" }));
+    vi.stubGlobal("fetch", looked);
+    const { s } = watched({ kept: true, idleTimeoutMs: 2 ** 32 });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(looked).not.toHaveBeenCalled();
+    await s.destroy();
   } finally {
     vi.useRealTimers();
   }
@@ -210,26 +287,51 @@ function long(chunk: string) {
 it("stops reading an answer at its limit", async () => {
   const { seen, body } = long("x".repeat(1000));
   vi.stubGlobal("fetch", async () => new Response(body));
-  await expect(session().requestJson("/a", { method: "GET" }, 10_000)).rejects.toThrow("over the limit of 10000 bytes");
+  await expect(session().requestJson("/a", { method: "GET" }, 10_000)).rejects.toThrow("over 10000 bytes");
   expect(seen.bytes).toBeLessThan(20_000);
   expect(seen.cancelled).toBe(true);
 });
 
-it("reads no answer that says it is larger than any the tools need", async () => {
-  const { seen, body } = long("x");
-  vi.stubGlobal("fetch", async () => new Response(body, { headers: { "Content-Length": String(200 * 1024 * 1024) } }));
-  const s = session();
-  await expect(s.commands.run("true")).rejects.toThrow("over the limit");
-  await expect(s.commands.pollJob("j")).rejects.toThrow();
-  await expect(s.files.read("/f")).rejects.toThrow();
-  expect(seen.bytes).toBeLessThan(10);
+const MiB = 1024 * 1024;
+it.each<[string, number, (s: Session) => Promise<unknown>]>([
+  ["a command's output", 512, (s) => s.commands.run("true")],
+  ["a job's output", 512, (s) => s.commands.pollJob("j")],
+  ["a job's start", 1, (s) => s.commands.runDetached("true")],
+  ["a folder's entries", 8, (s) => s.files.list("/d")],
+])("reads %s up to its own limit, and no more", async (_what, limit, call) => {
+  const answer = (bytes: number) => vi.stubGlobal("fetch", async () => new Response("x", { headers: { "Content-Length": String(bytes) } }));
+  answer(limit * MiB + 1);
+  await expect(call(session())).rejects.toThrow(`The sandbox's answer is over ${limit} MiB.`);
+  // within it, the answer is read, and found not to be JSON
+  answer(limit * MiB);
+  await expect(call(session())).rejects.toThrow("isn't the JSON it should be");
 });
 
-it("reads a file up to the limit asked for", async () => {
+it("reads a file up to the limit asked for, and 100 MiB at most", async () => {
   vi.stubGlobal("fetch", async () => Response.json({ content: Buffer.alloc(1001).toString("base64"), encoding: "base64" }));
   const { files } = session();
   expect((await files.read("/f", 1001)).byteLength).toBe(1001);
-  await expect(files.read("/f", 1000)).rejects.toThrow("over the limit of 1000 bytes");
+  await expect(files.read("/f", 1000)).rejects.toThrow("The file is over 1000 bytes. Cut out the part you need");
+  await expect(files.read("/f", NaN)).rejects.toThrow("maxBytes must be a number");
+  vi.stubGlobal("fetch", async () => new Response("x", { headers: { "Content-Length": String(150 * MiB) } }));
+  const failed = await files.read("/f", 1024 * MiB).catch((err: unknown) => err);
+  expect(failed).toBeInstanceOf(AnswerTooLargeError);
+  expect((failed as Error).message).toMatch(/^The file is over 100 MiB\./);
+});
+
+it.each([{ length: 5 }, 5, ["AAAA"], null, undefined])("takes a file's content as text only (%j)", async (content) => {
+  vi.stubGlobal("fetch", async () => Response.json({ content }));
+  await expect(session().files.read("/f")).rejects.toThrow("invalid file");
+});
+
+it.each(["null", "5", `"text"`, "not json at all"])("takes only a JSON object or list as an answer (%s)", async (body) => {
+  vi.stubGlobal("fetch", async () => new Response(body));
+  await expect(session().commands.run("true")).rejects.toThrow(new Error("The sandbox's answer isn't the JSON it should be."));
+});
+
+it("says why a file could not be written, without its name", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ stdout: "", stderr: "/bin/bash: line 1: /workspace/a file: No space left on device\n", exit_code: 1 }));
+  await expect(session().files.writeStream("/workspace/a file", (async function* () { yield Buffer.from("x"); })())).rejects.toThrow(new Error("No space left on device"));
 });
 
 it("ends a call without a limit of its own after five minutes, and leaves a caller's limit as it is", async () => {
@@ -270,6 +372,9 @@ it.each([
   [`{"message":"Path not found."}`, "Path not found."],
   [`{"message":"EACCES: permission denied, open '/workspace/a file.txt'"}`, "EACCES: permission denied, open …"],
   [`{"detail":"An internal error occurred in the proxy: ReadError: at http://box-1/read?path=a"}`, "An internal error occurred in the proxy: ReadError: at …"],
+  [JSON.stringify({ message: "ENOENT: no such file, open '/w/it's a\nfile.txt'" }), "ENOENT: no such file, open …"],
+  [`{"message":"Not found: my folder/a file.txt"}`, "Not found: …"],
+  [`{"message":"/workspace/a file.txt"}`, "Sandbox router request failed with status 502."],
   ["one line\nand another", "one line"],
   ["y".repeat(5000), "y".repeat(200)],
   ["<html><body>502 Bad Gateway</body></html>", "Sandbox router request failed with status 502."],

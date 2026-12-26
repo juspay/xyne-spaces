@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { CustomObjectsApi, KubeConfig } from "@kubernetes/client-node";
-import { deleteClaim, deleteClaimLater, GROUP, logNotDeleted, ownedClaims, SANDBOX_CLAIMS_PLURAL, VERSION } from "./claims.js";
+import { answered, deleteClaim, deleteForGood, GROUP, isRefusal, logNotDeleted, ownedClaims, SANDBOX_CLAIMS_PLURAL, VERSION } from "./claims.js";
 import { DEFAULT_IDLE_TIMEOUT_MS, Session } from "./session.js";
 import type { CreateSessionOptions, ExecResult, FoundSession, KataClientOptions, SandboxCallSigner, SessionConstructorOptions } from "./types.js";
 
@@ -11,7 +11,7 @@ const DEFAULT_TEMPLATE = "kata-workspace-template";
 const DEFAULT_SESSION_TIMEOUT_MS = 60 * 60 * 1000;
 const DEFAULT_READY_TIMEOUT_MS = 120 * 1000;
 /** The longest a sandbox lives, used or not, and so the longest idle timeout. */
-export const MAX_SESSION_MS = 24 * 60 * 60 * 1000;
+const MAX_SESSION_MS = 24 * 60 * 60 * 1000;
 const ONE_SHOT_COMMAND_TIMEOUT_MS = 60 * 1000;
 /** Past the ready wait and the command, so the claim's shutdownTime never cuts a one-shot short. */
 export const LIFETIME_SLACK_MS = 5 * 60 * 1000;
@@ -20,8 +20,13 @@ export const LIFETIME_SLACK_MS = 5 * 60 * 1000;
 // throttles per-source-snapshot CreateVolume ops, so bursts trip a
 // self-sustaining retry loop. 10s spacing keeps callers under the budget.
 const DEFAULT_MIN_CREATE_SPACING_MS = 10_000;
-/** The longest one waits for that: a longer queue is made closer together. */
-export const MAX_CREATE_WAIT_MS = 2 * 60 * 1000;
+/**
+ * The longest one waits for its turn, as long as a slow sandbox takes to start. That is 60 ahead of
+ * it for one template, more than the cluster runs at once.
+ */
+const MAX_CREATE_WAIT_MS = 10 * 60 * 1000;
+/** A create without an answer may still arrive after its deletion. */
+const LATE_CREATE_MS = 30_000;
 /** Wall-clock time (ms since epoch) at which the next claim may be made, by namespace and template. */
 const nextCreateAllowedTime = new Map<string, number>();
 /** Claim annotation that carries the signed list of repositories the sandbox may use through the git-gateway. */
@@ -35,9 +40,10 @@ function sleep(delayMs: number): Promise<void> {
 }
 
 /** A time a caller asked for, at most MAX_SESSION_MS. */
-function sessionMs(name: string, value: number): number {
+export function durationMs(name: "timeoutMs" | "idleTimeoutMs" | "readyTimeoutMs", value: number): number {
   const ms = Number(value);
-  if (!(ms > 0)) throw new Error(`${name} must be a positive number of milliseconds.`);
+  // no wait at all is a wait too; no life isn't
+  if (!(ms > 0) && !(name === "readyTimeoutMs" && ms === 0)) throw new Error(`${name} must be a positive number of milliseconds.`);
   return Math.min(ms, MAX_SESSION_MS);
 }
 
@@ -115,7 +121,8 @@ export class KataClient {
     if (this.minCreateSpacingMs <= 0) return;
     const key = `${namespace}/${template}`;
     const now = Date.now();
-    const startAt = Math.min(Math.max(now, nextCreateAllowedTime.get(key) ?? 0), now + MAX_CREATE_WAIT_MS);
+    const startAt = Math.max(now, nextCreateAllowedTime.get(key) ?? 0);
+    if (startAt - now > MAX_CREATE_WAIT_MS) throw new Error("Too many sandboxes are starting right now. Try again in a few minutes.");
     // Reserve the slot BEFORE awaiting; concurrent callers get sequential
     // slots even if they enter this method at the same tick.
     nextCreateAllowedTime.set(key, startAt + this.minCreateSpacingMs);
@@ -126,9 +133,9 @@ export class KataClient {
   async createSession(options: CreateSessionOptions = {}): Promise<Session> {
     const namespace = options.namespace ?? this.namespace;
     const template = options.template ?? this.template;
-    const timeoutMs = sessionMs("timeoutMs", options.timeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS);
-    const idleTimeoutMs = sessionMs("idleTimeoutMs", options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS);
-    const readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
+    const timeoutMs = durationMs("timeoutMs", options.timeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS);
+    const idleTimeoutMs = durationMs("idleTimeoutMs", options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS);
+    const readyTimeoutMs = durationMs("readyTimeoutMs", options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
     const claimName = `kata-claim-${randomHex(8)}`;
 
     await this.claimCreateSlot(namespace, template);
@@ -155,9 +162,10 @@ export class KataClient {
     const labels = options.owner
       ? { ...options.labels?.(), [OWNER_LABEL]: options.owner, [IDLE_LABEL]: String(idleTimeoutMs) }
       : undefined;
-    if (labels) ownedClaims.add(claimName);
+    const kept = labels !== undefined;
+    if (kept) ownedClaims.add(claimName);
 
-    await this.k8sClient.createNamespacedCustomObject({
+    await answered(`Making SandboxClaim ${claimName}`, (limit) => this.k8sClient.createNamespacedCustomObject({
       group: GROUP,
       version: VERSION,
       namespace,
@@ -182,11 +190,13 @@ export class KataClient {
           },
         },
       },
-    }).catch((err: unknown) => {
-      const code = Number((err as { code?: unknown } | null)?.code);
-      // refused: there is no claim. After any other failure there may be one.
-      if (code >= 400 && code < 500) ownedClaims.delete(claimName);
-      else void this.deleteClaimQuietly(claimName, namespace, { until: endTime.getTime(), kept: labels !== undefined });
+    }, limit)).catch((err: unknown) => {
+      if (isRefusal(err)) ownedClaims.delete(claimName);
+      else {
+        // there may be a claim, now or in a moment
+        void this.deleteClaimQuietly(claimName, namespace, kept);
+        if (!kept) setTimeout(() => void this.deleteClaimQuietly(claimName, namespace, kept), LATE_CREATE_MS).unref();
+      }
       throw err;
     });
 
@@ -195,7 +205,7 @@ export class KataClient {
       sandboxName = await this.waitForSandboxAssignment(claimName, namespace, readyTimeoutMs);
       await this.waitForSandboxRunning(sandboxName, namespace, readyTimeoutMs);
     } catch (err) {
-      await this.deleteClaimQuietly(claimName, namespace, { until: endTime.getTime(), kept: labels !== undefined });
+      await this.deleteClaimQuietly(claimName, namespace, kept);
       throw err;
     }
 
@@ -207,7 +217,7 @@ export class KataClient {
       k8sClient: this.k8sClient,
       ...(this.signCall && { signCall: this.signCall }),
       idleTimeoutMs,
-      ...(options.owner && { kept: true }),
+      ...(kept && { kept }),
       createdAt,
       endsAt: endTime.getTime(),
     });
@@ -216,13 +226,13 @@ export class KataClient {
   /** The live sandboxes with an owner (`owner`, or any) that this process neither made nor found. */
   private async otherSandboxes(owner?: string): Promise<{ claimName: string; labels: Record<string, string>; createdAt: number; claim: unknown; options: SessionConstructorOptions }[]> {
     const namespace = this.namespace;
-    const list: unknown = await this.k8sClient.listNamespacedCustomObject({
+    const list: unknown = await answered("Listing the sandboxes", (limit) => this.k8sClient.listNamespacedCustomObject({
       group: GROUP,
       version: VERSION,
       namespace,
       plural: SANDBOX_CLAIMS_PLURAL,
       labelSelector: owner === undefined ? OWNER_LABEL : `${OWNER_LABEL}=${owner}`,
-    });
+    }, limit));
     const items = isRecord(list) && Array.isArray(list["items"]) ? (list["items"] as unknown[]) : [];
     return items.flatMap((claim) => {
       const claimName = getNestedString(claim, ["metadata", "name"]);
@@ -230,7 +240,7 @@ export class KataClient {
       const createdAt = Date.parse(getNestedString(claim, ["metadata", "creationTimestamp"]) ?? "");
       const endsAt = Date.parse(getNestedString(claim, ["spec", "lifecycle", "shutdownTime"]) ?? "");
       const labels = (claim as { metadata?: { labels?: Record<string, string> } }).metadata?.labels ?? {};
-      const idleTimeoutMs = Math.min(Number(labels[IDLE_LABEL]), MAX_SESSION_MS);
+      const idleTimeoutMs = Number(labels[IDLE_LABEL]);
       if (!claimName || !sandboxId || !createdAt || !(endsAt > Date.now()) || !(idleTimeoutMs > 0)) return [];
       if (ownedClaims.has(claimName) || getNestedString(claim, ["metadata", "deletionTimestamp"])) return [];
       if (owner !== undefined && labels[OWNER_LABEL] !== owner) return [];
@@ -294,10 +304,10 @@ export class KataClient {
 
   /** `use` a sandbox made for it, destroyed after. `timeoutMs` is what `use` needs once the sandbox is ready. */
   async withSession<T>(options: CreateSessionOptions, use: (session: Session) => Promise<T>): Promise<T> {
-    const readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
+    const readyTimeoutMs = durationMs("readyTimeoutMs", options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
     const session = await this.createSession({
       ...options,
-      timeoutMs: readyTimeoutMs + (options.timeoutMs ?? ONE_SHOT_COMMAND_TIMEOUT_MS) + LIFETIME_SLACK_MS,
+      timeoutMs: readyTimeoutMs + durationMs("timeoutMs", options.timeoutMs ?? ONE_SHOT_COMMAND_TIMEOUT_MS) + LIFETIME_SLACK_MS,
     });
 
     try {
@@ -309,13 +319,19 @@ export class KataClient {
     }
   }
 
-  private async deleteClaimQuietly(name: string, namespace: string, retry: { until: number; kept: boolean }): Promise<void> {
-    const claim = { k8sClient: this.k8sClient, namespace, name };
+  /** Delete the claim of a sandbox that didn't start. */
+  private async deleteClaimQuietly(name: string, namespace: string, kept: boolean): Promise<void> {
+    // one that stays is left to removeIdleSessions
+    await deleteForGood({ k8sClient: this.k8sClient, namespace, name }, { once: kept }).catch(() => ownedClaims.delete(name));
+  }
+
+  /** The object's state; undefined when it can't be read just now. */
+  private async look(group: string, plural: string, name: string, namespace: string): Promise<unknown> {
     try {
-      await deleteClaim(claim);
+      return await answered(`Reading ${name}`, (limit) => this.k8sClient.getNamespacedCustomObject({ group, version: VERSION, namespace, plural, name }, limit));
     } catch (err) {
-      logNotDeleted(claim, err);
-      deleteClaimLater(claim, retry);
+      if (isRefusal(err)) throw err;
+      return undefined;
     }
   }
 
@@ -323,13 +339,7 @@ export class KataClient {
     const deadline = Date.now() + timeoutMs;
 
     while (Date.now() < deadline) {
-      const claim = await this.k8sClient.getNamespacedCustomObject({
-        group: GROUP,
-        version: VERSION,
-        namespace,
-        plural: SANDBOX_CLAIMS_PLURAL,
-        name: claimName,
-      });
+      const claim = await this.look(GROUP, SANDBOX_CLAIMS_PLURAL, claimName, namespace);
       const sandboxName = getNestedString(claim, ["status", "sandbox", "name"]);
 
       if (sandboxName) {
@@ -346,13 +356,7 @@ export class KataClient {
     const deadline = Date.now() + timeoutMs;
 
     while (Date.now() < deadline) {
-      const sandbox = await this.k8sClient.getNamespacedCustomObject({
-        group: SANDBOXES_GROUP,
-        version: VERSION,
-        namespace,
-        plural: SANDBOXES_PLURAL,
-        name: sandboxName,
-      });
+      const sandbox = await this.look(SANDBOXES_GROUP, SANDBOXES_PLURAL, sandboxName, namespace);
       if (isSandboxReady(sandbox)) {
         return;
       }

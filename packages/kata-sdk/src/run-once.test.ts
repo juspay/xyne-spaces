@@ -1,9 +1,13 @@
 import type { CustomObjectsApi } from "@kubernetes/client-node";
 import { afterEach, expect, it, vi } from "vitest";
+import { readySandbox } from "./__tests__/ready-sandbox.js";
 import { KataClient } from "./client.js";
 import { runOnce } from "./run-once.js";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 const client = () =>
   new KataClient({
@@ -12,22 +16,21 @@ const client = () =>
     k8sClient: {
       createNamespacedCustomObject: async () => ({}),
       deleteNamespacedCustomObject: async () => ({}),
-      getNamespacedCustomObject: async ({ plural }: { plural: string }) =>
-        plural === "sandboxclaims" ? { status: { sandbox: { name: "box" } } } : { status: { conditions: [{ type: "Ready", status: "True" }] } },
+      ...readySandbox,
     } as unknown as CustomObjectsApi,
   });
 
 /** A sandbox: what `find` lists after the run, the files' real sizes, and its answer to a poll. */
-function sandbox(listed: Record<string, number>, sizes: Record<string, number>, poll: (init: RequestInit) => Promise<Response> | Response) {
+function sandbox(listed: Record<string, number>, sizes: Record<string, number>, poll: () => Promise<Response> | Response) {
   let ran = false;
-  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+  vi.stubGlobal("fetch", async (url: string) => {
     const { pathname, searchParams } = new URL(url);
     if (pathname === "/execute") return Response.json({ stdout: ran ? Object.entries(listed).map(([path, size]) => `1\t${size}\t${path}\n`).join("") : "" });
     if (pathname === "/execute/detached") {
       ran = true;
       return Response.json({ jobId: "j" });
     }
-    if (pathname === "/jobs/j") return poll(init);
+    if (pathname === "/jobs/j") return poll();
     if (pathname === "/read") return Response.json({ content: Buffer.alloc(sizes[searchParams.get("path")!]!).toString("base64") });
     return Response.json({});
   });
@@ -47,15 +50,68 @@ it("keeps the files together under their limit, whatever they were listed as", a
   expect(result.skippedOutputFiles).toEqual([{ path: "/out/b", size: 10 }]);
 });
 
+/** The limits given to the calls so far, in ms. */
+const limits = () => vi.mocked(AbortSignal.timeout).mock.calls.map(([ms]) => ms);
+
 it("a poll that gets no answer ends with the time for the command", async () => {
-  const limits = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => (ms > 15_000 && ms < 17_000 ? AbortSignal.abort(new DOMException("late", "TimeoutError")) : new AbortController().signal));
+  vi.spyOn(AbortSignal, "timeout");
+  let limit = 0;
+  sandbox({}, {}, () => {
+    limit = limits().at(-1)!;
+    throw new DOMException("late", "TimeoutError");
+  });
+  expect(await runOnce(client(), { command: "true", timeoutMs: 1_000 })).toMatchObject({ timedOut: true, exitCode: -1 });
+  // the second, and 15 to stop it
+  expect(limit).toBeLessThanOrEqual(16_000);
+  expect(limit).toBeGreaterThanOrEqual(10_000);
+});
+
+it("gives the last poll ten seconds", async () => {
+  vi.spyOn(AbortSignal, "timeout");
+  vi.useFakeTimers({ toFake: ["Date"] });
   try {
-    sandbox({}, {}, ({ signal }) => new Promise((_, reject) => {
-      if (signal?.aborted) reject(signal.reason as Error);
-      else signal?.addEventListener("abort", () => reject(signal.reason as Error));
-    }));
-    expect(await runOnce(client(), { command: "true", timeoutMs: 1_000 })).toMatchObject({ timedOut: true, exitCode: -1 });
+    let polls = 0;
+    let limit = 0;
+    sandbox({}, {}, () => {
+      limit = limits().at(-1)!;
+      if (polls++ > 0) return Response.json({ done: true, exitCode: 0 });
+      vi.setSystemTime(Date.now() + 15_000);
+      return Response.json({ done: false });
+    });
+    expect((await runOnce(client(), { command: "true", timeoutMs: 1_000 })).exitCode).toBe(0);
+    expect(limit).toBe(10_000);
   } finally {
-    limits.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it("returns a thousand files at most, and lists a thousand more", async () => {
+  const names = Array.from({ length: 2500 }, (_, n) => `/out/${n}`);
+  const sizes = Object.fromEntries(names.map((name) => [name, 1]));
+  sandbox(sizes, sizes, () => Response.json({ done: true, exitCode: 0, stdout: "done" }));
+  const result = await runOnce(client(), { command: "true", outputDir: "/out" });
+  expect(result.stdout).toBe("done");
+  expect(result.outputFiles).toHaveLength(1000);
+  expect(result.skippedOutputFiles).toHaveLength(1000);
+});
+
+it("returns what the command said when its files take too long", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    sandbox({ "/out/a": 1, "/out/b": 1, "/out/c": 1 }, { "/out/a": 1, "/out/b": 1, "/out/c": 1 }, () => Response.json({ done: true, exitCode: 0, stdout: "done" }));
+    const plain = fetch;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("path=%2Fout%2Fb")) {
+        vi.setSystemTime(Date.now() + 180_000);
+        throw new DOMException("late", "TimeoutError");
+      }
+      return plain(url);
+    });
+    const result = await runOnce(client(), { command: "true", outputDir: "/out" });
+    expect(result.stdout).toBe("done");
+    expect(result.outputFiles.map((file) => file.path)).toEqual(["/out/a"]);
+    expect(result.skippedOutputFiles.map((file) => file.path)).toEqual(["/out/b", "/out/c"]);
+  } finally {
+    vi.useRealTimers();
   }
 });

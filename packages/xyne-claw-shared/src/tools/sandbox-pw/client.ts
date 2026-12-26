@@ -105,6 +105,9 @@ export async function getSandboxPwClient(
   return pending;
 }
 
+/** What the workspace server says of its services is a few lines. */
+const MAX_SERVICES_BYTES = 1024 * 1024;
+
 async function connectSandboxPwClient(
   key: string,
   session: Session,
@@ -118,14 +121,13 @@ async function connectSandboxPwClient(
 
   let port: number;
   try {
-    const resp = await session.request("/services", { method: "GET" });
-    const { playwrightMcp } = (await resp.json()) as {
+    const { playwrightMcp } = await session.requestJson<{
       playwrightMcp?: { up?: boolean; port?: number | null };
-    };
+    }>("/services", { method: "GET" }, MAX_SERVICES_BYTES);
     if (!playwrightMcp) {
       return { ok: false, error: "this sandbox was made from an older image, without the browser tools' server. Destroy it and set it up again." };
     }
-    if (!playwrightMcp.up || !playwrightMcp.port) {
+    if (!playwrightMcp.up || !Number.isInteger(playwrightMcp.port) || !playwrightMcp.port) {
       return { ok: false, error: "the browser is not ready in this sandbox yet; retry in ~10s" };
     }
     port = playwrightMcp.port;

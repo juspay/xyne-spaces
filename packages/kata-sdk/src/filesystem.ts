@@ -1,8 +1,8 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import { AnswerTooLargeError, drain, fileAnswerBytes, MAX_FILE_BYTES, SMALL_ANSWER_BYTES } from "./answers.js";
+import { AnswerTooLargeError, drain, fileAnswerBytes, MAX_FILE_BYTES, MAX_LIST_BYTES, shortened, SMALL_ANSWER_BYTES } from "./answers.js";
 import type { Session } from "./session.js";
-import type { FileEntry } from "./types.js";
+import type { ExecResult, FileEntry } from "./types.js";
 
 interface ListEntryResponse {
   name?: unknown;
@@ -42,6 +42,12 @@ function requirePath(targetPath: string): string {
 
 function encodePath(targetPath: string): string {
   return encodeURIComponent(targetPath);
+}
+
+/** Why a shell command failed: what its last line says after the file it names. */
+function failure({ stdout, stderr }: ExecResult, otherwise: string): Error {
+  const said = (stderr.trim() || stdout.trim()).split(/[\r\n]/).at(-1)!.split(": ").at(-1)!;
+  return new Error(shortened(said) || otherwise);
 }
 
 export class FilesystemModule {
@@ -130,14 +136,14 @@ export class FilesystemModule {
         60_000,
       );
       if (appended.exitCode !== 0) {
-        throw new Error(appended.stderr.trim() || appended.stdout.trim() || "Sandbox chunk append failed.");
+        throw failure(appended, "Sandbox chunk append failed.");
       }
       bytesWritten += chunk.length;
     };
 
     const initialized = await this.session.commands.run(`: > ${quote(absolutePath)}`, 15_000);
     if (initialized.exitCode !== 0) {
-      throw new Error(initialized.stderr.trim() || initialized.stdout.trim() || "Sandbox file initialization failed.");
+      throw failure(initialized, "Sandbox file initialization failed.");
     }
     try {
       for await (const value of iterable) {
@@ -166,18 +172,24 @@ export class FilesystemModule {
     }
   }
 
-  /** A whole file, of at most `maxBytes`: a larger one fails as an AnswerTooLargeError. */
-  async read(path: string, maxBytes = MAX_FILE_BYTES): Promise<Buffer> {
+  /** A whole file, of at most `maxBytes` and MAX_FILE_BYTES: a larger one fails as an AnswerTooLargeError. */
+  async read(path: string, maxBytes = MAX_FILE_BYTES, timeoutMs?: number): Promise<Buffer> {
+    if (!(maxBytes >= 0)) throw new Error("maxBytes must be a number of bytes.");
+    const limit = Math.min(maxBytes, MAX_FILE_BYTES);
+    const tooLarge = () => new AnswerTooLargeError("The file", limit, "Cut out the part you need with a command first (head, tail, split).");
     const targetPath = requirePath(path);
     const absolutePath = targetPath.startsWith("/") ? targetPath : `/${targetPath}`;
-    const response = await this.session.requestJson<{ content: string; encoding: string }>(
+    const { content } = await this.session.requestJson<{ content?: unknown }>(
       `/read?path=${encodeURIComponent(absolutePath)}`,
-      { method: "GET" },
-      fileAnswerBytes(maxBytes),
-    );
-    const content = Buffer.from(response.content, "base64");
-    if (content.byteLength > maxBytes) throw new AnswerTooLargeError("The file", maxBytes);
-    return content;
+      { method: "GET", ...(timeoutMs !== undefined && { signal: AbortSignal.timeout(timeoutMs) }) },
+      fileAnswerBytes(limit),
+    ).catch((err: unknown) => {
+      throw err instanceof AnswerTooLargeError ? tooLarge() : err;
+    });
+    if (typeof content !== "string") throw new Error("Sandbox returned an invalid file.");
+    const bytes = Buffer.from(content, "base64");
+    if (bytes.byteLength > limit) throw tooLarge();
+    return bytes;
   }
 
   async list(path: string): Promise<FileEntry[]> {
@@ -185,7 +197,7 @@ export class FilesystemModule {
     const suffix = targetPath === "." ? "" : `/${encodePath(targetPath)}`;
     const response = await this.session.requestJson<unknown>(`/list${suffix}`, {
       method: "GET",
-    });
+    }, MAX_LIST_BYTES);
 
     if (!Array.isArray(response)) {
       throw new Error("Sandbox returned an invalid file listing response.");

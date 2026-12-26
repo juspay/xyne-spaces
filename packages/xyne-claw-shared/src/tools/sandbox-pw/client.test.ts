@@ -31,7 +31,7 @@ const sandbox = (services: unknown) => {
   mocks.session = {
     id: "box-1",
     sandboxHeaders: (port: number) => ({ "X-Sandbox-Port": String(port), "X-Sandbox-Token": `t${++calls}` }),
-    request: async () => Response.json(services),
+    requestJson: async () => services,
   };
 };
 const get = () => getSandboxPwClient("key", "http://router:8080", {});

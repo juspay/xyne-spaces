@@ -1,4 +1,4 @@
-import { SMALL_ANSWER_BYTES } from "./answers.js";
+import { MAX_OUTPUT_BYTES, SMALL_ANSWER_BYTES } from "./answers.js";
 import type { Session } from "./session.js";
 import type { ExecResult, JobStatus } from "./types.js";
 
@@ -34,7 +34,7 @@ export class CommandsModule {
       },
       body: JSON.stringify({ command: cmd }),
       signal: AbortSignal.timeout(timeoutMs),
-    });
+    }, MAX_OUTPUT_BYTES);
 
     return {
       stdout: typeof response.stdout === "string" ? response.stdout : "",
@@ -91,7 +91,7 @@ export class CommandsModule {
     const response = await this.session.requestJson<JobResponse>(`/jobs/${jobId}`, {
       method: "GET",
       ...(timeoutMs !== undefined && { signal: AbortSignal.timeout(timeoutMs) }),
-    });
+    }, MAX_OUTPUT_BYTES);
 
     return {
       done: response.done === true,

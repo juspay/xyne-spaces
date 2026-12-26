@@ -1,6 +1,6 @@
 import type { CustomObjectsApi } from "@kubernetes/client-node";
-import { drain, errorMessage, limited, MAX_ANSWER_BYTES, SMALL_ANSWER_BYTES } from "./answers.js";
-import { deleteClaim, deleteClaimLater, logNotDeleted, type Claim } from "./claims.js";
+import { drain, errorMessage, jsonOf, limited, MAX_ANSWER_BYTES, SMALL_ANSWER_BYTES } from "./answers.js";
+import { deleteClaim, deleteForGood, logNotDeleted, type Claim } from "./claims.js";
 import { CommandsModule } from "./commands.js";
 import { FilesystemModule } from "./filesystem.js";
 import type { SandboxCallSigner, SessionConstructorOptions } from "./types.js";
@@ -18,6 +18,8 @@ const LAST_USED_EVERY_MS = 60_000;
 const STARTING_MS = 20 * 60_000;
 /** When the last use couldn't be read, it is looked at again after this. */
 const LOOK_AGAIN_MS = 5 * 60_000;
+/** A longer timer fires at once. */
+const LONGEST_TIMER_MS = 2 ** 31 - 1;
 
 function sleep(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -98,17 +100,12 @@ export class Session {
   }
 
   /**
-   * Delete the sandbox. When that fails it throws, and the deletion is tried again in the background
-   * (deleteClaimLater); calling this again tries it at once.
+   * Delete the sandbox. When that fails it throws, and the deletion is tried again in the background;
+   * a kept one, which another process may take up, goes once nobody uses it. Calling this again
+   * tries it at once.
    */
   async destroy(): Promise<void> {
-    try {
-      await this.remove();
-    } catch (err) {
-      logNotDeleted(this.claim, err);
-      deleteClaimLater(this.claim, { until: this.endsAt, kept: this.kept });
-      throw err;
-    }
+    await deleteForGood(this.claim, { once: this.kept, remove: () => this.remove() });
   }
 
   private get claim(): Claim {
@@ -171,35 +168,40 @@ export class Session {
 
   async requestJson<T>(pathname: string, init: RequestInit, maxBytes = MAX_ANSWER_BYTES): Promise<T> {
     const response = await this.request(pathname, init, maxBytes);
-    return (await response.json()) as T;
+    return (await jsonOf(response)) as T;
   }
 
   private resetIdleTimer(delayMs = this.idleTimeoutMs): void {
     this.clearIdleTimer();
     if (this.destroyed) return;
-    this.idleTimer = setTimeout(() => { void this.idleTimeoutPassed(); }, delayMs);
+    this.idleTimer = setTimeout(() => { void this.idleTimeoutPassed(); }, Math.min(delayMs, LONGEST_TIMER_MS));
     this.idleTimer.unref();
   }
 
   /** Not used by this process for the idle timeout. A kept sandbox goes only if no other process used it either. */
   private async idleTimeoutPassed(): Promise<void> {
+    const firedTimer = this.idleTimer;
     if (this.kept && Date.now() < this.endsAt) {
-      const firedTimer = this.idleTimer;
       const leftMs = (await this.idleLeftMs()) ?? LOOK_AGAIN_MS;
       // used here while that was asked: its timer was set again
       if (this.idleTimer !== firedTimer) return;
       if (leftMs > 0) return this.resetIdleTimer(leftMs);
     }
-    // another process may take up a kept one before the next try: it is asked again then
-    if (this.kept) await this.remove().catch(() => this.resetIdleTimer(LOOK_AGAIN_MS));
-    else await this.destroy().catch(() => undefined);
+    try {
+      await this.remove();
+    } catch (err) {
+      logNotDeleted(this.claim, err);
+      // it may be used again until the next try, which a call puts off
+      if (this.idleTimer === firedTimer) this.resetIdleTimer(LOOK_AGAIN_MS);
+    }
   }
 
   /** How long until a kept sandbox has been unused, by any process, for its idle timeout; undefined when that can't be read now. */
   async idleLeftMs(): Promise<number | undefined> {
     try {
       const response = await this.execute(`if [ -e ${LAST_USED_FILE} ]; then echo $(( $(date +%s) - $(stat -c %Y ${LAST_USED_FILE}) )); else echo unused; fi`);
-      const said = String(((await response.json()) as { stdout?: unknown }).stdout).trim();
+      const { stdout } = (await jsonOf(response)) as { stdout?: unknown };
+      const said = typeof stdout === "string" ? stdout.trim() : "";
       if (said === "unused") return this.createdAt + STARTING_MS + this.idleTimeoutMs - Date.now();
       return /^-?\d+$/.test(said) ? this.idleTimeoutMs - Math.max(0, Number(said)) * 1000 : undefined;
     } catch {

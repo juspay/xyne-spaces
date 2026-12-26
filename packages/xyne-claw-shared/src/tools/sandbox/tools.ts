@@ -1084,13 +1084,16 @@ function makeClient(context: Pick<ToolExecutionContext, "config" | "signSandboxC
   const { config, signSandboxCall } = context;
   const routerUrl = config["KATA_ROUTER_URL"];
   if (!routerUrl) throw new Error("KATA_ROUTER_URL is required");
+  // Precedence: explicit override (e.g. a UI-pinned repo's template) >
+  // agent-config KATA_TEMPLATE > the previous default. Browser/repo sandboxes
+  // come through the pin (templateOverride).
+  const template = templateOverride || config["KATA_TEMPLATE"] || "kata-workspace-template";
   return new KataClient({
     routerUrl,
     namespace: config["KATA_NAMESPACE"] || "xyne-apps",
-    // Precedence: explicit override (e.g. a UI-pinned repo's template) >
-    // agent-config KATA_TEMPLATE > the previous default. Browser/repo sandboxes
-    // come through the pin (templateOverride).
-    template: templateOverride || config["KATA_TEMPLATE"] || "kata-workspace-template",
+    template,
+    // a template without code clones no snapshot, so its sandboxes needn't be spaced
+    ...(isNoCodeTemplate(template) ? { minCreateSpacingMs: 0 } : {}),
     ...(signSandboxCall ? { signCall: signSandboxCall } : {}),
   });
 }
@@ -1209,11 +1212,11 @@ export const sandboxCreate: ToolDefinition = {
     properties: {
       timeoutMs: {
         type: "number",
-        description: "Session lifetime in milliseconds before auto-destruction (default and shortest: 12600000 = 3.5 hours; an unused sandbox goes sooner, see idleTimeoutMs)",
+        description: "Session lifetime in milliseconds before auto-destruction (default and shortest: 12600000 = 3.5 hours; at most 24 hours; an unused sandbox goes sooner, see idleTimeoutMs)",
       },
       idleTimeoutMs: {
         type: "number",
-        description: "Idle timeout in milliseconds — session auto-destroys after this much inactivity (default: 600000 = 10 min)",
+        description: "Idle timeout in milliseconds — session auto-destroys after this much inactivity (default: 600000 = 10 min, at most 24 hours)",
       },
       template: {
         type: "string",
@@ -2430,7 +2433,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
     },
     sessionDurationMs: {
       type: "number",
-      description: "Session lifetime in milliseconds (default and shortest: 12600000 = 3.5 hours; an unused sandbox goes sooner)",
+      description: "Session lifetime in milliseconds (default and shortest: 12600000 = 3.5 hours; at most 24 hours; an unused sandbox goes sooner)",
     },
   };
   if (config.auxRepos?.length) {
@@ -3297,6 +3300,8 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
 function isSandboxProvisioningFailure(result: string): boolean {
   if (!result.startsWith("Error")) return false;
   if (/timed out waiting for sandbox .* to reach running/i.test(result)) return true;
+  // kata-sdk's queue of sandboxes to start is full
+  if (/too many sandboxes are starting/i.test(result)) return true;
   return isStaleSessionError(new Error(result));
 }
 
@@ -3329,7 +3334,7 @@ export const sandboxRepoSetup: ToolDefinition = {
       },
       sessionDurationMs: {
         type: "number",
-        description: "Write-sandbox lifetime in ms (default and shortest: 12600000 = 3.5 hours; an unused one goes sooner).",
+        description: "Write-sandbox lifetime in ms (default and shortest: 12600000 = 3.5 hours; at most 24 hours; an unused one goes sooner).",
       },
     },
     required: [],

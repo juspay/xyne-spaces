@@ -33,9 +33,10 @@ export interface GitScopeClaim {
 export interface CreateSessionOptions {
   template?: string;
   namespace?: string;
-  /** How long the sandbox lives, and how long unused; at most 24 hours each. */
+  /** How long the sandbox lives; at most 24 hours. */
   timeoutMs?: number;
   readyTimeoutMs?: number;
+  /** How long it stays while nobody uses it; at most 24 hours. */
   idleTimeoutMs?: number;
   /**
    * Returns the signed git scope for this claim. Called once, after the claim
@@ -82,7 +83,8 @@ export interface KataClientOptions {
   template?: string;
   /**
    * Minimum spacing between successive `createSession` calls for one template
-   * by all clients of this process, in milliseconds. Each SandboxClaim triggers a CoW clone off the
+   * by all clients of this process, in milliseconds: they wait in order, and
+   * one that would wait over 10 minutes fails. Each SandboxClaim triggers a CoW clone off the
    * template's source VolumeSnapshot; GCP enforces a per-source-snapshot
    * `CreateVolume` rate limit and every retry counts. Spacing calls out ~10s
    * apart keeps well under that budget under bursty callers. Set 0 to

@@ -8,14 +8,37 @@ const MAX_ERROR_CHARS = 200;
 
 /** The size of the JSON answer that holds a file of `bytes` as base64. */
 export const fileAnswerBytes = (bytes: number): number => Math.ceil(bytes / 3) * 4 + 64 * 1024;
-/** The most read of one answer: a file of MAX_FILE_BYTES, which is also more than a job keeps of its output. */
+/** The most read of one answer, unless a call says otherwise: a file of MAX_FILE_BYTES. */
 export const MAX_ANSWER_BYTES = fileAnswerBytes(MAX_FILE_BYTES);
 
+/**
+ * What a command or a job printed. The workspace server gives up to 100 MiB of each of stdout and
+ * stderr, and JSON makes that longer: this is as much as a string can hold.
+ */
+export const MAX_OUTPUT_BYTES = 512 * 1024 * 1024;
+/** The entries of a folder. */
+export const MAX_LIST_BYTES = 8 * 1024 * 1024;
+
 export class AnswerTooLargeError extends Error {
-  constructor(what: string, maxBytes: number) {
-    super(`${what} is over the limit of ${maxBytes} bytes. Write less, or put it in a file and read a part of it.`);
+  constructor(what: string, maxBytes: number, instead: string) {
+    const size = maxBytes > 0 && maxBytes % (1024 * 1024) === 0 ? `${maxBytes / (1024 * 1024)} MiB` : `${maxBytes} bytes`;
+    super(`${what} is over ${size}. ${instead}`);
     this.name = "AnswerTooLargeError";
   }
+}
+
+const answerTooLarge = (maxBytes: number) =>
+  new AnswerTooLargeError("The sandbox's answer", maxBytes, "Write the output to a file and read a part of it.");
+
+/** An answer's JSON object or array. Its fields may be anything: check each before it is used. */
+export async function jsonOf(response: Response): Promise<object> {
+  const answer: unknown = await response.json().catch((err: unknown) => {
+    // the parser's own message quotes the answer
+    if (err instanceof SyntaxError) return undefined;
+    throw err;
+  });
+  if (typeof answer !== "object" || answer === null) throw new Error("The sandbox's answer isn't the JSON it should be.");
+  return answer;
 }
 
 /** `response` with a body that fails once more than `maxBytes` of it came, whoever reads it. */
@@ -23,13 +46,13 @@ export function limited(response: Response, maxBytes: number): Response {
   if (!response.body) return response;
   if (Number(response.headers.get("content-length")) > maxBytes) {
     void response.body.cancel().catch(() => undefined);
-    throw new AnswerTooLargeError("The sandbox's answer", maxBytes);
+    throw answerTooLarge(maxBytes);
   }
   let total = 0;
   const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, to) {
       total += chunk.byteLength;
-      if (total > maxBytes) throw new AnswerTooLargeError("The sandbox's answer", maxBytes);
+      if (total > maxBytes) throw answerTooLarge(maxBytes);
       to.enqueue(chunk);
     },
   }));
@@ -66,16 +89,32 @@ function saidIn(text: string): string | undefined {
   }
 }
 
-/** A failed call's message: one short line, without the file names and paths in it. It ends up in logs. */
-export async function errorMessage(response: Response): Promise<string> {
-  const said = (saidIn(await startOf(response, MAX_ERROR_BYTES)) ?? "")
-    .trim()
-    .slice(0, 5 * MAX_ERROR_CHARS)
+/** Where a file name or an address begins in `text`: at a quote or a word with a slash. */
+function nameStart(text: string): number {
+  const quote = text.search(/(?<![^\s(])['"`]/);
+  const slash = text.indexOf("/");
+  if (slash < 0 || (quote >= 0 && quote < slash)) return quote;
+  let start = text.slice(0, slash).search(/\S*$/);
+  // a relative path: the words before it may be part of it
+  if (start < slash && text[slash + 1] !== "/") start = text.slice(0, slash).search(/[^:,]*$/);
+  return start;
+}
+
+/** What `text` says in one short line, up to the first file name or address in it; "" when that is nothing. */
+export function shortened(text: string): string {
+  const said = text.trim().slice(0, 5 * MAX_ERROR_CHARS);
+  // cut first: a file name may have a line break in it
+  const name = nameStart(said);
+  const line = (name < 0 ? said : `${said.slice(0, name).trimEnd()} …`)
     .split(/[\r\n]/, 1)[0]!
-    .replace(/(^|[\s(])(['"`]).*?\2(?=$|[\s,.;:)])/g, "$1…")
-    .replace(/\S*\/\S*/g, "…")
     .replace(/\p{Cc}/gu, "")
     .slice(0, MAX_ERROR_CHARS)
     .trim();
-  return said || `Sandbox router request failed with status ${response.status}.`;
+  return /[^\s…]/.test(line) ? line : "";
+}
+
+/** A failed call's message. */
+export async function errorMessage(response: Response): Promise<string> {
+  const said = saidIn(await startOf(response, MAX_ERROR_BYTES)) ?? "";
+  return shortened(said) || `Sandbox router request failed with status ${response.status}.`;
 }
