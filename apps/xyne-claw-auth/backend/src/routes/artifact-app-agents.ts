@@ -591,6 +591,7 @@ async function dispatchRun(input: {
       metadata: { artifactAppId: input.artifactAppId, runKey: input.runKey, appRunId: input.row.id },
       workspaceId: input.workspaceId,
       fastMode: fastModeEnabled,
+      ...body.delivery,
     })
     .catch((e) => log.warn(`AgentRun.start failed: ${e instanceof Error ? e.message : String(e)}`));
 

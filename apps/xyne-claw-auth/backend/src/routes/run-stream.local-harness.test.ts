@@ -104,11 +104,13 @@ vi.mock("../db.js", () => ({
 vi.mock("../repositories/index.js", () => ({
   chatMessageRepository: {
     create: vi.fn(async () => ({ id: "msg-1" })),
-    update: vi.fn(async (_id: string, data: Record<string, unknown>) => {
+    update: vi.fn(async (id: string, data: Record<string, unknown>, opts?: { keepCompleted?: boolean }) => {
+      if (id === "answered" && opts?.keepCompleted) throw new Error("no such row");
       state.messageUpdates.push(data);
       return { id: "assistant-1" };
     }),
     forConversation: vi.fn(async () => []),
+    isCompleted: vi.fn(async (id: string) => id === "answered"),
     latestMessageId: vi.fn(async () => null),
     latestLocalFolderContext: vi.fn(async () => state.stickyFolder),
   },
@@ -118,6 +120,7 @@ vi.mock("../repositories/index.js", () => ({
       state.order.push("run-row-written");
       return {};
     }),
+    takeResult: vi.fn(async () => true),
     finalize: vi.fn(async () => ({})),
     findBySessionId: vi.fn(async () => null),
     appendToolInvocation: vi.fn(async () => ({})),
@@ -296,6 +299,18 @@ describe("run/stream local harness", () => {
         headers: { "Content-Type": "application/json" },
       });
     }));
+  });
+
+  it("keeps the answer when a failure of the same run is stored after it", async () => {
+    const { persistRunStreamResult } = await import("./run-stream.js");
+    const { chatMessageRepository } = await import("../repositories/index.js");
+    vi.mocked(chatMessageRepository.create).mockClear();
+    const failure = { conversationId: "chat-conv-1", agentSlug: "assistant", userId: "user-1", orgId: "org-1", content: "failed", status: "failed" as const, sessionId: "s1" };
+    expect(await persistRunStreamResult({ ...failure, assistantMessageId: "answered" })).toBeNull();
+    expect(state.messageUpdates).toEqual([]);
+    await persistRunStreamResult({ ...failure, assistantMessageId: "assistant-1" });
+    expect(state.messageUpdates).toHaveLength(1);
+    expect(chatMessageRepository.create).not.toHaveBeenCalled();
   });
 
   it("tells the chat's title which run ended, however it ended", async () => {
@@ -648,6 +663,17 @@ describe("run/stream local harness", () => {
     const callbackUrl = new URL(String(state.dispatchArgs[0]!["callbackUrl"]));
     const streamId = callbackUrl.pathname.split("/").filter(Boolean).slice(-2)[0]!;
 
+    // A copy of a result that was already taken is not stored or shown.
+    const { agentRunRepository } = await import("../repositories/index.js");
+    vi.mocked(agentRunRepository.takeResult).mockClear().mockResolvedValueOnce(false);
+    vi.mocked(chatMessageRepository.update).mockClear();
+    vi.mocked(chatMessageRepository.create).mockClear();
+    handle(runStreamInternalRouter, makeRequest({ status: "completed", result: "a copy", sessionId: "harness-session", userId: "user-1" }, `/${streamId}/callback`), makeResponse().res);
+    await vi.waitFor(() => expect(agentRunRepository.takeResult).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(chatMessageRepository.update).not.toHaveBeenCalled();
+    expect(chatMessageRepository.create).not.toHaveBeenCalled();
+
     const cbRes = makeResponse();
     const cbReq = makeRequest(
       {
@@ -668,7 +694,8 @@ describe("run/stream local harness", () => {
     expect(done.data["content"]).toContain("answer from your laptop");
     expect(done.data["status"]).toBe("completed");
     expect(done.data["clawRunOrigin"]).toMatchObject({ kind: "local-harness", label: "Ann's Codex CLI" });
-    expect(chatMessageRepository.update).toHaveBeenCalled();
+    expect(chatMessageRepository.create).toHaveBeenCalledTimes(1);
+    expect(chatMessageRepository.create).toHaveBeenCalledWith(expect.objectContaining({ role: "assistant", content: "answer from your laptop", status: "completed" }));
   });
 });
 

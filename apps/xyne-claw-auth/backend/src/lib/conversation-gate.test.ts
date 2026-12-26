@@ -53,6 +53,15 @@ describe("claimOrQueue", () => {
     expect((noSession as { notice: string }).notice).toContain("queued at position 1");
   });
 
+  it("says the message is queued when the run before it still waits for a pod", async () => {
+    tryAcquireSlot.mockResolvedValueOnce(null);
+    getSlotOwner.mockResolvedValueOnce({ userId: "u1", sessionId: "sess-old" });
+    interruptRun.mockResolvedValueOnce({ status: 200, body: { success: true, status: "not_running" } });
+    const gate = await claimOrQueue({ message });
+    expect(gate).toMatchObject({ kind: "queued", interrupted: false });
+    expect((gate as { notice: string }).notice).toContain("queued at position");
+  });
+
   it("does not interrupt when the message could not be queued", async () => {
     tryAcquireSlot.mockResolvedValueOnce(null);
     enqueueMessage.mockResolvedValueOnce({ enqueued: false, position: 0, deduped: false, full: true });

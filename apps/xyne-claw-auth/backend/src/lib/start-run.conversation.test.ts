@@ -13,7 +13,9 @@ vi.mock("../db.js", () => {
   return { prisma: { user: table(user), agent: table(agent) } };
 });
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
-vi.mock("../repositories/index.js", () => ({ userAgentInstructionRepository: { getEnabledText: async () => null } }));
+vi.mock("../repositories/index.js", () => ({ userAgentInstructionRepository: { getEnabledText: async () => null },
+  agentRunRepository: { start: async () => undefined, setDelivery: async () => 0, reopen: async () => false, failIfRunning: async () => 0 },
+  chatMessageRepository: { create: async () => ({ id: "m1" }) } }));
 vi.mock("./users-jit.js", () => ({ resolveClawUserIdForSpacesIdentity: async (id: string) => id, resolveCanonicalUserIdOrSelf: async (id: string) => id, spacesUserIdForClawUser: async () => null }));
 vi.mock("./project-context.js", () => ({ resolveProjectInstructions: async () => null }));
 vi.mock("./sdlc-repository-context.js", () => ({ resolveSdlcHubContextForUser: async () => undefined, loadHubRunContext: vi.fn() }));
@@ -105,4 +107,21 @@ it("ends an agent's own run that couldn't be queued, so its retry can start", as
   expect(m.cancel).toHaveBeenCalledExactlyOnceWith("sess-1");
   await start("u1");
   expect(m.cancel).toHaveBeenCalledOnce();
+});
+
+it("writes a run's row before the run is queued, and ends it when that fails", async () => {
+  m.mint.mockReset().mockReturnValue("token");
+  m.prepareDataPlaneRun.mockResolvedValue({ runId: "run-1", task: { ref: "r_1", marker: `⟦ref:r_${"a".repeat(24)}⟧` }, taskMeta: {}, platformCredentialRef: "p", classifierCredentialRef: "c" });
+  const { agentRunRepository, chatMessageRepository } = await import("../repositories/index.js");
+  const order: string[] = [];
+  vi.spyOn(agentRunRepository, "start").mockImplementation((async () => void order.push("row")) as never);
+  vi.spyOn(agentRunRepository, "reopen").mockImplementation((async () => void order.push("reopened")) as never);
+  vi.spyOn(chatMessageRepository, "create").mockImplementation((async () => void order.push("message")) as never);
+  vi.spyOn(agentRunRepository, "failIfRunning").mockImplementation((async () => void order.push("failed")) as never);
+  const start = () => startRun({ body: { sessionId: "sess-2", userId: "u1", task: "hi", agentSlug: "helper", orgId: "org-1", conversationId: "chat-1", providerConfigs: {} }, isInternalRun: true, wantsSse: false } as never);
+  m.dispatch.mockReset().mockImplementation(async () => (order.push("queued"), { success: true, sessionId: "sess-2", status: 202 }));
+  expect(await start()).toMatchObject({ ok: true });
+  m.dispatch.mockRejectedValueOnce(new Error("redis down"));
+  expect(await start()).toMatchObject({ ok: false, status: 502 });
+  expect(order).toEqual(["reopened", "row", "queued", "message", "reopened", "row", "failed"]);
 });

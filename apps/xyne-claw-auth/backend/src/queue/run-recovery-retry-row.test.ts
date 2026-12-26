@@ -36,7 +36,7 @@ vi.mock("../lib/message-queue.js", () => ({ enqueueMessage: vi.fn() }));
 const plane = vi.hoisted(() => ({ runInputMarkers: vi.fn() }));
 vi.mock("../lib/data-plane.js", () => plane);
 vi.mock("./run-execution-queue.js", () => ({ isRunWaitingInQueue: vi.fn(async () => false) }));
-vi.mock("../services/storageService.js", () => ({ gcsService: { getFileBuffer: async () => { throw new Error("404"); } } }));
+vi.mock("../services/storageService.js", () => ({ gcsService: { has: async () => false } }));
 vi.mock("../lib/run-control.js", () => ({
   runFor: vi.fn(async (body: Record<string, unknown>, who: { browser?: unknown; spacesAgent?: unknown }) => (m.dispatched.push(body), m.browsers.push(who.browser), m.notes.push(who.spacesAgent), m.started)),
 }));

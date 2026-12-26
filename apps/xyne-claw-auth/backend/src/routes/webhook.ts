@@ -60,6 +60,7 @@ import { resolveFastMode } from "../lib/fast-mode.js";
 import { acquireTwinSlot, renameTwinSlot, releaseTwinSlot } from "../lib/twin-limiter.js";
 import { isGoalTurn, normalizeGoalCondition, persistGoalStart, recordTurnAndDecide } from "../services/goalRelooper.js";
 import {
+  getSlotOwner,
   tryAcquireSlot,
   releaseSlot,
   refreshSlot,
@@ -86,6 +87,8 @@ import {
   touchRunRecovery,
   handleRunCompletion,
   classifyRunRecoveryCallback,
+  isReplacedRun,
+  hasActiveRunRecovery,
   cancelRunRecovery,
   getRecoveryContextForSession,
   type RecoverySessionContext,
@@ -589,7 +592,7 @@ import { callerService, requireRuntime, requireSpacesService, serviceAuthHeaders
 import { cancelRun, runFor } from "../lib/run-control.js";
 import { brainBuildRunEnded } from "../lib/brain-card.js";
 import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
-import { BrowserRun } from "../lib/transit.js";
+import { PLATFORM_TEXT, BrowserRun } from "../lib/transit.js";
 
 /** Owner display name + id for an agent's card chin ("Created by @x"). */
 /** Connectors shown before the card defers to "Browse MCPs". */
@@ -1687,6 +1690,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       }
 
       await setSession(body.sessionId, sessionContext);
+      if (payload.conversationId && (twinConvSlotToken ?? slotToken)) await attachSlotSession(payload.conversationId, runAgentSlug, body.sessionId, twinUserScope);
 
       // /goal turn-0 persistence: same dispatchPayload is replayed by the
       // relooper for each subsequent turn (task is overwritten with the
@@ -2199,6 +2203,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     throw new Error(`run for queued message failed with HTTP ${res.status}: ${res.error}`);
   }
   await setSession(res.sessionId, queuedContext);
+  await attachSlotSession(msg.conversationId, msg.agentSlug, res.sessionId);
   if (msg.queueReason === "interrupt_followup") {
     void emitAgentWorkingSignal({
       sessionId: res.sessionId,
@@ -2277,9 +2282,9 @@ async function redispatchStoredQueuedMessage(msg: QueuedMessage): Promise<void> 
   }
   const sessionContext = { ...(msg.sessionContext as unknown as SessionContext), traceId };
   await setSession(body.sessionId, sessionContext);
+  await attachSlotSession(msg.conversationId, msg.agentSlug, body.sessionId, msg.twinUserScopeId);
   if (sessionContext.channelDelivery) {
     const target = sessionContext.channelDelivery;
-    await attachSlotSession(msg.conversationId, msg.agentSlug, body.sessionId).catch(() => {});
     const { rememberActiveRun } = await import("../surfaces/messaging/commands.js");
     await rememberActiveRun(target.connectedSurfaceId, target.chatId, { sessionId: body.sessionId, agentSlug: msg.agentSlug, startedAt: Date.now() });
     clog.info(`[msg-queue] redispatched queued ${target.channel} message sessionId=${body.sessionId} conv=${msg.conversationId}`);
@@ -2631,6 +2636,7 @@ async function handleAutomationWebhookAs(
         : { resultForwardUrl: callbackUrl!, resolveMentions: true }),
     };
     await setSession(sessionId!, sessionContext);
+    if (automationSlotToken && payload.conversationId) await attachSlotSession(payload.conversationId, agentSlug, sessionId!);
   }
 
   // Do NOT create an AgentRun row here. runFor (start-run) preserves this trusted
@@ -3237,6 +3243,8 @@ export interface RunResultPayload {
   // writing. Reported so a blank answer is diagnosable instead of a mystery.
   emptyReason?: "provider_capacity" | "no_output";
   emptyReasonDetail?: string;
+  /** A saved result, or word of a lost run: minutes or hours after the run (services/unfinished-runs.ts). */
+  lateDelivery?: boolean;
   // Digital Twin mention flow: the structured delivery produced by the
   // mandatory twin_deliver tool (react and/or reply, and where). Absent when
   // the model never delivered — claw-auth then stays silent (fail-closed).
@@ -3300,6 +3308,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   // scope (not inside the try) so the approval-mode early return — the twin case —
   // still drains the right owner's queue in the finally. Empty for non-twin.
   let resultUserScope = "";
+  let late = !!payload.lateDelivery;
   let dedupReleaseConversationId = "";
   let dedupReleaseAgentSlug = "";
   try {
@@ -3311,6 +3320,23 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         return;
       }
     }
+
+    // Of two copies one is delivered. A superseded attempt's is not taken: recovery may still deliver it.
+    const superseded =
+      (await classifyRunRecoveryCallback(sessionId).catch(() => "untracked")) === "stale" && (await hasActiveRunRecovery(sessionId).catch(() => false));
+    if (
+      sessionId &&
+      !superseded &&
+      !(await agentRunRepository.takeResult(sessionId, payload.status === "completed" ? "completed" : payload.status === "cancelled" ? "cancelled" : "failed").catch(() => true))
+    ) {
+      clog.info(`[webhook/result] a result of ${sessionId} was already taken; ignoring a repeat`);
+      skipQueueDrain = true;
+      runContinues = true;
+      return;
+    }
+
+    // The person was told this run failed, and now its answer came: the turn may be another run's.
+    late = !!payload.lateDelivery || (!!sessionId && payload.status === "completed" && (await agentRunRepository.findBySessionId(sessionId).catch(() => null))?.status === "failed");
 
     let ctx = await resolveResultContext(sessionId);
     if (!ctx) {
@@ -3335,8 +3361,20 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   // model never delivered (no twinDelivery), the Twin wasn't confident enough to
   // speak, so we stay silent rather than posting anything.
   if (ctx?.responseMode === "approval" && payload.status === "completed") {
-    await handleTwinApprovalResult(ctx, stored, payload, sessionId);
-    return;
+    if (superseded) {
+      // The draft is the later attempt's to make, which still has the turn.
+      skipQueueDrain = true;
+      runContinues = true;
+      return;
+    }
+    // A saved result has the text only, not the draft: that is lost, not withheld.
+    if (payload.lateDelivery && !payload.twinDelivery) {
+      stored.status = payload.status = "failed";
+      stored.error = payload.error = PLATFORM_TEXT.unfinished;
+    } else {
+      await handleTwinApprovalResult(ctx, stored, payload, sessionId);
+      return;
+    }
   }
 
   // Digital Twin response-suffix. If the responding agent is `digital-twin`
@@ -3488,6 +3526,10 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     // terminal callback classifies as stale here). Dropping it silently left
     // the spinner showing the last tool label until its 10-minute TTL.
     if (USE_EPHEMERAL_PROGRESS) await clearSpacesAgentProgress(sessionId, ctx);
+    // A stopped run has ended; a superseded one is ended with its recovery.
+    // That attempt's successor has the turn.
+    if (superseded || (await isReplacedRun(sessionId).catch(() => false))) skipQueueDrain = runContinues = true;
+    else await agentRunRepository.endIfRunning(sessionId, payload.status === "completed" ? "completed" : "cancelled", stored.result).catch(() => 0);
     return;
   }
 
@@ -3534,6 +3576,10 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       toolsUsed: payload.toolsUsed ?? [],
       ...clawMetricsFields(stored),
       ...(payload.fastMode !== undefined ? { fastMode: payload.fastMode === true } : {}),
+    }).catch(async (err: unknown) => {
+      // Left "running" its answer would be posted again (services/unfinished-runs.ts).
+      clog.warn(`[webhook/result] finalize failed session=${sessionId}: ${errMsg(err)}`);
+      await agentRunRepository.endIfRunning(sessionId, status, stored.result);
     }).catch(() => {});
   }
 
@@ -4718,7 +4764,9 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       // safe, sanitized underlying detail it forwarded — so the user knows it's
       // a transient provider issue to retry, not the agent having nothing to say.
       const usedTools = (payload.toolsUsed?.length ?? 0) > 0;
-      const sorryText = payload.emptyReason === "provider_capacity"
+      const sorryText = payload.lateDelivery
+        ? PLATFORM_TEXT.unfinished
+        : payload.emptyReason === "provider_capacity"
         ? `The AI provider had a temporary problem and couldn't complete your request${payload.emptyReasonDetail ? ` — \`${payload.emptyReasonDetail}\`` : ""}. Please try again in a moment.`
         : usedTools
           ? "Sorry — I completed some steps but didn't have a final answer to show. Please try rephrasing, or send your message again."
@@ -5579,7 +5627,11 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       }).catch(() => false);
     }
     if (resultConversationId && resultAgentSlug && !goalContinues && !experimentContinues && !skipQueueDrain && !brainContinues) {
-      await drainNextQueued(resultConversationId, resultAgentSlug, undefined, resultUserScope || undefined).catch(() => {});
+      // Late, the turn may be another run's by now: that one goes on, and drains the queue when it ends.
+      const scope = resultUserScope || undefined;
+      const ours = !late || (await getSlotOwner(resultConversationId, resultAgentSlug, scope))?.sessionId === sessionId;
+      const token = ours ? undefined : await tryAcquireSlot(resultConversationId, resultAgentSlug, scope);
+      if (token !== null) await drainNextQueued(resultConversationId, resultAgentSlug, token, scope).catch(() => {});
     }
     scheduleAgentRunQueueDrain();
   }

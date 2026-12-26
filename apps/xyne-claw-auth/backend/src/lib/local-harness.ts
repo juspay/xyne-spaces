@@ -11,6 +11,8 @@ import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
+import { agentRunRepository } from "../repositories/agentRunRepository.js";
+import { errMsg } from "./errors.js";
 import { authenticatedProviders, localHarnessRepository } from "../repositories/localHarnessRepository.js";
 import { G4_PAUSED } from "./http.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
@@ -278,6 +280,9 @@ export async function dispatchLocalHarnessRun(args: {
     expiresAt: new Date(Date.now() + CONFIG.localHarnessRunTimeoutMs),
   });
 
+  await agentRunRepository
+    .setDelivery(sessionId, { callbackUrl: args.callbackUrl })
+    .catch((err: unknown) => log.warn(`[local-harness] delivery not recorded session=${sessionId}: ${errMsg(err)}`));
   await rememberServerFallback(run.id, { body: args.serverFallbackBody, browser: args.serverFallbackBrowser });
   if (args.noServerFallback) await markNoServerFallback(run.id);
 

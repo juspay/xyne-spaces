@@ -13,6 +13,11 @@ const m = vi.hoisted(() => ({
   forwarded: [] as Array<{ url: string; body: Record<string, unknown> }>,
   as: [] as unknown[],
   redisDown: false,
+  /** Whether the next copies of a result are taken. */
+  takes: [] as boolean[],
+  finalized: [] as unknown[],
+  slot: "slot-1" as string | null,
+  runStatus: null as string | null,
   waiting: [] as string[],
   dispatched: [] as Array<{ body: Record<string, unknown>; who: Record<string, unknown> }>,
   startAnswer: null as null | { ok: false; status: number; error: string },
@@ -28,6 +33,7 @@ vi.mock("../config.js", () => ({
     selfUrl: "https://auth.example.internal",
     xyneClawUrl: "http://claw.local",
     spacesInternalUrl: "http://spaces.example.internal",
+    spacesAppUrl: "http://spaces.example.internal",
     frontendUrl: "https://auth.example.internal/",
     encryptionKey: randomBytes(16).toString("hex"),
     sessionSigningKey: randomBytes(32).toString("hex"),
@@ -77,7 +83,7 @@ vi.mock("../repositories/index.js", () => ({
   userRepository: {},
   userAgentConfigRepository: {},
   agentShareRepository: {},
-  agentRunRepository: {},
+  agentRunRepository: { takeResult: async () => m.takes.shift() ?? true, finalize: async (id: string, row: Record<string, unknown>) => void m.finalized.push([id, row["status"]]), findBySessionId: async () => (m.runStatus ? { status: m.runStatus } : null), endIfRunning: async () => 0 },
   chatMessageRepository: {},
   agentChainWorkflowRepository: {},
   activeGoalRepository: {},
@@ -102,6 +108,7 @@ vi.mock("../lib/run-control.js", () => ({
 vi.mock("../lib/message-queue.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   dequeueMessage: vi.fn(async () => m.queue.shift() ?? null),
+  tryAcquireSlot: vi.fn(async () => m.slot),
   releaseSlot: vi.fn(async () => void m.released++),
   refreshSlot: vi.fn(async () => undefined),
   queueDepth: vi.fn(async () => m.queue.length),
@@ -129,7 +136,9 @@ vi.mock("./tools.js", () => ({ buildAvailableToolsCatalog: vi.fn(() => ({})) }))
 vi.mock("../services/storageService.js", () => ({ gcsService: {} }));
 
 
-const { drainNextQueued } = await import("./webhook.js");
+const { setSession } = await import("../lib/session-context.js");
+const { attachSlotSession } = await import("../lib/message-queue.js");
+const { drainNextQueued, handleRunResult } = await import("./webhook.js");
 const { drainAgentRunQueues } = await import("../lib/agent-run-queue.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { agentRunConversationId } = await import("../lib/agent-owned-run.js");
@@ -150,7 +159,7 @@ const drain = () =>
   runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" }, () => drainNextQueued(THREAD, "helper"));
 
 beforeEach(() => {
-  Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], waiting: [], dispatched: [], as: [], startAnswer: null });
+  Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], waiting: [], dispatched: [], as: [], startAnswer: null, takes: [], finalized: [], slot: "slot-1", runStatus: null });
   // The started run, whose marker the session keeps as its task.
   m.redis.set("claw:data-plane-run:sess-new", JSON.stringify({ runId: "run_1", task: { ref: "r_000000000000000000000001", facts: { chars: 1, tokens: 1, empty: false } } }));
 });
@@ -229,5 +238,62 @@ describe("an agent's own automation that waited", () => {
     await drain();
     expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed", error: expect.stringContaining("no capacity") }) }]);
     expect(m.released).toBe(1);
+  });
+});
+
+describe("a result that comes late", () => {
+  const late = (over: Record<string, unknown> = { lateDelivery: true }) => {
+    const result = () => ({ sessionId: "s-a", status: "failed", error: "gone", ...over });
+    return runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" }, async () => {
+      m.redis.set("claw:data-plane-run:s-a", m.redis.get("claw:data-plane-run:sess-new")!);
+      await setSession("s-a", { conversationId: THREAD, channelId: "chan", agentSlug: "helper", agentOrgId: "org-1", senderId: "user-a", responseMode: "conversation", task: "t" } as never);
+      await handleRunResult(result(), result());
+    });
+  };
+
+  it.each([
+    ["leaves the turn and the queue to the run that has them by now", null, undefined, 0],
+    ["starts the next message when the thread is free", "slot-1", undefined, 1],
+    ["starts the next message when the turn is still its own", null, "s-a", 1],
+  ])("%s", async (_name, slot, owner, started) => {
+    m.slot = slot;
+    if (owner) await attachSlotSession(THREAD, "helper", owner);
+    m.queue = [mention()];
+    await late();
+    expect(m.dispatched).toHaveLength(started);
+    expect(m.released).toBe(0);
+  });
+
+  it("leaves the turn to another run too when the answer comes after the run was called failed", async () => {
+    m.slot = null;
+    m.runStatus = "failed";
+    m.queue = [mention()];
+    await late({ status: "completed", error: undefined, result: "" });
+    expect(m.dispatched).toEqual([]);
+    expect(m.released).toBe(0);
+  });
+});
+
+describe("a Digital Twin's saved result", () => {
+  it("is a draft that was lost, not one it kept to itself", async () => {
+    const result = () => ({ sessionId: "s-a", status: "completed", result: "text", lateDelivery: true });
+    await runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "digital-twin" }, async () => {
+      m.redis.set("claw:data-plane-run:s-a", m.redis.get("claw:data-plane-run:sess-new")!);
+      await setSession("s-a", { conversationId: THREAD, channelId: "chan", agentSlug: "digital-twin", agentOrgId: "org-1", senderId: "user-b", mentionedUserId: "user-a", responseMode: "approval", task: "t" } as never);
+      await handleRunResult(result(), result());
+    });
+    expect(m.finalized).toEqual([["s-a", "failed"]]);
+    // Nothing goes to the thread.
+    expect(m.posted).toEqual([]);
+  });
+});
+
+describe("a result that comes twice", () => {
+  it("is settled once", async () => {
+    m.takes = [true, false];
+    const result = () => ({ sessionId: "s-a", status: "completed", result: "hi" });
+    const settle = () => runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" }, () => handleRunResult(result(), result()));
+    await Promise.all([settle(), settle()]);
+    expect(m.finalized).toEqual([["s-a", "completed"]]);
   });
 });

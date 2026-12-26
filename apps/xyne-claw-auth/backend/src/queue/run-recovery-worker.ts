@@ -17,6 +17,7 @@ import { withRunMarkers } from "../lib/session-context.js";
 import type { CardClick } from "../lib/transit.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
 import { isOwnUrl, postRunCallback } from "../lib/internal-service-auth.js";
+import { OWN_DELIVERY_MS, readSavedResult, savedResultBody, type SavedResult } from "../lib/saved-result.js";
 import { brainBuildRunEnded } from "../lib/brain-card.js";
 import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
@@ -182,34 +183,13 @@ type RunRecoveryJobData =
 let queue: Queue<RunRecoveryJobData> | undefined;
 let worker: Worker<RunRecoveryJobData> | undefined;
 
-/** A finished run's result, as the runtime saved it: its text (stored form) and tools, without cards or files. */
-interface FinishedRun {
-  sessionId?: string;
-  completedAt?: string;
-  result?: string;
-  toolsUsed?: string[];
-}
-
 /**
- * The saved result of this run, when it already finished. xyne-claw writes a result
- * marker to GCS (claw-results/<idempotencyKey>.json) the moment a run finishes,
- * BEFORE the result callback — which a deploy/SIGTERM can drop. The marker is
- * the deploy-survivable source of truth for "this finished". If present, a
- * (re-)dispatch would re-run already-completed, side-effecting work — so
- * deliverFinished gives its result instead (the 2026-06-11 "completed sessions
- * re-ran on restart" incident).
- * Null on missing/unreadable marker (safe → allow the retry).
+ * The saved result of this run, when it already finished: a (re-)dispatch would run
+ * already-completed, side-effecting work again, so deliverFinished gives its result instead
+ * (the 2026-06-11 "completed sessions re-ran on restart" incident).
  */
-async function finishedRun(state: RunRecoveryState): Promise<FinishedRun | null> {
-  try {
-    const { gcsService } = await import("../services/storageService.js");
-    const buf = await gcsService.getFileBuffer(`claw-results/${recoveryIdempotencyKey(state)}.json`);
-    const marker = JSON.parse(buf.toString("utf8")) as FinishedRun & { status?: string };
-    return marker.status === "completed" ? marker : null;
-  } catch {
-    return null; // 404 / unreadable → treat as not-completed → allow retry
-  }
-}
+const finishedRun = (state: RunRecoveryState): Promise<SavedResult | null> =>
+  readSavedResult(recoveryIdempotencyKey(state)).catch(() => null);
 
 function stateKey(rootSessionId: string): string {
   return `${RECOVERY_PREFIX}${rootSessionId}`;
@@ -659,8 +639,6 @@ async function recordStarted(write: () => Promise<void>): Promise<void> {
   }
 }
 
-/** The runtime offers a result again for 5 minutes: its own copy comes first, as only that has the cards and files. */
-const OWN_DELIVERY_MS = 6 * 60_000;
 const MAX_DELIVERIES = 5;
 /** Between two offers, times the offers made: a data plane that is down for some minutes is waited out. */
 const DELIVERY_BACKOFF_MS = 2 * 60_000;
@@ -677,7 +655,7 @@ async function markCompleted(state: RunRecoveryState): Promise<void> {
  * finished (only that run's text can be opened) and through its own callback, which settles the
  * recovery. Nothing is run again.
  */
-async function deliverFinished(state: RunRecoveryState, finished: FinishedRun, reason: string): Promise<void> {
+async function deliverFinished(state: RunRecoveryState, finished: SavedResult, reason: string): Promise<void> {
   const { rootSessionId } = state;
   const sessionId = finished.sessionId ?? "";
   // By its map entry, not the history: a pod can end between a retry's start and its record there.
@@ -723,15 +701,7 @@ async function deliverFinished(state: RunRecoveryState, finished: FinishedRun, r
   const answer = await postRunCallback(
     { sessionId, userId: row.userId, agentSlug: row.agentSlug },
     url,
-    {
-      sessionId,
-      userId: row.userId,
-      conversationId: row.conversationId,
-      agentSlug: row.agentSlug,
-      status: "completed",
-      result: finished.result ?? "",
-      toolsUsed: finished.toolsUsed ?? [],
-    },
+    savedResultBody(row, finished),
     { timeoutMs: 60_000 },
   ).catch((err: unknown) => ({ ok: false, status: errMsg(err) }));
   if (answer.ok) {
@@ -990,7 +960,7 @@ async function processRecoveryJobAs(job: Job<RunRecoveryJobData>): Promise<void>
 // otherwise be RE-DISPATCHED on every restart — resurrecting an already-finished
 // task with no user trigger. Incident 2026-06-11: a deploy re-armed 38 stale
 // states → dozens of old sessions re-ran (PRs re-created, sandboxes re-spun).
-// Anything older than this is marked `exhausted` instead of re-fired.
+// Anything older than this gets no retry any more.
 const MAX_REARM_AGE_MS = Number(process.env["RUN_RECOVERY_MAX_REARM_AGE_MS"] ?? 60 * 60 * 1000); // 1h
 
 // Emergency kill switch — set RUN_RECOVERY_PURGE_ON_START=true and deploy to
@@ -1020,7 +990,7 @@ async function purgeAllRecoveryState(): Promise<void> {
   }
 }
 
-async function rearmRunningRecoveries(): Promise<void> {
+export async function rearmRunningRecoveries(): Promise<void> {
   const conn = redisService.getConnection();
   const pattern = `${RECOVERY_PREFIX}*`;
   let cursor = "0";
@@ -1039,29 +1009,21 @@ async function rearmRunningRecoveries(): Promise<void> {
         const age = Date.now() - state.lastHeartbeatAt;
         // Strongest guard: if the run actually FINISHED (result marker in GCS)
         // but its completion callback was lost, never re-dispatch it: its result
-        // is delivered (deliverFinished), or, when that is long ago, it is only
-        // marked completed. This is the direct fix for the boot re-arm
+        // is delivered (deliverFinished), however long ago that is. This is the direct fix for the boot re-arm
         // resurrecting completed runs (2026-06-11).
         if (await finishedRun(state)) {
-          if (age > MAX_REARM_AGE_MS) {
-            await markCompleted(state);
-            expired++;
-          } else {
-            await scheduleDispatch(state, state.lastError ?? "no heartbeat before timeout", 1_000);
-            rearmed++;
-          }
+          await scheduleDispatch(state, state.lastError ?? "no heartbeat before timeout", 1_000);
+          rearmed++;
           continue;
         }
         // Guard against resurrecting a state that's been `running` far too long
         // (its completion ack was lost). Re-dispatching it re-runs a finished
-        // task. Mark it exhausted so it can never re-fire on this or any future
-        // restart.
+        // task. It gets no retry any more: when it is alive after all it goes on, and
+        // when it stays silent its watchdog tells that it didn't finish.
         if (age > MAX_REARM_AGE_MS) {
-          state.status = "exhausted";
-          state.retryScheduled = false;
-          state.lastError = `stale on startup re-arm (heartbeat ${Math.round(age / 60000)}m old) — not resurrected`;
-          await saveState(state);
-          await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
+          await getQueue().getJob(dispatchJobId(rootSessionId)).then((job) => job?.remove());
+          await saveState({ ...state, maxRetries: state.retriesUsed, retryScheduled: false, lastHeartbeatAt: Date.now() });
+          await scheduleWatchdog(rootSessionId, state.activeSessionId, state.timeoutMs);
           expired++;
           continue;
         }
@@ -1073,7 +1035,7 @@ async function rearmRunningRecoveries(): Promise<void> {
       }
     } while (cursor !== "0");
     if (running > 0) {
-      log.info(`[run-recovery] Startup re-arm: re-scheduled ${rearmed}/${running} running recoveries (${expired} stale → exhausted)`);
+      log.info(`[run-recovery] Startup re-arm: re-scheduled ${rearmed}/${running} running recoveries (${expired} stale → no retry)`);
     }
   } catch (err) {
     log.error("[run-recovery] Startup re-arm scan failed:", errMsg(err));

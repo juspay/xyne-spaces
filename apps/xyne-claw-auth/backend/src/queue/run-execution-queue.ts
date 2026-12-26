@@ -55,4 +55,10 @@ export async function isRunWaitingInQueue(sessionId: string): Promise<boolean> {
   return WAITING_STATES.has(await job.getState());
 }
 
+/** Waiting in the queue, or being taken from it by a runtime pod that may not own it yet. */
+export async function isRunInQueue(sessionId: string): Promise<boolean> {
+  const state = await (await getRunExecutionQueue().getJob(sessionId))?.getState();
+  return state === "active" || (state !== undefined && WAITING_STATES.has(state));
+}
+
 export const RUN_EXECUTION_QUEUE_NAME = QUEUE_NAME;

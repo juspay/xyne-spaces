@@ -213,7 +213,7 @@ export function deskCanvasCallback(run: CallbackRun, canvasId: string, body: unk
     const { isCanvasRun } = await import("./callback-binding.js");
     if (!(await isCanvasRun(claims.sid, canvasId))) return { status: 404, body: { success: false, error: "Not found" } };
     const { handleDeskCanvasCallback } = await import("./desk-canvas-callback.js");
-    return { status: 200, body: await handleDeskCanvasCallback(canvasId, b, runId) };
+    return { status: 200, body: await handleDeskCanvasCallback(claims.sid, canvasId, b, runId) };
   });
 }
 

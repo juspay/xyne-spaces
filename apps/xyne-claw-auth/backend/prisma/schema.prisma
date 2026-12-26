@@ -1309,6 +1309,13 @@ model AgentRun {
   canvasConversationId String?
   /// The Spaces workspace the run started in (its token's `ws`).
   workspaceId          String?
+  /// Where the run's result goes, when that is claw-auth itself (services/unfinished-runs.ts).
+  callbackUrl          String?        @db.Text
+  /// What the runtime saves its result under (claw-results/<key>.json).
+  resultKey            String?
+  /// The result taken for this run, and when: a copy of it is not taken again (agentRunRepository.takeResult).
+  resultStatus         String?
+  resultTakenAt        DateTime?
   judgeBackend         String?
   judgeCalls           Int?
   judgeFailed          Int?
@@ -1316,6 +1323,7 @@ model AgentRun {
   stats                AgentRunStats?
 
   @@index([userId, status, startedAt])
+  @@index([status, startedAt])
   @@index([parentSessionId])
   @@index([agentSlug, startedAt])
   @@index([provider, completedAt])

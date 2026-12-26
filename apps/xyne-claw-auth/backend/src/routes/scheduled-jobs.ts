@@ -1257,7 +1257,8 @@ export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "s
     jobRun = !!job && (await isJobRun(id, run.sid));
     // Once per run: a result already delivered for this session (its job run completed) is acked.
     delivered = jobRun && !!(await prisma.scheduledJobRun.findFirst({
-      where: { scheduledJobId: id, sessionId: run.sid, completedAt: { not: null } },
+      // A failed one (a broken stream) still gives way to the run's completed result.
+      where: { scheduledJobId: id, sessionId: run.sid, completedAt: { not: null }, ...(payload.status === "completed" ? { status: "completed" } : {}) },
       select: { id: true },
     }));
   } catch (err) {
@@ -1270,11 +1271,15 @@ export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "s
   }
   if (delivered) {
     log.info(`[scheduled-jobs/result] Job ${id}: session ${run.sid} already delivered; ignoring a repeat`);
+    await agentRunRepository.endIfRunning(run.sid, payload.status === "completed" ? "completed" : "failed", stored.result).catch(() => 0);
     return { status: 200, body: { success: true } };
   }
   log.info(`[scheduled-jobs/result] Job ${id}: status=${payload.status}`);
   return { status: 200, body: { success: true }, after: () => deliverScheduledJobResult(id, stored, payload) };
 }
+
+const completedJobRun = (jobId: string, sessionId: string) =>
+  prisma.scheduledJobRun.findFirst({ where: { scheduledJobId: jobId, sessionId, status: "completed" }, select: { id: true } });
 
 async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultPayload, payload: ScheduledJobResultPayload): Promise<void> {
   // A slow run that recovery replaced: the other one's result and cards are the job's. Before its rows
@@ -1283,6 +1288,13 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
     log.info(`[scheduled-jobs/result] Job ${id}: ignoring the result of replaced run ${payload.sessionId}`);
     return;
   }
+  // Of two copies one is delivered.
+  if (payload.sessionId && !(await agentRunRepository.takeResult(payload.sessionId, payload.status === "completed" ? "completed" : "failed").catch(() => true))) {
+    log.info(`[scheduled-jobs/result] Job ${id}: a result of ${payload.sessionId} was already taken; ignoring a repeat`);
+    return;
+  }
+  // A failure that is slower than the run's completed result doesn't replace it.
+  if (payload.sessionId && payload.status !== "completed" && (await completedJobRun(id, payload.sessionId))) return;
   let resultChatMessageId: string | null = null;
   let resultCommand: string | undefined;
   const errorClass = payload.error ? runErrorClass(payload.error) : null;
@@ -1325,7 +1337,7 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
   try {
     if (payload.sessionId) {
       const updated = await prisma.scheduledJobRun.updateMany({
-        where: { scheduledJobId: id, sessionId: payload.sessionId },
+        where: { scheduledJobId: id, sessionId: payload.sessionId, ...(payload.status === "completed" ? {} : { status: { not: "completed" } }) },
         data: {
           status: payload.status ?? "unknown",
           result: stored.result ?? null,
@@ -1334,6 +1346,8 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
         },
       });
       if (updated.count === 0) {
+        // The run's completed result came meanwhile: this slower failure is not told either.
+        if (payload.status !== "completed" && (await completedJobRun(id, payload.sessionId))) return;
         await prisma.scheduledJobRun.create({
           data: {
             scheduledJobId: id,

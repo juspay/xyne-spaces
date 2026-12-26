@@ -79,10 +79,12 @@ export const chatMessageRepository = {
   update: (
     id: string,
     data: { content?: string; status?: string; reasoning?: string | null; parentId?: string | null; pendingActions?: unknown; runProvider?: string | null; parts?: AssistantPart[] | null },
+    /** Throws when it holds a finished answer already. */
+    opts: { keepCompleted?: boolean } = {},
   ) => {
     const { pendingActions, parts, ...rest } = data;
     return prisma.chatMessage.update({
-      where: { id },
+      where: { id, ...(opts.keepCompleted ? { status: { not: "completed" } } : {}) },
       data: {
         ...rest,
         ...(pendingActions !== undefined
@@ -94,6 +96,14 @@ export const chatMessageRepository = {
       },
     });
   },
+
+  /** Whether it holds a finished answer already. */
+  isCompleted: async (id: string): Promise<boolean> =>
+    (await prisma.chatMessage.findUnique({ where: { id }, select: { status: true } }))?.status === "completed",
+
+  /** Finishes a message that is still running; false when it no longer is (its result is kept). */
+  finishRunning: async (id: string, data: { content: string; status: string }): Promise<boolean> =>
+    (await prisma.chatMessage.updateMany({ where: { id, status: "running" }, data })).count > 0,
 
   /** Appends finished user/assistant pairs in one transaction, chained from
    *  `parentId` so the tree stays linear. `createdAt` is set a millisecond

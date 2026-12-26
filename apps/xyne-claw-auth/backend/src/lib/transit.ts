@@ -110,6 +110,7 @@ export const PLATFORM_TEXT = Object.freeze({
   noDoneFrame: "Claw SSE stream ended without a done frame",
   delegationFailed: "Delegation failed.",
   delegationCancelled: "Delegation cancelled.",
+  unfinished: "This answer didn't finish. Please send your message again.",
   runFailed: "This run failed. Please try again.",
   briefTask: "Generate my daily brief for today.",
   /** The result a sweep gives a tool call whose end event never came (repositories/agentRunRepository.ts finalize). */

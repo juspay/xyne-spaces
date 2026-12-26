@@ -246,7 +246,7 @@ describe("a desk canvas result (webhook.ts forwardResult)", () => {
   it("is passed on with the id Spaces gave the run", async () => {
     const res = await postRunCallback(runA, own("/internal/desk-canvas/callback/cv-a?runId=r-1"), { sessionId: "sess-a", status: "completed", result: "# done" });
     expect(res.status).toBe(200);
-    expect(handleDeskCanvasCallback).toHaveBeenCalledWith("cv-a", { sessionId: "sess-a", status: "completed", result: "# done" }, "r-1");
+    expect(handleDeskCanvasCallback).toHaveBeenCalledWith("sess-a", "cv-a", { sessionId: "sess-a", status: "completed", result: "# done" }, "r-1");
     expect(fetchMock).not.toHaveBeenCalled();
     // As the run, as the route's gate enters it.
     expect(m.seenAs.at(-1)).toMatchObject({ kind: "run", userId: "user-a", sessionId: "sess-a" });
@@ -258,7 +258,7 @@ describe("a desk canvas result (webhook.ts forwardResult)", () => {
     expect((await postRunCallback(runH, own("/internal/desk-canvas/callback/cv-h"), { sessionId: "sess-h", result: "# h" })).status).toBe(404);
     const runG = { sessionId: "sess-g", userId: "agent", agentSlug: "desk" };
     expect((await postRunCallback(runG, own("/internal/desk-canvas/callback/cv-g"), { sessionId: "sess-g", status: "completed", result: "# g" })).status).toBe(200);
-    expect(handleDeskCanvasCallback).toHaveBeenCalledWith("cv-g", { sessionId: "sess-g", status: "completed", result: "# g" }, undefined);
+    expect(handleDeskCanvasCallback).toHaveBeenCalledWith("sess-g", "cv-g", { sessionId: "sess-g", status: "completed", result: "# g" }, undefined);
     // The binding is that run's only: another canvas stays refused.
     expect((await postRunCallback(runG, own("/internal/desk-canvas/callback/cv-a"), { sessionId: "sess-g", result: "x" })).status).toBe(404);
   });

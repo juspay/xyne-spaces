@@ -183,4 +183,16 @@ describe("a chat run's result", () => {
     expect(state.tables["ChatMessage"]).toEqual([expect.objectContaining({ role: "assistant", content: marker, parts: stored.parts })]);
     expect(state.published.filter((e) => e["kind"] === "result")).toEqual([expect.objectContaining({ content: marker, shown: { content: "The answer", parts: delivered.parts } })]);
   });
+
+  it("is stored and sent once when two copies come at the same moment", async () => {
+    vi.spyOn(agentRunRepository, "finalize").mockResolvedValue(undefined as never);
+    state.tables["ChatMessage"] = [];
+    state.published.length = 0;
+    state.tables["AgentRun"] = [{ id: "run-1", sessionId: "s2", userId: "user-a", orgId: "org-1", agentSlug: "helper", status: "running", resultStatus: null, resultTakenAt: null }];
+    const body = { sessionId: "s2", status: "completed", result: "hi" };
+    const deliver = async () => (await handleAgentChatCallback("s2", { slug: "helper", convId: "chat-a", callbackId: "cb-2" }, body, body)).after?.();
+    await runAs(A, () => Promise.all([deliver(), deliver()]));
+    expect(state.tables["ChatMessage"]).toHaveLength(1);
+    expect(state.published.filter((e) => e["kind"] === "result")).toHaveLength(1);
+  });
 });

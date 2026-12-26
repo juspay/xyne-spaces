@@ -288,6 +288,11 @@ internalRouter.post("/delegated-run/finish", requireAgentRunOrEnded, guard({ who
       return;
     }
     const status = body.status;
+    // Of two copies one closes it.
+    if (!(await agentRunRepository.takeResult(body.sessionId, status).catch(() => true))) {
+      res.json({ success: true });
+      return;
+    }
     // Close the callee's thread with its answer, linked so the messages endpoint
     // pairs this run's tool invocations to that reply instead of guessing by
     // chronology.
@@ -521,6 +526,11 @@ router.post(
     const userId = run?.userId;
     const content = payload.result || (payload.error ? PLATFORM_TEXT.runFailed : "");
     const status = payload.status;
+    // Of two copies one is stored.
+    if (!(await agentRunRepository.takeResult(id, status === "completed" ? "completed" : "failed").catch(() => true))) {
+      log.info(`[sessions] a result of ${id} was already taken; ignoring a repeat`);
+      return;
+    }
     const reasoning = payload.reasoning || undefined;
     const toolsUsed = payload.toolsUsed;
     const attachments = delivered.data.attachments;

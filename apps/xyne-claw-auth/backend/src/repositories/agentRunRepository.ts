@@ -205,6 +205,11 @@ function enqueueToolInvocation(sessionId: string, invocation: unknown): Promise<
 /** Inclusive window for time-series padding. `null` = all time (unbounded left). */
 export type TimeWindow = { start: Date; end: Date } | null;
 
+export type RunDelivery = Pick<StartRunInput, "callbackUrl" | "resultKey">;
+
+/** A result is stored within seconds of being taken: after this its pod is gone. */
+export const RETAKE_RESULT_MS = 10 * 60_000;
+
 export interface StartRunInput {
   sessionId: string;
   userId: string;
@@ -228,6 +233,9 @@ export interface StartRunInput {
   rootSessionId?: string | null;
   canvasConversationId?: string | null;
   workspaceId?: string | null;
+  /** Where its result goes when that is claw-auth itself, and what the runtime saves it under (services/unfinished-runs.ts). */
+  callbackUrl?: string | null;
+  resultKey?: string | null;
   /** A retry of a run that used its person's own credential: it resumes that run's session, so it is as private. */
   usedUserToken?: boolean;
 }
@@ -582,6 +590,8 @@ export const agentRunRepository = {
           rootSessionId: input.rootSessionId ?? input.sessionId,
           ...(input.canvasConversationId ? { canvasConversationId: input.canvasConversationId } : {}),
           ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+          ...(input.callbackUrl ? { callbackUrl: input.callbackUrl } : {}),
+          ...(input.resultKey ? { resultKey: input.resultKey } : {}),
           ...(input.usedUserToken ? { usedUserToken: true } : {}),
         },
       });
@@ -662,6 +672,46 @@ export const agentRunRepository = {
       data: { status: "failed", error: runErrorClass(error), completedAt: new Date(), currentToolLabel: null },
     });
     return res.count;
+  },
+
+  /** Record where a run's result goes, on a row written before that was known. */
+  setDelivery: async (sessionId: string, delivery: RunDelivery): Promise<number> =>
+    (await prisma.agentRun.updateMany({ where: { sessionId }, data: delivery })).count,
+
+  /** A session started again (a start that could not be queued, a step sent twice) is a run like a new one: true when there was one to reopen. */
+  reopen: async (sessionId: string): Promise<boolean> =>
+    (await prisma.agentRun.updateMany({
+      where: { sessionId, status: { not: "running" } },
+      data: { status: "running", startedAt: new Date(), completedAt: null, result: null, error: null, resultTakenAt: null, resultStatus: null },
+    })).count > 0,
+
+  /** End a run that is still "running" though its result was handled. */
+  endIfRunning: async (sessionId: string, status: "completed" | "failed" | "cancelled", result?: string): Promise<number> =>
+    (await prisma.agentRun.updateMany({
+      where: { sessionId, status: "running" },
+      data: { status, completedAt: new Date(), ...(result !== undefined ? { result } : {}) },
+    })).count,
+
+  /**
+   * Take this run's result, before anything is stored or posted for it: one conditional write, so of
+   * two copies, on any pods, one is taken. A completed result is still taken after a failed one. A run
+   * left "running" by the pod that took its result can be taken again. True too for a run without a row.
+   */
+  takeResult: async (sessionId: string, status: "completed" | "failed" | "cancelled"): Promise<boolean> => {
+    const now = new Date();
+    const { count } = await prisma.agentRun.updateMany({
+      where: {
+        sessionId,
+        OR: [
+          // Not one that a pod of the previous version completed: that took it without a note here.
+          { resultTakenAt: null, status: { not: "completed" } },
+          { status: "running", resultTakenAt: { lt: new Date(now.getTime() - RETAKE_RESULT_MS) } },
+          ...(status === "completed" ? [{ resultStatus: "failed" }] : []),
+        ],
+      },
+      data: { resultTakenAt: now, resultStatus: status },
+    });
+    return count > 0 || !(await prisma.agentRun.findUnique({ where: { sessionId }, select: { id: true } }));
   },
 
   /** Set a run's task: its marker, written once the data plane holds the text
@@ -785,7 +835,8 @@ export const agentRunRepository = {
     const completedAt = new Date();
 
     const updated = await tx.agentRun.updateMany({
-      where: { sessionId },
+      // A failure that is slower than the run's completed result doesn't replace it.
+      where: { sessionId, ...(input.status === "completed" ? {} : { status: { not: "completed" } }) },
       data: {
         status: input.status,
         ...(mergedMetadata ? { metadata: mergedMetadata as Prisma.InputJsonValue } : {}),

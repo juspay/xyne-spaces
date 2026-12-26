@@ -63,7 +63,7 @@ describe("every terminal path in /webhook/result clears the pill", () => {
     // without clearing is what left the spinner up in the bug report.
     const staleBranch = resultHandler.slice(
       resultHandler.indexOf('=== "stale"'),
-      resultHandler.indexOf('=== "stale"') + 900,
+      resultHandler.indexOf('=== "stale"') + 1100,
     );
     expect(staleBranch).toContain("clearSpacesAgentProgress");
     expect(staleBranch.indexOf("clearSpacesAgentProgress")).toBeLessThan(

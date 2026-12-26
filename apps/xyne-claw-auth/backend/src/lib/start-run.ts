@@ -15,7 +15,7 @@ import {
   userProviderCredentialsRepository,
   userAgentInstructionRepository,
 } from "../repositories/index.js";
-import type { StartRunInput as RunRowInput } from "../repositories/agentRunRepository.js";
+import type { RunDelivery, StartRunInput as RunRowInput } from "../repositories/agentRunRepository.js";
 import { resolveBriefAgentSlug } from "../services/dailyBrief.js";
 import { buildAgentCatalog } from "../services/agentCatalogService.js";
 import {
@@ -67,6 +67,7 @@ import { runMemoryFields } from "./run-memory.js";
 import { createLogger } from "../logger.js";
 import type { SessionContext } from "../routes/webhook.js";
 import { OWN_RUN_NOTE_REFUSED, RUN_APPROVAL_REQUIRED } from "./approval-retry.js";
+import { isOwnUrl } from "./internal-service-auth.js";
 import { getAgentBotAuth, type BotRef } from "./spaces-bot.js";
 
 const log = createLogger("run");
@@ -449,7 +450,7 @@ export interface StartRunInput {
 }
 
 export type StartRunResult =
-  | { ok: true; sessionId: string; task: string; queued?: boolean; queuePosition?: number }
+  | { ok: true; sessionId: string; task: string; queued?: boolean; queuePosition?: number; /** For a row its caller writes now. */ delivery?: RunDelivery }
   | { ok: false; status: number; code?: string; error: string };
 
 export interface PreparedRun {
@@ -512,12 +513,30 @@ function runRow(prepared: PreparedRun, sessionId: string): RunRowInput {
     fastMode: prepared.effectiveFastMode,
     ...(prepared.workspaceId ? { workspaceId: prepared.workspaceId } : {}),
     ...(prepared.canvasConversationId ? { canvasConversationId: prepared.canvasConversationId } : {}),
+    ...runDelivery(prepared),
   };
 }
 
 export async function persistRunStart(prepared: PreparedRun, rowSessionId?: string): Promise<void> {
-  const sessionId = rowSessionId ?? prepared.sessionId;
-  const { body, conversationId, agentSlug, userId, orgId, task, defaultTriggerSource, eventType } = prepared;
+  // The run's row first: its result finds it.
+  await persistRunRow(prepared, rowSessionId ?? prepared.sessionId);
+  await persistUserMessage(prepared);
+}
+
+async function persistRunRow(prepared: PreparedRun, sessionId: string): Promise<void> {
+  const { conversationId, defaultTriggerSource, eventType } = prepared;
+  if (
+    (conversationId || isScheduledOrAutomationEvent(eventType) || defaultTriggerSource === "api") &&
+    !(prepared.body as { __persistedByCaller?: boolean }).__persistedByCaller
+  ) {
+    await agentRunRepository
+      .start(runRow(prepared, sessionId))
+      .catch((e) => log.warn("[run] AgentRun.start failed:", e instanceof Error ? e.message : e));
+  }
+}
+
+async function persistUserMessage(prepared: PreparedRun): Promise<void> {
+  const { body, conversationId, agentSlug, userId, orgId, task } = prepared;
   const persistedByCaller = (body as { __persistedByCaller?: boolean }).__persistedByCaller;
   const skipUserMessagePersist =
     (body as { __skipUserMessagePersist?: boolean }).__skipUserMessagePersist === true;
@@ -535,14 +554,18 @@ export async function persistRunStart(prepared: PreparedRun, rowSessionId?: stri
       log.warn("[run] Failed to persist user message:", msgErr instanceof Error ? msgErr.message : msgErr);
     }
   }
-  if (
-    (conversationId || isScheduledOrAutomationEvent(eventType) || defaultTriggerSource === "api") &&
-    !persistedByCaller
-  ) {
-    agentRunRepository
-      .start(runRow(prepared, sessionId))
-      .catch((e) => log.warn("[run] AgentRun.start failed:", e instanceof Error ? e.message : e));
-  }
+}
+
+/** Where the run's result goes, when that is claw-auth itself, and what it is saved under. */
+function runDelivery(prepared: PreparedRun): RunDelivery {
+  const url = prepared.effectiveCallbackUrl;
+  const key = prepared.forwardBody["idempotencyKey"];
+  return { ...(url && isOwnUrl(url) ? { callbackUrl: url } : {}), ...(typeof key === "string" ? { resultKey: key } : {}) };
+}
+
+/** A row that is already there learns it (services/unfinished-runs.ts). */
+export async function recordDelivery(prepared: PreparedRun): Promise<void> {
+  await agentRunRepository.setDelivery(prepared.sessionId, runDelivery(prepared)).catch((e) => log.warn(`[run] delivery not recorded: ${errMsg(e)}`));
 }
 
 async function persistDetachedRunStart(prepared: PreparedRun): Promise<void> {
@@ -1665,6 +1688,7 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
 }
 
 async function startPrepared(prepared: PreparedRun): Promise<StartRunResult> {
+  await recordDelivery(prepared);
   // A desk canvas's run: its row binds the canvas (acl/policies/runtime.ts canvasRun), so it is
   // written before the run can call back. No row, no run.
   if (prepared.canvasConversationId) {
@@ -1676,12 +1700,14 @@ async function startPrepared(prepared: PreparedRun): Promise<StartRunResult> {
     }
   }
 
-  const dispatched = await dispatchRun(prepared.forwardBody, {
-    onEnqueued: async () => {
-      if (prepared.detached) await persistDetachedRunStart(prepared);
-      else await persistRunStart(prepared);
-    },
+  // Written before a runtime pod can take the run: its result finds the row.
+  if (!(prepared.body as { __persistedByCaller?: boolean }).__persistedByCaller) await agentRunRepository.reopen(prepared.sessionId).catch(() => false);
+  await (prepared.detached ? persistDetachedRunStart(prepared) : persistRunRow(prepared, prepared.sessionId));
+  const dispatched = await dispatchRun(prepared.forwardBody).catch(async (err: unknown) => {
+    await agentRunRepository.failIfRunning(prepared.sessionId, "could not be queued").catch(() => 0);
+    throw err;
   });
+  if (!prepared.detached) await persistUserMessage(prepared);
 
   if (!dispatched.success || !dispatched.sessionId) {
     return {
@@ -1694,6 +1720,7 @@ async function startPrepared(prepared: PreparedRun): Promise<StartRunResult> {
     ok: true,
     sessionId: dispatched.sessionId,
     task: prepared.task,
+    delivery: runDelivery(prepared),
     ...(dispatched.queued ? { queued: true } : {}),
     ...(typeof dispatched.queuePosition === "number" ? { queuePosition: dispatched.queuePosition } : {}),
   };

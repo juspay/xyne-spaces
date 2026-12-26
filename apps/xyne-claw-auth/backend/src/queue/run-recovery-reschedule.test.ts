@@ -41,7 +41,8 @@ vi.mock("../redis.js", () => ({
     getConnection: () => ({
       get: async (k: string) => m.redis.get(k) ?? null,
       set: async (k: string, v: string) => (m.redis.set(k, v), "OK"),
-      scan: async () => ["0", []],
+      del: async (k: string) => (m.redis.delete(k) ? 1 : 0),
+      scan: async () => ["0", [...m.redis.keys()].filter((k) => k === "run-recovery:root-1")],
     }),
   },
 }));
@@ -56,6 +57,7 @@ vi.mock("./run-execution-queue.js", () => ({ isRunWaitingInQueue: async () => wa
 const saved = vi.hoisted(() => ({ marker: undefined as Record<string, unknown> | undefined, row: "running", during: undefined as (() => Promise<void>) | undefined, posts: [] as Array<{ run: unknown; url: string; body: Record<string, unknown> }>, status: 200 }));
 vi.mock("../services/storageService.js", () => ({
   gcsService: {
+    has: async () => saved.marker !== undefined,
     getFileBuffer: async () => {
       if (!saved.marker) throw new Error("404");
       return Buffer.from(JSON.stringify({ status: "completed", ...saved.marker }));
@@ -76,7 +78,7 @@ vi.mock("../lib/run-control.js", () => ({
 }));
 vi.mock("../repositories/index.js", () => ({ agentRunRepository: { startRetry: async () => true, setTask: async () => undefined, failIfRunning: async (id: string) => (m.failedIds.push(id), ++m.failedRows), findBySessionId: async (id: string) => ({ sessionId: id, userId: "user-a", agentSlug: "helper", conversationId: "chat-1", status: saved.row }) } }));
 
-const { cancelRunRecovery, classifyRunRecoveryCallback, handleRunCompletion, initRunRecoveryWorker, isReplacedRun, touchRunRecovery } = await import("./run-recovery-worker.js");
+const { cancelRunRecovery, classifyRunRecoveryCallback, handleRunCompletion, initRunRecoveryWorker, isReplacedRun, rearmRunningRecoveries, touchRunRecovery } = await import("./run-recovery-worker.js");
 initRunRecoveryWorker();
 
 const WATCHDOG = "recovery-watchdog-root-1-root-1";
@@ -304,7 +306,7 @@ describe("a finished run whose result never came", () => {
     expect(saved.posts).toEqual([{
       run: { sessionId: "root-1", userId: "user-a", agentSlug: "helper" },
       url: "http://claw.invalid/claw/api/v1/scheduled-jobs/j1/result",
-      body: { sessionId: "root-1", userId: "user-a", conversationId: "chat-1", agentSlug: "helper", status: "completed", result: "⟦ref:r_a⟧", toolsUsed: ["bash"] },
+      body: { sessionId: "root-1", userId: "user-a", conversationId: "chat-1", agentSlug: "helper", status: "completed", result: "⟦ref:r_a⟧", toolsUsed: ["bash"], lateDelivery: true },
     }]);
     expect(m.starts).toBe(0);
     // Its callback settles it.
@@ -424,5 +426,36 @@ describe("a finished run whose result never came", () => {
       expect(await classifyRunRecoveryCallback(sessionId)).toBe("stale");
       expect(await isReplacedRun(sessionId)).toBe(true);
     }
+  });
+});
+
+describe("a run that recovery watched before a long outage", () => {
+  const silent = () => {
+    keep({ activeSessionId: "retry-1", sessionHistory: ["root-1", "retry-1"], retriesUsed: 1, lastHeartbeatAt: Date.now() - 2 * 60 * 60_000 });
+    m.redis.set("run-recovery-session:root-1", "root-1");
+    m.redis.set("run-recovery-session:retry-1", "root-1");
+  };
+  const RETRY_WATCHDOG = "recovery-watchdog-root-1-retry-1";
+
+  it("is delivered when it finished, to its own callback", async () => {
+    silent();
+    saved.marker = { sessionId: "retry-1", completedAt: new Date(0).toISOString(), result: "hi" };
+    await rearmRunningRecoveries();
+    await run(DISPATCH);
+    expect(saved.posts).toEqual([expect.objectContaining({ body: expect.objectContaining({ sessionId: "retry-1", status: "completed", result: "hi" }) })]);
+    expect(m.starts).toBe(0);
+  });
+
+  it("is not run again: it can still finish, and is told to have failed when it stays silent", async () => {
+    silent();
+    wait(DISPATCH, { type: "dispatch", rootSessionId: "root-1", reason: "timeout" });
+    await rearmRunningRecoveries();
+    expect(m.jobs.has(DISPATCH)).toBe(false);
+    expect(await classifyRunRecoveryCallback("retry-1")).toBe("active_continuation");
+    m.redis.set(STATE, JSON.stringify({ ...state(), lastHeartbeatAt: Date.now() - 61_000 }));
+    await run(RETRY_WATCHDOG);
+    expect(state()).toMatchObject({ status: "exhausted" });
+    expect(m.failedIds).toEqual(["root-1", "retry-1"]);
+    expect(m.starts).toBe(0);
   });
 });

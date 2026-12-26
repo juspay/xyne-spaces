@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { SPACES_HOST_TOKEN_HEADER, type SpacesHostOp } from "xyne-claw-shared/mcp/protocol";
 import { asyncHandler, badRequest, errMsg, HttpError } from "../lib/http.js";
 import { verifySpacesHostToken } from "../lib/spaces-request-auth.js";
-import { requireResultToken } from "../middleware/require-auth.js";
+import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
 import { canvasRun } from "../acl/policies/runtime.js";
 import { enterAs, isSelf, principalOf, type Principal } from "../acl/principal.js";
@@ -89,6 +89,6 @@ deskCanvasCallbackRouter.post(
   requireResultToken((req) => (req.body as { sessionId?: string } | undefined)?.sessionId),
   guard({ who: ["run"], params: { canvasId: canvasRun } }),
   asyncHandler(async (req: Request<{ canvasId: string }>, res) => {
-    res.json(await handleDeskCanvasCallback(req.params.canvasId, (req.body ?? {}) as Record<string, unknown>, typeof req.query["runId"] === "string" ? req.query["runId"] : undefined));
+    res.json(await handleDeskCanvasCallback(resultRun(res).sid, req.params.canvasId, (req.body ?? {}) as Record<string, unknown>, typeof req.query["runId"] === "string" ? req.query["runId"] : undefined));
   }),
 );
