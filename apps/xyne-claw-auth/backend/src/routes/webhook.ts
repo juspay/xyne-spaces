@@ -3271,6 +3271,11 @@ export interface RunResultPayload {
 export async function handleRunResult(stored: RunResultPayload, payload: RunResultPayload): Promise<void> {
   const sessionId = payload.sessionId ?? "";
 
+  // Free the twin concurrency slot on ANY terminal callback (completed /
+  // failed). Cheap no-op ZREM for non-twin sessions; the limiter's
+  // TTL prune is the backstop when a callback never arrives.
+  if (sessionId) void releaseTwinSlot(sessionId);
+
   // ── Mid-run message queue: this /result is the END of the active run for
   // this conversation. On EVERY exit path below (success, empty, failed, early
   // return, thrown error) the `finally` drains the next queued message or
@@ -3298,7 +3303,6 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   let dedupReleaseConversationId = "";
   let dedupReleaseAgentSlug = "";
   try {
-    if (sessionId) void releaseTwinSlot(sessionId);
     if (sessionId && payload.status === "failed" && payload.error === "sse stream broken") {
       const existingRun = await agentRunRepository.findBySessionId(sessionId).catch(() => null);
       if (existingRun && existingRun.status !== "running") {

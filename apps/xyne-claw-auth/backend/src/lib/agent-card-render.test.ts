@@ -4,9 +4,9 @@ import { agentVisibleToUser } from "../repositories/agentRepository.js";
 import { renderAgentProfileCard, renderAgentProfileListCard, renderAgentSummaryCard } from "./agent-card-render.js";
 
 const agent = vi.hoisted(() => ({
-  findFirst: vi.fn(async ({ where }: { where: { slug: string; OR?: { slug?: string }[] } }) =>
-    where.slug === "helper" && where.OR?.some((rule) => rule.slug === "helper") ? { slug: "helper", name: "Helper" } : null),
-  findMany: vi.fn(async () => []),
+  findFirst: vi.fn(async () => null),
+  findMany: vi.fn(async ({ where }: { where: { slug?: { in: string[] }; OR?: { slug?: string }[] } }) =>
+    where.slug?.in.includes("helper") && where.OR?.some((rule) => rule.slug === "helper") ? [{ slug: "helper", name: "Helper" }] : []),
   count: vi.fn(async () => 0),
 }));
 vi.mock("../db.js", () => ({ prisma: { agent } }));
@@ -35,7 +35,8 @@ describe("agent card visibility", () => {
     const card = await runAs({ ...viewer, kind: "run", sessionId: "s", agentSlug: "helper" },
       () => renderAgentProfileListCard(["helper", "second"], id, target));
     expect(JSON.stringify(card)).toContain("Helper");
-    for (const slug of ["first", "second"]) expect(agent.findFirst).toHaveBeenCalledWith({ where: { ...where, slug } });
+    expect(agent.findFirst).toHaveBeenCalledWith({ where: { ...where, slug: "first" } });
+    expect(agent.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ...where, slug: { in: ["second"] } } }));
     expect(agent.count).toHaveBeenCalledWith({ where: { ...where, enabled: true } });
     expect(agent.count).toHaveBeenCalledWith({ where: { ...where, enabled: true, scope: "global" } });
     expect(agent.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ...where, enabled: true } }));

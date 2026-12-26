@@ -55,6 +55,7 @@ vi.mock("./agent-tools.js", () => ({ agentActionGatesOf: () => ({ sendToOtherCha
 vi.mock("./identity.js", () => ({ resolveIdentity }));
 const userPrincipal = vi.fn((userId: string, orgId: string) => ({ userId, orgId }));
 vi.mock("../../acl/identity.js", () => ({ userPrincipal }));
+vi.mock("../../acl/policies/agent.js", () => ({ see: async (_p: unknown, slug: string) => slug === "public" }));
 vi.mock("../../acl/policies/agent-list.js", () => ({ visibleSlugs: async () => new Set(["public"]) }));
 const agents = ["assistant", "private", "public"].map((slug, i) => ({
   id: `a${i + 1}`, slug, name: slug, enabled: true, config: null,

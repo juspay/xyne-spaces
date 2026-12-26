@@ -146,9 +146,13 @@ export async function renderAgentProfileListCard(
   const unique = [...new Set(slugs.map((slug) => slug.trim()).filter((slug) => slug.length > 0))];
   const capped = unique.slice(0, MAX_AGENT_LIST_CARDS);
 
+  const found = new Map((await prisma.agent.findMany({
+    where: { ...visible, slug: { in: capped } },
+    select: { slug: true, name: true, description: true },
+  })).map((row) => [row.slug, row]));
   const rows = [];
   for (const slug of capped) {
-    const row = await prisma.agent.findFirst({ where: { ...visible, slug } });
+    const row = found.get(slug);
     if (!row) {
       log.info(`[agent-card] list row skipped — no agent "${slug}" in org ${id.orgId}`);
       continue;

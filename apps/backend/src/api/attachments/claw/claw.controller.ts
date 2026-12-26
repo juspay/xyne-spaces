@@ -66,7 +66,7 @@ export const clawAttachments = controller(api.attachments.claw.list, { encryptAn
     ...(entityIds.length ? [{ entityId: { in: entityIds } }] : []),
     ...(ids ? [{ id: { in: ids } }] : []),
   ];
-  const { id: userId, workspaceId, role } = user!;
+  const { id: userId, workspaceId } = user!;
   const match = { workspaceId, isDeleted: false, OR: selectors };
   const scope = await reader.scope('messageAttachment', {});
   const participant = { participants: { some: { userId } } };
@@ -90,11 +90,8 @@ export const clawAttachments = controller(api.attachments.claw.list, { encryptAn
   });
 
   // Live sync includes the creator's own chat files even without a conversation.
-  const chatChannel: Prisma.ChannelWhereInput = role === 'GUEST'
-    ? { workspaceId }
-    : { workspaceId, OR: [{ visibility: 'PUBLIC', NOT: { scopeType: { in: ['DM', 'GROUP_DM'] } } }, participant] };
   const visible: Prisma.MessageAttachmentWhereInput[] = [
-    { entityType: 'CHAT', conversation: { channel: chatChannel } },
+    { entityType: 'CHAT', conversation: await reader.scope('conversation', {}) },
     { entityType: 'CHAT', conversationId: null, entityId: { in: messageIds } },
     { entityType: { in: unsent }, createdBy: userId },
     { entityType: { notIn: ['CHAT', ...unsent, ...entities] }, ...conversation },

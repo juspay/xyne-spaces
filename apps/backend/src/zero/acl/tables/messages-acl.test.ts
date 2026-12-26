@@ -91,13 +91,16 @@ describe('Claw message attachment visibility', () => {
   const { clawReader } = jest.requireMock('@/api/clawReader');
   const { assertAttachmentAccess } = jest.requireMock('@/services/attachmentAccessService');
 
+  const readable = { channel: { id: 'readable' } };
+
   async function page(role: string, owners: object[] = [], selector: object = { ids: ['file'] }, messages: object[] = []) {
     const groupBy = jest.fn().mockResolvedValue(owners);
     const findMany = jest.fn().mockResolvedValue([]);
     const count = jest.fn().mockResolvedValue(4);
     const scope = role === 'GUEST' ? { conversation: { channelId: { in: ['shared'] } } } : {};
     const message = { findMany: jest.fn().mockResolvedValue(messages) };
-    clawReader.mockReturnValue({ db: { message, messageAttachment: { groupBy, findMany, count } }, scope: async () => scope });
+    const scopeOf = async (model: string) => (model === 'conversation' ? readable : scope);
+    clawReader.mockReturnValue({ db: { message, messageAttachment: { groupBy, findMany, count } }, scope: scopeOf });
     const result = await clawAttachments({
       user: { id: context.userID, workspaceId: context.workspaceId, role },
       query: { ...selector, sort: 'desc', limit: 2, offset: 4 },
@@ -114,15 +117,9 @@ describe('Claw message attachment visibility', () => {
     return scoped.AND[1].OR;
   }
 
-  it('includes public and joined channels for members', async () => {
-    const rules = await page('MEMBER');
-    expect(rules).toContainEqual({ entityType: 'CHAT', conversation: { channel: {
-      workspaceId: context.workspaceId,
-      OR: [
-        { visibility: 'PUBLIC', NOT: { scopeType: { in: ['DM', 'GROUP_DM'] } } },
-        { participants: { some: { userId: context.userID } } },
-      ],
-    } } });
+  it.each(['MEMBER', 'GUEST'])('includes chat files of the conversations a %s can read', async (role) => {
+    const rules = await page(role);
+    expect(rules).toContainEqual({ entityType: 'CHAT', conversation: readable });
     expect(assertAttachmentAccess).not.toHaveBeenCalled();
   });
 
@@ -140,11 +137,6 @@ describe('Claw message attachment visibility', () => {
       { conversationId: null },
       { conversation: { channel: { participants: { some: { userId: context.userID } } } } },
     ]);
-  });
-
-  it('uses the guest channel scope for chat files by others', async () => {
-    const rules = await page('GUEST');
-    expect(rules).toContainEqual({ entityType: 'CHAT', conversation: { channel: { workspaceId: context.workspaceId } } });
   });
 
   it('includes only approved canvas owners', async () => {

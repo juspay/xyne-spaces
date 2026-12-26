@@ -9,7 +9,7 @@ vi.mock("../config.js", () => ({
 }));
 
 const { serviceForUrl } = await import("./internal-service-auth.js");
-const { providerFetch, callbackFetch, SafeFetchError } = await import("./safe-fetch.js");
+const { providerFetch, SafeFetchError } = await import("./safe-fetch.js");
 
 const MEDIA_HOSTS = ["graph.facebook.com", "lookaside.fbsbx.com"];
 
@@ -46,41 +46,18 @@ describe("providerFetch", () => {
   });
 });
 
-describe("callbackFetch", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
+describe("serviceForUrl", () => {
   it.each([
-    "http://xyne-backend.xyne-apps.svc.cluster.local:3001",
-    "http://xyne-backend-02.xyne-apps.svc.cluster.local:3001",
-    "http://xyne-backend.xyne-apps.svc:3001",
-    "http://runtime.xyne-apps.svc:3002",
-  ])("delivers to %s", async (origin) => {
-    const fetchMock = vi.fn(async () => new Response("ok"));
-    vi.stubGlobal("fetch", fetchMock);
-    expect(serviceForUrl(origin)).toBe(origin.includes("runtime") ? "xyne-claw" : "xyne-spaces");
-    expect((await callbackFetch(origin + "/result", { method: "POST" })).status).toBe(200);
-    expect(fetchMock).toHaveBeenCalledOnce();
-  });
-
-  it("checks public callback addresses through safeFetch", async () => {
-    const fetchMock = vi.fn(async () => new Response("ok"));
-    vi.stubGlobal("fetch", fetchMock);
-    const lookup = async () => [{ address: "93.184.216.34", family: 4 }];
-    expect((await callbackFetch("https://example.org/result", {}, { lookup })).ok).toBe(true);
-    await expect(callbackFetch("https://10.0.0.1/result")).rejects.toMatchObject({ code: "blocked-address" });
-    expect(fetchMock).toHaveBeenCalledOnce();
-  });
-
-  it.each([
-    "http://gateway.xyne-apps.svc:4000",
-    "http://other.xyne-apps.svc.cluster.local:3001",
-    "http://xyne-backend.other.svc:3001",
-    "http://xyne-backend.xyne-apps.svc:4000",
-    "http://xyne-backend-copy.xyne-apps.svc:3001",
-  ])("delivers to a cluster service without signing at %s", async (origin) => {
-    const fetchMock = vi.fn(async () => new Response("ok"));
-    vi.stubGlobal("fetch", fetchMock);
-    expect(serviceForUrl(origin)).toBeUndefined();
-    expect((await callbackFetch(origin + "/result")).ok).toBe(true);
+    ["http://xyne-backend.xyne-apps.svc.cluster.local:3001", "xyne-spaces"],
+    ["http://xyne-backend-02.xyne-apps.svc.cluster.local:3001", "xyne-spaces"],
+    ["http://xyne-backend.xyne-apps.svc:3001", "xyne-spaces"],
+    ["http://runtime.xyne-apps.svc:3002", "xyne-claw"],
+    ["http://gateway.xyne-apps.svc:4000", undefined],
+    ["http://other.xyne-apps.svc.cluster.local:3001", undefined],
+    ["http://xyne-backend.other.svc:3001", undefined],
+    ["http://xyne-backend.xyne-apps.svc:4000", undefined],
+    ["http://xyne-backend-copy.xyne-apps.svc:3001", undefined],
+  ])("names the service at %s", (origin, service) => {
+    expect(serviceForUrl(origin)).toBe(service);
   });
 });

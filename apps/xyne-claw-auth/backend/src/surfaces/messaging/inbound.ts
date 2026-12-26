@@ -9,6 +9,7 @@ import { isAgentInvocableBy } from "xyne-claw-shared";
 import { redisService } from "../../redis.js";
 import { createLogger } from "../../logger.js";
 import { userPrincipal } from "../../acl/identity.js";
+import { see } from "../../acl/policies/agent.js";
 import { visibleSlugs } from "../../acl/policies/agent-list.js";
 import { errMsg } from "../../lib/errors.js";
 import { redeemApproval } from "./approvals.js";
@@ -472,16 +473,15 @@ async function handleOne(ctx: InboundContext, msg: InboundMessage): Promise<void
   // must reach the run as written, not be read as an agent called design.
   const route = commandRun ? { task: text, listAgents: false } : parseAgentRoute(text);
 
-  const visible = route.listAgents || ("slug" in route && route.slug)
-    ? await visibleSlugs(await userPrincipal(userId, account.orgId))
-    : null;
-  const selectable = (agent: BoundAgent) =>
-    (agent.id === bound?.agent.id || visible?.has(agent.slug)) &&
+  // The number's own agent, or one the sender may see; either way its privacy list must let them in.
+  const selectable = (agent: BoundAgent, visible: boolean) =>
+    (agent.id === bound?.agent.id || visible) &&
     isAgentInvocableBy(agent.config as Record<string, unknown> | null, userId);
 
   if (route.listAgents) {
+    const visible = await visibleSlugs(await userPrincipal(userId, account.orgId));
     const agents = (await listOrgAgents(account.orgId))
-      .filter(selectable)
+      .filter((agent) => selectable(agent, visible.has(agent.slug)))
       .map((agent) => ({ slug: agent.slug, name: agent.name, isDefault: agent.id === bound?.agent.id }));
     await reply(formatAgentList(agents));
     return;
@@ -492,7 +492,7 @@ async function handleOne(ctx: InboundContext, msg: InboundMessage): Promise<void
     agent = commandAgent;
   } else if ("slug" in route && route.slug) {
     agent = await findOrgAgentBySlug(route.slug, account.orgId);
-    if (!agent || !agent.enabled || !selectable(agent)) {
+    if (!agent || !agent.enabled || !selectable(agent, await see(await userPrincipal(userId, account.orgId), agent.slug))) {
       await reply(`I don't know an agent called /${route.slug}. Send /agents to see who you can talk to.`);
       return;
     }

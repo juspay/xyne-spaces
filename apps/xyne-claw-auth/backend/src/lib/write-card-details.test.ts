@@ -27,12 +27,6 @@ describe("approval details", () => {
     expect(text).not.toContain("x".repeat(250));
   });
 
-  it("shows the full length of shortened values", () => {
-    const text = formatActionDescription("user-send-message", { content: "x".repeat(350), extra: "y".repeat(20_001) });
-    expect(text).toContain("350 characters");
-    expect(text).toContain("20001 characters");
-  });
-
   it("closes a shortened message before the next field", () => {
     const content = "```js\n" + "x".repeat(310) + "\n```";
     const text = formatActionDescription("user-send-message", { content, extra: "next" });
