@@ -33,7 +33,10 @@ connectorsInternalRouter.post("/available", guard({ who: ["run"] }), async (req:
     return;
   }
 
-  const available = await availableServerTypesSafe(userId, serverTypes, { agentSlug });
+  // The run's org: an agent's own run has no user row to look one up from.
+  const p = principalOf(req);
+  const orgId = isPerson(p) ? p.orgId : undefined;
+  const available = await availableServerTypesSafe(userId, serverTypes, { agentSlug, agentOrgId: orgId });
   if (!available) {
     log.warn(`[connectors-internal] availability unknown for user ${userId}`);
     res.json({ success: true, connected: [], known: false });
@@ -46,9 +49,7 @@ connectorsInternalRouter.post("/available", guard({ who: ["run"] }), async (req:
       where: { type: { in: serverTypes }, enabled: true },
       select: connectorAccessSelect,
     });
-    // The run's org: an agent's own run has no user row to look one up from.
-    const p = principalOf(req);
-    existing = rows.filter((r) => isUsableInOrg(r, isPerson(p) ? p.orgId : undefined)).map((r) => r.type);
+    existing = rows.filter((r) => isUsableInOrg(r, orgId)).map((r) => r.type);
   } catch (err) {
     log.warn(
       `[connectors-internal] catalog lookup failed: ${err instanceof Error ? err.message : String(err)}`,

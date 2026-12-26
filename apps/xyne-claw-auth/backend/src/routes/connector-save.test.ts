@@ -42,6 +42,10 @@ vi.mock("../repositories/index.js", async (original) => ({
   ...(await original<object>()),
   subagentDefinitionRepository: { findByName: async () => ({ id: "sd-1", name: "triage", orgId: "org-1" }) },
 }));
+// "tools-x" is a connector the deployment configures, but not for this org.
+vi.mock("../mcp/extra-connectors.js", () => ({
+  EXTRA_CONNECTORS: { sharedToolListTypes: [], platformInternalTypes: [], globalConnectors: [], envCredentials: (type: string) => (type === "tools-x" ? null : undefined) },
+}));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: async () => undefined }));
 vi.mock("../mcp/runner.js", async (original) => ({ ...(await original<object>()), evictSession: async () => undefined }));
@@ -82,6 +86,12 @@ beforeEach(() => {
   m.obtain.mockReset().mockResolvedValue("ct-new");
   m.upsert.mockReset().mockResolvedValue({ id: "row-1" });
   m.pinned.mockReset().mockResolvedValue([]);
+});
+
+it.each(routes.slice(0, 3))("leaves a connector that is off out of $name connections", async ({ router, url }) => {
+  m.pinned.mockResolvedValue(["asana", "tools-x"].map((type) => ({ id: `row-${type}`, mcpServer: { id: type, type, name: type } })));
+  const { body } = await call(router, "GET", url);
+  expect((body["data"] as Array<{ id: string }>).map((c) => c.id)).toEqual(["row-asana"]);
 });
 
 it.each(["http://example.com", "invalid"])("reports the public HTTPS requirement for agent baseUrl %s", async (baseUrl) => {

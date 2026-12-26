@@ -11,6 +11,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 }));
 
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  if (request.params.name === "exit") process.exit(3);
+  if (request.params.name === "large") return { content: [{ type: "text", text: "x".repeat(request.params.arguments.size) }] };
   if (request.params.name !== "echo") {
     return { content: [{ type: "text", text: `Unknown tool: ${request.params.name}` }], isError: true };
   }

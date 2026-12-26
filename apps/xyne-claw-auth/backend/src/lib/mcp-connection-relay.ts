@@ -106,7 +106,7 @@ export async function runApprovedMcpWrite(write: ApprovedMcpWrite): Promise<{ re
   const effective = await loadEffectiveCredentials(write.ownerUserId, write.serverType, write.agentSlug, undefined, write.agentOrgId, write.subagentId);
   if (!effective) throw new NoConnectionError(`No ${write.serverType} connection for this user.`);
   if (!effective.sealed) {
-    const result = await callTool(write.ownerUserId, write.serverType, effective.credentials, write.tool, write.params, write.agentSlug, undefined, effective.instance, write.runId);
+    const result = await callTool(write.ownerUserId, write.serverType, effective.credentials, write.tool, write.params, write.agentSlug, undefined, effective.instance, write.runId, write.agentOrgId);
     return { result, effective };
   }
   if (!write.proof) throw new DeviceSignatureRequiredError();
@@ -160,19 +160,20 @@ export interface StoredConnection {
 /** The deployment's credentials for the row's connector in the row's org (EXTRA_CONNECTORS.envCredentials). */
 const deploymentCredentials = (conn: StoredConnection) => EXTRA_CONNECTORS.envCredentials(conn.serverType, conn.sealed.scope.org);
 
-function issuedTools(conn: StoredConnection, credentials: Record<string, unknown>) {
-  return listToolsForUser(conn.sessionUserId, conn.serverType, conn.serverType, credentials, conn.agentSlug, { fresh: true, agentOrgId: conn.sealed.scope.org });
+/** As the person asking: a row's own session id (`agent:<id>:<instance>`) names no user. */
+function issuedTools(actorUserId: string, conn: StoredConnection, credentials: Record<string, unknown>) {
+  return listToolsForUser(actorUserId, conn.serverType, conn.serverType, credentials, conn.agentSlug, { fresh: true });
 }
 
-async function issuedHealth(conn: StoredConnection, credentials: Record<string, unknown>, check: { name: string; params: Record<string, unknown> }): Promise<ConnectionHealth> {
+async function issuedHealth(actorUserId: string, conn: StoredConnection, credentials: Record<string, unknown>, check: { name: string; params: Record<string, unknown> }): Promise<ConnectionHealth> {
   const started = Date.now();
   const answer = (healthy: boolean, message: string) => ({ healthy, message, latencyMs: Date.now() - started });
   try {
     if (check.name === "__list_tools__") {
-      const { tools } = await issuedTools(conn, credentials);
+      const { tools } = await issuedTools(actorUserId, conn, credentials);
       return tools.length > 0 ? answer(true, "ok") : answer(false, "it has no tools");
     }
-    await callTool(conn.sessionUserId, conn.serverType, credentials, check.name, check.params, conn.agentSlug);
+    await callTool(actorUserId, conn.serverType, credentials, check.name, check.params, conn.agentSlug);
     return answer(true, "ok");
   } catch (err) {
     return answer(false, errMsg(err));
@@ -186,7 +187,7 @@ export async function storedConnectionHealth(actorUserId: string, conn: StoredCo
   const { name, params } = definition.healthCheck;
   const env = deploymentCredentials(conn);
   if (env === null) return { healthy: false, message: notConfiguredMessage(conn.serverType), latencyMs: 0 };
-  if (env) return issuedHealth(conn, env.credentials, definition.healthCheck);
+  if (env) return issuedHealth(actorUserId, conn, env.credentials, definition.healthCheck);
   return connectionHealth({
     actor: await connectionActor(actorUserId),
     credential: conn.sealed.scope,
@@ -202,7 +203,7 @@ export async function storedConnectionHealth(actorUserId: string, conn: StoredCo
 export async function storedConnectionTools(actorUserId: string, conn: StoredConnection, proof: ConnectionProof): Promise<DataPlaneToolDescriptor[]> {
   const env = deploymentCredentials(conn);
   if (env === null) throw new DataPlaneError(400, notConfiguredMessage(conn.serverType), notConfiguredMessage(conn.serverType));
-  if (env) return (await issuedTools(conn, env.credentials)).tools;
+  if (env) return (await issuedTools(actorUserId, conn, env.credentials)).tools;
   return connectionTools({
     actor: await connectionActor(actorUserId),
     credential: conn.sealed.scope,

@@ -38,6 +38,7 @@ import { grantRequests } from "../lib/agent-grants.js";
 import { CONFIG } from "../config.js";
 import { encrypt, decrypt } from "../crypto.js";
 import { connectorBox, connectorIntake, sealTypedConnector } from "../lib/connector-credentials.js";
+import { isOffInOrg } from "../lib/deployment-connectors.js";
 import { extractCodexBearer } from "../lib/codex-creds.js";
 import { extractClaudeBearer } from "../lib/claude-creds.js";
 import { resolveClaudeModelsCredential } from "../lib/claude-models-credential.js";
@@ -3255,7 +3256,7 @@ router.get("/:slug/mcp/connections", guard({ who: ["user"], params: { slug: edit
     });
     res.json({
       success: true,
-      data: connections.map((c) => ({
+      data: connections.filter((c) => !isOffInOrg(c.mcpServer.type, agent.orgId)).map((c) => ({
         id: c.id,
         mcpServerId: c.mcpServerId,
         mcpServerType: c.mcpServer.type,

@@ -13,8 +13,8 @@ export interface ExtraConnectors {
   /** Connectors added to every agent, when their catalog row is enabled and `available(orgId)` is true. */
   globalConnectors: ReadonlyArray<{ serverType: string; available(orgId: string | null | undefined): boolean }>;
   /**
-   * Env credentials for a server type in an org: `undefined` when the type is not handled
-   * here (in any org), `null` when it is but nothing is configured for that org.
+   * A server type's env credentials in an org. `undefined`: not a type handled here.
+   * `null`: one that is, but not configured for that org.
    * Read through lib/deployment-connectors.ts.
    */
   envCredentials(serverType: string, orgId: string | null | undefined): EnvCredentials | null | undefined;

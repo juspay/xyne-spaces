@@ -173,6 +173,18 @@ describe("xyne-claw-mcp service", () => {
     expect(after["pid"]).not.toBe(before["pid"]);
   });
 
+  it("fails the waiting calls at once when their server exits", async () => {
+    await mcpExecutor().callTool(req("u20:echo", "a"));
+    await expect(mcpExecutor().callTool(req("u20:echo", "a", { tool: "exit" }))).rejects.toThrow(/closed/i);
+    expect(text(await mcpExecutor().callTool(req("u20:echo", "a")))["token"]).toBe("a");
+  });
+
+  it("takes a result larger than the SDK's default message limit", async () => {
+    const size = 11 * 1024 * 1024;
+    const result = await mcpExecutor().callTool(req("u21:echo", "a", { tool: "large", args: { size } }));
+    expect(result.content.length).toBe(size);
+  }, 60_000);
+
   it("evicts scoped sessions so the next call starts fresh", async () => {
     const executor = mcpExecutor();
     const before = text(await executor.callTool(req("u3:echo:ws:w1", "a")));

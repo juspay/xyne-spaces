@@ -20,6 +20,7 @@ import { asyncHandler, ok, badRequest, unauthorized, notFound, HttpError, G4_PAU
 import { prisma } from "../db.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { connectorBox, connectorIntake, sealTypedConnector } from "../lib/connector-credentials.js";
+import { isOffInOrg } from "../lib/deployment-connectors.js";
 import {
   subagentDefinitionRepository,
   subagentShareRepository,
@@ -804,7 +805,7 @@ router.get("/:name/mcp/connections", guard({ who: ["user"], params: { name: suba
     include: { mcpServer: { select: { id: true, type: true, name: true } } },
     orderBy: [{ mcpServerId: "asc" }, { createdAt: "asc" }],
   });
-  ok(res, connections.map((c) => ({
+  ok(res, connections.filter((c) => !isOffInOrg(c.mcpServer.type, subagent.orgId)).map((c) => ({
     id: c.id,
     mcpServerId: c.mcpServerId,
     mcpServerType: c.mcpServer.type,

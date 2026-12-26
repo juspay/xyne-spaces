@@ -21,15 +21,9 @@ export function proxyConfigured(): boolean {
 /**
  * Follow redirects by hand: `send` makes one request, checks its own target and returns a
  * redirect instead of following it, so every hop passes the same check as the first. A hop
- * to another origin keeps only the content headers and `alsoKeep` (no token follows it).
+ * to another origin keeps only the content headers (no token follows it).
  */
-export async function followChecked(
-  rawUrl: string,
-  init: RequestInit,
-  send: (url: string, init: RequestInit) => Promise<Response>,
-  alsoKeep: readonly string[] = [],
-): Promise<Response> {
-  const keep = new Set(["content-type", "accept", ...alsoKeep]);
+export async function followChecked(rawUrl: string, init: RequestInit, send: (url: string, init: RequestInit) => Promise<Response>): Promise<Response> {
   let url = rawUrl;
   let next = init;
   for (let hops = 0; ; hops++) {
@@ -47,7 +41,7 @@ export async function followChecked(
     if (target.origin !== new URL(url).origin) {
       const kept = new Headers();
       new Headers(next.headers).forEach((value, name) => {
-        if (keep.has(name)) kept.set(name, value);
+        if (name === "content-type" || name === "accept") kept.set(name, value);
       });
       next = { ...next, headers: kept };
     }

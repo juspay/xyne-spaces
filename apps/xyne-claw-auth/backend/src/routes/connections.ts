@@ -4,7 +4,7 @@ import { asyncHandler, ok, badRequest, notFound, unauthorized } from "../lib/htt
 import { connectorAccessSelect, isUsableInOrg, isVisibleInOrg, userOrgId } from "../lib/connector-visibility.js";
 import { prisma } from "../db.js";
 import { connectorBox, connectorIntake, sealTypedConnector } from "../lib/connector-credentials.js";
-import { assertConfiguredInOrg } from "../lib/deployment-connectors.js";
+import { assertConfiguredInOrg, isOffInOrg } from "../lib/deployment-connectors.js";
 import { availabilityForServerIds } from "../lib/connector-availability.js";
 import { evictSession } from "../mcp/runner.js";
 import { recordServerTools } from "../tool-sync.js";
@@ -41,7 +41,8 @@ router.get("/:userId/connections", guard({ who: ["user"], params: { userId: user
     orderBy: { createdAt: "desc" },
   });
 
-  const data = connections.map((c: typeof connections[number]) => ({
+  const orgId = await userOrgId(userId);
+  const data = connections.filter((c) => !isOffInOrg(c.mcpServer.type, orgId)).map((c: typeof connections[number]) => ({
     id: c.id,
     userId: c.userId,
     mcpServerId: c.mcpServerId,
