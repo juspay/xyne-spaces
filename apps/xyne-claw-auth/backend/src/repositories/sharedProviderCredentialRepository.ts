@@ -13,6 +13,8 @@
 
 import type { SharedProviderCredential } from "@prisma/client";
 import { prisma } from "../db.js";
+import type { SealedCredential } from "../lib/data-plane.js";
+import { conflict } from "../lib/http.js";
 import { sharedCredentialScope, type CredentialScope } from "../lib/provider-credential-scope.js";
 
 export type EffectiveSharedCredRow = SharedProviderCredential & { vaultScope: CredentialScope };
@@ -50,9 +52,30 @@ export const sharedProviderCredentialRepository = {
     ownerUserId: string;
   }) => prisma.sharedProviderCredential.create({ data: { ...data, encryptedKey: null, iv: null, authTag: null } }),
 
-  /** Auth metadata beside a key the data plane sealed for this row (adopt / re-auth path). */
-  updateFields: (id: string, fields: { authType?: string | null; model?: string | null; baseUrl?: string | null; reasoningEffort?: string | null; ownerUserId?: string }) =>
-    prisma.sharedProviderCredential.update({ where: { id }, data: fields }),
+  /**
+   * Take over the row with an agent's own key (re-auth path): `ownerUserId` becomes its owner, with
+   * the key the data plane sealed for them, and the agent is bound to it. All of it or none: a 409
+   * when the row's owner or the agent's key is no longer the one that was read (a token refresh
+   * stores a new one), so the two never hold different sessions.
+   */
+  adopt: (
+    row: { id: string; ownerUserId: string },
+    agent: { agentId: string; provider: string; encryptedKey: string; authType: string | null },
+    ownerUserId: string,
+    sealed: SealedCredential,
+  ) =>
+    prisma.$transaction(async (tx) => {
+      const filled = await tx.sharedProviderCredential.updateMany({
+        where: { id: row.id, ownerUserId: row.ownerUserId },
+        data: { ownerUserId, encryptedKey: sealed.ciphertext, iv: null, authTag: null, facts: sealed.facts, authType: agent.authType },
+      });
+      // The agent keeps its model and effort as overrides.
+      const bound = await tx.agentProviderCredentials.updateMany({
+        where: { agentId: agent.agentId, provider: agent.provider, sharedCredentialId: null, encryptedKey: agent.encryptedKey },
+        data: { sharedCredentialId: row.id, encryptedKey: null, iv: null, authTag: null },
+      });
+      if (!filled.count || !bound.count) throw conflict("The credential changed while it was being copied; try again");
+    }),
 
   delete: (id: string) => prisma.sharedProviderCredential.delete({ where: { id } }),
 

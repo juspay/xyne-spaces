@@ -235,6 +235,42 @@ describe("memory bank routes: who may read", () => {
   });
 });
 
+describe("the Digital Twin's shared bank: only memories tagged with the caller come back", () => {
+  type Body = Record<string, any>;
+  const ids = (rows: Array<{ id: string }>) => rows.map((r) => r.id);
+  beforeEach(() => {
+    // Each names its own entity and subsystem, so a graph shows which memories it was made from.
+    state.memories = [
+      { id: "mine", content: "about Alpha", tags: ["user:user-a", "subsystem:one"] },
+      { id: "theirs", content: "about Bravo", tags: ["user:user-b", "subsystem:two"] },
+      { id: "untagged", content: "about Charlie", tags: ["subsystem:three"] },
+    ];
+    provider.getEntityGraph.mockResolvedValue({ nodes: ["Alpha", "Bravo", "Charlie"].map((label) => ({ id: label, label })), edges: [] } as never);
+    state.tables["MemoryRecallHit"] = state.memories.map((m) => ({ id: `hit-${m.id}`, orgId: ORG1, agentSlug: "digital-twin", userId: "user-a", hindsightMemoryId: m.id, recalledAt: new Date() }));
+  });
+
+  it.each<[string, string, string, Body, (body: Body) => unknown, unknown]>([
+    ["the list", "GET", "memories?userTag=user:user-a", {}, (b) => [ids(b["data"]), b["total"]], [["mine"], 1]],
+    ["one subsystem's list", "GET", "memories?userTag=user:user-a&subsystem=three", {}, (b) => ids(b["data"]), []],
+    ["the stats", "GET", "stats?userTag=user:user-a", {}, (b) => [b["data"].totals.approved, b["data"].totals.recallsInRange, b["data"].hot.map((h: Body) => h["hindsightMemoryId"])], [1, 1, ["mine"]]],
+    ["the subsystem graph", "GET", "subsystem-graph?userTag=user:user-a", {}, (b) => b["data"].subsystems.map((s: Body) => s["name"]), ["one"]],
+    ["the entity graph", "GET", "graph?userTag=user:user-a", {}, (b) => ids(b["data"].nodes), ["Alpha"]],
+    ["a recall", "POST", "recall", { query: "about" }, (b) => ids(b["data"].memories), ["mine"]],
+  ])("%s", async (_name, method, path, body, read, want) => {
+    const got = await call(A, method, `/banks/digital-twin/${path}`, body);
+    expect(got.status).toBe(200);
+    expect(read(got.body)).toEqual(want);
+  });
+
+  it("one memory's history and delete", async () => {
+    for (const [id, status] of [["mine", 200], ["theirs", 403], ["untagged", 403]] as const) {
+      expect((await call(A, "GET", `/banks/digital-twin/memories/${id}/history`)).status, id).toBe(status);
+      expect((await call(A, "DELETE", `/banks/digital-twin/memories/${id}`)).status, id).toBe(status);
+    }
+    expect(provider.deleteMemory.mock.calls.map((c: unknown[]) => c[1])).toEqual(["mine"]);
+  });
+});
+
 describe("memory bank routes: who may change", () => {
   it("404s a memory delete from a member who can't edit, and from another org; nothing changes in org 1", async () => {
     expect((await call(B, "DELETE", "/banks/helper/memories/m-shared")).status).toBe(404);

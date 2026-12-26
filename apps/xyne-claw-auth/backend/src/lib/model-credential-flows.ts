@@ -144,24 +144,28 @@ export interface ShareSigning {
  * a signature the shared row is made (no key yet) and the browser gets what to sign; with it the
  * data plane copies the key there (credentials/copy). claw-auth never opens it.
  *   create  makes the shared row when `sharedId` is not given (its owner must be the actor)
+ *   adopt   fills an existing row that becomes the actor's: the key is sealed for the actor, and
+ *           `adopt` stores it together with the new owner. Until then the row keeps its owner and key.
  */
 export async function copyToShared(input: {
   actor: ConnectionActor;
   from: CredentialScope;
   sharedId?: string | undefined;
   deviceSignature?: string | undefined;
-  create: () => Promise<{ id: string; orgId: string; ownerUserId: string }>;
+  create?: () => Promise<{ id: string; orgId: string; ownerUserId: string }>;
+  adopt?: SealedWrite;
 }): Promise<{ status: "sign"; sharedId: string; sign: ShareSigning } | { status: "copied"; sharedId: string }> {
   const { sharedProviderCredentialRepository } = await import("../repositories/index.js");
   const { sharedCredentialScope } = await import("./provider-credential-scope.js");
   const { copyCredential } = await import("./data-plane.js");
   const { writeSealed } = await import("./model-credential-rows.js");
-  const row = input.sharedId ? await sharedProviderCredentialRepository.findById(input.sharedId) : await input.create();
-  if (!row || row.orgId !== input.from.org || row.ownerUserId !== input.actor.userId) throw new DataPlaneError(403, "shared credential not yours to fill", "shared-not-owned");
-  const to = sharedCredentialScope(row);
+  const row = input.sharedId ? await sharedProviderCredentialRepository.findById(input.sharedId) : await input.create?.();
+  if (!row || row.orgId !== input.from.org || (!input.adopt && row.ownerUserId !== input.actor.userId)) throw new DataPlaneError(403, "shared credential not yours to fill", "shared-not-owned");
+  const to = sharedCredentialScope({ ...row, ownerUserId: input.actor.userId });
   const sign: ShareSigning = { op: "share", from: input.from.path, ...(input.from.agent ? { fromAgent: input.from.agent } : {}), to: to.path };
   if (!input.deviceSignature) return { status: "sign", sharedId: row.id, sign };
   const sealed = await copyCredential(input.actor, input.from, to, input.deviceSignature);
-  if (!(await writeSealed(to, sealed))) throw new DataPlaneError(404, "shared credential row missing", "shared-missing");
+  if (input.adopt) await input.adopt(sealed);
+  else if (!(await writeSealed(to, sealed))) throw new DataPlaneError(404, "shared credential row missing", "shared-missing");
   return { status: "copied", sharedId: row.id };
 }

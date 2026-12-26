@@ -1,4 +1,4 @@
-import { derivePurposeKey, registerDecryptionFallback } from "./crypto.js";
+import { derivePurposeKey } from "./crypto.js";
 
 const requiredEnv = (name: string): string => {
   const val = process.env[name];
@@ -7,7 +7,6 @@ const requiredEnv = (name: string): string => {
 };
 
 interface EncryptionKeys {
-  root: Buffer;
   data: Buffer;
   actionSigning: Buffer;
   sessionSigning: Buffer;
@@ -26,13 +25,8 @@ export function encryptionKeys(): EncryptionKeys {
   if (root.length !== 32) {
     throw new Error("ENCRYPTION_KEY must be exactly 32 bytes encoded as 64 hex characters");
   }
-  const data = derivePurposeKey(root, "data-encryption/aes-256-gcm/v1");
-  // Existing rows were encrypted directly with ENCRYPTION_KEY. New writes use
-  // the derived data key; reads fall back to the legacy root during migration.
-  registerDecryptionFallback(data, root);
   derived = {
-    root,
-    data,
+    data: derivePurposeKey(root, "data-encryption/aes-256-gcm/v1"),
     actionSigning: derivePurposeKey(root, "action-approval/hmac-sha256/v1"),
     sessionSigning: derivePurposeKey(root, "session-token/hmac-sha256/v1"),
   };
@@ -82,9 +76,6 @@ export const CONFIG = {
   },
   get sessionSigningKey(): Buffer {
     return encryptionKeys().sessionSigning;
-  },
-  get legacyActionSigningKey(): Buffer {
-    return encryptionKeys().root;
   },
   xyneClawUrl: process.env["XYNE_CLAW_URL"] ?? "http://localhost:3002",
   // Public base URL of the claw SPA, used for post-OAuth browser redirects.

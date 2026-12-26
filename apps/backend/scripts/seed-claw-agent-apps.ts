@@ -362,8 +362,21 @@ async function main() {
   // claw-auth's key, for the token/secret it has to read back. Missing key is
   // not fatal: the agents are still mentionable, they just cannot reply yet.
   const encryptionKeyHex = env['ENCRYPTION_KEY'] || '';
-  const clawKey = encryptionKeyHex ? Buffer.from(encryptionKeyHex, 'hex') : null;
-  if (!clawKey || clawKey.length !== 32) {
+  const rootKey = Buffer.from(encryptionKeyHex, 'hex');
+  // claw-auth's data key (its config.ts encryptionKeys).
+  const clawKey =
+    rootKey.length === 32
+      ? Buffer.from(
+          crypto.hkdfSync(
+            'sha256',
+            rootKey,
+            'xyne-claw-auth/hkdf-sha256/v1',
+            'data-encryption/aes-256-gcm/v1',
+            32
+          )
+        )
+      : null;
+  if (!clawKey) {
     console.log('  ⚠️  claw-auth ENCRYPTION_KEY missing or not a 32-byte hex value.');
     console.log('     Agents will be mentionable, but cannot post replies until it is set.\n');
   }

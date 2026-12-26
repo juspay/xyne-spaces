@@ -683,7 +683,9 @@ describe("curateAndPersistBatch: existing memories", () => {
       memories: [
         { id: "x1", tags: ["user:u1", "subsystem:style", "scope:user"], content: "Writes short replies" },
         { id: "x2", tags: ["user:u1", "subsystem:triage"] },
-        { id: "", tags: ["subsystem:style"], content: "no id" },
+        { id: "", tags: ["user:u1", "subsystem:style"], content: "no id" },
+        { id: "y1", tags: ["user:u2", "subsystem:style"], content: "another person's" },
+        { id: "y2", tags: ["subsystem:style"], content: "no person" },
         { id: "x3", tags: ["user:u1"], content: "no subsystem" },
       ],
     });

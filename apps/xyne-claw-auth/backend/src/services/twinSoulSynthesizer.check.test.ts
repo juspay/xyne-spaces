@@ -17,7 +17,11 @@ vi.mock("xyne-claw-shared", async (orig) => ({
   ...(await orig<typeof import("xyne-claw-shared")>()),
   getMemoryProvider: () => ({
     listMemories: async () => ({
-      memories: [{ content: "Writes short replies", tags: ["user:u1", "subsystem:style"] }],
+      memories: [
+        { content: "Writes short replies", tags: ["user:u1", "subsystem:style"] },
+        { content: "Another person's fact", tags: ["user:u2", "subsystem:style"] },
+        { content: "A fact of no person", tags: ["subsystem:style"] },
+      ],
     }),
   }),
 }));
@@ -57,6 +61,9 @@ describe("nightly persona rewrite check (R10)", () => {
     const bodies = clawReplies({ verdict: "reject", keepsOld: 0.01, supported: 0.02, source: "jev", ms: 500 });
     const r = await synthesizeSoulFilesForUser("u1", "daily");
     expect(bodies[0]!["check"]).toBe(true);
+    // Only the person's own facts are sent.
+    expect(JSON.stringify(bodies)).toContain("Writes short replies");
+    expect(JSON.stringify(bodies)).not.toMatch(/Another person's fact|A fact of no person/);
     expect(upsertFile).not.toHaveBeenCalled();
     expect(r.updated).toEqual([]);
     const files = (finishSynthesisEvent.mock.calls[0] as unknown as [string, string, { files: Array<{ name: string; action: string }> }])[2].files;
