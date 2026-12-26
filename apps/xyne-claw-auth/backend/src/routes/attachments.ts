@@ -29,13 +29,14 @@ const INGEST_TIMEOUT_MS = 120_000;
 /** Forwards an ingest request to the runtime; also used by the Spaces tools host relay (canvas-internal.ts). */
 export async function forwardAttachmentIngest(body: unknown): Promise<{ ok: boolean; status: number; data: unknown }> {
   const ingestUrl = `${CONFIG.xyneClawUrl}/internal/attachments/ingest`;
+  const requestBody = JSON.stringify(body ?? {});
   const clawRes = await internalFetch(ingestUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...serviceAuthHeaders("xyne-claw", "POST", ingestUrl),
+      ...serviceAuthHeaders("xyne-claw", "POST", ingestUrl, requestBody),
     },
-    body: JSON.stringify(body ?? {}),
+    body: requestBody,
     signal: AbortSignal.timeout(INGEST_TIMEOUT_MS),
   });
 

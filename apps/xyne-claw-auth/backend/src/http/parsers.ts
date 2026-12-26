@@ -20,9 +20,9 @@ function storageBodyGuard(req: Request, res: Response, next: NextFunction): void
 
 export function installParsers(app: Express): void {
   app.use(STORAGE_PATH, storageBodyGuard);
-  // Capture the raw request body so verify-spaces-signature middleware can
-  // HMAC-check inbound webhook bodies. express.json() consumes the stream
-  // otherwise; the verify callback gets the buffer before parsing.
+  // Capture the raw request body so what a signed token says of it (bh) can be checked against
+  // the bytes received. express.json() consumes the stream otherwise; the verify callback gets
+  // the buffer before parsing.
   app.use(express.json({
     limit: "50mb",
     verify: (req, _res, buf) => {

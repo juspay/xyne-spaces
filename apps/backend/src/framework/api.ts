@@ -43,7 +43,7 @@ import { verifySamCallback } from '@/middleware/samCallbackAuth';
 import { requireYSweetServerToken } from '@/middleware/ysweetServerAuth';
 import { verifyTranscriptionAgent } from '@/middleware/transcriptionAgentAuth';
 import { validateS2SKey } from '@/middleware/validateS2SKey';
-import { authenticateClawService } from '@/claw/serviceAuth';
+import { SERVICE_ASSERTION_HEADER, authenticateClawService } from '@/claw/serviceAuth';
 import { typedRouteWorkspaceScope } from '@/bypassAcl/requestAuthServices';
 import { clawDoorTransform, encryptedRoute } from '@/middleware/encryptedRoute';
 import { getEncryptionProvider } from '@/services/encryption';
@@ -224,8 +224,10 @@ function guestGatewayCaller(req: Request, _res: Response, next: NextFunction): v
 
 /** The `session` routes claw-auth may also call for a signed-in user (the spec's clawSessionRoutes). */
 const CLAW_SESSION_ROUTES: ReadonlySet<AnyRouteContract> = new Set<AnyRouteContract>(clawSessionRoutes);
+/** claw-auth's assertion; a body it signed must be the one received. */
+const CLAW_SERVICE = authenticateClawService((req) => rawBodies.get(req)) as RequestHandler;
 /** Their login: the session cookie, or claw-auth's assertion with the user's Claw session token. */
-const SESSION_OR_CLAW: RequestHandler[] = [authMiddleware.authenticateSessionOrClaw(authenticateClawService as RequestHandler)];
+const SESSION_OR_CLAW: RequestHandler[] = [authMiddleware.authenticateSessionOrClaw(CLAW_SERVICE)];
 
 const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   session: [authMiddleware.authenticate as RequestHandler],
@@ -236,8 +238,8 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   'internal-service': [internalServiceAuth as RequestHandler],
   'sam-service': [verifySamCallback as RequestHandler],
   'ysweet-token': [requireYSweetServerToken as RequestHandler],
-  'claw-service': [authenticateClawService as RequestHandler],
-  'claw-session': [authenticateClawService as RequestHandler, authMiddleware.authenticateClawSession as RequestHandler],
+  'claw-service': [CLAW_SERVICE],
+  'claw-session': [CLAW_SERVICE, authMiddleware.authenticateClawSession as RequestHandler],
   guest: [guestGatewayCaller],
   public: [] };
 
@@ -276,7 +278,8 @@ export type CheckInput<C> = {
   transitCaller: TransitCaller;
   /**
    * The request body exactly as sent, for signature checks: the whole body with the `rawBody`
-   * option, the JSON body's bytes with `keepRawBody`; else undefined.
+   * option, the JSON body's bytes with `keepRawBody` or on a call with a service assertion (which
+   * may sign them); else undefined.
    */
   rawBody: Buffer | undefined;
 };
@@ -520,11 +523,24 @@ type Mounting = {
   sdk?: (contract: AnyRouteContract) => SdkRouteSteps;
 };
 
-/** Body parsing as app.ts does it for its routes (same limits), on typed routes only. */
-const parseBody: RequestHandler[] = [express.json({ limit: '10mb' }), express.urlencoded({ extended: true, limit: '10mb' })];
-
-/** The request body exactly as sent, where the route keeps it (`rawBody`, `keepRawBody`). */
+/** The request body exactly as sent, where it is kept (`rawBody`, `keepRawBody`, a call with a service assertion). */
 const rawBodies = new WeakMap<object, Buffer>();
+
+/** JSON / urlencoded parsed; the JSON body's bytes are kept for a call with a service assertion, which may sign them. */
+function bodyParser(limit: string): RequestHandler[] {
+  return [
+    express.json({
+      limit,
+      verify: (req, _res, buf) => {
+        if (req.headers[SERVICE_ASSERTION_HEADER]) rawBodies.set(req, buf);
+      },
+    }),
+    express.urlencoded({ extended: true, limit }),
+  ];
+}
+
+/** Body parsing as app.ts does it for its routes (same limits), on typed routes only. */
+const parseBody: RequestHandler[] = bodyParser('10mb');
 
 /** `rawBody`: the body as bytes, unparsed (any content type). */
 function rawBodyParser(limit: string): RequestHandler[] {
@@ -1251,7 +1267,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
         // service, before the call's login: a route that takes little sets its bodyLimit.
         ? keepRawBodyParser(impl.keepRawBody ?? { jsonLimit: impl.bodyLimit ?? '10mb', urlencodedLimit: impl.bodyLimit ?? '10mb' })
         : impl.bodyLimit
-        ? [express.json({ limit: impl.bodyLimit }), express.urlencoded({ extended: true, limit: impl.bodyLimit })]
+        ? bodyParser(impl.bodyLimit)
         : parseBody),
     encryptResponseBodyMiddleware as RequestHandler,
     ...(impl.sdk?.start ?? []),

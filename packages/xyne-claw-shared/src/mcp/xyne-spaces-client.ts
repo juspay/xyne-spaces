@@ -35,7 +35,7 @@ export interface SpacesAuthContext {
    * caller (lib/service-assertion.ts) so this module never holds a key and an
    * MCP child can never sign.
    */
-  serviceSigner?: (method: string, path: string) => Record<string, string>;
+  serviceSigner?: (method: string, path: string, body?: string) => Record<string, string>;
   /**
    * Spaces agent token (lib/spaces-agent-client.ts): the agent as itself, or
    * on behalf of a user. Sent as the only credential; read queries go to
@@ -605,7 +605,7 @@ export async function spacesFetch(
     ...(init?.headers as Record<string, string> | undefined),
   };
   const method = (init?.method ?? "GET").toUpperCase();
-  const signed = (url: string) => (auth?.serviceSigner ? { ...headers, ...auth.serviceSigner(method, new URL(url).pathname) } : headers);
+  const signed = (url: string) => (auth?.serviceSigner ? { ...headers, ...auth.serviceSigner(method, new URL(url).pathname, typeof init?.body === "string" ? init.body : undefined) } : headers);
 
   // Under a call record: recorded, maybe through the user door, and no session fallback (it would renumber body requests).
   if (callRecord.getStore()) {

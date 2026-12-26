@@ -12,8 +12,8 @@
  * Header `x-service-assertion: <JWT>`, typ "xyne-service+jwt", ES256, kid.
  * Claims { iss <service>, aud <service>, iat, exp, jti, htm, htu, qh, bh }: `qh` (SHA-256 hex of the
  * query string) binds a query when the request has one, so facts sent in it are signed; `bh`
- * (SHA-256 hex of the body's exact bytes) binds the body when the sender signs it and the receiver
- * asks for it (the encryption service, both ways): a token can't be moved onto another body.
+ * (SHA-256 hex of the body's exact bytes) binds the body when the sender signs it: a token can't be
+ * moved onto another body. Some receivers take only a signed body (the encryption service, both ways).
  *
  * It proves only which service is calling. It never names a user: user-scoped
  * work goes through agent app tokens (claw/agentApps.ts) or delegation tokens.
@@ -85,14 +85,15 @@ type AssertionResult = { ok: true; iss: ServiceName; kid: string; jti: string } 
 /**
  * Checks a request's service assertion: one of `allow` signed it, for this method and path, once.
  * `singleUse: false` makes no Redis claim, for a read-only route that is called often. `body`: the
- * request body's exact bytes, which the assertion's `bh` must then name.
+ * request body's exact bytes, which the assertion's `bh` must then name. `received`: the same bytes,
+ * for a route that also takes an assertion without `bh`.
  */
 export async function verifyServiceAssertion(
   header: string | string[] | undefined,
   method: string,
   path: string,
   allow: ServiceName[],
-  { singleUse = true, body }: { singleUse?: boolean; body?: Uint8Array } = {}
+  { singleUse = true, body, received }: { singleUse?: boolean; body?: Uint8Array; received?: Uint8Array } = {}
 ): Promise<AssertionResult> {
   const raw = (Array.isArray(header) ? header[0] : header) ?? '';
   // The issuer picks which key set to verify with; it is then checked as a signed claim.
@@ -114,7 +115,8 @@ export async function verifyServiceAssertion(
   }
   const { header: h, payload } = result;
   const jti = typeof payload.jti === 'string' ? payload.jti : '';
-  if (!jti || payload.htm !== method || payload.htu !== path || (body !== undefined && payload.bh !== bodyHash(body))) {
+  const signedBody = body ?? (payload.bh !== undefined ? received : undefined);
+  if (!jti || payload.htm !== method || payload.htu !== path || (signedBody !== undefined && payload.bh !== bodyHash(signedBody))) {
     logger.warn('[ServiceAuth] assertion not bound to this request', { iss, method, path });
     return { ok: false, status: 401 };
   }
@@ -135,10 +137,11 @@ export async function verifyServiceAssertion(
   return { ok: true, iss, kid: String(h.kid), jti };
 }
 
-/** Only the listed services may call this route. Sets req.clawService. */
-export function authenticateService(...allow: ServiceName[]) {
+/** Only the listed services may call this route. Sets req.clawService. `rawBody`: the request body's exact bytes, if any were sent. */
+export function authenticateService(allow: ServiceName[], rawBody: (req: Request) => Uint8Array | undefined) {
   return async function authenticateServiceMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
-    const result = await verifyServiceAssertion(req.headers[SERVICE_ASSERTION_HEADER], req.method, requestPath(req), allow);
+    const received = rawBody(req) ?? Buffer.alloc(0);
+    const result = await verifyServiceAssertion(req.headers[SERVICE_ASSERTION_HEADER], req.method, requestPath(req), allow, { received });
     if (!result.ok) {
       res.status(result.status).json({ error: result.status === 503 ? 'Service unavailable' : 'Unauthorized' });
       return;
@@ -149,7 +152,7 @@ export function authenticateService(...allow: ServiceName[]) {
 }
 
 /** claw-auth only (agent app tokens, registration, directory). */
-export const authenticateClawService = authenticateService('xyne-claw-auth');
+export const authenticateClawService = (rawBody: (req: Request) => Uint8Array | undefined) => authenticateService(['xyne-claw-auth'], rawBody);
 
 /** The key Spaces signs with for `aud`: y-sweet and the encryption service each have their own. */
 const SIGNER_FOR: Partial<Record<ServiceName, (payload: JwtPayload, typ: string) => string | undefined>> = {

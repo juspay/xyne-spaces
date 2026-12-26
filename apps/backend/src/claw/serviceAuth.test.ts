@@ -40,7 +40,7 @@ async function call(gate: ReturnType<typeof authenticateService>, token: string)
 
 describe('authenticateService', () => {
   it('accepts claw-auth and the runtime, each only with its own key', async () => {
-    const gate = authenticateService('xyne-claw-auth', 'xyne-claw');
+    const gate = authenticateService(['xyne-claw-auth', 'xyne-claw'], () => undefined);
     expect((await call(gate, assertion(claw.privateKey, 'claw-1'))).next).toHaveBeenCalled();
     const r = await call(gate, assertion(runtime.privateKey, 'runtime-1', { iss: 'xyne-claw' }));
     expect(r.next).toHaveBeenCalled();
@@ -51,10 +51,10 @@ describe('authenticateService', () => {
   });
 
   it('refuses callers the route does not list, and replays', async () => {
-    expect((await call(authenticateService('xyne-claw-auth'), assertion(runtime.privateKey, 'runtime-1', { iss: 'xyne-claw' }))).res.status).toHaveBeenCalledWith(401);
+    expect((await call(authenticateService(['xyne-claw-auth'], () => undefined), assertion(runtime.privateKey, 'runtime-1', { iss: 'xyne-claw' }))).res.status).toHaveBeenCalledWith(401);
     const t = assertion(claw.privateKey, 'claw-1');
-    expect((await call(authenticateService('xyne-claw-auth'), t)).next).toHaveBeenCalled();
-    expect((await call(authenticateService('xyne-claw-auth'), t)).res.status).toHaveBeenCalledWith(401);
+    expect((await call(authenticateService(['xyne-claw-auth'], () => undefined), t)).next).toHaveBeenCalled();
+    expect((await call(authenticateService(['xyne-claw-auth'], () => undefined), t)).res.status).toHaveBeenCalledWith(401);
   });
 
   it("Spaces signs its outbound calls with its own key, bound to the path", () => {
@@ -86,5 +86,16 @@ describe('authenticateService', () => {
     expect(await check({ bh }, body)).toBe(true);
     expect(await check({ bh }, body.replace('u1', 'u2'))).toBe(false);
     expect(await check({}, body)).toBe(false);
+  });
+
+  it('refuses a body other than the one an assertion signed, and takes an assertion that signed none', async () => {
+    const body = JSON.stringify({ userId: 'u1' });
+    const bh = createHash('sha256').update(body).digest('hex');
+    const answer = async (claims: Record<string, unknown>, received?: string) =>
+      (await call(authenticateService(['xyne-claw-auth'], () => (received === undefined ? undefined : Buffer.from(received))), assertion(claw.privateKey, 'claw-1', claims))).next.mock.calls.length;
+    expect(await answer({ bh }, body)).toBe(1);
+    expect(await answer({ bh }, body.replace('u1', 'u2'))).toBe(0);
+    expect(await answer({ bh })).toBe(0);
+    expect(await answer({}, body)).toBe(1);
   });
 });

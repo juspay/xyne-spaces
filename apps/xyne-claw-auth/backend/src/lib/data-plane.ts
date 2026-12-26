@@ -212,12 +212,13 @@ async function call<S extends z.ZodType>(
   if (!CONFIG.clawDataPlaneUrl) throw new DataPlaneError(503, "CLAW_DATA_PLANE_URL not configured");
   let res: Response;
   try {
+    const requestBody = JSON.stringify(body);
     res = await internalFetch(
       `${CONFIG.clawDataPlaneUrl}${path}`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", ...serviceAuthHeaders("xyne-claw-data-plane", "POST", path), ...headers },
-        body: JSON.stringify(body),
+        headers: { "content-type": "application/json", ...serviceAuthHeaders("xyne-claw-data-plane", "POST", path, requestBody), ...headers },
+        body: requestBody,
         dispatcher: slowReplies(),
       } as unknown as RequestInit,
       { timeoutMs, maxResponseBytes: MAX_REPLY_BYTES },
@@ -714,9 +715,10 @@ export async function revealRefs(runId: string, refs: string[]): Promise<Record<
 export async function fileBytes(file: { runId: string; ref: string }, max: number): Promise<Buffer> {
   if (!CONFIG.clawDataPlaneUrl) throw new DataPlaneError(503, "CLAW_DATA_PLANE_URL not configured");
   const path = "/v1/files/bytes";
+  const requestBody = JSON.stringify(file);
   const res = await internalFetch(
     `${CONFIG.clawDataPlaneUrl}${path}`,
-    { method: "POST", headers: { "content-type": "application/json", ...serviceAuthHeaders("xyne-claw-data-plane", "POST", path) }, body: JSON.stringify(file) },
+    { method: "POST", headers: { "content-type": "application/json", ...serviceAuthHeaders("xyne-claw-data-plane", "POST", path, requestBody) }, body: requestBody },
     { timeoutMs: FILE_TIMEOUT_MS, maxResponseBytes: max },
   );
   if (!res.ok) throw new DataPlaneError(res.status, `data plane: ${path} ${res.status}`);

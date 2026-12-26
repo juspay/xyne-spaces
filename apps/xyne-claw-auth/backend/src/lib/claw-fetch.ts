@@ -46,7 +46,7 @@ export async function fetchClawRunWithRetry(init: RequestInit, label: string): P
       const response = await internalFetch(url, {
         ...init,
         // A fresh service assertion per attempt: each is single use.
-        headers: { ...((init.headers ?? {}) as Record<string, string>), ...serviceAuthHeaders("xyne-claw", init.method ?? "POST", url) },
+        headers: { ...((init.headers ?? {}) as Record<string, string>), ...serviceAuthHeaders("xyne-claw", init.method ?? "POST", url, typeof init.body === "string" ? init.body : undefined) },
         // `dispatcher` is an undici extension not in the DOM RequestInit type.
         dispatcher: streamDispatcher,
       } as unknown as RequestInit, { stream: true });

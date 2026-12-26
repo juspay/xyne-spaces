@@ -33,13 +33,14 @@ export async function checkConversationAccess(
   if (!CONFIG.spacesInternalUrl) return "unknown";
   try {
     const url = `${CONFIG.spacesInternalUrl}/api/internal/conversation-access`;
+    const requestBody = JSON.stringify({ conversationId, userId });
     const res = await internalFetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-spaces", "POST", url),
+        ...serviceAuthHeaders("xyne-spaces", "POST", url, requestBody),
       },
-      body: JSON.stringify({ conversationId, userId }),
+      body: requestBody,
       signal: AbortSignal.timeout(5_000),
     });
     if (!res.ok) {

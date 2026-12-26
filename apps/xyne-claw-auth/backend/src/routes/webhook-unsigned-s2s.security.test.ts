@@ -2,20 +2,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import express from "express";
 
 /**
- * SECURITY: the unsigned-S2S bypass on the webhook routes must be gone.
+ * `POST /webhook/app/:spacesAppId` and `POST /webhook/:agentSlug` take only a signed call;
+ * `x-s2s-key` doesn't stand in for the signature.
  *
- * `verifySpacesSignature`'s contract: "The webhook handler trusts payload
- * identity and can run agents with that user's credentials, so an unsigned or
- * invalid callback must never reach a downstream handler." Until 2026-09-15
- * both `POST /webhook/app/:spacesAppId` and `POST /webhook/:agentSlug`
- * skipped that verification entirely when the caller presented a valid
- * `x-s2s-key` and NO `x-xyne-signature` header (the 2026-08-10 TEMPORARY
- * bypass) — so any holder of the shared S2S key could invoke automation
- * dispatch without the per-app HMAC. Prod logs showed zero uses of the
- * bypass in its final 30 days, and it was removed.
- *
- * These tests wire the REAL webhookRouter, the REAL verifySpacesSignature
- * and the REAL constant-time s2sKeyMatches exactly like the production mount
+ * These tests wire the REAL webhookRouter exactly like the production mount
  * (http/routes.ts:247 — no mount-level auth by design), mocking only the
  * module graph (config/db/repositories/crypto/redis/users-jit).
  */
@@ -42,7 +32,7 @@ vi.mock("../db.js", () => ({
   prisma: {
     agentSpacesInstall: { findUnique: vi.fn(async () => ({ agentId: "agent-1" })) },
     agent: {
-      // verifySpacesSignature agent lookups: a resolvable agent WITH a stored
+      // The signature check's agent lookups: a resolvable agent WITH a stored
       // (3-part GCM) secret, so verification reaches the signature-header
       // check instead of failing earlier on no_stored_secret.
       findFirst: vi.fn(async () => ({ id: "agent-1", signingSecret: "aa:bb:cc" })),
@@ -54,7 +44,7 @@ vi.mock("../db.js", () => ({
 
 vi.mock("../repositories/index.js", () => ({
   agentRepository: {
-    // On the vulnerable code the /app route's post-bypass dispatch misses
+    // Past the signature check, the /app route's dispatch misses
     // here (404) — proving the request got PAST signature verification.
     findBySpacesAppId: vi.fn(async () => null),
     findBySlug: vi.fn(async () => null),

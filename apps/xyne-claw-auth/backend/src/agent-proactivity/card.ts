@@ -86,14 +86,15 @@ export async function refreshRoutingCard(agentId: string, opts: { force?: boolea
   if (!opts.force && current?.sourceHash === sourceHash) return current;
 
   const url = `${CONFIG.xyneClawUrl}/generate-routing-card`;
+  const requestBody = JSON.stringify({ ...source, asked: [] });
   const res = await internalFetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...runtimeAuthHeaders("POST", url),
+      ...runtimeAuthHeaders("POST", url, requestBody),
       ...usageHeaders({ agentSlug: agent.slug, orgId: agent.orgId }),
     },
-    body: JSON.stringify({ ...source, asked: [] }),
+    body: requestBody,
     signal: AbortSignal.timeout(240_000),
   });
   const body = (await res.json().catch(() => null)) as { success?: boolean; data?: { card?: string }; error?: string } | null;

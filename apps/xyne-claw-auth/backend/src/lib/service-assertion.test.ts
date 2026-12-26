@@ -30,7 +30,10 @@ vi.mock("../redis.js", () => ({
   },
 }));
 
+import express from "express";
+import type { AddressInfo } from "node:net";
 import { CONFIG } from "../config.js";
+import { installParsers } from "../http/parsers.js";
 import { authenticateCaller, queryHash, requireDataPlaneSave, requireService, serviceAuthHeaders, signServiceAssertion, signedBody, signedQuery, verifyServiceAssertion } from "./service-assertion.js";
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -153,19 +156,47 @@ describe("service assertions", () => {
     expect(signedQuery(unsigned)).toBe(false);
   });
 
-  it("binds a signed body (bh): only the body as it was signed is marked so", async () => {
+  it("binds a signed body (bh): another body is refused, an unsigned one is not marked signed", async () => {
     const path = "/claw/api/v1/internal/brain-card";
     const body = JSON.stringify({ spacesUserId: "su-1", workspaceId: "ws-1" });
     const bh = createHash("sha256").update(body).digest("hex");
-    const seen = async (claims: Record<string, unknown>, received: string) => {
-      const req = { method: "POST", originalUrl: path, rawBody: Buffer.from(received), headers: { "x-service-assertion": forge(spaces.privateKey, { iss: "xyne-spaces", htm: "POST", htu: path, ...claims }, { kid: "spaces-1" }) } } as never;
+    const seen = async (claims: Record<string, unknown>, received?: string) => {
+      const req = { method: "POST", originalUrl: path, ...(received === undefined ? {} : { rawBody: Buffer.from(received) }), headers: { "x-service-assertion": forge(spaces.privateKey, { iss: "xyne-spaces", htm: "POST", htu: path, ...claims }, { kid: "spaces-1" }) } } as never;
       return [await authenticateCaller(req, ["xyne-spaces"]), signedBody(req)];
     };
     expect(await seen({ bh }, body)).toEqual(["xyne-spaces", true]);
-    expect(await seen({ bh }, body.replace("su-1", "su-2"))).toEqual(["xyne-spaces", false]);
+    expect(await seen({ bh }, body.replace("su-1", "su-2"))).toEqual(["rejected", false]);
+    expect(await seen({ bh })).toEqual(["rejected", false]);
+    expect(await seen({ bh: createHash("sha256").update("").digest("hex") })).toEqual(["xyne-spaces", true]);
     expect(await seen({}, body)).toEqual(["xyne-spaces", false]);
+    expect(await seen({ bh: 7 }, body)).toEqual(["rejected", false]);
+    // A refused call leaves its assertion unused: the body it signed still goes through.
+    const token = forge(spaces.privateKey, { iss: "xyne-spaces", htm: "POST", htu: path, bh }, { kid: "spaces-1" });
+    const once = (raw: string) => authenticateCaller({ method: "POST", originalUrl: path, rawBody: Buffer.from(raw), headers: { "x-service-assertion": token } } as never, ["xyne-spaces"]);
+    expect([await once("{}"), await once(body)]).toEqual(["rejected", "xyne-spaces"]);
     const sent = serviceAuthHeaders("xyne-spaces", "POST", path, body)["x-service-assertion"]!;
     expect(JSON.parse(Buffer.from(sent.split(".")[1]!, "base64url").toString())).toMatchObject({ bh });
+  });
+
+  it("checks a signed body against the bytes the app's own parsers received", async () => {
+    const app = express();
+    installParsers(app);
+    app.post("/signed", requireService("xyne-spaces"), (req, res) => void res.json({ signed: signedBody(req) }));
+    const server = app.listen(0, "127.0.0.1");
+    try {
+      await new Promise((ready) => server.once("listening", ready));
+      const body = '{ "name": "Zoë \u{1F600}" }';
+      const bh = createHash("sha256").update(body).digest("hex");
+      const send = async (sent: string) => {
+        const token = forge(spaces.privateKey, { iss: "xyne-spaces", htu: "/signed", bh }, { kid: "spaces-1" });
+        const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/signed`, { method: "POST", headers: { "content-type": "application/json", "x-service-assertion": token }, body: sent });
+        return [res.status, res.ok ? await res.json() : null];
+      };
+      expect(await send(body)).toEqual([200, { signed: true }]);
+      expect(await send(body.replace("Zoë", "Zoe"))).toEqual([401, null]);
+    } finally {
+      server.close();
+    }
   });
 
   it("requireService: 401 without an assertion (an old shared key is just ignored)", async () => {

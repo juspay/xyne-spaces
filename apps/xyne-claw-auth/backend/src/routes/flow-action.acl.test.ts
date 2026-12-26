@@ -54,7 +54,6 @@ vi.mock("../lib/users-jit.js", () => ({
   resolveClawUserIdForSpacesIdentity: vi.fn(async (id: string) => id),
   userIdAliasesFor: vi.fn(async (id: string) => [id]),
 }));
-vi.mock("../middleware/verify-spaces-signature.js", () => ({ verifySpacesSignature: (_q: Request, _s: Response, next: NextFunction) => next() }));
 vi.mock("./mcp.js", () => ({
   verifyActionSignature: (payload: Record<string, unknown>, signature: string) => signature === `sig:${JSON.stringify(payload)}`,
   verifyActionSignatureAny: () => false,
@@ -83,21 +82,21 @@ for (const path of [
 }
 vi.doMock("../queue/scheduled-jobs-queue.js", () => m.stub({ enqueueDelayedJob: m.enqueue, enqueueCronJob: m.enqueue, cancelJob: m.cancel, cancelCronJob: m.cancel }));
 
-const { flowActionRouter, agentFlowActionRouter } = await import("./flow-action.js");
+const { agentFlowActionRouter } = await import("./flow-action.js");
 const { runAs } = await import("../acl/principal.js");
 const { servicePrincipal } = await import("../acl/identity.js");
 
 type Handle = (req: Request, res: Response, next: NextFunction) => unknown;
 
-/** Run POST /action's whole stack (as the runtime's service call), until it answers. */
+/** Run POST /:appId/action's stack after the click token's check (its own test below), until it answers. */
 function click(clicker: string, data: Record<string, unknown>, actionId: string, values: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
-  const layer = (flowActionRouter as unknown as { stack: Array<{ route?: { path: string; stack: Array<{ handle: Handle }> } }> }).stack.find(
-    (l) => l.route?.path === "/action",
+  const layer = (agentFlowActionRouter as unknown as { stack: Array<{ route?: { path: string; stack: Array<{ handle: Handle }> } }> }).stack.find(
+    (l) => l.route?.path === "/:appId/action",
   )!;
-  const handles = layer.route!.stack.map((l) => l.handle);
+  const handles = layer.route!.stack.slice(1).map((l) => l.handle);
   const req = {
     method: "POST",
-    url: "/action",
+    url: "/app-1/action",
     params: {},
     query: {},
     headers: {},
@@ -107,7 +106,7 @@ function click(clicker: string, data: Record<string, unknown>, actionId: string,
   return new Promise<{ status: number; body: unknown }>((resolve, reject) => {
     let status = 200;
     const res = {
-      locals: {},
+      locals: { spacesEvent: { workspaceId: "ws-1" } },
       status(code: number) {
         status = code;
         return res;

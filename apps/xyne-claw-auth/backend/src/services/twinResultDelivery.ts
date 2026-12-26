@@ -192,10 +192,11 @@ async function sendTwinReplyDraft(
   // Create the owner-only in-thread draft in Spaces. A failure posts nothing.
   try {
     const url = `${CONFIG.spacesInternalUrl}/api/internal/twin-reply-draft`;
+    const requestBody = JSON.stringify(draft);
     const resp = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url) },
-      body: JSON.stringify(draft),
+      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url, requestBody) },
+      body: requestBody,
       signal: AbortSignal.timeout(30_000),
     });
     if (!resp.ok) {

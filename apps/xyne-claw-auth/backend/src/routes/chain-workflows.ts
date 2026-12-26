@@ -130,15 +130,16 @@ async function callSpacesAutomations(
 
     const route = `/api/automations${path}`;
     const url = `${baseUrl}${route}`;
+    const requestBody = body === undefined ? undefined : JSON.stringify(body);
     const res = await internalFetch(url, {
       method,
       headers: {
         "Content-Type": "application/json",
         ...(workspaceId ? { "x-workspace-id": workspaceId } : {}),
         [CLAW_SESSION_HEADER]: clawSession,
-        ...serviceAuthHeaders("xyne-spaces", method, route),
+        ...serviceAuthHeaders("xyne-spaces", method, route, requestBody),
       },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(requestBody !== undefined ? { body: requestBody } : {}),
       signal: AbortSignal.timeout(15_000),
     });
 

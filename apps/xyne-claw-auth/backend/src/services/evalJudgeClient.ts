@@ -34,10 +34,11 @@ export async function judgeEvalTurn(req: EvalJudgeRequest): Promise<EvalJudgeRes
   }
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/eval-judge`;
   try {
+    const requestBody = JSON.stringify(req);
     const res = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
-      body: JSON.stringify(req),
+      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url, requestBody) },
+      body: requestBody,
       signal: AbortSignal.timeout(JUDGE_TIMEOUT_MS),
     });
     if (!res.ok) {
@@ -73,10 +74,11 @@ export async function extractEvalPairs(
   if (!serviceCallsConfigured()) return [];
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/eval-extract`;
   try {
+    const requestBody = JSON.stringify({ messages, kind, ...(model ? { model } : {}), ...(copilot ? { copilot } : {}) });
     const res = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
-      body: JSON.stringify({ messages, kind, ...(model ? { model } : {}), ...(copilot ? { copilot } : {}) }),
+      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url, requestBody) },
+      body: requestBody,
       signal: AbortSignal.timeout(JUDGE_TIMEOUT_MS),
     });
     if (!res.ok) return [];

@@ -1,5 +1,5 @@
 import { config } from '@/config/env';
-import { sendExternal } from '@/services/encryption/egress';
+import { externalBody, sendExternal } from '@/services/encryption/egress';
 import { logger } from '@/utils/logger';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 
@@ -83,11 +83,14 @@ class ClawSpacesSyncClient {
 
     const clawPath = `/claw/api/v1/internal/spaces-sync${path}`;
     try {
+      const body = externalBody(payload);
       const response = await sendExternal({
         operation: `claw-spaces-sync${path}`,
         inCluster: true,
-        direct: { url: `${baseUrl}${clawPath}`, headers: serviceAuthHeaders('xyne-claw-auth', 'POST', `${baseUrl}${clawPath}`) },
-        body: payload,
+        direct: { url: `${baseUrl}${clawPath}`, headers: serviceAuthHeaders('xyne-claw-auth', 'POST', `${baseUrl}${clawPath}`, body) },
+        // Sent as it is: the string the headers sign.
+        body,
+        rawBody: true,
         ...(workspaceId ? { workspaceId } : {}),
         timeoutMs: config.aiProvisioning.requestTimeoutMs,
       });

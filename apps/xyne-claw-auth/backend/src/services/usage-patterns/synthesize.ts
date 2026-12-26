@@ -240,10 +240,11 @@ async function distill(corpus: UsageCorpus, agentDescription: string | null, org
   };
 
   try {
+    const requestBody = JSON.stringify(payload);
     const res = await internalFetch(`${CLAW_URL}${DISTILL_PATH}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", `${CLAW_URL}${DISTILL_PATH}`), ...usageHeaders({ orgId, agentSlug: corpus.slug }) },
-      body: JSON.stringify(payload),
+      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", `${CLAW_URL}${DISTILL_PATH}`, requestBody), ...usageHeaders({ orgId, agentSlug: corpus.slug }) },
+      body: requestBody,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!res.ok) {

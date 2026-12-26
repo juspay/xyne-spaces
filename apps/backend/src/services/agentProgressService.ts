@@ -92,7 +92,7 @@ export function requestClawAgentCancel(params: {
         'Content-Type': 'application/json',
         // The user comes from the delegation token; claw-auth ignores x-user-id.
         ...clawDelegationHeaders(params.userId, { method: 'POST', url, body }),
-        ...serviceAuthHeaders('xyne-claw-auth', 'POST', url),
+        ...serviceAuthHeaders('xyne-claw-auth', 'POST', url, body),
       },
       body,
     },

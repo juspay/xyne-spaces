@@ -40,10 +40,11 @@ async function post<T>(path: string, body: unknown, timeoutMs: number): Promise<
   if (!serviceSigningConfigured()) return null;
   try {
     const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}${path}`;
+    const requestBody = JSON.stringify(body);
     const res = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-claw", "POST", url) },
-      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-claw", "POST", url, requestBody) },
+      body: requestBody,
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) {

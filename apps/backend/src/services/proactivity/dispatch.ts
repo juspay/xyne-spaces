@@ -2,7 +2,7 @@ import { joinTextTemplate } from '@xyne/spec';
 import { type UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
-import { sendExternal } from '@/services/encryption/egress';
+import { externalBody, sendExternal } from '@/services/encryption/egress';
 import { logger } from '@/utils/logger';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { ownRunNotes } from '@/services/clawAgentService';
@@ -97,7 +97,7 @@ export async function requestDraft(request: DraftRequest): Promise<{ sessionId: 
       buildTask(request),
       ownRunNotes(request.workspaceId, request.agent.slug, { channel: request.channelId, thread: request.conversationId }),
     ]);
-    const draftBody = {
+    const draftBody = externalBody({
       agentSlug: request.agent.slug,
       agentUserId: request.agent.userId,
       workspaceId: request.workspaceId,
@@ -111,9 +111,9 @@ export async function requestDraft(request: DraftRequest): Promise<{ sessionId: 
       why: request.why,
       callbackUrl,
       ...notes.body,
-    };
+    });
     const headers = {
-      ...serviceAuthHeaders('xyne-claw-auth', 'POST', `${config.xyneClaw.authUrl}${draftPath}`),
+      ...serviceAuthHeaders('xyne-claw-auth', 'POST', `${config.xyneClaw.authUrl}${draftPath}`, draftBody),
       ...notes.headers,
     };
     // Through the egress gateway (claw-spaces target) when it is on: a sealed task is opened only there.
@@ -121,7 +121,9 @@ export async function requestDraft(request: DraftRequest): Promise<{ sessionId: 
       operation: 'proactivity:draft',
       inCluster: true,
       direct: { url: `${config.xyneClaw.authUrl}${draftPath}`, headers },
+      // Sent as it is: the string the headers sign.
       body: draftBody,
+      rawBody: true,
       workspaceId: request.workspaceId,
       timeoutMs: 15_000,
     });

@@ -214,14 +214,15 @@ function logAgentConfigWriteDiff(agentSlug: string, userId: string | undefined, 
 router.post("/generate-prompt", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const clawUrl = `${CONFIG.xyneClawUrl}/generate-prompt`;
+    const requestBody = JSON.stringify(req.body);
     const clawRes = await internalFetch(clawUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl),
+        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl, requestBody),
         ...usageHeaders({ userId: getRequesterId(req) }),
       },
-      body: JSON.stringify(req.body),
+      body: requestBody,
       signal: AbortSignal.timeout(35_000),
     });
 
@@ -240,14 +241,15 @@ router.post("/generate-prompt", guard({ who: ["user"], check: member }), async (
 router.post("/generate-output-format", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const clawUrl = `${CONFIG.xyneClawUrl}/generate-output-format`;
+    const requestBody = JSON.stringify(req.body);
     const clawRes = await internalFetch(clawUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl),
+        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl, requestBody),
         ...usageHeaders({ userId: getRequesterId(req) }),
       },
-      body: JSON.stringify(req.body),
+      body: requestBody,
       signal: AbortSignal.timeout(60_000),
     });
 
@@ -307,14 +309,15 @@ router.post("/suggest-tools", guard({ who: ["user"], check: member }), async (re
     };
 
     const clawUrl = `${CONFIG.xyneClawUrl}/suggest-tools`;
+    const requestBody = JSON.stringify({ intent, catalog });
     const clawRes = await internalFetch(clawUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl),
+        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl, requestBody),
         ...usageHeaders({ userId: getRequesterId(req) }),
       },
-      body: JSON.stringify({ intent, catalog }),
+      body: requestBody,
       signal: AbortSignal.timeout(50_000),
     });
 
@@ -2768,8 +2771,8 @@ const CLAW_AGENT_SCOPES = [
 
 const SPACES_APP_MANAGEMENT_PATH = "/api/app-management";
 
-/** Headers for one Spaces call (`method` + `path`) as the signed-in person. */
-type SpacesSession = (method: string, path: string) => Record<string, string>;
+/** Headers for one Spaces call (`method` + `path`, and `body` exactly as it is sent) as the signed-in person. */
+type SpacesSession = (method: string, path: string, body?: string) => Record<string, string>;
 
 /**
  * Spaces calls as the signed-in person, with the workspace hint: their Claw session token and a
@@ -2780,7 +2783,7 @@ function spacesSessionHeaders(req: Request<{ slug: string }>): SpacesSession | n
   const ws: Record<string, string> = workspaceId ? { "x-workspace-id": workspaceId } : {};
   const clawSession = clawSessionToken(req);
   if (!clawSession) return null;
-  return (method, path) => ({ [CLAW_SESSION_HEADER]: clawSession, ...serviceAuthHeaders("xyne-spaces", method, path), ...ws });
+  return (method, path, body) => ({ [CLAW_SESSION_HEADER]: clawSession, ...serviceAuthHeaders("xyne-spaces", method, path, body), ...ws });
 }
 
 async function spacesErrorText(r: globalThis.Response): Promise<string> {
@@ -2807,10 +2810,11 @@ function installedBotUserId(jwtToken: string | undefined): string | null {
 
 /** One app-management call as the signed-in person; throws SpacesAgentError with Spaces' answer. */
 async function appManagementCall<T>(session: SpacesSession, method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  const requestBody = body === undefined ? undefined : JSON.stringify(body);
   const r = await internalFetch(`${CONFIG.spacesInternalUrl}${SPACES_APP_MANAGEMENT_PATH}${path}`, {
     method,
-    headers: { ...session(method, `${SPACES_APP_MANAGEMENT_PATH}${path}`), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    headers: { ...session(method, `${SPACES_APP_MANAGEMENT_PATH}${path}`, requestBody), ...(requestBody !== undefined ? { "Content-Type": "application/json" } : {}) },
+    ...(requestBody !== undefined ? { body: requestBody } : {}),
     signal: AbortSignal.timeout(15_000),
   });
   if (!r.ok) {
