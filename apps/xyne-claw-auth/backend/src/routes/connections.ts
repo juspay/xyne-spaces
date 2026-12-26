@@ -4,6 +4,7 @@ import { asyncHandler, ok, badRequest, notFound, unauthorized } from "../lib/htt
 import { connectorAccessSelect, isUsableInOrg, isVisibleInOrg, userOrgId } from "../lib/connector-visibility.js";
 import { prisma } from "../db.js";
 import { connectorBox, connectorIntake, sealTypedConnector } from "../lib/connector-credentials.js";
+import { assertConfiguredInOrg } from "../lib/deployment-connectors.js";
 import { availabilityForServerIds } from "../lib/connector-availability.js";
 import { evictSession } from "../mcp/runner.js";
 import { recordServerTools } from "../tool-sync.js";
@@ -78,6 +79,7 @@ async function connectableServer(userId: string, mcpServerId: unknown) {
   if (typeof mcpServerId !== "string" || !mcpServerId) throw badRequest("mcpServerId is required");
   const server = await prisma.mcpServer.findUnique({ where: { id: mcpServerId }, include: { custom: { select: { orgId: true, status: true } } } });
   const orgId = await userOrgId(userId);
+  if (server) assertConfiguredInOrg(server, orgId);
   if (!server || !isVisibleInOrg(server, orgId)) throw notFound("MCP server not found");
   if (!isUsableInOrg(server, orgId)) throw badRequest("This MCP server is waiting for an org admin's approval");
   return server;

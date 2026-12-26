@@ -1,7 +1,8 @@
 /**
  * Who can see and use a connector (an McpServer row).
  *
- *   built-in  a type with a code adapter (mcp/static-adapters.ts): every org's, defined by code.
+ *   built-in  a type with a code adapter (mcp/static-adapters.ts): every org's, defined by code. One
+ *             the deployment configures is only that of the orgs it is configured for.
  *   custom    a CustomConnector row: one org's only. Seen by that org's members; used only once an
  *             admin of that org approved it (`status` "approved"). A null or empty org never matches.
  *
@@ -13,6 +14,7 @@ import { currentPrincipal, isPerson } from "../acl/principal.js";
 import { prisma } from "../db.js";
 import { STATIC_ADAPTERS } from "../mcp/static-adapters.js";
 import { isAgentRunUser } from "./agent-owned-run.js";
+import { isOffInOrg } from "./deployment-connectors.js";
 
 export type CustomStatus = "pending" | "approved" | "rejected";
 
@@ -38,15 +40,20 @@ function inOrg(row: ConnectorAccessRow, orgId: string | null | undefined): boole
   return !!row.custom && !!row.custom.orgId && !!orgId && row.custom.orgId === orgId;
 }
 
-/** Listed to members of `orgId`: every built-in; a custom connector of that org, in any status. */
+/** A built-in connector `orgId` has. */
+function builtInFor(row: ConnectorAccessRow, orgId: string | null | undefined): boolean {
+  return isBuiltInConnector(row.type) && !isOffInOrg(row.type, orgId);
+}
+
+/** Listed to members of `orgId`: every built-in configured for it; a custom connector of that org, in any status. */
 export function isVisibleInOrg(row: ConnectorAccessRow, orgId: string | null | undefined): boolean {
-  return isBuiltInConnector(row.type) || inOrg(row, orgId);
+  return builtInFor(row, orgId) || inOrg(row, orgId);
 }
 
 /** Usable in `orgId`: switched on, and a built-in or that org's approved custom connector. */
 export function isUsableInOrg(row: ConnectorAccessRow, orgId: string | null | undefined): boolean {
   if (!row.enabled) return false;
-  return isBuiltInConnector(row.type) || (inOrg(row, orgId) && row.custom!.status === "approved");
+  return builtInFor(row, orgId) || (inOrg(row, orgId) && row.custom!.status === "approved");
 }
 
 /**

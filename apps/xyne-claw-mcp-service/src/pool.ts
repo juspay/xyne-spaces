@@ -15,6 +15,7 @@ import { resolveStdioCommand } from "./installed.js";
 import { createLogger } from "xyne-claw-shared";
 import { BUNDLED, builtinServerPath } from "./servers/index.js";
 import { policyFromEnv } from "xyne-claw-mcp-common/launch-policy";
+import { followChecked } from "xyne-claw-shared/mcp/outbound";
 import { createStreamingFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import {
   BUILTIN_SERVER_CMD,
@@ -163,7 +164,15 @@ function enforceCap(): void {
  * Hosts in MCP_ALLOWED_HTTP_HOSTS are trusted, as in the launch policy. A server may be
  * silent for as long as a tool call may take.
  */
-const httpFetch = createStreamingFetch({ allowHosts: policyFromEnv().httpHosts, quietMs: MCP_REQUEST_TIMEOUT_MS + 60_000 });
+const streamingFetch = createStreamingFetch({ allowHosts: policyFromEnv().httpHosts, quietMs: MCP_REQUEST_TIMEOUT_MS + 60_000 });
+
+/** A redirect to another origin keeps the MCP protocol's own headers and none of the connection's. */
+export const httpFetch = (url: string | URL, init: RequestInit = {}): Promise<Response> =>
+  followChecked(String(url), init, (hop, hopInit) => streamingFetch(hop, { ...hopInit, redirect: "manual" }), [
+    "mcp-protocol-version",
+    "mcp-session-id",
+    "last-event-id",
+  ]);
 
 async function startSession(target: PoolTarget, owner: string, launch: LaunchSpec): Promise<PoolSession> {
   let transport: StdioClientTransport | StreamableHTTPClientTransport;

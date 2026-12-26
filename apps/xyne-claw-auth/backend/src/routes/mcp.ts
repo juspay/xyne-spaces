@@ -1,5 +1,5 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
-import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
+import { alwaysOnTypes, isDeploymentConnector, isOffInOrg } from "../lib/deployment-connectors.js";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { isBotSend } from "../lib/bot-send.js";
 import { errMsg } from "../lib/errors.js";
@@ -1003,12 +1003,14 @@ async function buildMcpResolutionEntries(args: {
   agentSlug: string | undefined;
   spacesAppId: string | undefined;
   sessionAgentTools: SessionAgentToolsContext | null;
+  /** The run's org (resolveSessionAgentOrgId). */
+  orgId: string | undefined;
 }): Promise<{
   entries: ListEntry[];
   automationAppSwap: boolean;
   runCtx: Awaited<ReturnType<typeof import("./webhook.js").getSession>> | null;
 }> {
-  const { userId, sessionId, agentSlug, spacesAppId, sessionAgentTools } = args;
+  const { userId, sessionId, agentSlug, spacesAppId, sessionAgentTools, orgId } = args;
   // User connections + global-fallback servers (servers with allowGlobalFallback
   // = true AND a global cred row, where this user has NO personal connection).
   // Resolve as the union: the user gets to call tools for any server they
@@ -1134,12 +1136,12 @@ async function buildMcpResolutionEntries(args: {
     }
   }
   // Add the global connectors from mcp/extra-connectors.ts that are enabled and available.
-  for (const global of EXTRA_CONNECTORS.globalConnectors) {
-    if (entries.some((e) => e.serverType === global.serverType) || !global.available()) continue;
-    const server = await prisma.mcpServer.findUnique({ where: { type: global.serverType } });
+  for (const serverType of alwaysOnTypes(orgId)) {
+    if (entries.some((e) => e.serverType === serverType)) continue;
+    const server = await prisma.mcpServer.findUnique({ where: { type: serverType } });
     if (!server?.enabled) continue;
-    entries.push({ type: "global", serverType: global.serverType, serverName: server.name, enforcementType: "virtual" });
-    log.info(`[mcp/tools] added virtual ${global.serverType} entry for userId=${userId}`);
+    entries.push({ type: "global", serverType, serverName: server.name, enforcementType: "virtual" });
+    log.info(`[mcp/tools] added virtual ${serverType} entry for userId=${userId}`);
   }
 
   // Slack-surface runs do not require a separately configured MCP
@@ -1178,7 +1180,7 @@ async function buildMcpResolutionEntries(args: {
   }
 
   log.info(`[mcp/tools] final entries=${entries.map((e) => `${e.serverType}:${e.type}`).join(",")}`);
-  return { entries, automationAppSwap, runCtx };
+  return { entries: entries.filter((e) => !isOffInOrg(e.serverType, orgId)), automationAppSwap, runCtx };
 }
 
 interface McpListingContext {
@@ -1236,6 +1238,7 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
     agentSlug,
     spacesAppId,
     sessionAgentTools,
+    orgId: sessionAgentOrgId,
   });
 
   // Servers whose ONLY credentials live on one of the agent's custom
@@ -1298,7 +1301,12 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
   const subagentResultsPromise = Promise.allSettled(
     subagentListingEntries.map(async (entry) => {
       if (!(await resolveConnectorDefinitionForUser(entry.serverType, userId))) return null;
-      const serverTools = await listStoredForRun(sessionId, userId, entry.serverType, entry.serverName, entry.sealed, agentSlug, `subagent:${entry.instanceSlug}`);
+      // The row of a connector the deployment configures holds no credentials: list with the deployment's.
+      const issued = isDeploymentConnector(entry.serverType) ? await loadEffectiveCredentials(userId, entry.serverType, agentSlug, undefined, sessionAgentOrgId) : undefined;
+      if (issued === null) return null;
+      const serverTools = issued
+        ? await listToolsForUser(userId, entry.serverType, entry.serverName, issued.credentials, agentSlug, { cutoff: true, agentOrgId: sessionAgentOrgId })
+        : await listStoredForRun(sessionId, userId, entry.serverType, entry.serverName, entry.sealed, agentSlug, `subagent:${entry.instanceSlug}`);
       return {
         ...serverTools,
         sourceSubagent: { id: entry.subagentDefinitionId, name: entry.subagentName },
@@ -2275,6 +2283,7 @@ router.get("/:sessionId/mcp/tools/search", guard({ who: ["run"] }), async (req: 
       agentSlug,
       spacesAppId,
       sessionAgentTools,
+      orgId,
     });
     const connectedTypes = new Set(entries.map((entry) => entry.serverType));
     const connectors = await visibleConnectors(userId);

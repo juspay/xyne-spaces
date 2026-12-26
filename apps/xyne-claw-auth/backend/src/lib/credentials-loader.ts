@@ -1,6 +1,8 @@
 /**
  * Effective MCP credential resolution. Resolution order (first hit wins):
  *
+ *   -  deployment — a connector the deployment configures (lib/deployment-connectors.ts): its
+ *               settings only, whatever rows exist. Nothing when they are not there for the org.
  *   0. subagent — SubagentMcpConnection, or the subagent's mcpInstanceMap
  *               routing to one agent instance. Only consulted when caller
  *               passes `subagentId` (a call from inside a subagent's run, or
@@ -50,6 +52,8 @@ import { createLogger } from "../logger.js";
 import { SPACES_SESSION_CREDENTIAL_SERVER_TYPES } from "./spaces-session-server-types.js";
 import { getAgentBotAuth } from "./spaces-bot.js";
 import { orgCredentialsFallBack } from "./connector-availability.js";
+import { userOrgId } from "./connector-visibility.js";
+import { isDeploymentConnector } from "./deployment-connectors.js";
 import { isAgentRunUser } from "./agent-owned-run.js";
 const log = createLogger("credentials-loader");
 
@@ -228,6 +232,13 @@ export async function loadEffectiveCredentials(
     return null;
   }
 
+  // A connector the deployment configures: its settings for the run's org, before any stored row.
+  if (isDeploymentConnector(serverType)) {
+    const envCreds = EXTRA_CONNECTORS.envCredentials(serverType, agentOrgId ?? (await userOrgId(userId)));
+    log.info(`[creds-loader] ${serverType} userId=${userId} → ${envCreds ? "global env" : "not configured in this deployment"}`);
+    return envCreds ? { source: "global", connectionId: envCreds.connectionId, credentials: envCreds.credentials, isUserOwned: false } : null;
+  }
+
   // google / microsoft: per-user OAuth connectors, never agent-pinned or global.
   // Short-circuits before the agent/user/global cascade since these creds only
   // ever live on the user's OAuth connection row (the data plane refreshes them).
@@ -378,13 +389,9 @@ export async function loadEffectiveCredentials(
   }
 
   // 1. The runner's own connection, ahead of the agent's pinned one, unless the call names a
-  //    server. Deployment-env connectors never use a user row.
+  //    server.
   const namesServer = instanceFromSubagent || (!!instanceSlug && instanceSlug !== "default");
-  if (
-    agentSlug &&
-    !namesServer &&
-    EXTRA_CONNECTORS.envCredentials(serverType) === undefined
-  ) {
+  if (agentSlug && !namesServer) {
     const own = await ownConnection(userId, serverType);
     if (own) return own;
   }
@@ -456,17 +463,6 @@ export async function loadEffectiveCredentials(
       `[creds-loader] ${serverType} userId=${userId} agent=${agentSlug ?? "(none)"} subagent=${subagentId} instance=${agentInstance} → mapped connection not found`,
     );
     return null;
-  }
-
-  // Connectors whose credentials come from deployment env (mcp/extra-connectors.ts).
-  const envCreds = EXTRA_CONNECTORS.envCredentials(serverType);
-  if (envCreds !== undefined) {
-    if (!envCreds) {
-      log.info(`[creds-loader] ${serverType} userId=${userId} → not configured in this deployment`);
-      return null;
-    }
-    log.info(`[creds-loader] ${serverType} userId=${userId} → global env`);
-    return { source: "global", connectionId: envCreds.connectionId, credentials: envCreds.credentials, isUserOwned: false };
   }
 
   const userConn = await prisma.userMcpConnection.findFirst({

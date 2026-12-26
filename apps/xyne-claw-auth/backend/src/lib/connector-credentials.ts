@@ -12,6 +12,7 @@ import { mcpScopeOf, sealedColumns, type McpCredentialColumns, type McpRowRef } 
 import type { CredentialScope } from "./provider-credential-scope.js";
 import { createLogger } from "../logger.js";
 import { SPACES_SERVERS } from "./spaces-session-server-types.js";
+import { assertConfiguredInOrg } from "./deployment-connectors.js";
 
 const log = createLogger("connector-credentials");
 
@@ -53,8 +54,10 @@ export async function sealTypedConnector(input: {
   const { server, box } = input;
   if (SPACES_SERVERS.has(server.type)) throw badRequest(`${server.name} is always connected.`);
   const scope = await scopeOf(input.ref);
+  assertConfiguredInOrg(server, scope.org);
   const definition = await resolveConnectorDefinition(server.type, scope.org);
   if (!definition) throw badRequest(`Unknown server type: ${server.type}`);
+  if (box && definition.credentialFields.length === 0) throw badRequest(`${server.name} takes no credentials`);
   const required = definition.credentialFields.filter((f) => !f.optional).map((f) => f.name);
   if (required.length > 0 && !box) throw badRequest(`${server.type} requires '${required[0]}'`);
   const { name, params } = definition.healthCheck;
