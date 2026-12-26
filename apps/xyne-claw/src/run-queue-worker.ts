@@ -18,7 +18,7 @@ import {
 import { startRunControlSubscriber } from "./run-control.js";
 import { RUN_TIMED_OUT, maxRunMs, raceRunDeadline } from "./run-deadline.js";
 import { createLogger } from "./logger.js";
-import { isDraining } from "./drain.js";
+import { holdDrain, isDraining } from "./drain.js";
 import { redisConnectionOptions, type RedisConnectionOptions } from "./redis.js";
 import { metric } from "./metrics.js";
 import { isAllowedCallbackUrl } from "./config.js";
@@ -94,7 +94,7 @@ export async function postProgressLabel(payload: InternalRunPayload, toolLabel: 
   }
 }
 
-async function notifyTerminalFailure(job: Job<InternalRunPayload> | undefined, err: Error): Promise<void> {
+async function reportTerminalFailure(job: Job<InternalRunPayload> | undefined, err: Error): Promise<void> {
   if (!job) return;
   const { sessionId, sessionToken, callbackUrl, userId, conversationId, agentSlug, idempotencyKey } = job.data;
   if (!sessionId?.trim() || !sessionToken?.trim() || !callbackUrl) return;
@@ -123,7 +123,7 @@ async function notifyTerminalFailure(job: Job<InternalRunPayload> | undefined, e
   });
 }
 
-async function notifyRunTimeout(job: Job<InternalRunPayload>, limitMs: number): Promise<void> {
+async function reportRunTimeout(job: Job<InternalRunPayload>, limitMs: number): Promise<void> {
   const { sessionId, sessionToken, callbackUrl, userId, conversationId, agentSlug, idempotencyKey } = job.data;
   if (!sessionId?.trim() || !sessionToken?.trim() || !callbackUrl) return;
   if ((await job.getState().catch(() => "unknown")) !== "active") return;
@@ -138,6 +138,10 @@ async function notifyRunTimeout(job: Job<InternalRunPayload>, limitMs: number): 
     error: `run_timed_out: the run did not finish within ${Math.round(limitMs / 60000)} minutes and was stopped — please retry`,
   });
 }
+
+// The drain waits from here on: both look something up before they send.
+const notifyTerminalFailure = (...args: Parameters<typeof reportTerminalFailure>) => holdDrain(() => reportTerminalFailure(...args));
+const notifyRunTimeout = (...args: Parameters<typeof reportRunTimeout>) => holdDrain(() => reportRunTimeout(...args));
 
 /** The job with tokens good for `needSeconds`: its own and its callees' (run-credentials.ts runTokenFor). */
 async function withRunTokens(data: InternalRunPayload, needSeconds: number): Promise<InternalRunPayload> {

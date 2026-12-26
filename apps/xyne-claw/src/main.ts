@@ -20,7 +20,7 @@ import { xorDecideTryRouter } from "./routes/xor-decide-try.js";
 import { litellmModelsRouter } from "./routes/litellm-models.js";
 import { workflowSandboxRouter } from "./routes/workflow-sandbox.js";
 import { startSessionCleanup, flushAllActiveSessions } from "./session-store.js";
-import { beginDraining, isDraining } from "./drain.js";
+import { beginDraining, drained, endDrain, isDraining } from "./drain.js";
 import { RUN_EXECUTION_QUEUE_NAME, markRunQueueDrainPaused, runQueueConcurrency, runQueueConnectionOptions, startRunQueueWorker } from "./run-queue-worker.js";
 import { startLoopWatchdog, stopLoopWatchdog } from "./loop-watchdog.js";
 import { startPressureMetrics } from "./pressure.js";
@@ -126,14 +126,6 @@ const server = app.listen(SERVER.port, () => {
 });
 
 let shuttingDown = false;
-async function waitForActiveRuns(maxMs: number): Promise<"idle" | "timeout"> {
-  const deadline = Date.now() + maxMs;
-  while (getActiveRunCount() > 0 && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-  }
-  return getActiveRunCount() === 0 ? "idle" : "timeout";
-}
-
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -158,11 +150,12 @@ async function shutdown(signal: string): Promise<void> {
   const hardExitMs = DRAIN_TIMEOUT_MS + FATAL_FLUSH_TIMEOUT_MS + 60_000;
   setTimeout(() => process.exit(1), hardExitMs).unref();
 
-  const result = await waitForActiveRuns(DRAIN_TIMEOUT_MS);
-  if (result === "timeout" && getActiveRunCount() > 0) {
+  const allDone = await drained(getActiveRunCount, DRAIN_TIMEOUT_MS);
+  endDrain();
+  if (!allDone) {
     const cancelled = cancelActiveRunsForDrain("DRAIN_TIMEOUT");
     log.warn(`[xyne-claw] Drain deadline reached; cancelled ${cancelled} active run(s).`);
-    await waitForActiveRuns(Math.min(30_000, FATAL_FLUSH_TIMEOUT_MS)).catch(() => "timeout");
+    await drained(getActiveRunCount, Math.min(30_000, FATAL_FLUSH_TIMEOUT_MS)); // the last tries of their results, too
   }
 
   await flushAllActiveSessions(FATAL_FLUSH_TIMEOUT_MS).catch((err) => {
