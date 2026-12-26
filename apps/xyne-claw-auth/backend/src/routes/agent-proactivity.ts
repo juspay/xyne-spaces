@@ -55,6 +55,9 @@ interface DraftBody {
   clawRunAgent?: string;
 }
 
+/** Where Spaces takes a draft (apps/backend services/proactivity/dispatch.ts requestDraft). */
+const DRAFT_CALLBACK_PATH = "/api/internal/proactivity/draft/";
+
 const str = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
 
 /**
@@ -74,9 +77,9 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     res.status(400).json({ success: false, error: "agentSlug, workspaceId, channelId, conversationId, episodeId, task and callbackUrl are required" });
     return;
   }
-  // The draft goes back to the Spaces backend and nowhere else.
-  if (!isInternalCallbackOrigin(callbackUrl)) {
-    res.status(400).json({ success: false, error: "callbackUrl must be an internal origin" });
+  // The draft goes back to the Spaces backend's draft route and nowhere else.
+  if (!isInternalCallbackOrigin(callbackUrl) || !new URL(callbackUrl).pathname.startsWith(DRAFT_CALLBACK_PATH)) {
+    res.status(400).json({ success: false, error: "callbackUrl must be the Spaces draft callback" });
     return;
   }
 

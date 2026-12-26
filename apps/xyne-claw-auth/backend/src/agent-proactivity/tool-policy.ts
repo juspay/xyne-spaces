@@ -151,8 +151,13 @@ export async function checkProactivityCall(input: {
     case "spaces-messages":
     case "spaces-thread-attachments": {
       const conversationId = str(params["conversationId"]);
-      if (!conversationId || !(await inRoom(input.bot, [{ kind: "conversation", id: conversationId }], roomChannelId))) return outOfRoom;
-      return { allow: true, params };
+      if (!conversationId) return outOfRoom;
+      const refs: SpacesScopeRef[] = [{ kind: "conversation", id: conversationId }];
+      // Attachments can also be listed by a ticket's id: that ticket is checked too.
+      const entityId = tool === "spaces-thread-attachments" ? (params["entityId"] ?? "") : "";
+      if (typeof entityId !== "string") return outOfRoom;
+      if (entityId.trim()) refs.push({ kind: "ticket", id: entityId.trim() });
+      return (await inRoom(input.bot, refs, roomChannelId)) ? { allow: true, params } : outOfRoom;
     }
     case "spaces-message-detail": {
       const messageId = str(params["messageId"]);
@@ -160,14 +165,17 @@ export async function checkProactivityCall(input: {
       return { allow: true, params };
     }
     case "spaces-tickets": {
-      const ticketId = str(params["ticketId"]) ?? str(params["xyneId"]);
+      // The tool gets one id, the checked one, or none.
+      const { ticketId: byId, xyneId: byKey, ...rest } = params;
+      if ([byId, byKey].some((id) => id != null && typeof id !== "string")) return outOfRoom;
+      const ticketId = str(byId) ?? str(byKey);
       if (ticketId) {
-        return (await inRoom(input.bot, [{ kind: "ticket", id: ticketId }], roomChannelId)) ? { allow: true, params } : outOfRoom;
+        return (await inRoom(input.bot, [{ kind: "ticket", id: ticketId }], roomChannelId)) ? { allow: true, params: { ...rest, ticketId } } : outOfRoom;
       }
       // A filtered list is limited to one channel, the room unless another public one is named.
       const channelId = str(params["channelId"]) ?? roomChannelId;
       if (!(await inRoom(input.bot, [{ kind: "channel", id: channelId }], roomChannelId))) return outOfRoom;
-      return { allow: true, params: { ...params, channelId } };
+      return { allow: true, params: { ...rest, channelId } };
     }
     default:
       return outOfRoom;

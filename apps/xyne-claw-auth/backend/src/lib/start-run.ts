@@ -1659,8 +1659,9 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
     log.error("[run] Error starting the run:", err);
     started = { ok: false, status: 502, error: "Failed to reach agent service" };
   }
-  // Spaces' note has one live run at a time: this one would hold back its retry.
-  if (!started.ok && prepared && isAgentRunUser(input.body["userId"] as string | undefined)) await cancelDataPlaneRun(prepared.sessionId);
+  // A run that didn't start ends at the data plane too (Spaces' note has one live run at a time: it
+  // would hold back its retry).
+  if (!started.ok && prepared) await cancelDataPlaneRun(prepared.sessionId);
   return started;
 }
 

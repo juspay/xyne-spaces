@@ -709,6 +709,23 @@ describe("run/stream access", () => {
     expect(state.fetchBodies.length).toBeGreaterThan(0);
   });
 
+  it("takes only the turn's own settings from the body, and no provider configs", async () => {
+    const turn = {
+      webSearchEnabled: "true", deepResearchEnabled: "false", answerScope: "messages", answerContext: { sections: [] },
+      SPACES_CONVERSATION_ID: "conv-9", SPACES_CANVAS_ID: "canvas-9", SPACES_CANVAS_VIEW_ACCESS_ID: "view-9",
+    };
+    await post({
+      userId: "user-1", task: "hi", conversationId: "chat-a",
+      agentConfig: { ...turn, toolPermissions: { "xyne-spaces__x": "allow" }, replyFormat: { type: "json" }, sbxGitRepos: ["r"], sdlcContext: {}, XYNE_AI_EXTENDED_URL: "http://x.example" },
+      providerConfigs: { anthropic: { credential: { id: "cred-1" } } },
+    });
+    const [sent] = state.fetchBodies;
+    const config = sent!["agentConfig"] as Record<string, unknown>;
+    expect(config).toMatchObject(turn);
+    for (const key of ["toolPermissions", "replyFormat", "sbxGitRepos", "sdlcContext", "XYNE_AI_EXTENDED_URL"]) expect(config).not.toHaveProperty(key);
+    expect(sent).not.toHaveProperty("providerConfigs");
+  });
+
   it("refuses another person's conversation, in the same org or another, and writes nothing", async () => {
     for (const [principal, conversationId] of [[bob, "chat-a"], [carol, "chat-a"], [bob, "cthreada00000000000000000"], [carol, "cthreada00000000000000000"]] as const) {
       state.principal = principal;

@@ -302,6 +302,11 @@ describe("cancelDataPlaneRun", () => {
     expect(await cancelDataPlaneRun("sess-1")).toBe(true);
     expect(calls.at(-1)).toMatchObject({ path: "/v1/runs/cancel", body: { runId: "run_1" } });
     expect(await cancelDataPlaneRun("unknown")).toBe(false);
+    // With owners, only a run whose token names one of them.
+    const sent = calls.length;
+    expect(await cancelDataPlaneRun("sess-1", ["someone-else"])).toBe(false);
+    expect(calls).toHaveLength(sent);
+    expect(await cancelDataPlaneRun("sess-1", ["alias", scope().userId])).toBe(true);
     vi.unstubAllGlobals();
     fakePlane(500);
     expect(await cancelDataPlaneRun("sess-1")).toBe(false);

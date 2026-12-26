@@ -93,7 +93,7 @@ it("starts an agent's own run with Spaces' note, and says when that note is refu
   expect(await start("spaces-note")).toMatchObject({ ok: false, status: 503 });
 });
 
-it("ends an agent's own run that couldn't be queued, so its retry can start", async () => {
+it("ends a run that couldn't be queued, an agent's own or a person's", async () => {
   m.mint.mockReset().mockReturnValue("token");
   m.prepareDataPlaneRun.mockResolvedValue({ runId: "run-1", task: { ref: "r_1", marker: `⟦ref:r_${"a".repeat(24)}⟧` }, taskMeta: {}, platformCredentialRef: "p", classifierCredentialRef: "c" });
   m.dispatch.mockRejectedValue(new Error("redis down"));
@@ -103,6 +103,6 @@ it("ends an agent's own run that couldn't be queued, so its retry can start", as
   m.cancel.mockClear();
   expect(await start("agent")).toMatchObject({ ok: false, status: 502 });
   expect(m.cancel).toHaveBeenCalledExactlyOnceWith("sess-1");
-  await start("u1");
-  expect(m.cancel).toHaveBeenCalledOnce();
+  expect(await start("u1")).toMatchObject({ ok: false, status: 502 });
+  expect(m.cancel).toHaveBeenCalledTimes(2);
 });

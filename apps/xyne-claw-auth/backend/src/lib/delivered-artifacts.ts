@@ -2,7 +2,8 @@ import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { isAgentRunUser } from "./agent-owned-run.js";
 import { ingestDeliveredArtifact } from "./conversation-artifact-signals.js";
-import { designShareUrl, upsertDesignShare } from "../routes/design-shares.js";
+import { designShareUrl } from "../routes/design-shares.js";
+import { refreshDesignShare } from "./design-share-refresh.js";
 import { setArtifactVersionRef } from "./conversation-artifacts.js";
 import { isWorkspaceDiffMimeType, workspaceDiffRefId } from "./workspace-diff.js";
 
@@ -119,15 +120,15 @@ export async function recordDeliveredArtifacts(
 
   try {
     const title = html.originalFilename.replace(/\.html?$/i, "");
-    const share = await upsertDesignShare({
+    const share = await refreshDesignShare({
       ownerUserId: userId,
       orgId,
       conversationId,
       attachmentId: html.id,
       title,
-      expiresAt: null,
     });
-    const link = designShareUrl(share.sharePath);
+    // No link when the owner closed the share; the new version is still recorded.
+    const link = share.sharePath ? designShareUrl(share.sharePath) : null;
     await ingestDeliveredArtifact(
       { conversationId, userId, orgId, messageId },
       {
@@ -138,6 +139,7 @@ export async function recordDeliveredArtifacts(
         url: link,
       },
     );
+    if (!link) return NO_DESIGN_SHARE;
     log.info(`[delivered-artifacts] design share ready shareId=${share.id} conv=${conversationId}`);
     return { designShareUrl: link, designShareId: share.id };
   } catch (err) {

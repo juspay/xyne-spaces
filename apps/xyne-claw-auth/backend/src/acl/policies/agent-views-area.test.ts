@@ -267,6 +267,17 @@ describe("spaces-target policy", () => {
     expect(await as(unplaced, () => target.channel(unplaced, "chan-c", req()))).toBe(false);
   });
 
+  it("channel: a chat run asks Spaces about the channel it was opened in, as for any other", async () => {
+    state.tables["AgentRun"]!.push(
+      { id: "r3", sessionId: "sess-chat", userId: "user-a", orgId: ORG1, agentSlug: "helper", channelId: "chan-x", triggerSource: "chat" },
+      { id: "r4", sessionId: "sess-chat-in", userId: "user-a", orgId: ORG1, agentSlug: "helper", channelId: "chan-a", triggerSource: "chat" },
+    );
+    const out = runOf("user-a", "helper", "sess-chat");
+    expect(await as(out, () => target.channel(out, "chan-x", req({ agentSlug: "helper" })))).toBe(false);
+    const inIt = runOf("user-a", "helper", "sess-chat-in");
+    expect(await as(inIt, () => target.channel(inIt, "chan-a", req({ agentSlug: "helper" })))).toBe(true);
+  });
+
   it("workspace, for a run: only the one recorded when it started, never its person's current one", async () => {
     // user-a has an active identity in ws-1, and the request names ws-2: neither counts for a run.
     const inWs2 = runOf("user-a", "helper", "sess-a", "ws-2");

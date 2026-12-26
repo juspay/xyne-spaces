@@ -59,7 +59,15 @@ function GrantRow({
   );
 }
 
-export function AgentCallGraphTabV2({ agent }: { agent: Agent }): ReactElement {
+export function AgentCallGraphTabV2({
+  agent,
+  isOwner,
+}: {
+  agent: Agent;
+  isOwner: boolean;
+}): ReactElement {
+  // An admin can decline a request; approving it is the owner's, when there is one.
+  const canApprove = isOwner || !agent.ownerUserId;
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -149,21 +157,23 @@ export function AgentCallGraphTabV2({ agent }: { agent: Agent }): ReactElement {
                 badge={<DelegationStatusBadge status={grant.status} />}
                 actions={
                   <>
-                    <Tooltip content='Approve request' side='top'>
-                      <Button
-                        type='button'
-                        variant='ghost'
-                        size='icon'
-                        aria-label='Approve request'
-                        disabled={busyId !== null}
-                        onClick={() => void decide(grant, true)}
-                        className='size-7 text-muted-foreground hover:text-status-success'
-                        data-track-category='Claw Agents'
-                        data-track-name='ApproveDelegation'
-                      >
-                        <CheckTickCircle className='size-4' />
-                      </Button>
-                    </Tooltip>
+                    {canApprove && (
+                      <Tooltip content='Approve request' side='top'>
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='icon'
+                          aria-label='Approve request'
+                          disabled={busyId !== null}
+                          onClick={() => void decide(grant, true)}
+                          className='size-7 text-muted-foreground hover:text-status-success'
+                          data-track-category='Claw Agents'
+                          data-track-name='ApproveDelegation'
+                        >
+                          <CheckTickCircle className='size-4' />
+                        </Button>
+                      </Tooltip>
+                    )}
 
                     <Tooltip content='Decline request' side='top'>
                       <Button

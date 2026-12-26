@@ -6,14 +6,13 @@
  * while later updates move head, exactly as the dashboard's Publish button
  * behaves; publishing again is how a newer build reaches everyone else.
  *
- * Owner only — enforced by claw-auth's publish route, which this calls as the
- * run's user. A write tool, so the runtime asks the user before it runs:
- * publishing makes something visible to every colleague in the workspace.
+ * A write tool, so the runtime asks the user first: publishing makes something
+ * visible to every colleague in the workspace. claw-auth publishes on their
+ * approval, for the app's owner only (lib/artifact-app-apply.ts).
  */
 
-import type { ToolDefinition, ToolExecutionContext } from "../types.js";
+import type { ToolDefinition } from "../types.js";
 import { REACT_ARTIFACT_CONFIG_SCHEMA } from "./tools.js";
-import { parseAppId, publishAppHead } from "./appApi.js";
 
 export const publishArtifactAppTool: ToolDefinition = {
   slug: "publish-app",
@@ -37,22 +36,6 @@ export const publishArtifactAppTool: ToolDefinition = {
     },
     required: ["appId"],
   },
-  execute: async (
-    params: Record<string, unknown>,
-    context?: ToolExecutionContext,
-  ): Promise<string> => {
-    const appId = parseAppId(params["appId"]);
-    if (!appId) {
-      return "Error: `appId` is required — the id from a create-app result, or of an app the user attached.";
-    }
-
-    const result = await publishAppHead(appId, context);
-    if (!result.ok) return `Error: ${result.error}`;
-
-    const { title, versionNumber } = result.value;
-    return (
-      `Published "${title}" (version ${versionNumber}) to the workspace. Everyone in it can now ` +
-      "open the app. Later updates stay private until it is published again."
-    );
-  },
+  execute: async () =>
+    "publish-app is an approval-gated write tool: the user will receive an Approve/Decline card. The app is only published after they approve.",
 };

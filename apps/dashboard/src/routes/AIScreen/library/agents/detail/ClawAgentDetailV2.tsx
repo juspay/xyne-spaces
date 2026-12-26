@@ -286,7 +286,7 @@ const ClawAgentDetailV2 = (): ReactElement => {
             ) : tab === 'people' ? (
               <AgentPeopleTabV2 agent={agent} actions={actions} />
             ) : tab === 'call-graph' && canManageDelegation ? (
-              <AgentCallGraphTabV2 agent={agent} />
+              <AgentCallGraphTabV2 agent={agent} isOwner={actions.isOwner} />
             ) : (
               <AgentActivityTabV2
                 agent={agent}
