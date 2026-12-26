@@ -18,10 +18,11 @@ import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { isListedHttpHost, type LaunchPolicy } from "xyne-claw-mcp-common/launch-policy";
 import { connectionFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import type { LaunchSpec } from "xyne-claw-shared/mcp/protocol";
+import { numberSetting } from "./number-setting.js";
 
-const MAX_CONCURRENT_PER_SESSION = Number(process.env["BITBUCKET_MAX_CONCURRENCY"] ?? 2);
-const MIN_INTERVAL_MS = Number(process.env["BITBUCKET_MIN_INTERVAL_MS"] ?? 300);
-const MAX_RETRIES = Number(process.env["BITBUCKET_MAX_RETRIES"] ?? 3);
+const MAX_CONCURRENT_PER_SESSION = numberSetting("BITBUCKET_MAX_CONCURRENCY", 2);
+const MIN_INTERVAL_MS = numberSetting("BITBUCKET_MIN_INTERVAL_MS", 300, 0);
+const MAX_RETRIES = numberSetting("BITBUCKET_MAX_RETRIES", 3, 0);
 const PROBE_TIMEOUT_MS = 8_000;
 
 interface Gate {

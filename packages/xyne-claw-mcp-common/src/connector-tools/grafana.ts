@@ -1,5 +1,6 @@
 import type { Citation } from "xyne-claw-shared";
 import { safeFetch } from "xyne-claw-shared/mcp/safe-fetch";
+import { errorStart } from "./error-start.js";
 
 // Grafana tool handlers; the listings are GRAFANA_CUSTOM_TOOLS in xyne-claw-shared/mcp/connector-tools/grafana.
 
@@ -18,6 +19,12 @@ async function grafanaFetch(baseUrl: string, token: string, path: string, option
     },
     signal: AbortSignal.timeout(60_000),
   });
+}
+
+/** A failed reply as an error: its status and the start of its body, without the token. */
+async function grafanaError(res: Response, token: string): Promise<Error> {
+  const body = await res.text().catch(() => "");
+  return new Error(`Grafana returned ${res.status}: ${errorStart(body, [token])}`);
 }
 
 async function resolveDatasourceByProxyId(
@@ -219,7 +226,7 @@ export async function handleGrafanaQueryLogs(
   if (end) searchParams.set("end", end);
 
   const res = await grafanaFetch(baseUrl, token, `/api/datasources/proxy/8/select/logsql/query?${searchParams.toString()}`);
-  if (!res.ok) throw new Error(`Grafana returned ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
+  if (!res.ok) throw await grafanaError(res, token);
 
   const text = await res.text();
   const lines = text.trim().split("\n").filter(Boolean);
@@ -283,7 +290,7 @@ export async function handleGrafanaListMetrics(
   const filter = params["filter"] as string | undefined;
 
   const res = await grafanaFetch(baseUrl, token, "/api/datasources/proxy/7/api/v1/label/__name__/values");
-  if (!res.ok) throw new Error(`Grafana returned ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
+  if (!res.ok) throw await grafanaError(res, token);
 
   const data = (await res.json()) as { data?: string[] };
   let metrics = data.data ?? [];
@@ -327,7 +334,7 @@ export async function handleGrafanaQueryMetrics(
   }
 
   const res = await grafanaFetch(baseUrl, token, path);
-  if (!res.ok) throw new Error(`Grafana returned ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
+  if (!res.ok) throw await grafanaError(res, token);
 
   const data = (await res.json()) as {
     data?: {
@@ -373,6 +380,65 @@ export async function handleGrafanaQueryMetrics(
   return okCited(prefixChunk(1, output), citations);
 }
 
+// Statements that write, also inside a WITH or after a SELECT with no ";" between them (T-SQL). In a
+// name they are no statement: phase2update.
+const WRITE_WORD = /(?<![a-z_]\d{0,30})(?:INSERT|UPDATE|DELETE|MERGE|INTO|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE|ATTACH|DETACH|OPTIMIZE|EXEC|EXECUTE|DBCC|SHUTDOWN)\b/i;
+
+/** What a write statement or function looks like, for a text: a function can run it, or the text may be none to this database. */
+const WRITE_PHRASE = new RegExp(
+  "(?<![a-z_]\\d{0,30})(?:" +
+    [
+      "DELETE\\s+(?:[^\\s;']+\\s+){0,3}(?:FROM|WHERE)\\b",
+      "(?:INSERT|REPLACE)\\s+(?:[a-z_]+\\s+){0,3}INTO\\b",
+      "INSERT\\s+[^\\s;'(]+\\s*(?:\\([^)]{0,1000}\\)\\s*)?(?:VALUES|SELECT|DEFAULT|SET)\\b",
+      "UPDATE\\s[^;]{1,1000}?\\bSET\\s[^;]{1,200}?=",
+      "MERGE\\s+(?:INTO\\b|(?:[^\\s;']+\\s+){1,4}USING\\b)",
+      "INTO\\s+(?:OUTFILE\\b|DUMPFILE\\b|[^\\s;']+\\s+FROM\\b)",
+      "(?:DROP|ALTER|CREATE|TRUNCATE|ATTACH|DETACH|OPTIMIZE)\\s+(?:[a-z]+\\s+){0,3}(?:TABLE|VIEW|INDEX|DATABASE|SCHEMA|USER|ROLE|LOGIN|FUNCTION|PROCEDURE|PROC|SEQUENCE|TRIGGER|EVENT|EXTENSION|TYPE|DOMAIN|DICTIONARY|POLICY|SERVER|SYSTEM|TABLESPACE|PUBLICATION|SUBSCRIPTION|MODEL)\\s+[^\\s']",
+      "(?:GRANT|REVOKE)\\s[\\w\\s,()*]{1,300}?\\s(?:ON|TO|FROM)\\s",
+      "COPY\\s+[^;']{1,1000}?\\s(?:TO|FROM)\\s+(?:PROGRAM\\b|STDIN\\b|STDOUT\\b|')",
+      "CALL\\s+[\\w.\"`]+\\(",
+      "EXEC(?:UTE)?\\s*(?:\\(|\\s(?:IMMEDIATE|[sx]p_\\w+)\\b)",
+      "(?:DELETE|TRUNCATE|EXEC|EXECUTE)\\s+[\\w.\"`[\\]]+\\s*$",
+      // A comment where the next word would be.
+      "(?:INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE|ATTACH|DETACH|OPTIMIZE)\\s*(?:/\\*|--|#[^\\n]{0,200}\\n)",
+      // Functions that write, run other SQL or act on the server.
+      "(?:nextval|setval|set_config|lo_(?:import|export|unlink|put|creat|create|from_bytea)|lowrite|dblink\\w*|query_to_xml\\w*|openrowset|openquery|opendatasource" +
+        "|pg_(?:terminate|cancel|reload|rotate|switch|create|drop|promote|logical|notify)\\w*)[\"`\\]]?\\s*\\(",
+    ].join("|") +
+    // A text that is a TRUNCATE, and MySQL's comment that runs.
+    ")|['\"$]\\s*TRUNCATE\\s+[\\w.]+\\s*['\"$;]|/\\*M?!",
+  "i",
+);
+
+const QUOTED = /'[^']*'|"[^"]*"/g;
+/**
+ * What the databases read differently around a quote: a backslash, a comment, a $tag$, a [name] or
+ * `name`, three quotes in a row, a curly quote, a prefix such as E'' or q''.
+ */
+const QUOTES_DIFFER = /\\|--|\/\*|\/\/|#|\$[^\0-\x20$]*\$|\[|`|'''|"""|[\u2018\u2019\u201c\u201d]|(?<![a-z0-9_])n?[eq]'/i;
+
+/** A statement without what is in quotes, or null when where a quote ends depends on the database. */
+function withoutQuoted(sql: string): string | null {
+  if (!/['"]/.test(sql)) return sql;
+  const rest = sql.replace(QUOTED, " ? ");
+  return QUOTES_DIFFER.test(sql) || /['"]/.test(rest) ? null : rest;
+}
+
+/** Why a statement isn't sent, or null: one SELECT or WITH is. What it may do is up to the datasource's own database user. */
+export function sqlRefusal(sql: string): string | null {
+  if (!/^(SELECT|WITH)\b/i.test(sql)) return "Only SELECT (or WITH ... SELECT) queries are allowed.";
+  // A last ";" may have a comment of one line behind it.
+  const statement = sql.replace(/;\s{0,20}--[^\r\n]{0,200}$/, ";");
+  const plain = withoutQuoted(statement);
+  const found = (plain === null ? null : WRITE_WORD.exec(plain)) ?? WRITE_PHRASE.exec(sql);
+  if (found) return `"${found[0].trim().slice(0, 60)}" is not allowed, inside quotes either: only statements that read are sent.`;
+  // Nothing but blanks after a ";". Where quotes aren't clear, one right before a quote is text (`';'`).
+  const next = (plain === null ? /;(?!')([^]*)$/ : /;([^]*)$/).exec(plain ?? statement)?.[1] ?? "";
+  if (!/[^;\s]/.test(next)) return null;
+  return `Send one statement: nothing may follow a semicolon.${plain === null ? " In a statement with a comment, a backslash, a bracket or a special quote, one inside quotes counts too." : ""}`;
+}
+
 export async function handleGrafanaQueryDatabase(
   credentials: Record<string, unknown>,
   params: Record<string, unknown>,
@@ -388,10 +454,8 @@ export async function handleGrafanaQueryDatabase(
   if (!datasourceUid || !datasourceType) {
     return { content: "Error: datasourceUid and datasourceType are required. Call list_datasources first to discover them." };
   }
-  if (!/^(SELECT|WITH)\b/i.test(sql)) return { content: "Error: Only SELECT (or WITH ... SELECT) queries are allowed." };
-  if (/\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE|ATTACH|DETACH|OPTIMIZE)\b/i.test(sql)) {
-    return { content: "Error: Write/DDL operations are not allowed." };
-  }
+  const refusal = sqlRefusal(sql);
+  if (refusal) return { content: `Error: ${refusal}` };
 
   const res = await grafanaFetch(baseUrl, token, "/api/ds/query", {
     method: "POST",
@@ -407,7 +471,7 @@ export async function handleGrafanaQueryDatabase(
     }),
   });
 
-  if (!res.ok) throw new Error(`Grafana returned ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
+  if (!res.ok) throw await grafanaError(res, token);
 
   const data = (await res.json()) as {
     results?: Record<string, { frames?: Array<{ schema?: { fields?: Array<{ name: string }> }; data?: { values?: unknown[][] } }> }>;

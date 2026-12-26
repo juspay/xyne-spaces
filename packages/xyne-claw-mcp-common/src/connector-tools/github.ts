@@ -2,6 +2,7 @@ import type { Citation } from "xyne-claw-shared";
 import { prefixChunk } from "./grafana.js";
 import { pathSegment } from "xyne-claw-shared/mcp/url-path";
 import { safeFetch } from "xyne-claw-shared/mcp/safe-fetch";
+import { errorStart } from "./error-start.js";
 
 // GitHub tool handlers; the listings are GITHUB_CUSTOM_TOOLS in xyne-claw-shared/mcp/connector-tools/github.
 
@@ -147,7 +148,7 @@ export async function handleUploadPrAttachment(
   }
   if (!lookupRes.ok) {
     const errText = await lookupRes.text().catch(() => "");
-    throw new Error(`GitHub repo lookup failed (${lookupRes.status}): ${errText.slice(0, 300)}`);
+    throw new Error(`GitHub repo lookup failed (${lookupRes.status}): ${errorStart(errText, [token])}`);
   }
   const repositoryId = Number(((await lookupRes.json()) as { id?: unknown }).id);
   if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0) {
@@ -173,7 +174,7 @@ export async function handleUploadPrAttachment(
   }
   if (!uploadRes.ok) {
     const errText = await uploadRes.text().catch(() => "");
-    throw new Error(`GitHub attachment upload failed (${uploadRes.status}): ${errText.slice(0, 300)}`);
+    throw new Error(`GitHub attachment upload failed (${uploadRes.status}): ${errorStart(errText, [token])}`);
   }
   const assetUrl = ((await uploadRes.json().catch(() => null)) as { url?: unknown } | null)?.url;
   if (typeof assetUrl !== "string" || !assetUrl.startsWith("https://")) {
@@ -217,7 +218,7 @@ export async function handleUploadPrAttachment(
     return {
       content: prefixChunk(
         1,
-        `Uploaded ${fileName}: ${assetUrl}\n(Warning: could not comment on #${prNumber} — HTTP ${commentRes.status}: ${errText.slice(0, 200)}. Add it manually:)\n\n${markdown}`,
+        `Uploaded ${fileName}: ${assetUrl}\n(Warning: could not comment on #${prNumber} — HTTP ${commentRes.status}: ${errorStart(errText, [token], 200)}. Add it manually:)\n\n${markdown}`,
       ),
       citations,
     };

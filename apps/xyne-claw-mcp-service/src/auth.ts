@@ -82,6 +82,14 @@ export function callerKeysFromEnv(env: NodeJS.ProcessEnv = process.env): Map<str
   return out;
 }
 
+/** An assertion whose signature and claims hold, before its body was read. */
+export interface CheckedAssertion {
+  caller: string;
+  bodyHash: unknown;
+  jti: string;
+  exp: number;
+}
+
 export class AssertionVerifier {
   constructor(
     private readonly callers: Map<string, Map<string, KeyObject>>,
@@ -96,11 +104,8 @@ export class AssertionVerifier {
     return [...this.callers.keys()];
   }
 
-  async verify(
-    raw: unknown,
-    req: { method: string; path: string; body: Buffer | string },
-    now = Math.floor(Date.now() / 1000),
-  ): Promise<{ caller: string } | AssertionError> {
+  /** All that can be checked before the body is read. */
+  check(raw: unknown, req: { method: string; path: string }, now = Math.floor(Date.now() / 1000)): CheckedAssertion | AssertionError {
     if (typeof raw !== "string" || !raw.trim()) return "missing";
     const parts = raw.trim().split(".");
     if (parts.length !== 3 || !parts[2]) return "malformed";
@@ -130,10 +135,17 @@ export class AssertionVerifier {
     if (payload["htm"] !== req.method.toUpperCase() || payload["htu"] !== req.path.split("?")[0]) {
       return "not-bound-to-request";
     }
-    if (payload["bh"] !== bodyHash(req.body)) return "body-mismatch";
     const jti = payload["jti"];
     if (typeof jti !== "string" || !jti) return "malformed";
-    const claim = await this.claimOnce(jti, JTI_TTL_MS);
-    return claim === "fresh" ? { caller: iss } : claim;
+    return { caller: iss, bodyHash: payload["bh"], jti, exp };
+  }
+
+  /** Takes a checked assertion for its body, once. Null when it is taken. */
+  async take(assertion: CheckedAssertion, body: Buffer, now = Math.floor(Date.now() / 1000)): Promise<AssertionError | null> {
+    // Again: the body may have taken a while, and a used id is remembered only so long.
+    if (assertion.exp < now - CLOCK_SKEW_SECONDS) return "expired";
+    if (assertion.bodyHash !== bodyHash(body)) return "body-mismatch";
+    const claim = await this.claimOnce(assertion.jti, JTI_TTL_MS);
+    return claim === "fresh" ? null : claim;
   }
 }

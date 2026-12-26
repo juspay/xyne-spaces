@@ -16,6 +16,7 @@ import {
   CallToolRequestSchema,
   type CallToolResult,
 } from "@modelcontextprotocol/sdk/types.js";
+import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { tools, type JenkinsConfig } from "./jenkins-tools.js";
 
 const username = process.env["JENKINS_USERNAME"];
@@ -54,7 +55,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
   if (!tool) {
     return { content: [{ type: "text", text: `Unknown tool: ${name}` }], isError: true };
   }
-  return tool.handler(args ?? {}, { config });
+  try {
+    return await tool.handler(args ?? {}, { config });
+  } catch (err) {
+    return { content: [{ type: "text", text: errMsg(err) }], isError: true };
+  }
 });
 
 const transport = new StdioServerTransport();

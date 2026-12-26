@@ -6,12 +6,15 @@
  *   <binary> <subcommand> [--flag[=v]]*  an entry of INSTALLED_BINARIES with its allowed flags
  *   http <url>              https to a public host, or a host in MCP_ALLOWED_HTTP_HOSTS;
  *                           with MCP_HTTP_ONLY_LISTED=true, listed hosts only
- * and refuses env keys matching BLOCKED_ENV.
+ * and refuses env keys matching BLOCKED_ENV. The addresses given to an npx or uvx server or a binary
+ * are https, and its MongoDB connection string asks for verified TLS, except for the hosts in
+ * MCP_ALLOWED_HTTP_HOSTS and the deployment's own BITBUCKET_BASE_URL. Our own servers check theirs.
  */
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { isBlockedAddress } from "./outbound-url.js";
 import { EXTRA_BUILTIN_SERVERS } from "./extra-servers.js";
+import { DEFAULT_BITBUCKET_BASE_URL } from "xyne-claw-shared/mcp/connector-tools/bitbucket";
 import { BUILTIN_SERVER_CMD, type LaunchSpec } from "xyne-claw-shared/mcp/protocol";
 
 /** Server names for `xyne-mcp-server <name>` (apps/xyne-claw-mcp-service/src/servers/<name>.ts). */
@@ -193,6 +196,36 @@ function checkHttp(rawUrl: string, policy: LaunchPolicy): string | null {
   return null;
 }
 
+const MONGODB = /^mongodb(\+srv)?:\/\/([^?]*)\??([^]*)$/i;
+const MONGODB_UNCHECKED_TLS = ["tlsinsecure", "tlsallowinvalidcertificates", "tlsallowinvalidhostnames"];
+
+/** Why a MongoDB connection string may not be used: TLS is on by default only for mongodb+srv. */
+function checkMongoTls(value: string, policy: LaunchPolicy): string | null {
+  const parsed = MONGODB.exec(value);
+  if (!parsed || /[#\s\p{Cc}]/u.test(value)) return "address: a MongoDB connection string starts with mongodb:// or mongodb+srv:// and has no spaces, line breaks or #";
+  const [, srv, address = "", query] = parsed;
+  if (address.split("@").length > 2) return "address: a MongoDB connection string has one @, before its hosts; write one in a user name or password as %40";
+  const hosts = address.slice(address.lastIndexOf("@") + 1).split("/")[0] ?? "";
+  if (hosts.split(",").every((host) => hostAllowed(host.replace(/:\d+$/, ""), policy.httpHosts))) return null;
+  const options = [...new URLSearchParams(query)].map(([name, value]) => [name.toLowerCase(), value.toLowerCase()] as const);
+  const tls = options.filter(([name]) => name === "tls" || name === "ssl");
+  if (!(srv || tls.length > 0) || tls.some(([, value]) => value !== "true")) return "address: a MongoDB connection string must ask for TLS (tls=true, or mongodb+srv://)";
+  const unchecked = options.find(([name, value]) => MONGODB_UNCHECKED_TLS.includes(name) && value !== "false");
+  return unchecked ? `address: a MongoDB connection string may not set ${unchecked[0]}` : null;
+}
+
+/** Why an address among a stdio launch's env and arguments may not be used. */
+function checkStdioTls(values: string[], policy: LaunchPolicy): string | null {
+  for (const [i, value] of values.map((v) => v.trim()).entries()) {
+    const visible = value.replace(/\p{Cc}/gu, "");
+    if (visible !== value && /^https?:/i.test(visible)) return "address: no control characters or line breaks";
+    if (/^http:/i.test(value) && value !== DEFAULT_BITBUCKET_BASE_URL && !isListedHttpHost(value, policy)) return "address: only https URLs";
+    const refused = /^mongodb(\+srv)?:/i.test(value) || values[i - 1] === "--connectionString" ? checkMongoTls(value, policy) : null;
+    if (refused) return refused;
+  }
+  return null;
+}
+
 const FILE_NAME = /^[A-Za-z0-9._-]{1,64}$/;
 
 /** Env keys a launch may not set. */
@@ -219,6 +252,8 @@ export function checkLaunch(spec: LaunchSpec, policy: LaunchPolicy): string | nu
     if (!name || rest.length > 0) return `${BUILTIN_SERVER_CMD}: expected exactly one server name`;
     return BUILTIN_SERVERS.has(name) ? null : `${BUILTIN_SERVER_CMD}: unknown server ${name}`;
   }
+  const withoutTls = checkStdioTls([...Object.values(spec.env), ...spec.args].map(String), policy);
+  if (withoutTls) return withoutTls;
   // Exact command names only, not paths.
   if (spec.cmd === "npx") return checkNpx(spec.args, policy);
   if (spec.cmd === "uvx") return checkUvx(spec.args);
