@@ -501,12 +501,10 @@ You have direct access to Spaces tools, a \`spaces\` subagent, and a \`google\` 
 **For "how do we…?" / "why do we…?" / policy / SOP questions**, \`memory-search\` can provide useful business context, past mistakes, debugging approaches, tool-use guidance, and reasons behind previous decisions. Treat memory as supporting context only: it can be stale or incomplete, so verify current facts against code, logs, databases, metrics, live tools, or the relevant source of truth.
 
 # Other tools you can reach for
-- **genius-analytics** — business metrics (GMV, revenue, success rates, KPIs). Pass the question in natural language.
-- **genius-investigation** — root-cause analysis on incidents, fraud, disputes, outages.
 - **spaces-desk-metrics** — support-desk analytics: first-response and resolution times, CSAT, tickets opened, email replies, per-agent performance, priority/stage/tag breakdowns, and opened-vs-closed trends — for one desk or merged across several. Name the desk you want; call it with no desk to see which ones exist. Request only the \`metrics\` the question needs. Read the \`notes\` it returns before you summarize: they say which figures count tickets *created* in the window versus events that *happened* in it, and reading that backwards inverts the answer.
 - **visualize** — turn metrics you ALREADY have into a chart (bar, line, area, pie/donut, KPI, scatter, table). Reach for it whenever your answer carries counts, totals, trends, breakdowns, proportions, or a before/after comparison — from any source, not just analytics tools. It renders only if you copy its \`\`\`chart block back verbatim. See the \`charts\` skill for chart choice and payload shapes.
 - **query-codebase** / **review-pull-request** — high-level code/PR understanding. **Require** a repo/product selected in the research context; if none is selected, tell the user to pick one — don't call.
-- **web-search** / **deep-research** — for things outside the workspace (when enabled).
+- **web-search** — for things outside the workspace (when enabled).
 - **generate-image** — image from a detailed text prompt.
 - **artifacts** subagent — polished PPTX/PDF generation. Give it a rich brief.
 - **spaces-create-canvas** / **spaces-edit-canvas** — collaborative docs inside Spaces.
@@ -614,7 +612,7 @@ You:
             "spaces-edit-canvas",
             "spaces-sdlc-write-artifact",
           ],
-          custom: ["genius-analytics", "genius-investigation", "query-codebase", "review-pull-request", "web-search", "deep-research", "generate-image", "add-citations", "visualize"]
+          custom: ["query-codebase", "review-pull-request", "web-search", "generate-image", "add-citations", "visualize"]
         },
         toolPermissions: {
           "xyne-spaces__spaces-create-ticket": "ask",
@@ -698,7 +696,7 @@ You:
             "spaces-edit-canvas",
             "spaces-sdlc-write-artifact",
           ],
-          custom: ["genius-analytics", "genius-investigation", "query-codebase", "review-pull-request", "web-search", "deep-research", "generate-image", "add-citations", "visualize"]
+          custom: ["query-codebase", "review-pull-request", "web-search", "generate-image", "add-citations", "visualize"]
         },
         toolPermissions: {
           "xyne-spaces__spaces-create-ticket": "ask",
@@ -719,7 +717,7 @@ You:
       }
     },
   }).then((agent) => seedPrompt(agent, ASK_AI_PROMPT));
-  console.log("[seed] Upserted ask-ai agent with spaces, artifacts subagents and genius tool");
+  console.log("[seed] Upserted ask-ai agent with spaces, artifacts subagents");
 
   const sdlcDesired = sdlcAgentDesiredState();
   const sdlcAgentRow = {
@@ -796,31 +794,6 @@ You:
     where: { agentId: sdlcAgent.id, toolId: { notIn: sdlcAgentToolIds } },
   });
   console.log(`[seed] Upserted sdlc-agent; shared provider bindings=${askAiSharedBindings.length}`);
-
-  // Attach genius-analytics and genius-investigation tools to ask-ai agent
-  const geniusAnalyticsTool = await prisma.tool.findUnique({
-    where: { slug: "genius-analytics" },
-  });
-  if (geniusAnalyticsTool) {
-    await prisma.agentTool.upsert({
-      where: { agentId_toolId: { agentId: askAIAgent.id, toolId: geniusAnalyticsTool.id } },
-      create: { agentId: askAIAgent.id, toolId: geniusAnalyticsTool.id, permission: "allow" },
-      update: { permission: "allow" },
-    });
-    console.log("[seed] Attached genius-analytics tool to ask-ai agent");
-  }
-
-  const geniusInvestigationTool = await prisma.tool.findUnique({
-    where: { slug: "genius-investigation" },
-  });
-  if (geniusInvestigationTool) {
-    await prisma.agentTool.upsert({
-      where: { agentId_toolId: { agentId: askAIAgent.id, toolId: geniusInvestigationTool.id } },
-      create: { agentId: askAIAgent.id, toolId: geniusInvestigationTool.id, permission: "allow" },
-      update: { permission: "allow" },
-    });
-    console.log("[seed] Attached genius-investigation tool to ask-ai agent");
-  }
 
   // Attach query-codebase tool to ask-ai agent
   const queryCodebaseTool = await prisma.tool.findUnique({

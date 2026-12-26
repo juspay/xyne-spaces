@@ -172,8 +172,6 @@ const XyneAIRequestSchemaV2 = z.object({
   create_canvas_enabled: z.boolean().optional().default(false),
   webSearchEnabled: z.boolean().optional().default(false),
   web_search_enabled: z.boolean().optional().default(false),
-  deepResearchEnabled: z.boolean().optional().default(false),
-  deep_research_enabled: z.boolean().optional().default(false),
   // Single search + single answer pass instead of the full agentic tool
   // loop — see xyne-claw-auth's run-stream.ts POST / instant branch. Single
   // word, so camelCase and snake_case are identical — no dual key needed
@@ -338,7 +336,8 @@ export class XyneAIControllerV2 {
    */
   getConfig = controller(api.xyneAi.config, async () => ({
     webSearchAccessible: config.xyneAiExtended.url ? true : false,
-    deepResearchAccessible: config.xyneAiExtended.url ? true : false,
+    // Always false: older dashboard and mobile builds still read it.
+    deepResearchAccessible: false,
     version: 'v2' as const,
     v2Enabled: true as const,
   }));
@@ -375,8 +374,6 @@ export class XyneAIControllerV2 {
       create_canvas_enabled: createCanvasEnabledSC,
       webSearchEnabled: webSearchEnabledCC,
       web_search_enabled: webSearchEnabledSC,
-      deepResearchEnabled: deepResearchEnabledCC,
-      deep_research_enabled: deepResearchEnabledSC,
       instant,
       thinkingLevel,
       speed,
@@ -430,7 +427,6 @@ export class XyneAIControllerV2 {
     const effectiveAttachedContext = attachedContext || attached_context;
     const createCanvasEnabled = createCanvasEnabledCC || createCanvasEnabledSC;
     const webSearchEnabled = webSearchEnabledCC || webSearchEnabledSC;
-    const deepResearchEnabled = deepResearchEnabledCC || deepResearchEnabledSC;
 
     // Snake-case fallback for IDs sent by Web Worker
     const effectiveCanvasIds = canvasIds?.length ? canvasIds : canvas_ids;
@@ -660,7 +656,6 @@ export class XyneAIControllerV2 {
             attachments,
             messageAttachmentIds,
             webSearchEnabled,
-            deepResearchEnabled,
             instant,
             // cmd+K: claw's answer-context searches for the tab the answer is shown on, run here as the user.
             ...(cmdkAnswerContext && { answerScope: cmdkAnswerContext.scope, answerContext: cmdkAnswerContext }),

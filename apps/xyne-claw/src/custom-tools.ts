@@ -239,7 +239,7 @@ export function loadCustomTools(
     // open palette is allowed to reconsider.
     let selected = true;
     if (ct.source === "custom:research-agent") selected = agentSlug === "research-agent" || agentSlug === "ask-ai" || hasResearchAgentSelected;
-    // web-search / deep-research are unrestricted — any agent gets them.
+    // web-search is unrestricted — any agent gets it.
     // Removed the prior agentSlug + config-flag gate per request.
     else if (ct.source === "custom:generate-image") selected = agentSlug === "ask-ai" || forcedCustom.has(ct.slug);
     else if (ct.source === "custom:sandbox") selected = hasSandboxSelected;

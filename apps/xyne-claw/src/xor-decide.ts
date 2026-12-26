@@ -173,7 +173,7 @@ export async function decideBatch(input: {
 }
 
 /**
- * Jev for web-search's and deep-research's egress checks (webfetch's is judgeWebEgressInRun).
+ * Jev for web-search's egress check (webfetch's is judgeWebEgressInRun).
  * With XYNE_COLLEAGUE_CALL_XOR_API_KEY xor is called directly with that key,
  * else on the usual path. Null (fail open) when xor is off or did not answer.
  */

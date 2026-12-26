@@ -595,7 +595,6 @@ publicRouter.post(
       subagentProviders,
       researchContext,
       webSearchEnabled,
-      deepResearchEnabled,
       /** Per-message provider fast mode (Spaces composer ⚡ toggle). Overrides
        *  the agent's modelSettings.speed for THIS run only; absent = agent
        *  default. Invalid values are ignored rather than 400d — this route is
@@ -1633,7 +1632,6 @@ publicRouter.post(
       subagentProviders,
       researchContext,
       webSearchEnabled,
-      deepResearchEnabled,
       agentConfig: withAiScreenPresentationTools(
         enrichedAgentConfig,
         (agentRow.config as Record<string, unknown> | null)?.["tools"],
