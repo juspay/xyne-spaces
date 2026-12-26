@@ -19,7 +19,7 @@ import { createLogger } from "./logger.js";
 import { withUsageScope } from "./llm-usage.js";
 import { pinRunSessionToken } from "./run-credentials.js";
 import { holdRunScopeToken } from "./run-encryption-scope.js";
-import { isSafeId, isSafeObjectKey } from "./safe-id.js";
+import { isSafeId, isSafeObjectKey, isSessionOf } from "./safe-id.js";
 import { finishedResult, type MarkerRun } from "./result-marker.js";
 import { runMemoryBankId } from "./memory-search.js";
 
@@ -273,7 +273,7 @@ export async function executeRunFromPayload(
   const unsafe = ([[isSafeId, sessionId, conversationId, agentSlug], [isSafeObjectKey, idempotencyKey]] as const).some(
     ([isSafe, ...ids]) => ids.some((id) => id !== undefined && id !== null && !(typeof id === "string" && isSafe(id))),
   );
-  if (unsafe) {
+  if (unsafe || (piSessionConversationId !== undefined && !isSessionOf(conversationId, piSessionConversationId))) {
     clog.error(`[run-execution] refusing run: one of its ids has an unsafe format`);
     return "failed";
   }

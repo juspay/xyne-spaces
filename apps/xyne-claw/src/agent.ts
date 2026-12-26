@@ -1994,7 +1994,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   }
 
   // NOTE: regenerate is now handled entirely by claw-auth's /clone-session
-  // call with mode="beforeLastUser" BEFORE this run dispatches. The cloned
+  // call BEFORE this run dispatches. The cloned
   // JSONL ends just before the user message being replayed, so PI's normal
   // appendUserMessage(task) on the next turn lands the replayed user entry
   // in the right place — no second append, no re-anchoring needed.

@@ -24,8 +24,8 @@ import { indexObjectName, listRunDirs, packRun, packedRunObjectName, readRun, ru
 import { metric } from "./metrics.js";
 
 import { createLogger } from "./logger.js";
-import { branchSealedSession, currentTranscript, hasSealedSession, readSealedLines, SEALED_SESSION_EXT } from "./sealed-session.js";
-import { findSealedSessionFiles, resealSessionDir } from "./sealed-transfer.js";
+import { branchSealedSession, currentTranscript, readSealedLines, SEALED_SESSION_EXT } from "./sealed-session.js";
+import { resealSessionDir } from "./sealed-transfer.js";
 const log = createLogger("session-store");
 
 // Local session dirs are a CACHE, not the system of record: every run flushes
@@ -858,27 +858,6 @@ export async function flushAllActiveSessions(budgetMs: number): Promise<void> {
   }
 }
 
-/**
- * Branch a session from sourceConversationId to targetConversationId: the sealed transcript's
- * lines up to the branch point (last user entry, or the entry before it for edit-user) are
- * copied into the target session directory without being opened (sealed-session.ts).
- *
- * Modes:
- *   - "lastUser"       — branch AT the last user entry → cloned session ends on
- *                        that user turn → regenerate replays it as a sibling
- *                        assistant.
- *   - "beforeLastUser" — branch at the entry BEFORE the last user → cloned
- *                        session ends just before the user wrote → edit-user
- *                        runs a new user message as a sibling user branch.
- *
- * Returns true on success. Lazy-restores the source from GCS if archived.
- */
-/** "lastUser"/"beforeLastUser" branch AT a user message (regenerate / edit).
- *  "full" copies the ENTIRE session — used to fork a finished run into a
- *  per-user thread, where the run's final assistant turn (e.g. the RCA the
- *  user is reading) must stay in context. */
-export type BranchSessionMode = "lastUser" | "beforeLastUser" | "full";
-
 export async function sessionExistsAnywhere(conversationId: string): Promise<boolean> {
   const root = path.resolve(sessionsRoot());
   const dir = path.resolve(root, conversationId);
@@ -888,90 +867,57 @@ export async function sessionExistsAnywhere(conversationId: string): Promise<boo
   return existsSync(dir);
 }
 
-export async function branchSession(
-  sourceConversationId: string,
-  targetConversationId: string,
-  mode: BranchSessionMode = "lastUser",
-  /** claw-auth's authorisation to re-seal a sealed session for the target (full clones). */
-  encryptionTransferToken?: string,
-  /** The user's device asking for this fork (full clones of a sealed session need it). */
-  forkSignature?: string,
-): Promise<boolean> {
-  const sourceDir = sessionDir(sourceConversationId);
-  const targetDir = sessionDir(targetConversationId);
-  log.info(
-    `[session-store] Branch requested ${sourceConversationId} → ${targetConversationId} mode=${mode} sourceExists=${existsSync(sourceDir)} targetExists=${existsSync(targetDir)}`,
-  );
+/** The session's dir, restored from the archive when it isn't here; undefined when there is none. */
+async function sourceSessionDir(conversationId: string): Promise<string | undefined> {
+  if (await sessionExistsAnywhere(conversationId)) return sessionDir(conversationId);
+  log.warn(`[session-store] Cannot copy: source session not found ${conversationId}`);
+  return undefined;
+}
 
-  // Lazy-restore source if archived to GCS.
-  if (!existsSync(sourceDir)) {
-    log.info(`[session-store] Branch source missing locally; attempting archive restore for ${sourceConversationId}`);
-    await restoreSessionFromArchive(sourceConversationId).catch(() => false);
-  }
-  if (!existsSync(sourceDir)) {
-    log.warn(`[session-store] Cannot branch: source session not found ${sourceConversationId}`);
+/**
+ * Start a chat's new branch (regenerate, edit): the sealed transcript's lines up to the entry
+ * before the last user message are copied into the target's dir without being opened
+ * (sealed-session.ts), and the turn's run writes its own user message after them. False when there
+ * is nothing to branch from. The caller has checked that the person asked for it (/clone-session).
+ */
+export async function branchSession(sourceConversationId: string, targetConversationId: string): Promise<boolean> {
+  const sourceDir = await sourceSessionDir(sourceConversationId);
+  if (!sourceDir) return false;
+  try {
+    const branched = await branchSealedSession(sourceDir, sessionDir(targetConversationId));
+    if (!branched) {
+      log.warn(`[session-store] Cannot branch: no sealed transcript with a user message in ${sourceConversationId}`);
+      return false;
+    }
+    log.info(`[session-store] Branched sealed session ${sourceConversationId} → ${targetConversationId} at ${branched}`);
+    return true;
+  } catch (err) {
+    log.error(`[session-store] Sealed branch failed ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.message : String(err)}`);
     return false;
   }
+}
 
-  // Full clone: copy the session verbatim (no branch point) so the fork keeps
-  // every turn, including the last assistant reply.
-  if (mode === "full") {
-    if (existsSync(targetDir)) {
-      log.info(`[session-store] Full clone skipped — target already exists ${targetConversationId}`);
-      return true;
-    }
-    // A sealed session opens only for its own owner: copy it aside, re-seal every sealed
-    // file for the target, and only then put it in place. Without claw-auth's transfer
-    // token and the user's device signature it is not copied at all (the target would hold
-    // data it can't open).
-    const sealedFiles = await findSealedSessionFiles(sourceDir);
-    if (sealedFiles.length > 0) {
-      if (!encryptionTransferToken || !forkSignature) {
-        log.warn(`[session-store] Full clone refused ${sourceConversationId} → ${targetConversationId}: sealed session without a transfer token and the user's signature`);
-        return false;
-      }
-      const staging = `${targetDir}.resealing-${randomUUID().slice(0, 8)}`;
-      try {
-        await cp(sourceDir, staging, { recursive: true });
-        const moved = await resealSessionDir(staging, encryptionTransferToken, forkSignature);
-        await rename(staging, targetDir);
-        log.info(`[session-store] Full clone ${sourceConversationId} → ${targetConversationId} (${moved} sealed files re-sealed)`);
-        return true;
-      } catch (err) {
-        await rm(staging, { recursive: true, force: true }).catch(() => {});
-        log.warn(`[session-store] Sealed full clone failed ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.message : String(err)}`);
-        return false;
-      }
-    }
-    try {
-      await cp(sourceDir, targetDir, { recursive: true });
-      log.info(`[session-store] Full clone ${sourceConversationId} → ${targetConversationId}`);
-      return true;
-    } catch (err) {
-      log.warn(`[session-store] Full clone failed ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.message : String(err)}`);
-      return false;
-    }
+/**
+ * Copy a whole session into another conversation, so the fork keeps every turn. A sealed session
+ * opens only for its own owner: it is copied aside, every sealed file is re-sealed for the target
+ * with claw-auth's transfer token and the user's device signature, and only then put in place.
+ */
+export async function forkSession(sourceConversationId: string, targetConversationId: string, transferToken: string, deviceSignature: string): Promise<boolean> {
+  const sourceDir = await sourceSessionDir(sourceConversationId);
+  if (!sourceDir) return false;
+  const targetDir = sessionDir(targetConversationId);
+  const staging = `${targetDir}.resealing-${randomUUID().slice(0, 8)}`;
+  try {
+    await cp(sourceDir, staging, { recursive: true });
+    const moved = await resealSessionDir(staging, transferToken, deviceSignature);
+    await rename(staging, targetDir);
+    log.info(`[session-store] Full clone ${sourceConversationId} → ${targetConversationId} (${moved} sealed files re-sealed)`);
+    return true;
+  } catch (err) {
+    await rm(staging, { recursive: true, force: true }).catch(() => {});
+    log.warn(`[session-store] Full clone failed ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
   }
-
-  // A sealed transcript branches without being opened (sealed-session.ts).
-  if (await hasSealedSession(sourceDir)) {
-    try {
-      const branched = await branchSealedSession(sourceDir, targetDir, mode);
-      if (!branched) {
-        log.warn(`[session-store] Cannot branch sealed session: no user message found ${sourceConversationId} mode=${mode}`);
-        return false;
-      }
-      log.info(`[session-store] Branched sealed session ${sourceConversationId} → ${targetConversationId} at ${branched}`);
-      return true;
-    } catch (err) {
-      log.error(`[session-store] Sealed branch failed ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.message : String(err)}`);
-      return false;
-    }
-  }
-
-  // Every transcript is sealed: a session without one has nothing to branch.
-  log.warn(`[session-store] Cannot branch: no sealed transcript in ${sourceConversationId}`);
-  return false;
 }
 
 /**

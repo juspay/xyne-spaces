@@ -35,11 +35,11 @@ import type { RunFile } from "./run-files.js";
 import { errMsg } from "./errors.js";
 import type { PasskeyProof } from "./passkey-proof.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
-import { ENCRYPTION_SCOPE_TOKEN_HEADER, MAX_RUN_CREDENTIALS, runEncryptionScopeToken, runScopeOwner } from "./encryption-scope-token.js";
+import { ENCRYPTION_SCOPE_TOKEN_HEADER, MAX_RUN_CREDENTIALS, runEncryptionScopeToken } from "./encryption-scope-token.js";
 import type { ProviderConfig } from "./agent-provider-config.js";
 import { runtimeKey } from "./providers.js";
 import { credentialClaim, credentialHandle, type CredentialScope } from "./provider-credential-scope.js";
-import { mintEncryptionScopeToken } from "./encryption-scope-token.js";
+import { mintEncryptionScopeToken, signedRequestScopeToken } from "./encryption-scope-token.js";
 import type { DispatchRequest } from "xyne-claw-shared/mcp/protocol";
 import { keepBotNote } from "./bot-notes.js";
 import { getAgentBotAuth } from "./spaces-bot.js";
@@ -186,8 +186,7 @@ export interface SignedCommand {
 
 /** What `/v1/commands/check` needs besides the command, for `userId`'s message to `agent` in `conversationId`. */
 export function commandProof(signed: SignedCommand, agent: { id: string; orgId: string }, userId: string, conversationId: string): { scopeToken: string; deviceSignature: string; message: string; spacesAgent?: string } {
-  const scopeToken = mintEncryptionScopeToken({ sessionId: `command-${randomUUID()}`, ...runScopeOwner(agent, userId, conversationId), ops: ["encrypt"], ttlSeconds: 60 });
-  return { scopeToken, deviceSignature: signed.deviceSignature, message: signed.message, ...(signed.spacesAgent ? { spacesAgent: signed.spacesAgent } : {}) };
+  return { scopeToken: signedRequestScopeToken(agent, userId, conversationId), deviceSignature: signed.deviceSignature, message: signed.message, ...(signed.spacesAgent ? { spacesAgent: signed.spacesAgent } : {}) };
 }
 
 /** Have the data plane check a control command (plane/commands.rs): a DataPlaneError 403 when the sender's device didn't sign it. */

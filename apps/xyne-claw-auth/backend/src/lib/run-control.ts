@@ -6,7 +6,7 @@
  * same operations as plain calls: the caller already knows the user, so it
  * passes the id, and nothing has to prove it.
  */
-import { ClawSseParser } from "xyne-claw-shared";
+import { buildSandboxStoreKey, ClawSseParser } from "xyne-claw-shared";
 import { z } from "zod";
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
@@ -16,6 +16,8 @@ import { noteRunStopped } from "./brain-run-stops.js";
 import { fetchClawRunWithRetry } from "./claw-fetch.js";
 import { consumeAlreadyOpenStream, type ConsumeClawStreamOptions, type ConsumeClawStreamResult } from "./consume-claw-stream.js";
 import { cancelDataPlaneRun } from "./data-plane.js";
+import { RUN_APPROVAL_REQUIRED } from "./approval-retry.js";
+import { encryptionTransferToken, signedRequestScopeToken } from "./encryption-scope-token.js";
 import { armHeadlessFinalizeCheck, isScheduledOrAutomationEvent, postBrokenSseTerminalCallback } from "./run-bridge.js";
 import { internalFetch } from "./safe-fetch.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
@@ -324,42 +326,55 @@ const CloneReply = z
   .catch({});
 
 export interface CloneSessionArgs {
-  sourceConversationId: string;
-  targetConversationId: string;
-  branchMode: "lastUser" | "beforeLastUser" | "full";
-  /** Re-seals a sealed session for the target conversation, same user and agent (encryption-scope-token.ts); required to copy one across conversations. */
-  encryptionTransferToken?: string | undefined;
-  /** The user's device asking for this fork (op "refs-copy", or the fork tool's approval): the
-   *  runtime hands it to the data plane, which copies a sealed history only with it. */
-  forkSignature?: string | undefined;
-  /** Reference ids the copied chat rows hold, copied with the transcript's own (a full fork). */
-  refs?: string[] | undefined;
+  agent: { id: string; orgId: string; slug: string };
+  /** The person's canonical id, whose device signs. */
+  userId: string;
+  conversationId: string;
+  /** The session to copy: the conversation's own, or a branch's (routes/lib/branching.ts). */
+  source: string;
+  /** The new branch's session, or with `fork` the conversation the whole session goes to. */
+  target: string;
+  /** A fork, with the reference ids the copied chat rows hold, copied with the transcript's own. */
+  fork?: { refs?: string[] };
+  /** The person's device asking for this copy. A branch: the signature of the turn's run. A fork:
+   *  op "refs-copy", or the fork tool's approval. */
+  deviceSignature: string | undefined;
 }
 
 /**
- * Copy a conversation's runtime session to another conversation (chat
- * branching). claw-auth doesn't own the session files, so xyne-claw makes the
- * copy; for a sealed one it also has the data plane copy the references the
- * history points at (sessions/fork), or drops the copy.
+ * Copy a conversation's runtime session: into a new branch of the chat, up to its last user
+ * message, or whole into another conversation of the same person and agent (`fork`). claw-auth
+ * doesn't own the session files, so xyne-claw makes the copy, once the data plane has told it that
+ * the person's device asked for it; without that the error is RUN_APPROVAL_REQUIRED, as a run's.
  */
 export async function cloneSession(args: CloneSessionArgs): Promise<{ success: boolean; error?: string; targetExisted?: boolean }> {
-  const { sourceConversationId, targetConversationId, branchMode, encryptionTransferToken, forkSignature, refs } = args;
-  // A sealed history is copied only with the user's device asking: without it the data plane
-  // refuses the references, so don't clone a session nobody could read.
-  if (encryptionTransferToken && !forkSignature) return { success: false, error: "The fork needs the user's device signature" };
+  const { agent, userId, conversationId, source, target, fork, deviceSignature } = args;
+  if (!deviceSignature) return { success: false, error: RUN_APPROVAL_REQUIRED };
   const url = `${CONFIG.xyneClawUrl}/clone-session`;
   try {
     const clawRes = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-claw", "POST", url) },
       body: JSON.stringify({
-        sourceConversationId,
-        targetConversationId,
-        branchMode,
-        ...(encryptionTransferToken ? { encryptionTransferToken, forkSignature, ...(refs?.length ? { refs } : {}) } : {}),
+        sourceConversationId: buildSandboxStoreKey(userId, source, agent.slug),
+        targetConversationId: buildSandboxStoreKey(userId, target, agent.slug),
+        branchMode: fork ? "full" : "beforeLastUser",
+        signed: { scopeToken: signedRequestScopeToken(agent, userId, conversationId), deviceSignature },
+        ...(fork
+          ? {
+              // Same person and agent, another conversation: the copy is re-sealed for it.
+              encryptionTransferToken: encryptionTransferToken(agent.orgId, { userId, agentId: agent.id }, conversationId, target),
+              ...(fork.refs?.length ? { refs: fork.refs } : {}),
+            }
+          : {}),
       }),
     });
     const body = CloneReply.parse(await clawRes.json().catch(() => ({})));
+    // The data plane's reason for refusing the signature, as start-run.ts reads a run's.
+    if (clawRes.status === 403 && /^(device|signature|spaces-agent)/.test(body.error ?? "")) {
+      log.warn(`[run-control] clone-session of ${conversationId} refused: ${body.error}`);
+      return { success: false, error: RUN_APPROVAL_REQUIRED };
+    }
     if (!clawRes.ok) return { success: false, error: body.error ?? `clone-session HTTP ${clawRes.status}` };
     if (body.success !== true) return { success: false, error: body.error ?? "clone-session failed" };
     return { success: true, ...(body.targetExisted ? { targetExisted: true } : {}) };

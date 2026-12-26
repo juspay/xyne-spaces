@@ -35,7 +35,7 @@ vi.mock("../src/data-plane.js", async (importOriginal) => ({ ...(await importOri
 vi.mock("../src/session-store.js", async (importOriginal) => ({ ...(await importOriginal<Record<string, unknown>>()), deleteSession }));
 
 const { runRouter } = await import("../src/routes/run.js");
-const { CommandRefusedError } = await import("../src/data-plane.js");
+const { SignatureRefusedError } = await import("../src/data-plane.js");
 
 async function clear(body: Record<string, unknown>): Promise<number> {
   const layers = (runRouter as unknown as { stack: Array<{ route?: { path: string; stack: Array<{ handle: (req: unknown, res: unknown) => Promise<void> }> } }> }).stack;
@@ -65,7 +65,7 @@ describe("POST /clear-session", () => {
   });
 
   it("clears nothing when the command is refused, not checked or not signed", async () => {
-    checkCommand.mockRejectedValueOnce(new CommandRefusedError("command-used"));
+    checkCommand.mockRejectedValueOnce(new SignatureRefusedError("command", "command-used"));
     expect(await clear({ conversationId: "conv", agentSlug: "helper", signed })).toBe(403);
     checkCommand.mockRejectedValueOnce(new Error("unreachable"));
     expect(await clear({ conversationId: "conv", agentSlug: "helper", signed })).toBe(502);

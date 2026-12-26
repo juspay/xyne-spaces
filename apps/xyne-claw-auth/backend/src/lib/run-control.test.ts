@@ -26,6 +26,10 @@ vi.mock("./claw-fetch.js", () => ({ fetchClawRunWithRetry: m.fetchClawRunWithRet
 vi.mock("./safe-fetch.js", () => ({ internalFetch: m.internalFetch }));
 vi.mock("./service-assertion.js", () => ({ serviceAuthHeaders: () => ({ "x-service-assertion": "a" }) }));
 vi.mock("./data-plane.js", () => ({ cancelDataPlaneRun: m.cancelDataPlaneRun }));
+vi.mock("./encryption-scope-token.js", () => ({
+  signedRequestScopeToken: (a: { id: string; orgId: string }, userId: string, conv: string) => `scope ${a.orgId}/${userId}/${a.id}/${conv}`,
+  encryptionTransferToken: (org: string, o: { userId: string; agentId: string }, from: string, to: string) => `transfer ${org}/${o.userId}/${o.agentId} ${from} ${to}`,
+}));
 vi.mock("./run-bridge.js", () => ({
   armHeadlessFinalizeCheck: m.armHeadlessFinalizeCheck,
   isScheduledOrAutomationEvent: (t?: string) => t === "scheduled",
@@ -190,15 +194,42 @@ describe("run-control", () => {
     expect(m.internalFetch).not.toHaveBeenCalled();
   });
 
-  it("cloneSession forks a sealed history only with the user's device asking, and hands the signature to the runtime", async () => {
-    const fork = { sourceConversationId: "a", targetConversationId: "b", branchMode: "full" as const, encryptionTransferToken: "t" };
-    expect(await cloneSession(fork)).toMatchObject({ success: false });
-    expect(m.internalFetch).not.toHaveBeenCalled();
+  const copy = { agent: { id: "a1", orgId: "o1", slug: "helper" }, userId: "u1", conversationId: "chat-1", deviceSignature: "d.p.s" };
+  const sent = () => JSON.parse(String(m.internalFetch.mock.calls.at(-1)![1].body));
 
-    m.internalFetch.mockResolvedValue(new Response(JSON.stringify({ success: true }), { status: 200 }));
-    expect(await cloneSession({ ...fork, forkSignature: "d.p.s" })).toEqual({ success: true });
-    expect(JSON.parse(String(m.internalFetch.mock.calls[0]![1].body))).toEqual({
-      sourceConversationId: "a", targetConversationId: "b", branchMode: "full", encryptionTransferToken: "t", forkSignature: "d.p.s",
+  it("cloneSession asks for a chat's new branch with the turn's signature, also from a branch", async () => {
+    m.internalFetch.mockImplementation(async () => new Response(JSON.stringify({ success: true }), { status: 200 }));
+    expect(await cloneSession({ ...copy, source: "chat-1", target: "chat-1__branch__m2" })).toEqual({ success: true });
+    expect(sent()).toEqual({
+      sourceConversationId: "chat-1_helper", targetConversationId: "chat-1__branch__m2_helper", branchMode: "beforeLastUser",
+      signed: { scopeToken: "scope o1/u1/a1/chat-1", deviceSignature: "d.p.s" },
     });
+    await cloneSession({ ...copy, source: "chat-1__branch__m2", target: "chat-1__branch__m3" });
+    expect(sent()).toMatchObject({ sourceConversationId: "chat-1__branch__m2_helper", targetConversationId: "chat-1__branch__m3_helper" });
+  });
+
+  it("cloneSession asks for a fork with the transfer to its target and the rows' references", async () => {
+    m.internalFetch.mockResolvedValue(new Response(JSON.stringify({ success: true, targetExisted: true }), { status: 200 }));
+    expect(await cloneSession({ ...copy, source: "chat-1", target: "chat-2", fork: { refs: ["r_1"] } })).toEqual({ success: true, targetExisted: true });
+    expect(sent()).toEqual({
+      sourceConversationId: "chat-1_helper", targetConversationId: "chat-2_helper", branchMode: "full",
+      signed: { scopeToken: "scope o1/u1/a1/chat-1", deviceSignature: "d.p.s" },
+      encryptionTransferToken: "transfer o1/u1/a1 chat-1 chat-2", refs: ["r_1"],
+    });
+  });
+
+  it("cloneSession names a copy the person's device didn't approve as a run is named, and no other failure", async () => {
+    const branch = { ...copy, source: "chat-1", target: "chat-1__branch__m2" };
+    expect(await cloneSession({ ...branch, deviceSignature: undefined })).toEqual({ success: false, error: "approval-required" });
+    expect(m.internalFetch).not.toHaveBeenCalled();
+    for (const [status, error, shown] of [
+      [403, "device-signature-required", "approval-required"],
+      [403, "signature-expired", "approval-required"],
+      [403, "agent-unknown", "agent-unknown"],
+      [502, "signature not checked", "signature not checked"],
+    ] as const) {
+      m.internalFetch.mockResolvedValueOnce(new Response(JSON.stringify({ success: false, error }), { status }));
+      expect(await cloneSession(branch)).toEqual({ success: false, error: shown });
+    }
   });
 });

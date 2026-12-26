@@ -324,11 +324,20 @@ export class RunNotStartedError extends Error {
   }
 }
 
-/** The data plane refused a command: its reason. */
-export class CommandRefusedError extends Error {
-  constructor(readonly reason: string) {
-    super(`data plane: command refused: ${reason}`);
+/** The data plane refused what a person's device should have signed (a command, a session's copy): its reason. */
+export class SignatureRefusedError extends Error {
+  constructor(what: string, readonly reason: string) {
+    super(`data plane: ${what} refused: ${reason}`);
   }
+}
+
+/** Ask the data plane about something signed outside a run: `scopeToken` names the person, agent and conversation. */
+function askSigned<T>(path: string, scopeToken: string, claims: Record<string, unknown>, reply: z.ZodType<T>, what: string, more: Record<string, string> = {}): Promise<T> {
+  const body = JSON.stringify(claims);
+  const headers = { ...dataPlaneHeaders(path, body, undefined), "x-claw-scope-token": scopeToken, ...more };
+  return postJson(`${SERVER.dataPlaneUrl}${path}`, headers, body, reply, `data plane ${path}`, AbortSignal.timeout(CALL_TIMEOUT_MS), (status, err) =>
+    status === 403 ? new SignatureRefusedError(what, err.error ?? "refused") : undefined,
+  );
 }
 
 const CheckedCommand = z.object({ user: z.string().min(1), agent: z.string().min(1), conversation: z.string().min(1) });
@@ -341,13 +350,24 @@ export async function checkCommand(
   command: string,
   signed: { scopeToken: string; deviceSignature: string; message: string; spacesAgent?: string | undefined },
 ): Promise<z.infer<typeof CheckedCommand>> {
-  const path = "/v1/commands/check";
   const { scopeToken, ...claims } = signed;
-  const body = JSON.stringify({ ...claims, command });
-  const headers = { ...dataPlaneHeaders(path, body, undefined), "x-claw-scope-token": scopeToken };
-  return postJson(`${SERVER.dataPlaneUrl}${path}`, headers, body, CheckedCommand, `data plane ${path}`, AbortSignal.timeout(CALL_TIMEOUT_MS), (status, err) =>
-    status === 403 ? new CommandRefusedError(err.error ?? "refused") : undefined,
-  );
+  return askSigned("/v1/commands/check", scopeToken, { ...claims, command }, CheckedCommand, "command");
+}
+
+const CheckedCopy = z.object({ user: z.string().min(1), agent: z.string().min(1), from: z.string().min(1), to: z.string().min(1) });
+
+/**
+ * The copy of a session a person's device asked for, by conversation: a new branch of the same one
+ * (`branch`, its session's store key), or with `transferToken` the whole session for another. The
+ * data plane binds the signature to this one copy (its plane/api.rs, sessions/check-copy).
+ */
+export async function checkCopy(
+  signed: { scopeToken: string; deviceSignature: string },
+  copy: { branch: string } | { transferToken: string },
+): Promise<z.infer<typeof CheckedCopy>> {
+  const { scopeToken, deviceSignature } = signed;
+  const [claims, headers] = "branch" in copy ? [{ deviceSignature, branch: copy.branch }, {}] : [{ deviceSignature }, { "x-claw-transfer-token": copy.transferToken }];
+  return askSigned("/v1/sessions/check-copy", scopeToken, claims, CheckedCopy, "session copy", headers);
 }
 
 const notStarted = (what: string) => (status: number, err: ErrorReply) => new RunNotStartedError(`${what}: ${status} ${err.error ?? ""}`.trim(), status < 500, err.code === "lease-held");

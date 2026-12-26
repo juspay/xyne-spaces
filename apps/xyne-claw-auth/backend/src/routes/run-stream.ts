@@ -67,9 +67,8 @@ import { finalTurnFields, widgetErrorContent, type AssistantPart } from "../lib/
 import { redisService } from "../redis.js";
 import {
   branchPiConversationId,
-  piSessionStoreKey,
+  endRefusedTurn,
   resolvePiConversationIdForPath,
-  cloneBranchSession,
   type ChatTreeMessage,
 } from "./lib/branching.js";
 import { buildCallbackBodyFromDone } from "./lib/sse-done-callback.js";
@@ -78,7 +77,8 @@ import { createLogger } from "../logger.js";
 import { runStreamCallback, type CallbackOutcome } from "../lib/run-callbacks.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { inRootContext } from "../lib/root-context.js";
-import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
+import { cancelRun, cloneSession, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
+import { RUN_APPROVAL_REQUIRED } from "../lib/approval-retry.js";
 import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
 import { requestSpacesAuth } from "../lib/spaces-session.js";
 import { revealAnswerBody } from "../lib/reveal-answer.js";
@@ -967,7 +967,6 @@ publicRouter.post(
     let createdUserMessageId: string | undefined;
     let piConversationId: string = convId;
     let cloneSourcePiConversationId: string | null = null;
-    let cloneBranchMode: "lastUser" | "beforeLastUser" = "lastUser";
     let followUpHistoryLeafId: string | null = null;
     let userMsg: Awaited<ReturnType<typeof chatMessageRepository.create>> | undefined;
 
@@ -1022,7 +1021,6 @@ publicRouter.post(
         existingAssistantId ?? resolvedParentUserMessageId,
         convId,
       );
-      cloneBranchMode = "beforeLastUser";
       handoffLeafId = followUpHistoryLeafId;
       cloneOwnerSlug = existingMessageRows.find((m) => m.id === (existingAssistantId ?? resolvedParentUserMessageId))?.agentSlug ?? null;
     } else if (isEditUserMessageFlag && editedUserMessageIdStr) {
@@ -1039,7 +1037,6 @@ publicRouter.post(
         editedUserMessageIdStr,
         convId,
       );
-      cloneBranchMode = "beforeLastUser";
       followUpHistoryLeafId = requestedParent?.id ?? null;
       handoffLeafId = requestedParent?.id ?? null;
       cloneOwnerSlug = existingMessageRows.find((m) => m.id === editedUserMessageIdStr)?.agentSlug ?? null;
@@ -1175,24 +1172,25 @@ publicRouter.post(
       );
     } else if (cloneSourcePiConversationId && assistantMsg) {
       piConversationId = branchPiConversationId(convId, assistantMsg.id);
-      const cloneSourceSessionKey = piSessionStoreKey(cloneSourcePiConversationId, slug);
-      const cloneTargetSessionKey = piSessionStoreKey(piConversationId, slug);
-      log.info(
-        `[run-stream] branch clone start conv=${convId} agent=${slug} mode=${cloneBranchMode} source=${cloneSourceSessionKey} target=${cloneTargetSessionKey}`,
-      );
-      const cloneRes = await cloneBranchSession({
-        sourceConversationId: cloneSourceSessionKey,
-        targetConversationId: cloneTargetSessionKey,
-        branchMode: cloneBranchMode,
-      }).catch((err) => {
-        log.error("[run-stream] branch clone threw:", err instanceof Error ? err.message : err);
-        return { success: false, error: PLATFORM_TEXT.branchFailed } as const;
+      log.info(`[run-stream] branch clone start conv=${convId} agent=${slug} source=${cloneSourcePiConversationId} target=${piConversationId}`);
+      // The turn's own signature asks for the copy, as it does for its run.
+      const cloneRes = await cloneSession({
+        agent: { id: agentRow.id, orgId, slug },
+        userId: await resolveCanonicalUserIdOrSelf(userId),
+        conversationId: convId,
+        source: cloneSourcePiConversationId,
+        target: piConversationId,
+        deviceSignature: browserRunFromRequest(req).deviceSignature,
       });
       log.info(`[run-stream] branch clone result success=${cloneRes.success}`);
       if (!cloneRes.success) {
-        const errContent = cloneRes.error ?? PLATFORM_TEXT.branchFailed;
-        await chatMessageRepository.update(assistantMsg.id, { content: PLATFORM_TEXT.branchFailed, status: "failed" }).catch(() => {});
-        res.status(500).json({ success: false, error: errContent });
+        const refused = cloneRes.error === RUN_APPROVAL_REQUIRED;
+        const errContent = refused ? PLATFORM_TEXT.agentStartFailed : PLATFORM_TEXT.branchFailed;
+        await chatMessageRepository.update(assistantMsg.id, { content: errContent, status: "failed" }).catch(() => {});
+        await failChatRun(runSessionId, cloneRes.error ?? errContent);
+        pendingRunSessionId = undefined;
+        if (refused) endRefusedTurn(res, "error", { error: errContent, errorCode: RUN_APPROVAL_REQUIRED });
+        else res.status(500).json({ success: false, error: cloneRes.error ?? errContent });
         return;
       }
     }

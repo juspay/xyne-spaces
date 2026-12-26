@@ -144,18 +144,15 @@ describe("sealed transcripts", () => {
 });
 
 describe("branching sealed transcripts", () => {
-  it.each([
-    ["lastUser", ["What did ACME pay in March?", "ACME paid 4111 dollars.", "And Globex?"]],
-    ["beforeLastUser", ["What did ACME pay in March?", "ACME paid 4111 dollars."]],
-  ] as const)("branches at %s without opening anything", async (mode, expected) => {
+  it("branches before the last user message without opening anything", async () => {
     await conversation();
     const target = join(dir, "branch");
     calls = 0;
-    const branched = await branchSealedSession(dir, target, mode);
+    const branched = await branchSealedSession(dir, target);
     expect(branched).toBeTruthy();
     expect(calls).toBe(0);
     const { sessionManager } = await openSealedSession(target, target, true, "run-1");
-    expect(texts(sessionManager)).toEqual(expected);
+    expect(texts(sessionManager)).toEqual(["What did ACME pay in March?", "ACME paid 4111 dollars."]);
   });
 });
 

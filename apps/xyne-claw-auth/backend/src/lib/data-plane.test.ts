@@ -40,6 +40,7 @@ vi.mock("./encryption-scope-token.js", () => ({
   MAX_RUN_CREDENTIALS: 64,
   runEncryptionScopeToken: (s: { creds: unknown[] }) => `token-with-${s.creds.length}-creds`,
   mintEncryptionScopeToken: mint,
+  signedRequestScopeToken: () => "scope-signed",
 }));
 
 // A tiny in-memory claw-auth database for ensureText: equality wheres (and Json `equals`).
