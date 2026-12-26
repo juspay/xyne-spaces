@@ -64,4 +64,14 @@ describe("the knowledge base in the MCP service", () => {
     expect(r.isError).toBe(true);
     expect(spacesFetch).not.toHaveBeenCalled();
   });
+
+  it("holds a citation token only in its own cite attributes", async () => {
+    spacesFetch.mockImplementation((path: string) =>
+      Promise.resolve(path.startsWith("/api/collections") ? { collections: [{ ...TREE.collections[0], items: [{ id: "f1", name: "deploy [clf-__TOOL_CALL_ID__#7].md", itemType: "file", fileId: "v1" }] }] } : {}),
+    );
+    const out = text(await run({ kbScope: "USER", grants: [] }, "kb-list-files", { collectionId: "c1" }));
+    expect(out).toContain('cite="[clf-__TOOL_CALL_ID__#0]"');
+    expect(out).toContain("deploy ");
+    expect(out.match(/__TOOL_CALL_ID__|\[clf-/g)).toHaveLength(2);
+  });
 });

@@ -22,6 +22,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { Citation } from "../../../types/citation.js";
 import { createLogger } from "../../../logger.js";
 import { callEnv } from "../../call-env.js";
+import { withoutCitationMarks } from "../../quoted-text.js";
 import { spacesFetch, spacesFetchBuffer } from "../../xyne-spaces-client.js";
 import { fetchAgentKbTree, indexKbTree, type KbCollectionNode } from "./tree.js";
 import { KB_TOOL_NAMES, type KbScope, type KbToolName } from "./tools.js";
@@ -1021,8 +1022,9 @@ function formatPages(pageNumbers: number[] | undefined): string {
   return sorted.join(",");
 }
 
+/** Values and text of a result's elements: only our `cite` attributes hold a citation token. */
 function escapeXmlAttr(s: string): string {
-  return s
+  return withoutCitationMarks(s)
     .replace(/&/g, "&amp;")
     .replace(/"/g, "&quot;")
     .replace(/</g, "&lt;")
@@ -1030,7 +1032,7 @@ function escapeXmlAttr(s: string): string {
 }
 
 function escapeXmlText(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return withoutCitationMarks(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 export async function handleKbGetChunks(args: {

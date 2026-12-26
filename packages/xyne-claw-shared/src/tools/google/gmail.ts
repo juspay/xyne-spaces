@@ -5,6 +5,7 @@
 import { PDFParse } from "pdf-parse";
 import { googleFetch } from "./oauth.js";
 import { xlsxToText, docxToText, pptxToText } from "./office.js";
+import { quotedLine, withoutCitationMarks } from "../../mcp/quoted-text.js";
 import { type CitedText, inlineCitationToken, externalCitation, gmailUrl } from "./citations.js";
 import type { Citation } from "../../types/citation.js";
 import { dropElement, replaceLinks, replaceTags, stripTags } from "../../text-clean.js";
@@ -35,7 +36,7 @@ interface GmailMessage {
   id: string;
   threadId: string;
   labelIds?: string[];
-  snippet: string;
+  snippet?: string;
   payload?: {
     headers?: GmailHeader[];
     mimeType: string;
@@ -207,7 +208,7 @@ export async function searchEmails(
 
     idx++;
     results.push(
-      `${inlineCitationToken(idx)} [${msg.id}] ${date}${flagTag ? ` ${flagTag}` : ""}\n  From: ${from}\n  To: ${to}\n  Subject: ${subject}\n  ${snippet}`,
+      `${inlineCitationToken(idx)} [${msg.id}] ${date}${flagTag ? ` ${flagTag}` : ""}\n  From: ${quotedLine(from)}\n  To: ${quotedLine(to)}\n  Subject: ${quotedLine(subject)}\n  ${quotedLine(snippet ?? "")}`,
     );
     const c = externalCitation({ app: "gmail", url: gmailUrl(msg.id), chunkIndex: idx, label: `Gmail: ${subject}` });
     if (c) citations.push(c);
@@ -275,7 +276,7 @@ export async function readEmail(token: string, messageId: string): Promise<Cited
 
   const citation = externalCitation({ app: "gmail", url: gmailUrl(msg.id), chunkIndex: 1, label: `Gmail: ${subject}` });
   return {
-    text: `${inlineCitationToken(1)}\n${parts.join("\n")}`,
+    text: `${inlineCitationToken(1)}\n${withoutCitationMarks(parts.join("\n"))}`,
     ...(citation ? { citations: [citation] } : {}),
   };
 }

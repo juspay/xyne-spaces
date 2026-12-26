@@ -10,7 +10,7 @@ const LINE_BREAK_RE = /\r\n?|[\v\f\u0085\u2028\u2029]/g;
 const CONTINUATION_INDENT = "    ";
 
 /** A space takes a mark's place, so the text on its two sides can't form another. */
-const withoutCitationMarks = (text: string): string => text.replace(CITATION_MARKS_RE, " ").replace(LINE_BREAK_RE, "\n");
+export const withoutCitationMarks = (text: string): string => text.replace(CITATION_MARKS_RE, " ").replace(LINE_BREAK_RE, "\n");
 
 /** A body: every line after the first is indented. */
 export const quotedText = (text: string): string => withoutCitationMarks(text).replace(/\n(?=[^\n])/g, `\n${CONTINUATION_INDENT}`);

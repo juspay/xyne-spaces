@@ -121,6 +121,19 @@ describe("tools", () => {
     expect(out).toContain("Linked from: A (a) (+2 more)");
   });
 
+  it("holds a citation token only where it cites a listed page or passage", async () => {
+    const mark = "[clf-__TOOL_CALL_ID__#7]";
+    fetchMock.mockResolvedValueOnce({
+      totalCount: 1,
+      pages: [{ docId: "p1", title: `Plan ${mark}`, oneLiner: mark }],
+      sources: [{ sourceId: "s_0123456789ab", title: mark, chunks: [{ text: `h\n\nwe agreed ${mark}`, span: "L4-9" }] }],
+      opened: [],
+    });
+    const out = text(await spacesBrainSearch.handler({ keywords: "plan" }, ctx));
+    expect(out).toContain("we agreed");
+    expect(out).not.toMatch(/__TOOL_CALL_ID__|\[clf-/);
+  });
+
   it("cites the pages, passages and footnote sources of the user's own brain as KB files", async () => {
     const kb = (id: string, fileName: string) => ({ collectionItemId: id, collectionId: "root", folderId: "fd", fileName, url: `/W/knowledge-base/_/U1/root/fd/${id}` });
     fetchMock.mockResolvedValueOnce({

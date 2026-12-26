@@ -4,6 +4,7 @@
 
 import { PDFParse } from "pdf-parse";
 import { googleFetch } from "./oauth.js";
+import { withoutCitationMarks } from "../../mcp/quoted-text.js";
 import { type CitedText, inlineCitationToken, externalCitation, driveFileUrl } from "./citations.js";
 import { xlsxToText } from "./office.js";
 import type { Citation } from "../../types/citation.js";
@@ -328,7 +329,7 @@ export async function searchDriveFiles(
     if (owner?.displayName || owner?.emailAddress) {
       detail.push(`  Owner: ${owner.displayName ?? owner.emailAddress}${owner.emailAddress && owner.displayName ? ` <${owner.emailAddress}>` : ""}`);
     }
-    return `${inlineCitationToken(idx)} - ${f.name}${size}\n${detail.join("\n")}`;
+    return `${inlineCitationToken(idx)} ${withoutCitationMarks(`- ${f.name}${size}\n${detail.join("\n")}`)}`;
   });
   return { text: `Found ${files.length} file(s):\n\n${lines.join("\n\n")}`, citations };
 }
