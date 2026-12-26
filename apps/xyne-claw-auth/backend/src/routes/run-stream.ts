@@ -395,6 +395,8 @@ export async function persistRunStreamResult(args: {
     };
     log.warn(`[run-stream] empty completed result for session=${args.sessionId ?? "?"} — recorded as failed`);
   }
+  // A failure that is slower than the run's completed answer doesn't replace it.
+  if (args.assistantMessageId && args.status !== "completed" && (await chatMessageRepository.isCompleted(args.assistantMessageId).catch(() => false))) return null;
   // Branching: prefer updating the placeholder (keeps id stable across the
   // stream lifecycle). Fall back to CREATE when no placeholder id was
   // provided (callers that pre-date branching) or when the placeholder row

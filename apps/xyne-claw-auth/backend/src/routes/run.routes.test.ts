@@ -182,11 +182,20 @@ describe("POST /internal/delegated-run/finish", () => {
   });
 
   it("closes the run with its answer", async () => {
-    m.findRun.mockResolvedValue({ sessionId: "s1-a2a-t1", userId: "u1", conversationId: "c", agentSlug: "a", orgId: "o" });
+    m.findRun.mockResolvedValue({ sessionId: "s1-a2a-t1", userId: "u1", conversationId: "c", agentSlug: "a", orgId: "o", status: "running" });
     const out = await call(internalRunRouter, "/delegated-run/finish", { body: { sessionId: "s1-a2a-t1", result: "done" }, session });
     expect(out.status).toBe(200);
     expect(m.createMessage).toHaveBeenCalledWith(expect.objectContaining({ userId: "u1", content: "done", role: "assistant" }));
     expect(m.finalize).toHaveBeenCalledWith("s1-a2a-t1", expect.objectContaining({ status: "completed", result: "done" }));
+  });
+
+  it.each([["completed", "completed", 0], ["failed", "failed", 0], ["failed", "completed", 1], ["running", "failed", 1]])("closes a %s run with a %s copy %#", async (now, status, times) => {
+    m.createMessage.mockClear();
+    m.finalize.mockClear();
+    m.findRun.mockResolvedValue({ sessionId: "s1-a2a-t1", userId: "u1", conversationId: "c", agentSlug: "a", orgId: "o", status: now });
+    expect((await call(internalRunRouter, "/delegated-run/finish", { body: { sessionId: "s1-a2a-t1", result: "done", status }, session })).status).toBe(200);
+    expect(m.createMessage).toHaveBeenCalledTimes(times);
+    expect(m.finalize).toHaveBeenCalledTimes(times);
   });
 
   it("refuses an unknown status", async () => {

@@ -10,11 +10,13 @@ const m = vi.hoisted(() => ({
   waiting: new Set<string>(),
   beforeOwned: undefined as (() => void) | undefined,
   recovering: new Set<string>(),
-  device: [] as Array<{ sessionId: string; status: string }>,
+  device: [] as Array<{ sessionId: string; status: string; updatedAt?: Date }>,
   /** Runs asked for by session once more, and what they are by then. */
   now: new Map<string, string>(),
   storageDown: false,
   redis: new Map<string, number>(),
+  /** What happens while the saved result is looked up. */
+  duringHeldCheck: undefined as (() => void) | undefined,
   saved: new Map<string, Record<string, unknown>>(),
   posts: [] as Array<{ url: string; body: Record<string, unknown> }>,
   status: 200,
@@ -32,16 +34,17 @@ vi.mock("../acl/identity.js", () => ({
 vi.mock("../db.js", () => ({
   prisma: {
     agentRun: {
+      findUnique: async ({ where }: { where: { sessionId: string } }) => m.runs.find((r) => r["sessionId"] === where.sessionId) ?? null,
       findMany: async ({ where, take, cursor }: { where: { startedAt: { lt: Date }; sessionId?: { in: string[] } }; take: number; cursor?: { id: string } }) =>
         where.sessionId ? where.sessionId.in.map((sessionId) => ({ sessionId, status: m.now.get(sessionId) ?? "running" })) : m.runs.filter((r) => (r["startedAt"] as Date) < where.startedAt.lt && (!cursor || (r["id"] as string) > cursor.id)).slice(0, take),
     },
     localHarnessRun: {
-      findFirst: async ({ where }: { where: { sessionId: string; status: { in: string[] } } }) =>
-        m.device.find((d) => where.sessionId === d.sessionId && where.status.in.includes(d.status)) ?? null,
+      findFirst: async ({ where }: { where: { sessionId: string; OR: [{ status: { in: string[] } }, { status: string; updatedAt: { gt: Date } }] } }) =>
+        m.device.find((d) => where.sessionId === d.sessionId && (where.OR[0].status.in.includes(d.status) || (d.status === where.OR[1].status && (d.updatedAt ?? new Date(NOW)) > where.OR[1].updatedAt.gt))) ?? null,
     },
   },
 }));
-vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ incr: async (k: string) => (m.redis.set(k, (m.redis.get(k) ?? 0) + 1), m.redis.get(k)), expire: async () => 1 }) } }));
+vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ get: async (k: string) => m.redis.get(k) ?? null, incr: async (k: string) => (m.redis.set(k, (m.redis.get(k) ?? 0) + 1), m.redis.get(k)), expire: async () => 1 }) } }));
 vi.mock("../lib/agent-run-health.js", () => ({
   LOST_IDLE_MS: 3_600_000,
   LOST_RUN_ERROR: "lost",
@@ -49,7 +52,8 @@ vi.mock("../lib/agent-run-health.js", () => ({
   ownedSessions: async (ids: string[]) => (m.beforeOwned?.(), new Set(ids.filter((id) => m.owned.has(id)))),
 }));
 vi.mock("../queue/run-execution-queue.js", () => ({ isRunInQueue: async (id: string) => m.waiting.has(id) }));
-vi.mock("../queue/run-recovery-worker.js", () => ({ hasActiveRunRecovery: async (id: string) => m.recovering.has(id) }));
+vi.mock("../queue/run-recovery-worker.js", () => ({ hasActiveRunRecovery: async (id: string) => (m.duringHeldCheck?.(), m.recovering.has(id)) }));
+vi.mock("../repositories/agentRunRepository.js", () => ({ RETAKE_RESULT_MS: 600_000 }));
 vi.mock("../repositories/index.js", () => ({ agentRunRepository: { failIfRunning: async (id: string) => void m.failed.push(id), endIfRunning: async (...args: unknown[]) => void m.ended.push(args) } }));
 vi.mock("./storageService.js", () => ({
   gcsService: {
@@ -72,7 +76,7 @@ vi.mock("../lib/internal-service-auth.js", () => ({
 const { sweepUnfinishedRuns } = await import("./unfinished-runs.js");
 const { PLATFORM_TEXT } = await import("../lib/transit.js");
 const run = (over: Record<string, unknown> = {}) =>
-  m.runs.push({ id: `r${String(m.runs.length).padStart(4, "0")}`, sessionId: "s1", userId: "user-a", orgId: "org-1", agentSlug: "helper", parentSessionId: null, resultKey: null, conversationId: "chat-1", workspaceId: null, callbackUrl: OWN, startedAt: minutesAgo(90), toolInvocations: null, ...over });
+  m.runs.push({ id: `r${String(m.runs.length).padStart(4, "0")}`, sessionId: "s1", userId: "user-a", orgId: "org-1", agentSlug: "helper", parentSessionId: null, resultKey: null, conversationId: "chat-1", workspaceId: null, callbackUrl: OWN, startedAt: minutesAgo(90), resultTakenAt: null, toolInvocations: null, ...over });
 const save = (over: Record<string, unknown> = {}) => m.saved.set("claw-results/s1.json", { status: "completed", sessionId: "s1", completedAt: minutesAgo(10).toISOString(), result: "⟦ref:r_a⟧", toolsUsed: ["bash"], ...over });
 const sweep = () => sweepUnfinishedRuns(NOW);
 
@@ -81,7 +85,7 @@ beforeEach(() => {
   for (const set of [m.owned, m.waiting, m.recovering, m.saved, m.now, m.redis]) set.clear();
   m.status = 200;
   m.storageDown = false;
-  m.beforeOwned = undefined;
+  m.beforeOwned = m.duringHeldCheck = undefined;
 });
 
 describe("a run whose result never came", () => {
@@ -100,7 +104,8 @@ describe("a run whose result never came", () => {
     run();
     await sweep();
     expect(m.posts).toEqual([{ url: OWN, body: expect.objectContaining({ sessionId: "s1", status: "failed", error: PLATFORM_TEXT.unfinished }) }]);
-    expect(m.failed).toEqual(["s1"]);
+    // Its callback ends it, once the person was told.
+    expect(m.failed).toEqual([]);
   });
 
   it.each([["its callback refuses it", {}, 403], ["its callback is down for a day", { startedAt: minutesAgo(25 * 60) }, 503], ["it has no callback of ours", { callbackUrl: null }, 200]])("ends in its row, as its person, when %s", async (_name, over, status) => {
@@ -138,14 +143,39 @@ describe("a run whose result never came", () => {
     expect(m.failed).toEqual([]);
   });
 
-  it("ends as completed when its callback took the result three times and never ended it", async () => {
-    run();
+  it("waits while a pod stores the result it took, and is offered it again when that pod went away", async () => {
+    run({ resultTakenAt: minutesAgo(9) });
     save();
+    for (let i = 0; i < 5; i++) await sweep();
+    expect([m.posts, m.ended]).toEqual([[], []]);
+    m.runs[0]!["resultTakenAt"] = minutesAgo(11);
     await sweep();
-    await sweep();
+    expect(m.posts).toHaveLength(1);
     expect(m.ended).toEqual([]);
+  });
+
+  it.each([["as completed", true], ["as failed", false]])("ends here %s when its callback was given it three times and never ended it", async (_name, finished) => {
+    run();
+    if (finished) save();
+    for (let i = 0; i < 3; i++) await sweep();
+    expect([m.posts.length, m.ended, m.failed]).toEqual([3, [], []]);
     await sweep();
-    expect(m.ended).toEqual([["s1", "completed", "⟦ref:r_a⟧"]]);
+    expect(m.posts).toHaveLength(3);
+    expect([m.ended, m.failed]).toEqual(finished ? [[["s1", "completed", "⟦ref:r_a⟧"]], []] : [[], ["s1"]]);
+  });
+
+  it("gets its result when it finishes while the sweep looks who holds it", async () => {
+    run();
+    m.duringHeldCheck = () => void save({ completedAt: minutesAgo(0).toISOString() });
+    await sweep();
+    expect(m.posts).toEqual([]);
+  });
+
+  it("ends when its hand-over from a device stopped an hour ago", async () => {
+    run();
+    m.device.push({ sessionId: "s1", status: "failing_over", updatedAt: minutesAgo(61) });
+    await sweep();
+    expect(m.posts).toHaveLength(1);
   });
 
   it("is not given another attempt's result", async () => {

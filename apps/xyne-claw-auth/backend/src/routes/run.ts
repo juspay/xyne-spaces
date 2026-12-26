@@ -288,6 +288,11 @@ internalRouter.post("/delegated-run/finish", requireAgentRunOrEnded, guard({ who
       return;
     }
     const status = body.status;
+    // Closed already: a copy adds nothing, only an answer after a failure does.
+    if (run.status === "completed" || (run.status !== "running" && status !== "completed")) {
+      res.json({ success: true });
+      return;
+    }
     // Close the callee's thread with its answer, linked so the messages endpoint
     // pairs this run's tool invocations to that reply instead of guessing by
     // chronology.

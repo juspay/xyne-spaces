@@ -95,6 +95,10 @@ export const chatMessageRepository = {
     });
   },
 
+  /** Whether it holds a finished answer already. */
+  isCompleted: async (id: string): Promise<boolean> =>
+    (await prisma.chatMessage.findUnique({ where: { id }, select: { status: true } }))?.status === "completed",
+
   /** Finishes a message that is still running; false when it no longer is (its result is kept). */
   finishRunning: async (id: string, data: { content: string; status: string }): Promise<boolean> =>
     (await prisma.chatMessage.updateMany({ where: { id, status: "running" }, data })).count > 0,

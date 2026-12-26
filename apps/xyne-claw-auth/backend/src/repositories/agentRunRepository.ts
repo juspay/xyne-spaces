@@ -208,7 +208,7 @@ export type TimeWindow = { start: Date; end: Date } | null;
 export type RunDelivery = Pick<StartRunInput, "callbackUrl" | "resultKey">;
 
 /** A result is stored within seconds of being taken: after this its pod is gone. */
-const RETAKE_RESULT_MS = 10 * 60_000;
+export const RETAKE_RESULT_MS = 10 * 60_000;
 
 export interface StartRunInput {
   sessionId: string;

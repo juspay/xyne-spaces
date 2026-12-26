@@ -486,6 +486,8 @@ async function persistAssistantResult(args: {
     ...(args.runProvider ? { runProvider: args.runProvider } : {}),
     ...(args.turn ? { parts: args.turn.parts, ...(args.turn.reasoning ? { reasoning: args.turn.reasoning } : {}) } : {}),
   };
+  // A failure that is slower than the run's completed answer doesn't replace it.
+  if (args.assistantMessageId && args.status !== "completed" && (await chatMessageRepository.isCompleted(args.assistantMessageId).catch(() => false))) return null;
   const assistantMsg = args.assistantMessageId
     ? await chatMessageRepository.update(args.assistantMessageId, {
         content: args.content,

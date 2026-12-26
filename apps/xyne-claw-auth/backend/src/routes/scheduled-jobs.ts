@@ -1290,6 +1290,11 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
     log.info(`[scheduled-jobs/result] Job ${id}: a result of ${payload.sessionId} was already taken; ignoring a repeat`);
     return;
   }
+  // A failure that is slower than the run's completed result doesn't replace it.
+  if (
+    payload.sessionId && payload.status !== "completed" &&
+    (await prisma.scheduledJobRun.findFirst({ where: { scheduledJobId: id, sessionId: payload.sessionId, status: "completed" }, select: { id: true } }))
+  ) return;
   let resultChatMessageId: string | null = null;
   let resultCommand: string | undefined;
   const errorClass = payload.error ? runErrorClass(payload.error) : null;

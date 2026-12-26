@@ -109,6 +109,7 @@ vi.mock("../repositories/index.js", () => ({
       return { id: "assistant-1" };
     }),
     forConversation: vi.fn(async () => []),
+    isCompleted: vi.fn(async (id: string) => id === "answered"),
     latestMessageId: vi.fn(async () => null),
     latestLocalFolderContext: vi.fn(async () => state.stickyFolder),
   },
@@ -297,6 +298,18 @@ describe("run/stream local harness", () => {
         headers: { "Content-Type": "application/json" },
       });
     }));
+  });
+
+  it("keeps the answer when a failure of the same run is stored after it", async () => {
+    const { persistRunStreamResult } = await import("./run-stream.js");
+    const { chatMessageRepository } = await import("../repositories/index.js");
+    vi.mocked(chatMessageRepository.create).mockClear();
+    const failure = { conversationId: "chat-conv-1", agentSlug: "assistant", userId: "user-1", orgId: "org-1", content: "failed", status: "failed" as const, sessionId: "s1" };
+    expect(await persistRunStreamResult({ ...failure, assistantMessageId: "answered" })).toBeNull();
+    expect(state.messageUpdates).toEqual([]);
+    await persistRunStreamResult({ ...failure, assistantMessageId: "assistant-1" });
+    expect(state.messageUpdates).toHaveLength(1);
+    expect(chatMessageRepository.create).not.toHaveBeenCalled();
   });
 
   it("tells the chat's title which run ended, however it ended", async () => {

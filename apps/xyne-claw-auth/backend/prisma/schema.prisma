@@ -1323,6 +1323,7 @@ model AgentRun {
   stats                AgentRunStats?
 
   @@index([userId, status, startedAt])
+  @@index([status, startedAt])
   @@index([parentSessionId])
   @@index([agentSlug, startedAt])
   @@index([provider, completedAt])

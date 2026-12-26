@@ -112,6 +112,7 @@ const WORKERS: WorkerEntry[] = [
 ];
 
 const SHUTDOWN_SEQUENCE: string[] = [
+  "unfinished-runs",
   "local-harness-bridge",
   // "messaging-account-manager", // Disabled: WhatsApp is off.
   "bitbucket-stats",

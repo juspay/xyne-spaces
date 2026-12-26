@@ -521,6 +521,15 @@ export async function persistRunStart(prepared: PreparedRun, rowSessionId?: stri
   const sessionId = rowSessionId ?? prepared.sessionId;
   const { body, conversationId, agentSlug, userId, orgId, task, defaultTriggerSource, eventType } = prepared;
   const persistedByCaller = (body as { __persistedByCaller?: boolean }).__persistedByCaller;
+  // The run's row first: its result finds it.
+  if (
+    (conversationId || isScheduledOrAutomationEvent(eventType) || defaultTriggerSource === "api") &&
+    !persistedByCaller
+  ) {
+    await agentRunRepository
+      .start(runRow(prepared, sessionId))
+      .catch((e) => log.warn("[run] AgentRun.start failed:", e instanceof Error ? e.message : e));
+  }
   const skipUserMessagePersist =
     (body as { __skipUserMessagePersist?: boolean }).__skipUserMessagePersist === true;
   if (conversationId && !persistedByCaller && !skipUserMessagePersist) {
@@ -536,15 +545,6 @@ export async function persistRunStart(prepared: PreparedRun, rowSessionId?: stri
     } catch (msgErr) {
       log.warn("[run] Failed to persist user message:", msgErr instanceof Error ? msgErr.message : msgErr);
     }
-  }
-  if (
-    (conversationId || isScheduledOrAutomationEvent(eventType) || defaultTriggerSource === "api") &&
-    !persistedByCaller
-  ) {
-    // Awaited: its result finds the row.
-    await agentRunRepository
-      .start(runRow(prepared, sessionId))
-      .catch((e) => log.warn("[run] AgentRun.start failed:", e instanceof Error ? e.message : e));
   }
 }
 
@@ -1692,11 +1692,11 @@ async function startPrepared(prepared: PreparedRun): Promise<StartRunResult> {
     }
   }
 
-  const dispatched = await dispatchRun(prepared.forwardBody, {
-    onEnqueued: async () => {
-      if (prepared.detached) await persistDetachedRunStart(prepared);
-      else await persistRunStart(prepared);
-    },
+  // Written before a runtime pod can take the run: its result finds the row.
+  await (prepared.detached ? persistDetachedRunStart(prepared) : persistRunStart(prepared));
+  const dispatched = await dispatchRun(prepared.forwardBody).catch(async (err: unknown) => {
+    await agentRunRepository.failIfRunning(prepared.sessionId, "could not be queued").catch(() => 0);
+    throw err;
   });
 
   if (!dispatched.success || !dispatched.sessionId) {

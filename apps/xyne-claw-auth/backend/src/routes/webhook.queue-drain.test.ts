@@ -17,6 +17,7 @@ const m = vi.hoisted(() => ({
   takes: [] as boolean[],
   finalized: [] as unknown[],
   slot: "slot-1" as string | null,
+  runStatus: null as string | null,
   waiting: [] as string[],
   dispatched: [] as Array<{ body: Record<string, unknown>; who: Record<string, unknown> }>,
   startAnswer: null as null | { ok: false; status: number; error: string },
@@ -82,7 +83,7 @@ vi.mock("../repositories/index.js", () => ({
   userRepository: {},
   userAgentConfigRepository: {},
   agentShareRepository: {},
-  agentRunRepository: { takeResult: async () => m.takes.shift() ?? true, finalize: async (id: string, row: Record<string, unknown>) => void m.finalized.push([id, row["status"]]), findBySessionId: async () => null, endIfRunning: async () => 0 },
+  agentRunRepository: { takeResult: async () => m.takes.shift() ?? true, finalize: async (id: string, row: Record<string, unknown>) => void m.finalized.push([id, row["status"]]), findBySessionId: async () => (m.runStatus ? { status: m.runStatus } : null), endIfRunning: async () => 0 },
   chatMessageRepository: {},
   agentChainWorkflowRepository: {},
   activeGoalRepository: {},
@@ -158,7 +159,7 @@ const drain = () =>
   runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" }, () => drainNextQueued(THREAD, "helper"));
 
 beforeEach(() => {
-  Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], waiting: [], dispatched: [], as: [], startAnswer: null, takes: [], finalized: [], slot: "slot-1" });
+  Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], waiting: [], dispatched: [], as: [], startAnswer: null, takes: [], finalized: [], slot: "slot-1", runStatus: null });
   // The started run, whose marker the session keeps as its task.
   m.redis.set("claw:data-plane-run:sess-new", JSON.stringify({ runId: "run_1", task: { ref: "r_000000000000000000000001", facts: { chars: 1, tokens: 1, empty: false } } }));
 });
@@ -241,8 +242,8 @@ describe("an agent's own automation that waited", () => {
 });
 
 describe("a result that comes late", () => {
-  const late = () => {
-    const result = () => ({ sessionId: "s-a", status: "failed", error: "gone", lateDelivery: true });
+  const late = (over: Record<string, unknown> = { lateDelivery: true }) => {
+    const result = () => ({ sessionId: "s-a", status: "failed", error: "gone", ...over });
     return runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" }, async () => {
       m.redis.set("claw:data-plane-run:s-a", m.redis.get("claw:data-plane-run:sess-new")!);
       await setSession("s-a", { conversationId: THREAD, channelId: "chan", agentSlug: "helper", agentOrgId: "org-1", senderId: "user-a", responseMode: "conversation", task: "t" } as never);
@@ -261,6 +262,29 @@ describe("a result that comes late", () => {
     await late();
     expect(m.dispatched).toHaveLength(started);
     expect(m.released).toBe(0);
+  });
+
+  it("leaves the turn to another run too when the answer comes after the run was called failed", async () => {
+    m.slot = null;
+    m.runStatus = "failed";
+    m.queue = [mention()];
+    await late({ status: "completed", error: undefined, result: "" });
+    expect(m.dispatched).toEqual([]);
+    expect(m.released).toBe(0);
+  });
+});
+
+describe("a Digital Twin's saved result", () => {
+  it("is a draft that was lost, not one it kept to itself", async () => {
+    const result = () => ({ sessionId: "s-a", status: "completed", result: "text", lateDelivery: true });
+    await runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "digital-twin" }, async () => {
+      m.redis.set("claw:data-plane-run:s-a", m.redis.get("claw:data-plane-run:sess-new")!);
+      await setSession("s-a", { conversationId: THREAD, channelId: "chan", agentSlug: "digital-twin", agentOrgId: "org-1", senderId: "user-b", mentionedUserId: "user-a", responseMode: "approval", task: "t" } as never);
+      await handleRunResult(result(), result());
+    });
+    expect(m.finalized).toEqual([["s-a", "failed"]]);
+    // Nothing goes to the thread.
+    expect(m.posted).toEqual([]);
   });
 });
 
