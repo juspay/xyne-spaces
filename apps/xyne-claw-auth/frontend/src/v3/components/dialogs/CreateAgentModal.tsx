@@ -156,8 +156,8 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
   }, [w.step, w.researchAgentProducts.length, w.researchAgentRepositories.length, w.researchAgentOptionsLoading, u]);
 
   // The AI-suggested starter toolkit + refine flow now lives inside
-  // ToolboxPicker (shared with the config page). The wizard just passes
-  // `autoSuggest` + `suggestContext`; the component owns the fetch/apply.
+  // ToolboxPicker (shared with the config page), on the person's click. The wizard just
+  // passes `suggestContext`; the component owns the fetch/apply.
 
   useEffect(() => {
     if (w.step === 3 && w.availableSkills.length === 0) {
@@ -436,7 +436,6 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
               direct: next.direct,
               custom: next.custom,
             }))}
-            autoSuggest
             suggestContext={{ systemPrompt: w.systemPrompt, description: w.description }}
             researchAgent={{
               productId: w.researchAgentProductId,
