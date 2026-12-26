@@ -15,7 +15,7 @@ import {
 import { dirname, isAbsolute, join } from "node:path";
 import { createLogger } from "./logger.js";
 import { buildTwinSystemPrompt, TWIN_DELIVER_NUDGE } from "./twin-prompts.js";
-import { installStopAfterDelivery, recoverTwinDeliveryFromText, TWIN_DELIVER_EXTRACT_FIELDS, TWIN_DELIVER_TOOL_NAME, twinDeliveryFromArgs, type TwinDeliverRef } from "./twin-deliver.js";
+import { installStopAfterDelivery, recoverTwinDeliveryFromText, TWIN_DELIVER_TOOL_NAME, twinDeliveryFromArgs, type TwinDeliverRef } from "./twin-deliver.js";
 import { checkTwinDelivery } from "./twin-delivery-check.js";
 import { installMidTurnCompaction, forceCompaction } from "./mid-turn-compaction.js";
 import { promoteIfOversized } from "./tool-output.js";
@@ -190,6 +190,7 @@ function piAssistantText(m: PiMsg): string {
     .join("")
     .trim();
 }
+/** The data plane counts the same ones in a sealed answer (its ops.rs CHECKPOINT_HEADINGS). */
 const CHECKPOINT_HEADINGS = [
   "## Progress",
   "### Done",
@@ -207,7 +208,7 @@ const CHECKPOINT_HEADINGS = [
 export async function looksLikeCompactionCheckpointAnywhere(text: string | undefined | null): Promise<boolean> {
   if (!text) return false;
   if (!hasMarker(text)) return looksLikeCompactionCheckpoint(text);
-  const counts = await matchCounts(text, CHECKPOINT_HEADINGS.map((h) => `(?m)^${h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`));
+  const counts = await matchCounts(text, "checkpoint-headings");
   return (counts ?? []).filter((c) => c > 0).length >= 2;
 }
 
@@ -3756,7 +3757,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     const answerCited = async (): Promise<boolean> => {
       const answer = extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "";
       if (!hasMarker(answer)) return CITE_RE.test(answer);
-      const counts = await matchCounts(answer, ["(?i)\\[clf-[^#\\s\\[\\]]+#\\d+\\]"]);
+      const counts = await matchCounts(answer, "citations");
       return counts === null || (counts[0] ?? 0) > 0;
     };
     const maxRounds = Number(process.env["CITATION_REFLECT_MAX_ROUNDS"] ?? 1);
@@ -3850,7 +3851,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       // (`extract`), handing back the action and ids, and the words as markers.
       let recovered = recoverTwinDeliveryFromText(lastText);
       if (!recovered && hasMarker(lastText)) {
-        const args = await extractToolCall(lastText, TWIN_DELIVER_TOOL_NAME, TWIN_DELIVER_EXTRACT_FIELDS);
+        const args = await extractToolCall(lastText, TWIN_DELIVER_TOOL_NAME);
         recovered = args ? twinDeliveryFromArgs(args) : null;
         if (args && !recovered) metric.count("twin_deliver_leak_unrecoverable", { provider: provider ?? "spaces" });
       }

@@ -7,7 +7,7 @@
 
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { grepFiles, readFileLines, requireRun } from "./data-plane.js";
+import { currentDataPlaneRun, grepFiles, readFileLines, requireRun, sealArgsFor } from "./data-plane.js";
 
 export const SAVED_RESULT_READ = "saved_result_read";
 export const SAVED_RESULT_GREP = "saved_result_grep";
@@ -81,5 +81,7 @@ const grepTool: ToolDefinition = {
 
 /** The two saved-result tools, for a session's custom tools. */
 export function createSavedResultTools(): ToolDefinition[] {
+  // The data plane seals the pattern the model writes, and opens it for the search.
+  if (currentDataPlaneRun()) sealArgsFor(SAVED_RESULT_GREP, { type: "object", properties: { pattern: { type: "string" } } });
   return [readTool, grepTool];
 }

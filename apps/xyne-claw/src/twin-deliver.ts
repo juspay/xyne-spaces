@@ -50,6 +50,7 @@ export interface TwinDeliverRef {
 // user ids itself — so it discovers the real id and passes it in an explicit
 // field (destination_channel_id / destination_conversation_id / dm_user_id)
 // rather than us pre-injecting a candidate enum. No candidate list needed.
+/** The data plane reads a leaked call by the same kinds, actions and lengths (its ops.rs TWIN_DELIVER). */
 const DEST_KINDS = ["origin_thread", "origin_channel", "dm_sender", "dm", "channel", "thread"] as const;
 
 const DEST_DESCRIBE = [
@@ -292,25 +293,6 @@ export function recoverTwinDeliveryFromText(
   const r = parseDelivery(args, true);
   return "error" in r ? null : r.delivery;
 }
-
-/**
- * What to ask the data plane for when the leaked call is in the model's sealed text
- * (data-plane.ts extractToolCall): the closed sets and ids in the clear, the words as markers
- * claw-auth fills on the way to Spaces.
- */
-const ID = "[A-Za-z0-9_-]{1,64}";
-export const TWIN_DELIVER_EXTRACT_FIELDS = {
-  action: { choices: [...TWIN_DELIVERY_ACTIONS] },
-  destination: { choices: [...DEST_KINDS] },
-  dm_user_id: { pattern: ID },
-  destination_channel_id: { pattern: ID },
-  destination_conversation_id: { pattern: ID },
-  // A reaction needs the emoji itself: symbols only, no letters, digits or spaces.
-  emoji: { pattern: "[^\\p{L}\\p{N}\\s]{1,16}" },
-  message: { maxChars: MAX_MESSAGE },
-  destination_reason: { maxChars: MAX_REASON },
-  reasoning: { maxChars: MAX_REASONING },
-} as const;
 
 /** A TwinDelivery from a leaked call's arguments as the data plane read them, or null. */
 export function twinDeliveryFromArgs(args: Record<string, string>): TwinDelivery | null {

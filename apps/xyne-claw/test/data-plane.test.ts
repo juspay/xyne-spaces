@@ -102,6 +102,8 @@ beforeAll(async () => {
       return json(200, { name });
     }
     if (req.url === "/v1/read") return json(200, { page: { ref: REF, marker: MARKER, facts: { chars: 20, tokens: 5, empty: false } }, totalLines: 30, nextOffset: 8, firstLine: 5, lastLine: 7, clipped: false });
+    if (req.url === "/v1/match") return json(200, { counts: [2] });
+    if (req.url === "/v1/extract") return json(200, { found: true, fields: { action: { value: "reply" }, message: { ref: REF, marker: MARKER } } });
     if (req.url === "/v1/grep") {
       return json(200, { output: { ref: "r_0000000000000000000000ab", marker: "⟦ref:r_0000000000000000000000ab⟧", facts: { chars: 40, tokens: 10, empty: false } }, matches: 3, truncated: false, clipped: false });
     }
@@ -565,14 +567,26 @@ describe("stored agent texts in a run", () => {
   });
 });
 
+describe("named checks at the data plane", () => {
+  it("a check and a leaked call are asked for by name, with no pattern", async () => {
+    await dp.withDataPlaneRun("sess-named", "tok", async () => {
+      expect(await dp.matchCounts(MARKER, "citations")).toEqual([2]);
+      expect(await dp.extractToolCall(MARKER, "twin_deliver")).toEqual({ action: "reply", message: MARKER });
+    });
+    const sent = (path: string) => JSON.parse(seen.filter((x) => x.path === path).at(-1)!.body);
+    expect(sent("/v1/match")).toEqual({ ref: REF, check: "citations" });
+    expect(sent("/v1/extract")).toEqual({ refs: [REF], tool: "twin_deliver" });
+  });
+});
+
 describe("MCP results held at the data plane", () => {
   const ref = (r: string, chars: number) => ({ ref: r, marker: `⟦ref:${r}⟧`, facts: { chars, tokens: Math.ceil(chars / 4), empty: false } });
 
   it("an inline result is its marker; a spilled one is saved by name and read / grepped there", async () => {
     const { dataPlaneResultText } = await import("../src/tool-output.js");
     const { createSavedResultTools } = await import("../src/saved-result-tools.js");
-    const [read, grep] = createSavedResultTools();
     await dp.withDataPlaneRun("sess-10", "tok", async () => {
+      const [read, grep] = createSavedResultTools();
       expect(await dataPlaneResultText("", "jira", "search", { inline: ref("r_0000000000000000000000a1", 10) })).toBe("⟦ref:r_0000000000000000000000a1⟧");
 
       const text = await dataPlaneResultText("", "jira", "search", {
@@ -590,10 +604,11 @@ describe("MCP results held at the data plane", () => {
       expect(JSON.parse(seen.find((x) => x.path === "/v1/read")!.body)).toEqual({ file: name, offset: 5, limit: 3 });
 
       // No names: the data plane searches every saved result of the conversation itself.
-      const found = await grep!.execute("g1", { pattern: "ERROR" }, undefined, undefined, undefined as never);
+      expect(dp.currentDataPlaneRun()!.sealArgs.get("saved_result_grep")).toEqual(["/pattern"]);
+      const found = await grep!.execute("g1", { pattern: MARKER }, undefined, undefined, undefined as never);
       expect((found.content[0] as { text: string }).text).toContain("⟦ref:r_0000000000000000000000ab⟧");
-      expect(JSON.parse(seen.find((x) => x.path === "/v1/grep")!.body)).toEqual({ all: true, pattern: "ERROR", limit: 100 });
-      await grep!.execute("g2", { pattern: "ERROR", names: [name!] }, undefined, undefined, undefined as never);
+      expect(JSON.parse(seen.find((x) => x.path === "/v1/grep")!.body)).toEqual({ all: true, pattern: MARKER, limit: 100 });
+      await grep!.execute("g2", { pattern: MARKER, names: [name!] }, undefined, undefined, undefined as never);
       expect(JSON.parse(seen.filter((x) => x.path === "/v1/grep").at(-1)!.body)).toMatchObject({ refs: [{ file: name, label: name }] });
     });
   });
