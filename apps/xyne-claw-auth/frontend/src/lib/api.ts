@@ -28,11 +28,13 @@ import {
   type ConnectionFeature,
   type Revoke,
   type ConnectionOwner,
+  approvesJobText,
   PASSKEY_SETUP_FAILURES,
 } from "./device";
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
 import { frontendConfig } from "./config";
+import { jobText } from "./jobApproval";
 import { providerLink } from "./links";
 import { startSignIn } from "./signIn";
 import { hasAnyMarker, parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
@@ -3518,10 +3520,9 @@ export async function approveScheduledJob(userId: string, agentId: string, job: 
   // Only the job's owner gets its task back, and only the owner approves it.
   if (job.task === null) throw new Error("Only the job's owner can approve it");
   if (hasAnyMarker([job.task, job.context, job.label])) throw new Error("This browser can't open the job's text yet. Approve this browser first.");
-  const context = job.context?.trim();
   await devices.delegate(
     currentPasskeyAccount(userId),
-    { agentId, jobId: job.id, task: job.task.trim(), ...(context ? { context } : {}), ...(job.workspaceId ? { workspaceId: job.workspaceId } : {}), ...(job.label ? { label: job.label } : {}) },
+    { agentId, jobId: job.id, ...jobText(job.task, job.context), ...(job.workspaceId ? { workspaceId: job.workspaceId } : {}), ...(job.label ? { label: job.label } : {}) },
   );
 }
 
@@ -3529,14 +3530,21 @@ export async function approveScheduledJob(userId: string, agentId: string, job: 
 const RENEW_DELEGATION_SECONDS = 7 * 24 * 3600;
 
 /**
- * The scheduled jobs this user has approved (their delegations at the data plane), leaving out
- * one that has ended or ends within a week: the job then offers "Approve to run" again, which
- * renews it for another 90 days.
+ * Those of `jobs` this user has approved with their text as it is now (their delegations at the data
+ * plane), leaving out one that has ended or ends within a week: the job then offers "Approve to run"
+ * again, which renews it for another 90 days.
  */
-export async function approvedScheduledJobIds(): Promise<Set<string>> {
+export async function approvedScheduledJobIds(jobs: ScheduledJob[]): Promise<Set<string>> {
   const list = await devices.list();
   const renewBy = Math.floor(Date.now() / 1000) + RENEW_DELEGATION_SECONDS;
-  return new Set(list.delegations.filter((d) => d.until > renewBy).map((d) => d.job));
+  const live = list.delegations.filter((d) => d.until > renewBy);
+  const approved = await Promise.all(jobs.map(async ({ id, task, context }) => {
+    const own = live.filter((d) => d.job === id);
+    // A text this browser can't read can't be compared: the approval counts as it did.
+    if (task === null || hasAnyMarker([task, context])) return own.length > 0;
+    return (await Promise.all(own.map((d) => approvesJobText(d, jobText(task, context))))).some(Boolean);
+  }));
+  return new Set(jobs.filter((_, i) => approved[i]).map((j) => j.id));
 }
 
 export async function sendChatMessage(

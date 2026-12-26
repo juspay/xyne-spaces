@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  approvesJobText,
   argsHash,
   boundChallenge,
   canonicalJson,
@@ -57,6 +58,18 @@ describe("argsHash", () => {
 
   it("matches a known SHA-256", async () => {
     expect(await sha256Hex("{}")).toBe("44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a");
+  });
+});
+
+describe("approvesJobText", () => {
+  it("compares the approved text with the job's as it is now; an approval that names none counts", async () => {
+    const approval = { id: "d", agent: "a", job: "j", label: "", until: 1, createdAt: 0 };
+    const approved = { ...approval, task: await sha256Hex("digest"), context: await sha256Hex("for finance") };
+    expect(await approvesJobText(approved, { task: "digest", context: "for finance" })).toBe(true);
+    expect(await approvesJobText(approved, { task: "digest" })).toBe(false);
+    expect(await approvesJobText(approved, { task: "another", context: "for finance" })).toBe(false);
+    expect(await approvesJobText({ ...approved, context: null }, { task: "digest" })).toBe(true);
+    expect(await approvesJobText(approval, { task: "another" })).toBe(true);
   });
 });
 

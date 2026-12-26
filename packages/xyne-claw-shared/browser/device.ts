@@ -105,7 +105,8 @@ export const DeviceList = z.object({
   passkeys: z.array(z.object({ id: z.string(), name: z.string(), createdAt: z.number() })),
   devices: z.array(z.object({ id: z.string(), label: z.string(), createdAt: z.number(), expiresAt: z.number() })),
   // A scheduled job allowed to run without a browser, until `until` (unix s) or revoked.
-  delegations: z.array(z.object({ id: z.string(), agent: z.string(), job: z.string(), label: z.string(), until: z.number(), createdAt: z.number() })),
+  // `task` and `context` are the SHA-256 hex of the text approved; an older data plane leaves them out.
+  delegations: z.array(z.object({ id: z.string(), agent: z.string(), job: z.string(), label: z.string(), until: z.number(), createdAt: z.number(), task: z.string().nullish(), context: z.string().nullish() })),
 });
 export type DeviceList = z.infer<typeof DeviceList>;
 /**
@@ -773,6 +774,12 @@ async function jobDelegation(job: ScheduledJob): Promise<Record<string, unknown>
     ...(job.label ? { label: withinBytes(job.label, 64) } : {}),
     until: nowSeconds() + DELEGATION_SECONDS,
   };
+}
+
+/** Whether `approval` is for the job's text as it is now. Yes when the data plane doesn't say which text it is for. */
+export async function approvesJobText(approval: DeviceList["delegations"][number], job: { task: string; context?: string }): Promise<boolean> {
+  if (!approval.task) return true;
+  return approval.task === (await sha256Hex(job.task)) && (approval.context ?? undefined) === (job.context === undefined ? undefined : await sha256Hex(job.context));
 }
 
 /** The same approval signed by this browser's device, from the job's card. It also ends when this browser is removed. */

@@ -26,6 +26,7 @@ import {
 } from "../../../../lib/api";
 import { useSnackbar } from "../../ui/Snackbar";
 import { humanizeCron } from "../../../../lib/humanizeCron";
+import { jobToApprove } from "../../../../lib/jobApproval";
 import { hasAnyMarker } from "../../../../lib/transit";
 import { SealedText } from "../../DevicesCard";
 
@@ -244,7 +245,13 @@ function JobCard({
       onUpdate(updated);
       setEditingTask(false);
       // The delegation covers the task it was signed for: sign one for the new task.
-      await approve(updated);
+      const target = jobToApprove(job, next, updated);
+      if (target) {
+        await approve(target);
+      } else {
+        approval.onApproved(job.id, false);
+        showSnackbar({ variant: "info", title: "This job changed in the meantime. Check it, then approve it to run." });
+      }
     } catch (err) {
       onUpdate(previous);
       showSnackbar({ variant: "error", title: err instanceof Error ? err.message : "Failed to update prompt" });
@@ -584,6 +591,16 @@ function JobCard({
         )}
       </div>
 
+      {/* The context it runs with: approving covers it too, so it is shown whole. */}
+      {job.context && (
+        <div className="flex flex-col gap-1.5 pl-11">
+          <span className="text-[12px] text-xyne-fg-tertiary">context:</span>
+          <p className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words text-[12px] leading-snug text-xyne-fg-secondary">
+            <SealedText value={job.context}>{job.context}</SealedText>
+          </p>
+        </div>
+      )}
+
       {/* Schedule row — active cron jobs can edit the cron expression */}
       {isCron && (
         <div className="flex flex-wrap items-center gap-2 pl-11">
@@ -759,9 +776,12 @@ function JobCard({
 export function ScheduledJobsTab({ jobs, onJobsChange, agentId, userId }: Props) {
   // Which jobs this user has approved; undefined until known (or when it can't be read).
   const [approved, setApproved] = useState<Set<string> | undefined>(undefined);
+  const loaded = jobs.length > 0;
   useEffect(() => {
-    approvedScheduledJobIds().then(setApproved).catch(() => setApproved(undefined));
-  }, []);
+    // Once, for the jobs as listed; onApproved keeps it current as they are edited.
+    if (loaded) approvedScheduledJobIds(jobs).then(setApproved).catch(() => setApproved(undefined));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded]);
   const approvalFor = (job: ScheduledJob): Approval => ({
     agentId,
     userId,
