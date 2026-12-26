@@ -51,12 +51,12 @@ async function completeViaClaw(messages: ChatMessage[], purpose?: string): Promi
 
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    throw new Error(`claw entity-llm ${res.status}: ${body.slice(0, 500)}`);
+    throw new Error(`claw entity-llm ${res.status} (${body.length} chars)`);
   }
 
   const data = (await res.json()) as { success?: boolean; content?: unknown; error?: unknown };
   if (!data.success || typeof data.content !== "string") {
-    throw new Error(`claw entity-llm returned no content: ${String(data.error ?? "unknown")}`);
+    throw new Error(`claw entity-llm returned no content (error of ${typeof data.error === "string" ? data.error.length : 0} chars)`);
   }
   return data.content;
 }

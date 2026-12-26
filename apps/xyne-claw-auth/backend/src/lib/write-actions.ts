@@ -184,7 +184,7 @@ export async function executeWriteAction(
   } catch (err) {
     const { DataPlaneError } = await import("./data-plane.js");
     const { NoConnectionError } = await import("./mcp-connection-relay.js");
-    const reason = err instanceof DataPlaneError ? err.reason : (err as { reason?: unknown }).reason;
+    const reason = err instanceof DataPlaneError ? err.reason : (err as { reason?: unknown } | null | undefined)?.reason;
     // The log gets the error's kind, code and status; the person gets the short, typed message
     // every approval surface shows (lib/flow-action-error.ts).
     log.error(`${serverType}/${tool} failed for ${userId}: ${toolErrorForLog(err)}`);

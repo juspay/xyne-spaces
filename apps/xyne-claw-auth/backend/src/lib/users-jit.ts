@@ -432,7 +432,7 @@ async function mirrorUser(
   if (resolution.kind === "refused") {
     log.error(
       `[users-jit] identity conflict for Spaces user ${spacesUser.id} ` +
-        `(workspace=${spacesUser.workspaceId ?? "none"}) org=${orgId} caller=${caller}: ${resolution.reason}`,
+        `(workspace=${spacesUser.workspaceId ?? "none"}) org=${orgId} caller=${caller}: ${email ? resolution.reason.replaceAll(email, "<email>") : resolution.reason}`,
     );
     return false;
   }

@@ -4958,7 +4958,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
               })
             : { attachments: [], failed: [] };
           if (rootFiles.failed.length > 0) {
-            log.warn(`Chain: could not carry original file(s) to ${targetAgentSlug}: ${rootFiles.failed.join(", ")}`);
+            log.warn(`Chain: could not carry ${rootFiles.failed.length} original file(s) to ${targetAgentSlug}`);
           }
           // The runtime takes the request's files and these in one body of at most 50 MB.
           const answer = await answerWithFiles({ result: storedResultText, attachments: payload.attachments ?? [] }, MAX_OPENED_BYTES - inlineBytes(rootFiles.attachments));

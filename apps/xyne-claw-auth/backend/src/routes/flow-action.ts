@@ -1090,7 +1090,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           sent = await sendAsBot(sendBot, params);
         } catch (err) {
           const failure = classifyToolError(err, { tool }) satisfies AppActionResponse;
-          log.error(`[flow-action] ${tool} failed code=${failure.code} conversationId=${conversationId} userId=${writeUserId} err=${errMsg(err)}`);
+          log.error(`[flow-action] ${tool} failed conversationId=${conversationId} userId=${writeUserId} err=${toolErrorForLog(err)}`);
           if (!xyneAiCard) res.status(422).json(failure);
           await finishWriteFailure({
             tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId, subagentId,

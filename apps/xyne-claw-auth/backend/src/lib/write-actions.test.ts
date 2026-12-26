@@ -53,4 +53,10 @@ describe("executeWriteAction", () => {
     expect(result.error).not.toContain("data plane");
     expect(logged).toHaveBeenCalledWith("github/create_issue failed for claw-user-1: ToolResultError code=CONNECTION_REQUIRED");
   });
+
+  it("answers a failure that carries no error at all", async () => {
+    runApprovedMcpWrite.mockRejectedValueOnce(null);
+    expect(await executeWriteAction(action, { agentSlug: "triage" }, { proof: { deviceSignature: "sig" } })).toMatchObject({ ok: false, error: expect.any(String) });
+    expect(logged).toHaveBeenCalledWith("github/create_issue failed for claw-user-1: object code=INTERNAL");
+  });
 });
