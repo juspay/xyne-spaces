@@ -35,7 +35,7 @@ import type { User, McpServer, UserConnection, HealthResult, CredentialField, Ga
 
 import { frontendConfig } from "./config";
 import { namesTarget } from "./intake";
-import { jobText } from "./jobApproval";
+import { jobDelegation, jobText } from "./jobApproval";
 import { providerLink } from "./links";
 import { startSignIn } from "./signIn";
 import { hasAnyMarker, parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
@@ -3524,10 +3524,7 @@ export async function approveScheduledJob(userId: string, agentId: string, job: 
   // Only the job's owner gets its task back, and only the owner approves it.
   if (job.task === null) throw new Error("Only the job's owner can approve it");
   if (hasAnyMarker([job.task, job.context, job.label])) throw new Error("This browser can't open the job's text yet. Approve this browser first.");
-  await devices.delegate(
-    currentPasskeyAccount(userId),
-    { agentId, jobId: job.id, ...jobText(job.task, job.context), ...(job.workspaceId ? { workspaceId: job.workspaceId } : {}), ...(job.label ? { label: job.label } : {}) },
-  );
+  await devices.delegate(currentPasskeyAccount(userId), jobDelegation(agentId, { ...job, task: job.task }));
 }
 
 /** An approval ending within this many seconds asks to be renewed ("Approve to run" again). */

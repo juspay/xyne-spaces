@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { jobText, jobToApprove } from "./jobApproval.ts";
+import { approvalKey, jobDelegation, jobText, jobToApprove } from "./jobApproval.ts";
 
 const shown = { id: "job-1", task: "old prompt", context: "for finance", label: "Digest" };
 
@@ -18,4 +18,16 @@ test("an approval names the trimmed texts, and no empty context", () => {
   assert.deepEqual(jobText(" a ", " b "), { task: "a", context: "b" });
   assert.deepEqual(jobText("a", "  "), { task: "a" });
   assert.deepEqual(jobText("a", null), { task: "a" });
+});
+
+test("the approval sent for a saved prompt holds the typed prompt, whatever the saved job came back with", () => {
+  const card = { ...shown, workspaceId: "ws-1" };
+  const target = jobToApprove(card, "typed prompt", { ...card, task: "another prompt" });
+  assert.deepEqual(jobDelegation("agent-1", target), { agentId: "agent-1", jobId: "job-1", task: "typed prompt", context: "for finance", workspaceId: "ws-1", label: "Digest" });
+});
+
+test("an approval known for a job's texts doesn't count once one of them changes", () => {
+  assert.equal(approvalKey(shown), approvalKey({ ...shown, label: "Renamed", status: "paused" }));
+  assert.notEqual(approvalKey(shown), approvalKey({ ...shown, task: "new prompt" }));
+  assert.notEqual(approvalKey(shown), approvalKey({ ...shown, context: null }));
 });

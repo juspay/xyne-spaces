@@ -26,7 +26,7 @@ import {
 } from "../../../../lib/api";
 import { useSnackbar } from "../../ui/Snackbar";
 import { humanizeCron } from "../../../../lib/humanizeCron";
-import { jobToApprove } from "../../../../lib/jobApproval";
+import { approvalKey, jobToApprove } from "../../../../lib/jobApproval";
 import { hasAnyMarker } from "../../../../lib/transit";
 import { SealedText } from "../../DevicesCard";
 
@@ -44,7 +44,7 @@ interface Approval {
   agentId: string;
   userId: string;
   approved: boolean | undefined;
-  onApproved: (jobId: string, approved: boolean) => void;
+  onApproved: (job: ScheduledJob, approved: boolean) => void;
 }
 
 // ── Status badge ─────────────────────────────────────────────────────
@@ -217,9 +217,9 @@ function JobCard({
     setApproving(true);
     try {
       await approveScheduledJob(approval.userId, approval.agentId, target);
-      approval.onApproved(target.id, true);
+      approval.onApproved(target, true);
     } catch (err) {
-      approval.onApproved(target.id, false);
+      approval.onApproved(target, false);
       const title = passkeyFailureText(err, "Couldn't approve the job");
       if (title) showSnackbar({ variant: "error", title });
     } finally {
@@ -249,7 +249,7 @@ function JobCard({
       if (target) {
         await approve(target);
       } else {
-        approval.onApproved(job.id, false);
+        approval.onApproved(updated, false);
         showSnackbar({ variant: "info", title: "This job changed in the meantime. Check it, then approve it to run." });
       }
     } catch (err) {
@@ -489,8 +489,8 @@ function JobCard({
             <button
               type="button"
               onClick={() => void approve(job)}
-              disabled={approving}
-              title="This job runs while you're away only after you approve it on this device"
+              disabled={approving || editingTask}
+              title={editingTask ? "Save the prompt first: saving it approves it" : "This job runs while you're away only after you approve it on this device"}
               className="rounded-md bg-xyne-warning-bg px-2 py-1 text-[12px] font-medium text-xyne-warning-fg transition-colors hover:opacity-90 disabled:opacity-40"
             >
               {approving ? "Approving…" : "Approve to run"}
@@ -774,25 +774,29 @@ function JobCard({
 // ── Tab ──────────────────────────────────────────────────────────────
 
 export function ScheduledJobsTab({ jobs, onJobsChange, agentId, userId }: Props) {
-  // Which jobs this user has approved; undefined until known (or when it can't be read).
-  const [approved, setApproved] = useState<Set<string> | undefined>(undefined);
-  const loaded = jobs.length > 0;
+  // Whether this user approved a job with its texts as shown (approvalKey): what they did here first,
+  // then what the data plane had. No entry until known, or when it can't be read.
+  const [decided, setDecided] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [listed, setListed] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const texts = jobs.map(approvalKey).join();
   useEffect(() => {
-    // Once, for the jobs as listed; onApproved keeps it current as they are edited.
-    if (loaded) approvedScheduledJobIds(jobs).then(setApproved).catch(() => setApproved(undefined));
+    // Asked again when a job's texts change; the answer for the texts before is left out.
+    let latest = true;
+    if (jobs.length > 0) {
+      approvedScheduledJobIds(jobs)
+        .then((ids) => latest && setListed(new Map(jobs.map((job) => [approvalKey(job), ids.has(job.id)]))))
+        .catch(() => undefined);
+    }
+    return () => {
+      latest = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded]);
+  }, [texts]);
   const approvalFor = (job: ScheduledJob): Approval => ({
     agentId,
     userId,
-    approved: approved ? approved.has(job.id) : undefined,
-    onApproved: (jobId, ok) =>
-      setApproved((prev) => {
-        const next = new Set(prev ?? []);
-        if (ok) next.add(jobId);
-        else next.delete(jobId);
-        return next;
-      }),
+    approved: decided.get(approvalKey(job)) ?? listed.get(approvalKey(job)),
+    onApproved: (target, ok) => setDecided((prev) => new Map(prev).set(approvalKey(target), ok)),
   });
 
   const handleUpdate = (updated: ScheduledJob) =>
