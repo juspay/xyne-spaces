@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   verifiedUser: vi.fn<(req: Request) => VerifiedUser | undefined>(),
   deviceCall: vi.fn(),
   bindClawUserInSpaces: vi.fn(),
+  appProfile: { workspaceId: "ws-1", config: {} as unknown },
 }));
 
 vi.mock("../middleware/require-auth.js", () => ({ verifiedUser: mocks.verifiedUser }));
@@ -23,6 +24,7 @@ vi.mock("../lib/spaces-agent-client.js", () => ({
 }));
 vi.mock("../db.js", () => ({
   prisma: {
+    sandboxRepoConfig: { findUnique: vi.fn(async ({ where }: { where: { orgId_key: { orgId: string; key: string } } }) => (where.orgId_key.key === "app" ? mocks.appProfile : null)) },
     agent: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; orgId: string } }) =>
         where.id === "agent-5" && where.orgId === "org-1" ? { id: "agent-5" } : null),
@@ -189,7 +191,10 @@ describe("devices router callers", () => {
     expect((await call("sandbox-repos", { org: "other" }, user)).status).toBe(200);
     expect(mocks.deviceCall).toHaveBeenLastCalledWith("sandbox-repos", { orgId: "org-1", userId: "user-1" }, {});
     const assertion = { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" };
-    const target = `app app-template ${Array.from({ length: 20 }, (_, i) => `github.com/acme/app-${i}`).sort().join(" ")}`;
+    const repos = Array.from({ length: 20 }, (_, i) => `github.com/acme/app-${i}`).sort();
+    const target = ["app", "app-template", ...repos].join(" ");
+    const auxRepos = repos.map((repo) => ({ name: repo, url: `https://${repo}.git`, defaultBranch: "main", workDir: "/w" }));
+    mocks.appProfile.config = { slug: "app", name: "App", description: "", defaultBranch: "main", workDir: "/w", template: "app-template", steps: [], auxRepos };
     const change = { action: "sandbox-repo-add", target, challenge: "Y2g", assertion };
     expect((await call("challenge", { purpose: "org-admin", action: change.action, target }, user)).status).toBe(200);
     expect((await call("sandbox-repos-change", { ...change, org: "other", user: "victim" }, user)).status).toBe(200);
@@ -198,10 +203,11 @@ describe("devices router callers", () => {
     for (const bad of [{ action: "push-allow" }, { target: "" }, { target: "a".repeat(8193) }, { assertion: undefined }]) {
       expect((await call("sandbox-repos-change", { ...change, ...bad }, user)).status).toBe(400);
     }
-    // a built-in is added with its own template and repos, checked before the passkey is asked for
-    const other = "xyne-spaces app-template github.com/acme/app";
-    for (const [op, body] of [["challenge", { purpose: "org-admin", action: change.action, target: other }], ["sandbox-repos-change", { ...change, target: other }]] as const) {
-      expect(await call(op, body, user)).toMatchObject({ status: 400, body: { error: "profile-mismatch" } });
+    // a profile is added as it is, checked before the passkey is asked for
+    for (const [other, error] of [["xyne-spaces app-template github.com/acme/app", "profile-mismatch"], ["ap app-template github.com/acme/app", "unknown-profile"]] as const) {
+      for (const [op, body] of [["challenge", { purpose: "org-admin", action: change.action, target: other }], ["sandbox-repos-change", { ...change, target: other }]] as const) {
+        expect(await call(op, body, user)).toEqual({ status: 400, body: { success: false, error } });
+      }
     }
     expect((await call("sandbox-repos-change", change, { userId: "user-1", orgId: "org-1", via: "delegation" })).status).toBe(404);
   });

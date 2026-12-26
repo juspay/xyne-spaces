@@ -56,6 +56,8 @@ adminSandboxReposRouter.get(
         enabled: row ? row.enabled : true,
         active: key in effective,
         config: row ? row.config : builtIns[key],
+        // what an admin adds at the data plane: a built-in as the code has it, whatever the org's edit; null when the org doesn't have it
+        ownConfig: Object.hasOwn(DEFAULT_REPO_CONFIGS, key) ? (builtIns[key] ?? null) : (row?.config ?? null),
         updatedAt: row?.updatedAt ?? null,
         updatedByUserId: row?.updatedByUserId ?? null,
         workspaceId: row?.workspaceId ?? null,

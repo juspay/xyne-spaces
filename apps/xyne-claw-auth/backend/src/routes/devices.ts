@@ -78,7 +78,7 @@ import { clawSessionToken } from "../lib/spaces-session.js";
 import { verifiedUser } from "../middleware/require-auth.js";
 import { forgetOrgAdmins } from "../middleware/agent-acl.js";
 import { forgetLlmEndpoints } from "../lib/llm-endpoints.js";
-import { differsFromBuiltIn, forgetSandboxProfiles } from "../lib/sandbox-repo-configs.js";
+import { forgetSandboxProfiles, sandboxProfileProblem } from "../lib/sandbox-repo-configs.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
 import { guard, type Check } from "../acl/guard.js";
@@ -180,12 +180,15 @@ router.post("/:op", guard({ who: ["user"], body: { agent: grantedAgent }, check:
     res.status(400).json({ success: false, error: "invalid-body" });
     return;
   }
-  // Before the passkey is asked for, too: a built-in is added with its own template and repos.
-  if (body.data["action"] === "sandbox-repo-add" && differsFromBuiltIn(String(body.data["target"]))) {
-    res.status(400).json({ success: false, error: "profile-mismatch" });
-    return;
-  }
   try {
+    // Before the passkey is asked for, too: a profile is added as it is.
+    if (body.data["action"] === "sandbox-repo-add") {
+      const problem = await sandboxProfileProblem(user.orgId, String(body.data["target"]));
+      if (problem) {
+        res.status(400).json({ success: false, error: problem });
+        return;
+      }
+    }
     // A first passkey needs Spaces' vouch to name this Claw user id: bind it to the person first,
     // on their own Spaces session (the vouch is asked for right after this challenge).
     if (op === "challenge" && body.data["purpose"] === "register") {

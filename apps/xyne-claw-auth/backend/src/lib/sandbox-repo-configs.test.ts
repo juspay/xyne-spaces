@@ -3,7 +3,6 @@ import { DEFAULT_REPO_CONFIGS, type RepoConfigMap } from "xyne-claw-shared";
 import { gitScopeReposForProfile } from "xyne-claw-shared/git-scope";
 import {
   builtInsFor,
-  differsFromBuiltIn,
   effectiveRepoConfigsFromRows,
   forgetSandboxProfiles,
   parseRepoSetupConfig,
@@ -11,12 +10,15 @@ import {
   parseStoredRepoSetupConfig,
   repoConfigOverridesFromRows,
   sameRepoConfig,
+  sandboxProfileProblem,
   templateDiskRecordFromRows,
   withoutMissingPin,
   type StoredRepoConfigRow,
 } from "./sandbox-repo-configs.js";
 
 const plane = vi.hoisted(() => ({ profiles: vi.fn() }));
+const stored = vi.hoisted(() => ({ find: vi.fn(async (_org: string, _key: string): Promise<unknown> => null) }));
+vi.mock("../repositories/index.js", () => ({ sandboxRepoConfigRepository: stored }));
 vi.mock("./data-plane.js", () => ({ orgSandboxProfiles: plane.profiles }));
 
 /** No template holds anything: the profiles in these tests sit on the plain template unless a test says otherwise. */
@@ -363,10 +365,31 @@ describe("the code's profiles an org has", () => {
     }
   });
 
-  it("an add names a built-in with its own template and repos", () => {
-    expect(differsFromBuiltIn(target)).toBe(false);
-    expect(differsFromBuiltIn("own-profile some-template github.com/acme/app")).toBe(false);
-    for (const other of [key, `${target} github.com/acme/more`, target.replace(builtIn.template, "other-template")]) expect(differsFromBuiltIn(other)).toBe(true);
+  const own = { slug: "own", name: "Own", description: "", repoUrl: "https://github.com/acme/app.git", defaultBranch: "main", workDir: "/w", template: "own-template", steps: [], pushBranches: { "github.com/acme/app": ["dev"] } };
+
+  it("a workspace's own profile is marked listed only by the data plane's list, and then names no branches", async () => {
+    const row: StoredRepoConfigRow = { orgId: "org-a", key: "own", config: { ...own, listed: true }, enabled: true, workspaceId: "ws-1" };
+    expect((await effectiveRepoConfigsFromRows("org-a", [row], "ws-1"))["own"]).toEqual({ ...own, workspaceId: "ws-1" });
+    forgetSandboxProfiles("org-a");
+    plane.profiles.mockResolvedValue([{ profile: "own" }]);
+    const { pushBranches: _named, ...rest } = own;
+    expect((await effectiveRepoConfigsFromRows("org-a", [row], "ws-1"))["own"]).toEqual({ ...rest, workspaceId: "ws-1", listed: true });
+  });
+
+  it("asks a data plane that doesn't answer once per read of the profiles", async () => {
+    plane.profiles.mockRejectedValue(new Error("slow"));
+    expect(Object.keys(await effectiveRepoConfigsFromRows("org-a", [])).sort()).toEqual(plain);
+    expect(plane.profiles).toHaveBeenCalledTimes(1);
+  });
+
+  it("an add names a profile the org can have, with its own template and repos", async () => {
+    stored.find.mockImplementation(async (org, k) => (org === "org-a" && k === "own" ? { workspaceId: "ws-1", config: own } : null));
+    for (const good of [target, "own own-template github.com/acme/app"]) expect(await sandboxProfileProblem("org-a", good)).toBeUndefined();
+    for (const other of [key, `${target} github.com/acme/more`, target.replace(builtIn.template, "other-template"), "own own-template github.com/acme/other"]) {
+      expect(await sandboxProfileProblem("org-a", other)).toBe("profile-mismatch");
+    }
+    expect(await sandboxProfileProblem("org-a", "typo own-template github.com/acme/app")).toBe("unknown-profile");
+    expect(await sandboxProfileProblem("org-b", "own own-template github.com/acme/app")).toBe("unknown-profile");
   });
 
   it("a refused save names a built-in's repos only to an org that has it", async () => {

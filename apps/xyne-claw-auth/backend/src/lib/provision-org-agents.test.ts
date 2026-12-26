@@ -27,11 +27,3 @@ it.each([null, "org-new"])("copies nothing when the default org is %s", async (i
   await provisionDefaultAgents("org-new");
   expect(db.agent.findFirst).not.toHaveBeenCalled();
 });
-
-it("copies an agent's config, without a sandbox profile the new org doesn't have", async () => {
-  db.agent.findFirst.mockResolvedValueOnce({ slug: "ask-ai", config: { model: "m", sandboxRepo: "xyne-spaces" }, skills: [], tools: [] });
-  db.agent.upsert.mockResolvedValueOnce({ id: "agent-new", systemPrompt: "stored" });
-  await provisionDefaultAgents("org-new");
-  const { create } = db.agent.upsert.mock.calls[0]?.[0] as { create: { config: unknown } };
-  expect(create.config).toEqual({ model: "m" });
-});

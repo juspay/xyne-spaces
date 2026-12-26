@@ -17,6 +17,8 @@ import { Button } from "./ui/Button";
 import { useSnackbar } from "./ui/Snackbar";
 import { TextField } from "./ui/TextField";
 
+const RUNNING_KEEP = "Sandboxes already running keep their access until they end.";
+
 /** The repos of `config` as host/owner/name; none when one can't be read. */
 function reposOf(config: Parameters<typeof gitScopeReposForProfile>[0]): string[] {
   try {
@@ -40,7 +42,7 @@ export function SandboxRepoAccessCard({ userId, org }: { userId: string; org: Or
     // a change made meanwhile has the newer list
     listSandboxRepoAccess().then((list) => setProfiles((now) => now ?? list), () => setFailed(true));
     // only fills the form in, so without it the fields are typed
-    listSandboxRepoConfigs(userId).then((rows) => setKnown(rows.filter((row) => reposOf(row.config).length > 0)), () => {});
+    listSandboxRepoConfigs(userId).then((rows) => setKnown(rows.filter((row) => row.ownConfig && reposOf(row.ownConfig).length > 0)), () => {});
   }, [userId]);
 
   const profile = key.trim();
@@ -55,7 +57,7 @@ export function SandboxRepoAccessCard({ userId, org }: { userId: string; org: Or
 
   function pick(value: string) {
     setKey(value);
-    const config = known.find((row) => row.key === value)?.config;
+    const config = known.find((row) => row.key === value)?.ownConfig;
     if (!config) return;
     setTemplate(String(config["template"] ?? ""));
     setRepoText(reposOf(config).join("\n"));
@@ -66,7 +68,7 @@ export function SandboxRepoAccessCard({ userId, org }: { userId: string; org: Or
     try {
       setProfiles(await done);
       if (kind === "add") for (const clear of [setKey, setTemplate, setRepoText]) clear("");
-      show({ variant: "success", title: kind === "add" ? `Added ${name}` : `Removed ${name}` });
+      show(kind === "add" ? { variant: "success", title: `Added ${name}` } : { variant: "success", title: `Removed ${name}`, description: RUNNING_KEEP });
     } catch (e) {
       const title = passkeyFailureText(e, `Failed to ${kind} ${name}`);
       if (title) show({ variant: "error", title });
@@ -82,7 +84,7 @@ export function SandboxRepoAccessCard({ userId, org }: { userId: string; org: Or
         <div>
           <h2 className="text-[13px] font-semibold text-xyne-fg-primary">Repositories sandboxes can use</h2>
           <p className="mt-1 text-[12px] text-xyne-fg-muted">
-            Agents get a sandbox with these repositories. A profile that isn't listed here isn't available in {org.name}.
+            Agents get a sandbox with these repositories. A profile that isn't listed here isn't available in {org.name}. After you remove one, sandboxes already running keep their access until they end.
           </p>
         </div>
       </div>

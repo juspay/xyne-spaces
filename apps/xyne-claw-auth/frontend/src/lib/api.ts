@@ -8189,6 +8189,8 @@ export interface SandboxRepoConfigRow {
   enabled: boolean;
   active: boolean;
   config: Record<string, unknown>;
+  /** A built-in as the code has it, not the org's edit; null when the org doesn't have it. */
+  ownConfig: Record<string, unknown> | null;
   updatedAt: string | null;
   updatedByUserId: string | null;
   workspaceId: string | null;

@@ -93,8 +93,8 @@ export type RepoConfigParseResult = { ok: true; config: RepoSetupConfig } | { ok
 export function parseRepoSetupConfig(input: unknown): RepoConfigParseResult {
   const parsed = repoSetupConfigSchema.safeParse(input);
   if (parsed.success) {
-    // Ownership lives on the row; a pasted or stored workspaceId must not re-scope the profile.
-    const { workspaceId: _ignored, ...config } = parsed.data;
+    // Ownership lives on the row; a pasted or stored workspaceId must not re-scope the profile, nor `listed` list it.
+    const { workspaceId: _ignored, listed: _listed, ...config } = parsed.data;
     return { ok: true, config: config as RepoSetupConfig };
   }
   const issue = parsed.error.issues[0];
@@ -301,7 +301,10 @@ export function forgetSandboxProfiles(orgId: string): void {
 
 /** The code's built-ins `orgId` has: one that lists repos only while the data plane lists it for the org, any other always. */
 export async function builtInsFor(orgId: string | null): Promise<RepoConfigMap> {
-  const keys = orgId ? await listedProfiles(orgId) : new Set<string>();
+  return builtInsListed(orgId ? await listedProfiles(orgId) : new Set());
+}
+
+function builtInsListed(keys: ReadonlySet<string>): RepoConfigMap {
   return Object.fromEntries(Object.entries(DEFAULT_REPO_CONFIGS).filter(([key, profile]) => keys.has(key) || gitScopeReposForProfile(profile).length === 0));
 }
 
@@ -313,11 +316,25 @@ export async function withoutMissingPin(orgId: string, config: Record<string, un
   return rest;
 }
 
-/** Whether an add's target ("<profile> <template> <repo>...") names a built-in with another template or other repos than its own. */
-export function differsFromBuiltIn(target: string): boolean {
+/**
+ * Why the org can't add `target` ("<profile> <template> <repo>..."): it names no profile the org can have (a
+ * built-in, or one of its workspaces' own), or not that profile's own template and repos.
+ */
+export async function sandboxProfileProblem(orgId: string, target: string): Promise<"unknown-profile" | "profile-mismatch" | undefined> {
   const key = target.split(" ")[0] ?? "";
-  const builtIn = Object.hasOwn(DEFAULT_REPO_CONFIGS, key) ? DEFAULT_REPO_CONFIGS[key] : undefined;
-  return !!builtIn && target !== [key, builtIn.template, ...gitScopeReposForProfile(builtIn)].join(" ");
+  let profile = Object.hasOwn(DEFAULT_REPO_CONFIGS, key) ? DEFAULT_REPO_CONFIGS[key] : undefined;
+  if (!profile) {
+    const row = await sandboxRepoConfigRepository.find(orgId, key);
+    const parsed = row?.workspaceId ? parseStoredRepoSetupConfig(row.config) : undefined;
+    if (!parsed?.ok) return "unknown-profile";
+    profile = parsed.config;
+  }
+  try {
+    return target === [key, profile.template, ...gitScopeReposForProfile(profile)].join(" ") ? undefined : "profile-mismatch";
+  } catch (err) {
+    if (err instanceof GitScopeError) return "profile-mismatch";
+    throw err;
+  }
 }
 
 /** The effective profiles of `orgId` from rows already read (see loadEffectiveRepoConfigs for `workspaceId`). */
@@ -326,7 +343,14 @@ export async function effectiveRepoConfigsFromRows(
   rows: readonly StoredRepoConfigRow[],
   workspaceId?: string | null,
 ): Promise<RepoConfigMap> {
-  return buildEffectiveRepoConfigs(repoConfigOverridesFromRows(orgId, rows), await builtInsFor(orgId), workspaceId);
+  const keys = orgId ? await listedProfiles(orgId) : new Set<string>();
+  const effective = buildEffectiveRepoConfigs(repoConfigOverridesFromRows(orgId, rows), builtInsListed(keys), workspaceId);
+  for (const [key, config] of Object.entries(effective)) {
+    // a workspace's own profile pushes only the conversation's branches, whatever it names
+    const { pushBranches: _named, ...rest } = config;
+    if (config.workspaceId && keys.has(key)) effective[key] = { ...rest, listed: true };
+  }
+  return effective;
 }
 
 /**

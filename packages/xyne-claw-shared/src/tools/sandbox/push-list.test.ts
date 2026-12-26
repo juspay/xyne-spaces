@@ -201,13 +201,19 @@ describe("the answer", () => {
 });
 
 describe("a custom profile", () => {
+  it("that the org's admins added gets its sandbox", async () => {
+    PROFILES["custom-listed"] = { ...PROFILES["custom"]!, listed: true };
+    signer.reposFor["custom-listed"] = [{ repo: "example.test/acme/app", access: "rw" }];
+    expect(await create(run("asha", true, "custom-listed"))).toHaveProperty("sessionId");
+  });
+
   it.each([["custom", "test-tpl"], ["custom-no-repo", "test-browser-tpl"]])("%s: no sandbox, no repository is sent, and the agent is told what an admin can do", async (profile, tpl) => {
     const asha = run("asha", true, profile);
     const claims = k8s.claims().length;
     for (const tool of [sandboxCreate, sandboxRepoSetup, sandboxRun]) {
       const out = await tool.execute({ write: true, branchName: "feat/x", cmd: "ls" }, asha);
       expect(out, tool.slug).toContain(`403 not-built-in: the vault has no profile "${profile}"`);
-      expect(out, tool.slug).toContain("only built-in profiles get a sandbox. An admin has to set the agent to a built-in profile");
+      expect(out, tool.slug).toContain("An org admin has to add the profile on the Organization page");
     }
     expect(k8s.claims()).toHaveLength(claims);
     expect(signer.requests).toHaveLength(3);
