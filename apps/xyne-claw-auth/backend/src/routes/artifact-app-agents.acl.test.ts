@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const TASK_MARKER = `⟦ref:r_${"a".repeat(24)}⟧`;
-const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, dispatched: [] as unknown[][], answer: { ok: false, status: 503, error: "Could not start the run" } as Record<string, unknown>, intakeDown: false, starts: 0 }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, dispatched: [] as unknown[][], answer: { ok: false, status: 503, error: "Could not start the run" } as Record<string, unknown>, intakeDown: false, starts: {} as Record<string, number>, bound: [] as string[] }));
 
 vi.hoisted(async () => {
   const { randomBytes: bytes } = await import("node:crypto");
@@ -17,9 +17,14 @@ vi.hoisted(async () => {
 });
 vi.mock("../logger.js", async (importOriginal) => ({ ...(await importOriginal<object>()), createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../middleware/agent-acl.js", async (importOriginal) => ({ ...(await importOriginal<object>()), isAgentAdmin: vi.fn(async () => false) }));
+vi.mock("../lib/spaces-db.js", async (importOriginal) => ({ ...(await importOriginal<object>()), getWorkspaceIdForUser: async () => "ws-1" }));
 // Agent visibility is the resolver's (its relation filters are beyond the testkit).
 vi.mock("../lib/callable-agent-resolver.js", () => ({ visibleAgentWhereForRunningUser: () => ({ scope: "global" }) }));
-vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ incr: async () => ++state.starts, decr: async () => --state.starts, expire: async () => 1 }) } }));
+vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({
+  incr: async (key: string) => (state.starts[key] = (state.starts[key] ?? 0) + 1),
+  decr: async (key: string) => (state.starts[key] = (state.starts[key] ?? 0) - 1),
+  expire: async () => 1,
+}) } }));
 // The run itself doesn't start here: the claim comes before it.
 vi.mock("../lib/run-control.js", () => ({
   runFor: vi.fn(async (...args: [unknown, { onTask?: (marker: string) => Promise<void> }]) => {
@@ -29,7 +34,10 @@ vi.mock("../lib/run-control.js", () => ({
   }),
   cancelRun: vi.fn(),
 }));
-vi.mock("../lib/callback-binding.js", () => ({ bindRun: async () => undefined }));
+vi.mock("../lib/callback-binding.js", () => ({
+  bindRun: async (id: string) => void state.bound.push(id),
+  unbindRun: async (id: string) => void (state.bound = state.bound.filter((b) => b !== id)),
+}));
 vi.mock("../lib/fast-mode.js", () => ({ resolveFastMode: async () => false }));
 vi.mock("../lib/agent-provider-config.js", () => ({ resolveAgentProviderConfigs: async () => ({ providerConfigs: {}, providerOrder: [], parent: undefined }) }));
 vi.mock("../lib/users-jit.js", async (importOriginal) => ({ ...(await importOriginal<object>()), resolveCanonicalUserIdOrSelf: async (id: string) => `canonical-${id}` }));
@@ -93,13 +101,15 @@ async function call(p: Principal, method: string, url: string, { body = {}, head
   return runAs(p, send);
 }
 
+const slotsTaken = () => Object.values(state.starts).reduce((a, b) => a + b, 0);
 const owners = () => (state.tables["Conversation"] ?? []).map((c) => `${String(c["id"])}:${String(c["ownerUserId"])}`).sort();
 
 beforeEach(() => {
   state.dispatched = [];
   state.answer = { ok: false, status: 503, error: "Could not start the run" };
   state.intakeDown = false;
-  state.starts = 0;
+  state.starts = {};
+  state.bound = [];
   state.tables = {
     ArtifactApp: [{ id: "app-1", ownerUserId: "user-a", workspaceId: "ws-1", orgId: "org-1", isArchived: false, visibility: "workspace", publishedVersionId: null }],
     ArtifactAppVersion: [],
@@ -165,16 +175,54 @@ describe("POST /artifact-app-agents/runs", () => {
       [{ ok: false, status: 403, error: "task-seal-refused" }, 403, "could not be verified"],
       [{ ok: false, status: 503, error: "internal detail" }, 502, "Could not start the agent."],
     ];
-    // Refused before a run: no row is left to restore, and the hourly allowance isn't used.
+    // Refused before a run: nothing of it is left, and the hourly allowance isn't used.
     for (const [answer, status, text] of answers) {
       state.answer = answer;
       expect(state.tables["ArtifactAppAgentRun"]).toHaveLength(0);
-      expect(state.starts).toBe(0);
+      expect(state.tables["ChatMessage"]).toHaveLength(0);
+      expect(state.bound).toHaveLength(0);
+      expect(slotsTaken()).toBe(0);
       expect(await call(A, "POST", "/runs", start)).toMatchObject({ status, body: { error: expect.stringContaining(text) } });
     }
     expect(state.tables["ChatMessage"]!.filter((m) => m["status"] === "running")).toHaveLength(0);
     expect(state.tables["ArtifactAppAgentRun"]).toMatchObject([{ status: "failed" }]);
-    expect(state.starts).toBe(1);
+    expect(slotsTaken()).toBe(1);
+  });
+
+  it("gives a slot back to the hour it was taken from", async () => {
+    vi.useFakeTimers({ now: new Date("2026-01-01T10:59:59Z"), toFake: ["Date"] });
+    try {
+      state.answer = { ok: false, status: 403, error: "approval-required" };
+      const { runFor } = await import("../lib/run-control.js");
+      vi.mocked(runFor).mockImplementationOnce(async () => (vi.setSystemTime(new Date("2026-01-01T11:00:05Z")), state.answer as never));
+      expect(await run(A)).toBe(403);
+      state.answer = { ok: false, status: 503, error: "down" };
+      await run(A);
+      expect(Object.values(state.starts)).toEqual([0, 1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("frees a thread whose run was lost, also when its runs are only listed", async () => {
+    const old = new Date(Date.now() - 48 * 3600_000);
+    const row = { userId: "user-a", orgId: "org-1", appId: "app-1", conversationId: appConversation("user-a"), agentSlug: "helper", runKey: "default", prompt: "", error: null, createdAt: old };
+    state.tables["ArtifactAppAgentRun"]!.push(
+      { ...row, id: "never-sent", sessionId: null, status: "pending" },
+      { ...row, id: "no-answer", sessionId: "s-lost", status: "running" },
+      { ...row, id: "stopped", sessionId: "s-stopped", status: "cancelled" },
+      { ...row, id: "just-sent", sessionId: null, status: "pending", runKey: "new", createdAt: new Date() },
+    );
+    const agentRun = { userId: "user-a", orgId: "org-1", agentSlug: "helper", status: "running", result: null, metadata: null };
+    state.tables["AgentRun"]!.push({ ...agentRun, id: "r1", sessionId: "s-lost" }, { ...agentRun, id: "r2", sessionId: "s-stopped" });
+    const listed = (await call(A, "GET", "/runs", { query: { appId: "app-1" } })).body["runs"] as Array<{ id: string; status: string; error: string | null }>;
+    expect(Object.fromEntries(listed.map((r) => [r.id, [r.status, r.error]]))).toEqual({
+      "never-sent": ["failed", "not-started"],
+      "no-answer": ["failed", "lost"],
+      stopped: ["cancelled", null],
+      "just-sent": ["pending", null],
+    });
+    expect(state.tables["ArtifactAppAgentRun"]!.map((r) => r["status"])).toEqual(["failed", "failed", "cancelled", "pending"]);
   });
 });
 
@@ -214,10 +262,21 @@ describe("GET /artifact-app-agents/runs", () => {
     expect(revealRefs).not.toHaveBeenCalled();
   });
 
-  it("gives each viewer of an app their own runs only", async () => {
-    expect((await call(stranger, "GET", "/runs", { query: { appId: "app-1", key: "default" } })).body).toEqual({ success: true, runs: [] });
-    expect((await call(stranger, "GET", "/runs/aar-1")).status).toBe(404);
-    expect((await call(stranger, "POST", "/runs/aar-1/cancel")).status).toBe(404);
-    expect(state.tables["ArtifactAppAgentRun"]).toMatchObject([{ status: "running" }]);
+  it("gives each viewer of a published app their own runs only", async () => {
+    Object.assign(state.tables["ArtifactApp"]![0]!, { visibility: "WORKSPACE" });
+    state.answer = { ok: true, status: 200, sessionId: "sess-2", task: TASK_MARKER };
+    const B: Principal = { kind: "user", userId: "user-b", ids: ["user-b"], orgId: "org-1" };
+    expect(await run(B)).toBe(202);
+    const answer = `⟦ref:r_${"c".repeat(24)}⟧`;
+    Object.assign(state.tables["AgentRun"]!.find((r) => r["sessionId"] === "sess-2")!, { status: "completed", result: answer });
+    const mine = state.tables["ArtifactAppAgentRun"]!.find((r) => r["userId"] === "user-b")!["id"] as string;
+
+    for (const [viewer, own, other, output] of [[A, "aar-1", mine, ANSWER_MARKER], [B, mine, "aar-1", answer]] as const) {
+      const listed = (await call(viewer, "GET", "/runs", { query: { appId: "app-1", key: "default" } })).body["runs"];
+      expect(listed).toMatchObject([{ id: own, output, conversationId: appConversation((viewer as { userId: string }).userId) }]);
+      expect((await call(viewer, "GET", `/runs/${own}`)).body["run"]).toMatchObject({ output });
+      expect((await call(viewer, "GET", `/runs/${other}`)).status).toBe(404);
+      expect((await call(viewer, "POST", `/runs/${other}/cancel`)).status).toBe(404);
+    }
   });
 });

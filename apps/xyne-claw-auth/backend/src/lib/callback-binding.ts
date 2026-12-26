@@ -49,6 +49,11 @@ export async function bindRun(streamId: string, run: BoundRun): Promise<void> {
   await redisService.getConnection().set(key(streamId), `v2.${body}.${seal(streamId, body)}`, "EX", BOUND_SECONDS);
 }
 
+/** Forgets `streamId`, whose run was refused before it started: no result will come. */
+export async function unbindRun(streamId: string): Promise<void> {
+  await redisService.getConnection().del(key(streamId));
+}
+
 /**
  * The run `streamId` is bound to, for a post whose token names session `sid`; null when it
  * can't be told yet (the caller answers 503 and claw retries). Throws when Redis can't say.

@@ -33,7 +33,7 @@ export const ArtifactApproval = ({
   }, [approvalRef]);
 
   if (!need) return null;
-  const { kind, go, dismiss } = need;
+  const { kind, round, go, dismiss } = need;
   const info = getAskAIErrorInfo('approval-required');
   return (
     <div className='absolute inset-x-0 bottom-0 z-30 flex max-h-full items-start gap-1 overflow-y-auto border-t border-border bg-background p-3'>
@@ -41,6 +41,7 @@ export const ArtifactApproval = ({
         {/* One card for both, so an approval under way goes on when what waits for it changes. */}
         {kind === 'send' || kind === 'unapproved' ? (
           <TurnErrorCard
+            key={round}
             errorInfo={
               kind === 'send'
                 ? info

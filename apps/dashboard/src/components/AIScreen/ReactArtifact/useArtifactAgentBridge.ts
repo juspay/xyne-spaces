@@ -46,6 +46,8 @@ type NeedKind = 'send' | SealedBecause;
 /** What the card shows, for every key that waits; the first of NEED_ORDER any of them has. */
 export interface ArtifactApprovalNeed {
   kind: NeedKind;
+  /** Another one after each `go`: what still waits then gets a fresh card. */
+  round: number;
   /** Once approved (or to try again): sends and opens everything that waits by then. */
   go: () => Promise<void>;
   dismiss: () => void;
@@ -53,16 +55,16 @@ export interface ArtifactApprovalNeed {
 
 const NEED_ORDER: readonly NeedKind[] = ['send', 'unapproved', 'unavailable', 'unopenable'];
 
-/** What the app is told in place of an answer this browser couldn't open. */
-const SEALED_TEXT: Record<SealedBecause, string> = {
+/** What the app is told in place of an answer; `send`, of a run that wasn't started. */
+const NEED_TEXT: Record<NeedKind, string> = {
+  send: 'Claw needs your approval on this device before it can run.',
   unapproved: 'The agent has answered, but this device needs your approval to open the answer.',
   unavailable:
     'The agent has answered, but the answer could not be loaded. Reopen the app to try again.',
   unopenable: 'The agent has answered, but the answer cannot be opened on this device.',
 };
-const SEND_TEXT = 'Claw needs your approval on this device before it can run.';
-/** Added where the host shows no card (an overlay). */
-const APPROVE_ELSEWHERE = ' Open Ask AI to approve it.';
+/** Added to a need for approval where the host shows no card (an overlay). */
+const APPROVE_ELSEWHERE = ' Send a message in Ask AI to approve it, then try again here.';
 
 type RunView = HostAgentStateMessage['run'];
 const IDLE_RUN: RunView = {
@@ -135,6 +137,8 @@ export function useArtifactAgentBridge({
       agentSlug: string | null;
       /** Aborts the watcher, never the run. */
       watcher: AbortController | null;
+      /** The turn whose row is being polled: one loop per turn. */
+      polling: number | null;
       /** Stop was asked while the run was starting: it is cancelled once accepted. */
       stop: boolean;
       /** What waits for the viewer, and does it (again). */
@@ -144,6 +148,7 @@ export function useArtifactAgentBridge({
     const keys = new Map<string, KeyState>();
     let agents: ArtifactAppAgent[] = [];
     let agentsLoaded = false;
+    let round = 0;
 
     function stateFor(key: string): KeyState {
       let state = keys.get(key);
@@ -154,6 +159,7 @@ export function useArtifactAgentBridge({
           conversationId: null,
           agentSlug: null,
           watcher: null,
+          polling: null,
           stop: false,
           need: null,
         };
@@ -170,12 +176,17 @@ export function useArtifactAgentBridge({
       state.need = need;
       const waiting = [...keys.values()].flatMap(k => (k.need ? [k.need.kind] : []));
       const kind = NEED_ORDER.find(k => waiting.includes(k));
-      approvalRef.current?.(kind ? { kind, go: doWaiting, dismiss: dropWaiting } : null);
+      approvalRef.current?.(kind ? { kind, round, go: doWaiting, dismiss: dropWaiting } : null);
     }
 
-    /** What waits now, not when the card was shown: a dismissed or replaced one is not done. */
+    /**
+     * What waits now, not when the card was shown: a dismissed or replaced one is not done.
+     */
     async function doWaiting(): Promise<void> {
-      await Promise.all([...keys.values()].flatMap(state => (state.need ? [state.need.go()] : [])));
+      const waiting = [...keys.values()].flatMap(state => (state.need ? [state.need] : []));
+      dropWaiting();
+      round += 1;
+      await Promise.all(waiting.map(need => need.go()));
     }
 
     function dropWaiting(): void {
@@ -183,8 +194,10 @@ export function useArtifactAgentBridge({
       approvalRef.current?.(null);
     }
 
-    const needText = (text: string): string =>
-      approvalRef.current ? text : `${text}${APPROVE_ELSEWHERE}`;
+    const needText = (kind: NeedKind): string => {
+      const approve = kind === 'send' || kind === 'unapproved';
+      return `${NEED_TEXT[kind]}${approve && !approvalRef.current ? APPROVE_ELSEWHERE : ''}`;
+    };
 
     const appWindow = (): Window | null =>
       previewRef.current?.getClient()?.iframe?.contentWindow ?? null;
@@ -245,11 +258,7 @@ export function useArtifactAgentBridge({
           Array.isArray(run.toolInvocations) ? (run.toolInvocations as unknown[]) : [],
         ),
         label: run.currentToolLabel,
-        error: sealed
-          ? sealed === 'unapproved'
-            ? needText(SEALED_TEXT[sealed])
-            : SEALED_TEXT[sealed]
-          : run.error,
+        error: sealed ? needText(sealed) : run.error,
       };
       setNeed(state, sealed ? { kind: sealed, go: () => finalize(key) } : null);
       return true;
@@ -259,8 +268,8 @@ export function useArtifactAgentBridge({
      * Watch a run over the live conversation stream.
      *
      * Attaching mid-run is the normal case, not the exception: the server sends a
-     * Postgres snapshot first (including the answer written so far), then live
-     * deltas. That is what makes a reopened app catch up.
+     * Postgres snapshot first (the tool calls so far, no answer text), then live
+     * deltas. A reopened app shows the text from there on, and the whole answer at the end.
      */
     function watch(key: string): void {
       const state = stateFor(key);
@@ -275,7 +284,7 @@ export function useArtifactAgentBridge({
         conversationId: state.conversationId,
         agentSlug: state.agentSlug,
         signal: controller.signal,
-        isClosed: () => controller.signal.aborted || !isFollowing(state, turn),
+        isClosed: () => controller.signal.aborted,
         onEvent: (name, data) => {
           if (isFollowing(state, turn)) handleLiveEvent(key, name as LiveKind, data);
         },
@@ -287,18 +296,21 @@ export function useArtifactAgentBridge({
     }
 
     /**
-     * Poll the run's row until it leaves pending/running, then finalize. Stops when the key moves
-     * on; gives up into finalize after the run-recovery horizon so the app never spins forever.
+     * Poll the run's row until it leaves pending/running, then finalize. Once per turn; stops when
+     * the key moves on; gives up into finalize after the run-recovery horizon so the app never spins forever.
      */
     async function pollUntilSettled(key: string, turn: number): Promise<void> {
       const state = stateFor(key);
       const { runId } = state.run;
-      if (!runId) return;
+      if (!runId || state.polling === turn) return;
+      state.polling = turn;
       const outcome = await pollRunUntilSettled({
         status: async (): Promise<string> => (await getArtifactAppAgentRun(runId)).run.status,
         watching: () => isFollowing(state, turn),
       });
-      if (outcome !== 'stopped') void finalize(key, outcome === 'gave-up');
+      if (state.polling === turn) state.polling = null;
+      // The key may have moved on during the last read.
+      if (isFollowing(state, turn)) void finalize(key, outcome === 'gave-up');
     }
 
     function handleLiveEvent(key: string, name: LiveKind, data: Record<string, unknown>): void {
@@ -368,32 +380,44 @@ export function useArtifactAgentBridge({
       const { turn } = state;
       const { runId } = state.run;
       if (!runId) return;
+      const lose = (error: string, need: KeyState['need']): void => {
+        state.run = { ...state.run, status: 'failed', output: '', error };
+        setNeed(state, need);
+      };
+      const lost = (): void =>
+        lose('Lost track of this run. Try again, or reopen the app to check on it.', {
+          kind: 'unavailable',
+          go: () => finalize(key),
+        });
       try {
         const { run } = await getArtifactAppAgentRun(runId);
         if (!isCurrent(state, turn)) return;
-        if (isActive(run.status) && !gaveUp) {
+        if (!isActive(run.status)) {
+          if (!(await adopt(key, run, turn))) return;
+        } else if (gaveUp) {
+          lost();
+        } else {
           state.run = { ...state.run, status: 'running', error: null };
-          setNeed(state, null);
           void pollUntilSettled(key, turn);
-        } else if (isActive(run.status)) {
-          throw new Error('still running');
-        } else if (!(await adopt(key, run, turn))) {
-          return;
         }
       } catch (err) {
         if (!isCurrent(state, turn)) return;
-        const mismatch = err instanceof RunMismatchError;
-        state.run = {
-          ...state.run,
-          status: 'failed',
-          output: '',
-          error: mismatch
-            ? err.message
-            : 'Lost track of this run. Try again, or reopen the app to check on it.',
-        };
-        setNeed(state, mismatch ? null : { kind: 'unavailable', go: () => finalize(key) });
+        if (err instanceof RunMismatchError) lose(err.message, null);
+        else lost();
       }
       postState(key);
+    }
+
+    /**
+     * Take the key's newest run, and follow it if it is still going. False when there is none (no
+     * active one, with `active`), or the key moved on since `turn`.
+     */
+    async function takeLatest(key: string, turn: number, active = false): Promise<boolean> {
+      const latest = (await listArtifactAppAgentRuns(ref, key)).runs[0];
+      if (!latest || (active && !isActive(latest.status))) return false;
+      if (!isCurrent(stateFor(key), turn) || !(await adopt(key, latest, turn))) return false;
+      if (isActive(latest.status)) watch(key);
+      return true;
     }
 
     /** Resolve everything the app needs for a key and hand it over. */
@@ -410,14 +434,7 @@ export function useArtifactAgentBridge({
           agents = listed.agents;
           agentsLoaded = true;
         }
-        if (atRest()) {
-          const { runs } = await listArtifactAppAgentRuns(ref, key);
-          const latest = runs[0];
-          // Only follow a run that is still going. A finished one is complete in the row.
-          if (latest && atRest() && (await adopt(key, latest, turn)) && isActive(latest.status)) {
-            watch(key);
-          }
-        }
+        if (atRest()) await takeLatest(key, turn);
         if (!cancelled) postState(key);
       } catch (err) {
         if (!atRest()) return;
@@ -429,13 +446,12 @@ export function useArtifactAgentBridge({
 
     async function startRun(key: string, prompt: string, agentSlug?: string): Promise<void> {
       const state = stateFor(key);
-      if (cancelled) return;
       if (isActive(state.run.status)) {
         // One run per key: the app gets back the one it has.
         postState(key);
         return;
       }
-      state.turn += 1;
+      const turn = (state.turn += 1);
       state.run = { ...IDLE_RUN, status: 'starting' };
       state.stop = false;
       setNeed(state, null);
@@ -458,14 +474,23 @@ export function useArtifactAgentBridge({
         watch(key);
         if (state.stop) await cancelRun(key);
       } catch (err) {
+        // The key is busy with a run this app doesn't show (another tab's): show that one.
+        const taken =
+          (err as { status?: number } | null)?.status === 409 &&
+          (await takeLatest(key, turn, true).catch(() => false));
         if (cancelled) return;
+        if (taken) {
+          postState(key);
+          if (state.stop) await cancelRun(key);
+          return;
+        }
         if (state.stop) {
           state.run = { ...IDLE_RUN, status: 'cancelled' };
           postState(key);
           return;
         }
         const refused = needsApproval(err);
-        const error = refused ? needText(SEND_TEXT) : describeError(err);
+        const error = refused ? needText('send') : describeError(err);
         state.run = { ...IDLE_RUN, status: 'failed', error };
         if (refused) setNeed(state, { kind: 'send', go: () => startRun(key, prompt, agentSlug) });
         postEvent(key, { kind: 'error', error });
@@ -610,6 +635,10 @@ function isRenderableInvocation(invocation: unknown): boolean {
 }
 
 function describeError(err: unknown): string {
+  // `fetch` rejects with one when there is no answer at all.
+  if (err instanceof TypeError) {
+    return "Couldn't reach Claw. Check your connection and try again.";
+  }
   const status = (err as { status?: number } | null)?.status;
   if (status === 401 || status === 403) {
     return err instanceof Error ? err.message : 'You do not have access to run this agent.';

@@ -19,8 +19,12 @@ vi.mock('../../../../../packages/xyne-claw-shared/browser/util', async importOri
   }),
 }));
 
-const { startArtifactAppAgentRun, openArtifactAppAgentRun, RunMismatchError } =
-  await import('./artifactAppAgentsService');
+const {
+  startArtifactAppAgentRun,
+  openArtifactAppAgentRun,
+  listArtifactAppAgentRuns,
+  RunMismatchError,
+} = await import('./artifactAppAgentsService');
 
 const CONVERSATION = 'app_app-1_0123456789ab_triage';
 const APP = { appId: 'app-1', key: 'triage' };
@@ -56,6 +60,8 @@ let calls: Call[];
 /** The conversation and agent claw-auth names, and its answer to `…/open` when it isn't the texts. */
 let named: { conversationId: string; agentSlug: string };
 let openFailure: number | undefined;
+/** The run POST names, when it isn't the one asked for. */
+let startedAs: Partial<typeof named>;
 /** What `POST …/open` finds, by reference id. */
 let texts: Record<string, string>;
 
@@ -89,13 +95,14 @@ async function claw(url: string, init: RequestInit = {}): Promise<Response> {
     }
     return json({ data: { epk: b64url(epk), items } });
   }
-  return json({ run: { id: 'run-1', ...named } });
+  return json({ run: { id: 'run-1', ...named, ...startedAs } });
 }
 
 beforeEach(() => {
   calls = [];
   named = { conversationId: CONVERSATION, agentSlug: 'helper' };
   openFailure = undefined;
+  startedAs = {};
   texts = {};
   slots.set(DEVICE_SLOT, device);
   vi.stubGlobal('fetch', vi.fn(claw));
@@ -165,6 +172,27 @@ describe('startArtifactAppAgentRun', () => {
     }
   });
 
+  it('stops when the run started is not the one it signed for', async () => {
+    for (startedAs of [{ conversationId: 'app_app-2_0123456789ab_triage' }, { agentSlug: 'x' }]) {
+      await expect(startArtifactAppAgentRun({ ...APP, prompt: PROMPT })).rejects.toBeInstanceOf(
+        RunMismatchError,
+      );
+    }
+  });
+
+  it('reads the thread and the agent without the spaces around them', async () => {
+    await startArtifactAppAgentRun({
+      appId: 'app-1',
+      key: ' triage ',
+      agentSlug: ' helper',
+      prompt: PROMPT,
+    });
+    expect(calls[0]!.url).toContain('agentSlug=helper&key=triage');
+    expect(calls[1]!.body).toMatchObject({ key: 'triage', agentSlug: 'helper' });
+    await listArtifactAppAgentRuns({ appId: 'app-1' }, ' triage ');
+    expect(calls[2]!.url).toMatch(/&key=triage$/);
+  });
+
   it('refuses an empty prompt and one over the limit before asking anything', async () => {
     for (const prompt of ['  ', 'x'.repeat(8001)]) {
       await expect(startArtifactAppAgentRun({ ...APP, prompt })).rejects.toThrow(/prompt is/);
@@ -196,11 +224,39 @@ describe('openArtifactAppAgentRun', () => {
     expect(calls[0]!.url).toContain(`/agent-chat/helper/chat/${CONVERSATION}/open`);
   });
 
+  it('keeps the citations the run has, and drops the others', async () => {
+    const [has, other] = ['[clf-abc123#1]', '[clf-def456#2]'];
+    texts = { [ref(1)]: `One ${has}. Two ${other}.` };
+    const { run } = await openArtifactAppAgentRun(APP, {
+      ...listed,
+      toolInvocations: [],
+      citationTokens: [has],
+    });
+    expect(run.output).toContain(has);
+    expect(run.output).not.toContain(other);
+  });
+
+  it('opens nothing while listing: only a run checked to be of this app is opened', async () => {
+    const marker = `⟦text:t_${'a'.repeat(24)}⟧`;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (url: string) => (
+          calls.push({ url, method: 'GET', headers: {}, body: {} }),
+          Promise.resolve(json({ runs: [{ ...listed, output: marker }] }))
+        ),
+      ),
+    );
+    expect((await listArtifactAppAgentRuns({ appId: 'app-1' })).runs[0]!.output).toBe(marker);
+    expect(calls).toHaveLength(1);
+  });
+
   it('gives no output, and says why, for an answer it cannot open', async () => {
     const opened = async (): Promise<unknown> => openArtifactAppAgentRun(APP, listed);
     expect(await opened()).toMatchObject({ sealed: 'unopenable', run: { output: null } });
     for (const [status, sealed] of [
       [403, 'unapproved'],
+      [404, 'unopenable'],
       [503, 'unavailable'],
     ] as const) {
       openFailure = status;

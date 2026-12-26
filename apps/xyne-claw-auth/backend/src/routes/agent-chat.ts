@@ -32,7 +32,7 @@ import {
   widgetErrorContent,
   type AssistantPart,
 } from "../lib/chat-run-record.js";
-import { isDirectChatConversation } from "../lib/conversation-kind.js";
+import { conversationKind, isDirectChatConversation } from "../lib/conversation-kind.js";
 import { NOTE_TEXT_MAX_CHARS, NOTE_TURNS_MAX, noteParentId, noteTurnsOf, replyRunning } from "../lib/chat-notes.js";
 import {
   agentFacets,
@@ -2942,7 +2942,12 @@ async function openConversation(
   const person = personInOrg(req);
   const agentOwned = !mine && !!person && (await conversation.agentOwned(person.orgId, slug, baseConversationId(convId) ?? convId));
   // Once per request: a list's chats share the agent and the user.
-  const agent = mine || agentOwned ? await memoized(`openAgent:${slug}`, () => agentRepository.findBySlugVisibleTo(slug, getOrgId(req), userId)) : null;
+  let agent = mine || agentOwned ? await memoized(`openAgent:${slug}`, () => agentRepository.findBySlugVisibleTo(slug, getOrgId(req), userId)) : null;
+  // An app's run may be with any agent of the org for an agent admin (routes/artifact-app-agents.ts
+  // listReachableAgents): its person opens it by the same rule.
+  if (!agent && mine && conversationKind(convId) === "app" && (await isAgentAdmin(userId, getOrgId(req)))) {
+    agent = await agentRepository.findBySlug(slug, getOrgId(req));
+  }
   if (!agent?.orgId) return null;
   // The owner the conversation's runs sealed under (lib/start-run.ts resolves the user the same way).
   const clawUserId = await memoized(`openUser:${userId}`, () => resolveCanonicalUserIdOrSelf(userId));
