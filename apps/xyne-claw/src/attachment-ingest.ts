@@ -34,6 +34,9 @@ export async function documentBufferToMarkdown(buf: Buffer, fileName: string, mi
   return null;
 }
 
+/** Where claw-auth puts a run's attachments (run-attachment-store.ts runAttachmentObjectPath). */
+const RUN_ATTACHMENT_REF = /^run-attachments(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9_.-]{1,160}){2}$/;
+
 /**
  * Resolve every `gcsRef` attachment to inline base64. Attachments that already
  * carry `data` pass through untouched, so a recovery-replayed payload built
@@ -53,6 +56,10 @@ export async function hydrateAttachmentRefs(
     }
     if (!a.gcsRef) {
       log(`Attachment ${a.fileName} has neither data nor gcsRef — dropped.`);
+      continue;
+    }
+    if (!RUN_ATTACHMENT_REF.test(a.gcsRef)) {
+      log("An attachment's gcsRef is not a run attachment's: dropped.");
       continue;
     }
     const buf = await gcsDownloadObject(a.gcsRef);

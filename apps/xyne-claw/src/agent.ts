@@ -12,7 +12,7 @@ import {
   type SessionEntry,
   type AgentSession,
 } from "@earendil-works/pi-coding-agent";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import { createLogger } from "./logger.js";
 import { buildTwinSystemPrompt, TWIN_DELIVER_NUDGE } from "./twin-prompts.js";
 import { installStopAfterDelivery, recoverTwinDeliveryFromText, TWIN_DELIVER_EXTRACT_FIELDS, TWIN_DELIVER_TOOL_NAME, twinDeliveryFromArgs, type TwinDeliverRef } from "./twin-deliver.js";
@@ -87,7 +87,7 @@ import {
 } from "./debug/index.js";
 import { isSafeId } from "./safe-id.js";
 import { createCommandGuard } from "./command-guard.js";
-import { writeSessionSkills, deleteSessionSkills } from "./session-skills.js";
+import { writeSessionSkills, deleteSessionSkills, sessionSkillsDir } from "./session-skills.js";
 import { installLlmCallMetrics } from "./llm-call-metrics.js";
 import { withUsageScope } from "./llm-usage.js";
 import { LlmTurnRecorder, type LlmCallStat } from "./llm-turn-stats.js";
@@ -2152,7 +2152,8 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   // pi's skill block (file paths); read_skill lists the skills instead.
   // Skills only from where claw put them: the bundled and caller-given dirs, and this
   // session's materialized skills (a resumed turn doesn't re-send them).
-  const skillRoots = [...additionalSkillPaths, ...(sessionId ? [join(PATHS.dataDir, "session-skills", sessionId)] : [])];
+  const ownSkillsDir = sessionId ? sessionSkillsDir(sessionId) : null;
+  const skillRoots = [...additionalSkillPaths, ...(ownSkillsDir ? [ownSkillsDir] : [])];
   const scopedFileTools = [await createReadSkillTool(resourceLoader.getSkills().skills, skillRoots), ...createSavedResultTools()];
   //
   // "bash" is EXCLUDED from the allowlist (and we never register a scoped bash)

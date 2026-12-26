@@ -18,6 +18,14 @@ const callsTo = (path: string) => m.internalFetch.mock.calls.filter(([url]) => S
 const tickets = () => callsTo("/data-plane/ticket");
 const answers = () => m.callbackFetch.mock.calls.map(([, init]) => JSON.parse(init.body));
 
+it("a queued run whose ids or cwd aren't allowed is refused before anything is asked", async () => {
+  m.internalFetch.mockReset();
+  for (const bad of [{ piSessionConversationId: "../x" }, { idempotencyKey: "../x" }, { agentSlug: "a/b" }, { cwd: "/etc" }]) {
+    expect(await executeRunFromPayload({ ...payload, ...bad })).toBe("failed");
+  }
+  expect(m.internalFetch).not.toHaveBeenCalled();
+});
+
 describe("a run that gets no claim ticket", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -62,6 +70,23 @@ describe("a run that gets no claim ticket", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(await outcome).toBe("failed");
     expect(answers()).toEqual([]);
+
+    // Another run's marker says nothing about this one.
+    m.marker.mockResolvedValue(Buffer.from(JSON.stringify({ userId: "u2" })));
+    const other = run();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await other;
+    expect(answers()).toEqual([expect.objectContaining({ status: "failed" })]);
+  });
+
+  it("takes the ids of a branch, a slash command and a message", async () => {
+    for (const ids of [{ piSessionConversationId: "c1__branch__m.1" }, { idempotencyKey: "slash:T1:C1:1.2" }, { idempotencyKey: "whatsapp:a:3EB0/x+y=" }]) {
+      m.internalFetch.mockClear();
+      const outcome = executeRunFromPayload({ ...payload, ...ids });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await outcome;
+      expect(tickets()).toBeGreaterThan(0);
+    }
   });
 
   it("stops asking and answers cancelled once the user stops it", async () => {

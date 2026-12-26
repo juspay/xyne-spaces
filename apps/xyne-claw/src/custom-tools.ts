@@ -9,8 +9,8 @@
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { getAllCustomTools, parseToolsConfig, openPaletteModeFromTools, PLATFORM_ONLY_CONFIG_KEYS, type SealedJson, type ToolExecutionContext, type PendingQuestion, type PendingResponse, type UserQuestion } from "xyne-claw-shared";
-import { SERVER, PATHS } from "./config.js";
-import { join } from "node:path";
+import { SERVER } from "./config.js";
+import { sessionSkillsDir } from "./session-skills.js";
 
 import { createLogger } from "./logger.js";
 import { SandboxUnavailableError, isSandboxUnavailableDeferEnabled, isSandboxUnavailable } from "./sandbox-unavailable.js";
@@ -299,7 +299,7 @@ export function loadCustomTools(
   // Absolute root of THIS run's materialized skills (`<dataDir>/session-skills/<sessionId>`).
   // Injected so `sandbox-copy-in` can stream a skill's companion file into the
   // sandbox server-side, confined to this root (mirrors the agent's skill read root).
-  const skillsRoot = sessionId ? join(PATHS.dataDir, "session-skills", sessionId) : "";
+  const skillsRoot = sessionId ? sessionSkillsDir(sessionId) : null;
   const toolMeta: Record<string, string> | undefined = (meta || pinnedSandboxRepo || skillsRoot)
     ? {
         ...(meta ?? {}),

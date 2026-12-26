@@ -34,7 +34,7 @@
  * behaviour.
  */
 import { z } from "zod";
-import { boundedText, nonBlankString, safeId, trimmedSafeId, truncatedText } from "./common.js";
+import { boundedText, nonBlankString, safeDerivedId, safeId, trimmedSafeId, truncatedText } from "./common.js";
 
 const skill = z.looseObject({
   slug: z.string().optional(),
@@ -119,7 +119,7 @@ export const internalRunPayloadSchema = z.looseObject({
   userEmail: z.string().optional(),
   context: z.string().optional(),
   conversationId: safeId.optional(),
-  piSessionConversationId: z.string().optional(),
+  piSessionConversationId: safeDerivedId.optional(),
   spacesConversationId: z.string().optional(),
   callbackUrl: z.string().optional(),
   systemPrompt: z.string().optional(),
