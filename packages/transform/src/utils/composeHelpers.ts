@@ -29,12 +29,10 @@ export function mapJson<T>(value: T[] | undefined, apply: (json: string) => stri
 
 /** The native Xyne Apps chat API's HTML (chat/postMessage, updateMessage, postEphemeral): ChatController's processMessageContent. A card is sent as `flow`, so this is text without one. */
 export function appsStyleContent(text: string | undefined, attachments: SlackAttachment[] | undefined, mentions: SlackMentionTargets): string {
-  return textWithoutCards(
-    new SlackBlockKitParser().parse({
-      text: text ? applySlackMentions(text, mentions, false) : undefined,
-      attachments: mapJson(attachments, json => applySlackMentions(json, mentions, true)),
-    }),
-  );
+  return new SlackBlockKitParser().parse({
+    text: text ? applySlackMentions(text, mentions, false) : undefined,
+    attachments: mapJson(attachments, json => applySlackMentions(json, mentions, true)),
+  });
 }
 
 /**
@@ -82,19 +80,17 @@ export function slackStyleContent(
       const escapedJSON = JSON.stringify(flow).replace(/"/g, '&quot;');
       return `<div data-flow-json="${escapedJSON}">${encodeHtmlAttr(flowFallbackLabel(flow))}</div>`;
     }
-    return textWithoutCards(
-      new SlackBlockKitParser().parse({
-        text: text ? applySlackMentions(text, mentions, false) : undefined,
-        blocks: mapJson(blocks, json => applySlackMentions(json, mentions, true)),
-        attachments: mapJson(attachments, json => applySlackMentions(json, mentions, true)),
-      }),
-    );
+    return new SlackBlockKitParser().parse({
+      text: text ? applySlackMentions(text, mentions, false) : undefined,
+      blocks: mapJson(blocks, json => applySlackMentions(json, mentions, true)),
+      attachments: mapJson(attachments, json => applySlackMentions(json, mentions, true)),
+    });
   }
 
   // mrkdwn:false disables formatting but Slack still resolves mention tokens
   if (!text) return '';
   const mentioned = applySlackMentions(text, mentions, false);
-  return textWithoutCards(inputs.mrkdwn === true ? new SlackBlockKitParser().parse({ text: mentioned }) : mentioned);
+  return inputs.mrkdwn === true ? new SlackBlockKitParser().parse({ text: mentioned }) : textWithoutCards(mentioned);
 }
 
 /**

@@ -307,6 +307,7 @@ export async function prepareAgentDraftCard(
 
   const draftExtras = await resolveDraftExtras(spec, id.orgId, id.userId);
   const cardNote = draftNote(
+    spec.scope === "global" ? "Everyone in the organization can use this agent if an agent admin creates it." : undefined,
     unknownToolsNote(resolved.unknown),
     unknownMcpsNote(expandedMcps.unknown),
     unknownProvidersNote(draftExtras.unknownProviders ?? []),

@@ -84,6 +84,8 @@ interface RenderMessageWithHTMLProps {
   breakLongLinks?: boolean;
   /** Render URLs/links as inert plain text (activity sidebar: a click opens the activity, not the link). */
   disableLinks?: boolean;
+  /** The message is text from outside Xyne, which carries no Flow card. */
+  withoutCards?: boolean;
   /** Needed to render embedded FlowScreenManager widgets */
   messageId?: string;
   conversationId?: string;
@@ -1475,6 +1477,7 @@ const RenderMessageWithHTMLContent: React.FC<RenderMessageWithHTMLProps> = ({
   isSystemMessage: _isSystemMessage = false,
   breakLongLinks = false,
   disableLinks = false,
+  withoutCards = false,
   messageId,
   conversationId,
   preserveThreadRoute = false,
@@ -1536,6 +1539,11 @@ const RenderMessageWithHTMLContent: React.FC<RenderMessageWithHTMLProps> = ({
       const doc = parser.parseFromString(safe, 'text/html');
 
       sanitizeDomTree(doc.body);
+      if (withoutCards) {
+        doc.body
+          .querySelectorAll('[data-flow-json]')
+          .forEach(element => element.removeAttribute('data-flow-json'));
+      }
 
       trimBoundaryWhitespace(doc.body);
 
@@ -1578,6 +1586,7 @@ const RenderMessageWithHTMLContent: React.FC<RenderMessageWithHTMLProps> = ({
     navigate,
     breakLongLinks,
     disableLinks,
+    withoutCards,
     messageId,
     conversationId,
     preserveThreadRoute,

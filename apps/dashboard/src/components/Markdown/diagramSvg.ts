@@ -32,6 +32,8 @@ const MERMAID_ID = /^mermaid-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 const LINE_ANIMATION = /^(?:dash|dashdraw|edge-animation-frame)$/;
 const D2_ANIMATION = /^(?:d2Transition-[\w-]+|shapeappear)$/;
 const OWN_FONT = /^["']?d2-/;
+/** D2's names for its animations and fonts, where a style uses them. */
+const D2_NAMES = /(?<![\w#-])(?:d2Transition-|shapeappear(?![\w-])|d2-)/g;
 
 /** Whether these are a tool's own keyframes: a line's may only move its dashes. */
 const isOwnAnimation = ({ name, cssRules }: CSSKeyframesRule): boolean =>
@@ -75,12 +77,14 @@ function withOwnIds(
 
 /**
  * CSS that styles the SVG with this id and nothing else on the page: a selector matches only inside
- * it. An animation, a font or a layer belongs to the whole page, so only the tools' own are kept.
+ * it. An animation, a font or a layer belongs to the whole page, so only the tools' own are kept,
+ * and D2's get the picture's id before their names.
  */
 function onlyWithin(id: string, css: string, ownIds: ReturnType<typeof withOwnIds>): string {
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(ownIds(css, 'url(#'));
   const within = `:where(#${id}, #${id} *)`;
+  const ownNames = (style: string): string => style.replace(D2_NAMES, `${id}-$&`);
   const keep = (rule: CSSRule): string => {
     if (rule instanceof CSSMediaRule) {
       return `@media ${rule.conditionText}{${[...rule.cssRules].map(keep).join('\n')}}`;
@@ -95,13 +99,19 @@ function onlyWithin(id: string, css: string, ownIds: ReturnType<typeof withOwnId
         .map(selector => selector.trim().replace(/(?:::[\w-]+)?$/, end => within + end))
         .join(', ');
       // A selector this can't be added to is left as it was; nested rules have selectors of their own.
-      return rule.selectorText === written || rule.cssRules.length > 0 ? '' : rule.cssText;
+      if (rule.selectorText === written || rule.cssRules.length > 0) return '';
+      return `${rule.selectorText}{${ownNames(rule.style.cssText)}}`;
     }
-    const own =
-      (rule instanceof CSSKeyframesRule && isOwnAnimation(rule)) ||
-      (rule instanceof CSSFontFaceRule &&
-        OWN_FONT.test(rule.style.getPropertyValue('font-family')));
-    return own ? rule.cssText : '';
+    if (rule instanceof CSSKeyframesRule && isOwnAnimation(rule)) {
+      const frames = [...rule.cssRules].map(frame => frame.cssText).join('');
+      return `@keyframes ${ownNames(rule.name)}{${frames}}`;
+    }
+    if (rule instanceof CSSFontFaceRule) {
+      const family = rule.style.getPropertyValue('font-family');
+      if (!OWN_FONT.test(family)) return '';
+      return `@font-face{${ownNames(`font-family:${family}`)};src:${rule.style.getPropertyValue('src')}}`;
+    }
+    return '';
   };
   return [...sheet.cssRules].map(keep).join('\n');
 }
@@ -136,9 +146,14 @@ export function sanitizeDiagramSvg(svg: string, options: Config = {}): string {
   body.querySelectorAll('*').forEach(element => {
     for (const { name, value } of [...element.attributes]) {
       if (name === 'role' && !PICTURE_ROLE.test(value)) element.removeAttribute(name);
-      if (/url|image-set|app-region|\\/i.test(value) && name !== 'href' && name !== 'xlink:href') {
-        element.setAttribute(name, withoutCssAddresses(value));
-      }
+      if (name === 'href' || name === 'xlink:href') continue;
+      const named = /^(?:style|font-family)$/.test(name)
+        ? value.replace(D2_NAMES, `${picture.id}-$&`)
+        : value;
+      const cleaned = /url|image-set|app-region|\\/i.test(named)
+        ? withoutCssAddresses(named)
+        : named;
+      if (cleaned !== value) element.setAttribute(name, cleaned);
     }
   });
   // Last, so what is injected is what the sanitizer returned.
