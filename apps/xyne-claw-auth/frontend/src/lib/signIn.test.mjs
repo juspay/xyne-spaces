@@ -79,6 +79,20 @@ test("without tab storage, or without a workspace, the login says it couldn't be
   assert.equal(address(), "/claw/v3/design/shared");
 });
 
+test("without tab storage a refused login shows its message, and other addresses stay as they are", () => {
+  const blocked = () => { throw new Error("blocked"); };
+  window.sessionStorage = { getItem: blocked, setItem: blocked, removeItem: blocked };
+  at(`${PAGE}?error=access_denied&message=Not%20allowed`);
+  assert.deepEqual(takeSignInReturn(), { error: "Not allowed" });
+  assert.equal(address(), "/claw/v3/design/shared");
+  at("https://app.test/claw/v3/mcp?error=denied&connected=x");
+  assert.equal(takeSignInReturn(), null);
+
+  window.sessionStorage = store();
+  at(`${PAGE}?error=access_denied&message=Not%20allowed`);
+  assert.equal(takeSignInReturn(), null);
+});
+
 test("a login is finished once", () => {
   at(PAGE);
   startSignIn();

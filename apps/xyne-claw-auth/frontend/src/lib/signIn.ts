@@ -16,6 +16,16 @@ function started(): Started | null {
   }
 }
 
+/** Whether this tab can keep where a login started. */
+function hasTabStorage(): boolean {
+  try {
+    window.sessionStorage.getItem(STARTED_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Note that this tab signs in from here, and answer the address the login comes back to: the page
  * without its query and fragment, which stay in this tab (takeSignInReturn puts them back).
@@ -54,7 +64,9 @@ export function takeSignInReturn(): { workspaceId: string } | { error: string } 
   const params = new URLSearchParams(window.location.search);
   const succeeded = params.get("success") === "true";
   const from = started();
-  if (!succeeded && !(from && params.has("error"))) return null;
+  // A refused login names its error and a message; without tab storage nothing else tells it came back.
+  const refused = params.has("error") && (from !== null || (params.has("message") && !hasTabStorage()));
+  if (!succeeded && !refused) return null;
   try {
     window.sessionStorage.removeItem(STARTED_KEY);
   } catch {
