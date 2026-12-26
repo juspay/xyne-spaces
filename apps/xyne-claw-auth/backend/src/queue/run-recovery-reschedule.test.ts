@@ -13,6 +13,7 @@ const m = vi.hoisted(() => ({
   cancelled: [] as string[],
   starts: 0,
   failedRows: 0,
+  failedIds: [] as string[],
   failAdds: 0,
   duringStart: undefined as undefined | (() => Promise<void>),
 }));
@@ -51,14 +52,31 @@ vi.mock("../lib/message-queue.js", () => ({ enqueueMessage: vi.fn() }));
 vi.mock("../lib/data-plane.js", () => ({ runInputMarkers: vi.fn() }));
 const waiting = vi.hoisted(() => ({ yes: false }));
 vi.mock("./run-execution-queue.js", () => ({ isRunWaitingInQueue: async () => waiting.yes }));
-vi.mock("../services/storageService.js", () => ({ gcsService: { getFileBuffer: async () => { throw new Error("404"); } } }));
+/** The result a finished run saved, and what its callback was given. */
+const saved = vi.hoisted(() => ({ marker: undefined as Record<string, unknown> | undefined, row: "running", during: undefined as (() => Promise<void>) | undefined, posts: [] as Array<{ run: unknown; url: string; body: Record<string, unknown> }>, status: 200 }));
+vi.mock("../services/storageService.js", () => ({
+  gcsService: {
+    getFileBuffer: async () => {
+      if (!saved.marker) throw new Error("404");
+      return Buffer.from(JSON.stringify({ status: "completed", ...saved.marker }));
+    },
+  },
+}));
+vi.mock("../lib/internal-service-auth.js", () => ({
+  isOwnUrl: (url: string) => url.startsWith("http://claw.invalid/"),
+  postRunCallback: async (run: unknown, url: string, body: Record<string, unknown>) => {
+    saved.posts.push({ run, url, body });
+    await saved.during?.();
+    return { ok: saved.status === 200, status: saved.status };
+  },
+}));
 vi.mock("../lib/run-control.js", () => ({
   runFor: async () => (m.starts++, await m.duringStart?.(), m.started),
   cancelRun: async (id: string) => (m.cancelled.push(id), { status: 200, body: {} }),
 }));
-vi.mock("../repositories/index.js", () => ({ agentRunRepository: { startRetry: async () => true, setTask: async () => undefined, failIfRunning: async () => ++m.failedRows } }));
+vi.mock("../repositories/index.js", () => ({ agentRunRepository: { startRetry: async () => true, setTask: async () => undefined, failIfRunning: async (id: string) => (m.failedIds.push(id), ++m.failedRows), findBySessionId: async (id: string) => ({ sessionId: id, userId: "user-a", agentSlug: "helper", conversationId: "chat-1", status: saved.row }) } }));
 
-const { cancelRunRecovery, handleRunCompletion, initRunRecoveryWorker, touchRunRecovery } = await import("./run-recovery-worker.js");
+const { cancelRunRecovery, classifyRunRecoveryCallback, handleRunCompletion, initRunRecoveryWorker, isReplacedRun, touchRunRecovery } = await import("./run-recovery-worker.js");
 initRunRecoveryWorker();
 
 const WATCHDOG = "recovery-watchdog-root-1-root-1";
@@ -101,7 +119,8 @@ const wait = (id: string, data: Record<string, unknown>) => m.jobs.set(id, { id,
 beforeEach(() => {
   m.jobs.clear();
   waiting.yes = false;
-  m.cancelled.length = 0;
+  m.cancelled.length = m.failedIds.length = saved.posts.length = 0;
+  Object.assign(saved, { marker: undefined, during: undefined, row: "running", status: 200 });
   m.starts = m.failedRows = m.failAdds = 0;
   m.duringStart = undefined;
   m.started = { ok: true, sessionId: "started" };
@@ -239,7 +258,7 @@ describe("a retry that could not start", () => {
     wait(DISPATCH, { ...dispatch, retriesUsed: 0 });
     m.failAdds = 1;
     await run(DISPATCH);
-    expect([m.starts, m.failedRows]).toEqual([1, 0]);
+    expect([m.starts, m.failedIds]).toEqual([1, []]);
     expect([...m.jobs.keys()]).toEqual(["recovery-watchdog-root-1-started"]);
   });
 
@@ -269,5 +288,141 @@ describe("a retry that could not start", () => {
     await run(DISPATCH);
     expect([...m.jobs.keys()]).toEqual([DISPATCH]);
     expect(state()).toMatchObject({ retriesUsed: 0, lockDeferrals: 1, retryScheduled: true });
+  });
+});
+
+describe("a finished run whose result never came", () => {
+  const dispatch = { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat before timeout", retriesUsed: 0 };
+  const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+  const marker = { sessionId: "root-1", completedAt: minutesAgo(10), result: "⟦ref:r_a⟧", toolsUsed: ["bash"] };
+
+  it("is delivered from what it saved, as that run and to its callback, and is not run again", async () => {
+    saved.marker = marker;
+    keep({ dispatchPayload: { userId: "user-a", task: "t", conversationId: "chat-1", agentSlug: "helper", orgId: "org-1", callbackUrl: "http://claw.invalid/claw/api/v1/scheduled-jobs/j1/result" } });
+    wait(DISPATCH, dispatch);
+    await run(DISPATCH);
+    expect(saved.posts).toEqual([{
+      run: { sessionId: "root-1", userId: "user-a", agentSlug: "helper" },
+      url: "http://claw.invalid/claw/api/v1/scheduled-jobs/j1/result",
+      body: { sessionId: "root-1", userId: "user-a", conversationId: "chat-1", agentSlug: "helper", status: "completed", result: "⟦ref:r_a⟧", toolsUsed: ["bash"] },
+    }]);
+    expect(m.starts).toBe(0);
+    // Its callback settles it.
+    expect(state()).toMatchObject({ status: "running", activeSessionId: "root-1" });
+    expect([...m.jobs.keys()]).toEqual([WATCHDOG]);
+  });
+
+  it("is left to the runtime's own delivery first", async () => {
+    saved.marker = { ...marker, completedAt: minutesAgo(1) };
+    keep({});
+    wait(DISPATCH, dispatch);
+    await run(DISPATCH);
+    expect(saved.posts).toEqual([]);
+    expect(m.jobs.get(DISPATCH)!.delay).toBeGreaterThan(4 * 60_000);
+    // A result that comes now is the run's.
+    expect(await handleRunCompletion("root-1", "completed")).not.toHaveProperty("stale");
+    await run(DISPATCH);
+    expect(saved.posts).toEqual([]);
+  });
+
+  it("is delivered as the attempt that finished when a later one is active, which ends", async () => {
+    saved.marker = marker;
+    keep({ activeSessionId: "retry-1", sessionHistory: ["root-1", "retry-1"], retriesUsed: 1 });
+    wait(DISPATCH, { ...dispatch, retriesUsed: 1 });
+    await run(DISPATCH);
+    expect(saved.posts[0]!.run).toMatchObject({ sessionId: "root-1" });
+    expect(state()).toMatchObject({ activeSessionId: "root-1" });
+    expect(m.cancelled).toEqual(["retry-1"]);
+    expect(m.failedIds).toEqual(["retry-1"]);
+  });
+
+  it("is offered five times when its callback can't take it, then ends as failed", async () => {
+    saved.marker = marker;
+    saved.status = 503;
+    keep({});
+    wait(DISPATCH, dispatch);
+    for (let i = 0; i < 6; i++) await run(DISPATCH);
+    expect(saved.posts).toHaveLength(5);
+    expect(state()).toMatchObject({ status: "exhausted" });
+    expect(m.failedIds).toEqual(["root-1"]);
+    expect(m.starts).toBe(0);
+  });
+
+  it("is delivered also when no retry is left", async () => {
+    saved.marker = marker;
+    keep({ lastHeartbeatAt: 0, retriesUsed: 3 });
+    wait(WATCHDOG, { type: "watchdog", rootSessionId: "root-1", sessionId: "root-1" });
+    await run(WATCHDOG);
+    await run(DISPATCH);
+    expect(saved.posts).toHaveLength(1);
+  });
+
+  it.each([["whose result was taken", "completed", "root-1"], ["that is not one of this recovery's", "running", "another-run"]])("is only settled for a run %s", async (_name, row, sessionId) => {
+    saved.marker = { ...marker, sessionId };
+    saved.row = row;
+    keep({});
+    wait(DISPATCH, dispatch);
+    await run(DISPATCH);
+    expect(saved.posts).toEqual([]);
+    expect(state()).toMatchObject({ status: "completed" });
+  });
+
+  it("stays stopped when the person stops it while it is delivered", async () => {
+    saved.marker = marker;
+    saved.status = 503;
+    saved.during = async () => void (await cancelRunRecovery("root-1"));
+    keep({});
+    wait(DISPATCH, dispatch);
+    await run(DISPATCH);
+    expect(state()).toMatchObject({ status: "exhausted" });
+    expect(m.jobs.size).toBe(0);
+  });
+
+  it("is delivered as a retry that its recovery never recorded", async () => {
+    saved.marker = { ...marker, sessionId: "retry-lost" };
+    keep({});
+    m.redis.set("run-recovery-session:retry-lost", "root-1");
+    wait(DISPATCH, dispatch);
+    await run(DISPATCH);
+    expect(saved.posts[0]!.run).toMatchObject({ sessionId: "retry-lost" });
+  });
+
+  it.each([
+    ["a Digital Twin's, whose draft is not in it", { sessionContext: { responseMode: "approval" } }, {}],
+    ["a retried run's without text", { retriesUsed: 1 }, { result: "" }],
+  ])("is not delivered when it is %s: the run ends as failed", async (_name, kept, result) => {
+    saved.marker = { ...marker, ...result };
+    keep(kept);
+    wait(DISPATCH, dispatch);
+    await run(DISPATCH);
+    expect(saved.posts).toEqual([]);
+    expect(state()).toMatchObject({ status: "exhausted" });
+    expect(m.failedIds).toEqual(["root-1"]);
+  });
+
+  it("ends the rows of the attempts it replaced once a result is taken", async () => {
+    keep({ activeSessionId: "retry-1", sessionHistory: ["root-1", "retry-1"], retriesUsed: 1 });
+    m.redis.set("run-recovery-session:root-1", "root-1");
+    m.redis.set("run-recovery-session:retry-1", "root-1");
+    expect([await isReplacedRun("root-1"), await isReplacedRun("retry-1")]).toEqual([true, false]);
+    await handleRunCompletion("retry-1", "completed");
+    expect(m.failedIds).toEqual(["root-1"]);
+  });
+
+  it("is taken once: a copy that comes after it, from any attempt, is not", async () => {
+    saved.marker = marker;
+    saved.during = async () => void (await handleRunCompletion("root-1", "completed"));
+    keep({ activeSessionId: "retry-1", sessionHistory: ["root-1", "retry-1"], retriesUsed: 1 });
+    m.redis.set("run-recovery-session:root-1", "root-1");
+    m.redis.set("run-recovery-session:retry-1", "root-1");
+    wait(DISPATCH, { ...dispatch, retriesUsed: 1 });
+    await run(DISPATCH);
+    expect(state()).toMatchObject({ status: "completed" });
+    // The runtime's own late copy, and a retry that replays the saved text (run.ts idempotency hit).
+    for (const sessionId of ["root-1", "retry-1"]) {
+      expect(await handleRunCompletion(sessionId, "completed")).toMatchObject({ stale: true });
+      expect(await classifyRunRecoveryCallback(sessionId)).toBe("stale");
+      expect(await isReplacedRun(sessionId)).toBe(true);
+    }
   });
 });
