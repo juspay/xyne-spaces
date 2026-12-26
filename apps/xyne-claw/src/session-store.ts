@@ -996,6 +996,7 @@ export async function cleanupSessions(): Promise<void> {
   if (!existsSync(root)) return;
 
   try {
+    await removeFormerCaptures();
     const entries = await readdir(root);
     const now = Date.now();
     let cleaned = 0;
@@ -1028,6 +1029,20 @@ export async function cleanupSessions(): Promise<void> {
 }
 
 type DisposeOutcome = "skipped-active" | "removed-stale" | "archived" | "archive-failed";
+
+/** The files the loop watchdog used to write in `sessions/loop-watchdog`. */
+const FORMER_CAPTURE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-stall\.(?:cpuprofile|report\.json|meta\.json)$/;
+
+/** Delete them, before the folder is archived like a session. */
+async function removeFormerCaptures(): Promise<void> {
+  const dir = path.join(sessionsRoot(), "loop-watchdog");
+  for (const file of await readdir(dir).catch(() => [] as string[])) {
+    if (!FORMER_CAPTURE_RE.test(file)) continue;
+    await rm(path.join(dir, file), { force: true }).catch((err: unknown) => {
+      log.warn(`[session-store] Could not delete the former capture ${file}:`, err instanceof Error ? err.message : String(err));
+    });
+  }
+}
 
 /**
  * The single disposal action both sweeps share. Selection policy (TTL vs
