@@ -253,6 +253,7 @@ export function SummaryTemplateShareModal({
                     className={`${INLINE_ACTION_CLASS} text-muted-foreground`}
                     data-track-category='SummaryTemplates'
                     data-track-name='DenyTemplatePublication'
+                    data-person-only
                   >
                     Deny
                   </Button>
@@ -264,6 +265,7 @@ export function SummaryTemplateShareModal({
                     className={`${INLINE_ACTION_CLASS} bg-foreground text-background hover:bg-foreground/90`}
                     data-track-category='SummaryTemplates'
                     data-track-name='ApproveTemplatePublication'
+                    data-person-only
                   >
                     Approve and publish
                   </Button>

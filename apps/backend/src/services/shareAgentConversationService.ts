@@ -1,7 +1,8 @@
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { ChannelRole, ChannelAddUserPolicy, ChannelScopeType } from '@xyne/shared';
-import { derive, joinTextTemplate, type UnreadableString } from '@xyne/spec';
+import { derive, joinTextTemplate, storedMessageContentTemplate, type UnreadableString } from '@xyne/spec';
+import { markdownWithoutCards } from '@xyne/transform';
 import { db } from '@/database/client';
 import { readRowFacts } from '@/database/readFacts';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
@@ -200,11 +201,16 @@ async function convertTranscriptToMarkdown(
 
   let markdown: string | UnreadableString;
   if (parts.every((part) => typeof part === 'string')) {
-    markdown = parts.join('');
+    markdown = markdownWithoutCards(parts.join(''));
   } else {
     const built = await composeSafe({ template: joinTextTemplate, inputs: { parts } }, { workspaceId });
     if (built.unchanged) throw new Error('share transcript: compose returned unchanged without a current value');
-    markdown = built.value;
+    const stored = await composeSafe(
+      { template: storedMessageContentTemplate, inputs: { content: built.value, emojis: [], markdown: true } },
+      { workspaceId },
+    );
+    if (stored.unchanged) throw new Error('share transcript: compose returned unchanged without a current value');
+    markdown = stored.value;
   }
   const tipMessageId = visible.length ? visible[visible.length - 1]!.id : null;
   return { markdown, tipMessageId, visibleCount: visible.length };

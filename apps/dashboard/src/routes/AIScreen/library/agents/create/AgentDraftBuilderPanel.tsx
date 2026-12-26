@@ -10,6 +10,7 @@ import {
   asTyped,
   editedTextError,
   EDITS_STATE_KEY,
+  isCutText,
 } from '@/components/flowUI/nodes/agent/useDraftAgentEditor';
 import { useClawAvailableTools } from '@/hooks/useClawAvailableTools';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
@@ -217,7 +218,11 @@ export function AgentDraftBuilderPanel({
 
         const cardParams = agentCardParams(flow);
         if (cardParams) {
-          applyProposal(cardParams);
+          // A new card replaces a text taken from one that shows it only in part.
+          applyProposal(
+            cardParams,
+            isCutText(draftRef.current.systemPrompt) ? { anchorPrompt: '' } : {},
+          );
           return;
         }
 

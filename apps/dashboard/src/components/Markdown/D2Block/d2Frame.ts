@@ -18,6 +18,9 @@ const DRAW_TIMEOUT_MS = 30_000;
 /** The desktop app's page policy stops the frame's script, so it never answers there. */
 const START_TIMEOUT_MS = 5_000;
 
+/** In characters. A larger drawing would hold up the page that shows it. */
+const MAX_SVG = 5_000_000;
+
 const POLICY = [
   "default-src 'none'",
   "script-src 'unsafe-inline' 'unsafe-eval' blob:",
@@ -92,7 +95,7 @@ export async function drawD2(drawing: D2Drawing): Promise<string> {
       failAfter(DRAW_TIMEOUT_MS);
       port1.onmessage = ({ data }: MessageEvent<D2Answer>): void => {
         if (data.started) failAfter(DRAW_TIMEOUT_MS);
-        else if (typeof data.svg === 'string') resolve(data.svg);
+        else if (typeof data.svg === 'string' && data.svg.length <= MAX_SVG) resolve(data.svg);
         else reject(new Error(data.error ?? 'D2 did not draw the chart'));
       };
       iframe.onload = (): void => {

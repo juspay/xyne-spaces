@@ -74,6 +74,8 @@ export function editedTextError(
   if (isCutText(drafted)) {
     return `The ${label} is too long to edit on the card. Create the agent, then edit it there.`;
   }
+  if (isCutText(next))
+    return `The ${label} is shortened in the form. Clear it or ask for a new draft.`;
   return asTyped(next).length > max ? `Keep the ${label} under ${max} characters.` : null;
 }
 

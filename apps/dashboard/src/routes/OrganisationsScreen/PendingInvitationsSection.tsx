@@ -178,6 +178,7 @@ export const PendingInvitationsSection = ({
                         onClick={() => void reviewInvitation(invitation, 'approve')}
                         data-track-category='Organisations'
                         data-track-name='RESEND_INVITATION_EMAIL'
+                        data-person-only
                       >
                         <RefreshCw className='h-4 w-4' />
                         Resend email
@@ -191,6 +192,7 @@ export const PendingInvitationsSection = ({
                           onClick={() => void reviewInvitation(invitation, 'reject')}
                           data-track-category='Organisations'
                           data-track-name='REJECT_PENDING_INVITATION'
+                          data-person-only
                           className='text-destructive hover:bg-destructive/10 hover:text-destructive'
                         >
                           <UserX className='h-4 w-4' />
@@ -202,6 +204,7 @@ export const PendingInvitationsSection = ({
                           onClick={() => void reviewInvitation(invitation, 'approve')}
                           data-track-category='Organisations'
                           data-track-name='APPROVE_PENDING_INVITATION'
+                          data-person-only
                         >
                           <UserCheck className='h-4 w-4' />
                           Approve

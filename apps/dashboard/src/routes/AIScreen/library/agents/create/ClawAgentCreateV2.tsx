@@ -255,10 +255,12 @@ const ClawAgentCreateV2 = ({
     if (!state.systemPrompt.trim()) {
       next.systemPrompt = 'Add instructions so the agent knows what it should do.';
     } else if (isCutText(state.systemPrompt)) {
-      next.systemPrompt = 'These instructions are shortened here. Create the agent from its card.';
+      next.systemPrompt =
+        'These instructions are shortened here. Create the agent from its card unchanged, or clear them.';
     }
     if (isCutText(state.description)) {
-      next.description = 'This description is shortened here. Create the agent from its card.';
+      next.description =
+        'This description is shortened here. Create the agent from its card unchanged, or clear it.';
     }
     return next;
   }, [
@@ -275,6 +277,10 @@ const ClawAgentCreateV2 = ({
     : {
         ...(nameCheck.nameError ? { name: nameCheck.nameError } : {}),
         ...(nameCheck.slugError ? { slug: nameCheck.slugError } : {}),
+        ...(errors.description ? { description: errors.description } : {}),
+        ...(errors.systemPrompt && isCutText(state.systemPrompt)
+          ? { systemPrompt: errors.systemPrompt }
+          : {}),
       };
 
   const liveRef = useRef({ state, errors });

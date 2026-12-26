@@ -60,11 +60,19 @@ const MermaidBlockComponent = ({
   const [showPreview, setShowPreview] = useState<boolean>(false);
   const renderTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const lastRenderedChartRef = useRef<string>('');
+  const wantedRef = useRef<string>('');
   const hasValidSyntaxRef = useRef<boolean>(false);
 
   useEffect(() => {
     // Update valid syntax ref
     hasValidSyntaxRef.current = isValidMermaidSyntax(chart);
+
+    const theme = isDark ? 'dark' : 'light';
+    const renderKey = `${theme}:${chart}`;
+    wantedRef.current = renderKey;
+    // A slow drawing can arrive after the one that is wanted now.
+    const isLate = (): boolean =>
+      wantedRef.current !== renderKey && lastRenderedChartRef.current === wantedRef.current;
 
     // Clear previous timeout
     if (renderTimeoutRef.current) {
@@ -79,10 +87,13 @@ const MermaidBlockComponent = ({
         isDark,
         lastRenderedChart: lastRenderedChartRef.current,
         onSuccess: (renderedSvg, renderedChart) => {
+          if (isLate()) return;
           setSvg(renderedSvg);
-          lastRenderedChartRef.current = `${isDark ? 'dark' : 'light'}:${renderedChart}`;
+          lastRenderedChartRef.current = `${theme}:${renderedChart}`;
         },
-        onError: setError,
+        onError: message => {
+          if (!isLate()) setError(message);
+        },
         onLoading: setIsRendering,
       });
     }, 400);

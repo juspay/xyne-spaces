@@ -15,6 +15,8 @@ interface ConfirmDialogProps {
   onConfirm: () => void;
   /** `data-track-category` for both buttons; defaults to the claw-agents surface. */
   trackCategory?: string;
+  /** The person's own decision: out of reach of the agent's app tools (appControlTools.ts). */
+  personOnly?: boolean;
 }
 
 /**
@@ -33,6 +35,7 @@ export const ConfirmDialog = ({
   loading = false,
   onConfirm,
   trackCategory = 'Claw Agents',
+  personOnly = false,
 }: ConfirmDialogProps): ReactElement => (
   <Dialog open={open} onOpenChange={onOpenChange} title={title} description={description}>
     <div className='flex flex-col gap-4 p-6'>
@@ -40,7 +43,7 @@ export const ConfirmDialog = ({
         <h2 className='text-base font-semibold text-foreground'>{title}</h2>
         {description && <p className='text-sm text-muted-foreground'>{description}</p>}
       </div>
-      <div className='flex justify-end gap-2'>
+      <div className='flex justify-end gap-2' data-person-only={personOnly || undefined}>
         <Button
           type='button'
           variant='outline'

@@ -1005,6 +1005,7 @@ export function SummaryTemplatesModal({
                       className='h-8 rounded-lg px-3 text-xs font-medium text-muted-foreground'
                       data-track-category='SummaryTemplates'
                       data-track-name='DeclineTemplatePublication'
+                      data-person-only
                     >
                       Decline
                     </Button>
@@ -1016,6 +1017,7 @@ export function SummaryTemplatesModal({
                       className='h-8 rounded-lg bg-foreground px-3 text-xs font-semibold text-background hover:bg-foreground/90'
                       data-track-category='SummaryTemplates'
                       data-track-name='MakeTemplatePublic'
+                      data-person-only
                     >
                       Make public
                     </Button>

@@ -700,10 +700,15 @@ export const textContainsTemplate = declareComposeTemplate({
  * A sealed message's content as conversationService stores it (delayed, draft and scheduled
  * messages delivered by the server): trimmed, then custom emoji shortcodes as inline images
  * (`emojis`, looked up by the backend for the `emojiShortcodes` facts); a flow card only trimmed.
+ * A message in `markdown` is text, so it is stored without a card.
  */
 export const storedMessageContentTemplate = declareComposeTemplate({
   name: 'storedMessageContent',
-  inputs: z.object({ content: unreadableString(), emojis: z.array(z.object({ name: z.string(), id: z.string() })) }),
+  inputs: z.object({
+    content: unreadableString(),
+    emojis: z.array(z.object({ name: z.string(), id: z.string() })),
+    markdown: z.boolean().optional(),
+  }),
 });
 
 /**

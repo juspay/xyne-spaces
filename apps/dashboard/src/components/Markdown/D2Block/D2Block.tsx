@@ -46,7 +46,9 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
 
     const renderKey = `${isDark ? 'd' : 'l'}:${source}`;
     wantedRef.current = renderKey;
-    if (!isLikelyCompleteD2(source) || lastRenderedRef.current === renderKey) {
+    if (!isLikelyCompleteD2(source)) return;
+    if (lastRenderedRef.current === renderKey) {
+      setError('');
       return;
     }
 

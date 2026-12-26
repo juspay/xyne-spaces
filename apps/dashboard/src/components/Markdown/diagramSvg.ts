@@ -18,6 +18,9 @@ export const withoutCssAddresses = (css: string): string =>
     .replace(/image-set\(/gi, 'none(')
     .replace(/url\(\s*(?!["']?(?:data:|#))/gi, 'none(');
 
+/** The data attributes Mermaid's styles look at; the app looks up its own elements by others. */
+const STYLED_DATA = ['data-look', 'data-color-id', 'data-id'];
+
 /** The id the app gives Mermaid to draw with; its SVG refers to it. */
 const MERMAID_ID = /^mermaid-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 
@@ -34,22 +37,56 @@ const isOwnAnimation = ({ name, cssRules }: CSSKeyframesRule): boolean =>
       [...(frame as CSSKeyframeRule).style].every(property => property === 'stroke-dashoffset'),
     ));
 
+/** Puts the picture's id before the ids inside it, and in what refers to them. */
+function withOwnIds(
+  body: Element,
+  picture: Element,
+): (css: string, before: '#' | 'url(#') => string {
+  const inner = new Set<string>();
+  body.querySelectorAll('[id]').forEach(element => {
+    if (element.id.startsWith(picture.id)) return;
+    inner.add(element.id);
+    element.id = `${picture.id}-${element.id}`;
+  });
+  const own = (id: string): string => (inner.has(id) ? `${picture.id}-${id}` : id);
+  const inUrls = (text: string): string =>
+    text.replace(
+      /url\(\s*(["']?)#([^"')]+)/gi,
+      (_, quote: string, id: string) => `url(${quote}#${own(id)}`,
+    );
+  body.querySelectorAll('*').forEach(element => {
+    for (const { name, value } of [...element.attributes]) {
+      if (/^(?:xlink:)?href$/.test(name) && value.startsWith('#')) {
+        element.setAttribute(name, `#${own(value.slice(1))}`);
+      } else if (/^aria-(?:labelledby|describedby)$/.test(name)) {
+        element.setAttribute(name, value.split(/\s+/).map(own).join(' '));
+      } else if (/url\(/i.test(value)) {
+        element.setAttribute(name, inUrls(value));
+      }
+    }
+  });
+  return (css, before) =>
+    before === '#' ? css.replace(/#([\w-]+)/g, (_, id: string) => `#${own(id)}`) : inUrls(css);
+}
+
 /**
  * CSS that styles the SVG with this id and nothing else on the page: a selector matches only inside
  * it. An animation, a font or a layer belongs to the whole page, so only the tools' own are kept.
  */
-function onlyWithin(id: string, css: string): string {
+function onlyWithin(id: string, css: string, ownIds: ReturnType<typeof withOwnIds>): string {
   const sheet = new CSSStyleSheet();
-  sheet.replaceSync(css);
+  sheet.replaceSync(ownIds(css, 'url(#'));
   const within = `:where(#${id}, #${id} *)`;
   const keep = (rule: CSSRule): string => {
     if (rule instanceof CSSMediaRule) {
       return `@media ${rule.conditionText}{${[...rule.cssRules].map(keep).join('\n')}}`;
     }
     if (rule instanceof CSSStyleRule) {
+      // No tool uses `:has()`, which is slow to match in a large picture.
+      if (/:has\(/i.test(rule.selectorText)) return '';
       const written = rule.selectorText;
       // At the end of every selector in the list, where it says what the rule may match.
-      rule.selectorText = written
+      rule.selectorText = ownIds(written, '#')
         .split(',')
         .map(selector => selector.trim().replace(/(?:::[\w-]+)?$/, end => within + end))
         .join(', ');
@@ -76,20 +113,21 @@ export function sanitizeDiagramSvg(svg: string, options: Config = {}): string {
     ADD_TAGS: ['foreignobject'],
     FORBID_TAGS: [...MEDIA_TAGS, ...ANIMATION_TAGS, ...CONTROL_TAGS],
     FORBID_ATTR: ['background', 'popover', 'for'],
-    ADD_ATTR: ['dominant-baseline'],
+    ALLOW_DATA_ATTR: false,
+    ADD_ATTR: ['dominant-baseline', ...STYLED_DATA],
     HTML_INTEGRATION_POINTS: { foreignobject: true },
     ...options,
   };
   // A document of its own, so nothing loads while it is cleaned.
   const body = DOMPurify.sanitize(svg, { ...config, RETURN_DOM: true });
   const picture = body.firstElementChild;
+  if (!picture) return '';
   // Any other id could be that of something else on the page.
-  if (picture && !MERMAID_ID.test(picture.id)) picture.id = `diagram-${uuidv4()}`;
+  if (!MERMAID_ID.test(picture.id)) picture.id = `diagram-${uuidv4()}`;
+  const ownIds = withOwnIds(body, picture);
   body.querySelectorAll('style').forEach(element => {
-    element.textContent = onlyWithin(
-      picture?.id ?? '',
-      withoutCssAddresses(element.textContent ?? ''),
-    );
+    const css = withoutCssAddresses(element.textContent ?? '');
+    element.textContent = onlyWithin(picture.id, css, ownIds);
   });
   body.querySelectorAll('*').forEach(element => {
     for (const { name, value } of [...element.attributes]) {
