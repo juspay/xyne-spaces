@@ -2272,7 +2272,7 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
     clog.warn(`[msg-queue] conv ${conversationId} agent ${agentSlug}: redispatch failed, releasing slot: ${errMsg(err)}`);
     await releaseSlot(conversationId, agentSlug, token ?? undefined, twinUserScopeId);
     await failQueuedAutomations([next], errMsg(err));
-    const target = next.resultForwardUrl ? null : await queueNoticeTargetFor(next);
+    const target = twinUserScopeId || next.resultForwardUrl ? null : await queueNoticeTargetFor(next);
     if (target) await postDroppedNotice(target, 1, "It could not be started after the previous reply finished.");
     const remaining = await queueDepth(conversationId, agentSlug, twinUserScopeId);
     await refreshQueueNotice(noticeScope, remaining > 0 ? { kind: "queued", depth: remaining } : { kind: "cleared", discarded: 0 });
@@ -3313,8 +3313,9 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   // logical run id. Capture the root returned by recovery settlement and use
   // it only for the external callback identity.
   let externalCallbackSessionId = sessionId;
-  let resultConversationId = payload.conversationId ?? "";
-  let resultAgentSlug = payload.agentSlug ?? "";
+  // The run's own, once its context is read: never a queue the body named.
+  let resultConversationId = "";
+  let resultAgentSlug = "";
   // Per-user twin FIFO scope for the finalizer's drain. MUST be declared at THIS
   // scope (not inside the try) so the approval-mode early return — the twin case —
   // still drains the right owner's queue in the finally. Empty for non-twin.
@@ -3335,7 +3336,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     let ctx = await resolveResultContext(sessionId);
     const twin = ctx ? null : await undeliveredTwinQueue(sessionId);
     if (!ctx) {
-      // Nothing of this run's to settle: never drain or release a queue the body named. A twin's own goes on.
+      // Nothing of this run's to settle, but a twin's own queue goes on.
       resultConversationId = twin?.conversationId ?? "";
       resultAgentSlug = twin ? "digital-twin" : "";
     }
@@ -4034,7 +4035,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     // Capacity auto-retry (interactive): a "wait for the same model to come
     // back" card when nothing above has already surfaced the failure.
     // Shutdown drains are pod restarts, not capacity — run-recovery refires them.
-    if (!failureSurfaced && !isShutdownDrain && ctx) {
+    if (!failureSurfaced && !isShutdownDrain && ctx?.responseMode === "conversation") {
       const scheduled = await scheduleCapacityRetryIfNeeded(ctx, payload, true).catch(() => false);
       if (scheduled) failureSurfaced = true;
     }
@@ -6566,7 +6567,7 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
     // touch the unscoped key (a missed refresh only shortens the TTL — safe; a
     // wrong-key refresh reintroduces the concurrency bug).
     if (agentSlug === "digital-twin") {
-      const ctx = sessionId ? await getSession(sessionId).catch(() => null) : null;
+      const ctx = sessionId ? (await getSession(sessionId).catch(() => null)) ?? (await getRecoveryContextForSession(sessionId).catch(() => null)) : null;
       if (ctx) {
         const owner = draftOwnerScope(ctx);
         await refreshSlot(conversationId, agentSlug, undefined, owner).catch(() => {});

@@ -1408,6 +1408,8 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
       log.warn(`[scheduled-jobs/result] handleRunCompletion failed for ${payload.sessionId}:`, err instanceof Error ? err.message : err);
       return null;
     });
+    // A run that recovery replaced: the other one's result is the job's.
+    if (recoveryFailure?.stale && !recoveryFailure.exhausted) return;
     if (recoveryFailure?.retried) {
       log.info(`[scheduled-jobs/result] Job ${id}: failure queued recovery retry (${recoveryFailure.retriesUsed}/${recoveryFailure.maxRetries})`);
       return;

@@ -228,5 +228,9 @@ describe("a scheduled retry", () => {
     expect(new Set(mocks.queues)).toEqual(new Set(["provider-capacity-retry-sealed"]));
     mocks.runFor.mockReset().mockResolvedValue({ ok: true, sessionId: "s" });
     expect(await retryNowByToken("tok-new", ["claw-user-1"])).toBe("started");
+    // The queued job itself opens too, under the id it was queued with.
+    mocks.store.clear();
+    await mocks.process!(mocks.added.at(-1)!);
+    expect(mocks.added.at(-1)!.id).toBe("capacity-retry:tok-new:1");
   });
 });

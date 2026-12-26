@@ -12,12 +12,15 @@ const STOPPED_TTL_SECONDS = 24 * 60 * 60;
 /** How long a stop waits for Redis before it goes on without the note: Redis being down must not hold up a stop. */
 const NOTE_WAIT_MS = 500;
 
+/** What a cancel leaves; an interrupt, whose run may still be started again if it is lost, leaves "1". */
+const CANCELLED = "cancelled";
+
 /** Remember that run `sessionId` was stopped. Never throws, and never holds the stop up for long. */
-export async function noteRunStopped(sessionId: string): Promise<void> {
+export async function noteRunStopped(sessionId: string, how: "cancel" | "interrupt-with-reply" = "interrupt-with-reply"): Promise<void> {
   if (!sessionId) return;
   let timer: NodeJS.Timeout | undefined;
   try {
-    const noted = redisService.getConnection().set(stoppedKey(sessionId), "1", "EX", STOPPED_TTL_SECONDS).catch(() => undefined);
+    const noted = redisService.getConnection().set(stoppedKey(sessionId), how === "cancel" ? CANCELLED : "1", "EX", STOPPED_TTL_SECONDS).catch(() => undefined);
     await Promise.race([noted, new Promise((resolve) => { timer = setTimeout(resolve, NOTE_WAIT_MS); })]);
   } catch {
     // No Redis connection: the stop itself still goes ahead.
@@ -33,4 +36,9 @@ export async function anyRunStopped(sessionIds: string[]): Promise<boolean> {
     if (sessionId && (await redis.get(stoppedKey(sessionId)).catch(() => null))) return true;
   }
   return false;
+}
+
+/** Whether this run was cancelled, not merely interrupted: nothing may start it again. */
+export async function runCancelled(sessionId: string): Promise<boolean> {
+  return (await redisService.getConnection().get(stoppedKey(sessionId)).catch(() => null)) === CANCELLED;
 }

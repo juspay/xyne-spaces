@@ -23,7 +23,7 @@ import { agentPrincipal, userPrincipal } from "../acl/identity.js";
 import { agentRunRepository } from "../repositories/index.js";
 import { runErrorClass } from "../lib/run-error-class.js";
 import { readNote, signNote } from "../lib/session-note.js";
-import { anyRunStopped } from "../lib/brain-run-stops.js";
+import { anyRunStopped, runCancelled } from "../lib/brain-run-stops.js";
 const log = createLogger("run-recovery-worker");
 
 const RECOVERY_PREFIX = "sealed:run-recovery:";
@@ -598,10 +598,15 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
     return;
   }
 
-  // Nor a run that was stopped, when the pod that took the stop couldn't end its recovery: its row
-  // is failed without an error (webhook.ts handleRunResult), and the stop itself was noted.
-  const row = await agentRunRepository.findBySessionId(state.activeSessionId).catch(() => null);
-  if (row?.status === "cancelled" || (row?.status === "failed" && !row.error && (await anyRunStopped([state.activeSessionId])))) {
+  // Nor a run that was cancelled, whatever its row says: the pod that took the stop may not have ended
+  // its recovery, and its result may never have come. A pod of the release before notes a cancel as it does an interrupt;
+  // there the run's end shows it: failed, with no error or as orphaned (orphan-run-finalizer.ts).
+  const stopped = async () => {
+    if (await runCancelled(state.activeSessionId)) return true;
+    const row = await agentRunRepository.findBySessionId(state.activeSessionId).catch(() => null);
+    return row?.status === "failed" && (!row.error || row.error === "orphaned") && (await anyRunStopped([state.activeSessionId]));
+  };
+  if (await stopped()) {
     await cancelRunRecovery(state.activeSessionId);
     return;
   }

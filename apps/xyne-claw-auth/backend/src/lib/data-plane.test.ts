@@ -316,6 +316,7 @@ describe("a stopped reply's words", () => {
     await prepareDataPlaneRun({ sessionId: "sess-1", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() });
     await markReplyStreaming("run_1");
     await endReplyStream("run_1", [{ kind: "text", partId: "2:0", text: "Half of a sen" }]);
+    expect(JSON.stringify([...store.values()])).not.toContain("Half of a sen");
     expect(await takeUnfinished("sess-1")).toEqual([{ kind: "text", partId: "2:0", text: "Half of a sen" }]);
     expect(await takeUnfinished("sess-1")).toEqual([{ kind: "text", partId: "2:0", text: "Half of a sen" }]);
   });

@@ -175,15 +175,24 @@ const Unopened = z.looseObject({
 /** Delivered to Spaces for an answer in markers whose run claw-auth no longer has: nothing can open them. */
 export const RUN_CUT_OFF = "This reply was cut off by an update. Please send your message again.";
 
+const marked = (v: unknown) => collectRefMarkers(v).length > 0;
+
+/** For Spaces: a plan or question with a part that did not open is no card to post; the person is told instead. */
+function withoutUnopenedCards<T>(payload: T): T {
+  const p = Unopened.safeParse(payload);
+  if (!p.success) return payload;
+  const cards = (["pendingPlan", "pendingQuestions"] as const).filter((k) => marked(p.data[k]));
+  if (cards.length === 0) return payload;
+  const rest = { ...p.data };
+  for (const k of cards) delete rest[k];
+  return { ...rest, result: rest.result?.trim() ? rest.result : RUN_CUT_OFF } as T;
+}
+
 function withoutRun<T>(payload: T): T {
   const p = Unopened.safeParse(payload);
   if (!p.success) return sanitizeAnswer(payload);
   const { twinDelivery, pendingResponses, ...rest } = p.data;
-  const marked = (v: unknown) => collectRefMarkers(v).length > 0;
-  // A plan or question none can read is no card to post: the person is told instead.
-  const cards = (["pendingPlan", "pendingQuestions"] as const).filter((k) => marked(rest[k]));
-  for (const k of cards) delete rest[k];
-  const cut = cards.length > 0 || marked([rest.result, rest.parts]);
+  const cut = marked([rest.result, rest.parts]);
   return sanitizeAnswer({
     ...rest,
     ...(cut ? { result: RUN_CUT_OFF, parts: [] } : {}),
@@ -246,8 +255,9 @@ export async function revealForDelivery<T>(sessionId: string | undefined, payloa
   const revealed = await revealAnswer(sessionId, out);
   // Markers left are ones the data plane wouldn't open, if it was asked (a run of the session).
   const asked = !!sessionId && !!(await dataPlaneRunFor(sessionId));
-  if (!asked && keepFiles) return withoutRun(revealed);
-  return sanitizeAnswer(asked ? shownResponses(dropUnrevealed(revealed)) : revealed);
+  if (!asked) return keepFiles ? withoutRun(withoutUnopenedCards(revealed)) : sanitizeAnswer(revealed);
+  const shown = shownResponses(dropUnrevealed(revealed));
+  return sanitizeAnswer(keepFiles ? withoutUnopenedCards(shown) : shown);
 }
 
 /** A runtime post (a result): the session it names. */

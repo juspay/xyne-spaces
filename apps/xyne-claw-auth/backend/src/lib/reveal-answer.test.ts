@@ -161,7 +161,13 @@ describe("an answer whose run is gone", () => {
     const copilot = { result: "", pendingResponses: [{ responseId: "1", message: m(A) }, { responseId: "2", message: "ok" }], twinDelivery: { message: m(A) } };
     expect(await revealForDelivery("s", copilot, { keepFiles: true })).toEqual({ result: "", pendingResponses: [{ responseId: "1", message: RUN_CUT_OFF }, { responseId: "2", message: "ok" }] });
     const plan = { result: "", pendingPlan: { title: m(A), todos: [{ id: "1", title: m(A) }] }, pendingQuestions: [{ questionId: "q", question: m(A) }] };
-    expect(await revealForDelivery("s", plan, { keepFiles: true })).toEqual({ result: RUN_CUT_OFF, parts: [] });
+    expect(await revealForDelivery("s", plan, { keepFiles: true })).toEqual({ result: RUN_CUT_OFF });
+    // The run is there, but the data plane opened only the title.
+    dataPlaneRunFor.mockResolvedValue({ runId: "r" });
+    revealRefs.mockResolvedValue(new Map([[A, "Title"]]));
+    const half = { result: "", pendingPlan: { title: m(A), todos: [{ id: "1", title: m(T) }] } };
+    expect(await revealForDelivery("s", half, { keepFiles: true })).toEqual({ result: RUN_CUT_OFF });
+    dataPlaneRunFor.mockResolvedValue(undefined);
     expect(await revealForDelivery("s", answer)).toEqual(answer);
     expect(await revealForDelivery("s", { result: "plain" }, { keepFiles: true })).toEqual({ result: "plain" });
   });

@@ -12,13 +12,14 @@ const m = vi.hoisted(() => ({
   dispatched: [] as Array<Record<string, unknown>>,
   browsers: [] as unknown[],
   notes: [] as unknown[],
+  queues: [] as string[],
   row: { status: "running" } as { status: string; error?: string | null },
 }));
 
 vi.mock("bullmq", () => ({
-  Queue: class { async add() { return {}; } async getJob() { return undefined; } },
+  Queue: class { constructor(name: string) { m.queues.push(name); } async add() { return {}; } async getJob() { return undefined; } },
   Worker: class {
-    constructor(_name: string, processor: (job: unknown) => Promise<void>) { m.processor = processor; }
+    constructor(name: string, processor: (job: unknown) => Promise<void>) { m.queues.push(name); m.processor = processor; }
     on() { return this; }
   },
 }));
@@ -70,6 +71,10 @@ beforeEach(() => {
   });
 });
 
+it("this release's jobs are in a queue of their own", () => {
+  expect(new Set(m.queues)).toEqual(new Set(["agent-run-recovery-sealed"]));
+});
+
 describe("a recovery retry the run start refuses", () => {
   it("marks its pre-written row failed", async () => {
     m.started = { ok: false, status: 403, error: "start refused" };
@@ -89,17 +94,21 @@ describe("a recovery retry the run start refuses", () => {
 describe("a recovery retry of a run that was stopped", () => {
   it("is not started, and its recovery ends", async () => {
     const retry = () => m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
-    // As its result is recorded: failed, with no error.
-    m.row = { status: "failed", error: null };
-    m.redis.set("brain-card:stopped:root-1", "1");
+    // Its row still says running: the result never came.
+    m.redis.set("brain-card:stopped:root-1", "cancelled");
     await retry();
     expect(m.dispatched).toEqual([]);
     expect(stateOf("root-1").status).toBe("exhausted");
     keep("root-1", { ...stateOf("root-1"), status: "running" });
-    m.row = { status: "failed", error: null };
-    m.redis.delete("brain-card:stopped:root-1"); // abandoned at its time limit: retried
+    m.redis.set("brain-card:stopped:root-1", "1");
+    for (const error of [null, "orphaned"]) {
+      m.row = { status: "failed", error }; // as the release before leaves it
+      await retry();
+      expect(m.dispatched).toEqual([]);
+      keep("root-1", { ...stateOf("root-1"), status: "running" });
+    }
+    m.row = { status: "running" }; // only interrupted, then lost
     await retry();
-    m.row = { status: "running" };
     expect(m.dispatched).toHaveLength(1);
   });
 });

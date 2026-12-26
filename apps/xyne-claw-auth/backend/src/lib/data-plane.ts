@@ -325,9 +325,9 @@ export async function sealedTitleOf(sessionId: string): Promise<string | undefin
   return made ? run.title : undefined;
 }
 
-/** The session's run is a transit run: its answer and cards stay markers (lib/transit.ts). */
+/** The session's run is a transit run: its answer and cards stay markers (lib/transit.ts). Throws when Redis can't say. */
 export async function isTransitRun(sessionId: string): Promise<boolean> {
-  return (await storedRun(sessionId).catch(() => null))?.transit === true;
+  return (await storedRun(sessionId))?.transit === true;
 }
 
 /**
