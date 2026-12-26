@@ -6,6 +6,7 @@ import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
 import { sandboxRepoConfigRepository } from "../repositories/index.js";
 import {
   SANDBOX_REPO_KEY_PATTERN,
+  builtInsFor,
   loadEffectiveRepoConfigs,
   parseRepoSetupConfigForSave,
   templateDiskRecord,
@@ -44,17 +45,19 @@ adminSandboxReposRouter.get(
   "/",
   asyncHandler(async (req, res) => {
     const orgId = sessionOrgId(req);
-    const [rows, effective] = await Promise.all([sandboxRepoConfigRepository.list(orgId), loadEffectiveRepoConfigs(orgId)]);
-    const keys = new Set([...Object.keys(DEFAULT_REPO_CONFIGS), ...rows.map((row) => row.key)]);
+    const [rows, effective, builtIns] = await Promise.all([sandboxRepoConfigRepository.list(orgId), loadEffectiveRepoConfigs(orgId), builtInsFor(orgId)]);
+    const keys = new Set([...Object.keys(builtIns), ...rows.map((row) => row.key)]);
     const data = [...keys].sort().map((key) => {
       const row = rows.find((r) => r.key === key);
       return {
         key,
         source: row ? "database" : "default",
-        hasDefault: key in DEFAULT_REPO_CONFIGS,
+        hasDefault: Object.hasOwn(builtIns, key),
         enabled: row ? row.enabled : true,
         active: key in effective,
-        config: row ? row.config : DEFAULT_REPO_CONFIGS[key],
+        config: row ? row.config : builtIns[key],
+        // what an admin adds at the data plane: a built-in as the code has it, whatever the org's edit; null when the org doesn't have it
+        ownConfig: Object.hasOwn(DEFAULT_REPO_CONFIGS, key) ? (builtIns[key] ?? null) : (row?.config ?? null),
         updatedAt: row?.updatedAt ?? null,
         updatedByUserId: row?.updatedByUserId ?? null,
         workspaceId: row?.workspaceId ?? null,
@@ -76,10 +79,12 @@ adminSandboxReposRouter.put(
     const workspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
     const orgId = sessionOrgId(req);
     const builtIn = Object.hasOwn(DEFAULT_REPO_CONFIGS, key);
+    const builtIns = await builtInsFor(orgId);
+    if (builtIn && !Object.hasOwn(builtIns, key)) throw notFound(`no sandbox profile "${key}"`);
     const previous = await sandboxRepoConfigRepository.find(orgId, key);
     // a stored row with no workspace owner; an org's edit of a built-in never puts a template on record
     const ownerless = !builtIn && (previous ? !previous.workspaceId : !workspaceId);
-    const parsed = parseRepoSetupConfigForSave(body.config, key, await templateDiskRecord(orgId, key), ownerless);
+    const parsed = parseRepoSetupConfigForSave(body.config, key, await templateDiskRecord(orgId, key), ownerless, builtIns);
     if (!parsed.ok) throw badRequest(`invalid config — ${parsed.error}`);
     // a shared read-only sandbox's key is only ever a built-in, never a workspace's own profile
     if (!builtIn && isSharedSandboxProfileKey(key)) {
@@ -156,6 +161,6 @@ adminSandboxReposRouter.delete(
     const requesterId = getRequesterId(req) ?? null;
     log.info(`[admin-sandbox-repos] ${requesterId ?? "unknown"} deleted stored config "${key}"`);
     auditRepoConfig(requesterId, key, "deleted", { config: removed.config, enabled: removed.enabled }, null);
-    ok(res, { key, revertedToDefault: key in DEFAULT_REPO_CONFIGS });
+    ok(res, { key, revertedToDefault: Object.hasOwn(await builtInsFor(orgId), key) });
   }),
 );

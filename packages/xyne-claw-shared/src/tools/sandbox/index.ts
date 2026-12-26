@@ -37,6 +37,7 @@ export {
   getRepoConfig,
   getRepoConfigs,
   getRepoConfigsFor,
+  getsSandbox,
   isBuiltInProfile,
   repoConfigsForWorkspace,
   setRepoConfigLoader,

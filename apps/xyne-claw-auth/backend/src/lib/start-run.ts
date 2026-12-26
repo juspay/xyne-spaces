@@ -51,6 +51,7 @@ import {
   type ProviderConfig,
 } from "./agent-provider-config.js";
 import { resolveFastMode } from "./fast-mode.js";
+import { withoutMissingPin } from "./sandbox-repo-configs.js";
 import { redisService } from "../redis.js";
 import { getDmChannelForUserAndAgent, getWorkspaceIdForUser } from "./spaces-db.js";
 import {
@@ -1469,6 +1470,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         : [];
     const { toolUsageRank: _suppliedToolUsageRank, ...agentConfigWithoutRank } = mergedAgentConfig;
     mergedAgentConfig = toolUsageRank.length > 0 ? { ...agentConfigWithoutRank, toolUsageRank } : agentConfigWithoutRank;
+    mergedAgentConfig = await withoutMissingPin(agent.orgId, mergedAgentConfig);
     // Sandbox tools see built-in profiles plus this workspace's own. Set last so a caller can't pick another.
     const { workspaceId: _suppliedWorkspaceId, spacesUserId: _suppliedSpacesUserId, ...agentConfigWithoutWorkspace } = mergedAgentConfig;
     const runSpacesUserId = runWorkspaceId

@@ -17,6 +17,11 @@ const REASONS: Record<string, string> = {
   "not-an-org-admin": "Only an org admin can do this. An existing one can add you on the Organization page.",
   "too-many-entries": "The list is full (200 entries). Remove one first, or use *@domain for everyone there.",
   "bad-entry": "That isn't an email address or *@domain.",
+  "repo-owner-not-yours": "One of these repositories belongs to an owner that isn't linked to your organization. Ask the platform team to link it.",
+  "bad-target": "The profile, template or a repository isn't written the way it's kept. Check each one.",
+  "unknown-profile": "There is no sandbox profile with that name in your organization. Check the name, or create the profile first.",
+  "profile-mismatch": "The template or repositories differ from the profile's own. They must match exactly.",
+  "too-many": "The list is full (100 profiles). Remove one first.",
   "signature-expired": "The approval for this message expired. Send again.",
 };
 
