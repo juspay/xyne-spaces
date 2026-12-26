@@ -177,7 +177,7 @@ export const postmanSbxRunCollection: ToolDefinition = {
         await session.files.write(envPath, environmentJson as string);
       }
 
-      const parts = ["npx", "--yes", "newman", "run", shellQuote(colPath), "--reporters", "cli", "--color", "off"];
+      const parts = ["npx", "--yes", "newman@6.2.3", "run", shellQuote(colPath), "--reporters", "cli", "--color", "off"];
       if (envProvided) {
         parts.push("--environment", shellQuote(envPath));
       }

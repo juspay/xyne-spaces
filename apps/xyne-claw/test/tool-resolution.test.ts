@@ -1,8 +1,8 @@
 /**
  * tool-resolution.test.ts — the single-derivation contract:
  *  - alias and def-less servers are first-class (the github-mcp-npx incident);
- *  - authorization matches the historical run.ts filter semantics (5-way
- *    direct match, subagent grants, custom picks, no-config = all);
+ *  - authorization matches the historical run.ts filter semantics (direct
+ *    match, subagent grants, custom picks, no-config = all);
  *  - every exclusion carries a reason; failed servers stay visible;
  *  - PARITY: fast presentation (direct ∪ catalog) ≡ allowed set.
  */
@@ -72,14 +72,22 @@ describe("resolveTools", () => {
   });
 });
 
-describe("matchesDirectPick — the five historical conventions", () => {
-  it("bare, suffix, prefixed-config, normalized, selectionKey", () => {
+describe("matchesDirectPick — the historical conventions", () => {
+  it("bare, whole name after the server, prefixed-config, normalized, selectionKey", () => {
     expect(matchesDirectPick(tool("user-send-message"), ["user-send-message"])).toBe(true);
     expect(matchesDirectPick(tool("Xyne__user-send-message"), ["user-send-message"])).toBe(true);
     expect(matchesDirectPick(tool("apps-send-message"), ["xyne-spaces-app-tools__apps-send-message"])).toBe(true);
     expect(matchesDirectPick(tool("Xyne_Spaces_App_Tools__apps-send-message"), ["xyne-spaces-app-tools__apps-send-message"])).toBe(true);
     expect(matchesDirectPick(tool("anything", { selectionKey: "custom:webfetch" }), ["custom:webfetch"])).toBe(true);
     expect(matchesDirectPick(tool("unrelated"), ["other-tool"])).toBe(false);
+  });
+
+  it("a pick without a server is the tool's whole name", () => {
+    expect(matchesDirectPick(tool("GitHub__search"), ["search"])).toBe(true);
+    expect(matchesDirectPick(tool("GitHub__research"), ["search"])).toBe(false);
+    expect(matchesDirectPick(tool("GitHub__admin__search", { mcpToolName: "admin__search" }), ["search"])).toBe(false);
+    expect(matchesDirectPick(tool("GitHub__admin__search", { mcpToolName: "admin__search" }), ["admin__search"])).toBe(true);
+    expect(matchesDirectPick(tool("S__get_users", { mcpToolName: "get.users" }), ["get_users"])).toBe(true);
   });
 });
 

@@ -80,18 +80,20 @@ function extractRuntimeToolName(name: string): string {
 }
 
 /**
- * The direct-pick name matching, ported VERBATIM from run.ts selectedAsDirect
- * (five conventions — bare, suffix, prefixed-config, normalized, selectionKey).
+ * The direct-pick name matching
+ * (six conventions — bare, whole name after the server, prefixed-config, normalized, selectionKey, serverToolKey).
  * Load-bearing for existing agent configs; do not "simplify".
  */
 export function matchesDirectPick(tool: ToolDefinition, allowedDirect: readonly string[]): boolean {
   const norm = (s: string): string => s.toLowerCase().replace(/_/g, "-");
   const toolSelectionKey = (tool as { selectionKey?: string }).selectionKey;
   const serverToolKey = (tool as { serverToolKey?: string }).serverToolKey;
+  // Same length as its part of `tool.name`, where mcp.ts replaces some characters. A tool's own name may contain `__`.
+  const wholeNameLength = (tool as { mcpToolName?: string }).mcpToolName?.length ?? 0;
   return allowedDirect.some(
     (d) =>
       tool.name === d ||
-      tool.name.endsWith(d) ||
+      (d.length >= wholeNameLength && tool.name.endsWith(`__${d}`)) ||
       d.endsWith(`__${tool.name}`) ||
       norm(tool.name) === norm(d) ||
       (toolSelectionKey ? d === toolSelectionKey : false) ||
@@ -107,7 +109,7 @@ export function matchesDirectPick(tool: ToolDefinition, allowedDirect: readonly 
  *    (its coherent grant unit — fixes the old fast-mode path where these
  *    tools were dumped into directTools and killed by the name-gate),
  *    OR the agent selected the tool directly or by custom slug.
- *  - individual picks (direct 5-way match, custom selectionKey) admit a tool
+ *  - individual picks (direct match, custom selectionKey) admit a tool
  *    regardless of wrapper grant.
  */
 function authorize(

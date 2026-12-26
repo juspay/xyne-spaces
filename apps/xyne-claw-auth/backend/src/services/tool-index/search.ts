@@ -1,8 +1,8 @@
 import { parseToolsConfig, riskAtOrBelow, SUBAGENT_DEFINITIONS, type RecalledMemory, type TagGroup } from "xyne-claw-shared";
 import { prisma } from "../../db.js";
 import { ensureToolIndexBank, memory, memoryEnabled } from "./bank.js";
-import { classifyToolRisk } from "xyne-claw-shared";
 import { extractParams, integrationOf, readToolTag } from "./render.js";
+import { toolRisk } from "./risk.js";
 import type { RiskLevel, ToolMatch } from "./types.js";
 import { createLogger } from "../../logger.js";
 
@@ -100,7 +100,7 @@ async function enrich(ranked: Array<{ slug: string; score: number }>, orgId?: st
       integration: integrationOf(row.source),
       source: row.source,
       description: row.description,
-      risk: classifyToolRisk(row.name),
+      risk: toolRisk(row),
       params: extractParams(row.inputSchema),
       score,
       ...(orgId ? { grantedToAgents: grants.get(slug) ?? 0 } : {}),
@@ -221,7 +221,7 @@ export async function keywordSearchTools(need: string, opts: SearchToolsOpts = {
       const head = `${row.name} ${row.slug} ${row.source}`.toLowerCase();
       const body = row.description.toLowerCase();
       const score = words.reduce((acc, w) => acc + (head.includes(w) ? 2 : body.includes(w) ? 1 : 0), 0);
-      return { slug: row.slug, score, risk: classifyToolRisk(row.name) };
+      return { slug: row.slug, score, risk: toolRisk(row) };
     })
     .filter((r) => r.score > 0 && (!allowedRisk || allowedRisk.has(r.risk)))
     .sort((a, b) => b.score - a.score || a.slug.localeCompare(b.slug))
@@ -276,7 +276,7 @@ export async function listTools(opts: SearchToolsOpts = {}): Promise<ToolMatch[]
       integration: integrationOf(row.source),
       source: row.source,
       description: row.description,
-      risk: classifyToolRisk(row.name),
+      risk: toolRisk(row),
       params: extractParams(row.inputSchema),
       score: 0,
     }))

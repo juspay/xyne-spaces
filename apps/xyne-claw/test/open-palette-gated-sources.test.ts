@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadCustomTools } from "../src/custom-tools.js";
-import { classifyToolRisk } from "xyne-claw-shared";
+import { classifyToolRisk, openPaletteAdmits } from "xyne-claw-shared";
 
 /**
  * The open palette exists to "let an agent reach tools nobody granted it".
@@ -72,6 +72,14 @@ describe("undeclared custom tools do not claim to be read-only", () => {
       expect(tool!.isWriteTool, name).toBeUndefined();
       expect(classifyToolRisk(name, tool!.isWriteTool), name).toBe("write");
     }
+  });
+
+  it("classifies tools that act under another name as writes", () => {
+    for (const name of ["sandbox-run", "sandbox-pw-click", "open-url", "page-type"]) expect(classifyToolRisk(name), name).toBe("write");
+    expect(classifyToolRisk("sandbox-read-file")).toBe("read");
+    expect(classifyToolRisk("GitHub__whoami")).toBe("read");
+    expect(openPaletteAdmits("read", "sandbox-run")).toBe(false);
+    expect(openPaletteAdmits("all", "sandbox-run")).toBe(true);
   });
 
   it("still classifies sandbox-destroy as destructive", () => {

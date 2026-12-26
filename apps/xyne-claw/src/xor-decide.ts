@@ -1,6 +1,7 @@
 import { validateDecideQuestions, WEB_EGRESS_JEV_QUESTIONS, webEgressJevContext, webEgressJevFinding, webEgressJevItem, type DecideQuestion, type DecideType, type WebEgressJudge, type WebEgressKind } from "xyne-claw-shared";
 import { isCachedAnswer, xor, xorEnabled, type XorAnswer, type XorAsk, type XorQuestion, type XorRequest } from "./xor.js";
 import { currentDataPlaneRun } from "./data-plane.js";
+import { metric } from "./metrics.js";
 
 export type { DecideQuestion, DecideType };
 
@@ -179,7 +180,7 @@ export async function decideBatch(input: {
  */
 export const judgeWebEgress: WebEgressJudge = async (texts, kind, timeoutMs) => {
   const apiKey = process.env["XYNE_COLLEAGUE_CALL_XOR_API_KEY"]?.trim();
-  if (!apiKey && !xorEnabled()) return null;
+  if (!apiKey && !xorEnabled()) return unanswered(kind);
   return askWebEgressJev(texts, kind, timeoutMs, apiKey ? (req: XorRequest) => xor({ ...req, apiKey }) : undefined);
 };
 
@@ -189,9 +190,15 @@ export const judgeWebEgress: WebEgressJudge = async (texts, kind, timeoutMs) => 
  * would judge the marker. Null (fail open) outside a run or when the judge did not answer.
  */
 export const judgeWebEgressInRun: WebEgressJudge = async (texts, kind, timeoutMs) => {
-  if (!currentDataPlaneRun() || !xorEnabled()) return null;
+  if (!currentDataPlaneRun() || !xorEnabled()) return unanswered(kind);
   return askWebEgressJev(texts, kind, timeoutMs);
 };
+
+/** Counts a web check Jev did not answer. Null is "no answer", which the guard lets through. */
+function unanswered(kind: WebEgressKind): null {
+  metric.count("web_egress_judge_unavailable", { egress: kind });
+  return null;
+}
 
 /** The web-egress questions over `texts`, through `ask` or the usual path; null when Jev did not answer. */
 async function askWebEgressJev(texts: string[], kind: WebEgressKind, timeoutMs: number, ask?: (req: XorRequest) => ReturnType<typeof xor>) {
@@ -203,7 +210,10 @@ async function askWebEgressJev(texts: string[], kind: WebEgressKind, timeoutMs: 
     signal: AbortSignal.timeout(timeoutMs),
     ...(ask ? { ask } : {}),
   });
-  if (result.unavailable > 0) return null;
+  if (result.unavailable > 0) return unanswered(kind);
+  // A reply without a single answer finds nothing, which isn't the same as a clean text: counted, and
+  // what was found on the other texts stands.
+  if (result.items.some((it) => Object.values(it.answers).every((a) => a.value === null))) unanswered(kind);
   return result.items.map((it) => webEgressJevFinding(it.answers));
 }
 

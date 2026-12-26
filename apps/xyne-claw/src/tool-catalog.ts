@@ -180,11 +180,6 @@ function isCustomWriteTool(tool: ToolDefinition): boolean {
   return (tool as { isWriteTool?: boolean }).isWriteTool === true;
 }
 
-function isDirectPick(tool: ToolDefinition, directPickSuffixes: string[] | undefined): boolean {
-  if (!directPickSuffixes || directPickSuffixes.length === 0) return false;
-  return directPickSuffixes.some((suffix) => tool.name.endsWith(suffix));
-}
-
 /** `subagent:github` → `github`; `presentation` → `presentation`. */
 export function catalogNameForSource(source: string): string {
   const idx = source.indexOf(":");
@@ -391,7 +386,7 @@ export function buildFastModeDirectTools(params: {
     const writeSet = new Set(group.writeTools.map(String));
     for (const tool of group.tools) {
       const runtimeName = extractRuntimeToolName(tool.name);
-      if (writeSet.has(runtimeName) || isDirectPick(tool, params.directPickSuffixes)) {
+      if (writeSet.has(runtimeName) || matchesDirectPick(tool, params.directPickSuffixes ?? [])) {
         directTools.push(tool);
       }
     }
@@ -413,7 +408,7 @@ export function buildFastModeDirectTools(params: {
       remainingCustomTools.push(tool);
       continue;
     }
-    if (isCustomWriteTool(tool) || isDirectPick(tool, params.directPickSuffixes)) {
+    if (isCustomWriteTool(tool) || matchesDirectPick(tool, params.directPickSuffixes ?? [])) {
       remainingCustomTools.push(tool);
     }
   }

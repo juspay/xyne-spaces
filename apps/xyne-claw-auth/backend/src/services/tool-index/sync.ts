@@ -2,7 +2,6 @@ import type { MemoryRecord } from "xyne-claw-shared";
 import { prisma } from "../../db.js";
 import { createLogger } from "../../logger.js";
 import { errMsg } from "../../lib/errors.js";
-import { getAllCustomTools } from "xyne-claw-shared";
 import { isWriteTool as connectorWriteTool, resolveConnectorDefinition } from "../../mcp/connector-definitions.js";
 import type { ResolvedConnectorDefinition } from "../../mcp/types.js";
 import { readHashTag } from "../agent-index/render.js";
@@ -23,44 +22,27 @@ const TOOL_SELECT = {
   updatedAt: true,
 } as const;
 
-interface WriteLookup {
-  /** Each connector's definition, keyed by server type: its tool is a write unless listed as a read. */
-  byServerType: Map<string, ResolvedConnectorDefinition>;
-  /** Custom tool slugs the shared registry flags as writes. Membership is the
-   *  only signal — absence means "not flagged", never "confirmed read". */
-  customWrites: Set<string>;
-}
+/** Each connector's definition, keyed by server type: its tool is a write unless listed as a read. */
+type ConnectorDefinitions = Map<string, ResolvedConnectorDefinition>;
 
-/**
- * Built once per sync pass, not per tool — `resolveConnectorDefinition` hits
- * the database and a rebuild touches every row.
- *
- * `isWriteTool` marks tools the runtime gates for approval; some real writes
- * (e.g. `sandbox-edit-file`, `create-app`) aren't flagged. Absence means "no
- * opinion", not "read" — callers fall back to a name heuristic that leans write.
- */
-async function writeToolLookup(): Promise<WriteLookup> {
+/** Built once per sync pass, not per tool: `resolveConnectorDefinition` hits the database and a
+ *  rebuild touches every row. */
+async function connectorDefinitions(): Promise<ConnectorDefinitions> {
   const servers = await prisma.mcpServer.findMany({ select: { type: true, custom: { select: { orgId: true } } } });
-  const byServerType = new Map<string, ResolvedConnectorDefinition>();
+  const definitions: ConnectorDefinitions = new Map();
   for (const server of servers) {
     // A custom connector in its own org (the index is per tool, across orgs).
     const definition = await resolveConnectorDefinition(server.type, server.custom?.orgId ?? null).catch(() => undefined);
-    if (definition) byServerType.set(server.type, definition);
+    if (definition) definitions.set(server.type, definition);
   }
-
-  const customWrites = new Set(
-    getAllCustomTools()
-      .filter((ct) => (ct as { isWriteTool?: boolean }).isWriteTool === true)
-      .map((ct) => ct.slug),
-  );
-  return { byServerType, customWrites };
+  return definitions;
 }
 
-/** True/false when a source of record has an opinion, undefined when none does —
- *  at which point `classifyToolRisk` falls back to the name, leaning write. */
-function isWriteTool(tool: ToolRow, writes: WriteLookup): boolean | undefined {
-  if (tool.source.startsWith("custom:")) return writes.customWrites.has(tool.slug) ? true : undefined;
-  const definition = writes.byServerType.get(integrationOf(tool.source)) ?? writes.byServerType.get(tool.source);
+/** What the tool's connector says, undefined when there is none. For our own tools toolRisk (risk.ts)
+ *  asks the registry. */
+function isWriteTool(tool: ToolRow, definitions: ConnectorDefinitions): boolean | undefined {
+  if (tool.source.startsWith("custom:")) return undefined;
+  const definition = definitions.get(integrationOf(tool.source)) ?? definitions.get(tool.source);
   return definition ? connectorWriteTool(definition, tool.name) : undefined;
 }
 
@@ -117,11 +99,11 @@ export async function syncToolsToIndex(slugs?: string[]): Promise<ToolSyncOutcom
   const provider = memory();
   const entries = await listAllBankEntries(bankId);
   const existing = storedTags(entries);
-  const writes = await writeToolLookup();
+  const definitions = await connectorDefinitions();
 
   const outcome: ToolSyncOutcome = { written: 0, skipped: 0, removed: 0, failed: 0 };
   for (const row of rows) {
-    const blob = renderToolBlob(row, isWriteTool(row, writes));
+    const blob = renderToolBlob(row, isWriteTool(row, definitions));
     if (isCurrent(existing.get(row.slug), blob)) {
       outcome.skipped += 1;
       continue;
