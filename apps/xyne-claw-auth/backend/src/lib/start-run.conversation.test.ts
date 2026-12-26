@@ -61,7 +61,7 @@ it("starts a sealed turn at the data plane with its box, command and title reque
 it("gives a plain signed turn's rows the data plane's marker before it runs, and keeps only that", async () => {
   m.mint.mockReset().mockReturnValue("token");
   const marker = `⟦ref:r_${"a".repeat(24)}⟧`;
-  m.prepareDataPlaneRun.mockResolvedValue({ runId: "run-1", task: { ref: "r_1", marker }, taskMeta: { command: "/dashboard" }, platformCredentialRef: "p", classifierCredentialRef: "c" });
+  m.prepareDataPlaneRun.mockResolvedValue({ runId: "run-1", task: { ref: "r_1", marker }, taskMeta: { command: "/design" }, platformCredentialRef: "p", classifierCredentialRef: "c" });
   const onTask = vi.fn(async (_marker: string, _command?: string) => {});
   const start = () => prepareRun({
     body: { userId: "u1", task: "hello", agentSlug: "helper", conversationId: "chat-1", providerConfigs: {} }, isInternalRun: true, wantsSse: false,
@@ -69,8 +69,8 @@ it("gives a plain signed turn's rows the data plane's marker before it runs, and
   } as never);
   const started = await start();
   expect(m.prepareDataPlaneRun.mock.lastCall![0]).toMatchObject({ signedTask: "hello", makeTitle: true });
-  expect(onTask).toHaveBeenCalledWith(marker, "/dashboard");
-  expect(started).toMatchObject({ ok: true, prepared: { task: marker, command: "/dashboard", forwardBody: { task: marker } } });
+  expect(onTask).toHaveBeenCalledWith(marker, "/design");
+  expect(started).toMatchObject({ ok: true, prepared: { task: marker, command: "/design", forwardBody: { task: marker } } });
 
   onTask.mockRejectedValueOnce(new Error("no row"));
   expect(await start()).toMatchObject({ ok: false, status: 500 });

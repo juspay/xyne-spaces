@@ -39,6 +39,10 @@ describe("a sealed chat turn", () => {
     }
   });
 
+  it("still takes /dashboard from a page loaded before the command was removed", () => {
+    expect(sealedTaskFromBody({ sealedTask: box, command: "/dashboard" }, undefined, "task")).toEqual({ ok: true, sealedTask: box, command: "/dashboard" });
+  });
+
   it("takes three non-empty strings and nothing else", () => {
     for (const sealedTask of [{ ...box, keyId: "" }, { keyId: "k", epk: "e" }, { ...box, extra: 1 }, { ...box, sealed: "x".repeat(262145) }, "box"]) {
       expect(sealedTaskFromBody({ sealedTask }, undefined, "task").ok).toBe(false);

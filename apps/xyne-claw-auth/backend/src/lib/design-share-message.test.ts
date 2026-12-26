@@ -36,8 +36,8 @@ describe("designShareMessageText", () => {
   });
 
   it("adds the revision number and the update time after that", () => {
-    const text = designShareMessageText("dashboard", share.link, 3, new Date("2026-10-22T12:05:00Z"));
-    expect(text).toContain(`**Live dashboard · revision 3:** ${share.link}`);
+    const text = designShareMessageText("design", share.link, 3, new Date("2026-10-22T12:05:00Z"));
+    expect(text).toContain(`**Live design · revision 3:** ${share.link}`);
     expect(text).toContain("Updated 22 Oct, 12:05 UTC.");
   });
 });
