@@ -45,19 +45,55 @@ export function extractThemeStyles(markdown: string): { css: string; markdown: s
   return { css: blocks.join("\n"), markdown: rest };
 }
 
+/** Letters written as escapes (`\75rl`) as plain letters; every other escape keeps its meaning. */
+function plainLetters(css: string): string {
+  return css.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?|([\s\S]))/gi, (match, hex: string | undefined, char: string | undefined) => {
+    if (hex === undefined) return /[a-z]/i.test(char ?? "") ? char! : match;
+    const code = parseInt(hex, 16);
+    const letter = code < 128 ? String.fromCharCode(code) : "";
+    // The space ends the escape, so that a letter after it can't become part of it.
+    return /[a-z]/i.test(letter) ? letter : `\\${hex} `;
+  });
+}
+
+// A string as a browser reads it: up to its closing quote, or to the end of the line.
+const CSS_STRING = String.raw`(?:"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n\f])*"?|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n\f])*'?)`;
+
+/** What a theme may not hold, or (first group) a comment, string or escape, which stays as written. */
+const THEME_RE = new RegExp(
+  [
+    String.raw`(\/\*[\s\S]*?(?:\*\/|$)|${CSS_STRING}|\\[\s\S])`,
+    // Up to its own `;`, not one in a comment, a url or a string.
+    String.raw`@import(?:\/\*[\s\S]*?(?:\*\/|$)|url\([^"')]*\)?|${CSS_STRING}|[^;"'])*;?`,
+    // A url, or one the end of the text closes. The string is read once, whole: (?=(x))\2.
+    String.raw`url\(\s*(?:(?=(${CSS_STRING}))\2\s*|((?!["')\s])(?:\\[\s\S]?|[^)\\])*))(?:\)|$)`,
+    // A url that isn't well formed, which a browser may still load, and the other functions that name a file.
+    String.raw`(url\(|image(?:-|\\-|\\0*2d )set\(|(?<![\w-])(?:image|src)\()`,
+    String.raw`expression\s*\(`,
+    String.raw`(?<![\w-])(?:-moz-binding|behavior)\s*:[^;}]*`,
+    String.raw`(?<!\.)javascript:`,
+  ].join("|"),
+  "gi",
+);
+
+/**
+ * Keeps a theme's rules, without anything that loads a file; a `url()` of an embedded image stays.
+ * What is taken out leaves `none` or a space, so its neighbours don't join.
+ */
 export function sanitizeThemeCss(css: string): string {
-  return css
-    .slice(0, MAX_THEME_CSS_CHARS)
-    .replace(/</g, "")
-    .replace(/@import[^;]*;?/gi, "")
-    .replace(/url\(\s*(['"]?)([\s\S]*?)\1\s*\)/gi, (match, _q: string, target: string) =>
-      SAFE_DATA_IMAGE_RE.test(target.trim()) ? match : "none",
-    )
-    .replace(/expression\s*\(/gi, "")
-    .replace(/(?<![\w-])(-moz-binding|behavior)\s*:[^;}]*/gi, "")
-    .replace(/javascript:/gi, "")
+  return plainLetters(css.slice(0, MAX_THEME_CSS_CHARS).replace(/</g, ""))
+    .replace(THEME_RE, (match: string, kept?: string, quoted?: string, bare?: string, opened?: string) => {
+      if (kept !== undefined) return match;
+      if (opened !== undefined) return "none(";
+      if (!/^url\(/i.test(match)) return " ";
+      return SAFE_DATA_IMAGE_RE.test((quoted?.slice(1, -1) ?? bare ?? "").trim()) ? match : "none";
+    })
     .trim();
 }
+
+/** What a report may load: its own inline scripts, styles and fonts, and images. No fetch, frame, plugin, form or outside script. */
+export const REPORT_CSP_META =
+  `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src http: https: data: blob:; font-src data:; base-uri 'none'; form-action 'none'" />`;
 
 const CSS = `
   :root {
@@ -179,6 +215,7 @@ export function buildHtmlDocument(input: HtmlTemplateInput): string {
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  ${REPORT_CSP_META}
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(input.title)}</title>
   <style>${CSS}</style>${input.themeCss ? `\n  <style>${input.themeCss}</style>` : ""}
@@ -196,9 +233,9 @@ ${chrome ? `  <main class="container">
 </html>`;
 }
 
-/** Tiny HTML entity escaper for non-body text (title/subtitle). */
-function escapeHtml(s: string): string {
-  return s
+/** Text as HTML, for an element or a quoted attribute. */
+export function escapeHtml(value: unknown): string {
+  return String(value)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -206,11 +243,13 @@ function escapeHtml(s: string): string {
     .replace(/'/g, "&#39;");
 }
 
-export function sanitizeHtmlBody(html: string): string {
+// Dropped with their text; otherwise a stray <title>/<button> of a full HTML
+// document leaks its label into the rendered body.
+const DOCUMENT_NON_TEXT_TAGS = ["script", "style", "textarea", "option", "noscript", "title", "head", "button"];
+
+export function sanitizeHtmlBody(html: string, nonTextTags: string[] = DOCUMENT_NON_TEXT_TAGS): string {
   return sanitizeHtml(html, {
-    // Drop these tags AND their text; otherwise a stray <title>/<button>
-    // leaks its label into the rendered body.
-    nonTextTags: ["script", "style", "textarea", "option", "noscript", "title", "head", "button"],
+    nonTextTags,
     allowedTags: sanitizeHtml.defaults.allowedTags.concat([
       "img",
       "h1",
