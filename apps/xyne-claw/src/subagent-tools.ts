@@ -1795,9 +1795,9 @@ export function buildSubagentTools(
   // matching loop so built-ins always win on name collisions (validation
   // also prevents this at create time).
   customSubagents?: CustomSubagentSpec[],
-  // Tool-name SUFFIXES (e.g. ["get_pull_request", "list_pull_requests"]) the
-  // user picked individually in the agent UI. When a tool's name ends with one
-  // of these, it gets hoisted out of its subagent wrapper as a direct tool too
+  // The tools (e.g. ["get_pull_request", "list_pull_requests"]) the user
+  // picked individually in the agent UI. When a tool matches one of these
+  // (matchesDirectPick), it gets hoisted out of its subagent wrapper as a direct tool too
   // (the parent agent sees it alongside the subagent). The same tool stays
   // accessible inside the subagent palette, so delegating still works. Empty
   // / undefined = legacy behavior (everything stays inside the wrapper).
@@ -1898,10 +1898,10 @@ export function buildSubagentTools(
         }
 
         // Same individual-pick hoist as the built-in MCP branch above: any
-        // custom-source tool whose name matches a user-picked suffix also
+        // custom-source tool that matches a pick also
         // gets exposed to the parent agent's direct palette. We push into
         // `directTools` (not `remainingCustomTools`) so the parent-side
-        // filter in run.ts gates these via the SAME `tools.direct` suffix
+        // filter in run.ts gates these via the SAME `tools.direct`
         // check that bitbucket/spaces direct picks use — one config knob,
         // one mental model. The tool stays accessible inside the subagent
         // wrapper too.

@@ -1722,14 +1722,14 @@ export function isEmptyToolsSelection(config: AgentToolsConfig): boolean {
 
 /**
  * Whether a grant entry matches a recorded tool name. Mirrors `matchesDirectPick` in xyne-claw's
- * tool-resolution.ts minus its `selectionKey` convention. Analysis only, NOT an authorization check.
+ * tool-resolution.ts as far as a recorded name goes (no `selectionKey`, `serverToolKey` or `mcpToolName`). Analysis only, NOT an authorization check.
  */
 export function grantMatchesToolName(grant: string, toolName: string): boolean {
   if (!grant || !toolName) return false;
   const norm = (s: string): string => s.toLowerCase().replace(/_/g, "-");
   return (
     toolName === grant ||
-    toolName.endsWith(grant) ||
+    toolName.endsWith(`__${grant}`) ||
     grant.endsWith(`__${toolName}`) ||
     norm(toolName) === norm(grant)
   );

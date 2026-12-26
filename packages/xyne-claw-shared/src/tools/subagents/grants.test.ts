@@ -8,6 +8,7 @@ describe("grantMatchesToolName", () => {
     ["Knowledge_Base__kb-search", "kb-search", true],
     ["Spaces_Create_Ticket", "spaces-create-ticket", true],
     ["web-search", "kb-search", false],
+    ["search", "GitHub__research", false],
     ["spaces-create-ticket", "spaces-close-ticket", false],
     ["", "web-search", false],
     ["web-search", "", false],

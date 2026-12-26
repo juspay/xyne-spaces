@@ -1,5 +1,5 @@
-import { classifyToolRisk } from "xyne-claw-shared";
 import { hashContent, hashTag } from "../agent-index/render.js";
+import { toolRisk } from "./risk.js";
 import type { ToolBlob, ToolParam, ToolRow } from "./types.js";
 
 /**
@@ -113,7 +113,7 @@ export function toolTags(tool: ToolRow, isWrite?: boolean): string[] {
     toolTag(tool.slug),
     "kind:tool",
     `integration:${integrationOf(tool.source)}`,
-    `risk:${classifyToolRisk(tool.name, isWrite)}`,
+    `risk:${toolRisk(tool, isWrite)}`,
     `enabled:${tool.enabled}`,
     `params:${params.length === 0 ? "none" : params.some((p) => p.required) ? "required" : "optional"}`,
   ];
@@ -132,7 +132,7 @@ export function renderToolBlob(tool: ToolRow, isWrite?: boolean): ToolBlob {
       name: tool.name,
       source: tool.source,
       integration: integrationOf(tool.source),
-      risk: classifyToolRisk(tool.name, isWrite),
+      risk: toolRisk(tool, isWrite),
       contentHash,
     },
   };

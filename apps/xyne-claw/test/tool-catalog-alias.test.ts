@@ -54,4 +54,16 @@ describe("fast-mode catalog with alias server type", () => {
     const { directTools } = buildFastModeDirectTools({ groups: [githubNpxGroup] });
     expect(directTools.map((t) => t.name)).toEqual(["GitHub__merge_pull_request"]);
   });
+
+  it("keeps the tools picked one by one active, by whole name or server key", () => {
+    const groups = [{ ...githubNpxGroup, writeTools: [], tools: [tool("GitHub__search"), tool("GitHub__research"), Object.assign(tool("GitHub__get_file"), { serverToolKey: "github-mcp-npx__get_file" })] }];
+    const { directTools } = buildFastModeDirectTools({ groups, directPickSuffixes: ["search", "github-mcp-npx__get_file"] });
+    expect(directTools.map((t) => t.name)).toEqual(["GitHub__search", "GitHub__get_file"]);
+  });
+
+  it("keeps our own wrapped tools picked one by one active, by whole name", () => {
+    const customTools = ["Tester__page-type", "Tester__type"].map((name) => Object.assign(tool(name), { source: "custom:ui-tester" }));
+    const { remainingCustomTools } = buildFastModeDirectTools({ groups: [], customTools, directPickSuffixes: ["type"] });
+    expect(remainingCustomTools.map((t) => t.name)).toEqual(["Tester__type"]);
+  });
 });
