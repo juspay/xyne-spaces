@@ -506,10 +506,7 @@ export async function setClawConnectionDelegation(
 }
 
 /** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */
-export type ClawAdminAction =
-  | 'mcp-connector-on'
-  | 'mcp-connector-off'
-  | 'mcp-connector-revoke';
+export type ClawAdminAction = 'mcp-connector-on' | 'mcp-connector-off' | 'mcp-connector-revoke';
 
 /**
  * The `x-claw-admin-passkey` header for one admin action on one target: asks for the admin's

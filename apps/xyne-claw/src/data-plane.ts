@@ -39,6 +39,7 @@ import { clawAuthHeaders } from "./run-credentials.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { REF_MARKER_RE, TEXT_MARKER_RE, collectRefMarkers, collectTextMarkers, hasMarker, isTextId, refOf } from "./markers.js";
 import { artifactSignal, checkReplyFormat, isSealedJson, runPush, toolErrorClass, type ReplyFormatCheck, type ResultSectionLimits, type RunPush, type SealForClaimRequest, type ToolFacts } from "xyne-claw-shared";
+import { bodyHash } from "xyne-claw-shared/mcp/protocol";
 import { heldFor, type HeldCitation, type HeldDebug } from "./citations.js";
 import { slowReplyDispatcher } from "./http-dispatcher.js";
 import { internalFetch, registerInternalOrigin } from "./safe-fetch.js";
@@ -236,9 +237,6 @@ export function requireRun(): DataPlaneRun {
 
 const b64url = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
-
-/** A body's hash (`bh`) as the data plane reads it (plane/runs.rs body_hash). */
-const bodyHash = (body: string) => createHash("sha256").update(body).digest("base64url");
 
 function proof(runId: string, path: string, body: string): string {
   const now = Math.floor(Date.now() / 1000);
