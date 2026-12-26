@@ -26,7 +26,7 @@ const FIELDS_ONLY =
   /^\s*((bearer|basic|token|key|api-?key|bot|oauth|ssws|geniekey|zoho-oauthtoken|klaviyo-api-key|deepl-auth-key)\s+)?(\{\{[^{}]+\}\}[:;,\s]*)+$/i;
 /** A Cookie header's value: each cookie by its name. */
 const COOKIE_FIELDS = /^\s*(([\w.-]+=)?\{\{[^{}]+\}\}[;\s]*)+$/;
-const QUERY_VALUE = /[?&]([^=&#]+)=([^&#]*)/g;
+const QUERY_VALUE = /[?&]([^=&#?]+)=([^&#]*)/g;
 const headersOf = (http: Record<string, unknown>) => Object.entries(isRecord(http["headers"]) ? http["headers"] : {});
 const fieldsIn = (text: unknown) => String(text).match(FIELD)?.join(" ");
 
