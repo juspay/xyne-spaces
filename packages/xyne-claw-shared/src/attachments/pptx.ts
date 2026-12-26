@@ -69,7 +69,8 @@ export async function pptxBufferToMarkdown(buf: Buffer, fileName: string): Promi
     for (const path of slidesToRender) {
       const n = slideNumberOf(path);
       const body = await readText(path);
-      const notes = await readText(`ppt/notesSlides/notesSlide${n}.xml`);
+      const notesPart = `ppt/notesSlides/notesSlide${n}.xml`;
+      const notes = zip.names.includes(notesPart) ? ((await readText(notesPart)) ?? "(could not be read)") : "";
       sections.push(
         `## Slide ${n}\n\n` +
           (body === undefined ? "_(this slide could not be read)_" : body || "_(no text on this slide)_") +

@@ -28,7 +28,7 @@ function serve(meta: unknown, file: () => Response, isContent: (url: string) => 
   const fetch = vi.fn(async (input: unknown) => {
     const url = String(input);
     if (isContent(url)) return file();
-    if (url.includes("sheets.googleapis.com")) return new Response("{}", { status: 400 });
+    if (new URL(url).hostname === "sheets.googleapis.com") return new Response("{}", { status: 400 });
     return Response.json(meta);
   });
   vi.stubGlobal("fetch", fetch);
@@ -36,7 +36,7 @@ function serve(meta: unknown, file: () => Response, isContent: (url: string) => 
 }
 const drive = (mimeType: string, file: () => Response) => serve({ id: ID, name: "f", mimeType }, file, (u) => u.includes("alt=media") || u.includes("export"));
 const oneDrive = (name: string, mimeType: string, file: () => Response) =>
-  serve({ id: ID, name, file: { mimeType }, "@microsoft.graph.downloadUrl": "https://x.sharepoint.com/f" }, file, (u) => u.includes("sharepoint.com") || u.endsWith("/content"));
+  serve({ id: ID, name, file: { mimeType }, "@microsoft.graph.downloadUrl": "https://x.sharepoint.com/f" }, file, (u) => new URL(u).hostname === "x.sharepoint.com" || u.endsWith("/content"));
 
 afterEach(() => vi.unstubAllGlobals());
 

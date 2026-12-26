@@ -63,8 +63,9 @@ function cellToString(cell: ExcelJS.Cell): string {
 
 export async function xlsxBufferToMarkdown(buf: Buffer, fileName: string): Promise<string> {
   let wb: ExcelJS.Workbook;
+  let note: string | undefined;
   try {
-    wb = await loadWorkbook(buf);
+    ({ workbook: wb, note } = await loadWorkbook(buf));
   } catch (err) {
     if (err instanceof ZipLimitError) return `# ${fileName}\n\n_${conversionFailure(err)}_\n`;
     const msg = err instanceof Error ? err.message : String(err);
@@ -72,6 +73,7 @@ export async function xlsxBufferToMarkdown(buf: Buffer, fileName: string): Promi
   }
 
   const out: string[] = [`# ${fileName}`, ""];
+  if (note) out.push(`_(${note}.)_`, "");
   const allSheets = wb.worksheets;
   const sheets = allSheets.slice(0, MAX_SHEETS);
   if (allSheets.length > MAX_SHEETS) {
@@ -84,8 +86,8 @@ export async function xlsxBufferToMarkdown(buf: Buffer, fileName: string): Promi
   }
 
   for (const ws of sheets) {
-    const totalRows = ws.actualRowCount ?? ws.rowCount ?? 0;
-    const totalCols = ws.actualColumnCount ?? ws.columnCount ?? 0;
+    const totalRows = ws.rowCount;
+    const totalCols = ws.columnCount;
     out.push(`## Sheet: ${ws.name} (${totalRows} rows × ${totalCols} cols)`);
     out.push("");
 

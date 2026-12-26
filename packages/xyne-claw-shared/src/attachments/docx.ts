@@ -47,7 +47,7 @@ const MAMMOTH_LIMITS = { ...ZIP_LIMITS, tags: 500_000, tagNames: 2_000 };
 /** The file's bytes for mammoth, or the limit that keeps mammoth from converting it. */
 async function forMammoth(buf: Buffer): Promise<Buffer | ZipLimitError> {
   try {
-    return await checkZip(buf, MAMMOTH_LIMITS);
+    return (await checkZip(buf, MAMMOTH_LIMITS)).file;
   } catch (err) {
     if (err instanceof ZipLimitError) return err;
     throw err;

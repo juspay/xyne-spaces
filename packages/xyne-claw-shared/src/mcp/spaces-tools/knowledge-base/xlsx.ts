@@ -43,9 +43,10 @@ const MAX_READ_CHARS = 1_000_000;
 const MAX_ROWS_WALKED = 20_000_000;
 
 export async function extractXlsxText(buffer: Buffer, fileName: string): Promise<string> {
-  const workbook = await loadWorkbook(buffer);
+  const { workbook, note } = await loadWorkbook(buffer);
 
   const lines: string[] = [`## ${fileName}`, "", "_Extracted from Excel workbook._"];
+  if (note) lines.push(`_${note}._`);
   let written = 0;
   let read = 0;
   let walked = 0;

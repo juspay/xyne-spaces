@@ -59,7 +59,7 @@ describe("the knowledge base in the MCP service", () => {
     const blank = await extractXlsxText(await xlsxOf({ S: cells(5000) }, `<si><t xml:space="preserve">${" ".repeat(1000)}</t></si>`), "f.xlsx");
     expect(blank).toMatch(/not read: its cells hold more than 1,000,000 characters, most of them blank\)$/);
     expect(blank).not.toContain("_Empty sheet._");
-    const far = `<row r="1048576"><c r="A1048576"/></row>`;
+    const far = `<row r="1048576"><c r="A1048576"><v>1</v></c></row>`;
     expect(await extractXlsxText(await xlsxOf(Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`S${i}`, far]))), "f.xlsx")).toMatch(/not read: its sheets have more than 20,000,000 rows\)$/);
     expect(performance.now() - start).toBeLessThan(8000);
   }, 30_000);

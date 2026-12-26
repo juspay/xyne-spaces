@@ -132,6 +132,36 @@ export class BoundedZip {
     return found ? Buffer.concat(chunks) : undefined;
   }
 
+  /**
+   * A sheet's XML; when it is over a limit, only up to its last complete row before that, or no row
+   * once the archive's total is used up. Throws ZipLimitError when no such row is found.
+   */
+  async readSheet(name: string): Promise<{ xml: Buffer; cut: boolean } | undefined> {
+    const chunks: Uint8Array[] = [];
+    try {
+      const found = await this.unpack(name, (chunk) => chunks.push(chunk));
+      return found ? { xml: Buffer.concat(chunks), cut: false } : undefined;
+    } catch (err) {
+      if (!(err instanceof ZipLimitError)) throw err;
+      if (chunks.length === 0) return { xml: Buffer.from("<worksheet><sheetData></sheetData></worksheet>"), cut: true };
+      const xml = Buffer.concat(chunks);
+      const prefix = /<([\w.-]+:)?worksheet[\s>]/.exec(xml.toString("latin1", 0, 100_000))?.[1] ?? "";
+      const rowEnd = `</${prefix}row>`;
+      const end = xml.lastIndexOf(rowEnd);
+      if (end < 0) throw err;
+      return { xml: Buffer.concat([xml.subarray(0, end + rowEnd.length), Buffer.from(`</${prefix}sheetData></${prefix}worksheet>`)]), cut: true };
+    }
+  }
+
+  replace(name: string, content: Buffer | string): void {
+    this.zip.file(name, content);
+  }
+
+  /** The archive with what was replaced. Other entries keep their packed bytes. */
+  repack(): Promise<Buffer> {
+    return this.zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 1 } });
+  }
+
   /** Unpacks one file, counting, without keeping its bytes. */
   async measure(name: string, onChunk: (chunk: Uint8Array) => void = () => {}): Promise<void> {
     await this.unpack(name, onChunk);
@@ -198,21 +228,38 @@ class TagCounter {
   }
 }
 
+/** Parts of an Office file no reader here takes text from: pictures, fonts, files inside it. */
+const WITHOUT_TEXT = /^\/?(?:(?:xl|word|ppt)\/(?:media|fonts|embeddings)\/|docProps\/thumbnail\.)/i;
+const SHEET = /^\/?xl\/worksheets\/[^/]+\.xml$/i;
+
 /**
  * For libraries that unpack a whole file themselves: throws ZipLimitError when it is over a limit.
- * They must be given the bytes this returns: the file as it was read here.
+ * They must be given `file`, which is what was read here: parts without text are empty in it, and
+ * don't count, and the sheets named in `cut` end where a limit was reached (readSheet).
  */
-export async function checkZip(buf: Buffer, limits: ZipLimits = ZIP_LIMITS): Promise<Buffer> {
+export async function checkZip(buf: Buffer, limits: ZipLimits = ZIP_LIMITS): Promise<{ file: Buffer; cut: string[] }> {
   const zip = await BoundedZip.open(buf, limits);
   const counter = limits.tags === undefined && limits.tagNames === undefined ? undefined : new TagCounter(limits);
-  for (const name of zip.names) {
+  const cut: string[] = [];
+  let replaced = false;
+  // Sheets last: they can be cut to what the other parts leave.
+  for (const name of [...zip.names.filter((n) => !SHEET.test(n)), ...zip.names.filter((n) => SHEET.test(n))]) {
     try {
-      await zip.measure(name, counter?.entry(name));
+      if (WITHOUT_TEXT.test(name)) {
+        zip.replace(name, "");
+        replaced = true;
+      } else if (SHEET.test(name)) {
+        const sheet = await zip.readSheet(name);
+        if (sheet?.cut) {
+          zip.replace(name, sheet.xml);
+          cut.push(name.replace(/^\//, ""));
+        }
+      } else await zip.measure(name, counter?.entry(name));
     } catch (err) {
       // A damaged entry is the library's to report, if it reads that entry at all.
       if (err instanceof ZipLimitError) throw err;
     }
     if (counter?.over) throw new ZipLimitError(counter.over, limits);
   }
-  return withZip64InUse(buf);
+  return { file: replaced || cut.length > 0 ? await zip.repack() : withZip64InUse(buf), cut };
 }

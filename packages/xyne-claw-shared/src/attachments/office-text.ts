@@ -105,6 +105,9 @@ const MAX_GAP_ROWS = 10_000;
 /** Text per workbook as it is given, names, quotes and separators included: a few cells can stand for a very large table. */
 const MAX_TEXT_CHARS = 20_000_000;
 
+/** Before the rows, where a cut of the whole text leaves it. */
+const CUT_SHEET = "(this sheet is too large to read whole: only its first rows are here. For the rest, a smaller file or a CSV export can be read)\n";
+
 interface Workbook {
   sharedStrings: string[];
   /** Set once a cell uses a shared string that isn't there. */
@@ -228,16 +231,15 @@ async function listSheets(zip: BoundedZip, workbookXml: string): Promise<Array<{
     const name = decodeXmlEntities(attrs.match(/\sname="([^"]*)"/)?.[1] ?? `Sheet${sheets.length + 1}`);
     sheets.push({ name, file: targets.get(attrs.match(/\s[\w.-]+:id="([^"]+)"/)?.[1] ?? "") ?? "" });
   }
-  if (sheets.some(({ file }) => file)) return sheets;
+  if (sheets.length > 0) return sheets;
 
-  // The workbook doesn't say which file is which sheet: take sheetN.xml in order.
-  const numbered = zip.names
+  // The workbook lists no sheets: take sheetN.xml in order.
+  return zip.names
     .flatMap((file) => {
       const n = /^xl\/worksheets\/sheet(\d+)\.xml$/.exec(file)?.[1];
       return n ? [{ name: `Sheet${n}`, file, n: Number(n) }] : [];
     })
     .sort((a, b) => a.n - b.n);
-  return numbered.length > 0 ? numbered : sheets;
 }
 
 function csvEscape(cell: string): string {
@@ -268,9 +270,10 @@ export async function xlsxToText(buffer: Buffer): Promise<string | undefined> {
     seen.add(file);
     book.charsLeft -= `--- Sheet: ${name} ---\n(this sheet could not be read)\n\n`.length;
     if (book.charsLeft < 0) break;
-    const sheetXml = file && (await readXml(zip, file));
-    const rows = sheetXml ? parseSheet(sheetXml, book) : ["(this sheet could not be read)"];
-    parts.push(`--- Sheet: ${name} ---\n${rows.length > 0 ? rows.join("\n") : "(empty)"}`);
+    const sheet = file ? await unlessDamaged(zip.readSheet(file)) : undefined;
+    if (sheet?.cut) book.charsLeft -= CUT_SHEET.length;
+    const rows = sheet?.xml.length ? parseSheet(sheet.xml.toString("utf-8"), book) : ["(this sheet could not be read)"];
+    parts.push(`--- Sheet: ${name} ---\n${sheet?.cut ? CUT_SHEET : ""}${rows.length > 0 ? rows.join("\n") : "(empty)"}`);
     if (book.charsLeft < 0) break;
   }
   if (seen.size === 0) return undefined;

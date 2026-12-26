@@ -25,6 +25,8 @@ interface ParsedWorkbook {
   worksheets: Array<{
     /** Missing for a sheet's file that the workbook doesn't list. */
     id?: number;
+    /** The number in its file's name. */
+    sheetNo?: string;
     name: string;
     rows?: Array<{ number: number; style?: unknown; cells?: ParsedCell[] }>;
     mergeCells?: string[];
@@ -63,11 +65,12 @@ function numberSheets(parsed: ParsedWorkbook): void {
   for (const sheet of parsed.sheets ?? []) sheet.id = ids.get(sheet.id) ?? 0;
 }
 
-/** Takes out what ExcelJS would expand beyond the limits. */
-function trim(parsed: ParsedWorkbook): void {
+/** Takes out what ExcelJS would expand beyond the limits, and gives the number of merged ranges that aren't applied for them. */
+function trim(parsed: ParsedWorkbook): number {
   parsed.definedNames = []; // named ranges don't change any value, and are expanded cell by cell
   numberSheets(parsed);
   let merges = 0;
+  let skipped = 0;
   let merged = 0;
   let columns = 0;
   let cells = 0;
@@ -80,18 +83,23 @@ function trim(parsed: ParsedWorkbook): void {
       cells += last;
       lastColumn = Math.max(lastColumn, last);
     }
+    sheet.rows = (sheet.rows ?? []).filter((row) => row.cells?.length); // a row can have a style and no cell
     columns += lastColumn;
-    if (cells > MAX_CELLS || columns > MAX_COLUMNS) throw new Error("its sheets are too wide to read here");
+    if (cells > MAX_CELLS) throw new Error(`it is too wide to read here: its rows have more than ${MAX_CELLS.toLocaleString("en-US")} cells together, with the blank ones before a value`);
+    if (columns > MAX_COLUMNS) throw new Error(`it is too wide to read here: its sheets have more than ${MAX_COLUMNS.toLocaleString("en-US")} columns together`);
     // ExcelJS walks every row number up to the last one.
     if (sheet.rows?.some((row) => row.number > EXCEL_MAX_ROWS)) {
       throw new Error(`sheet "${sheet.name}" has rows past Excel's maximum of ${EXCEL_MAX_ROWS.toLocaleString("en-US")}`);
     }
     sheet.mergeCells = (sheet.mergeCells ?? []).filter((range) => {
       const size = mergedRange(range);
-      if (!size || merges >= MAX_MERGES || merged + size.cells > MAX_MERGED_CELLS) return false;
+      if (!size) return false;
       // It makes its rows, and the sheet, as wide as its last column.
       const wider = Math.max(0, size.lastColumn - lastColumn);
-      if (cells + size.rows * size.lastColumn > MAX_CELLS || columns + wider > MAX_COLUMNS) return false;
+      if (merges >= MAX_MERGES || merged + size.cells > MAX_MERGED_CELLS || cells + size.rows * size.lastColumn > MAX_CELLS || columns + wider > MAX_COLUMNS) {
+        skipped++;
+        return false;
+      }
       merges++;
       merged += size.cells;
       cells += size.rows * size.lastColumn;
@@ -100,24 +108,39 @@ function trim(parsed: ParsedWorkbook): void {
       return true;
     });
   }
+  return skipped;
 }
 
 const setModel = Object.getOwnPropertyDescriptor(ExcelJS.Workbook.prototype, "model")!.set!;
 
-/** Opens a workbook with ExcelJS, within limits; throws ZipLimitError, before ExcelJS sees it, when it is too large. */
-export async function loadWorkbook(buf: Buffer): Promise<ExcelJS.Workbook> {
-  const checked = await checkZip(buf, WORKBOOK_LIMITS);
+const MAX_NAMES_IN_NOTE = 10;
+
+function cutNote(names: string[]): string {
+  const listed = names.slice(0, MAX_NAMES_IN_NOTE).map((name) => `"${name}"`).join(", ");
+  const more = names.length > MAX_NAMES_IN_NOTE ? ` and ${names.length - MAX_NAMES_IN_NOTE} more` : "";
+  return `Too large to read whole: ${listed}${more}. Only the first rows are here, and a number of rows counts only those. For the rest, a smaller file or a CSV export can be read`;
+}
+
+/** Opens a workbook with ExcelJS, within limits, with a note when a sheet is cut or some merged ranges aren't applied; throws ZipLimitError, before ExcelJS sees it, when it is too large. */
+export async function loadWorkbook(buf: Buffer): Promise<{ workbook: ExcelJS.Workbook; note?: string }> {
+  const { file, cut } = await checkZip(buf, WORKBOOK_LIMITS);
   const workbook = new ExcelJS.Workbook();
+  let skipped = 0;
+  let cutNames: string[] = [];
   // ExcelJS hands over what it has parsed by setting `model`.
   Object.defineProperty(workbook, "model", {
     set(parsed: ParsedWorkbook) {
-      trim(parsed);
+      skipped = trim(parsed);
+      cutNames = parsed.worksheets.filter((sheet) => cut.includes(`xl/worksheets/sheet${sheet.sheetNo}.xml`)).map((sheet) => sheet.name);
       setModel.call(workbook, parsed);
     },
   });
   // exceljs's `Buffer` type predates the generic one of @types/node.
-  await workbook.xlsx.load(checked as unknown as ArrayBuffer, { ignoreNodes: NOT_READ });
-  return workbook;
+  await workbook.xlsx.load(file as unknown as ArrayBuffer, { ignoreNodes: NOT_READ });
+  const notes = cutNames.length > 0 ? [cutNote(cutNames)] : [];
+  const limits = `${MAX_MERGES.toLocaleString("en-US")} ranges or ${MAX_MERGED_CELLS.toLocaleString("en-US")} cells`;
+  if (skipped > 0) notes.push(`${skipped} merged ranges show their value in the first cell only: this workbook has more merged cells than are filled in here, ${limits}`);
+  return notes.length > 0 ? { workbook, note: notes.join(". ") } : { workbook };
 }
 
 const joined = new WeakMap<object, string>();

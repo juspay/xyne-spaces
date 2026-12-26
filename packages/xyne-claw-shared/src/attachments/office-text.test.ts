@@ -121,8 +121,8 @@ describe("workbooks with parts missing", () => {
       expect(await xlsxToText(file)).toBe("(some of this workbook's shared texts could not be read: cells that use them are blank here)\n\n--- Sheet: Sales ---\n,5");
     }
   });
-  it("reads the numbered sheets when nothing says which is which", async () => {
-    expect(await xlsxToText(await zipOf({ "xl/workbook.xml": book(), "xl/worksheets/sheet1.xml": `<sheetData><row><c><v>5</v></c></row></sheetData>` }))).toBe("--- Sheet: Sheet1 ---\n5");
+  it("reads the numbered sheets when the workbook lists none, and names the listed ones it can't find", async () => {
+    expect(await xlsxToText(await zipOf({ "xl/workbook.xml": book(), "xl/worksheets/sheet1.xml": `<sheetData><row><c><v>5</v></c></row></sheetData>` }))).toBe("--- Sheet: Sales ---\n(this sheet could not be read)");
     const sheet = (n: number) => `<row><c><v>${n}</v></c></row>`;
     expect(await xlsxToText(await zipOf({ "xl/worksheets/sheet10.xml": sheet(10), "xl/worksheets/sheet2.xml": sheet(2) }))).toBe("--- Sheet: Sheet2 ---\n2\n\n--- Sheet: Sheet10 ---\n10");
   });

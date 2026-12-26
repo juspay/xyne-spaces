@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { docxOf, LETTER, pptxOf, run, TABLE, withZip64Record, xlsxOf, zipOf } from "./__fixtures__/office-files.js";
 import { BoundedZip } from "./bounded-zip.js";
 import { docxBufferToMarkdown } from "./docx.js";
+import { xlsxToText } from "./office-text.js";
 import { pptxBufferToMarkdown } from "./pptx.js";
 import { loadWorkbook } from "./workbook.js";
 import { xlsxBufferToMarkdown } from "./xlsx.js";
@@ -14,6 +15,8 @@ const MB = 1024 * KB;
 const ORIGINAL = "If the original is saved next to this file (the same name without the .md suffix)";
 const LETTER_MD =
   "# Plan & budget\n\nFirst __half\tsecond  \nnext line   __\n\nName\n\nCost\n\nDesk\n\n€40 <net>\n\nEnd\n\n<!-- [docx-attachment] mammoth flagged 1 warning(s) during conversion -->\n";
+
+const openWorkbook = async (file: Buffer) => (await loadWorkbook(file)).workbook;
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -52,7 +55,7 @@ describe("documents", () => {
     const start = performance.now();
     const read = async (row: string) => xlsxBufferToMarkdown(await xlsxOf({ S: row }), "p.xlsx");
     expect(await read(`<row r="999999999"><c r="A999999999"><v>4</v></c></row>`)).toContain(`sheet "S" has rows past Excel's maximum of 1,048,576`);
-    expect(await read(`<row r="1"><c r="ZZZZZZ1"><v>2</v></c></row>`)).toContain("its sheets are too wide to read here");
+    expect(await read(`<row r="1"><c r="ZZZZZZ1"><v>2</v></c></row>`)).toContain("it is too wide to read here: its rows have more than 20,000,000 cells");
     expect(performance.now() - start).toBeLessThan(5000);
   });
 
@@ -66,8 +69,10 @@ describe("documents", () => {
       expect(await read(`<!--<mergeCell >--><mergeCells count="1"><mergeCell ref="${ref}"/></mergeCells>`)).toContain("| 4 |\n");
     }
     const many = Array.from({ length: 20_000 }, (_, i) => `<mergeCell ref="A${i + 1}:B${i + 1}"/>`).join("");
-    expect(await read(`<mergeCells>${many}</mergeCells>`)).toContain("| 4 | 4 |");
-    const merged = async (refs: string) => (await loadWorkbook(await xlsxOf({ S: `</sheetData><mergeCells>${refs}</mergeCells><sheetData>${row}` }))).worksheets[0]!;
+    const cut = await read(`<mergeCells>${many}</mergeCells>`);
+    expect(cut).toContain("| 4 | 4 |");
+    expect(cut).toContain("_(15000 merged ranges show their value in the first cell only: this workbook has more merged cells than are filled in here, 5,000 ranges or 1,000,000 cells.)_");
+    const merged = async (refs: string) => (await openWorkbook(await xlsxOf({ S: `</sheetData><mergeCells>${refs}</mergeCells><sheetData>${row}` }))).worksheets[0]!;
     const first = await merged(many);
     expect([first.getCell("B5000").isMerged, first.getCell("B5001").isMerged]).toEqual([true, false]);
     const together = await merged(`<mergeCell ref="$A$1:$I$100000"/><mergeCell ref="K1:S100000"/><mergeCell ref="K1:L1"/>`);
@@ -84,26 +89,38 @@ describe("documents", () => {
     const file = await JSZip.loadAsync(await xlsxOf({ S: `<row r="1" s="1"><c r="A1"><v>4</v></c></row>`, T: `<row r="1"><c r="A1"><v>5</v></c></row>` }));
     const book = await file.file("xl/workbook.xml")!.async("string");
     file.file("xl/workbook.xml", book.replace('sheetId="1"', 'sheetId="400000000"'));
-    const loaded = await loadWorkbook(await file.generateAsync({ type: "nodebuffer" }));
+    const loaded = await openWorkbook(await file.generateAsync({ type: "nodebuffer" }));
     expect(loaded.worksheets.map((sheet) => [sheet.name, sheet.getCell("A1").value])).toEqual([["S", 4], ["T", 5]]);
     expect(loaded.worksheets.map((sheet) => [sheet.id, sheet.getRow(1).numFmt])).toEqual([[1, undefined], [2, undefined]]);
     const wide = (row: number, cell = `<c r="$XFD$${row}"><v>1</v></c>`) => `<row r="${row}"><c r="A${row}"><v>4</v></c>${cell}</row>`;
-    await expect(loadWorkbook(await xlsxOf({ S: Array.from({ length: 1300 }, (_, i) => wide(i + 1)).join("") }))).rejects.toThrow("too wide");
-    await expect(loadWorkbook(await xlsxOf(Object.fromEntries(Array.from({ length: 62 }, (_, i) => [`S${i}`, wide(1)]))))).rejects.toThrow("too wide");
+    await expect(openWorkbook(await xlsxOf({ S: Array.from({ length: 1300 }, (_, i) => wide(i + 1)).join("") }))).rejects.toThrow("too wide");
+    await expect(openWorkbook(await xlsxOf(Object.fromEntries(Array.from({ length: 62 }, (_, i) => [`S${i}`, wide(1)]))))).rejects.toThrow("too wide to read here: its sheets have more than 1,000,000 columns");
     // Blank cells at the end of a row don't make it wide, and a merge that would is left out.
-    const styled = await loadWorkbook(await xlsxOf({ S: Array.from({ length: 1300 }, (_, i) => wide(i + 1, `<c r="XFD${i + 1}" s="1"/>`)).join("") }));
+    const styled = await openWorkbook(await xlsxOf({ S: Array.from({ length: 1300 }, (_, i) => wide(i + 1, `<c r="XFD${i + 1}" s="1"/>`)).join("") }));
     expect(styled.worksheets[0]!.getCell("A1300").value).toBe(4);
-    const merge = await loadWorkbook(await xlsxOf({ S: `${wide(1, "")}</sheetData><mergeCells><mergeCell ref="XFC1:XFD1300"/></mergeCells><sheetData>` }));
+    const merge = await openWorkbook(await xlsxOf({ S: `${wide(1, "")}</sheetData><mergeCells><mergeCell ref="XFC1:XFD1300"/></mergeCells><sheetData>` }));
     expect(merge.worksheets[0]!.getCell("XFD9").isMerged).toBe(false);
     expect(performance.now() - start).toBeLessThan(15_000);
   }, 30_000);
+
+  it("shows a sheet up to its last value, whatever is blank before it", async () => {
+    const text = await xlsxBufferToMarkdown(await xlsxOf({ S: `<row r="3"><c r="C3"><v>7</v></c><c r="F3" s="1"/></row><row r="9" s="1"/><row r="10"><c r="A10" s="1"/></row>` }), "p.xlsx");
+    expect(text).toBe("# p.xlsx\n\n## Sheet: S (3 rows × 3 cols)\n\n|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  | 7 |\n");
+  });
+
+  it("names speaker notes that can't be read", async () => {
+    const deck = await JSZip.loadAsync(await pptxOf([run("One")]));
+    deck.file("ppt/notesSlides/notesSlide1.xml", "");
+    expect(await pptxBufferToMarkdown(await deck.generateAsync({ type: "nodebuffer" }), "d.pptx")).toBe("## Slide 1\n\nOne\n\n_Speaker notes:_ (could not be read)");
+  });
 
   it("leaves out sheet files the workbook doesn't list", async () => {
     const cell = (n: number) => `<row r="1"><c r="A1"><v>${n}</v></c></row>`;
     const file = await JSZip.loadAsync(await xlsxOf({ One: cell(1), Two: cell(2), Three: cell(3) }));
     const book = await file.file("xl/workbook.xml")!.async("string");
-    file.file("xl/workbook.xml", book.replace(/<sheet name="(?:One|Two)"[^>]*>/g, ""));
-    expect((await loadWorkbook(await file.generateAsync({ type: "nodebuffer" }))).worksheets.map((sheet) => sheet.name)).toEqual(["Three"]);
+    const sheets = book.match(/<sheet [^>]*>/g)!;
+    file.file("xl/workbook.xml", sheets.slice(0, 2).reduce((xml, sheet) => xml.split(sheet).join(""), book));
+    expect((await openWorkbook(await file.generateAsync({ type: "nodebuffer" }))).worksheets.map((sheet) => sheet.name)).toEqual(["Three"]);
   });
 
   it("converts files whose archive has a Zip64 record it doesn't need", async () => {
@@ -127,7 +144,8 @@ describe("documents", () => {
   it("reads a document as plain text when it is too large to convert", async () => {
     const note = (limit: string) => `\n\n<!-- [docx-attachment] l.docx is given as plain text, without its formatting. This file is too large to read here: ${limit}. -->\n`;
     const letter = await JSZip.loadAsync(await docxOf(LETTER));
-    letter.file("word/embeddings/a.bin", Buffer.alloc(51 * MB));
+    letter.file("word/embeddings/b.bin", Buffer.alloc(51 * MB)); // not counted
+    letter.file("word/a.bin", Buffer.alloc(51 * MB));
     expect(await docxBufferToMarkdown(await letter.generateAsync({ type: "nodebuffer" }), "l.docx")).toBe(
       `Plan & budget\n\nFirst half\tsecond\nnext line\n\nName\n\tCost\n\nDesk\n\t€40 <net>\n\nEnd${note("a part of it is over 50 MB when unpacked")}`,
     );
@@ -152,6 +170,15 @@ describe("documents", () => {
     expect(text).toContain("After it");
     expect(text.length).toBeLessThan(1000);
   });
+
+  it("gives the first rows of a sheet that is over the limit, and says so", async () => {
+    const large = Array.from({ length: 60 }, (_, r) => `<row r="${r + 1}" x="${"-".repeat(MB)}"><c r="A${r + 1}"><v>${r + 1}</v></c></row>`).join("");
+    const file = await xlsxOf({ Big: large, Small: `<row r="1"><c r="A1"><v>7</v></c></row>` });
+    const upload = await xlsxBufferToMarkdown(file, "p.xlsx");
+    expect(upload).toContain(`_(Too large to read whole: "Big". Only the first rows are here, and a number of rows counts only those.`);
+    expect(upload).toMatch(/## Sheet: Big \(49 rows × 1 cols\)[^]*\| 49 \|\n\n## Sheet: Small \(1 rows × 1 cols\)\n\n\| 7 \|/);
+    expect(await xlsxToText(file)).toMatch(/^--- Sheet: Big ---\n\(this sheet is too large to read whole: [^\n]*\)\n1\n2\n[^]*\n49\n\n--- Sheet: Small ---\n7$/);
+  }, 30_000);
 
   it("answers with the limit for a file that is over it", async () => {
     const load = vi.spyOn(Object.getPrototypeOf(new ExcelJS.Workbook().xlsx), "load");
