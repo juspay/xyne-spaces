@@ -19,7 +19,8 @@ import { sanitizeCitations } from "../src/citation-sanitizer";
 import { collectRefMarkers, collectTextMarkers, fillRefMarkers, fillSealedJson, fillTextMarkers } from "../src/text-refs";
 import { openSignature, textOpenSignature } from "./device";
 import { z } from "zod";
-import { b64url, BytesSchema, CryptoKeySchema, fetchData, keySlot, randomB64url, unb64url } from "./util";
+import { browserKey, usedKey, type BrowserKey } from "./transit-key";
+import { b64url, fetchData, unb64url } from "./util";
 import { aesOpen, openingKey } from "./sealed-box";
 
 /** The tag on a streamed delta sealed under its run's key: `ENC:s1|<run>|<step>.<seq>|<body>`. */
@@ -32,9 +33,6 @@ const OPEN_INFO = "claw-open/v1";
 const OPEN_BATCH = 500;
 const dec = new TextDecoder();
 
-/** This profile's transit key as kept in IndexedDB; `point` is the uncompressed public point. */
-const BrowserKey = z.object({ id: z.string(), privateKey: CryptoKeySchema, point: BytesSchema });
-type BrowserKey = z.infer<typeof BrowserKey>;
 const StreamKeys = z.object({ streamKeys: z.array(z.object({ keyId: z.string(), epk: z.string(), box: z.string() })) });
 /** History for this key: each reference's text sealed to it (`items` empty when none was found). */
 const Opened = z.object({ epk: z.string(), items: z.record(z.string(), z.string()) }).partial();
@@ -65,32 +63,6 @@ export const TransitHistory = z.looseObject({
   invocationsByMsgId: z.record(z.string(), z.array(ToolCard)).optional(),
   citationTokensByMsgId: z.record(z.string(), CitationTokens).optional(),
 });
-
-const slot = keySlot("xyne-claw-transit", BrowserKey);
-let keyPromise: Promise<BrowserKey | null> | undefined;
-
-async function newKey(): Promise<BrowserKey> {
-  const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"])) as CryptoKeyPair;
-  const point = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
-  return { id: randomB64url(12), privateKey: pair.privateKey, point };
-}
-
-/** This profile's key: from IndexedDB, else made and kept there; one per page when IndexedDB is unavailable. */
-function browserKey(): Promise<BrowserKey | null> {
-  keyPromise ??= (async () => {
-    if (!globalThis.crypto?.subtle) return null;
-    try {
-      const kept = await slot.get();
-      if (kept) return kept;
-      const key = await newKey();
-      await slot.put(key);
-      return key;
-    } catch {
-      return newKey().catch(() => null);
-    }
-  })();
-  return keyPromise;
-}
 
 const publicKey = (key: BrowserKey) => `${key.id}.${b64url(key.point)}`;
 
@@ -138,14 +110,15 @@ export class TransitReader {
     return p;
   }
 
-  /** Ask for the run's locked copies, take the one locked to this browser, and unlock it. */
+  /** Ask for the run's locked copies, take the one locked to a key this page used, and unlock it. */
   private async fetchRunKey(runId: string): Promise<CryptoKey> {
-    const key = await browserKey(); // this browser's transit key (its private half stays here)
-    if (!key) throw new Error("no transit key in this browser");
+    if (!(await browserKey())) throw new Error("no transit key in this browser");
     const { streamKeys } = await fetchData(`${this.baseUrl}/stream-keys/${encodeURIComponent(runId)}`, StreamKeys, undefined, this.headers);
-    const mine = streamKeys.find((w) => w.keyId === key.id);
-    if (!mine) throw new Error("this browser's key is not on the run");
-    return unlockRunKey(key, mine, runId);
+    for (const locked of streamKeys) {
+      const mine = usedKey(locked.keyId);
+      if (mine) return unlockRunKey(mine, locked, runId);
+    }
+    throw new Error("this browser's key is not on the run");
   }
 
   /** A streamed delta's text: decrypted when it is `ENC:s1`, else as it came. */

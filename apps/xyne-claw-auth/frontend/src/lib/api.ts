@@ -3387,19 +3387,22 @@ const DoneAnswer = TransitAnswer.partial({ citationTokens: true });
  * message isn't sent. When claw-auth names an intake key, the message is sealed for the data
  * plane and `sealedTask` is sent in its place, with its command in the open (prepareChatTurn).
  */
-async function runApproval(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined, attached?: AttachedContextRef[], command?: string, localProvider?: string): ReturnType<typeof prepareChatTurn> {
+async function runApproval(userId: string, conversationId: string, agent: string, message: string, attached?: AttachedContextRef[], command?: string, localProvider?: string): ReturnType<typeof prepareChatTurn> {
   await devices.ensure({ name: userId });
-  return prepareChatTurn({
+  // Read only now: `ensure` drops the key when this browser's device was ended elsewhere.
+  const transitHeader = await transitHeaders();
+  const turn = await prepareChatTurn({
     clawApiBase: AUTH_API_URL,
     slug: agent,
     conversationId,
     text: message,
-    transitKey,
+    transitKey: transitHeader["x-claw-transit-key"],
     attached,
     command,
     localProvider,
     fetch: (url, init) => fetch(url, { ...init, headers: { ...init?.headers, "x-user-id": userId } }),
   });
+  return { ...turn, headers: { ...transitHeader, ...turn.headers } };
 }
 
 export type { DeviceList } from "./device";
@@ -3605,18 +3608,16 @@ export async function sendChatMessage(
   // Transit (lib/transit.ts): this browser's key asks for a reply only it can read; a run
   // without transit comes back as before.
   const transit = new TransitReader(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, { "x-user-id": userId });
-  const transitHeader = await transitHeaders();
   // A new chat names its conversation here, so the device can sign the run for it.
   const chatId = conversationId ?? `chat-${crypto.randomUUID()}`;
   // A studio turn is the /design command, whatever its text says.
-  const turn = await runApproval(userId, chatId, slug, message, transitHeader["x-claw-transit-key"], attachedContext, requestOptions?.studioMode ? "/design" : undefined, requestOptions?.providerOverride?.provider === "local-harness" ? requestOptions.providerOverride.model : undefined);
+  const turn = await runApproval(userId, chatId, slug, message, attachedContext, requestOptions?.studioMode ? "/design" : undefined, requestOptions?.providerOverride?.provider === "local-harness" ? requestOptions.providerOverride.model : undefined);
   const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {
     method: "POST",
     credentials: "include",
     headers: {
       "Content-Type": "application/json",
       "x-user-id": userId,
-      ...transitHeader,
       ...turn.headers,
     },
     body: JSON.stringify({
