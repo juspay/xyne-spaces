@@ -1423,8 +1423,9 @@ router.post(
       // decision 2026-07-14): delegation exercises the callee's provider
       // credentials/quota, so the callee owner is always consulted, even for
       // grants created by org admins.
-      const autoApprove = !!caller.ownerUserId && caller.ownerUserId === callee.ownerUserId;
-      if (!autoApprove && reason.length < 3) {
+      const sameOwner = !!callee.ownerUserId && caller.ownerUserId === callee.ownerUserId;
+      const autoApprove = sameOwner && getRequesterAliases(req).includes(callee.ownerUserId!);
+      if (!sameOwner && reason.length < 3) {
         res.status(400).json({ success: false, error: "requestReason is required when delegating to an agent owned by someone else" });
         return;
       }
@@ -1621,6 +1622,11 @@ router.post(
       const { approve } = (req.body ?? {}) as { approve?: unknown };
       if (typeof approve !== "boolean") {
         res.status(400).json({ success: false, error: "approve must be boolean" });
+        return;
+      }
+      // Approving is the callee owner's to do; an agent admin does it only for an agent with no owner.
+      if (approve && callee.ownerUserId && !getRequesterAliases(req).includes(callee.ownerUserId)) {
+        res.status(403).json({ success: false, error: "Only the agent's owner can approve this request" });
         return;
       }
       const decidedAt = new Date();

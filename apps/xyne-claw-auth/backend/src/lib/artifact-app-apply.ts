@@ -44,8 +44,7 @@ export async function applyArtifactAppAction(
   if (app.ownerUserId !== userId) return { ok: false, error: `"${app.title}" belongs to someone else — only its owner can publish it.` };
 
   // Head is what the owner is looking at; apps from before head tracking fall
-  // back to their newest version — the same choice the publish tool made when
-  // it described the action to the user.
+  // back to their newest version.
   const version = app.headVersionId
     ? await prisma.artifactAppVersion.findUnique({ where: { id: app.headVersionId } })
     : await prisma.artifactAppVersion.findFirst({ where: { appId: app.id }, orderBy: { versionNumber: "desc" } });

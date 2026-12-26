@@ -5,7 +5,7 @@
  *   → channel(p, "channel-1", req)   may the agent post here for this person?
  *
  *   rule           a person passes if                          a run passes if
- *   channel        both they and the agent's bot are in it     it's the run's own, or its person passes
+ *   channel        both they and the agent's bot are in it     it's the run's own (not a chat's), or its person passes
  *   conversation   conversation.write lets them                it's the run's own, or conversation.write
  *   workspace      they are in it                              it's the one it started in
  *
@@ -30,7 +30,7 @@ const log = createLogger("acl");
 function ownRun(p: PersonInOrg & { kind: "run" }) {
   return memoized(`ownRun:${p.sessionId}`, () => prisma.agentRun.findFirst({
     where: { sessionId: p.sessionId, orgId: p.orgId, userId: { in: [...p.ids] } },
-    select: { channelId: true, conversationId: true },
+    select: { channelId: true, conversationId: true, triggerSource: true },
   }));
 }
 
@@ -55,7 +55,11 @@ async function spacesMember(p: PersonInOrg, req: Request): Promise<{ spacesUserI
 export async function channel(p: Principal, channelId: string, req: Request): Promise<boolean> {
   if (!isPersonInOrg(p)) return false;
   // A run may always post where it already is (a Spaces channel, a WhatsApp chat, a Slack channel).
-  if (p.kind === "run" && (await ownRun(p))?.channelId === channelId) return true;
+  // A browser chat isn't in its row's channel, it was only opened there: that one is asked about.
+  if (p.kind === "run") {
+    const own = await ownRun(p);
+    if (own?.channelId === channelId && own.triggerSource !== "chat") return true;
+  }
   const member = await spacesMember(p, req);
   if (!member) return false;
   try {

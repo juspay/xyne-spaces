@@ -104,9 +104,22 @@ function readWorkspaceCookie(req: Request): string | undefined {
 //      fail in upsertJobScheduler — better to reject up-front with a
 //      structured 400 instead of a thrown 500.
 //   2. Minimum-interval policy. Reads CONFIG.minCronIntervalMinutes
-//      (env: MIN_CRON_INTERVAL_MINUTES, default 30). Blocks bare `*`
-//      and `*/N` where N is smaller than the configured floor — both
-//      would let users burn LLM quota by firing far too often.
+//      (env: MIN_CRON_INTERVAL_MINUTES, default 30): two runs in a row
+//      must be at least that far apart, or users burn LLM quota by firing
+//      far too often.
+
+const DAY_SECONDS = 24 * 60 * 60;
+
+/** Whether `cron` has two runs less than `minutes` apart, taking each day as followed by another. Throws when it isn't a cron. */
+function firesCloserThan(cron: string, minutes: number): boolean {
+  const parsed = parseExpression(cron, { tz: "Asia/Kolkata" });
+  parsed.next();
+  const { hour, minute, second } = parsed.fields;
+  const all = hour.flatMap((h) => minute.flatMap((m) => second.map((s) => h * 3600 + m * 60 + s)));
+  const times = [...new Set(all)].sort((a, b) => a - b);
+  return times.some((t, i) => (times[i + 1] ?? times[0]! + DAY_SECONDS) - t < minutes * 60);
+}
+
 function validateCronExpression(
   expr: string,
 ): { ok: true; cron: string } | { ok: false; error: string } {
@@ -114,8 +127,10 @@ function validateCronExpression(
   if (!trimmed) {
     return { ok: false, error: "cronExpression is required" };
   }
+  const minInterval = CONFIG.minCronIntervalMinutes;
+  let tooClose: boolean;
   try {
-    parseExpression(trimmed, { tz: "Asia/Kolkata" }).next();
+    tooClose = firesCloserThan(trimmed, minInterval);
   } catch (err) {
     return {
       ok: false,
@@ -123,25 +138,11 @@ function validateCronExpression(
     };
   }
 
-  const minInterval = CONFIG.minCronIntervalMinutes;
-  if (minInterval > 0) {
-    const parts = trimmed.split(/\s+/);
-    if (parts.length >= 1) {
-      const minuteField = parts[0]!;
-      if (minuteField === "*") {
-        return {
-          ok: false,
-          error: `Minimum cron interval is ${minInterval} minutes. Use '*/${minInterval} * * * *' or longer.`,
-        };
-      }
-      const stepMatch = minuteField.match(/^\*\/(\d+)$/);
-      if (stepMatch && parseInt(stepMatch[1]!, 10) < minInterval) {
-        return {
-          ok: false,
-          error: `Minimum cron interval is ${minInterval} minutes. Got every ${stepMatch[1]} minutes.`,
-        };
-      }
-    }
+  if (tooClose) {
+    return {
+      ok: false,
+      error: `Minimum cron interval is ${minInterval} minutes, and this schedule has runs closer together than that.`,
+    };
   }
 
   return { ok: true, cron: trimmed };
@@ -788,9 +789,9 @@ router.get("/:id", guard({ who: ["user", "run"], params: { id: job.view } }), as
 // per scheduled-jobs-queue.ts). delayMs / agentSlug / type remain
 // non-editable — those should go through delete + recreate.
 
-// Owner only: the job runs as its owner, so no admin may edit its content (a running agent's tool:
-// its own agent's jobs only). A new delivery channel must be one the owner may post in.
-router.patch("/:id", guard({ who: ["user", "run"], params: { id: job.own }, body: { targetChannelId: channel } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+// The owner only, in person: the job runs as its owner, so no admin may edit its content, and a
+// running agent uses the POST actions below. A new delivery channel must be one the owner may post in.
+router.patch("/:id", guard({ who: ["user"], params: { id: job.own }, body: { targetChannelId: channel } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const row = await prisma.scheduledJob.findUnique({ where: { id: req.params.id } });
   if (!row) {
     throw notFound("Not found");
@@ -844,10 +845,9 @@ router.patch("/:id", guard({ who: ["user", "run"], params: { id: job.own }, body
     if (!v.ok) {
       throw badRequest(v.error);
     }
-    if (v.cron !== row.cronExpression) {
-      data.cronExpression = v.cron;
-      cronChanged = true;
-    }
+    // Also when it is the saved one: saving again starts a schedule that could not be started.
+    data.cronExpression = v.cron;
+    cronChanged = true;
   }
 
   let onceRescheduled = false;
@@ -912,7 +912,7 @@ router.patch("/:id", guard({ who: ["user", "run"], params: { id: job.own }, body
       log.error(`[scheduled-jobs] Failed to re-bind scheduler ${schedulerId}:`, err);
       // DB is already updated — surface the Redis failure so the caller
       // knows the binding may be stale and can retry.
-      throw new HttpError(500, `Saved cron in DB but failed to update Redis scheduler: ${errMsg(err)}`);
+      throw new HttpError(500, "The new schedule is saved, but could not be started. Pause and resume the job to start it.");
     }
   }
 
@@ -943,7 +943,7 @@ router.patch("/:id", guard({ who: ["user", "run"], params: { id: job.own }, body
       log.error(`[scheduled-jobs] Failed to re-enqueue once-job ${updated.id}:`, err);
       // DB is ahead of Redis. The next fire won't happen until the user
       // retries the reschedule. Surface this so the caller knows.
-      throw new HttpError(500, `Saved nextRunAt in DB but failed to enqueue the new delayed job: ${errMsg(err)}`);
+      throw new HttpError(500, "The new time is saved, but could not be started. Save it again.");
     }
   }
 

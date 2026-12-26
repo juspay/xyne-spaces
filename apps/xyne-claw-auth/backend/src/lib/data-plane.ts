@@ -690,12 +690,14 @@ export async function claimTicketFor(
 
 /**
  * Stop the session's data-plane run (the user pressed Stop): it ends, and its model streams and
- * tool calls in flight there are cut, whatever the runtime does. Best effort; false when there
- * is no run or the data plane didn't answer.
+ * tool calls in flight there are cut, whatever the runtime does. With `owners`, only a run whose
+ * token names one of them. Best effort; false when there is no such run or the data plane didn't
+ * answer.
  */
-export async function cancelDataPlaneRun(sessionId: string): Promise<boolean> {
-  const runId = await dataPlaneRunFor(sessionId).catch(() => null);
-  if (!runId) return false;
+export async function cancelDataPlaneRun(sessionId: string, owners?: readonly string[]): Promise<boolean> {
+  const run = await storedRun(sessionId).catch(() => undefined);
+  if (!run || (owners && !(run.token && owners.includes(run.token.userId)))) return false;
+  const { runId } = run;
   try {
     await call("/v1/runs/cancel", { runId }, z.unknown());
     return true;

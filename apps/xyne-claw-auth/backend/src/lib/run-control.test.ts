@@ -6,7 +6,7 @@ const m = vi.hoisted(() => ({
   persistRunStart: vi.fn(async () => undefined),
   fetchClawRunWithRetry: vi.fn(),
   internalFetch: vi.fn(),
-  cancelDataPlaneRun: vi.fn(async () => undefined),
+  cancelDataPlaneRun: vi.fn(async (_sessionId: string, _owners?: readonly string[]) => true),
   findFirst: vi.fn(),
   claim: vi.fn(async (_c: unknown) => true),
   armHeadlessFinalizeCheck: vi.fn(),
@@ -22,7 +22,7 @@ vi.mock("../acl/identity.js", () => ({
 }));
 vi.mock("../acl/policies/conversation.js", () => ({ claimAtCreation: m.claim, ownerOf: (p: { userId: string; ids: string[]; orgId: string; agentSlug?: string }) => ({ userId: p.userId, ids: p.ids, orgId: p.orgId, agentSlug: p.agentSlug }) }));
 vi.mock("./start-run.js", () => ({ startRun: m.startRun, prepareRun: m.prepareRun, persistRunStart: m.persistRunStart }));
-vi.mock("./claw-fetch.js", () => ({ fetchClawRunWithRetry: m.fetchClawRunWithRetry }));
+vi.mock("./claw-fetch.js", async (original) => ({ ...(await original<object>()), fetchClawRunWithRetry: m.fetchClawRunWithRetry }));
 vi.mock("./safe-fetch.js", () => ({ internalFetch: m.internalFetch }));
 vi.mock("./service-assertion.js", () => ({ serviceAuthHeaders: () => ({ "x-service-assertion": "a" }) }));
 vi.mock("./data-plane.js", () => ({ cancelDataPlaneRun: m.cancelDataPlaneRun }));
@@ -171,6 +171,28 @@ describe("run-control", () => {
     m.fetchClawRunWithRetry.mockResolvedValue(new Response("busy", { status: 503 }));
     await expect(openRunStream({ task: "hi" })).resolves.toEqual({ ok: false, status: 503, error: "busy" });
     expect(m.persistRunStart).not.toHaveBeenCalled();
+    expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
+  });
+
+  it("openRunStream ends the run at the data plane when the runtime can't be reached", async () => {
+    m.prepareRun.mockResolvedValue(prepared());
+    m.fetchClawRunWithRetry.mockRejectedValue(Object.assign(new Error("refused"), { code: "ECONNREFUSED" }));
+    await expect(openRunStream({ task: "hi" })).resolves.toMatchObject({ ok: false, status: 502 });
+    expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
+  });
+
+  it("openRunStream ends a run whose caller cancelled while it was prepared, without sending it", async () => {
+    m.prepareRun.mockResolvedValue(prepared());
+    await expect(openRunStream({ task: "hi" }, { signal: AbortSignal.abort() })).resolves.toMatchObject({ ok: false, status: 502 });
+    expect(m.fetchClawRunWithRetry).not.toHaveBeenCalled();
+    expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
+  });
+
+  it("openRunStream leaves a run alone when the connection was lost after it was sent", async () => {
+    m.prepareRun.mockResolvedValue(prepared());
+    m.fetchClawRunWithRetry.mockRejectedValue(new Error("socket hang up"));
+    await expect(openRunStream({ task: "hi" })).resolves.toMatchObject({ ok: false, status: 502 });
+    expect(m.cancelDataPlaneRun).not.toHaveBeenCalled();
   });
 
   it("cancelRun stops the data-plane run only for its owner", async () => {
@@ -181,8 +203,9 @@ describe("run-control", () => {
     expect(m.cancelDataPlaneRun).toHaveBeenCalledWith("s1");
 
     m.findFirst.mockResolvedValueOnce(null);
-    await cancelRun("s2", "u9");
-    expect(m.cancelDataPlaneRun).toHaveBeenCalledOnce();
+    // No row: only a run whose token names the caller.
+    await cancelRun("s2", "u9", ["u9", "u9-alias"]);
+    expect(m.cancelDataPlaneRun).toHaveBeenLastCalledWith("s2", ["u9", "u9-alias"]);
   });
 
   it("cancelRun without a user is refused before reaching the runtime", async () => {

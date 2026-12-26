@@ -29,7 +29,7 @@ function tokenHash(raw: string): string {
   return createHash("sha256").update(raw, "utf8").digest("hex");
 }
 
-function makeToken(): {
+export function makeToken(): {
   raw: string;
   hash: string;
   ciphertext: string;
@@ -41,11 +41,11 @@ function makeToken(): {
   return { raw, hash: tokenHash(raw), ...encrypted };
 }
 
-function decryptToken(share: { tokenCiphertext: string; tokenIv: string; tokenAuthTag: string }): string {
+export function decryptToken(share: { tokenCiphertext: string; tokenIv: string; tokenAuthTag: string }): string {
   return decrypt(share.tokenCiphertext, share.tokenIv, share.tokenAuthTag, CONFIG.encryptionKey);
 }
 
-function sharePath(rawToken: string): string {
+export function sharePath(rawToken: string): string {
   // The bearer lives in the URL fragment, which browsers never send to the
   // frontend server or access logs. The public viewer forwards it to the API
   // in a header; API request URLs therefore remain secret-free too.
@@ -442,11 +442,13 @@ publicDesignSharesRouter.get("/content", guard({ who: ["user"] }), publicShareLi
         "script-src 'unsafe-inline' 'unsafe-eval' https:; connect-src https:; frame-src https:",
     );
 
+    if (res.destroyed) return;
     const stream = gcsService.createReadStream(share.attachment.url);
+    res.on("close", () => stream.destroy());
     stream.on("error", (err) => {
       log.error("public content stream failed", err);
       if (!res.headersSent) res.status(500).end();
-      else res.end();
+      else res.destroy();
     });
     stream.pipe(res);
   } catch (err) {

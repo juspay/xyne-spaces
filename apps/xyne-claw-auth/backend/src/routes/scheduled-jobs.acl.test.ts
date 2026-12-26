@@ -319,9 +319,7 @@ describe("POST /scheduled-jobs from a run", () => {
   });
 
   it("a run renames an approved job but doesn't change its text", async () => {
-    for (const path of [["POST", "/job-a/update"], ["PATCH", "/job-a"]] as const) {
-      expect((await call(runOf("sess-ask", "ws-1"), path[0], path[1], { task: "other" })).status).toBe(400);
-    }
+    expect((await call(runOf("sess-ask", "ws-1"), "POST", "/job-a/update", { task: "other" })).status).toBe(400);
     expect((await call(runOf("sess-ask", "ws-1"), "POST", "/job-a/update", { label: "new" })).status).toBe(200);
     expect(jobs()[0]).toMatchObject({ task: "A's prompt", label: expect.stringMatching(/^⟦text:/) });
   });
@@ -358,12 +356,45 @@ describe("POST /scheduled-jobs from a run", () => {
   });
 });
 
+describe("a schedule's minimum interval", () => {
+  const post = (cronExpression: string) => call(A, "POST", "/", create({ type: "cron", delayMs: undefined, cronExpression }));
+  const patch = (cronExpression: string) => call(A, "PATCH", "/job-a", { cronExpression });
+
+  it("refuses runs closer together than it, on create and on reschedule", async () => {
+    for (const cron of ["* * * * *", "*/20 * * * *", "0-59 * * * *", "0,5,10 * * * *", "0/20 * * * *", "0,20 9 * * *", "0,45 0,23 * * 1,2", "*/45 * * * *", "*/30 * * * * *"]) {
+      expect((await post(cron)).status, cron).toBe(400);
+      expect((await patch(cron)).status, cron).toBe(400);
+    }
+    expect(jobs()).toHaveLength(1);
+    expect(jobs()[0]!["cronExpression"]).toBe("0 9 * * *");
+  });
+
+  it("takes uneven schedules whose runs are far enough apart", async () => {
+    for (const cron of ["*/30 * * * *", "0,45 9 * * *", "0,0 9 * * *", "15,45 9-17 * * 1-5", "0 9,17 * * 1", "50 23 * * *", "@daily"]) {
+      expect((await patch(cron)).status, cron).toBe(200);
+      expect(jobs()[0]!["cronExpression"], cron).toBe(cron);
+    }
+    expect((await post("0,45 9 * * *")).status).toBe(200);
+  });
+});
+
 describe("PATCH /scheduled-jobs/:id (scheduled-jobs.ts:731)", () => {
   it("lets the owner point results at a channel they are in, not at one they aren't", async () => {
     expect((await call(A, "PATCH", "/job-a", { targetChannelId: "chan-x" }, session("spaces-a"))).status).toBe(404);
     expect(jobs()[0]!["targetChannelId"]).toBeNull();
     expect((await call(A, "PATCH", "/job-a", { targetChannelId: "chan-a" }, session("spaces-a"))).status).toBe(200);
     expect(jobs()[0]!["targetChannelId"]).toBe("chan-a");
+  });
+
+  it("is for the person: their run doesn't edit the job here", async () => {
+    const run: Principal = { kind: "run", userId: "user-a", ids: ["user-a"], orgId: ORG1, sessionId: "sess-ask", agentSlug: "helper", workspaceId: "ws-1" };
+    const before = { ...jobs()[0] };
+    for (const body of [{ replyMode: "channel" }, { targetChannelId: "chan-a" }, { cronExpression: "0 10 * * *" }]) {
+      const refused = await call(run, "PATCH", "/job-a", body);
+      expect(refused.status).toBe(403);
+    }
+    expect(jobs()[0]).toEqual(before);
+    expect((await call(A, "PATCH", "/job-a", { replyMode: "channel" })).status).toBe(200);
   });
 
   it("is the owner's only: no member, editor, admin or other org edits it", async () => {

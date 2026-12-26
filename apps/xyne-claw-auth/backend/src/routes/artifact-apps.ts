@@ -1368,6 +1368,5 @@ const getAppPayload = async (req: Request<{ id: string }>, res: Response): Promi
 };
 artifactAppsRouter.get("/:id/payload", guard({ who: ["user"], params: { id: artifactApp.view } }), getAppPayload);
 
-artifactAppsInternalRouter.post("/:id/publish", requireAgentRun, guard({ who: ["run"], params: { id: artifactApp.own } }), publishApp);
 artifactAppsInternalRouter.get("/:id", requireAgentRun, guard({ who: ["run"], params: { id: artifactApp.view } }), getApp);
 artifactAppsInternalRouter.get("/:id/payload", requireAgentRun, guard({ who: ["run"], params: { id: artifactApp.view } }), getAppPayload);

@@ -13,7 +13,7 @@ import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { noteRunStopped } from "./brain-run-stops.js";
-import { fetchClawRunWithRetry } from "./claw-fetch.js";
+import { fetchClawRunWithRetry, isConnectionRefusedClassError } from "./claw-fetch.js";
 import { consumeAlreadyOpenStream, type ConsumeClawStreamOptions, type ConsumeClawStreamResult } from "./consume-claw-stream.js";
 import { cancelDataPlaneRun } from "./data-plane.js";
 import { armHeadlessFinalizeCheck, isScheduledOrAutomationEvent, postBrokenSseTerminalCallback } from "./run-bridge.js";
@@ -131,7 +131,14 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
   if (!preparation.ok) return { ok: false, status: preparation.status, error: preparation.error };
   const prepared = preparation.prepared;
   const { sessionId, sessionToken, forwardBody, conversationId, agentSlug, eventType, callbackUrl } = prepared;
+  // The runtime didn't take the run: it ends at the data plane too.
+  const notStarted = (status: number, error: string): RunStream => {
+    void cancelDataPlaneRun(sessionId);
+    return { ok: false, status, error };
+  };
 
+  // Cancelled while it was prepared: the runtime never hears of it.
+  if (who.signal?.aborted) return notStarted(502, "Cancelled before it started");
   let clawRes: globalThis.Response;
   try {
     clawRes = await fetchClawRunWithRetry(
@@ -145,12 +152,14 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
     );
   } catch (err) {
     log.error(`[run-control] claw unreachable (sessionId=${sessionId}): ${errMsg(err)}`);
+    // A connection lost later may have left the run going: that one is only reported.
+    if (isConnectionRefusedClassError(err)) return notStarted(502, "Failed to reach agent service");
     return { ok: false, status: 502, error: "Failed to reach agent service" };
   }
   if (!clawRes.ok || !clawRes.body) {
     const errText = await clawRes.text().catch(() => "");
     log.error(`[run-control] claw SSE returned ${clawRes.status}: ${errText.slice(0, 300)}`);
-    return { ok: false, status: clawRes.status || 502, error: errText || "Failed to reach agent service" };
+    return notStarted(clawRes.status || 502, errText || "Failed to reach agent service");
   }
 
   await persistRunStart(prepared);
@@ -269,8 +278,9 @@ async function controlRun(action: "cancel" | "interrupt-with-reply", sessionId: 
 
 /**
  * Cancel `userId`'s run. The runtime aborts the run; the data plane is what
- * makes it stop, and only for the run's owner (any of `userIds`). The row is looked up first: a
- * teammate sees it only while it runs (acl/policies/agent-run.ts threadRuns).
+ * makes it stop, and only for the run's owner (any of `userIds`): by the run's row, or with no row
+ * by the person its token names. The row is looked up first: a teammate sees it only while it runs
+ * (acl/policies/agent-run.ts threadRuns).
  */
 export async function cancelRun(sessionId: string, userId: string, userIds: string[] = [userId]): Promise<RunControlResult> {
   const owners = [...new Set(userIds.map((id) => id.trim()).filter(Boolean))];
@@ -283,9 +293,9 @@ export async function cancelRun(sessionId: string, userId: string, userIds: stri
           return null;
         })
     : null;
-  if (!owned) log.warn(`[cancelRun] no run of its owner visible sessionId=${sessionId}: not cancelled at the data plane`);
   const result = await controlRun("cancel", sessionId, userId);
-  if (owned) await cancelDataPlaneRun(sessionId);
+  const stopped = await (owned ? cancelDataPlaneRun(sessionId) : cancelDataPlaneRun(sessionId, owners));
+  if (!stopped) log.warn(`[cancelRun] no run of its owner cancelled at the data plane sessionId=${sessionId}`);
   return result;
 }
 
