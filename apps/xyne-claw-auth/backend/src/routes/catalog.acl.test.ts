@@ -31,6 +31,8 @@ const fn = vi.hoisted(() => ({
   connectionUpsert: vi.fn(async () => ({ id: "conn-new", mcpServer: {} })),
   agentCredFindUnique: vi.fn(async () => null),
   recordServerTools: vi.fn(async () => undefined),
+  removeServerTools: vi.fn(async () => undefined),
+  serverDelete: vi.fn(async () => ({})),
 }));
 
 const find = (rows: () => Row[]) => async ({ where }: { where: Row }) =>
@@ -69,10 +71,12 @@ vi.mock("../db.js", () => ({
       }),
       upsert: fn.connectionUpsert,
     },
+    customConnector: { findFirst: vi.fn(async () => ({ ownerUserId: "admin-1" })) },
     mcpServer: {
+      delete: fn.serverDelete,
       findMany: vi.fn(async () => state.servers),
       // lib/catalog-prune.ts: the connector's custom org.
-      findUnique: vi.fn(async ({ where }: { where: { type: string } }) => state.servers.find((s) => s["type"] === where.type) ?? null),
+      findUnique: vi.fn(async ({ where }: { where: { type?: string; id?: string } }) => state.servers.find((s) => (where.id ? s["id"] === where.id : s["type"] === where.type)) ?? null),
     },
     tool: { findMany: vi.fn(async () => state.tools) },
     sharedProviderCredential: { findFirst: vi.fn(async ({ where }: { where: { id: string; orgId: string } }) => (where.id === "cred-1" && where.orgId === "org-1" ? { id: "cred-1" } : null)) },
@@ -125,7 +129,7 @@ vi.mock("../lib/mcp-connection-relay.js", () => ({
   storedConnectionTools: vi.fn(async () => [{ name: "list_issues" }]),
   storedConnectionHealth: vi.fn(),
 }));
-vi.mock("../tool-sync.js", () => ({ recordServerTools: fn.recordServerTools }));
+vi.mock("../tool-sync.js", () => ({ recordServerTools: fn.recordServerTools, removeServerTools: fn.removeServerTools }));
 vi.mock("../mcp/runner.js", () => ({ evictSession: vi.fn(async () => undefined) }));
 vi.mock("../lib/spaces-db.js", () => ({ getWorkspaceIdForUser: vi.fn(async () => "ws-1"), requestWorkspaceHint: () => undefined }));
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: vi.fn(async () => undefined) }));
@@ -276,6 +280,17 @@ describe("connections", () => {
     expect(fn.recordServerTools).toHaveBeenLastCalledWith("acme-crm", expect.anything(), { prune: true });
     expect((await call(connectionsRouter, ADMIN, "POST", "/admin-1/connections/conn-3/tools")).status).toBe(200);
     expect(fn.recordServerTools).toHaveBeenLastCalledWith("github", expect.anything(), { prune: false });
+  });
+});
+
+describe("deleting a custom connector", () => {
+  it("removes its tools first, and keeps the connector when that fails", async () => {
+    fn.removeServerTools.mockRejectedValueOnce(new Error("db"));
+    await call(serversRouter, ADMIN, "DELETE", "/srv-acme").catch(() => undefined);
+    expect(fn.serverDelete).not.toHaveBeenCalled();
+    expect((await call(serversRouter, ADMIN, "DELETE", "/srv-acme")).status).toBe(200);
+    expect(fn.removeServerTools).toHaveBeenLastCalledWith("acme-crm");
+    expect(fn.serverDelete).toHaveBeenCalledWith({ where: { id: "srv-acme" } });
   });
 });
 

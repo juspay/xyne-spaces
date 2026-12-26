@@ -46,9 +46,17 @@ vi.mock("../db.js", async () => {
   return { prisma: db.client };
 });
 
+vi.mock("../redis.js", async (importOriginal) => ({ ...(await importOriginal<object>()), redisService: { getConnection: () => new Proxy({}, { get: (_t, name) => (name === "duplicate" ? () => ({ on: () => undefined, subscribe: async () => null }) : async () => null) }) } }));
+
+vi.mock("../lib/callback-binding.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  boundRun: async (_callbackId: string, sid: string) => ({ sid, conversationId: "chat-a", agentSlug: "helper", userId: "user-a", orgId: "org-1", assistantMessageId: "m-1" }),
+}));
+
 const { runAs } = await import("../acl/principal.js");
 type Principal = import("../acl/principal.js").Principal;
-const { agentChatRouter } = await import("./agent-chat.js");
+const { agentChatRouter, handleAgentChatCallback } = await import("./agent-chat.js");
+const { agentRepository } = await import("../repositories/agentRepository.js");
 
 const user = (userId: string, orgId = "org-1"): Principal => ({ kind: "user", userId, ids: [userId], orgId });
 const A = user("user-a");
@@ -119,6 +127,34 @@ describe("ids a person may not claim by naming them", () => {
     expect(await call(B, "GET", `/helper/chat/${id}/messages`)).toEqual(NOT_FOUND);
     expect(await call(B, "PATCH", `/helper/chat/${id}`, { title: "t" })).toEqual(NOT_FOUND);
     expect(owners()).toEqual(["chat-a:user-a"]);
+  });
+});
+
+describe("approving a Spaces write", () => {
+  const action = { serverType: "xyne-spaces", tool: "spaces-create-ticket", params: {}, userId: "user-a", signature: "sig-1" };
+  const approve = (body: object) => call(A, "POST", "/helper/chat/approve-action", { pendingAction: action, ...body });
+
+  it("is done on the agent that asked for it, in the person's own chat", async () => {
+    const row = state.tables["ChatMessage"]![0]!;
+    row["pendingActions"] = [{ signature: "sig-1" }];
+    // Past that check: the claim that lets it run once (none is given here).
+    expect((await approve({ conversationId: "chat-a" })).status).toBe(409);
+    expect((await approve({})).status).toBe(403);
+    row["agentSlug"] = "other";
+    expect((await approve({ conversationId: "chat-a" })).status).toBe(403);
+  });
+
+  it("finds the write in the answer the run sent back", async () => {
+    vi.spyOn(agentRepository, "findBySlugVisibleTo").mockResolvedValue({ id: "ag-1", slug: "helper", orgId: "org-1" } as never);
+    const result = { status: "completed", result: "Shall I?", pendingActions: [action, { ...action, tool: "create-agent", signature: "sig-2" }] };
+    // The row takes the stored copy, not the delivered one.
+    const kept = { sealedJson: "sealed", tool: action.tool, signature: "sig-1", userId: "user-a" };
+    const stored = { ...result, pendingActions: [kept, { ...kept, tool: "create-agent", signature: "sig-2" }] };
+    const at = { slug: "helper", convId: "chat-a", callbackId: "cb-1" } as Parameters<typeof handleAgentChatCallback>[1];
+    await runAs(A, async () => (await handleAgentChatCallback("s-1", at, stored, result)).after?.());
+    // A new agent's draft has its own card.
+    expect(state.tables["ChatMessage"]![0]!["pendingActions"]).toEqual([kept]);
+    expect((await approve({ conversationId: "chat-a" })).status).toBe(409);
   });
 });
 

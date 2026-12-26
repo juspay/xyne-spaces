@@ -1,5 +1,5 @@
+import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
-import { isBotSend } from "../lib/bot-send.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
@@ -255,6 +255,7 @@ interface PendingStream {
     status: "completed" | "failed" | "cancelled";
     errorCode?: string | undefined;
     pendingActions?: Array<Record<string, unknown>>;
+    storedPendingActions?: Array<Record<string, unknown>>;
     /** True when the callback handler already persisted the assistant message
      *  (and attachments) — the SSE pod must NOT write a second row. */
     persisted?: boolean;
@@ -372,6 +373,8 @@ type ChatBusEvent =
       errorCode?: string;
       sessionId?: string;
       pendingActions?: Array<Record<string, unknown>>;
+      /** As the message row keeps them, for the stream's own save when `persisted` is false. */
+      storedPendingActions?: Array<Record<string, unknown>>;
       persisted: boolean;
       persistedAttachments?: PersistedAttachment[];
       parts?: AssistantPart[] | null;
@@ -418,6 +421,7 @@ function openChatEventsSubscriber(): void {
       status: msg.status,
       ...(msg.errorCode ? { errorCode: msg.errorCode } : {}),
       ...(msg.pendingActions?.length ? { pendingActions: msg.pendingActions } : {}),
+      ...(msg.storedPendingActions?.length ? { storedPendingActions: msg.storedPendingActions } : {}),
       persisted: msg.persisted,
       ...(msg.persistedAttachments?.length ? { persistedAttachments: msg.persistedAttachments } : {}),
       ...(msg.parts ? { parts: msg.parts } : {}),
@@ -477,13 +481,16 @@ async function persistAssistantResult(args: {
    *  time so its id can drive PI session branching and AgentRun linkage. */
   assistantMessageId?: string;
   runProvider?: string;
+  /** Writes waiting for the person's approval, which is checked against this row. */
+  pendingActions?: Array<Record<string, unknown>>;
   /** The turn's ordered parts and/or whole reasoning (lib/chat-run-record finalTurnFields). */
   turn?: { parts: AssistantPart[] | null; reasoning?: string };
   /** Verified workspace of the request — forwarded to artifact session-scoping. */
   workspaceId?: string | undefined;
 }): Promise<{ messageId: string; persistedAttachments: PersistedAttachment[] } | null> {
-  const runProviderField = {
+  const runFields = {
     ...(args.runProvider ? { runProvider: args.runProvider } : {}),
+    ...(args.pendingActions?.length ? { pendingActions: args.pendingActions } : {}),
     ...(args.turn ? { parts: args.turn.parts, ...(args.turn.reasoning ? { reasoning: args.turn.reasoning } : {}) } : {}),
   };
   if (args.sessionId) {
@@ -497,7 +504,7 @@ async function persistAssistantResult(args: {
     ? await chatMessageRepository.update(args.assistantMessageId, {
         content: args.content,
         status: args.status,
-        ...runProviderField,
+        ...runFields,
       }).catch(() => null)
     : await chatMessageRepository.create({
         conversationId: args.conversationId,
@@ -507,7 +514,7 @@ async function persistAssistantResult(args: {
         content: args.content,
         status: args.status,
         orgId: args.orgId,
-        ...runProviderField,
+        ...runFields,
       });
   // If the placeholder was already swept (rare race) or update threw, fall
   // back to creating a fresh row so the assistant text isn't lost.
@@ -519,7 +526,7 @@ async function persistAssistantResult(args: {
     content: args.content,
     status: args.status,
     orgId: args.orgId,
-    ...runProviderField,
+    ...runFields,
   });
 
   // Persist any tool-generated attachments (e.g. create-ppt .pptx) into GCS
@@ -1578,6 +1585,7 @@ router.post(
       status: "completed" | "failed" | "cancelled";
       errorCode?: string | undefined;
       pendingActions?: Array<Record<string, unknown>>;
+      storedPendingActions?: Array<Record<string, unknown>>;
       persisted?: boolean;
       persistedAttachments?: PersistedAttachment[];
       parts?: AssistantPart[] | null;
@@ -2090,7 +2098,11 @@ router.post(
     // create in the fallback to keep the assistant id stable.
     const persistedAttachments: PersistedAttachment[] = result.persistedAttachments ?? [];
     if (!result.persisted) {
-      await chatMessageRepository.update(assistantMsg.id, { content: result.content, status: result.status });
+      await chatMessageRepository.update(assistantMsg.id, {
+        content: result.content,
+        status: result.status,
+        ...(result.storedPendingActions?.length ? { pendingActions: result.storedPendingActions } : {}),
+      });
     }
 
     // Send final result and close. pendingActions flow through so the chat UI
@@ -2508,6 +2520,10 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
     model?: string;
     fastMode?: boolean;
   };
+  // What the row keeps for approve-action. A new agent's draft has its own card instead.
+  const storedPendingActions = Array.isArray(stored["pendingActions"])
+    ? (stored["pendingActions"] as Array<Record<string, unknown>>).filter((action) => action["tool"] !== "create-agent")
+    : undefined;
   const userId = bound.userId;
   const queryAssistantMessageId = bound.assistantMessageId;
   // Terminal event — stop this session's delta coalescer FIRST so a late
@@ -2600,6 +2616,7 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
         ...(attachments?.length ? { attachments } : {}),
         ...(sessionId ? { sessionId } : {}),
         ...(chatMessageId ? { assistantMessageId: chatMessageId } : {}),
+        ...(storedPendingActions ? { pendingActions: storedPendingActions } : {}),
         ...(provider ? { runProvider: provider } : {}),
         turn,
       });
@@ -2767,6 +2784,7 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
     status: finalStatus,
     ...(errorCode ? { errorCode } : {}),
     ...(pendingActions?.length ? { pendingActions } : {}),
+    ...(!persistedFlag && storedPendingActions?.length ? { storedPendingActions } : {}),
     persisted: persistedFlag,
     ...(persistedAttachments.length ? { persistedAttachments } : {}),
     parts: turn.parts,
@@ -2796,6 +2814,7 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
       ...(errorCode ? { errorCode } : {}),
       ...(sessionId ? { sessionId } : {}),
       ...(pendingActions?.length ? { pendingActions } : {}),
+      ...(!persistedFlag && storedPendingActions?.length ? { storedPendingActions } : {}),
       persisted: persistedFlag,
       ...(persistedAttachments.length ? { persistedAttachments } : {}),
       ...(turn.parts ? { parts: turn.parts } : {}),
@@ -4407,14 +4426,14 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
     const approveAgentId = await clawAgentIdForSlug(queuedBy ?? req.params.slug, approveOrgId);
     const approveWorkspaceId = extractSpacesWorkspaceId(req);
 
-    // The bot's send posts as this route's agent, which the action's signature doesn't name: it must
+    // A Spaces write runs as this route's agent, which the action's signature doesn't name: it must
     // be the agent that queued it, in the caller's own conversation.
-    if (isBotSend(action.serverType, action.tool)) {
+    if (SPACES_SERVERS.has(action.serverType)) {
       const chatAgent = approvedConversationId && conversationOwned
         ? await chatMessageRepository.pendingActionAgentSlug(approvedConversationId, action.signature)
         : null;
       if (chatAgent !== req.params.slug) {
-        res.status(403).json({ success: false, error: "This message can only be approved in the chat with the agent that wrote it" });
+        res.status(403).json({ success: false, error: "This can only be approved in the chat with the agent that asked for it" });
         return;
       }
     }
