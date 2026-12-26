@@ -24,7 +24,7 @@ import { AGENT_RUN_USER } from "./agent-owned-run.js";
 import { claimAtCreation, ownerOf } from "../acl/policies/conversation.js";
 import { currentPrincipal, isPersonInOrg } from "../acl/principal.js";
 import { conversationKind } from "./conversation-kind.js";
-import { persistRunStart, prepareRun, startRun, type StartRunInput, type StartRunResult } from "./start-run.js";
+import { persistRunStart, prepareRun, recordCallback, startRun, type StartRunInput, type StartRunResult } from "./start-run.js";
 import type { BrowserRun } from "./transit.js";
 
 const log = createLogger("run-control");
@@ -153,6 +153,7 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
     return { ok: false, status: clawRes.status || 502, error: errText || "Failed to reach agent service" };
   }
 
+  await recordCallback(prepared);
   await persistRunStart(prepared);
 
   const upstream = (clawRes.body as ReadableStream<Uint8Array>).getReader();

@@ -13,6 +13,9 @@ const m = vi.hoisted(() => ({
   forwarded: [] as Array<{ url: string; body: Record<string, unknown> }>,
   as: [] as unknown[],
   redisDown: false,
+  /** Whether the next copies of a result are taken. */
+  takes: [] as boolean[],
+  finalized: [] as unknown[],
   waiting: [] as string[],
   dispatched: [] as Array<{ body: Record<string, unknown>; who: Record<string, unknown> }>,
   startAnswer: null as null | { ok: false; status: number; error: string },
@@ -28,6 +31,7 @@ vi.mock("../config.js", () => ({
     selfUrl: "https://auth.example.internal",
     xyneClawUrl: "http://claw.local",
     spacesInternalUrl: "http://spaces.example.internal",
+    spacesAppUrl: "http://spaces.example.internal",
     frontendUrl: "https://auth.example.internal/",
     encryptionKey: randomBytes(16).toString("hex"),
     sessionSigningKey: randomBytes(32).toString("hex"),
@@ -77,7 +81,7 @@ vi.mock("../repositories/index.js", () => ({
   userRepository: {},
   userAgentConfigRepository: {},
   agentShareRepository: {},
-  agentRunRepository: {},
+  agentRunRepository: { takeResult: async () => m.takes.shift() ?? true, finalize: async (id: string, row: Record<string, unknown>) => void m.finalized.push([id, row["status"]]), findBySessionId: async () => null },
   chatMessageRepository: {},
   agentChainWorkflowRepository: {},
   activeGoalRepository: {},
@@ -129,7 +133,7 @@ vi.mock("./tools.js", () => ({ buildAvailableToolsCatalog: vi.fn(() => ({})) }))
 vi.mock("../services/storageService.js", () => ({ gcsService: {} }));
 
 
-const { drainNextQueued } = await import("./webhook.js");
+const { drainNextQueued, handleRunResult } = await import("./webhook.js");
 const { drainAgentRunQueues } = await import("../lib/agent-run-queue.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { agentRunConversationId } = await import("../lib/agent-owned-run.js");
@@ -229,5 +233,15 @@ describe("an agent's own automation that waited", () => {
     await drain();
     expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed", error: expect.stringContaining("no capacity") }) }]);
     expect(m.released).toBe(1);
+  });
+});
+
+describe("a result that comes twice", () => {
+  it("is settled once", async () => {
+    m.takes = [true, false];
+    const result = () => ({ sessionId: "s-a", status: "completed", result: "hi" });
+    const settle = () => runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" }, () => handleRunResult(result(), result()));
+    await Promise.all([settle(), settle()]);
+    expect(m.finalized).toEqual([["s-a", "completed"]]);
   });
 });

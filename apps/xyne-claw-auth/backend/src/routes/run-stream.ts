@@ -357,12 +357,8 @@ function holdForLateFollowUps(res: Response, streamId: string, messageId: string
 
 /**
  * Persist the assistant message + tool-generated attachments for a finished
- * run. Called from the /callback handler (pod-independent). Idempotent
- * across claw's callback retries and across pods via a Redis SETNX on
- * sessionId — Redis down fails open (dupes beat data loss).
- *
- * Returns null when another retry/pod already persisted; the persisted rows
- * when this call won the guard.
+ * run. Called from the /callback handler (pod-independent), once per result:
+ * agentRunRepository.takeResult lets one copy through.
  */
 export async function persistRunStreamResult(args: {
   conversationId: string;
@@ -399,13 +395,6 @@ export async function persistRunStreamResult(args: {
     };
     log.warn(`[run-stream] empty completed result for session=${args.sessionId ?? "?"} — recorded as failed`);
   }
-  if (args.sessionId) {
-    const guard = await redisService.getConnection()
-      .set(`${STREAM_PERSIST_KEY_PREFIX}${args.sessionId}`, "1", "EX", 86_400, "NX")
-      .catch(() => "OK" as const);
-    if (guard !== "OK") return null;
-  }
-
   // Branching: prefer updating the placeholder (keeps id stable across the
   // stream lifecycle). Fall back to CREATE when no placeholder id was
   // provided (callers that pre-date branching) or when the placeholder row
@@ -2269,8 +2258,7 @@ async function sendRunStreamProgress(streamId: string, run: Omit<BoundRun, "sid"
  * receives this POST (claw's k8s Service load-balances across replicas).
  * If the browser's SSE stream lives on a different pod, the result event is
  * fanned out via the run-stream:events Redis channel so that pod can write
- * `event: done`. Redis SETNX on sessionId makes persistence idempotent
- * across claw's 3 callback retries.
+ * `event: done`. Of claw's 3 callback retries one is taken (agentRunRepository.takeResult).
  */
 internalRouter.post("/:streamId/callback", requireResultToken((req) => req.body?.sessionId), guard(session.RUN_SESSION_BODY), revealAnswerBody, async (req: Request<{ streamId: string }>, res: Response) => {
   const hint = typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : undefined;
@@ -2317,6 +2305,11 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
     const rawResult = typeof body.result === "string" ? body.result : "";
     const storedResult = typeof stored.result === "string" ? stored.result : "";
     const status = normalizeRunStatus(body.status);
+    // Of two copies one is stored and shown.
+    if (!(await agentRunRepository.takeResult(sessionId, status).catch(() => true))) {
+      log.info(`[run-stream] a result of ${sessionId} was already taken; ignoring a repeat`);
+      return;
+    }
     // Transient session-lock failure — never surface the raw token to the user.
     const isSessionLockedFailure = status === "failed" &&
       (body.error === "session_locked" || rawResult === "session_locked");

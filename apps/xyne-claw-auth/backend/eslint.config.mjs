@@ -204,6 +204,7 @@ export default [
       "src/queue/scheduled-jobs-worker.ts",
       "src/services/digitalTwinDailyCron.ts",
       "src/services/localHarnessExpiry.ts",
+      "src/services/unfinished-runs.ts",
       "src/services/memoryCronService.ts",
       "src/services/usagePatternCron.ts",
       // An app event before its sender is known: the agent's install, as "run-lookup".

@@ -486,13 +486,6 @@ async function persistAssistantResult(args: {
     ...(args.runProvider ? { runProvider: args.runProvider } : {}),
     ...(args.turn ? { parts: args.turn.parts, ...(args.turn.reasoning ? { reasoning: args.turn.reasoning } : {}) } : {}),
   };
-  if (args.sessionId) {
-    const guard = await redisService.getConnection()
-      .set(`agent-chat:msg-persisted:${args.sessionId}`, "1", "EX", 86_400, "NX")
-      .catch(() => "OK" as const); // Redis down → fail open to persisting (dupes beat data loss)
-    if (guard !== "OK") return null; // someone else already persisted
-  }
-
   const assistantMsg = args.assistantMessageId
     ? await chatMessageRepository.update(args.assistantMessageId, {
         content: args.content,
@@ -2512,7 +2505,14 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
   const queryAssistantMessageId = bound.assistantMessageId;
   // Terminal event — stop this session's delta coalescer FIRST so a late
   // debounced partial write can't clobber the final content persisted below.
-  if (sessionId) endDeltaCoalescer(sessionId);
+  if (sessionId) {
+    // Of two copies one is stored and shown.
+    if (!(await agentRunRepository.takeResult(sessionId, normalizeRunStatus(status)).catch(() => true))) {
+      log.info(`[agent-chat] a result of ${sessionId} was already taken; ignoring a repeat`);
+      return;
+    }
+    endDeltaCoalescer(sessionId);
+  }
   const result = turnAnswer(stored);
   const shownResult = turnAnswer(body);
   const callbackOrgId = bound.orgId;
@@ -2524,6 +2524,74 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
   const localStreamForId = callbackId ? pendingStreams.get(callbackId) : undefined;
   const chatMessageId = queryAssistantMessageId ?? localStreamForId?.assistantMessageId;
 
+  // DURABLE write: persist the assistant message + attachments HERE, on
+  // whichever pod received the callback — not on the SSE pod. Before this,
+  // persistence ran only after the SSE pod's in-memory promise resolved; with
+  // multiple replicas the callback usually lands elsewhere, the promise never
+  // resolved, and the message was lost from the chat UI (still visible in
+  // /debug via finalize above). The SETNX guard inside makes this idempotent
+  // across claw's callback retries.
+  const finalContent = result ?? widgetErrorContent(error, PLATFORM_TEXT.noResponse);
+  const finalStatus = normalizeRunStatus(status);
+  const errorCode = typeof error === "string" ? error : undefined;
+  // The turn's ordered parts (or, without them, its whole reasoning): stored from `stored`,
+  // sent on `done` from `body`.
+  const turnOf = (b: Record<string, unknown>, answer: string | undefined, content: string) =>
+    finalTurnFields({ status: finalStatus, modelAnswer: answer ?? "", storedAnswer: content, callbackParts: b["parts"], callbackReasoning: b["reasoning"] });
+  const turn = turnOf(stored, result, finalContent);
+  const shown: ShownTurn = { content: shownResult ?? finalContent, parts: turnOf(body, shownResult, shownResult ?? finalContent).parts };
+  // persistedFlag semantics: true ⇔ a chat_messages row for this result
+  // durably exists. Only then may the SSE pod skip its own fallback write. A thrown
+  // persist or a missing userId leaves it false so the SSE pod still writes.
+  let persistedFlag = false;
+  let persisted: { messageId: string; persistedAttachments: PersistedAttachment[] } | null = null;
+  if (userId && callbackOrgId) {
+    try {
+      const agent = await agentRepository.findBySlugVisibleTo(slug, callbackOrgId, userId);
+      if (!agent) {
+        log.warn(`[agent-chat/result] agent org-scoped miss slug=${slug} orgId=${callbackOrgId ?? "none"} userId=${userId ?? "none"} sessionId=${convId}`);
+        throw new Error("Agent not found"); // caught below: the SSE pod falls back
+      }
+      persisted = await persistAssistantResult({
+        conversationId: convId,
+        agentSlug: slug,
+        userId,
+        orgId: agent.orgId,
+        content: finalContent,
+        status: finalStatus,
+        ...(at.workspaceId ? { workspaceId: at.workspaceId } : {}),
+        ...(attachments?.length ? { attachments } : {}),
+        ...(sessionId ? { sessionId } : {}),
+        ...(chatMessageId ? { assistantMessageId: chatMessageId } : {}),
+        ...(provider ? { runProvider: provider } : {}),
+        turn,
+      });
+      persistedFlag = true;
+      if (persisted?.persistedAttachments.length) {
+        void recordDeliveredArtifacts({
+          conversationId: convId,
+          userId,
+          orgId: agent.orgId,
+          messageId: persisted.messageId,
+          task: bound.command ?? null,
+          attachments: persisted.persistedAttachments.map((att) => ({
+            id: att.id,
+            originalFilename: att.originalFilename,
+            mimeType: att.mimeType,
+          })),
+        }).catch((artifactErr: unknown) => {
+          log.warn("[agent-chat] delivered-artifact record failed:", artifactErr instanceof Error ? artifactErr.message : artifactErr);
+        });
+      }
+    } catch (err) {
+      log.error("[agent-chat] callback-side persist failed (SSE pod will fall back):", err instanceof Error ? err.message : err);
+    }
+  } else if (userId && !callbackOrgId) {
+    log.warn(`[agent-chat] callback without orgId (conv=${convId}, session=${sessionId ?? "?"}) — message persistence falls back to the SSE pod`);
+  } else {
+    log.warn(`[agent-chat] callback without userId (conv=${convId}) — message persistence falls back to the SSE pod`);
+  }
+  // After the message: a pod that ends in between leaves the run "running", and its result is taken again.
   // Await finalize BEFORE resolving the pending stream. The stream resolution
   // drives the SSE `done` event on the client, which triggers refreshRuns().
   // Without this await, refreshRuns would race finalize and fetch stale state
@@ -2560,74 +2628,6 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
     });
   }
 
-  // DURABLE write: persist the assistant message + attachments HERE, on
-  // whichever pod received the callback — not on the SSE pod. Before this,
-  // persistence ran only after the SSE pod's in-memory promise resolved; with
-  // multiple replicas the callback usually lands elsewhere, the promise never
-  // resolved, and the message was lost from the chat UI (still visible in
-  // /debug via finalize above). The SETNX guard inside makes this idempotent
-  // across claw's callback retries.
-  const finalContent = result ?? widgetErrorContent(error, PLATFORM_TEXT.noResponse);
-  const finalStatus = normalizeRunStatus(status);
-  const errorCode = typeof error === "string" ? error : undefined;
-  // The turn's ordered parts (or, without them, its whole reasoning): stored from `stored`,
-  // sent on `done` from `body`.
-  const turnOf = (b: Record<string, unknown>, answer: string | undefined, content: string) =>
-    finalTurnFields({ status: finalStatus, modelAnswer: answer ?? "", storedAnswer: content, callbackParts: b["parts"], callbackReasoning: b["reasoning"] });
-  const turn = turnOf(stored, result, finalContent);
-  const shown: ShownTurn = { content: shownResult ?? finalContent, parts: turnOf(body, shownResult, shownResult ?? finalContent).parts };
-  // persistedFlag semantics: true ⇔ a chat_messages row for this result
-  // durably exists (written now, or by an earlier retry that won the SETNX
-  // guard). Only then may the SSE pod skip its own fallback write. A thrown
-  // persist or a missing userId leaves it false so the SSE pod still writes.
-  let persistedFlag = false;
-  let persisted: { messageId: string; persistedAttachments: PersistedAttachment[] } | null = null;
-  if (userId && callbackOrgId) {
-    try {
-      const agent = await agentRepository.findBySlugVisibleTo(slug, callbackOrgId, userId);
-      if (!agent) {
-        log.warn(`[agent-chat/result] agent org-scoped miss slug=${slug} orgId=${callbackOrgId ?? "none"} userId=${userId ?? "none"} sessionId=${convId}`);
-        throw new Error("Agent not found"); // caught below: the SSE pod falls back
-      }
-      persisted = await persistAssistantResult({
-        conversationId: convId,
-        agentSlug: slug,
-        userId,
-        orgId: agent.orgId,
-        content: finalContent,
-        status: finalStatus,
-        ...(at.workspaceId ? { workspaceId: at.workspaceId } : {}),
-        ...(attachments?.length ? { attachments } : {}),
-        ...(sessionId ? { sessionId } : {}),
-        ...(chatMessageId ? { assistantMessageId: chatMessageId } : {}),
-        ...(provider ? { runProvider: provider } : {}),
-        turn,
-      });
-      persistedFlag = true; // non-null = written now; null = guard loss = a retry already wrote it
-      if (persisted?.persistedAttachments.length) {
-        void recordDeliveredArtifacts({
-          conversationId: convId,
-          userId,
-          orgId: agent.orgId,
-          messageId: persisted.messageId,
-          task: bound.command ?? null,
-          attachments: persisted.persistedAttachments.map((att) => ({
-            id: att.id,
-            originalFilename: att.originalFilename,
-            mimeType: att.mimeType,
-          })),
-        }).catch((artifactErr: unknown) => {
-          log.warn("[agent-chat] delivered-artifact record failed:", artifactErr instanceof Error ? artifactErr.message : artifactErr);
-        });
-      }
-    } catch (err) {
-      log.error("[agent-chat] callback-side persist failed (SSE pod will fall back):", err instanceof Error ? err.message : err);
-    }
-  } else if (userId && !callbackOrgId) {
-    log.warn(`[agent-chat] callback without orgId (conv=${convId}, session=${sessionId ?? "?"}) — message persistence falls back to the SSE pod`);
-  } else {
-    log.warn(`[agent-chat] callback without userId (conv=${convId}) — message persistence falls back to the SSE pod`);
-  }
   const persistedAttachments = persisted?.persistedAttachments ?? [];
 
   // Connector card from the agent's suggest-connectors call — the same

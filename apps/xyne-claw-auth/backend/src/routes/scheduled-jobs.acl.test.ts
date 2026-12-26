@@ -10,6 +10,8 @@ import type { Request, Response } from "express";
 
 const state = vi.hoisted(() => ({
   replaced: undefined as string | undefined,
+  /** Whether this copy of a result is the one taken. */
+  takes: true,
   tables: {} as Record<string, Array<Record<string, any>>>,
   agentAdmins: new Set<string>(),
   members: new Map<string, string[]>(),
@@ -68,6 +70,7 @@ vi.mock("../repositories/index.js", () => ({
   agentRunRepository: {
     withOpenScope: async (rows: unknown) => rows,
     finalize: async (_sid: string, data: unknown) => void state.finalized.push(data),
+    takeResult: async () => state.takes,
     findBySessionId: async (sessionId: string) => (state.tables["AgentRun"] ?? []).find((r) => r["sessionId"] === sessionId) ?? null,
   },
   chatMessageRepository: { create: async (data: unknown) => (state.messages.push(data), { id: "msg-1" }) },
@@ -538,6 +541,19 @@ describe("a job's result (handleScheduledJobResult)", () => {
     expect(state.tables["ScheduledJobRun"]).toEqual([expect.objectContaining({ result: "⟦ref:r_out⟧" })]);
     expect(vi.mocked(deliverToJobThread).mock.calls.at(-1)![2]).toMatchObject({ markdownText: "Three new tickets today" });
     expect(JSON.stringify([state.finalized, state.messages, state.tables["ScheduledJobRun"]])).not.toContain("Three new tickets");
+  });
+
+  it("writes and posts nothing for a second copy of a result", async () => {
+    Object.assign(state, { finalized: [], messages: [], takes: false });
+    state.tables["ScheduledJobRun"] = [];
+    vi.mocked(deliverToJobThread).mockClear();
+    const payload = { sessionId: "sess-job-a", status: "completed", result: "again" };
+    const asRun = <T>(fn: () => Promise<T>) => runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: ORG1, sessionId: "sess-job-a", agentSlug: "helper" }, fn);
+    const out = await asRun(() => handleScheduledJobResult({ sid: "sess-job-a", uid: "user-a" }, "job-a", payload, payload));
+    await asRun(() => out.after!());
+    state.takes = true;
+    expect([state.finalized, state.messages, state.tables["ScheduledJobRun"]]).toEqual([[], [], []]);
+    expect(deliverToJobThread).not.toHaveBeenCalled();
   });
 
   it.each(["completed", "cancelled"])("writes and posts nothing for a run recovery replaced (%s)", async (status) => {

@@ -1283,6 +1283,11 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
     log.info(`[scheduled-jobs/result] Job ${id}: ignoring the result of replaced run ${payload.sessionId}`);
     return;
   }
+  // Of two copies one is delivered.
+  if (payload.sessionId && !(await agentRunRepository.takeResult(payload.sessionId, payload.status === "completed" ? "completed" : "failed").catch(() => true))) {
+    log.info(`[scheduled-jobs/result] Job ${id}: a result of ${payload.sessionId} was already taken; ignoring a repeat`);
+    return;
+  }
   let resultChatMessageId: string | null = null;
   let resultCommand: string | undefined;
   const errorClass = payload.error ? runErrorClass(payload.error) : null;

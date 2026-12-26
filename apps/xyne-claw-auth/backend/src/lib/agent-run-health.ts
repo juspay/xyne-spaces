@@ -8,7 +8,7 @@ import { runErrorClass } from "./run-error-class.js";
 const ORPHANED = "interrupted (orphaned run)";
 const OWNER_KEY_PREFIX = "claw:run-owner:";
 const LIVE_IDLE_MS = 5 * 60 * 1000;
-const LOST_IDLE_MS = 60 * 60 * 1000;
+export const LOST_IDLE_MS = 60 * 60 * 1000;
 const MAX_WINDOW_ROWS = 20000;
 const MAX_RUNNING_ROWS = 500;
 const RECENT_RUNS = 40;
@@ -111,7 +111,7 @@ function normalizeError(error: string | null): string {
   return (error ?? "").replace(/[0-9a-f]{8}-[0-9a-f-]{27,}|[0-9]{3,}/gi, "#").replace(/\s+/g, " ").trim().slice(0, 160);
 }
 
-function lastActivityAt(startedAt: Date, toolInvocations: unknown): number {
+export function lastActivityAt(startedAt: Date, toolInvocations: unknown): number {
   let last = startedAt.getTime();
   if (!Array.isArray(toolInvocations)) return last;
   for (const inv of toolInvocations) {
@@ -131,7 +131,8 @@ export function classifyInflight(idleMs: number, owned: boolean): InflightState 
   return idleMs < LOST_IDLE_MS ? "stuck" : "lost";
 }
 
-async function ownedSessions(sessionIds: string[]): Promise<Set<string>> {
+/** Those a runtime pod holds; all of them when Redis can't say. */
+export async function ownedSessions(sessionIds: string[]): Promise<Set<string>> {
   if (sessionIds.length === 0) return new Set();
   try {
     const redis = redisService.getConnection();
