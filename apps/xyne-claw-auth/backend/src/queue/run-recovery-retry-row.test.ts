@@ -50,6 +50,8 @@ vi.mock("../repositories/index.js", () => ({
 const { initRunRecoveryWorker, registerRunRecovery } = await import("./run-recovery-worker.js");
 initRunRecoveryWorker();
 
+const experiment = { id: "exp", epoch: 2, deadlineAt: new Date().toISOString() };
+
 beforeEach(() => {
   m.failed = [];
   m.dispatched = [];
@@ -58,7 +60,7 @@ beforeEach(() => {
   m.redis = new Map([["run-recovery:root-1", JSON.stringify({
     rootSessionId: "root-1", activeSessionId: "root-1", status: "running", retriesUsed: 0, maxRetries: 3,
     timeoutMs: 60_000, retryBackoffMs: 1_000, lastHeartbeatAt: 0, retryScheduled: true, lastError: null,
-    dispatchPayload: { userId: "user-a", task: "t", conversationId: "chat-1", agentSlug: "helper", orgId: "org-1" },
+    dispatchPayload: { userId: "user-a", task: "t", conversationId: "chat-1", agentSlug: "helper", orgId: "org-1", experiment },
     sessionContext: { responseMode: "conversation" }, sessionHistory: ["root-1"],
   })]]);
 });
@@ -75,6 +77,7 @@ describe("a recovery retry the run start refuses", () => {
   it("leaves a started retry's row alone", async () => {
     m.started = { ok: true, sessionId: "started" };
     await m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
+    expect(m.dispatched[0]?.["experiment"]).toEqual(experiment);
     expect(m.failed).toEqual([]);
   });
 });

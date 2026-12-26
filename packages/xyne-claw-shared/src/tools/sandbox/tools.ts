@@ -199,7 +199,7 @@ const READONLY_REJECT_RUN =
   "['show', '<ref>:<path>'] to read any branch) and `sandbox-read-file`. To run, write or build, use a per-project dev sandbox.";
 
 /** Reject any mutating op against a read-only (sbx-git) session. Returns an error string, or null if allowed. */
-function readOnlyGuard(session: Session, opts: { run?: boolean; write?: boolean; destroy?: boolean }): string | null {
+export function readOnlyGuard(session: Session, opts: { run?: boolean; write?: boolean; destroy?: boolean }): string | null {
   if (!READONLY_SESSIONS.has(session.id)) return null;
   if (opts.write) return "Error: cannot write files in the read-only sbx-git sandbox.";
   if (opts.destroy) return "Error: refusing to destroy the shared read-only sbx-git sandbox.";
@@ -844,7 +844,7 @@ export async function runReuseSteps(
 
 export const SANDBOX_READY_FILE = "$HOME/.sandbox-ready";
 
-function shSingleQuote(value: string): string {
+export function shSingleQuote(value: string): string {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 

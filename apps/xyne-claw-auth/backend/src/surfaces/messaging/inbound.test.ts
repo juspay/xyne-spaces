@@ -53,10 +53,17 @@ vi.mock("./busy.js", () => ({ dispatchOrQueueChannelRun: dispatchChannelRun }));
 vi.mock("./approvals.js", () => ({ redeemApproval: vi.fn() }));
 vi.mock("./agent-tools.js", () => ({ agentActionGatesOf: () => ({ sendToOtherChats: false, reactions: true, listGroups: true }) }));
 vi.mock("./identity.js", () => ({ resolveIdentity }));
+const userPrincipal = vi.fn((userId: string, orgId: string) => ({ userId, orgId }));
+vi.mock("../../acl/identity.js", () => ({ userPrincipal }));
+vi.mock("../../acl/policies/agent.js", () => ({ see: async (_p: unknown, slug: string) => slug === "public" }));
+vi.mock("../../acl/policies/agent-list.js", () => ({ visibleSlugs: async () => new Set(["listed"]) }));
+const agents = ["assistant", "private", "public", "listed"].map((slug, i) => ({
+  id: `a${i + 1}`, slug, name: slug, enabled: true, config: null,
+}));
 vi.mock("./store.js", () => ({
   findDefaultAgent: async () => ({ agent: { id: "a1", slug: "assistant", name: "Assistant", enabled: true, config: null } }),
-  findOrgAgentBySlug: async () => null,
-  listOrgAgents: async () => [],
+  findOrgAgentBySlug: async (slug: string) => agents.find((a) => a.slug === slug) ?? null,
+  listOrgAgents: async () => agents,
 }));
 vi.mock("xyne-claw-shared", () => ({
   isAgentInvocableBy: () => true,
@@ -163,6 +170,27 @@ describe("handleInbound", () => {
     clearPendingQuestion.mockClear();
     sendConnectorLink.mockClear();
     runChatSlashCommand.mockClear();
+  });
+
+  it("lists and routes visible agents and the bound default for the linked person", async () => {
+    await handleInbound(ctx, msg({ text: "/agents" }));
+    await settle();
+    expect(userPrincipal).toHaveBeenCalledWith("user-1", "org-1");
+    const list = enqueueOutbound.mock.calls[0]?.[1].text;
+    expect(list).toContain("/assistant");
+    expect(list).toContain("/listed");
+    expect(list).not.toMatch(/\/(private|public)/);
+
+    await handleInbound(ctx, msg({ text: "/private hello" }));
+    await settle();
+    expect(enqueueOutbound.mock.calls[1]?.[1].text).toContain("I don't know an agent called /private");
+    expect(dispatchChannelRun).not.toHaveBeenCalled();
+
+    for (const slug of ["public", "assistant"]) {
+      await handleInbound(ctx, msg({ text: `/${slug} hello` }));
+      await settle();
+    }
+    expect(dispatchChannelRun).toHaveBeenCalledTimes(2);
   });
 
   describe("with a question waiting", () => {

@@ -14,12 +14,12 @@ import { agentAdmin } from "./org.js";
 /** The skill, if it's in the caller's org; else null. */
 async function skillOf(p: Principal, slug: string) {
   if (!isPersonInOrg(p)) return null;
-  return prisma.skill.findUnique({ where: { orgId_slug: { orgId: p.orgId, slug } }, select: { scope: true, ownerUserId: true } });
+  return prisma.skill.findUnique({ where: { orgId_slug: { orgId: p.orgId, slug } }, select: { orgId: true, scope: true, ownerUserId: true } });
 }
 
 /** May `p` read this skill, whose row is already loaded? */
-async function canRead(p: Principal, skill: { scope: string; ownerUserId: string | null }): Promise<boolean> {
-  if (!isPersonInOrg(p)) return false;
+export async function canRead(p: Principal, skill: { orgId: string; scope: string; ownerUserId: string | null }): Promise<boolean> {
+  if (!isPersonInOrg(p) || skill.orgId !== p.orgId) return false;
   return skill.scope === "global" || isSelf(p, skill.ownerUserId) || agentAdmin(p);
 }
 

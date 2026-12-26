@@ -94,7 +94,12 @@ export async function providerFetch(rawUrl: string, hosts: readonly string[], in
   if (!hosts.some((allowed) => host === allowed.toLowerCase())) {
     throw new SafeFetchError(`${host} is not one of the provider's hosts`, "blocked-address", rawUrl);
   }
-  return fetch(url, init);
+  return fetch(url, { ...init, redirect: "error" });
+}
+
+// Spaces advertises either backend service name in the same Kubernetes namespace.
+export function spacesServiceOrigin(origin: string): string {
+  return origin.replace(/^(https?:\/\/xyne-backend)(?:-02)?(\.[\w-]+\.svc)(?:\.cluster\.local)?(:\d+)?$/, "$1$2$3");
 }
 
 /**

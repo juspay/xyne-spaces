@@ -46,6 +46,11 @@ export async function resolveResultContext(sessionId: string): Promise<SessionCo
     log.warn(`[webhook/result] no context for session ${sessionId}: not registered and no run row of the token's run`);
     return null;
   }
+  // A twin's answer waits for its owner's approval, which only the session's own context records.
+  if (run.agentSlug === "digital-twin") {
+    log.warn(`[webhook/result] no context for twin session ${sessionId}: not registered`);
+    return null;
+  }
   const agent = await prisma.agent.findUnique({
     where: { orgId_slug: { orgId: run.orgId, slug: run.agentSlug } },
     select: { id: true, spacesAppId: true, spacesAppUserId: true },

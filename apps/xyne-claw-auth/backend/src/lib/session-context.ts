@@ -426,6 +426,12 @@ export async function getSessionByConv(
   return JSON.parse(raw) as SessionContext;
 }
 
+/** `ctx` when the plan in it is `userId`'s own: they sent it and the run was theirs. */
+export function planContextForOwner(ctx: SessionContext | null, userId: string): SessionContext | null {
+  if (ctx?.senderId !== userId || (ctx.targetUserId != null && ctx.targetUserId !== userId)) return null;
+  return ctx.responseMode === "approval" && ctx.mentionedUserId !== userId ? null : ctx;
+}
+
 /**
  * Single source of truth for "given a callback, find the context that started
  * the run." Tries, in order:

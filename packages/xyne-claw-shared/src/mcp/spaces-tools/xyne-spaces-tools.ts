@@ -5043,7 +5043,7 @@ function normalizeEmailList(value: unknown): string[] {
 // only ships attachments from the @mention message itself; without these
 // tools, the agent has no way to reach files posted earlier in the
 // thread. Both tools read attachment details through /api/attachments/claw
-// (MessageAttachmentsACL, workspaceId scoped).
+// which checks the caller’s access to each attachment in the workspace.
 
 interface SignedAttachmentUrlResponse {
   url: string;
@@ -5222,7 +5222,7 @@ const spacesThreadAttachments: ToolDef = {
       );
 
       if (rows.length === 0) {
-        return ok(`No attachments in conversation ${conversationId}.`);
+        return ok(`No attachments you can open in conversation ${conversationId}.`);
       }
 
       const citations: Citation[] = [];
@@ -5352,7 +5352,7 @@ const spacesFetchAttachment: ToolDef = {
 
       // Look up metadata so we can name the file correctly downstream.
       const m = await getClawAttachment(attachmentId);
-      if (!m) return err(`Attachment ${attachmentId} not found or deleted`);
+      if (!m) return err(`Attachment ${attachmentId} not found, or you can't open it`);
       const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
       // Resolve the bytes. PRIMARY: ask Spaces for a short-lived signed GCS URL
@@ -5424,7 +5424,7 @@ const spacesFetchAttachment: ToolDef = {
 
       // Metadata via /api/attachments/claw (dual-auth — accepts the app token).
       const m = await getClawAttachment(attachmentId);
-      if (!m) return err(`Attachment ${attachmentId} not found or deleted`);
+      if (!m) return err(`Attachment ${attachmentId} not found, or you can't open it`);
       const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
       let dl: { buffer: Buffer; contentType: string };
@@ -8505,15 +8505,18 @@ const spacesAutomationCreate: ToolDef = {
 
     const a = res.data?.automation;
     if (!a) return err("Automation was not created (no automation returned).");
-    return ok(
-      [
-        `Created automation "${a.name}" as ${a.status}.`,
-        `ID: ${a.id}`,
-        ``,
-        `It is NOT running yet. Call spaces-automation-submit with this id to request approval;`,
-        `an admin must approve it before it goes ACTIVE.`,
-        ...assignedIdsNote(assigned),
-      ].join("\n"),
+    return withFacts(
+      ok(
+        [
+          `Created automation "${a.name}" as ${a.status}.`,
+          `ID: ${a.id}`,
+          ``,
+          `It is NOT running yet. Call spaces-automation-submit with this id to request approval;`,
+          `an admin must approve it before it goes ACTIVE.`,
+          ...assignedIdsNote(assigned),
+        ].join("\n"),
+      ),
+      { id: a.id, kind: "automation" },
     );
   }),
 };
@@ -8572,16 +8575,19 @@ const spacesAutomationUpdate: ToolDef = {
     if (!a) return err("Update did not return an automation.");
 
     const newVersion = a.id !== id;
-    return ok(
-      [
-        newVersion
-          ? `Created a NEW DRAFT VERSION (${a.id}) in the same lineage. The original (${id}) is unchanged and still live if it was active.`
-          : `Updated DRAFT ${a.id} in place.`,
-        `Name: ${a.name} · Status: ${a.status}`,
-        ``,
-        `Not live yet — call spaces-automation-submit with id ${a.id} to request approval.`,
-        ...assignedIdsNote(assigned),
-      ].join("\n"),
+    return withFacts(
+      ok(
+        [
+          newVersion
+            ? `Created a NEW DRAFT VERSION (${a.id}) in the same lineage. The original (${id}) is unchanged and still live if it was active.`
+            : `Updated DRAFT ${a.id} in place.`,
+          `Name: ${a.name} · Status: ${a.status}`,
+          ``,
+          `Not live yet — call spaces-automation-submit with id ${a.id} to request approval.`,
+          ...assignedIdsNote(assigned),
+        ].join("\n"),
+      ),
+      { id: a.id, kind: "automation" },
     );
   }),
 };

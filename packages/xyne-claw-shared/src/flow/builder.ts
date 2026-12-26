@@ -142,7 +142,7 @@ export function mdToMrkdwn(input: string): string {
   // (code-span shield below uses a control-char sentinel, not spaces)
   // Shield code spans / fences so we don't rewrite syntax inside them.
   const spans: string[] = [];
-  const guarded = input.replace(/```[\s\S]*?```|`[^`\n]+`/g, (m) => {
+  const guarded = input.replace(/^[ \t]*(`{3,})(?!`)[^`\n]*\n[\s\S]*?^[ \t]*\1`*[ \t]*\r?$|```[^`\n]+```|`[^`\n]+`/gm, (m) => {
     spans.push(m);
     return `\u0000${spans.length - 1}\u0000`;
   });
@@ -580,16 +580,6 @@ export function buildUserQuestionFlow(
 }
 
 /**
- * /goal suggestion — single-button card the agent proposes via the
- * suggest-goal tool. Tapping fires flow-action.ts:start-goal which
- * dispatches the same flow as a user typing `/goal <condition>`.
- *
- * The condition rides in flowJSON.data (not the visible rationale),
- * so multi-paragraph goals stay out of the chat surface. The card
- * collapses to a confirmation line after tap via
- * replaceFlowCardWithText so the user can't double-tap.
- */
-/**
  * Capacity-retry card. Posted after a run dies because the model provider is
  * over capacity. Tells the user the run will be retried automatically once the model is serving again, and offers
  * a manual "Retry now" plus a "Stop" that deschedules the poller.
@@ -642,6 +632,48 @@ export function buildCapacityRetryFlow(
     .build();
 }
 
+/** Format action parameters that the card has not already displayed. */
+export function approvalFields(params: Record<string, unknown>, displayed: readonly string[] = [], limit = MAX_APPROVAL_VALUE_CHARS): string[] {
+  const lines: string[] = [];
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || displayed.includes(key)) continue;
+    const label = /^[\w.-]+$/.test(key) ? `**${key}:**` : `**\`${key.replace(/[`\r\n]/g, "'")}\`:**`;
+    if (["defaultDynamicFields", "dynamicFields", "customFields", "defaultCustomFields"].includes(key)
+      && value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length) {
+      lines.push(label, ...approvalFields(value as Record<string, unknown>, [], limit));
+      continue;
+    }
+    const list = Array.isArray(value) && value.length > 0 && value.every(
+      (item) => typeof item === "string" && item.length <= 200 && !/[`\r\n]/.test(item),
+    );
+    const text = list ? value.join(", ") : typeof value === "string" && value ? value : JSON.stringify(value, null, 2);
+    const inline = list || (typeof value === "string" && text.length <= 200 && !/[`\r\n]/.test(text));
+    if (inline && text.length <= limit) {
+      lines.push(`${label} \`${text}\``);
+      continue;
+    }
+    const shown = text.slice(0, limit);
+    const fence = "`".repeat(Math.max(3, longestBacktickRun(shown) + 1));
+    lines.push(label, `${fence}${list || typeof value === "string" ? "" : "json"}`, shown, fence);
+    if (shown.length < text.length) lines.push(`(${text.length} characters) _…${text.length - shown.length} more characters not shown_`);
+  }
+  return lines;
+}
+
+/** Per-argument cap on an approval card. */
+const MAX_APPROVAL_VALUE_CHARS = 20_000;
+
+function longestBacktickRun(text: string): number {
+  let longest = 0;
+  for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+  return longest;
+}
+
+function approvalPreview(text: string, limit = MAX_APPROVAL_VALUE_CHARS): string {
+  return text.length > limit ? `${text.slice(0, limit)}… (${text.length} characters)` : text;
+}
+
+/** The scrollable condition is the same value submitted by the /goal button. */
 export function buildGoalSuggestionFlow(
   rationale: string,
   context: {
@@ -654,6 +686,10 @@ export function buildGoalSuggestionFlow(
 ): FlowDefinition {
   return new FlowBuilder(`goal-suggest-${crypto.randomUUID()}`)
     .addText('rationale', `**Suggested /goal:** ${rationale}`)
+    .addCard('goal', [FlowBuilder.text('condition', approvalFields({ condition: context.condition }).join('\n'))], {
+      maxHeight: '180px',
+      overflowY: 'auto',
+    })
     .addText('hint', "_Tap to run this as an autonomous loop, or keep replying manually._", { variant: 'muted' })
     .addButton(
       'start',
@@ -1233,15 +1269,26 @@ export function buildTicketProposalFlow(
     conversationId?: string;
   },
 ): FlowDefinition {
-  return new FlowBuilder(`ticket-proposal-${crypto.randomUUID()}`)
+  const builder = new FlowBuilder(`ticket-proposal-${crypto.randomUUID()}`);
+  const displayed = ['title'];
+  if (ticket.priority) displayed.push('priority');
+  // The ticket shows an avatar and a calendar date. Include the exact ID and time in the details.
+  const details = approvalFields(action.params, displayed);
+  if (details.length) {
+    builder.addCard('details', [FlowBuilder.text('ticket-details', details.join('\n'))], {
+      maxHeight: '280px',
+      overflowY: 'auto',
+    });
+  }
+  return builder
     .addComponent({
       id: 'ticket',
       type: 'ticket',
       props: {
         phase: 'proposed',
-        title: ticket.title,
+        title: approvalPreview(ticket.title, 300),
         status: 'TODO',
-        priority: ticket.priority ?? 'MEDIUM',
+        priority: ticket.priority ?? 'LOW',
         ...(ticket.eta ? { eta: ticket.eta } : {}),
         ...(ticket.assigneeId ? { assigneeId: ticket.assigneeId } : {}),
         approveAction: { type: 'submit', actionId: 'approve-write', successMessage: 'Approved' },

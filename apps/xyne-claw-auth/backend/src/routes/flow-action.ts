@@ -38,6 +38,7 @@ import { BRAIN_RETRY_ACTION_ID, BRAIN_STOP_ACTION_ID, FORK_TO_CONVERSATION_TOOL,
 import { mdToMrkdwn, FlowBuilder, buildWriteResultFlow, buildPlanFlow, buildUserQuestionFlow, buildAgentCardFlow, userQuestionOptionLabel, PLAN_COMPONENT_ID, AGENT_COMPONENT_ID, AGENT_EDITS_STATE_KEY } from "xyne-claw-shared";
 import {
   clearActivePlanCard,
+  planContextForOwner,
   getActivePlanCard,
   setPlanExecMeta,
   clearPlanExecMeta,
@@ -902,7 +903,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       const tool = data["tool"] as string;
       const paramsStr = data["params"] as string;
       const writeUserId = data["userId"] as string;
-      const signature = data["signature"] as string;
+      const signature = /^[0-9a-f]{64}$/i.exec(String(data["signature"]))?.[0] ?? "";
       const agentSlug = data["agentSlug"] as string | undefined;
       const spacesAppId = data["spacesAppId"] as string | undefined;
       // Present when a subagent's own credential decided the call. Covered by
@@ -1362,7 +1363,9 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           log.warn(`[flow-action] write ${tool} refused for lack of proof: ${proofReason} approver=${callerUserId}`);
           const message = proofReason === "delegation-missing"
             ? "The automation's owner hasn't allowed others to approve this connector's actions. Ask them to approve it, or to allow approvals by others."
-            : "Approve this action from a browser that can sign it.";
+            : proofReason === "delegation-not-allowed"
+              ? "Only the automation's owner can approve this action. Ask them to approve it."
+              : "Approve this action from a browser that can sign it.";
           res.status(403).json({ type: "error", code: proofReason, message } satisfies AppActionResponse);
           return;
         }
@@ -3037,43 +3040,30 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
               toolLabel: "Starting the plan…",
             });
             const approvedTodos = approved.map((t) => ({ id: t.id, title: t.title }));
-            // Carry priorCtx forward (keeps planMessageId so Turn 2's todo-write
-            // updates the SAME card); fall back to a minimal ctx if the session
-            // index missed. Flip mode → auto and stash the approved plan.
-            // The card the user approved IS the plan card, so its messageId is the
-            // authoritative planMessageId — carry it so Turn 2's todo-write updates
-            // that SAME card in place (robust even if priorCtx was dropped/missing,
-            // which would otherwise post a duplicate card).
-            const planMessageIdField = messageId ? { planMessageId: messageId } : {};
-            if (priorCtx) {
-              await setSession(run.sessionId, {
-                ...priorCtx,
-                task,
-                mode: "auto",
-                pendingPlan: { todos: approvedTodos },
-                ...planMessageIdField,
-              });
-            } else {
-              await setSession(run.sessionId, {
-                mentionedUserId: botUserId,
-                senderId: planUserId,
-                senderName: "",
-                channelId: planChannelId ?? "",
-                channelName: planChannelId ?? "",
-                conversationId: planConversationId,
-                task,
-                agentId: agent.id,
-                agentOrgId: agent.orgId,
-                agentSlug: planAgentSlug,
-                responseMode: "conversation",
-                bot: flowBot(agent.id),
-                spacesAppId: agent.spacesAppId ?? "",
-                spacesAppUserId: botUserId,
-                mode: "auto",
-                pendingPlan: { todos: approvedTodos },
-                ...planMessageIdField,
-              });
-            }
+            const base = planContextForOwner(priorCtx, planUserId) ?? {
+              mentionedUserId: botUserId,
+              senderId: planUserId,
+              targetUserId: planUserId,
+              senderName: approverName,
+              ...(rawCallerUserId ? { senderSpacesUserId: rawCallerUserId } : {}),
+              channelId: planChannelId ?? "",
+              channelName: planChannelId ?? "",
+              conversationId: planConversationId,
+              agentId: agent.id,
+              agentOrgId: agent.orgId,
+              agentSlug: planAgentSlug,
+              responseMode: "conversation" as const,
+              bot: flowBot(agent.id),
+              spacesAppId: agent.spacesAppId ?? "",
+              spacesAppUserId: botUserId,
+            };
+            await setSession(run.sessionId, {
+              ...base,
+              task,
+              mode: "auto",
+              pendingPlan: { todos: approvedTodos },
+              planMessageId: messageId,
+            });
             log.info(`[flow-action] plan-approval: launched Turn 2 session=${run.sessionId} for conv=${planConversationId}`);
           } else {
             log.error("[flow-action] plan-approval: /run dispatch failed", { run });

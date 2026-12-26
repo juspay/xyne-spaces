@@ -1,6 +1,6 @@
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { buildSandboxStoreKey, getSandboxSession, sandboxConversationIdFromMeta, type DecideQuestion } from "xyne-claw-shared";
+import { buildSandboxStoreKey, getSandboxSession, readOnlyGuard, sandboxConversationIdFromMeta, shSingleQuote, type DecideQuestion } from "xyne-claw-shared";
 import { xor } from "../xor.js";
 import { recordDebug } from "../citations.js";
 import { currentDataPlaneRun } from "../data-plane.js";
@@ -101,7 +101,7 @@ async function endpointContracts(session: SandboxSession, runDir: string, source
   try {
     await session.files.write(`${runDir}/endpoints.cjs`, Buffer.from(ENDPOINT_TYPES_SOURCE, "utf8"));
     await session.files.write(`${runDir}/endpoints.json`, Buffer.from(JSON.stringify(endpoints), "utf8"));
-    const res = await session.commands.run(`node ${runDir}/endpoints.cjs ${JSON.stringify(sourceDir)} ${runDir}/endpoints.json`, 60_000);
+    const res = await session.commands.run(`node ${runDir}/endpoints.cjs ${shSingleQuote(sourceDir)} ${runDir}/endpoints.json`, 60_000);
     const found = lastJsonLine(res.stdout ?? "") as Record<string, { file?: string; function?: string | null; code?: string; types?: Record<string, string>; found?: boolean; truncated?: boolean }> | null;
     if (!found) return "";
     const parts = ["", "", "Endpoint contracts (requests no mock covered):"];
@@ -162,14 +162,14 @@ const SPEC_DESCRIPTION = [
 ].join("\n");
 
 async function resolveSourceDir(session: SandboxSession, raw: string): Promise<{ dir: string | null; note: string }> {
-  const quoted = JSON.stringify(raw);
+  const quoted = shSingleQuote(raw);
   const exists = await session.commands.run(`test -d ${quoted} && echo yes || echo no`, 15_000).catch(() => null);
   if (exists?.stdout?.trim() === "yes") return { dir: raw, note: "" };
   const segs = raw.split("/").filter(Boolean);
   const suffix = segs.slice(-4).join("/");
   if (!suffix) return { dir: null, note: `sourceDir ${raw} does not exist in the sandbox.` };
   const found = await session.commands
-    .run(`find / -maxdepth 9 -type d -path ${JSON.stringify(`*/${suffix}`)} -not -path "*/node_modules/*" -not -path "/proc/*" 2>/dev/null | head -1`, 60_000)
+    .run(`find / -maxdepth 9 -type d -path ${shSingleQuote(`*/${suffix}`)} -not -path "*/node_modules/*" -not -path "/proc/*" 2>/dev/null | head -1`, 60_000)
     .catch(() => null);
   const dir = found?.stdout?.trim().split("\n")[0] || null;
   return dir
@@ -247,6 +247,8 @@ export function buildUiTesterTools(meta: Record<string, string>, options: UiTest
       }
       const session = await sessionFor(meta);
       if (!session) return text(NO_SANDBOX);
+      const denied = readOnlyGuard(session, { run: true });
+      if (denied) return text(denied);
 
       const runDir = `/tmp/ui-tester/${safeName(p.runName)}`;
       const outDir = `${runDir}/out`;

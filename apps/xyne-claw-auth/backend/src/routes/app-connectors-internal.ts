@@ -355,6 +355,9 @@ appConnectorsInternalRouter.post("/call", guard(viewerGuard), actAsViewer, async
       names = rememberToolNames(namesKey, await listConnectorTools(body.userId, row, effective));
     }
     if (!names.has(body.tool)) {
+      if (effective.sealed) {
+        throw new HttpError(403, `"${body.tool}" is not allowed for apps on this ${row.name} connection`, "not_allowed");
+      }
       throw new HttpError(400, `${row.name} has no tool "${body.tool}"`, "validation_failed");
     }
 

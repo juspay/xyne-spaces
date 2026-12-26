@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { buildTicketProposalFlow, buildWriteApprovalFlow, type FlowDefinition } from "xyne-claw-shared";
+import { approvalFields, buildTicketProposalFlow, buildWriteApprovalFlow, type FlowDefinition } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 import { buildAgentUpdateCardFlow } from "./agent-update-card.js";
 import { isAgentRunUser } from "./agent-owned-run.js";
@@ -52,31 +52,6 @@ export interface WriteCardAction {
   pendingSignature: string;
 }
 
-/** Tickets rendered in full inside the bulk approval card. The rest are
- *  summarised by count — every ticket in `params` is still created on approve,
- *  since the executed payload comes from the HMAC-signed action, not the card. */
-const BULK_TICKETS_CARD_LIMIT = 25;
-
-/** "MID: merchant_1234" pairs out of a custom-field map, or nothing. */
-function fieldMapEntries(value: unknown): Array<[string, string]> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
-  return Object.entries(value as Record<string, unknown>)
-    .map(([key, raw]): [string, string] => [
-      key,
-      Array.isArray(raw) ? raw.map((v) => String(v)).join(", ") : String(raw ?? ""),
-    ])
-    .filter(([, text]) => text.trim() !== "");
-}
-
-/** The same 12-field cap as the WhatsApp card, with the same honest marker:
- *  a silently shortened list reads as the whole list. */
-function fieldMapLines(value: unknown): string[] {
-  const entries = fieldMapEntries(value);
-  const shown = entries.slice(0, 12).map(([key, text]) => `**${key}:** ${text}`);
-  if (entries.length > 12) shown.push(`_…and ${entries.length - 12} more (all are written)_`);
-  return shown;
-}
-
 /** A recipient list the approver can read, from an array or a bare string. */
 function fieldList(value: unknown): string {
   if (Array.isArray(value)) return value.map((v) => String(v)).filter(Boolean).join(", ");
@@ -84,9 +59,10 @@ function fieldList(value: unknown): string {
 }
 
 export function formatActionDescription(tool: string, params: Record<string, unknown>, options?: { channelName?: string }): string {
+  const finish = (lines: string[], displayed: string[]) => [...lines, ...approvalFields(params, displayed)].join("\n");
+
   if (tool === "user-send-message") {
-    const fullContent = mentionShorthandToText(params["content"] as string ?? "");
-    const content = fullContent.slice(0, 300);
+    const content = mentionShorthandToText(params["content"] as string ?? "");
     const conversationId = params["conversationId"] as string | undefined;
     const channelId = params["channelId"] as string | undefined;
     const lines = [`**Send Message as You**`, ``];
@@ -102,20 +78,16 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     } else if (conversationId) {
       lines.push(`**Destination:** reply in an existing thread`);
     }
-    if (content) lines.push(``, `**Message:** ${content}${fullContent.length > 300 ? "..." : ""}`);
-    return lines.join("\n");
+    if (content) lines.push("", ...approvalFields({ Message: content }, [], 300));
+    return finish(lines, content && content === params["content"] ? ["content"] : []);
   }
 
   if (tool === "spaces-create-ticket") {
     const title = params["title"] as string ?? "";
-    const desc = (params["description"] as string ?? "").slice(0, 300);
-    const lines = [`**Create Ticket**`, ``, `**Title:** ${title}`];
-    if (desc) lines.push(`**Description:** ${desc}${(params["description"] as string ?? "").length > 300 ? "..." : ""}`);
-    // Custom fields are the point of some desks (a MID, a merchant name) and
-    // are invisible in the title, so a card that omits them asks for approval
-    // of a value the approver cannot see.
-    lines.push(...fieldMapLines(params["dynamicFields"]));
-    return lines.join("\n");
+    const desc = params["description"] as string ?? "";
+    const lines = ["**Create Ticket**", "", ...approvalFields({ Title: title }, [], 300)];
+    if (desc) lines.push(...approvalFields({ Description: desc }, [], 300));
+    return finish(lines, desc ? ["title", "description"] : ["title"]);
   }
 
   if (tool === "spaces-send-ticket-email") {
@@ -123,87 +95,33 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     const cc = fieldList(params["cc"]);
     const bcc = fieldList(params["bcc"]);
     const subject = (params["subject"] as string) ?? "";
-    const fullBody = (params["body"] as string) ?? "";
-    const body = fullBody.slice(0, 1500);
-    const lines = [`**Send Email from Ticket**`, ``, `**To:** ${to || "(nobody)"}`];
-    if (cc) lines.push(`**Cc:** ${cc}`);
-    if (bcc) lines.push(`**Bcc:** ${bcc}`);
-    if (subject) lines.push(`**Subject:** ${subject}`);
-    lines.push(
-      ``,
-      `**Message:**`,
-      `${body}${fullBody.length > 1500 ? "\n…(truncated — the full message is sent)" : ""}`,
-    );
-    return lines.join("\n");
+    const body = (params["body"] as string) ?? "";
+    const lines = ["**Send Email from Ticket**", "", ...approvalFields({
+      To: to || "(nobody)", Cc: cc || undefined, Bcc: bcc || undefined, Subject: subject || undefined,
+    })];
+    lines.push("", ...approvalFields({ Message: body }, [], 1500));
+    return finish(lines, ["to", "cc", "bcc", "subject", "body"].filter((key) => fieldList(params[key])));
   }
 
-  if (tool === "spaces-create-bulk-tickets") {
+  if (tool === "spaces-create-bulk-tickets" || tool === "spaces-update-bulk-tickets") {
+    const create = tool === "spaces-create-bulk-tickets";
     const tickets = Array.isArray(params["tickets"]) ? params["tickets"] as Array<Record<string, unknown>> : [];
-    const lines = [
-      `**Create ${tickets.length} Tickets**`,
-      ``,
-      `**Project/Board/Channel:** ${String(params["projectId"] ?? "")} / ${String(params["boardId"] ?? "")} / ${options?.channelName ? `#${options.channelName}` : String(params["channelId"] ?? "")}`,
-      ``,
-    ];
-    // Everything the approver needs lives in THIS card — no companion file
-    // upload. Same shape as spaces-create-ticket above (title + trimmed
-    // description), repeated per ticket. The card body scrolls past 280px
-    // (buildWriteApprovalFlow), so a long batch stays readable in-thread.
-    tickets.slice(0, BULK_TICKETS_CARD_LIMIT).forEach((ticket, index) => {
-      const title = String(ticket["title"] ?? "(untitled)");
-      const priority = String(ticket["priority"] ?? params["defaultPriority"] ?? "");
-      const assignee = String(ticket["assignedTo"] ?? params["defaultAssignedTo"] ?? "");
-      const tags = Array.isArray(ticket["tags"]) ? (ticket["tags"] as unknown[]).join(", ") : "";
-      const rawDesc = String(ticket["description"] ?? "");
-      const desc = rawDesc.slice(0, 200);
-      const fields = fieldMapEntries(ticket["dynamicFields"] ?? params["defaultDynamicFields"])
-        .map(([key, value]) => `${key}: ${value}`)
-        .join(" · ");
-      const meta = [priority, assignee && `→ ${assignee}`, tags && `[${tags}]`, fields].filter(Boolean).join(" · ");
-      lines.push(`**${index + 1}. ${title}**${meta ? ` — ${meta}` : ""}`);
-      if (desc) lines.push(`${desc}${rawDesc.length > 200 ? "…" : ""}`);
-      lines.push(``);
+    const lines = [`**${create ? "Create" : "Update"} ${tickets.length} Tickets**`, ``];
+    if (options?.channelName) lines.push(`**Channel:** #${options.channelName}`);
+    const defaults = approvalFields(params, tickets.length ? ["tickets"] : []);
+    if (defaults.length) lines.push("**Defaults for tickets that omit the corresponding field**", ...defaults);
+    const heading = create ? "title" : "ticketId";
+    tickets.forEach((ticket, index) => {
+      const label = String(ticket[heading] ?? (create ? "(untitled)" : "(no id)"));
+      lines.push("", ...approvalFields({ [`Ticket-${index + 1}`]: label }, [], 300));
+      const desc = ticket["description"];
+      const displayed: string[] = [heading];
+      if (typeof desc === "string" && desc) {
+        lines.push(...approvalFields({ Description: desc }, [], 200));
+        displayed.push("description");
+      }
+      lines.push(...approvalFields(ticket, displayed));
     });
-    if (tickets.length > BULK_TICKETS_CARD_LIMIT) {
-      lines.push(`_…and ${tickets.length - BULK_TICKETS_CARD_LIMIT} more — all ${tickets.length} are created on approve._`);
-    }
-    return lines.join("\n");
-  }
-
-  if (tool === "spaces-update-bulk-tickets") {
-    const tickets = Array.isArray(params["tickets"]) ? params["tickets"] as Array<Record<string, unknown>> : [];
-    const lines = [`**Update ${tickets.length} Tickets**`, ``];
-
-    const defaults: string[] = [];
-    if (params["defaultStatus"]) defaults.push(`status \u2192 ${String(params["defaultStatus"])}`);
-    if (params["defaultStage"]) defaults.push(`stage \u2192 ${String(params["defaultStage"])}`);
-    if (params["defaultPriority"]) defaults.push(`priority \u2192 ${String(params["defaultPriority"])}`);
-    if (params["defaultAssigneeId"]) defaults.push(`assignee \u2192 ${String(params["defaultAssigneeId"])}`);
-    if (Array.isArray(params["defaultTags"]) && (params["defaultTags"] as unknown[]).length) {
-      defaults.push(`tags [${(params["defaultTags"] as unknown[]).join(", ")}]`);
-    }
-    if (defaults.length) lines.push(`**Defaults:** ${defaults.join(" \u00b7 ")}`, ``);
-
-    tickets.slice(0, BULK_TICKETS_CARD_LIMIT).forEach((ticket, index) => {
-      const ticketId = String(ticket["ticketId"] ?? "(no id)");
-      const changes: string[] = [];
-      const status = ticket["status"] ?? params["defaultStatus"];
-      const stage = ticket["stage"] ?? params["defaultStage"];
-      const priority = ticket["priority"] ?? params["defaultPriority"];
-      const assignee = ticket["assigneeId"] ?? params["defaultAssigneeId"];
-      if (status) changes.push(`status \u2192 ${String(status)}`);
-      if (stage) changes.push(`stage \u2192 ${String(stage)}`);
-      if (priority) changes.push(`priority \u2192 ${String(priority)}`);
-      if (assignee) changes.push(`assignee \u2192 ${String(assignee)}`);
-      if (ticket["title"]) changes.push(`title`);
-      if (ticket["description"]) changes.push(`description`);
-      if (ticket["eta"]) changes.push(`eta \u2192 ${String(ticket["eta"])}`);
-      if (Array.isArray(ticket["tags"]) || Array.isArray(params["defaultTags"])) changes.push(`tags`);
-      lines.push(`**${index + 1}. ${ticketId}**${changes.length ? ` \u2014 ${changes.join(" \u00b7 ")}` : ""}`);
-    });
-    if (tickets.length > BULK_TICKETS_CARD_LIMIT) {
-      lines.push(``, `_\u2026and ${tickets.length - BULK_TICKETS_CARD_LIMIT} more \u2014 all ${tickets.length} are updated on approve._`);
-    }
     return lines.join("\n");
   }
 
@@ -211,21 +129,21 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     const title = params["title"] as string ?? "Call";
     const startsAt = params["startsAt"] as string ?? "";
     const endsAt = params["endsAt"] as string ?? "";
-    const lines = [`**Schedule Call**`, ``, `**Title:** ${title}`];
+    const lines = ["**Schedule Call**", "", ...approvalFields({ Title: title }, [], 300)];
     if (startsAt) lines.push(`**Starts:** ${new Date(startsAt).toLocaleString()}`);
     if (endsAt) lines.push(`**Ends:** ${new Date(endsAt).toLocaleString()}`);
-    return lines.join("\n");
+    return finish(lines, ["title"]);
   }
 
   if (tool === "spaces-memory-create") {
     const docType = (params["docType"] as string ?? "fact").toUpperCase();
     const query = params["query"] as string ?? "";
     const tags = params["tags"] as string[] ?? [];
-    const lines = [`**Save to Knowledge Base (${docType})**`];
-    if (query) lines.push(``, `**Summary:** ${query}`);
-    if (tags.length > 0) lines.push(`**Tags:** ${tags.join(", ")}`);
+    const lines = ["**Save to Knowledge Base**", ...approvalFields({
+      Type: docType, Summary: query || undefined, Tags: tags.length ? tags : undefined,
+    })];
     lines.push(``, `_See attached file for full content._`);
-    return lines.join("\n");
+    return finish(lines, ["docType", "query", "tags"].filter((key) => fieldList(params[key])));
   }
 
   if (tool === "create-skill") {
@@ -233,41 +151,14 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     const slug = (params["slug"] as string) ?? "";
     const description = (params["description"] as string) ?? "";
     const content = (params["content"] as string) ?? "";
-    const lines = [`**Create Skill**`, ``, `**Name:** ${name}`];
-    if (slug) lines.push(`**Slug:** \`${slug}\``);
-    if (description) lines.push(`**Description:** ${description}`);
-    lines.push(``, `**Content (${content.length} chars):**`, "```md", content.slice(0, 1500) + (content.length > 1500 ? "\n…(truncated)" : ""), "```");
-    return lines.join("\n");
+    const lines = ["**Create Skill**", "", ...approvalFields({
+      Name: name, Slug: slug || undefined, Description: description || undefined,
+    })];
+    lines.push("", ...approvalFields({ Content: content }, [], 1500));
+    return finish(lines, ["name", "slug", "description", "content"].filter((key) => fieldList(params[key])));
   }
 
-  // Any other tool (GitHub, Bitbucket, other MCP servers): every argument, in full, so what the
-  // approver reads is what runs (repo, branch, diff, recipient). Short single-line values inline,
-  // the rest in a code block; values are always code, so the agent's text can't render as a
-  // link, image or formatting on the card.
-  const lines = [`**${tool}**`, ``];
-  for (const [key, value] of Object.entries(params)) {
-    if (value == null) continue;
-    const label = /^[\w.-]+$/.test(key) ? `**${key}:**` : `**\`${key.replace(/`/g, "'")}\`:**`;
-    const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
-    if (typeof value === "string" && text.length <= 200 && !text.includes("\n") && !text.includes("`")) {
-      lines.push(`${label} \`${text}\``);
-      continue;
-    }
-    const shown = text.length > MAX_APPROVAL_VALUE_CHARS ? text.slice(0, MAX_APPROVAL_VALUE_CHARS) : text;
-    const fence = "`".repeat(Math.max(3, longestBacktickRun(shown) + 1));
-    lines.push(label, `${fence}${typeof value === "string" ? "" : "json"}`, shown, fence);
-    if (shown.length < text.length) lines.push(`_…${text.length - shown.length} more characters not shown_`);
-  }
-  return lines.join("\n");
-}
-
-/** Per-argument cap on an approval card for a tool with no card of its own. */
-const MAX_APPROVAL_VALUE_CHARS = 20_000;
-
-function longestBacktickRun(text: string): number {
-  let longest = 0;
-  for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
-  return longest;
+  return [`**${tool}**`, "", ...approvalFields(params)].join("\n");
 }
 
 export function readPendingWriteAction(raw: unknown): PendingWriteAction | null {

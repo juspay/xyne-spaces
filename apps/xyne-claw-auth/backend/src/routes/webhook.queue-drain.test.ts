@@ -9,6 +9,8 @@ const m = vi.hoisted(() => ({
   redis: new Map<string, string>(),
   queue: [] as Array<Record<string, unknown>>,
   released: 0,
+  findRun: vi.fn(),
+  finalize: vi.fn(async () => undefined),
   posted: [] as Array<{ markdownText: string; metadata?: Record<string, any> }>,
   forwarded: [] as Array<{ url: string; body: Record<string, unknown> }>,
   as: [] as unknown[],
@@ -27,9 +29,11 @@ vi.mock("../config.js", () => ({
     internalUrl: "http://claw.invalid",
     selfUrl: "https://auth.example.internal",
     xyneClawUrl: "http://claw.local",
+    spacesAppUrl: "https://spaces.example.internal",
     spacesInternalUrl: "http://spaces.example.internal",
     frontendUrl: "https://auth.example.internal/",
     encryptionKey: randomBytes(16).toString("hex"),
+    actionSigningKey: randomBytes(32),
     sessionSigningKey: randomBytes(32).toString("hex"),
     spacesDelegationPublicKeys: {},
     runRecoveryMaxRetries: 0,
@@ -62,7 +66,7 @@ vi.mock("../redis.js", () => ({
 vi.mock("../db.js", () => ({
   prisma: {
     agentRun: {
-      findUnique: vi.fn(async ({ where }: { where: { sessionId: string } }) => (void where, null)),
+      findUnique: m.findRun,
       update: vi.fn(async () => ({})),
     },
     user: { findUnique: vi.fn(async () => ({ orgId: "org-1" })) },
@@ -77,10 +81,10 @@ vi.mock("../repositories/index.js", () => ({
   userRepository: {},
   userAgentConfigRepository: {},
   agentShareRepository: {},
-  agentRunRepository: {},
-  chatMessageRepository: {},
+  agentRunRepository: { finalize: m.finalize, findBySessionId: async () => null },
+  chatMessageRepository: { latestMessageId: async () => null, create: async () => ({}) },
   agentChainWorkflowRepository: {},
-  activeGoalRepository: {},
+  activeGoalRepository: { findActiveByConversation: async () => null },
   experimentRepository: {},
   agentRequestRepository: {},
 }));
@@ -129,7 +133,7 @@ vi.mock("./tools.js", () => ({ buildAvailableToolsCatalog: vi.fn(() => ({})) }))
 vi.mock("../services/storageService.js", () => ({ gcsService: {} }));
 
 
-const { drainNextQueued } = await import("./webhook.js");
+const { drainNextQueued, handleRunResult } = await import("./webhook.js");
 const { drainAgentRunQueues } = await import("../lib/agent-run-queue.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { agentRunConversationId } = await import("../lib/agent-owned-run.js");
@@ -150,9 +154,96 @@ const drain = () =>
   runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" }, () => drainNextQueued(THREAD, "helper"));
 
 beforeEach(() => {
+  m.finalize.mockClear();
+  m.findRun.mockReset();
   Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], waiting: [], dispatched: [], as: [], startAnswer: null });
   // The started run, whose marker the session keeps as its task.
   m.redis.set("claw:data-plane-run:sess-new", JSON.stringify({ runId: "run_1", task: { ref: "r_000000000000000000000001", facts: { chars: 1, tokens: 1, empty: false } } }));
+});
+
+const DONE = { sessionId: "s-a", status: "completed" as const, result: "the answer" };
+const STORED = { ...DONE, result: "⟦ref:r_000000000000000000000004⟧" };
+const finish = () => runAs(
+  { kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" },
+  () => handleRunResult(STORED, DONE),
+);
+const session = {
+  mentionedUserId: "user-a", senderName: "Alice", channelId: "room", channelName: "Room",
+  task: "⟦ref:r_000000000000000000000003⟧", bot: { clawAgentId: "agent" }, spacesAppId: "", spacesAppUserId: "",
+  agentSlug: "helper", agentOrgId: "org-1", conversationId: THREAD, senderId: "user-a", responseMode: "conversation" as const,
+};
+
+const { getSession, setSession, resolveSessionContext, convKey, planContextForOwner } = await import("../lib/session-context.js");
+const index = convKey(THREAD, "helper");
+const row = { conversationId: THREAD, userId: "user-a", orgId: "org-1", agentSlug: "helper", task: "go" };
+
+it("continues a plan with its owner’s context", async () => {
+  const prior = { ...session, senderName: "Alice", senderSpacesUserId: "spaces-a", runApproval: "approval" };
+  await setSession("s-a", prior);
+  const ctx = await resolveSessionContext("s-a");
+  expect(planContextForOwner(ctx, "user-a")).toEqual(prior);
+  expect(planContextForOwner(ctx, "user-b")).toBeNull();
+});
+
+it("backfills a refire from the conversation without looking up a run", async () => {
+  const prior = { ...session, planMessageId: "plan", resultForwardUrl: "https://example.org/result" };
+  await setSession("original", prior);
+  expect(await resolveSessionContext("s-a", THREAD, "helper")).toEqual(prior);
+  expect(await getSession("s-a")).toEqual(prior);
+  expect(await resolveSessionContext("missing", "other", "helper")).toBeNull();
+  expect(m.findRun).not.toHaveBeenCalled();
+});
+
+it.each(["automation", "proactivity"] as const)("forwards the stored %s result", async (triggerSource) => {
+  await setSession("s-a", {
+    ...session, triggerSource, resultForwardUrl: CALLBACK,
+    suppressThreadReply: triggerSource === "proactivity",
+  });
+  await finish();
+  expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "completed", result: expect.stringContaining(DONE.result) }) }]);
+});
+
+it("drains the run queue on a Redis read error", async () => {
+  m.redisDown = true;
+  m.findRun.mockResolvedValueOnce(row);
+  try {
+    await expect(finish()).rejects.toThrow("redis down");
+    expect(m.released).toBe(1);
+  } finally {
+    m.redisDown = false;
+  }
+});
+
+it("drains the run queue when the agent's org can't be looked up", async () => {
+  const { agentOrgId: _org, ...withoutOrg } = session;
+  await setSession("s-a", { ...withoutOrg, agentId: "ag-1" });
+  const { prisma } = await import("../db.js");
+  vi.mocked(prisma.agent.findUnique).mockRejectedValueOnce(new Error("db down"));
+  m.queue = [mention()];
+  await expect(finish()).rejects.toThrow("db down");
+  expect(m.dispatched).toHaveLength(1);
+});
+
+it("delivers nothing for a twin run without its context, and drains its owner's queue", async () => {
+  const { dequeueMessage } = await import("../lib/message-queue.js");
+  m.findRun.mockResolvedValue({ ...row, agentSlug: "digital-twin" });
+  m.queue = [mention()];
+  await finish();
+  expect(m.findRun).toHaveBeenLastCalledWith(expect.objectContaining({
+    where: { sessionId: "s-a", agentSlug: "digital-twin", orgId: "org-1", userId: { in: ["user-a"] } },
+  }));
+  expect(dequeueMessage).toHaveBeenLastCalledWith(THREAD, "digital-twin", "user-a");
+  expect(m.dispatched).toHaveLength(1);
+  expect(m.posted).toEqual([]);
+  expect(m.forwarded).toEqual([]);
+});
+
+it("settles and drains a matching result", async () => {
+  await setSession("s-a", session);
+  m.queue = [mention()];
+  await finish();
+  expect(m.finalize).toHaveBeenCalledWith("s-a", expect.objectContaining({ status: "completed", result: STORED.result }));
+  expect(m.dispatched).toHaveLength(1);
 });
 
 describe("a mention that waited", () => {
@@ -164,7 +255,7 @@ describe("a mention that waited", () => {
     expect(m.dispatched[0]!.who["browser"]).toEqual({ deviceSignature: "dev.p.s", signed: { message: "msg-1", spacesAgent: "spaces-says-helper" } });
     expect(m.released).toBe(0);
     // Redis keeps the run's marker for the task, never a text.
-    expect(JSON.parse(m.redis.get("session:sess-new")!).task).toBe("⟦ref:r_000000000000000000000001⟧");
+    expect((await getSession("sess-new"))?.task).toBe("⟦ref:r_000000000000000000000001⟧");
   });
 
   it("asks its sender to approve it again when the approval ran out, and starts the next one", async () => {
@@ -213,7 +304,7 @@ describe("an agent's own automation that waited", () => {
     await drain();
     expect(m.dispatched[0]!.who).toMatchObject({ userId: "agent", spacesAgent: "spaces-note" });
     expect(m.dispatched[0]!.who).not.toHaveProperty("browser");
-    expect(JSON.parse(m.redis.get("session:sess-new")!).spacesAgent).toBe("spaces-note");
+    expect((await getSession("sess-new"))?.spacesAgent).toBe("spaces-note");
   });
 
   it("is told to its workflow as failed, not started in the thread, when it names no conversation of its own", async () => {

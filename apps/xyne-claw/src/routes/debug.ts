@@ -999,7 +999,6 @@ router.get("/internal/sessions/:convId/debug", requireClawAuthOrRuntime, async (
       success: true,
       data: {
         conversationId: convId,
-        debugDir: primaryDebugDir,
         debugSession,
         debugEvents,
         runs,

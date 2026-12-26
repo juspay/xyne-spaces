@@ -56,7 +56,7 @@ async function resolveTicketIdForAttachmentEntity(
  * workspace check only, preserving existing in-workspace access.
  */
 export async function assertAttachmentAccess(
-  attachment: DbMessageAttachment,
+  attachment: Pick<DbMessageAttachment, 'id' | 'workspaceId' | 'createdBy' | 'entityType' | 'entityId' | 'conversationId'>,
   userId: string,
   workspaceId?: string,
 ): Promise<AttachmentAccessResult> {
@@ -167,11 +167,16 @@ export async function assertAttachmentAccess(
   }
 
   // 6) Conversation-backed (chat/DM/transcript) attachments — must participate.
-  if (attachment.conversationId) {
-    const conversation = await repositories.conversations.findById(attachment.conversationId);
+  let conversationId = attachment.conversationId;
+  if (!conversationId && attachment.entityType === AttachmentEntityType.CHAT) {
+    conversationId = await repositories.messages.getConversationIdByMessageId(attachment.entityId);
+    if (!conversationId) return { ok: false, status: 404, body: { error: 'Attachment not found' } };
+  }
+  if (conversationId) {
+    const conversation = await repositories.conversations.findById(conversationId);
     if (!conversation) {
       logger.warn('Attachment access denied: conversation not found', {
-        conversationId: attachment.conversationId,
+        conversationId,
         attachmentId: attachment.id,
         userId,
       });

@@ -33,10 +33,13 @@ vi.mock("../repositories/index.js", () => m.stub({
   agentRequestRepository: { findById: vi.fn(async () => m.request), claimPendingClone: m.claim },
   agentRepository: { findById: vi.fn(async () => m.agent) },
 }));
-vi.mock("../middleware/agent-acl.js", () => m.stub({ isAgentAdmin: vi.fn(async (userId: string) => m.admins.has(userId)) }));
+vi.mock("../middleware/agent-acl.js", () => m.stub({
+  getRequesterId: (req: { headers: Record<string, string> }) => req.headers["x-user-id"],
+  isAgentAdmin: vi.fn(async (userId: string) => m.admins.has(userId)),
+}));
 for (const path of [
   "../acl/guard.js", "../acl/policies/agent-run.js", "../acl/policies/agent.js", "../acl/policies/org.js", "../acl/policies/spaces-target.js",
-  "../agent-proactivity/card.js", "../agent-proactivity/config.js", "../awakening/lifecycle.js", "../config.js", "../crypto.js", "../db.js",
+  "../agent-proactivity/card.js", "../agent-proactivity/config.js", "../awakening/lifecycle.js", "../config.js", "../crypto.js",
   "../lib/admin-org-scope.js", "../lib/agent-config-validation.js", "../lib/agent-draft-card.js", "../lib/agent-grants.js",
   "../lib/agent-run-health.js", "../lib/claude-creds.js", "../lib/claude-models-credential.js", "../lib/codex-creds.js",
   "../lib/http.js", "../lib/llm-endpoints.js", "../lib/local-harness.js", "../lib/mcp-connection-relay.js",
@@ -52,7 +55,15 @@ for (const path of [
 vi.doMock("../lib/data-plane.js", () => m.stub({ storeText: m.store }));
 vi.doMock("../lib/audit.js", () => m.stub({ writeAuditLog: m.audit }));
 
-const { resolveCloneRequest } = await import("./agents.js");
+const upsert = vi.fn(async ({ create }: { create: Record<string, unknown> }) => create);
+vi.doMock("../db.js", () => ({
+  prisma: {
+    agent: { findUnique: async () => ({ id: "callee", ownerUserId: "user-a" }) },
+    agentDelegationGrant: { findUnique: async () => ({ status: "pending" }), upsert },
+  },
+}));
+
+const { agentsRouter, resolveCloneRequest } = await import("./agents.js");
 const { runAs } = await import("../acl/principal.js");
 
 const person = (userId: string, ids: string[], orgId = "org-1") => ({ kind: "user" as const, userId, ids, orgId });
@@ -94,5 +105,21 @@ describe("resolveCloneRequest", () => {
     await runAs(person("user-a", ["user-a", "spaces-alias-a"]), () => resolveCloneRequest("req-1", "user-a", "reject"));
     expect(m.store).not.toHaveBeenCalled();
     expect(m.claim).toHaveBeenCalledWith("req-1", "rejected", "user-a", null);
+  });
+});
+
+describe("delegation grant approval", () => {
+  it.each([
+    ["user-a", ["user-a", "spaces-alias-a"], "spaces-alias-a", "approved"],
+    ["user-b", ["user-b"], "user-a", "pending"],
+    ["user-a", ["user-a"], "user-b", "pending"],
+  ] as const)("checks both agent owners for requester %s with ids %j", async (userId, ids, ownerUserId, status) => {
+    const route = agentsRouter.stack.find((layer) => layer.route?.path === "/:slug/delegation-grants" && layer.route.stack.some((handler) => handler.method === "post"));
+    const post = route!.route!.stack.at(-1)!.handle;
+    const req = { agentContext: { agent: { ...m.agent, ownerUserId } }, headers: { "x-user-id": userId }, body: { calleeSlug: "callee", requestReason: "Share work" } };
+    const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+    await runAs(person(userId, [...ids]), () => post(req as never, res as never, vi.fn()));
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ status }) }));
   });
 });

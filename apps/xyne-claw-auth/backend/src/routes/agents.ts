@@ -74,6 +74,7 @@ import { agentRunDetail, agentRunHealth, closeLostRuns } from "../lib/agent-run-
 import { guard, type Check } from "../acl/guard.js";
 import { currentPrincipal, isPersonInOrg, isSelf, principalOf } from "../acl/principal.js";
 import { edit, see } from "../acl/policies/agent.js";
+import { canRead as canReadSkill } from "../acl/policies/skill.js";
 import { agentView } from "../acl/policies/agent-run.js";
 import { agentAdmin, member } from "../acl/policies/org.js";
 import { workspace } from "../acl/policies/spaces-target.js";
@@ -102,6 +103,18 @@ const ownRequest: Check = async (p, id) =>
 
 function logAgentScopedMiss(req: Request, routeName: string, slug: string | undefined, orgId?: string | null): void {
   log.warn(`[${routeName}] agent org-scoped miss slug=${slug ?? "none"} orgId=${orgId ?? getOrgId(req) ?? "none"} userId=${getRequesterId(req) ?? "none"}`);
+}
+
+type AttachedSkill = Parameters<typeof canReadSkill>[1] & { content: string; files?: unknown };
+
+/** Agent viewers can list attached skills. Each skill controls access to its contents. */
+function skillsForViewer(req: Request, skills: { skill: AttachedSkill }[]) {
+  const p = principalOf(req)!;
+  return Promise.all(skills.map(async (row) => {
+    if (await canReadSkill(p, row.skill)) return row;
+    const { content: _content, files: _files, ...summary } = row.skill;
+    return { ...row, skill: summary };
+  }));
 }
 
 /**
@@ -433,7 +446,7 @@ router.get("/", guard({ who: ["user"], check: member }), asyncHandler(async (req
   const orgNames = adminScope.allOrgs ? await getOrgNameMap(agents.map((a) => a.orgId)) : new Map();
 
   const view = req.query["view"] === "full" ? "full" : "light";
-  const sanitized = agents.map((a: typeof agents[number]) => {
+  const sanitized = await Promise.all(agents.map(async (a: typeof agents[number]) => {
     if (view === "light") {
       return {
         ...lightAgentProjection(a as unknown as Record<string, unknown>, adminScope.allOrgs ? orgNames : undefined),
@@ -441,9 +454,9 @@ router.get("/", guard({ who: ["user"], check: member }), asyncHandler(async (req
         ...(scopeUserId ? { ownedByScopeUser: !!a.ownerUserId && visibilityUserIds.includes(a.ownerUserId) } : {}),
       };
     }
-    const row = sanitizeAgent(a as unknown as Record<string, unknown>);
+    const row = sanitizeAgent({ ...a, skills: await skillsForViewer(req, a.skills) });
     return adminScope.allOrgs ? { ...row, ...withOrgLabel({ orgId: a.orgId }, orgNames) } : row;
-  });
+  }));
 
   ok(res, sanitized);
 }));
@@ -594,12 +607,11 @@ router.get("/:slug", guard({ who: ["user"], params: { slug: see } }), asyncHandl
     throw notFound("Agent not found");
   }
 
-  const record = agent as unknown as Record<string, unknown>;
   // The guard let only those who may see it through (acl/policies/agent.ts see). Its owner edits
   // it (the row says so); anyone else as acl/policies/agent.ts edit decides.
   const p = principalOf(req)!;
   const canEdit = isSelf(p, agent.ownerUserId) || (await edit(p, req.params.slug));
-  ok(res, { ...sanitizeAgent(record), canEdit });
+  ok(res, { ...sanitizeAgent(agent), skills: await skillsForViewer(req, agent.skills), canEdit });
 }));
 
 router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
@@ -1423,7 +1435,8 @@ router.post(
       // decision 2026-07-14): delegation exercises the callee's provider
       // credentials/quota, so the callee owner is always consulted, even for
       // grants created by org admins.
-      const autoApprove = !!caller.ownerUserId && caller.ownerUserId === callee.ownerUserId;
+      const requester = principalOf(req);
+      const autoApprove = isSelf(requester, caller.ownerUserId) && isSelf(requester, callee.ownerUserId);
       if (!autoApprove && reason.length < 3) {
         res.status(400).json({ success: false, error: "requestReason is required when delegating to an agent owned by someone else" });
         return;
@@ -3173,7 +3186,7 @@ router.get("/:slug/skills", guard({ who: ["user"], params: { slug: see } }), asy
       return;
     }
     const skills = await agentRepository.listSkills(agent.id);
-    res.json({ success: true, data: skills });
+    res.json({ success: true, data: await skillsForViewer(req, skills) });
   } catch (err) {
     log.error("[agents] list skills error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });

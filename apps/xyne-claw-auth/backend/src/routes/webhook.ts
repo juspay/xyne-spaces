@@ -71,6 +71,7 @@ import {
   type QueuedMessage,
 } from "../lib/message-queue.js";
 import { createTraceId, createLogger } from "../logger.js";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent, type SpacesEvent } from "../lib/spaces-delegation.js";
@@ -3294,8 +3295,8 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   // logical run id. Capture the root returned by recovery settlement and use
   // it only for the external callback identity.
   let externalCallbackSessionId = sessionId;
-  let resultConversationId = payload.conversationId ?? "";
-  let resultAgentSlug = payload.agentSlug ?? "";
+  let resultConversationId = "";
+  let resultAgentSlug = "";
   // Per-user twin FIFO scope for the finalizer's drain. MUST be declared at THIS
   // scope (not inside the try) so the approval-mode early return — the twin case —
   // still drains the right owner's queue in the finally. Empty for non-twin.
@@ -3312,20 +3313,36 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       }
     }
 
-    let ctx = await resolveResultContext(sessionId);
-    if (!ctx) {
-      // Nothing of this run's to settle: never drain or release a queue the body named.
-      resultConversationId = "";
-      resultAgentSlug = "";
+    // Without a context, the run's own row names the queue to drain below.
+    const queueFromRow = async (where: Prisma.AgentRunWhereUniqueInput) => {
+      const run = await prisma.agentRun.findUnique({
+        where,
+        select: { conversationId: true, agentSlug: true, userId: true },
+      }).catch(() => null);
+      resultConversationId = run?.conversationId ?? "";
+      resultAgentSlug = run?.agentSlug ?? "";
+      if (resultAgentSlug === "digital-twin") resultUserScope = run?.userId ?? "";
+    };
+    const resolved = await resolveResultContext(sessionId).catch(async (error) => {
+      await queueFromRow({ sessionId });
+      throw error;
+    });
+    if (resolved) {
+      resultConversationId = resolved.conversationId ?? "";
+      resultAgentSlug = resolved.agentSlug ?? "";
+      // Twin runs are drained per-owner (mentionedUserId = the twin owner). Only
+      // digital-twin uses a user-scoped queue; everything else stays unscoped.
+      resultUserScope = resolved.agentSlug === "digital-twin" ? (resolved.mentionedUserId ?? "") : "";
+      dedupReleaseConversationId = resolved.conversationId ?? "";
+      dedupReleaseAgentSlug = resolved.agentSlug ?? "";
+    } else {
+      // A twin run without its context delivers nothing, but its queue goes on.
+      const p = currentPrincipal();
+      if (p?.kind === "run" && p.sessionId === sessionId && p.orgId) {
+        await queueFromRow({ sessionId, agentSlug: "digital-twin", orgId: p.orgId, userId: { in: [...p.ids] } });
+      }
     }
-    ctx = await ensureSessionContextOrg(ctx, sessionId);
-    resultConversationId = ctx?.conversationId ?? resultConversationId;
-    resultAgentSlug = ctx?.agentSlug ?? resultAgentSlug;
-    // Twin runs are drained per-owner (mentionedUserId = the twin owner). Only
-    // digital-twin uses a user-scoped queue; everything else stays unscoped.
-    resultUserScope = ctx?.agentSlug === "digital-twin" ? (ctx?.mentionedUserId ?? "") : "";
-    dedupReleaseConversationId = ctx?.conversationId ?? "";
-    dedupReleaseAgentSlug = ctx?.agentSlug ?? "";
+    const ctx = await ensureSessionContextOrg(resolved, sessionId);
 
   // ── Digital Twin mention flow (approval) ───────────────────────────────────
   // The run delivered a STRUCTURED proposal via the mandatory twin_deliver tool.
@@ -3861,8 +3878,8 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   // cancelled run too — those are exactly the ones that die mid-step.
   await reconcileStalePlanTodos(
     sessionId,
-    ctx?.conversationId ?? payload.conversationId ?? null,
-    ctx?.agentSlug ?? payload.agentSlug ?? null,
+    ctx?.conversationId ?? null,
+    ctx?.agentSlug ?? null,
   ).catch((err) =>
     clog.warn(
       "[webhook/result] plan todo reconcile failed (non-fatal):",
@@ -5462,8 +5479,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     // config.suggestGoal=true. Renders a one-button FlowUI card — tapping
     // hits /claw/api/v1/flow/action with actionType="start-goal" which
     // dispatches the same flow as a user typing /goal <condition>.
-    // Condition rides in flowJSON.data (not the rendered rationale) so
-    // multi-paragraph goals don't bloat the user-visible message. The card
+    // The card shows the signed condition in a scrollable section and
     // collapses to a confirmation line after tap via replaceFlowCardWithText.
     // No card to start a /goal while it is paused.
     const goalSuggestion = G4_PAUSED ? undefined : payload.pendingGoalSuggestion;

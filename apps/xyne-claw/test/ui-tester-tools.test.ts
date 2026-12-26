@@ -4,9 +4,11 @@ const files = new Map<string, Buffer>();
 const run = vi.fn();
 let session: unknown = undefined;
 const xorMock = vi.fn();
+const readOnlyGuard = vi.fn();
 
 vi.mock("xyne-claw-shared", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  readOnlyGuard,
   buildSandboxStoreKey: (u?: string, c?: string, a?: string) => (u && c ? `${c}_${a}` : undefined),
   sandboxConversationIdFromMeta: (m?: Record<string, string>) => m?.["conversationId"],
   getSandboxSession: (key: string) => (key === "conv-1_architect" ? session : undefined),
@@ -45,6 +47,13 @@ beforeEach(() => {
 describe("ui-tester tools", () => {
   it("are tagged for the ui-tester subagent", () => {
     for (const t of buildUiTesterTools(meta)) expect((t as unknown as { source: string }).source).toBe(UI_TESTER_SOURCE);
+  });
+
+  it("leaves a read-only sandbox untouched", async () => {
+    readOnlyGuard.mockReturnValueOnce("Error: read-only");
+    expect(await exec("ui-test-variations", { spec })).toBe("Error: read-only");
+    expect(run).not.toHaveBeenCalled();
+    expect(files.size).toBe(0);
   });
 
   it("validates the spec before touching the sandbox", async () => {
@@ -115,6 +124,24 @@ describe("ui-tester tools", () => {
     expect(report).toContain('- PASS a "Footer page 1"');
   });
 
+  it("quotes source paths as single arguments for directory lookup and endpoint discovery", async () => {
+    const suffix = "apps/team's $ui/frontend/src";
+    run.mockImplementation(async (cmd: string) => {
+      if (cmd.startsWith("test -d")) return { stdout: "no" };
+      if (cmd.startsWith("find /")) return { stdout: `/repo/${suffix}` };
+      files.set("/tmp/ui-tester/src/out/summary.json", Buffer.from(JSON.stringify({
+        results: [{ id: "probe", audit: {}, unmatchedRequests: ["GET /api/x"] }],
+      })));
+      return { stdout: JSON.stringify({ ok: true }), exitCode: 0 };
+    });
+    await exec("ui-test-variations", { spec: { ...spec, sourceDir: `/local/${suffix}` }, runName: "src", visual: false });
+    const commands = run.mock.calls.map(([cmd]) => cmd).join("\n");
+    const quoted = "apps/team'\\''s $ui/frontend/src";
+    expect(commands).toContain(`test -d '/local/${quoted}'`);
+    expect(commands).toContain(`-path '*/${quoted}'`);
+    expect(commands).toContain(`endpoints.cjs '/repo/${quoted}'`);
+  });
+
   it("resolves a non-sandbox sourceDir to the same directory inside the sandbox", async () => {
     run.mockImplementation(async (cmd: string) => {
       if (cmd.startsWith("mkdir")) return { stdout: "", exitCode: 0 };
@@ -128,7 +155,7 @@ describe("ui-tester tools", () => {
     const report = await exec("ui-test-variations", { spec: { ...spec, sourceDir: "/app/xyne-claw/data/workspaces/s1/apps/xyne-claw-auth/frontend/src" }, runName: "src", visual: false });
     expect(report).toContain("used /home/user/repo/apps/xyne-claw-auth/frontend/src");
     expect(report).toContain("Theme storage keys found in the source (set spec.themeStorageKey): xyne-theme");
-    expect(run.mock.calls.some(([c]: [string]) => c.includes("endpoints.cjs") && c.includes("/home/user/repo/apps/xyne-claw-auth/frontend/src"))).toBe(true);
+    expect(run.mock.calls.some(([cmd]) => cmd.includes("endpoints.cjs '/home/user/repo/apps/xyne-claw-auth/frontend/src'"))).toBe(true);
   });
 
   it("surfaces a harness failure instead of a report", async () => {
