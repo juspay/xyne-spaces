@@ -372,6 +372,11 @@ export async function orgSandboxProfiles(orgId: string): Promise<z.infer<typeof 
   return (await call("/v1/orgs/sandbox-profiles", { org: orgId }, SandboxProfiles, {}, PROFILES_TIMEOUT_MS)).profiles;
 }
 
+/** Take back the address approved for an org's connector (its type, as mcp-connector-approve names it). Fine when there is none. */
+export async function forgetConnectorAddress(org: string, server: string): Promise<void> {
+  await call("/v1/connectors/forget-address", { org, server }, z.object({ ok: z.literal(true) }));
+}
+
 const PasskeyList = z.object({ passkeys: z.array(z.unknown()) });
 
 /** Whether the user has a passkey at the data plane; undefined when that can't be told. */

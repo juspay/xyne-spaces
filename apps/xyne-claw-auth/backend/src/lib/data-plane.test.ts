@@ -70,7 +70,7 @@ const fakeDb = new Proxy({} as Record<string, unknown>, { get: (_t, k: string) =
 vi.mock("../db.js", () => ({ prisma: fakeDb, asSealedImport: (fn: () => unknown) => fn() }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { textTarget, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers } = await import("./data-plane.js");
+const { textTarget, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers, forgetConnectorAddress } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -126,7 +126,7 @@ function fakePlane(status = 200) {
         });
       }
       if (path === "/v1/runs/title") return json({ made: titleMade });
-      if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials") return json({ ok: true });
+      if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials" || path === "/v1/connectors/forget-address") return json({ ok: true });
       if (path === "/v1/runs/reissue") return json({ runId: body["runId"], claimTicket: "ticket-2", expiresAt: 2 });
       if (path.startsWith("/v1/texts/")) return json(onTexts(path, body));
       if (path === "/v1/mcp/execute") return json({ result: { isError: true, httpStatus: 404, facts: { id: "t1" } } });
@@ -257,6 +257,21 @@ describe("claimTicketFor", () => {
     await prepareDataPlaneRun({ sessionId: "sess-1", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() });
     expect(await claimTicketFor("sess-1")).toMatchObject({ runId: "run_1", claimTicket: "ticket-2", expiresAt: 2, platformCredentialRef: "platform", task: { facts: { chars: 1 } } });
     await expect(claimTicketFor("unknown")).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("forgetConnectorAddress", () => {
+  it("names the org and the connector, as claw-auth alone", async () => {
+    calls = [];
+    fakePlane();
+    await forgetConnectorAddress("org-1", "acme-crm");
+    expect(calls).toEqual([{
+      path: "/v1/connectors/forget-address",
+      headers: { "content-type": "application/json", "x-service-assertion": "xyne-claw-data-plane POST /v1/connectors/forget-address" },
+      body: { org: "org-1", server: "acme-crm" },
+    }]);
+    fakePlane(503);
+    await expect(forgetConnectorAddress("org-1", "acme-crm")).rejects.toMatchObject({ status: 503 });
   });
 });
 

@@ -11,11 +11,13 @@
  *   DELETE /:id                         a custom connector: its owner or an org admin
  *
  * A custom connector is created "pending" and runs for no one until an admin of its org approves
- * it; any edit puts it back to "pending". Built-in rows can't be created, edited or deleted here.
+ * it; any edit puts it back to "pending". An edit, a rejection and a delete first take the approved
+ * address back at the data plane, and change nothing when that fails. Built-in rows can't be
+ * created, edited or deleted here.
  */
 import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, errMsg, HttpError } from "../lib/http.js";
 import { prisma } from "../db.js";
 import type { CredentialField } from "../mcp/types.js";
 import { getCredentialFieldsByServerType } from "../mcp/connector-definitions.js";
@@ -29,9 +31,20 @@ import { isOAuthConnector } from "./oauth-token.js";
 import { isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
+import { forgetConnectorAddress } from "../lib/data-plane.js";
+import { createLogger } from "../logger.js";
 import { connectorApprovalTarget } from "xyne-claw-shared/mcp/connector-address";
 
+const log = createLogger("servers");
 const router = Router();
+
+/** Before a custom connector's row changes: its approved address is taken back, or nothing changes. */
+async function takeBackAddress(orgId: string, type: string): Promise<void> {
+  await forgetConnectorAddress(orgId, type).catch((err: unknown) => {
+    log.warn(`[servers] address of ${type} in org=${orgId} not taken back: ${errMsg(err)}`);
+    throw new HttpError(503, "The connector's approval couldn't be taken back, so nothing was changed. Try again in a moment.");
+  });
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -213,6 +226,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
   if (existing.custom.ownerUserId !== requesterId && !(await isOrgAdmin(requesterId, orgId))) {
     throw forbidden("Only the connector's author or an org admin can edit it");
   }
+  await takeBackAddress(orgId, existing.type);
   const server = await prisma.mcpServer.update({
     where: { id: existing.id },
     data: { ...registry, custom: { update: { ...sent, ...review } } },
@@ -315,6 +329,7 @@ router.post("/publish-requests/:id/approve", guard({ who: ["user"], params: { id
 router.post("/publish-requests/:id/reject", guard({ who: ["user"], params: { id: connector.custom }, check: org.admin }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { requesterId, orgId, server } = await reviewable(req);
   const { note } = req.body as { note?: string };
+  await takeBackAddress(orgId, server.type);
   const updated = await prisma.mcpServer.update({
     where: { id: server.id },
     data: { custom: { update: { status: "rejected", reviewedByUserId: requesterId, reviewedAt: new Date(), reviewNote: typeof note === "string" ? note : null } } },
@@ -332,6 +347,7 @@ router.post("/publish-requests/:id/reject", guard({ who: ["user"], params: { id:
 router.delete("/:id", guard({ who: ["user"], params: { id: connector.customEdit } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { requesterId, orgId } = requesterInOrg(req);
   const server = await customInOrg(req.params.id, orgId);
+  await takeBackAddress(orgId, server.type);
   await prisma.mcpServer.delete({ where: { id: server.id } });
   // The definition as it was, so a deleted connector can be restored from the audit log.
   await writeAuditLog({
