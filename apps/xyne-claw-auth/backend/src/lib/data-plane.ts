@@ -183,7 +183,7 @@ class NotConfiguredError extends Error {
   override name = "NotConfiguredError";
 }
 
-const notConfigured = (setting: string): DataPlaneError =>
+export const notConfigured = (setting: string): DataPlaneError =>
   new DataPlaneError(503, `${setting} not configured`, undefined, { cause: new NotConfiguredError(setting) });
 
 /**
