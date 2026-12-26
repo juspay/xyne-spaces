@@ -15,6 +15,7 @@ const s = vi.hoisted(() => ({
   objects: new Map<string, { data: Buffer; updated: Date }>(),
   listFails: false,
   markFails: false,
+  onMark: undefined as (() => void) | undefined,
   stuck: undefined as string | undefined,
   onUpload: undefined as (() => Promise<void> | void) | undefined,
   onDownload: undefined as (() => Promise<void> | void) | undefined,
@@ -29,7 +30,7 @@ vi.mock("@xyne/storage", async (original) => ({
       if ((s.listFails && prefix.startsWith("claw-sessions/")) || (s.markFails && prefix.startsWith("claw-cleared-sessions/"))) throw new Error("socket hang up");
       return [...s.objects].filter(([k]) => k.startsWith(prefix)).map(([name, o]) => ({ name, size: o.data.length, updated: o.updated }));
     },
-    uploadFileV2: async (data: Buffer, o: { path: string }) => void s.objects.set(o.path, { data, updated: new Date() }),
+    uploadFileV2: async (data: Buffer, o: { path: string }) => (s.onMark?.(), void s.objects.set(o.path, { data, updated: new Date() })),
     // Like the S3 one, it can end without having deleted.
     deleteFile: async (name: string) => (s.onDelete?.(), { deleted: name !== s.stuck && s.objects.delete(name) }),
     uploadStreamToPath: async (stream: Readable, o: { path: string }) => {
@@ -74,7 +75,7 @@ beforeEach(() => {
   s.objects.clear();
   s.listFails = s.markFails = false;
   s.stuck = undefined;
-  s.onUpload = s.onDownload = s.onDelete = s.onList = undefined;
+  s.onUpload = s.onDownload = s.onDelete = s.onList = s.onMark = undefined;
 });
 
 describe("cleanup", () => {
@@ -283,6 +284,42 @@ describe("a cleared session", () => {
     expect([saved("conv-begun"), saved("conv-begun", NEW)]).toEqual([null, "new turn"]);
   });
 
+  it("keeps a new session from a pod whose clock is a little behind", async () => {
+    archive("conv-behind", "turn 1", HOUR);
+    const behind = named(1000);
+    archive("conv-behind", "new turn", 0, behind);
+    await store.deleteSession("conv-behind");
+    expect([saved("conv-behind"), saved("conv-behind", behind)]).toEqual([null, "new turn"]);
+  });
+
+  it("is marked before its folder goes, and is left as it was when it can't be marked", async () => {
+    write("conv-first", "turn 1 + 2", HOUR);
+    archive("conv-first", "turn 1", 2 * HOUR);
+    s.onMark = () => {
+      expect(local("conv-first")).toBe("turn 1 + 2");
+      throw new Error("socket hang up");
+    };
+    await expect(store.deleteSession("conv-first")).rejects.toThrow("could not be marked");
+    expect([local("conv-first"), saved("conv-first")]).toEqual(["turn 1 + 2", "turn 1"]);
+    expect(await store.ensureFreshSession("conv-first")).toBe("local-fresh");
+    s.onMark = undefined;
+    await store.deleteSession("conv-first");
+    expect([local("conv-first"), saved("conv-first")]).toEqual([null, null]);
+  });
+
+  it("doesn't hide a newer archive when another call takes it out of the copy", async () => {
+    mark("conv-other", 60 * HOUR);
+    const since = named(50 * HOUR);
+    write("conv-other", "new turn", 48 * HOUR, since);
+    write("conv-other", "turn 1", 0);
+    archive("conv-other", "new turn + 2", 47 * HOUR, since);
+    s.onList = (prefix) => {
+      if (prefix.startsWith("claw-cleared-sessions/")) rmSync(path.join(store.sessionDir("conv-other"), T), { force: true });
+    };
+    expect(await store.ensureFreshSession("conv-other")).toBe("restored-stale");
+    expect(local("conv-other", since)).toBe("new turn + 2");
+  });
+
   it("doesn't make what is left beside it look newer than the archive", async () => {
     mark("conv-mixed", 60 * HOUR);
     const since = named(50 * HOUR);
@@ -419,6 +456,12 @@ describe("a cleared session", () => {
     await expect(store.deleteSession("conv-stuck")).rejects.toThrow("not fully deleted");
     // What is left is not used again meanwhile.
     expect(await store.ensureFreshSession("conv-stuck")).toBe("fresh-start");
+    s.stuck = undefined;
+    // Nor a file saved just before the clear, when it is that one that stays.
+    archive("conv-stuck", "its result", 1000, "tool-output.txt");
+    s.stuck = "claw-sessions/conv-stuck/tool-output.txt";
+    await expect(store.deleteSession("conv-stuck")).rejects.toThrow("not fully deleted");
+    expect(await store.sessionExistsAnywhere("conv-stuck")).toBe(false);
     s.stuck = undefined;
     await store.deleteSession("conv-stuck");
     expect([saved("conv-stuck"), cleared("conv-stuck")]).toEqual([null, true]);

@@ -198,10 +198,14 @@ export async function salvageDebugRuns(sessionDirPath: string): Promise<number> 
  *  a poisoned thread (prod 2026-08-24: an unsupported image block kept 400-ing
  *  every provider through `/clear` because the archive was re-restored).
  *  What was there before then isn't used again from any copy (session-cleared.ts).
- *  Throws when the archive isn't gone or the mark isn't set: the session may then still come back. */
+ *  Throws when the session could not be marked, and is then as it was, or when something of the
+ *  archive is left, which isn't used again. */
 export async function deleteSession(conversationId: string): Promise<void> {
   const clearedAt = new Date(); // a run that starts while this goes on is from after it
-  // First, so that a run starting while the archive goes makes its own folder and keeps it.
+  // Marked first: without the mark nothing is touched, and with it no pod uses its copy or what is
+  // left of the archive, whatever fails below.
+  if (!(await gcsMarkSessionCleared(conversationId, clearedAt))) throw new Error(`session ${conversationId} could not be marked as cleared`);
+  // Before the archive, so that a run starting while that goes makes its own folder and keeps it.
   // Moved aside, because a file written into it meanwhile would make the delete fail.
   const dir = sessionDir(conversationId);
   const doomed = `${dir}.stale-${Date.now()}`;
@@ -209,8 +213,7 @@ export async function deleteSession(conversationId: string): Promise<void> {
     if (err.code !== "ENOENT") throw err;
   });
   await rm(doomed, { recursive: true, force: true }).catch(() => {}); // the sweep deletes what is left
-  // Marked before the archive goes: from then on no pod uses what is left of it, or its own copy.
-  const done = (await gcsMarkSessionCleared(conversationId, clearedAt)) && (await gcsDeleteSession(conversationId, clearedAt)) !== "failed";
+  const done = (await gcsDeleteSession(conversationId, clearedAt)) !== "failed";
   // Debug runs live under their OWN GCS prefix, not inside the session archive,
   // so clearing a session used to leave its traces behind indefinitely.
   try {
@@ -707,11 +710,14 @@ export async function ensureFreshSession(conversationId: string): Promise<Sessio
     // Cleared on another pod since: there is no local copy.
     if (await copyCleared(sessionDir(conversationId), clearedAt)) {
       const doomed = `${sessionDir(conversationId)}.stale-${Date.now()}`;
-      await rename(sessionDir(conversationId), doomed);
+      await rename(sessionDir(conversationId), doomed).catch((err: NodeJS.ErrnoException) => {
+        if (err.code !== "ENOENT") throw err; // a /clear here has just moved it
+      });
       await rm(doomed, { recursive: true, force: true }).catch(() => {}); // the sweep deletes what is left
       localAt = 0;
-    } else if (await dropClearedTranscripts(sessionDir(conversationId), clearedAt)) {
-      localAt = await localSessionUpdatedAt(conversationId); // as old as what is left
+    } else if (clearedAt) {
+      await dropClearedTranscripts(sessionDir(conversationId), clearedAt);
+      localAt = await localSessionUpdatedAt(conversationId); // as old as what is left, whoever took the others out
     }
   }
   if (localAt === null) {
@@ -935,7 +941,10 @@ export async function dropClearedCopy(conversationId: string): Promise<boolean> 
   const transcript = await currentTranscript(dir);
   const clearedAt = await gcsSessionClearedAt(conversationId);
   if (!(await copyCleared(dir, clearedAt))) {
-    if (isActiveSessionOrBareSpillDir(conversationId)) return !(clearedAt && transcript && fromBeforeClear(transcript, Date.now(), clearedAt));
+    if (isActiveSessionOrBareSpillDir(conversationId)) {
+      const now = await currentTranscript(dir); // a run here may have replaced it meanwhile
+      return !(clearedAt && now && fromBeforeClear(now, Date.now(), clearedAt));
+    }
     await dropClearedTranscripts(dir, clearedAt);
     return true;
   }
@@ -961,17 +970,14 @@ async function copyCleared(dir: string, clearedAt: number | null): Promise<boole
   return files.length > 0 && keptAfterClear(files, clearedAt).length === 0;
 }
 
-/** Delete the transcripts of `dir` from before `clearedAt` that lie beside a newer one, so that none is taken for the current one. Whether there were any. */
-async function dropClearedTranscripts(dir: string, clearedAt: number | null): Promise<boolean> {
-  if (!clearedAt) return false;
-  let any = false;
+/** Delete the transcripts of `dir` from before `clearedAt` that lie beside a newer one, so that none is taken for the current one. */
+async function dropClearedTranscripts(dir: string, clearedAt: number | null): Promise<void> {
+  if (!clearedAt) return;
   for (const f of await listSessionFiles(dir).catch(() => [])) {
     if (f.path.endsWith(SEALED_SESSION_EXT) && fromBeforeClear(f.path, f.mtimeMs, clearedAt)) {
       await rm(f.absPath, { force: true });
-      any = true;
     }
   }
-  return any;
 }
 
 /** Throws when that can't be said: storage doesn't answer, or a run here still holds a copy from before a clear. */
@@ -1042,7 +1048,11 @@ export async function branchSession(
     // Made aside, and put in place only once it is whole.
     const staging = `${targetDir}.resealing-${randomUUID().slice(0, 8)}`;
     try {
+      // A run that holds the source may not have taken its cleared transcripts out yet.
+      const clearedAt = await gcsSessionClearedAt(sourceConversationId);
+      if (clearedAt === null) throw new Error("can't tell whether the source was cleared");
       await cp(sourceDir, staging, { recursive: true });
+      await dropClearedTranscripts(staging, clearedAt);
       // Named as new: the target may have been cleared after the source's transcript was created.
       const transcript = await currentTranscript(sourceDir);
       if (transcript) await rename(path.join(staging, path.basename(transcript)), newTranscriptPath(staging, randomUUID()));

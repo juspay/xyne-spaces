@@ -2,7 +2,7 @@
 import { SEALED_SESSION_EXT } from "./sealed-session.js";
 
 /** Pods' clocks differ a little: a file from this shortly before the clear counts as from after it. */
-export const CLOCK_SKEW_MS = 2_000;
+const CLOCK_SKEW_MS = 2_000;
 
 /** When a transcript was created, from its name (sealed-session.ts newTranscriptPath); undefined for another file. */
 function transcriptCreatedAt(file: string): number | undefined {

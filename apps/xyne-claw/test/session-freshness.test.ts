@@ -55,7 +55,7 @@ describe("ensureFreshSession", () => {
     storage.archive = "failed";
     await expect(deleteSession(id)).rejects.toThrow("not fully deleted");
     Object.assign(storage, { archive: "deleted", marked: false });
-    await expect(deleteSession(id)).rejects.toThrow("not fully deleted");
+    await expect(deleteSession(id)).rejects.toThrow("could not be marked");
     // Without storage there is only the local copy.
     Object.assign(storage, { archive: "disabled", marked: true });
     writeSessionFile(id, "session.jsonl", "{}");

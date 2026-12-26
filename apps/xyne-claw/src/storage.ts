@@ -31,7 +31,8 @@ import {
 import { GCS, STORAGE } from "./config.js";
 import { indexPrefixFor } from "./debug/keys.js";
 import { createLogger } from "./logger.js";
-import { CLOCK_SKEW_MS, keptAfterClear } from "./session-cleared.js";
+import { SEALED_SESSION_EXT } from "./sealed-session.js";
+import { keptAfterClear } from "./session-cleared.js";
 import { metric } from "./metrics.js";
 
 const log = createLogger("gcs");
@@ -669,26 +670,31 @@ export async function gcsDeleteSession(conversationId: string, clearedAt: Date):
   try {
     const list = async () => (await client.listFiles(prefix)).filter((f) => f.name.slice(prefix.length));
     const found = await list();
-    // Here a file from just before the clear goes too, so the allowance for clocks is taken off.
     const since = new Set(
       keptAfterClear(
         found.map((f) => ({ path: f.name.slice(prefix.length), updatedMs: f.updated?.getTime() || 0, name: f.name })),
-        clearedAt.getTime() + CLOCK_SKEW_MS,
+        clearedAt.getTime(),
       ).map((f) => f.name),
     );
     const targets = found.filter((f) => !since.has(f.name));
-    for (const f of targets) {
-      try {
-        await client.deleteFile(f.name);
-      } catch (err) {
-        // Keep going so one stuck object doesn't strand the rest of the archive.
-        log.warn(`[gcs] session object delete failed ${f.name}:`, err instanceof Error ? err.message : String(err));
+    const remove = async (files: typeof targets): Promise<number> => {
+      if (files.length === 0) return 0;
+      for (const f of files) {
+        try {
+          await client.deleteFile(f.name);
+        } catch (err) {
+          // Keep going so one stuck object doesn't strand the rest of the archive.
+          log.warn(`[gcs] session object delete failed ${f.name}:`, err instanceof Error ? err.message : String(err));
+        }
       }
-    }
-    // Asked again: a delete can also end quietly without having deleted.
-    // Only what was there before counts, not what a run has saved meanwhile.
-    const was = new Map(targets.map((f) => [f.name, f.updated?.getTime()]));
-    const left = targets.length === 0 ? 0 : (await list()).filter((f) => was.has(f.name) && was.get(f.name) === f.updated?.getTime()).length;
+      // Asked again: a delete can also end quietly without having deleted.
+      // Only what was there before counts, not what a run has saved meanwhile.
+      const was = new Map(files.map((f) => [f.name, f.updated?.getTime()]));
+      return (await list()).filter((f) => was.has(f.name) && was.get(f.name) === f.updated?.getTime()).length;
+    };
+    // Transcripts last, once the rest is gone: they are what tells that the files beside them are from before the clear.
+    const isTranscript = (f: (typeof targets)[number]) => f.name.endsWith(SEALED_SESSION_EXT);
+    const left = (await remove(targets.filter((f) => !isTranscript(f)))) || (await remove(targets.filter(isTranscript)));
     log.info(`[gcs] Deleted session archive ${conversationId} (${targets.length} objects, ${left} left)`);
     return left === 0 ? "deleted" : "failed";
   } catch (err) {

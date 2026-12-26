@@ -54,7 +54,7 @@ describe("restoring a session", () => {
     failNext(3, METADATA_DOWN);
     await open();
     s.calls = 0;
-    await expect(deleteSession("conv-paused")).rejects.toThrow("not fully deleted");
+    await expect(deleteSession("conv-paused")).rejects.toThrow("could not be marked");
     await expect(sessionExistsAnywhere("conv-paused")).rejects.toThrow("can't tell");
     expect(s.calls).toBe(0);
   });
