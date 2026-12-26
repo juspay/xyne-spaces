@@ -75,6 +75,7 @@ import { guard, type Check } from "../acl/guard.js";
 import { currentPrincipal, isPersonInOrg, isSelf, principalOf } from "../acl/principal.js";
 import { edit, see } from "../acl/policies/agent.js";
 import { agentView } from "../acl/policies/agent-run.js";
+import { serverInOrg } from "../acl/policies/connector.js";
 import { agentAdmin, member } from "../acl/policies/org.js";
 import { workspace } from "../acl/policies/spaces-target.js";
 
@@ -2030,8 +2031,7 @@ async function notifyOwnerOfCloneRequestInSpaces(args: {
   const { agent, requestId, requesterName } = args;
   if (!agent.ownerUserId) return;
   try {
-    // openDm requires the owner's own workspace. Resolve from the Spaces user
-    // row (or the claw SurfaceTenantLink fallback inside getWorkspaceIdForUser);
+    // openDm requires the owner's own workspace, from their Spaces identity;
     // never pin a per-user DM to the deployment-wide default workspace.
     const workspaceId = (await getWorkspaceIdForUser(agent.ownerUserId, "clone-owner-dm")) ?? "";
     if (!workspaceId) {
@@ -3278,7 +3278,7 @@ router.get("/:slug/mcp/connections/intake", guard({ who: ["user"], params: { slu
   const agent = req.agentContext!.agent;
   const { mcpServerType, slug = "default" } = req.query;
   if (typeof mcpServerType !== "string" || typeof slug !== "string" || !isValidSlug(slug)) throw badRequest("mcpServerType and a valid slug are required");
-  const server = await prisma.mcpServer.findUnique({ where: { type: mcpServerType } });
+  const server = await serverInOrg(mcpServerType, agent.orgId);
   if (!server) throw notFound(`Unknown mcpServerType: ${mcpServerType}`);
   ok(res, await connectorIntake({ kind: "agent", agentId: agent.id, mcpServerId: server.id, slug }, server.type));
 }));
@@ -3306,7 +3306,7 @@ router.post("/:slug/mcp/connections", guard({ who: ["user"], params: { slug: edi
       res.status(400).json({ success: false, error: "slug must be lowercase alphanumeric + hyphen, 1-32 chars" });
       return;
     }
-    const server = await prisma.mcpServer.findUnique({ where: { type: mcpServerType } });
+    const server = await serverInOrg(mcpServerType, agent.orgId);
     if (!server) {
       res.status(404).json({ success: false, error: `Unknown mcpServerType: ${mcpServerType}` });
       return;
@@ -3383,7 +3383,7 @@ router.delete(
         res.status(400).json({ success: false, error: "Invalid instance slug" });
         return;
       }
-      const server = await prisma.mcpServer.findUnique({ where: { type: mcpServerType } });
+      const server = await serverInOrg(mcpServerType, agent.orgId);
       if (!server) {
         res.status(404).json({ success: false, error: `Unknown mcpServerType: ${mcpServerType}` });
         return;
@@ -3443,7 +3443,7 @@ async function agentStoredConnectionFor(
     res.status(403).json({ success: false, error: "device-signature-required" });
     return null;
   }
-  const server = await prisma.mcpServer.findUnique({ where: { type: mcpServerType } });
+  const server = await serverInOrg(mcpServerType, agent.orgId);
   if (!server) {
     res.status(404).json({ success: false, error: `Unknown mcpServerType: ${mcpServerType}` });
     return null;

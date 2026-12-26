@@ -41,7 +41,7 @@ vi.mock("../lib/card-signing.js", () => ({ sealCard: (flow: unknown) => flow }))
 vi.mock("../lib/run-control.js", () => ({ runFor: mocks.runFor }));
 vi.mock("../lib/service-assertion.js", () => ({ serviceAuthHeaders: () => ({}) }));
 vi.mock("../acl/identity.js", () => ({
-  userPrincipal: async (userId: string, orgId: string) => ({ kind: "user", userId, ids: [userId], orgId }),
+  userPrincipal: async (userId: string, orgId: string) => ({ kind: "user", userId, ids: [userId], orgId: userId === "left-user" ? undefined : orgId }),
   agentPrincipal: (orgId: string, agentSlug: string, sessionId: string, workspaceId?: string) =>
     ({ kind: "run", userId: "agent", ids: ["agent"], orgId, sessionId, agentSlug, workspaceId }),
 }));
@@ -122,6 +122,19 @@ describe("the worker's redispatch acts as the retried run", () => {
     mocks.runFor.mockClear();
     stored({ userId: "agent", orgId: undefined });
     expect(await retryNowByToken("tok", ["agent"])).toBe("ended");
+    expect(mocks.runFor).not.toHaveBeenCalled();
+  });
+});
+
+describe("a person no longer in the run's org", () => {
+  beforeEach(() => {
+    mocks.store.clear();
+    mocks.runFor.mockReset();
+  });
+
+  it("gets no retry", async () => {
+    stored({ userId: "left-user" });
+    expect(await retryNowByToken("tok", ["left-user"])).toBe("ended");
     expect(mocks.runFor).not.toHaveBeenCalled();
   });
 });

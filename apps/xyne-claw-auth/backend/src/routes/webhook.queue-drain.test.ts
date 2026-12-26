@@ -130,6 +130,7 @@ vi.mock("../services/storageService.js", () => ({ gcsService: {} }));
 
 
 const { drainNextQueued } = await import("./webhook.js");
+const { prisma } = await import("../db.js");
 const { drainAgentRunQueues } = await import("../lib/agent-run-queue.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { agentRunConversationId } = await import("../lib/agent-owned-run.js");
@@ -176,6 +177,14 @@ describe("a mention that waited", () => {
     const kept = JSON.parse(m.redis.get(`approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`)!);
     expect(kept.retry).toMatchObject({ userId: "user-b", message: "msg-1", workspaceId: "ws-1" });
     expect(m.dispatched.map((d) => d.body["userId"])).toEqual(["user-b", "user-c"]);
+    expect(m.released).toBe(0);
+  });
+
+  it("is dropped when its sender is no longer in the org, and the next one starts", async () => {
+    m.queue = [mention(), mention({ eventId: "msg-2", userId: "user-c" })];
+    vi.mocked(prisma.user.findUnique).mockResolvedValueOnce(null);
+    await drain();
+    expect(m.dispatched.map((d) => d.body["userId"])).toEqual(["user-c"]);
     expect(m.released).toBe(0);
   });
 

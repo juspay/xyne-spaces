@@ -69,9 +69,18 @@ describe("curating a session (asSessionUser)", () => {
     await expect(runAs({ ...editor, orgId: "org-2" }, () => asSessionUser(t, async () => "ran"))).rejects.toThrow(/not in the curator's org/);
   });
 
-  it("only the scheduler switches to the session's person", async () => {
+  it("only the scheduler switches to the session's person, while they are in its org, or to its agent", async () => {
+    state.tables = {
+      Organization: [{ id: "org-1", status: "ACTIVE" }],
+      User: [{ id: "u-org-1", orgId: "org-1" }],
+      OrgMember: [{ id: "m1", userId: "u-org-1", orgId: "org-1", leftAt: null }],
+    };
     const p = await runAs(servicePrincipal("scheduler"), () => asSessionUser(t, async () => currentPrincipal()));
     expect(p).toMatchObject({ kind: "user", userId: "u-org-1", orgId: "org-1" });
+    state.tables["OrgMember"]![0]!["leftAt"] = new Date();
+    await expect(runAs(servicePrincipal("scheduler"), () => asSessionUser(t, async () => "ran"))).rejects.toThrow(/not in its org/);
+    const own = { ...run("org-1", "s1"), conversationId: null, userId: "agent" } as never;
+    expect(await runAs(servicePrincipal("scheduler"), () => asSessionUser(own, async () => currentPrincipal()))).toMatchObject({ orgId: "org-1" });
     await expect(runAs(servicePrincipal("xyne-spaces"), () => asSessionUser(t, async () => "ran"))).rejects.toThrow(/only the scheduler/);
     await expect(asSessionUser(t, async () => "ran")).rejects.toThrow(/only the scheduler/);
   });

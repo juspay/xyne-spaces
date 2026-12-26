@@ -18,7 +18,7 @@ import { runFor } from "../lib/run-control.js";
 import { brainBuildRunEnded } from "../lib/brain-card.js";
 import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
-import { runAs, type Principal } from "../acl/principal.js";
+import { isPersonInOrg, runAs, type Principal } from "../acl/principal.js";
 import { agentPrincipal, userPrincipal } from "../acl/identity.js";
 import { agentRunRepository } from "../repositories/index.js";
 import { runErrorClass } from "../lib/run-error-class.js";
@@ -716,8 +716,19 @@ async function recoveryPrincipal(state: RunRecoveryState): Promise<Principal | n
 
 async function processRecoveryJob(job: Job<RunRecoveryJobData>): Promise<void> {
   const state = await loadState(job.data.rootSessionId);
-  const principal = state ? await recoveryPrincipal(state) : null;
+  let principal: Principal | null;
+  try {
+    principal = state ? await recoveryPrincipal(state) : null;
+  } catch (err) {
+    // The lookup failed: the job comes back, as a failed one is not kept.
+    log.warn(`[run-recovery] could not read the run's person root=${job.data.rootSessionId}: ${errMsg(err)}`);
+    await getQueue().add(job.name, job.data, { delay: QUEUED_RECHECK_MS });
+    return;
+  }
   if (!principal) return processRecoveryJobAs(job);
+  if (state?.status === "running" && !isPersonInOrg(principal)) {
+    return runAs(principal, () => markExhausted(state, "the run's person is not in its org"));
+  }
   return runAs(principal, () => processRecoveryJobAs(job));
 }
 

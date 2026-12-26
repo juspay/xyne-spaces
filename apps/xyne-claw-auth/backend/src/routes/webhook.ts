@@ -8,8 +8,8 @@
 import { answerWithFiles, inlineBytes, MAX_CALLBACK_BYTES, MAX_OPENED_BYTES, openFiles, type RunAttachment } from "../lib/delivered-files.js";
 import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser } from "../lib/agent-owned-run.js";
-import { agentAppId, findAgentInstall } from "../lib/spaces-agent-client.js";
-import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
+import { agentAppId } from "../lib/spaces-agent-client.js";
+import { agentInWorkspace, handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import {
@@ -111,7 +111,7 @@ import { ensureUserExists, resolveClawUserIdForSpacesIdentity, spacesUserIdForCl
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
 import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
-import { currentPrincipal, enterAs, principalOf, runAs } from "../acl/principal.js";
+import { currentPrincipal, enterAs, isPersonInOrg, principalOf, runAs } from "../acl/principal.js";
 import { sharedRuns, threadRuns } from "../acl/policies/agent-run.js";
 import { agentOfAppIn, userPrincipal } from "../acl/identity.js";
 import { queuedPrincipal } from "../lib/queued-principal.js";
@@ -2235,7 +2235,15 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
     // mode and channel delivery preserved, user message created fresh on
     // drain). Conversation-mode entries carry a thin task and re-derive
     // context — the legacy path.
-    await runAs(await queuedPrincipal(next), () =>
+    const sender = await queuedPrincipal(next);
+    if (!isPersonInOrg(sender)) {
+      // Only this message is dropped: the next one goes on.
+      clog.info(`[msg-queue] conv ${conversationId} agent ${agentSlug}: eventId=${next.eventId} dropped, its sender is no longer in the org`);
+      await failQueuedAutomations([next], "the sender is no longer in the org");
+      if (!(await queueDepth(conversationId, agentSlug, twinUserScopeId))) await refreshQueueNotice(noticeScope, { kind: "cleared", discarded: 1 });
+      return drainNextQueued(conversationId, agentSlug, token, twinUserScopeId);
+    }
+    await runAs(sender, () =>
       next.dispatchPayload && next.sessionContext ? redispatchStoredQueuedMessage(next) : redispatchQueuedMessage(next));
     // Hand the slot to the freshly re-dispatched run: bump the TTL so it owns
     // the conversation for a full window rather than inheriting the remaining
@@ -6137,20 +6145,12 @@ router.post("/automation", requireSpacesService, guard({ who: ["service:xyne-spa
     res.status(400).json({ success: false, error: "agentSlug and workspaceId are required" });
     return;
   }
-  const candidates = await prisma.agent.findMany({ where: { slug: agentSlug }, take: 50 });
-  const inWorkspace = [];
-  for (const candidate of candidates) {
-    if (await findAgentInstall(candidate.id, workspaceId)) inWorkspace.push(candidate);
-  }
-  const agent = inWorkspace[0];
-  if (!agent) {
-    res.status(403).json({ success: false, error: `agent "${agentSlug}" is not added to this workspace` });
+  const found = await agentInWorkspace(agentSlug, workspaceId);
+  if (!found.ok) {
+    res.status(found.status).json({ success: false, error: found.error });
     return;
   }
-  if (inWorkspace.length > 1) {
-    res.status(409).json({ success: false, error: `more than one agent "${agentSlug}" is added to this workspace` });
-    return;
-  }
+  const { agent } = found;
   const { userId: _ignored, userName: _n, userEmail: _e, ...rest } = body;
   req.body = { ...rest, agentSlug: agent.slug, workspaceId, runAs: "agent" };
   await handleAutomationWebhook(req, res, agent.slug, agent.orgId);

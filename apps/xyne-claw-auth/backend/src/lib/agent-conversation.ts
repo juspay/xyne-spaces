@@ -27,7 +27,7 @@ import { attachSlotSession, getSlotOwner, refreshSlot, releaseSlot, tryAcquireSl
 import { cancelRun, interruptRun, openRunStream, type RunControlResult } from "./run-control.js";
 import { sealHeld } from "./data-plane.js";
 import { setSession } from "./session-context.js";
-import { findAgentInstall, type SpacesAgentInstall } from "./spaces-agent-client.js";
+import type { SpacesAgentInstall } from "./spaces-agent-client.js";
 
 const log = createLogger("agent-conversation");
 
@@ -50,16 +50,15 @@ export async function agentInWorkspace(
   agentSlug: string,
   workspaceId: string,
 ): Promise<{ ok: true; agent: Agent; install: SpacesAgentInstall } | { ok: false; status: 403 | 409; error: string }> {
-  const candidates = await prisma.agent.findMany({ where: { slug: agentSlug }, take: 50 });
-  const inWorkspace = [];
-  for (const candidate of candidates) {
-    const install = await findAgentInstall(candidate.id, workspaceId);
-    if (install) inWorkspace.push({ agent: candidate, install });
-  }
+  const inWorkspace = await prisma.agentSpacesInstall.findMany({
+    where: { workspaceId, agent: { slug: agentSlug } },
+    include: { agent: true },
+    take: 2,
+  });
   const found = inWorkspace[0];
   if (!found) return { ok: false, status: 403, error: `agent "${agentSlug}" is not added to this workspace` };
   if (inWorkspace.length > 1) return { ok: false, status: 409, error: `more than one agent "${agentSlug}" is added to this workspace` };
-  return { ok: true, ...found };
+  return { ok: true, agent: found.agent, install: found };
 }
 
 const Target = z.object({

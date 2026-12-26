@@ -24,7 +24,7 @@ vi.mock("../lib/safe-fetch.js", () => ({
   }),
 }));
 vi.mock("../acl/identity.js", () => ({
-  userPrincipal: async (userId: string, orgId: string) => ({ kind: "user", userId, ids: [userId], orgId }),
+  userPrincipal: async (userId: string, orgId: string) => ({ kind: "user", userId, ids: [userId], orgId: userId === "left-user" ? undefined : orgId }),
   agentPrincipal: (orgId: string, agentSlug: string) => ({ kind: "run", userId: "agent", ids: ["agent"], orgId, agentSlug, sessionId: "s" }),
   servicePrincipal: (name: string) => ({ kind: "service", name }),
 }));
@@ -80,6 +80,12 @@ describe("nightly routing-card sweep", () => {
     expect(state.runReads).toBe(0);
     expect(state.generated).toHaveLength(1);
     expect(state.saved).toHaveLength(1);
+  });
+
+  it("an agent whose owner is no longer in its org writes its card as itself", async () => {
+    state.agents = [agent({ ownerUserId: "left-user" })];
+    expect(await refreshStaleRoutingCards()).toEqual({ checked: 1, failed: 0 });
+    expect(state.savedAs).toEqual([expect.objectContaining({ kind: "run", userId: "agent", orgId: "org-1", agentSlug: "acme-legal" })]);
   });
 
   it("an agent with no owner writes its card as itself, in its org", async () => {

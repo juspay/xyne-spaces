@@ -135,36 +135,11 @@ export function isPrivateUserCredential(serverType: string, source: EffectiveCre
   return source === "user" && !AMBIENT_USER_CREDENTIAL_SERVER_TYPES.has(serverType);
 }
 
-async function resolveSpacesAppToolsWorkspaceId(
-  userId: string,
-  orgId: string,
-  agentSlug: string,
-  workspaceHint?: string | null,
-): Promise<string | null> {
+async function resolveSpacesAppToolsWorkspaceId(userId: string, workspaceHint?: string | null): Promise<string | null> {
   // An agent-owned run has no Spaces user to look up: its session names the workspace it runs in.
   // getAgentBotAuth still checks the agent is added there.
   if (isAgentRunUser(userId) && workspaceHint) return workspaceHint;
-  const userWorkspaceId = await getWorkspaceIdForUser(userId, "mcp-runner", workspaceHint).catch(() => null);
-  if (userWorkspaceId) return userWorkspaceId;
-
-  const links = await prisma.surfaceTenantLink.findMany({
-    where: { surfaceType: "spaces", orgId },
-    select: { surfaceTenantId: true },
-    take: 2,
-  });
-  if (links.length === 1) {
-    const workspaceId = links[0]!.surfaceTenantId;
-    log.info(
-      `[creds-loader] xyne-spaces-app-tools userId=${userId} agent=${agentSlug} → resolved workspaceId=${workspaceId} from agent org surface_tenant_links`,
-    );
-    return workspaceId;
-  }
-  if (links.length > 1) {
-    log.warn(
-      `[creds-loader] xyne-spaces-app-tools userId=${userId} agent=${agentSlug} → ambiguous spaces surface_tenant_links orgId=${orgId}`,
-    );
-  }
-  return null;
+  return getWorkspaceIdForUser(userId, "mcp-runner", workspaceHint).catch(() => null);
 }
 
 /** Synthesize EffectiveCredentials for the Spaces-session-backed server types
@@ -272,7 +247,7 @@ export async function loadEffectiveCredentials(
       where: { orgId_slug: { orgId: credOrgId, slug: agentSlug } },
     });
     if (agent) {
-      const hintWorkspaceId = await resolveSpacesAppToolsWorkspaceId(userId, credOrgId, agentSlug, workspaceHint);
+      const hintWorkspaceId = await resolveSpacesAppToolsWorkspaceId(userId, workspaceHint);
       const bot = await getAgentBotAuth(agent.id, hintWorkspaceId ?? null);
       if (bot) {
         log.info(`[creds-loader] xyne-spaces-app-tools userId=${userId} agent=${agentSlug} → bot token workspaceId=${bot.workspaceId}`);

@@ -16,12 +16,16 @@ async function idsOf(userId: string, extra: readonly (string | undefined)[] = []
 }
 
 /**
- * The org a person acts in: theirs, while it is ACTIVE. An archived or deleted org gives none, so
- * every policy refuses what it owns. A Claw user is one person in one org (another org's member is
- * another Claw user), so a run's person never moves to a different org under it.
+ * The org a person acts in: theirs, while it is ACTIVE and they are a current member (an OrgMember
+ * row with no `leftAt`). Otherwise none, so every policy refuses what it owns. A Claw user is one
+ * person in one org (another org's member is another Claw user), so a run's person never moves to a
+ * different org under it.
  */
 export async function activeOrgOfUser(userId: string): Promise<string | undefined> {
-  const user = await prisma.user.findUnique({ where: { id: userId, org: { status: "ACTIVE" } }, select: { orgId: true } });
+  const user = await prisma.user.findUnique({
+    where: { id: userId, org: { status: "ACTIVE", members: { some: { userId, leftAt: null } } } },
+    select: { orgId: true },
+  });
   return user?.orgId ?? undefined;
 }
 
@@ -31,10 +35,15 @@ async function activeOrg(orgId: string): Promise<string | undefined> {
   return org?.id;
 }
 
-/** A signed-in person. `orgId` is the org their session acts in, already checked ACTIVE (activeOrgOfUser); without it, theirs is looked up. */
+/** A person, in the org they act in now (activeOrgOfUser). With `orgId`, only while it is that org: a job's stored org gives none once they left it. */
 export async function userPrincipal(userId: string, orgId: string | undefined, extraIds: readonly (string | undefined)[] = []): Promise<Principal> {
-  const [ids, org] = await Promise.all([idsOf(userId, extraIds), orgId ?? activeOrgOfUser(userId)]);
-  return { kind: "user", userId, ids, orgId: org };
+  const [ids, org] = await Promise.all([idsOf(userId, extraIds), activeOrgOfUser(userId)]);
+  return { kind: "user", userId, ids, orgId: runOrg({ org: orgId }, org) };
+}
+
+/** The same for a request gate that read `orgId` with activeOrgOfUser for this request, without reading it again. */
+export async function userPrincipalIn(userId: string, orgId: string, extraIds: readonly (string | undefined)[] = []): Promise<Extract<Principal, { kind: "user" }>> {
+  return { kind: "user", userId, ids: await idsOf(userId, extraIds), orgId };
 }
 
 /** A run's org: `orgId`, its person's or agent's now, while that is the org its token names (one minted before tokens did names none). */

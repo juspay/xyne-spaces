@@ -19,6 +19,7 @@
  */
 
 import { asPerson } from "../lib/act-as.js";
+import { currentPrincipal, isPersonInOrg } from "../acl/principal.js";
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
 import { CONFIG } from "../config.js";
@@ -160,6 +161,10 @@ async function generateBriefAsUser(userId: string, opts: GenerateBriefOptions): 
     return null;
   }
   const orgId = user.orgId;
+  if (!isPersonInOrg(currentPrincipal())) {
+    log.info(`[daily-brief] user ${userId} is not in an active org — skipping`);
+    return null;
+  }
   const dateBucket = briefDateBucket();
   // The agent that EXECUTES the brief — per-org override, else deployment default.
   const agentSlug = await resolveBriefAgentSlug(orgId);

@@ -10,13 +10,13 @@ import { requireAgentRun, verifiedUser } from "../middleware/require-auth.js";
 import { revealForDelivery } from "../lib/reveal-answer.js";
 import { citationTokensOf } from "../lib/data-plane.js";
 import { renderClaudeCodeJsonl, renderMarkdown, renderClaudeProjectZip, type SessionExportRun } from "../lib/session-export.js";
-import { prisma } from "../db.js";
 import { withoutRunText } from "../lib/metric-sessions.js";
 import { asyncHandler, ok, badRequest, forbidden, notFound } from "../lib/http.js";
 
+import { isDigitalTwinAgent } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 import { guard } from "../acl/guard.js";
-import { addGrant, principalOf, type Principal } from "../acl/principal.js";
+import { actingOrg, addGrant, principalOf, type Principal } from "../acl/principal.js";
 import { edit, exportOf, see } from "../acl/policies/agent.js";
 import { agentView, orgView, own } from "../acl/policies/agent-run.js";
 import { read } from "../acl/policies/conversation.js";
@@ -305,8 +305,8 @@ router.get("/paged", guard({ who: ["user"] }), asyncHandler(async (req: Request,
 //
 // Powers the `get-agent-runs` system tool, so only a running agent may call it
 // (runtime assertion + run token, requireAgentRun). The agent is looked up in
-// the run's user's org. Any agent in that org may ask about any other agent's
-// run history, by design (stats are openly inspectable).
+// the run's org. It lists the person's own runs, and other people's that used
+// no user token; of a digital twin, only the person's own.
 //
 // Query params:
 //   - sinceDays: 1-365, defaults 30
@@ -326,12 +326,8 @@ internalRouter.get("/by-agent/:slug", requireAgentRun, guard({ who: ["run"], par
       ? Math.min(Math.max(parseInt(req.query["limit"], 10) || 50, 1), 200)
       : 50;
     const status = typeof req.query["status"] === "string" ? req.query["status"] : undefined;
-    // requireAgentRun named the run's user; the org is theirs.
     const requesterId = getRequesterId(req);
-    const orgId = getOrgId(req)
-      ?? (requesterId
-        ? (await prisma.user.findUnique({ where: { id: requesterId }, select: { orgId: true } }))?.orgId
-        : undefined);
+    const orgId = actingOrg();
     if (!orgId) {
       log.warn(`[runs/by-agent] orgId is required requesterId=${requesterId ?? "none"} slug=${slug}`);
       res.status(400).json({ success: false, error: "orgId is required" });
@@ -349,9 +345,11 @@ internalRouter.get("/by-agent/:slug", requireAgentRun, guard({ who: ["run"], par
     }
 
     // Any agent the run's person may see: its runs in the org are openly inspectable (metadata;
-    // only the person's own runs keep their text, below).
-    addGrant("AgentRun", { orgId, agentSlug: slug }, { read: true });
-    const runs = await agentRunRepository.listByAgentSlug(slug, orgId, {
+    // only the person's own runs keep their text, below), except the ones that used a person's own
+    // credentials and every run of a digital twin: those list the person's own only.
+    if (!isDigitalTwinAgent(slug)) addGrant("AgentRun", { orgId, agentSlug: slug, usedUserToken: false }, { read: true });
+    const requesterIds = requesterId ? await userIdAliasesFor(requesterId) : [];
+    const runs = await agentRunRepository.listByAgentSlug(slug, orgId, requesterIds, {
       since,
       limit,
       ...(status ? { status } : {}),
@@ -367,7 +365,7 @@ internalRouter.get("/by-agent/:slug", requireAgentRun, guard({ who: ["run"], par
         ...(status ? { statusFilter: status } : {}),
         totalReturned: runs.length,
         // The run's user sees their own task snippets; everyone else's runs are metadata.
-        runs: ownTextOnly(runs, requesterId ? await userIdAliasesFor(requesterId) : [], agentOwnedRunAgent(principalOf(req))),
+        runs: ownTextOnly(runs, requesterIds, agentOwnedRunAgent(principalOf(req))),
       },
     });
   } catch (err) {
