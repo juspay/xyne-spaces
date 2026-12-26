@@ -140,7 +140,8 @@ const { usersRouter } = await import("./users.js");
 const { connectionsRouter } = await import("./connections.js");
 const { adminRouter } = await import("./admin.js");
 const { toolsRouter } = await import("./tools.js");
-const { serversRouter, validateConnectorConfig } = await import("./servers.js");
+const { serversRouter } = await import("./servers.js");
+const { validateConnectorConfig } = await import("../lib/connector-config.js");
 
 const person = (userId: string, orgId: string | undefined): Principal => ({ kind: "user", userId, ids: [userId], orgId });
 const A = person("user-a", "org-1");
@@ -276,24 +277,33 @@ describe("connections", () => {
   it("logs a connector's config without the values typed into it", async () => {
     const audited = await import("../lib/audit.js");
     state.servers = [];
-    const body = { name: "Acme", type: "acme-new", url: "https://acme.example/mcp", httpConfigTemplate: { url: "https://acme.example/hooks/typed-path?region=eu&id={{account}}", headers: { "X-Env": "prod", Authorization: "Bearer {{apiKey}}" } } };
+    const body = { name: "Acme", type: "acme-new", url: "https://acme.example/mcp", credentialForm: { fields: [{ name: "account" }, { name: "apiKey" }] }, httpConfigTemplate: { url: "https://acme.example/hooks/typed-path?region=eu&id={{account}}", headers: { "X-Env": "prod", Authorization: "Bearer {{apiKey}}" } } };
     expect((await call(serversRouter, A, "POST", "/", { body })).status).toBe(201);
     const { metadata } = vi.mocked(audited.writeAuditLog).mock.lastCall![0] as { metadata: Row };
     expect(metadata["httpConfigTemplate"]).toEqual({ url: "https://acme.example?region&id", headers: { "X-Env": "•••", Authorization: "{{apiKey}}" } });
   });
 
   it("takes a credential header or URL parameter only as a {{field}}", () => {
-    const check = (http: { url?: string; headers?: Record<string, string> }) => validateConnectorConfig({ transport: "http", httpConfigTemplate: { url: "https://acme.example/mcp", ...http } });
-    for (const name of ["Authorization", "Cookie", "X-Api-Key", "x-acme-token", "Client-Secret", "X-Auth", "x-authorization", "X-Signature", "Ocp-Apim-Subscription-Key"]) {
+    const credentialForm = { fields: ["field", "key", "login", "more", "cookie"].map((name) => ({ name })) };
+    const check = (http: { url?: string; headers?: Record<string, string> }) => validateConnectorConfig({ transport: "http", credentialForm, httpConfigTemplate: { url: "https://acme.example/mcp", ...http } });
+    for (const name of ["Authorization", "X-Api-Key", "x-acme-token", "Client-Secret", "X-Auth", "x-authorization", "X-Signature", "Ocp-Apim-Subscription-Key"]) {
       expect(check({ headers: { [name]: "typed" } }), name).toMatch(/credential field/);
       expect(check({ headers: { [name]: "Bearer {{field}}" } }), name).toBeNull();
     }
     expect(check({ url: "https://acme.example/mcp?api_key=typed" })).toMatch(/credential field/);
     expect(check({ url: "https://acme.example/mcp?api_key={{key}}&region=eu", headers: { Accept: "text/event-stream", "X-Auth-Type": "oauth", "Idempotency-Key": "a", sort_key: "b", project_key: "c" } })).toBeNull();
-    for (const value of ["Basic {{b64:login}}", "{{key}}", "session={{cookie}}; {{more}}"]) expect(check({ headers: { Authorization: value } }), value).toBeNull();
-    for (const value of ["Bearer typed1{{field}}", "typed1 {{field}}", "{{field}}typed"]) expect(check({ headers: { Authorization: value } }), value).toMatch(/credential field/);
+    for (const value of ["Basic {{b64:login}}", "{{ key }}", "SSWS {{key}}"]) expect(check({ headers: { Authorization: value } }), value).toBeNull();
+    for (const value of ["Bearer typed1{{field}}", "typed1 {{field}}", "{{field}}typed", "typed {{field}}", "typed={{field}}", "Bearer {{typed}}"]) expect(check({ headers: { Authorization: value } }), value).toMatch(/credential field/);
+    expect(check({ headers: { "X-Env": "{{typed}}" } })).toMatch(/credential field/);
+    expect(check({ headers: { Cookie: "session={{cookie}}; {{more}}" } })).toBeNull();
+    expect(check({ headers: { Cookie: "session=typed" } })).toMatch(/credential field/);
     for (const name of ["code", "sig", "pat", "key"]) expect(check({ url: `https://acme.example/mcp?${name}=typed` }), name).toMatch(/credential field/);
-    expect(check({ url: "https://user:typed@acme.example/mcp" })).toMatch(/login out of the URL/);
+  });
+
+  it("takes no login in the URL", () => {
+    const check = (url: string) => validateConnectorConfig({ transport: "http", credentialForm: { fields: [{ name: "host" }] }, httpConfigTemplate: { url } });
+    for (const url of ["https://user:typed@acme.example/mcp", "https:/user:typed@acme.example/mcp", "https:user:typed@acme.example", "https://user@acme.example/{{host}}", "https://user:typed@{{host}}/mcp"]) expect(check(url), url).toMatch(/login out of the URL/);
+    for (const url of ["https://acme.example/@team/mcp", "https://acme.example/mcp?to=a@b", "https://{{host}}/mcp"]) expect(check(url), url).toBeNull();
   });
 
   it("an edit that leaves a connector's HTTP config as saved is taken; a changed config must use fields", async () => {
@@ -305,7 +315,8 @@ describe("connections", () => {
     expect(fn.serverUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ name: "Renamed", custom: { update: expect.objectContaining({ httpConfigTemplate: http, status: "pending" }) } }) }));
     fn.serverUpdate.mockClear();
     expect((await edit({ httpConfigTemplate: { ...http, headers: { Authorization: "typed2" } } })).status).toBe(400);
-    expect((await edit({ url: "https://other.example/mcp" })).status).toBe(400);
+    const moved = await edit({ url: "https://other.example/mcp" });
+    expect([moved.status, moved.body["error"]]).toEqual([400, expect.stringMatching(/Claw's web app/)]);
     expect(fn.serverUpdate).not.toHaveBeenCalled();
   });
 

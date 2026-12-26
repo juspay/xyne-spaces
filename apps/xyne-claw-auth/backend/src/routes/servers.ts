@@ -27,78 +27,13 @@ import * as org from "../acl/policies/org.js";
 import * as connector from "../acl/policies/connector.js";
 import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
 import { isOAuthConnector } from "./oauth-token.js";
+import { isRecord, shownHttpConfig, shownUrl, validateConnectorConfig } from "../lib/connector-config.js";
 import { isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { connectorApprovalTarget } from "xyne-claw-shared/mcp/connector-address";
 
 const router = Router();
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-function isAbsoluteHttpUrl(value: string): boolean {
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
-/** Header and URL parameter names that carry a credential. */
-const SECRET_NAME =
-  /^(key|code)$|(^|[-_])(auth|authorization|cookie|sig|signature|pat)$|(api[-_]?key|access[-_]?key|token|secret|password|credentials?)$|(?<!sort|project|idempotency)[-_]key$/i;
-/** A credential's value: `{{field}}`s only, after a scheme word (Bearer) or a name (`session=`) at most. */
-const FIELDS_ONLY = /^\s*([a-z-]{1,16}\s+)?(([\w.-]+=)?\{\{[^{}]+\}\}[:;,\s]*)+$/i;
-const QUERY_VALUE = /[?&]([^=&#]+)=([^&#]*)/g;
-const URL_LOGIN = /^\s*[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i;
-const headersOf = (http: Record<string, unknown>) => Object.entries(isRecord(http["headers"]) ? http["headers"] : {});
-const fieldsIn = (text: unknown) => String(text).match(/\{\{[^{}]+\}\}/g)?.join(" ");
-
-/** Why `http` can't be saved as it is: a credential typed into a header or the URL. Null when there is none. */
-function typedSecretError(http: Record<string, unknown>): string | null {
-  const url = String(http["url"] ?? "");
-  if (URL_LOGIN.test(url)) return "Leave the login out of the URL: send credentials in a header, from a credential field";
-  const parameters = [...url.matchAll(QUERY_VALUE)].map(([, name, value]) => [name!, value] as const);
-  const name = [...headersOf(http), ...parameters].find(([n, v]) => SECRET_NAME.test(n) && String(v ?? "").trim() !== "" && !FIELDS_ONLY.test(String(v)))?.[0];
-  return name ? `The value of "${name}" can't be typed here. In Claw's web app, add a credential field for it and write its {{field}} instead, for example Bearer {{token}}.` : null;
-}
-
-/** `url` for the audit log: its origin and the names of its parameters. */
-function shownUrl(url: string): string {
-  const names = [...url.matchAll(QUERY_VALUE)].map(([, name]) => name);
-  const origin = /^\s*([a-z][a-z0-9+.-]*:\/\/)(?:[^/?#]*@)?([^/?#]*)/i.exec(url);
-  return `${origin ? `${origin[1]}${origin[2]}` : (fieldsIn(url) ?? "•••")}${names.length ? `?${names.join("&")}` : ""}`;
-}
-
-/** A connector's HTTP config for the audit log: its shape, with each header's `{{field}}`s and no typed value. */
-function shownHttpConfig(template: unknown): Prisma.InputJsonValue | null {
-  if (!isRecord(template)) return null;
-  const headers = Object.fromEntries(headersOf(template).map(([name, value]) => [name, fieldsIn(value) ?? "•••"]));
-  return { url: shownUrl(String(template["url"] ?? "")), headers };
-}
-
-/**
- * A custom connector's config: http only. A stdio connector would spawn a process inside the
- * gateway from database text, so stdio connectors exist only as code-reviewed adapters.
- */
-function validateConnectorConfig(input: {
-  transport: "stdio" | "http";
-  launchConfigTemplate?: Prisma.InputJsonValue | undefined;
-  httpConfigTemplate?: Prisma.InputJsonValue | undefined;
-}): string | null {
-  if (input.transport === "stdio" || input.launchConfigTemplate) {
-    return "stdio connectors cannot be registered via the API. Add a code-reviewed static adapter, or register an http (remote) MCP connector instead.";
-  }
-  const http: unknown = input.httpConfigTemplate;
-  if (!isRecord(http)) return "http transport requires HTTP Config JSON";
-  const url = http["url"];
-  if (typeof url !== "string" || url.trim().length === 0) return "HTTP Config JSON must include non-empty url";
-  if (!url.includes("{{") && !isAbsoluteHttpUrl(url)) return "HTTP Config JSON url must be an absolute http(s) URL";
-  return typedSecretError(http);
-}
 
 type ServerWithCustom = Prisma.McpServerGetPayload<{ include: { custom: true } }>;
 
@@ -197,11 +132,15 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
 
   const existing = await prisma.mcpServer.findUnique({ where: { type: serverType }, include: { custom: true } });
   // A new name or description on the same HTTP config: the config is kept as it was saved.
-  const stored = existing?.custom?.orgId === orgId && url.trim() === existing.url ? existing.custom.httpConfigTemplate : undefined;
+  const saved = existing?.custom?.orgId === orgId ? existing.custom : undefined;
+  const stored = saved && url.trim() === existing?.url ? saved.httpConfigTemplate : undefined;
   const unchanged = !!stored && !launchConfigTemplate && (httpConfigTemplate === undefined || canonicalJson(httpConfigTemplate) === canonicalJson(stored));
-  const refused = unchanged
-    ? null
-    : (validateConnectorConfig({ transport: transport === "stdio" ? "stdio" : "http", launchConfigTemplate, httpConfigTemplate }) ?? typedSecretError({ url }));
+  let refused: string | null = null;
+  if (saved && !unchanged && !launchConfigTemplate && httpConfigTemplate === undefined) {
+    refused = "A saved connector's address is changed in Claw's web app, together with its headers";
+  } else if (!unchanged) {
+    refused = validateConnectorConfig({ url, transport: transport === "stdio" ? "stdio" : "http", launchConfigTemplate, httpConfigTemplate, credentialForm: credentialForm ?? saved?.credentialForm });
+  }
   if (refused) throw badRequest(refused);
 
   const registry = {
@@ -385,4 +324,4 @@ router.delete("/:id", guard({ who: ["user"], params: { id: connector.customEdit 
   ok(res);
 }));
 
-export { router as serversRouter, shownHttpConfig, validateConnectorConfig };
+export { router as serversRouter };
