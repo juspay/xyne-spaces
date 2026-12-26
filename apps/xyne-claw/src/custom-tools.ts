@@ -17,7 +17,7 @@ import { SandboxUnavailableError, isSandboxUnavailableDeferEnabled, isSandboxUna
 import { CREATE_AGENT_TOOL, checkCreateAgent, createAgentDroppedToolsNote, createAgentRefusedText, createAgentUnknownToolsText } from "./create-agent-check.js";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { signerFor, signSandboxCall } from "./service-assertion.js";
-import { judgeWebEgress } from "./xor-decide.js";
+import { judgeWebEgress, judgeWebEgressInRun } from "./xor-decide.js";
 import { callbackFetch, internalFetch } from "./safe-fetch.js";
 import { sealedSandboxCalls } from "./sealed-sandbox.js";
 import { currentDataPlaneRun, proposeSkillText, sealArgsFor, sealPendingAction, sealReplyTexts, sealSandboxClaim, QUESTION_TEXT_KEYS, type TextChange } from "./data-plane.js";
@@ -333,6 +333,7 @@ export function loadCustomTools(
       ...(run ? { push: run.push, sealForClaim: (request) => sealSandboxClaim(run, request) } : {}),
       ...(sessionToken ? { sessionToken } : {}),
       judgeWebEgress,
+      judgeWebEgressInRun,
       ...(run ? { proposeSkillText: (skill: string, change: TextChange, summary?: string) => proposeSkillText(run, skill, change, summary) } : {}),
       ...(run ? { sealQuestions: (questions: UserQuestion[]) => sealReplyTexts(questions, QUESTION_TEXT_KEYS) } : {}),
     };

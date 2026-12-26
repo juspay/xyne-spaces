@@ -124,6 +124,8 @@ export interface ToolExecutionContext {
   abortRun?: () => void;
   /** The runtime's Jev for web egress checks (xor-decide.ts judgeWebEgress); absent means patterns only. */
   judgeWebEgress?: WebEgressJudge;
+  /** The same for an address a browser tool opens, only through the run's data plane (xor-decide.ts judgeWebEgressInRun). */
+  judgeWebEgressInRun?: WebEgressJudge;
   /**
    * A proposed version of stored skill text `skill` (`t_…`), made at the data plane from the
    * model's change; set by the runtime inside a data-plane run (update-skill).

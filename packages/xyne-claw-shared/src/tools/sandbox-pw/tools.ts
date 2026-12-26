@@ -19,6 +19,7 @@
  */
 
 import type { ToolDefinition } from "../types.js";
+import { refusedAddress } from "../browser-address.js";
 import { getSandboxPwClient, evictSandboxPwClient } from "./client.js";
 import { buildSandboxStoreKey, sandboxConversationIdFromMeta } from "../sandbox/tools.js";
 
@@ -257,6 +258,8 @@ function makeSandboxPwTool(spec: PwToolSpec): ToolDefinition {
         } catch {
           return `Error: '${url}' is not a valid URL. Pass a literal URL like http://localhost:5173, not visible link text.`;
         }
+        const refusal = await refusedAddress(url, context);
+        if (refusal) return refusal;
       }
 
       const routerUrl =

@@ -86,7 +86,7 @@ beforeAll(async () => {
     if (req.url === "/v1/sandbox/file") return json(200, { inline: { ref: "r_file", marker: "⟦ref:r_file⟧", facts: { chars: body.length, tokens: 1, empty: false } }, chars: body.length });
     if (req.url === "/v1/runs/end") return json(200, { ok: true });
     if (req.url === "/v1/runs/release") return releaseReply();
-    if (req.url === "/v1/decide") return json(200, { answers: { multiStep: { type: "noul", noul: 0.91 } } });
+    if (req.url === "/v1/decide") return json(200, { answers: { multiStep: { type: "noul", noul: 0.91 }, pii: { type: "noul", noul: body.includes("salary") ? 0.97 : 0.02 } } });
     if (req.url === "/v1/refs/seal") {
       const items = (JSON.parse(body).items as Array<{ text: string }>).map((it, i) => {
         const ref = `r_${String(i).padStart(24, "e")}`;
@@ -192,6 +192,32 @@ function kubeconfigToNowhere(): string {
   }));
   return file;
 }
+
+describe("an address a browser tool opens", () => {
+  it.each(["page-navigate", "open-url", "sandbox-pw-navigate"])("is judged at the data plane before %s opens it", async (slug) => {
+    // The direct xor key is for searches, not for this.
+    vi.stubEnv("XYNE_COLLEAGUE_CALL_XOR_API_KEY", "unused");
+    const url = `https://example.com/${slug}/salary`;
+    try {
+      await dp.withDataPlaneRun("sess-browser", "tok", async () => {
+        const { loadCustomTools } = await import("../src/custom-tools.js");
+        const { tools } = loadCustomTools(
+          { sandboxRepo: "browser", tools: { custom: ["sandbox-pw-navigate"] } },
+          { userId: "u", conversationId: "conv-browser", agentSlug: "a" },
+          { sessionId: "sess-browser", sessionToken: "tok" },
+        );
+        const result = await tools.find((t) => t.name === slug)!.execute("call-1", { url }, undefined, undefined, {} as never);
+        expect(JSON.stringify(result)).toMatch(/Error: Blocked: .*PII/);
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const asked = seen.filter((s) => s.path === "/v1/decide");
+    expect(asked).toHaveLength(1);
+    expect(JSON.parse(asked[0]!.body)).toMatchObject({ credential: "r_classifier", request: { state: expect.stringContaining(url) } });
+    expect(seen.some((s) => s.path.includes("/surface/call"))).toBe(false);
+  });
+});
 
 describe("a sandbox's git list", () => {
   const request = { profileKey: "team", ns: "n", claim: "c", tpl: "t", exp: 1_900_000_000 };

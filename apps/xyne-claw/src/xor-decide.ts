@@ -184,9 +184,10 @@ export const judgeWebEgress: WebEgressJudge = async (texts, kind, timeoutMs) => 
 };
 
 /**
- * Jev for a webfetch URL, which is the model's argument as ⟦ref⟧ markers: only through the run's
- * data plane (xor.ts post → decideClassifier), which fills them; never the direct xor key, which
- * would judge the marker. Null (fail open) outside a run or when the judge did not answer.
+ * Jev for a webfetch URL, which is the model's argument as ⟦ref⟧ markers, and for an address a
+ * browser tool opens: only through the run's data plane (xor.ts post → decideClassifier), which
+ * fills them; never the direct xor key, which would judge the marker. Null (fail open) outside a
+ * run or when the judge did not answer.
  */
 export const judgeWebEgressInRun: WebEgressJudge = async (texts, kind, timeoutMs) => {
   if (!currentDataPlaneRun() || !xorEnabled()) return null;
