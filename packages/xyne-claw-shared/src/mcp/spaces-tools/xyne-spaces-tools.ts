@@ -3443,9 +3443,7 @@ const spacesCreateBulkTickets: ToolDef = {
 
 const spacesUpdateTicket: ToolDef = {
   name: "spaces-update-ticket",
-  // PATCH /api/tickets/:id is user-session-only (unlike create, which has the
-  // dual-auth /api/tickets/claw route). Until Spaces grows an app-capable
-  // update route (or this gains an appHandler), app-mode calls can only 401.
+  // Not offered to automation runs, which act as the bot; the route itself takes both logins.
   userOnly: true,
   description:
     "Update an existing ticket in Spaces. At least one update field must be provided. " +
@@ -3543,14 +3541,14 @@ const spacesUpdateTicket: ToolDef = {
       if (status) body["status"] = status;
       if (eta) body["eta"] = eta;
       if (tagsProvided) body["tags"] = tags;
-      // The PATCH route calls these `formFields`; the tool says `customFields`
+      // The update route calls these `formFields`; the tool says `customFields`
       // so one word covers both create and update for the model.
       if (customFieldsProvided) body["formFields"] = customFields;
 
-      const result = (await spacesFetch(`/api/tickets/${encodeURIComponent(ticketId)}`, {
-        method: "PATCH",
+      const result = (await spacesFetch(`/api/tickets/claw/${encodeURIComponent(ticketId)}`, {
+        method: "POST",
         body: JSON.stringify(body),
-      })) as { success: boolean; updated?: string[] };
+      }, undefined, { sessionFallback: false })) as { success: boolean; updated?: string[] };
 
       const updates = result.updated ?? [];
       return withFacts(ok(`Ticket ${ticketId} updated${updates.length > 0 ? `: ${updates.join(", ")}` : ""}.`), {
@@ -3576,9 +3574,7 @@ interface BulkTicketUpdateInput {
 
 const spacesUpdateBulkTickets: ToolDef = {
   name: "spaces-update-bulk-tickets",
-  // PATCH /api/tickets/:id is user-session-only (same constraint as
-  // spaces-update-ticket — there is no dual-auth /api/tickets/claw update
-  // route), so this bulk variant is likewise userOnly: app-mode calls 401.
+  // Not offered to automation runs, like spaces-update-ticket.
   userOnly: true,
   description:
     "Update MANY tickets in Spaces behind ONE approval. Prefer this over calling spaces-update-ticket repeatedly " +
@@ -3718,10 +3714,10 @@ const spacesUpdateBulkTickets: ToolDef = {
       }
 
       try {
-        const result = (await spacesFetch(`/api/tickets/${encodeURIComponent(ticketId)}`, {
-          method: "PATCH",
+        const result = (await spacesFetch(`/api/tickets/claw/${encodeURIComponent(ticketId)}`, {
+          method: "POST",
           body: JSON.stringify(body),
-        })) as { success: boolean; updated?: string[] };
+        }, undefined, { sessionFallback: false })) as { success: boolean; updated?: string[] };
         updated.push({ index: i + 1, ticketId, fields: result.updated ?? Object.keys(body) });
       } catch (e) {
         failures.push({
@@ -3733,7 +3729,9 @@ const spacesUpdateBulkTickets: ToolDef = {
     }
 
     const lines = [
-      `Bulk ticket update complete: requested ${tickets.length}, updated ${updated.length}, failed ${failures.length}.`,
+      failures.length
+        ? `${failures.length} of ${tickets.length} tickets were not updated (${updated.length} updated).`
+        : `Bulk ticket update complete: requested ${tickets.length}, updated ${updated.length}.`,
     ];
     if (updated.length) {
       lines.push("", "Updated:");
@@ -3747,7 +3745,10 @@ const spacesUpdateBulkTickets: ToolDef = {
         lines.push(`  ${f.index}. ${f.ticketId}: ${f.reason}`);
       }
     }
-    return withFacts(ok(lines.join("\n")), { kind: "ticket", count: String(updated.length) });
+    if (!updated.length) return err(lines.join("\n"));
+    // The approval card shows only the facts, so a partial update says so in its count.
+    const count = failures.length ? `${updated.length} of ${tickets.length}` : String(updated.length);
+    return withFacts(ok(lines.join("\n")), { kind: "ticket", count });
   },
 };
 
@@ -5480,8 +5481,7 @@ interface AccessibleKbCollection {
 
 const spacesUploadToKb: ToolDef = {
   name: "spaces-upload-to-kb",
-  // Depends on /api/collections/accessible and the user attachment download —
-  // both user-session-only routes with no app equivalents wired here yet.
+  // Uploads through /api/collections/:id/upload, which reads only a user's session.
   userOnly: true,
   description:
     "Save one or more files into a channel's Knowledge Base collection. TWO input sources — provide EXACTLY ONE: " +
@@ -5598,7 +5598,7 @@ const spacesUploadToKb: ToolDef = {
         // Channel -> KB collection. `/accessible` returns only ROOT collections
         // (parentId null), each carrying the acting user's effectiveRole.
         const qs = new URLSearchParams({ scopeType: "CHANNEL", scopeId: channelId }).toString();
-        const resp = (await spacesFetch(`/api/collections/accessible?${qs}`)) as {
+        const resp = (await spacesFetch(`/api/collections/claw/accessible?${qs}`)) as {
           success?: boolean;
           collections?: AccessibleKbCollection[];
         } | null;
