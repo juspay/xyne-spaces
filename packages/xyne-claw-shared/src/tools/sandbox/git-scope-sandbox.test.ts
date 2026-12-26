@@ -3,6 +3,7 @@
  * claims go to a fake Kubernetes API (via KUBECONFIG), commands to a fake
  * sandbox router, list requests to a fake data plane that signs with a test key.
  */
+import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { gitScopeReposForProfile } from "../../git-scope/repos.js";
 import { verifyGitScope } from "../../git-scope/token.js";
@@ -10,6 +11,8 @@ import type { ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
 import { SHARED_SANDBOX_PROFILE_KEY } from "./shared-profile-keys.js";
 import { REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
+import { postmanSbxRunCollection } from "../postman-sbx/tools.js";
+import { createVideoExplainer } from "../video-explainer/tools.js";
 import { sandboxCreate, sandboxListProfiles, sandboxRepoSetup, sandboxRun, type RepoSetupConfig } from "./tools.js";
 import { startFakeK8s, startFakeRouter, fakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
 
@@ -381,6 +384,29 @@ describe("sandbox-repo-setup", () => {
       expect(claims[0]!.spec.sandboxTemplateRef.name).toBe(SBX_GIT.template);
       expectVerifiedList(claims[0]!, SHARED_SANDBOX_PROFILE_KEY);
     });
+  });
+
+  it("keeps a delegated sandbox read-only even when setup asks to write", async () => {
+    await withSharedSandboxBuiltIn(async () => {
+      const ctx = chat({ forceReadOnlySandbox: "true" });
+      expect(await setup(ctx, "proj-a")).not.toMatch(/^Error/);
+      const before = router.sent.length;
+      expect(await postmanSbxRunCollection.execute({ collectionJson: "{}" }, ctx)).toContain("read-only");
+      const story = { title: "Demo", scenes: [{ kind: "title", narration: "Hello." }] };
+      expect(await createVideoExplainer.execute(story, ctx)).toContain("read-only");
+      expect(router.sent).toHaveLength(before);
+    });
+  });
+
+  it("a failed video render gives its error with secrets masked", async () => {
+    const ctx = chat();
+    expect(await setup(ctx, "proj-a")).not.toMatch(/^Error/);
+    const secret = randomBytes(24).toString("hex");
+    router.execute = (_sandbox, command) =>
+      command.includes("command -v ffmpeg") ? { stdout: "", stderr: `render failed\nAPI_TOKEN=${secret}`, exit_code: 1 } : undefined;
+    const out = await createVideoExplainer.execute({ title: "Demo", scenes: [{ kind: "title", narration: "Hello." }] }, ctx);
+    expect(out).toContain("render failed");
+    expect(out).not.toContain(secret);
   });
 
   it("a chat that is later pointed at the shared read-only sandbox does not get it back as its profile's sandbox", async () => {

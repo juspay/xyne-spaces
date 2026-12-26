@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { loadCustomTools } from "../src/custom-tools.js";
-import { classifyToolRisk } from "xyne-claw-shared";
+import { classifyToolRisk, openPaletteAdmits, SBX_GIT } from "xyne-claw-shared";
 
 /**
  * The open palette exists to "let an agent reach tools nobody granted it".
@@ -79,10 +80,31 @@ describe("undeclared custom tools do not claim to be read-only", () => {
     expect(classifyToolRisk("sandbox-destroy", tool.isWriteTool)).toBe("destructive");
   });
 
-  it("preserves an explicit read-only declaration", () => {
-    const tool = load("all").find((t) => t.name === "postman-sbx-run-collection") as
-      | { isWriteTool?: boolean }
-      | undefined;
-    if (tool) expect(tool.isWriteTool).toBe(false);
+  it("classifies the collection runner as a write", () => {
+    const tool = load("all").find((t) => t.name === "postman-sbx-run-collection") as { isWriteTool?: boolean };
+    expect(tool.isWriteTool).toBeUndefined();
+    expect(openPaletteAdmits("read", "postman-sbx-run-collection", tool.isWriteTool)).toBe(false);
+  });
+});
+
+describe("read-only runs", () => {
+  it("leave out every tool that writes to a sandbox or runs code in it", () => {
+    const loaded = names(load("all"));
+    for (const name of [
+      "sandbox-run", "sandbox-run-detached", "sandbox-write-file", "sandbox-edit-file", "sandbox-copy-in",
+      "sandbox-create", "sandbox-destroy", "postman-sbx-run-collection", "create-video-explainer",
+    ]) {
+      expect(loaded.has(name), name).toBe(true);
+      expect(SBX_GIT.disabledTools, name).toContain(name);
+    }
+  });
+
+  // The palette is put together inside /run's handler, so check there that all of it starts from the one list.
+  it("take the list before the catalog, the subagents and a delegated agent get their tools", () => {
+    const src = readFileSync(new URL("../src/routes/run.ts", import.meta.url), "utf8");
+    expect(src).toContain("const restrictedMode = isPlanMode || isDailyBrief || isProactivity;");
+    expect(src).toContain("const customToolDefs = customToolsResult.tools.filter(sandboxToolAllowed);");
+    expect(src).toContain("calleeCustom.tools.filter((tool) => !SBX_GIT.disabledTools.includes(tool.name))");
+    expect(src).not.toContain('"sandbox-run-detached"');
   });
 });
