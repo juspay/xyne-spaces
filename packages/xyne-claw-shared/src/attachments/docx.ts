@@ -10,6 +10,8 @@
  * file shouldn't fail the whole /run.
  */
 import mammoth from "mammoth";
+import { checkZip, conversionFailure, ZIP_LIMITS, ZipLimitError } from "./bounded-zip.js";
+import { docxToText } from "./office-text.js";
 import { matchesAttachmentType, DOCX_ATTACHMENT } from "../attachment-types.js";
 
 // Mammoth's bundled .d.ts only types `convertToHtml` / `extractRawText`,
@@ -18,12 +20,15 @@ import { matchesAttachmentType, DOCX_ATTACHMENT } from "../attachment-types.js";
 // We cast through `unknown` to call it without a type-system pretense
 // that's it not there.
 type MammothMarkdown = {
-  convertToMarkdown: (input: { buffer: Buffer }) => Promise<{
+  convertToMarkdown: (input: { buffer: Buffer }, options: { convertImage: ReturnType<typeof mammoth.images.imgElement> }) => Promise<{
     value: string;
     messages: Array<{ type: string; message: string }>;
   }>;
 };
 const mammothMd = mammoth as unknown as MammothMarkdown;
+
+/** Images are named by their alt text only: mammoth would write each one's whole data into the text, every time it is used. */
+const convertImage = mammoth.images.imgElement(async () => ({ src: "" }));
 
 export function isDocxAttachment(fileName: string, mimeType?: string | null): boolean {
   return matchesAttachmentType(fileName, mimeType, DOCX_ATTACHMENT.mimeTypes, DOCX_ATTACHMENT.extensions);
@@ -33,11 +38,32 @@ export function isDocxAttachment(fileName: string, mimeType?: string | null): bo
  *  the agent's context window. Truncated content gets a footer note. */
 const MAX_MARKDOWN_CHARS = 200_000;
 
+/**
+ * Mammoth unpacks every part and builds an object for each XML element, over a kilobyte apiece. Its
+ * XML parser searches the whole part again for every element name it hasn't met.
+ */
+const MAMMOTH_LIMITS = { ...ZIP_LIMITS, tags: 500_000, tagNames: 2_000 };
+
+/** The file's bytes for mammoth, or the limit that keeps mammoth from converting it. */
+async function forMammoth(buf: Buffer): Promise<Buffer | ZipLimitError> {
+  try {
+    return (await checkZip(buf, MAMMOTH_LIMITS)).file;
+  } catch (err) {
+    if (err instanceof ZipLimitError) return err;
+    throw err;
+  }
+}
+
 export async function docxBufferToMarkdown(buf: Buffer, fileName: string): Promise<string> {
   try {
-    const { value, messages } = await mammothMd.convertToMarkdown({ buffer: buf });
+    const checked = await forMammoth(buf);
+    const tooLarge = checked instanceof ZipLimitError ? checked : undefined;
+    const { value, messages } = checked instanceof ZipLimitError
+      ? { value: (await docxToText(buf)) ?? "", messages: [] }
+      : await mammothMd.convertToMarkdown({ buffer: checked }, { convertImage });
     let md = value.trim();
     if (md.length === 0) {
+      if (tooLarge) throw tooLarge;
       return `<!-- [docx-attachment] ${fileName} converted to empty markdown — likely image-only or unparseable -->\n`;
     }
     if (md.length > MAX_MARKDOWN_CHARS) {
@@ -45,6 +71,7 @@ export async function docxBufferToMarkdown(buf: Buffer, fileName: string): Promi
         md.slice(0, MAX_MARKDOWN_CHARS) +
         `\n\n<!-- [docx-attachment] truncated at ${MAX_MARKDOWN_CHARS.toLocaleString()} chars (full was ${md.length.toLocaleString()}) for ${fileName} -->\n`;
     }
+    if (tooLarge) md += `\n\n<!-- [docx-attachment] ${fileName} is given as plain text, without its formatting. ${tooLarge.message} -->\n`;
     // Mammoth emits non-fatal warnings (unsupported style, missing image, etc.)
     // Surface only the count so the agent knows the conversion was lossy
     // without flooding the context with style names.
@@ -53,6 +80,6 @@ export async function docxBufferToMarkdown(buf: Buffer, fileName: string): Promi
     }
     return md;
   } catch (err) {
-    return `<!-- [docx-attachment] failed to convert ${fileName}: ${err instanceof Error ? err.message : String(err)} -->\n`;
+    return `<!-- [docx-attachment] failed to convert ${fileName}: ${conversionFailure(err)} -->\n`;
   }
 }

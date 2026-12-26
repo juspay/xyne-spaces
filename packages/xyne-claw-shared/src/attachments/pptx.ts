@@ -7,14 +7,15 @@
  * slide order, render as markdown headings ("## Slide N"), and write a
  * single combined file to `.context/<name>.pptx.md`.
  *
- * This is text-only — we don't extract embedded images/charts/tables. For
+ * This is text-only — we don't extract embedded images or charts. For
  * a goal that needs visual layout reasoning, the agent should still be
  * given keyframes or screenshots separately. For the common "summarize
  * the deck", "what does slide 7 say" use cases, text is plenty.
  *
  * Sibling of docx-attachment.ts, pdf-attachment.ts, xlsx-attachment.ts.
  */
-import JSZip from "jszip";
+import { BoundedZip, conversionFailure, ZipLimitError } from "./bounded-zip.js";
+import { decodeXmlEntities, elements } from "./ooxml-text.js";
 import { matchesAttachmentType, PPTX_ATTACHMENT } from "../attachment-types.js";
 
 export function isPptxAttachment(fileName: string, mimeType?: string | null): boolean {
@@ -24,21 +25,12 @@ export function isPptxAttachment(fileName: string, mimeType?: string | null): bo
 const MAX_SLIDES = 200;          // refuse > 200-slide decks; will note in footer
 const MAX_OUTPUT_CHARS = 200_000;
 
-/** Strip XML tags + collapse whitespace from a slide XML body. We only
- *  pull the visible run text (`<a:t>…</a:t>`), which is enough for the
- *  common case and keeps deck-extraction noise-free. */
+/** The visible run text (`<a:t>…</a:t>`), with white space collapsed. */
 function extractRunText(xml: string): string {
   const runs: string[] = [];
-  const re = /<a:t[^>]*>([\s\S]*?)<\/a:t>/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(xml)) !== null) {
-    const decoded = (m[1] ?? "")
-      .replace(/&amp;/g, "&")
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .replace(/&quot;/g, '"')
-      .replace(/&apos;/g, "'");
-    if (decoded.trim().length > 0) runs.push(decoded);
+  for (const { inner } of elements(xml, "a:t")) {
+    const text = decodeXmlEntities(inner);
+    if (text.trim().length > 0) runs.push(text);
   }
   return runs.join(" ").replace(/\s+/g, " ").trim();
 }
@@ -51,34 +43,38 @@ function slideNumberOf(path: string): number {
 
 export async function pptxBufferToMarkdown(buf: Buffer, fileName: string): Promise<string> {
   try {
-    const zip = await JSZip.loadAsync(buf);
+    const zip = await BoundedZip.open(buf);
 
-    // Collect slide + notes files in deck order.
-    const slidePaths: string[] = [];
-    const notesByPath: Map<string, string> = new Map();
-    zip.forEach((p) => {
-      if (/^ppt\/slides\/slide\d+\.xml$/.test(p)) slidePaths.push(p);
-      else if (/^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(p)) notesByPath.set(p, p);
-    });
-    slidePaths.sort((a, b) => slideNumberOf(a) - slideNumberOf(b));
+    const slidePaths = zip.names
+      .filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p))
+      .sort((a, b) => slideNumberOf(a) - slideNumberOf(b));
 
     if (slidePaths.length === 0) {
       return `<!-- [pptx-attachment] ${fileName} has no slides (ppt/slides/slide*.xml) — not a valid PPTX? -->\n`;
     }
 
+    /** A part's text; undefined when the part is missing, empty or damaged. */
+    const readText = async (part: string): Promise<string | undefined> => {
+      try {
+        const xml = (await zip.read(part))?.toString("utf8");
+        return xml ? extractRunText(xml) : undefined;
+      } catch (err) {
+        if (err instanceof ZipLimitError) throw err;
+        return undefined;
+      }
+    };
+
     const sections: string[] = [];
     const slidesToRender = slidePaths.slice(0, MAX_SLIDES);
     for (const path of slidesToRender) {
       const n = slideNumberOf(path);
-      const xml = await zip.file(path)!.async("string");
-      const body = extractRunText(xml);
-      const notesPath = `ppt/notesSlides/notesSlide${n}.xml`;
-      const notesXml = notesByPath.has(notesPath) ? await zip.file(notesPath)!.async("string") : "";
-      const notes = notesXml ? extractRunText(notesXml) : "";
+      const body = await readText(path);
+      const notesPart = `ppt/notesSlides/notesSlide${n}.xml`;
+      const notes = zip.names.includes(notesPart) ? ((await readText(notesPart)) ?? "(could not be read)") : "";
       sections.push(
         `## Slide ${n}\n\n` +
-          (body.length > 0 ? body : "_(no text on this slide)_") +
-          (notes.length > 0 ? `\n\n_Speaker notes:_ ${notes}` : ""),
+          (body === undefined ? "_(this slide could not be read)_" : body || "_(no text on this slide)_") +
+          (notes ? `\n\n_Speaker notes:_ ${notes}` : ""),
       );
     }
 
@@ -93,6 +89,6 @@ export async function pptxBufferToMarkdown(buf: Buffer, fileName: string): Promi
     }
     return md;
   } catch (err) {
-    return `<!-- [pptx-attachment] failed to convert ${fileName}: ${err instanceof Error ? err.message : String(err)} -->\n`;
+    return `<!-- [pptx-attachment] failed to convert ${fileName}: ${conversionFailure(err)} -->\n`;
   }
 }

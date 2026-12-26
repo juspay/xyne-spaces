@@ -12,7 +12,9 @@
  * a footer noting truncation. Bad/corrupt xlsx → returns a one-line error
  * blob so the agent can still see the filename and skip cleanly.
  */
-import ExcelJS from "exceljs";
+import type ExcelJS from "exceljs";
+import { conversionFailure, ZipLimitError } from "./bounded-zip.js";
+import { loadWorkbook, richTextOf } from "./workbook.js";
 import { matchesAttachmentType, XLSX_ATTACHMENT } from "../attachment-types.js";
 
 const MAX_SHEETS = 20;
@@ -21,7 +23,7 @@ const MAX_COLS_PER_SHEET = 50;
 const MAX_CELL_CHARS = 300;
 const MAX_OMITTED_SHEET_NAMES = 100;
 const ORIGINAL_FILE_NOTE =
-  "The original workbook is saved next to this file under the same name without the .md suffix; read the rest from it in pieces (for example with a script in the sandbox).";
+  "If the original workbook is saved next to this file (the same name without the .md suffix), read the rest from it in pieces, for example with a script in the sandbox.";
 
 export function isXlsxAttachment(fileName: string, mimeType?: string | null): boolean {
   return matchesAttachmentType(fileName, mimeType, XLSX_ATTACHMENT.mimeTypes, XLSX_ATTACHMENT.extensions);
@@ -35,13 +37,14 @@ function cellToString(cell: ExcelJS.Cell): string {
   } else if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
     s = String(v);
   } else if (v instanceof Date) {
-    s = v.toISOString();
+    s = Number.isNaN(v.getTime()) ? "(invalid date)" : v.toISOString();
   } else if (typeof v === "object") {
     const obj = v as Record<string, unknown>;
     if ("richText" in obj && Array.isArray(obj["richText"])) {
-      s = (obj["richText"] as Array<{ text?: string }>).map((p) => p.text ?? "").join("");
+      s = richTextOf(obj["richText"] as Array<{ text?: string }>);
     } else if ("result" in obj && obj["result"] !== undefined && obj["result"] !== null) {
-      s = String(obj["result"]);
+      const result = obj["result"];
+      s = result instanceof Date && Number.isNaN(result.getTime()) ? "(invalid date)" : String(result);
     } else if ("text" in obj && typeof obj["text"] === "string") {
       s = obj["text"] as string;
     } else if ("hyperlink" in obj && typeof obj["hyperlink"] === "string") {
@@ -52,25 +55,25 @@ function cellToString(cell: ExcelJS.Cell): string {
   } else {
     s = String(v);
   }
+  s = s.slice(0, 2 * MAX_CELL_CHARS + 2); // enough for MAX_CELL_CHARS after the line breaks are joined
   s = s.replace(/\r?\n/g, " ").replace(/\|/g, "\\|");
   if (s.length > MAX_CELL_CHARS) s = `${s.slice(0, MAX_CELL_CHARS)}…`;
   return s;
 }
 
 export async function xlsxBufferToMarkdown(buf: Buffer, fileName: string): Promise<string> {
-  const wb = new ExcelJS.Workbook();
+  let wb: ExcelJS.Workbook;
+  let note: string | undefined;
   try {
-    // exceljs's `Buffer` typedef predates @types/node's generic
-    // Buffer<ArrayBufferLike> in TS 5.7. Both shapes work at runtime; cast
-    // through unknown to satisfy the older signature.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await wb.xlsx.load(buf as unknown as any);
+    ({ workbook: wb, note } = await loadWorkbook(buf));
   } catch (err) {
+    if (err instanceof ZipLimitError) return `# ${fileName}\n\n_${conversionFailure(err)}_\n`;
     const msg = err instanceof Error ? err.message : String(err);
     return `# ${fileName}\n\n_(failed to parse xlsx: ${msg})_\n`;
   }
 
   const out: string[] = [`# ${fileName}`, ""];
+  if (note) out.push(`_(${note}.)_`, "");
   const allSheets = wb.worksheets;
   const sheets = allSheets.slice(0, MAX_SHEETS);
   if (allSheets.length > MAX_SHEETS) {
@@ -83,8 +86,8 @@ export async function xlsxBufferToMarkdown(buf: Buffer, fileName: string): Promi
   }
 
   for (const ws of sheets) {
-    const totalRows = ws.actualRowCount ?? ws.rowCount ?? 0;
-    const totalCols = ws.actualColumnCount ?? ws.columnCount ?? 0;
+    const totalRows = ws.rowCount;
+    const totalCols = ws.columnCount;
     out.push(`## Sheet: ${ws.name} (${totalRows} rows × ${totalCols} cols)`);
     out.push("");
 
