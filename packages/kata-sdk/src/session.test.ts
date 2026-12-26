@@ -39,19 +39,19 @@ it("signs each call for its own sandbox and port", async () => {
   await s.request("/a", { method: "GET" });
   await s.request("/b", { method: "GET", headers: { "X-Sandbox-Token": "mine", "X-Other": "kept" } });
 
-  expect(signCall).toHaveBeenCalledWith({ sandboxId: "box-1", namespace: "ns-1", port: 8888 }, 60);
+  expect(signCall).toHaveBeenCalledWith({ sandboxId: "box-1", namespace: "ns-1", port: 8888, method: "GET", path: "/a" }, 60);
   const sent = fetched.mock.calls.map(([, init]) => new Headers(init.headers));
   expect(sent.map((h) => h.get("X-Sandbox-Token"))).toEqual(["t1", "t2"]);
   expect(sent[1]!.get("X-Sandbox-ID")).toBe("box-1");
   expect(sent[1]!.get("X-Other")).toBe("kept");
 });
 
-it("gives headers for another port, good for as long as asked", () => {
+it("gives headers for a call to another port", () => {
   const signCall = vi.fn(() => ({ "X-Sandbox-Token": "t" }));
-  expect(session(signCall).sandboxHeaders(9223, 600)).toEqual({
-    "X-Sandbox-ID": "box-1", "X-Sandbox-Namespace": "ns-1", "X-Sandbox-Port": "9223", "X-Sandbox-Token": "t",
+  expect(session(signCall).sandboxHeaders("post", "http://router/mcp?a=1", 8931)).toEqual({
+    "X-Sandbox-ID": "box-1", "X-Sandbox-Namespace": "ns-1", "X-Sandbox-Port": "8931", "X-Sandbox-Token": "t",
   });
-  expect(signCall).toHaveBeenCalledWith({ sandboxId: "box-1", namespace: "ns-1", port: 9223 }, 600);
+  expect(signCall).toHaveBeenCalledWith({ sandboxId: "box-1", namespace: "ns-1", port: 8931, method: "POST", path: "/mcp" }, 60);
 });
 
 it("doesn't follow a redirect", async () => {
@@ -473,4 +473,40 @@ it("reads only the start of a failed call's answer", async () => {
   await expect(session().request("/a", { method: "GET" })).rejects.toThrow("zzz");
   expect(seen.bytes).toBeLessThan(200_000);
   expect(seen.cancelled).toBe(true);
+});
+
+it("names a path in the body, and in the URL for an older sandbox", async () => {
+  const asked: string[] = [];
+  const sandboxOf = (older: boolean) => vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const path = url.slice("http://router".length);
+    asked.push(`${init.method} ${path} ${init.body as string | undefined ?? ""}`.trim());
+    if (older && init.method === "POST") return new Response(`<pre>Cannot POST ${path}</pre>`, { status: 404, headers: { "content-type": "text/html; charset=utf-8" } });
+    return Response.json(path.startsWith("/read") ? { content: "aGk=" } : path.startsWith("/list") ? [] : { exists: true });
+  });
+  for (const older of [false, true]) {
+    sandboxOf(older);
+    const { files } = session();
+    expect((await files.read("/a b")).toString()).toBe("hi");
+    expect(await files.list(".")).toEqual([]);
+    expect(await files.list("d/e")).toEqual([]);
+    expect(await files.exists("a")).toBe(true);
+  }
+  expect(asked).toEqual([
+    'POST /read {"path":"/a b"}', 'POST /list {"path":"."}', 'POST /list {"path":"d/e"}', 'POST /exists {"path":"a"}',
+    'POST /read {"path":"/a b"}', "GET /read?path=%2Fa%20b", "GET /list", "GET /list/d%2Fe", "GET /exists/a",
+  ]);
+});
+
+it("asks no second time for a file that isn't there", async () => {
+  const fetched = vi.fn(async () => Response.json({ message: "Path not found." }, { status: 404 }));
+  vi.stubGlobal("fetch", fetched);
+  await expect(session().files.read("/none")).rejects.toThrow("Path not found.");
+  expect(fetched).toHaveBeenCalledTimes(1);
+});
+
+it("tells the sandbox how long a command may take", async () => {
+  const fetched = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ stdout: "", stderr: "", exit_code: 0 }));
+  vi.stubGlobal("fetch", fetched);
+  await session().commands.run("true", 1234);
+  expect(JSON.parse(fetched.mock.calls[0]![1].body as string)).toEqual({ command: "true", timeoutMs: 1234 });
 });

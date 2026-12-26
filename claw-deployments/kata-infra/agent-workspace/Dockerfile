@@ -106,5 +106,5 @@ RUN echo 'source $HOME/.bashrc' > /home/${user}/.profile \
 
 USER 1000:1000
 WORKDIR /home/${user}
-EXPOSE 8888 9223 8931
+EXPOSE 8888 8931
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

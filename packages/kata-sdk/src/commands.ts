@@ -32,7 +32,7 @@ export class CommandsModule {
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ command: cmd }),
+      body: JSON.stringify({ command: cmd, timeoutMs }),
       signal: AbortSignal.timeout(timeoutMs),
     }, maxBytes);
 

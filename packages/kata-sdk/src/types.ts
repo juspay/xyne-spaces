@@ -70,9 +70,12 @@ export interface SandboxTarget {
   sandboxId: string;
   namespace: string;
   port: number;
+  method: string;
+  /** Without its query. */
+  path: string;
 }
 
-/** Returns the headers that let the router accept calls to `target` for `lifetimeSeconds`. */
+/** Returns the headers that let the router accept a call to `target` for `lifetimeSeconds`. */
 export type SandboxCallSigner = (target: SandboxTarget, lifetimeSeconds: number) => Record<string, string>;
 
 export interface KataClientOptions {

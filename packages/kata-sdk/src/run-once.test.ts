@@ -23,15 +23,15 @@ const client = () =>
 /** A sandbox: what `find` lists after the run, the files' real sizes, and its answer to a poll. */
 function sandbox(listed: Record<string, number>, sizes: Record<string, number>, poll: () => Promise<Response> | Response) {
   let ran = false;
-  vi.stubGlobal("fetch", async (url: string) => {
-    const { pathname, searchParams } = new URL(url);
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const { pathname } = new URL(url);
     if (pathname === "/execute") return Response.json({ stdout: ran ? Object.entries(listed).map(([path, size]) => `1\t${size}\t${path}\n`).join("") : "" });
     if (pathname === "/execute/detached") {
       ran = true;
       return Response.json({ jobId: "j" });
     }
     if (pathname === "/jobs/j") return poll();
-    if (pathname === "/read") return Response.json({ content: Buffer.alloc(sizes[searchParams.get("path")!]!).toString("base64") });
+    if (pathname === "/read") return Response.json({ content: Buffer.alloc(sizes[(JSON.parse(init.body as string) as { path: string }).path]!).toString("base64") });
     return Response.json({});
   });
 }
@@ -101,15 +101,16 @@ it("returns what the command said when its files take too long", async () => {
   try {
     sandbox({ "/out/a": 1, "/out/b": 1, "/out/c": 1 }, { "/out/a": 1, "/out/b": 1, "/out/c": 1 }, () => Response.json({ done: true, exitCode: 0, stdout: "done" }));
     const plain = fetch;
-    vi.stubGlobal("fetch", async (url: string) => {
-      if (url.includes("path=%2Fout%2Fb")) {
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const asked = url.endsWith("/read") ? String(init.body) : "";
+      if (asked.includes("/out/b")) {
         expect(limits().at(-1)).toBe(80_000);
         vi.setSystemTime(Date.now() + 180_000);
         throw new DOMException("late", "TimeoutError");
       }
       // the first takes 100 s of the three minutes
-      if (url.includes("path=%2Fout%2Fa")) vi.setSystemTime(Date.now() + 100_000);
-      return plain(url);
+      if (asked.includes("/out/a")) vi.setSystemTime(Date.now() + 100_000);
+      return plain(url, init);
     });
     const result = await runOnce(client(), { command: "true", outputDir: "/out" });
     expect(result.stdout).toBe("done");

@@ -21,6 +21,13 @@ const LOOK_AGAIN_MS = 5 * 60_000;
 /** A longer timer fires at once. */
 const LONGEST_TIMER_MS = 2 ** 31 - 1;
 
+/** The sandbox was made from an image whose server doesn't have the route yet. */
+export class NoRouteError extends Error {
+  constructor() {
+    super("Sandbox router request failed with status 404.");
+  }
+}
+
 function sleep(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
 }
@@ -135,13 +142,13 @@ export class Session {
     await this.destroy();
   }
 
-  /** Headers for a call to this sandbox's `port` through the router, good for `lifetimeSeconds`. */
-  sandboxHeaders(port = SANDBOX_PORT, lifetimeSeconds = CALL_LIFETIME_SECONDS): Record<string, string> {
+  /** Headers for one call to this sandbox's `port` through the router, to `url` on the router. */
+  sandboxHeaders(method: string, url: string, port = SANDBOX_PORT): Record<string, string> {
     return {
       "X-Sandbox-ID": this.id,
       "X-Sandbox-Namespace": this.namespace,
       "X-Sandbox-Port": String(port),
-      ...this.signCall?.({ sandboxId: this.id, namespace: this.namespace, port }, lifetimeSeconds),
+      ...this.signCall?.({ sandboxId: this.id, namespace: this.namespace, port, method: method.toUpperCase(), path: new URL(url).pathname }, CALL_LIFETIME_SECONDS),
     };
   }
 
@@ -178,10 +185,11 @@ export class Session {
   }
 
   private async send(pathname: string, init: RequestInit, maxBytes: number, ended?: () => void): Promise<Response> {
+    const url = `${this.routerUrl}${pathname}`;
     const headers = new Headers(init.headers);
-    for (const [name, value] of Object.entries(this.sandboxHeaders())) headers.set(name, value);
+    for (const [name, value] of Object.entries(this.sandboxHeaders(init.method ?? "GET", url))) headers.set(name, value);
 
-    const response = await fetch(`${this.routerUrl}${pathname}`, {
+    const response = await fetch(url, {
       ...init,
       headers,
       signal: init.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -190,6 +198,11 @@ export class Session {
     });
 
     if (!response.ok) {
+      // express's own page: the server in the sandbox has no such route
+      if (response.status === 404 && response.headers.get("content-type")?.startsWith("text/html")) {
+        await response.body?.cancel();
+        throw new NoRouteError();
+      }
       throw new Error(await errorMessage(response));
     }
 

@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { AnswerTooLargeError, drain, fileAnswerBytes, MAX_FILE_BYTES, MAX_LIST_BYTES, shortened, SMALL_ANSWER_BYTES } from "./answers.js";
-import type { Session } from "./session.js";
+import { NoRouteError, type Session } from "./session.js";
 import type { ExecResult, FileEntry } from "./types.js";
 
 interface ListEntryResponse {
@@ -51,7 +51,24 @@ function failure({ stdout, stderr }: ExecResult, otherwise: string): Error {
 }
 
 export class FilesystemModule {
+  /** The sandbox's server is from before paths came in the body. */
+  private pathsInUrl = false;
+
   constructor(private readonly session: Session) {}
+
+  /** What `route` says of `path`. An older server gets it as `olderUrl`. */
+  private async ask<T>(route: string, path: string, olderUrl: string, maxBytes: number, timeoutMs?: number): Promise<T> {
+    const signal = timeoutMs === undefined ? {} : { signal: AbortSignal.timeout(timeoutMs) };
+    if (!this.pathsInUrl) {
+      try {
+        return await this.session.requestJson<T>(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }), ...signal }, maxBytes);
+      } catch (err) {
+        if (!(err instanceof NoRouteError)) throw err;
+        this.pathsInUrl = true;
+      }
+    }
+    return this.session.requestJson<T>(olderUrl, { method: "GET", ...signal }, maxBytes);
+  }
 
   async write(path: string, content: string | Buffer): Promise<void> {
     const targetPath = requirePath(path);
@@ -181,10 +198,8 @@ export class FilesystemModule {
     const tooLarge = () => new AnswerTooLargeError("The file", limit, "Cut out the part you need with a command first (head, tail, split).");
     const targetPath = requirePath(path);
     const absolutePath = targetPath.startsWith("/") ? targetPath : `/${targetPath}`;
-    const { content } = await this.session.requestJson<{ content?: unknown }>(
-      `/read?path=${encodeURIComponent(absolutePath)}`,
-      { method: "GET", ...(timeoutMs !== undefined && { signal: AbortSignal.timeout(timeoutMs) }) },
-      fileAnswerBytes(limit),
+    const { content } = await this.ask<{ content?: unknown }>(
+      "/read", absolutePath, `/read?path=${encodeURIComponent(absolutePath)}`, fileAnswerBytes(limit), timeoutMs,
     ).catch((err: unknown) => {
       throw err instanceof AnswerTooLargeError ? tooLarge() : err;
     });
@@ -197,9 +212,7 @@ export class FilesystemModule {
   async list(path: string): Promise<FileEntry[]> {
     const targetPath = normalizePath(path);
     const suffix = targetPath === "." ? "" : `/${encodePath(targetPath)}`;
-    const response = await this.session.requestJson<unknown>(`/list${suffix}`, {
-      method: "GET",
-    }, MAX_LIST_BYTES);
+    const response = await this.ask<unknown>("/list", targetPath, `/list${suffix}`, MAX_LIST_BYTES);
 
     if (!Array.isArray(response)) {
       throw new Error("Sandbox returned an invalid file listing response.");
@@ -211,9 +224,7 @@ export class FilesystemModule {
   async exists(path: string): Promise<boolean> {
     const targetPath = normalizePath(path);
     const suffix = targetPath === "." ? "" : `/${encodePath(targetPath)}`;
-    const response = await this.session.requestJson<ExistsResponse>(`/exists${suffix}`, {
-      method: "GET",
-    }, SMALL_ANSWER_BYTES);
+    const response = await this.ask<ExistsResponse>("/exists", targetPath, `/exists${suffix}`, SMALL_ANSWER_BYTES);
 
     return response.exists === true;
   }

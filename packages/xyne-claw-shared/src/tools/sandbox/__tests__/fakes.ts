@@ -207,8 +207,8 @@ export async function startFakeRouter(): Promise<FakeRouter> {
       return res.end("could not connect to the backend sandbox");
     }
     if (req.method === "GET" && path === "/") return send({ ok: true });
-    if (req.method === "GET" && path.startsWith("/read?")) {
-      const content = router.files[new URL(req.url ?? "", "http://sandbox.test").searchParams.get("path") ?? ""];
+    if (req.method === "POST" && path === "/read") {
+      const content = router.files[(JSON.parse(raw) as { path: string }).path];
       if (content !== undefined) return send({ content: Buffer.from(content).toString("base64"), encoding: "base64" });
     }
     if (req.method === "POST" && path === "/write") {

@@ -79,14 +79,14 @@ export function signServiceAssertion(aud: Audience, method: string, path: string
 }
 
 /**
- * Lets the sandbox router (claw-deployments/kata-infra/sandbox-router-ws) pass calls to one port of
- * one sandbox. The router checks it when a call or connection starts and doesn't forward it.
+ * Lets the sandbox router (claw-deployments/kata-infra/sandbox-router-ws) pass one call to one port of
+ * one sandbox. The router checks it when the call starts and sends it on: the sandbox can check it too.
  */
-export const signSandboxCall: SandboxCallSigner = ({ sandboxId, namespace, port }, lifetimeSeconds) => {
+export const signSandboxCall: SandboxCallSigner = ({ sandboxId, namespace, port, method, path }, lifetimeSeconds) => {
   const now = Math.floor(Date.now() / 1000);
   return {
     "X-Sandbox-Token": signJwt("xyne-sandbox+jwt", {
-      iss: SELF, aud: "xyne-sandbox-router", iat: now, exp: now + lifetimeSeconds, sbx: sandboxId, ns: namespace, port,
+      iss: SELF, aud: "xyne-sandbox-router", iat: now, exp: now + lifetimeSeconds, sbx: sandboxId, ns: namespace, port, htm: method, htu: path,
     }),
   };
 };

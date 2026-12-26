@@ -143,7 +143,7 @@ async function connectSandboxPwClient(
     // Each request is signed on its own, and goes to the router and nowhere else.
     fetch: (url, init) => {
       const headers = new Headers(init?.headers);
-      for (const [name, value] of Object.entries(session.sandboxHeaders(port))) headers.set(name, value);
+      for (const [name, value] of Object.entries(session.sandboxHeaders(init?.method ?? "GET", String(url), port))) headers.set(name, value);
       return configuredFetch(String(url), { ...init, headers }, { origins: [routerUrl], stream: true, maxRedirects: 0 });
     },
   });

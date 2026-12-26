@@ -30,7 +30,7 @@ const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://sandbox.test");
     const body = chunks.length > 0 ? (JSON.parse(Buffer.concat(chunks).toString()) as Record<string, string>) : {};
     try {
-      if (url.pathname === "/read") return send({ content: readFileSync(url.searchParams.get("path")!).toString("base64"), encoding: "base64" });
+      if (url.pathname === "/read") return send({ content: readFileSync(body["path"]!).toString("base64"), encoding: "base64" });
       if (url.pathname === "/write") {
         writeFileSync(body["path"]!, Buffer.from(body["content"]!, body["encoding"] === "base64" ? "base64" : "utf8"));
         return send({ path: body["path"], written: true });
