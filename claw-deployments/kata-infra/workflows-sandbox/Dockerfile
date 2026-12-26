@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1.4
-FROM node:22.23.4-trixie-slim AS server
+# Bases are pinned by digest; bump the tag and the digest together.
+FROM node:22.23.4-trixie-slim@sha256:be1e2a3dc2c4fd68cdfadad2a696a280e0d2749098bee509230174d72fb768c6 AS server
 
 WORKDIR /app
 COPY agent-workspace/package.json agent-workspace/package-lock.json agent-workspace/tsconfig.json /app/
@@ -10,7 +11,7 @@ RUN npx tsc -p . \
  && rm -rf node_modules \
  && npm ci --omit=dev --no-audit --no-fund
 
-FROM debian:trixie-20261123-slim AS python
+FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS python
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -20,10 +21,10 @@ RUN apt-get update \
 
 COPY workflows-sandbox/requirements.txt /tmp/requirements.txt
 RUN python3 -m venv /opt/venv \
- && /opt/venv/bin/pip install --no-cache-dir --only-binary=:all: -r /tmp/requirements.txt \
+ && /opt/venv/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/requirements.txt \
  && /opt/venv/bin/pip uninstall -y pip
 
-FROM debian:trixie-20261123-slim
+FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 ENV DEBIAN_FRONTEND=noninteractive
 
