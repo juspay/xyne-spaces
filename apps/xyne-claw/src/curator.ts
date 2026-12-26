@@ -20,7 +20,7 @@
  * Failures (LLM timeout, bad JSON, missing env) absorbed → return [].
  */
 
-import { getMemoryProvider } from "xyne-claw-shared";
+import { errorCode, gatewayErrorCode, getMemoryProvider, parseSafeMessage } from "xyne-claw-shared";
 import type { SessionTranscriptForCurator, SubsystemUpdate } from "xyne-claw-shared";
 import { fetchLiteLLMWithRetry } from "@xyne/litellm-client";
 import { chunkTranscript } from "./claude-session-parse.js";
@@ -83,7 +83,7 @@ async function getKnownSubsystems(agentSlug: string, bankId: string): Promise<Kn
     }
     return out;
   } catch (err) {
-    log.warn(`[curator] Failed to list known subsystems — treating bank as empty agentSlug=${agentSlug}: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[curator] Failed to list known subsystems — treating bank as empty agentSlug=${agentSlug}: ${errorCode(err)}`);
     return [];
   }
 }
@@ -402,7 +402,7 @@ async function llmCall(
     }, { timeoutMs: CURATOR_TIMEOUT_MS, label: `curator:${sessionId}` });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      log.warn(`[curator] LiteLLM non-OK sessionId=${sessionId} status=${res.status} body=${text.slice(0, 300)}`);
+      log.warn(`[curator] LiteLLM non-OK sessionId=${sessionId} status=${res.status} error=${gatewayErrorCode(text)}`);
       return null;
     }
     const data = (await res.json()) as {
@@ -428,14 +428,14 @@ async function llmCall(
         return xmlParsed;
       }
       log.warn(
-        `[curator] expected tool_call but got content-only sessionId=${sessionId} sample=${fallbackContent.slice(0, 200)}`,
+        `[curator] expected tool_call but got content-only sessionId=${sessionId} chars=${fallbackContent.length}`,
       );
       return null;
     }
     const call = toolCalls[0];
     if (call?.function?.name && call.function.name !== tool.function.name) {
       log.warn(
-        `[curator] unexpected tool_call name sessionId=${sessionId} expected=${tool.function.name} got=${call.function.name}`,
+        `[curator] unexpected tool_call name sessionId=${sessionId} expected=${tool.function.name} gotChars=${call.function.name.length}`,
       );
       return null;
     }
@@ -457,12 +457,12 @@ async function llmCall(
         return xmlParsed;
       }
       log.warn(
-        `[curator] tool_call arguments not valid JSON or XML sessionId=${sessionId} sample=${argsRaw.slice(0, 200)}`,
+        `[curator] tool_call arguments not valid JSON or XML sessionId=${sessionId} chars=${argsRaw.length}`,
       );
       return null;
     }
   } catch (err) {
-    log.error(`[curator] LLM call failed sessionId=${sessionId} err=${err instanceof Error ? err.message : String(err)}`);
+    log.error(`[curator] LLM call failed sessionId=${sessionId} err=${parseSafeMessage(err)}`);
     return null;
   }
 }

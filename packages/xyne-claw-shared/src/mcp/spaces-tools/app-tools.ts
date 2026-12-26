@@ -11,6 +11,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { callEnv } from "../call-env.js";
 import { errMsg } from "../errors.js";
+import { errorCode } from "../../log-fields.js";
 import { expandSpacesMentions } from "../mention-transform.js";
 import { appFetch } from "../xyne-spaces-client.js";
 import { tools as spacesTools } from "./xyne-spaces-tools.js";
@@ -168,7 +169,7 @@ export async function callAppTool(name: string, args: Record<string, unknown> | 
           return { content: [{ type: "text", text: failMsg }], isError: true };
         }
         // Non-fatal join error — still attempt the post
-        console.error("[apps-send-message] join failed (will still attempt post):", e);
+        console.error("[apps-send-message] join failed (will still attempt post):", errorCode(e));
       }
 
       await spacesAppFetch("/chat/postMessage", { channelId: targetChannelId, text: content });

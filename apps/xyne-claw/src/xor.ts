@@ -1,4 +1,5 @@
 import { createLogger } from "./logger.js";
+import { parseSafeMessage } from "xyne-claw-shared";
 import { metric } from "./metrics.js";
 import { recordJudgeExchange } from "./judge-trace.js";
 import { llmJudgeConfig, llmJudgePost } from "./judge-llm.js";
@@ -290,7 +291,7 @@ export async function xor(req: XorRequest): Promise<Record<string, XorAnswer> | 
     const msg = err instanceof Error ? err.message : String(err);
     metric.count("xor_failed", { purpose, backend: cfg.backend, reason });
     record(elapsed, null, `${reason}: ${msg}`);
-    log.warn(`[xor] ${purpose} unavailable after ${elapsed}ms (${reason}: ${msg}) — caller falls back`);
+    log.warn(`[xor] ${purpose} unavailable after ${elapsed}ms (${reason}: ${parseSafeMessage(err)}) — caller falls back`);
     return null;
   } finally {
     release?.();

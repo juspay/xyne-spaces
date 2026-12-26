@@ -1,4 +1,5 @@
 import { createLogger } from "./logger.js";
+import { gatewayErrorCode, parseSafeMessage } from "xyne-claw-shared";
 import { recordChatCompletion } from "./llm-usage.js";
 const log = createLogger("usage-pattern-curator");
 
@@ -283,7 +284,7 @@ export async function curateUsagePatterns(req: UsagePatternRequest): Promise<Usa
       // waits; here it only burns quota nobody is waiting on.
     }, { timeoutMs: CURATOR_TIMEOUT_MS, label: "usage-pattern-curator", maxRetries: 0 });
     if (!res.ok) {
-      log.warn(`[usage-pattern-curator] LiteLLM ${res.status}: ${(await res.text()).slice(0, 300)}`);
+      log.warn(`[usage-pattern-curator] LiteLLM ${res.status}: ${gatewayErrorCode(await res.text())}`);
       return FAILED;
     }
     const json = await res.json() as {
@@ -317,7 +318,7 @@ export async function curateUsagePatterns(req: UsagePatternRequest): Promise<Usa
 
     return { ok: true, patterns, capabilities, markdown };
   } catch (err) {
-    log.warn("[usage-pattern-curator] failed:", err instanceof Error ? err.message : String(err));
+    log.warn("[usage-pattern-curator] failed:", parseSafeMessage(err));
     return FAILED;
   }
 }

@@ -28,7 +28,7 @@ import { isFencedSession } from "./run-ownership.js";
 import { compactionExtension, fitTask, setCompactionSubmitTool } from "./compaction-extension.js";
 import { takeCitations, takeDebug } from "./citations.js";
 import { applyAutoCitations } from "./auto-citations.js";
-import { extractSessionClfTokens, replyFormatNudge, type ResultSectionLimits } from "xyne-claw-shared";
+import { errorCode, extractSessionClfTokens, replyFormatNudge, type ResultSectionLimits } from "xyne-claw-shared";
 import type {
   ClawAttachmentPayload,
   ClawStreamMeta,
@@ -1284,7 +1284,7 @@ function maybeEmitPrCard(progressUrl: ProgressDest, sessionId: string, invocatio
     if (!url && !number) {
       log.warn(
         `[pr-card] ${toolName}: could not extract url/number from result — skipping. ` +
-          `payloadKeys=[${payload ? Object.keys(payload).join(",") : "<unparsed>"}] preview=${text.slice(0, 300)}`,
+          `payloadKeys=${payload ? Object.keys(payload).length : "unparsed"} resultChars=${text.length}`,
       );
       return;
     }
@@ -1530,7 +1530,7 @@ function createProgressReporter(
       }
       return;
     }
-    log.info(`[agent] Progress send: "${toolLabel}" → ${dest}`);
+    log.info(`[agent] Progress send: labelChars=${toolLabel.length} → ${dest}`);
     callbackFetch(dest, {
       method: "POST",
       headers: {
@@ -1950,7 +1950,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     sessionReadyForFinalArchive = true;
   }
   const isResume = conversationId && hasSession(conversationId);
-  log.info(`[agent] ${isResume ? "Resuming" : "Starting"} task for user ${userId} (${userName ?? "unknown"}): ${task.slice(0, 100)}`);
+  log.info(`[agent] ${isResume ? "Resuming" : "Starting"} task for user ${userId} taskChars=${task.length}`);
   const workingDir = cwd ?? PATHS.dataDir;
 
   const authStorage = AuthStorage.create();
@@ -3239,7 +3239,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         // when the compaction was a no-op/aborted/failed (result never produced).
         result?: { summary?: string; tokensBefore?: number; firstKeptEntryId?: string };
       };
-      log.info(`[agent] Auto-compaction ended: aborted=${e.aborted} willRetry=${e.willRetry}${e.errorMessage ? ` error=${e.errorMessage}` : ""}`);
+      log.info(`[agent] Auto-compaction ended: aborted=${e.aborted} willRetry=${e.willRetry}${e.errorMessage ? ` error=${errorCode(e.errorMessage)}` : ""}`);
       // Surface the compacted summary (the "response") so the debugger renders it
       // instead of "(empty)". Carried verbatim — it's the condensed-context
       // checkpoint the next LLM call actually sees as the compactionSummary message.
@@ -3269,7 +3269,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       }
       turnStartedAt = Date.now();
       firstDeltaAt = null;
-      log.info(`[agent] Auto-retry: attempt=${e.attempt}/${e.maxAttempts} error=${e.errorMessage?.slice(0, 200)}`);
+      log.info(`[agent] Auto-retry: attempt=${e.attempt}/${e.maxAttempts} error=${e.errorMessage ? errorCode(e.errorMessage) : "unknown"}`);
       pushDebugEvent("auto_retry_start", {
         attempt: e.attempt,
         maxAttempts: e.maxAttempts,
@@ -3715,7 +3715,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   if (replyFormat && !structuredOutputRef && !verifyResponsesRef && !abortSignal?.aborted) {
     const before = await checkReplyFormatAnywhere(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "", replyFormat);
     if (!before.ok) {
-      log.info(`[agent] replyFormat: answer does not fit (${before.problems.join("; ")}) — nudging rewrite`);
+      log.info(`[agent] replyFormat: answer does not fit (problems=${before.problems.length}) — nudging rewrite`);
       pushDebugEvent("reply_format", { phase: "nudge", problems: before.problems });
       turnParts.supersedeTrailingText();
       await promptWithAbort(() => session.prompt(`<system>${replyFormatNudge(before.problems, replyFormat)}</system>`));
@@ -3724,7 +3724,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         await withAbort(nq._agentEventQueue);
       }
       const after = await checkReplyFormatAnywhere(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "", replyFormat);
-      log.info(`[agent] replyFormat: rewrite ${after.ok ? "fits" : `still over (${after.problems.join("; ")}) — delivery will split it`}`);
+      log.info(`[agent] replyFormat: rewrite ${after.ok ? "fits" : `still over (problems=${after.problems.length}) — delivery will split it`}`);
       pushDebugEvent("reply_format", { phase: "result", ok: after.ok, problems: after.problems });
     }
   }
@@ -4059,7 +4059,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     .find((m) => m.role === "assistant");
   if (lastMsg?.stopReason === "error" || lastMsg?.errorMessage) {
     metric.count("agent_stop_error", { provider: provider ?? "spaces", stopReason: lastMsg.stopReason });
-    log.error(`[agent] Session ended with error: ${lastMsg.errorMessage ?? "unknown"} (stopReason: ${lastMsg.stopReason})`);
+    log.error(`[agent] Session ended with error: ${lastMsg.errorMessage ? errorCode(lastMsg.errorMessage) : "unknown"} (stopReason: ${lastMsg.stopReason})`);
   }
   if (lastMsg && !text) {
     // Empty text at the source (before run.ts's fallback decision) — labelled
@@ -4086,8 +4086,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     `[agent] Latency: total=${totalMs}ms llm=${llmTotalMs}ms (wait=${latency.llmWaitMs}ms decode=${latency.llmDecodeMs}ms) ` +
     `tools=${toolMs}ms turns=${latency.llmTurns} retries=${latency.llmRetries}` +
     (latencyMetrics.firstTurnTtftMs != null ? ` ttft=${latencyMetrics.firstTurnTtftMs}ms` : "") +
-    (tokensPerSec != null ? ` tps=${tokensPerSec}` : "") +
-    (latency.lastRetryReason ? ` lastRetry="${latency.lastRetryReason}"` : ""),
+    (tokensPerSec != null ? ` tps=${tokensPerSec}` : ""),
   );
 
   // Session-wide valid citation tokens (all turns' tool outputs in the resumed

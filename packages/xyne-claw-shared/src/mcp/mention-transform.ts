@@ -18,8 +18,8 @@
  * for mixed input). Fenced code blocks (```…```) are also skipped.
  */
 
+import { errorCode } from "../log-fields.js";
 import { createLogger } from "../logger.js";
-import { errMsg } from "./errors.js";
 
 const log = createLogger("mention-transform");
 
@@ -226,12 +226,11 @@ export async function resolveUnboundMentions(
     }
   });
 
-  // DIAG: what the unbound regexes matched. If a `@email`/`@Name` you expected
-  // isn't here, the regex didn't match it (token shape / surrounding chars); if
-  // it IS here but later byEmail logs 0 matches, the lookup (DB reader / scope)
-  // is the failure point.
+  // DIAG: how many the unbound regexes matched. A mention missing from these counts
+  // wasn't matched by the regex (token shape / surrounding chars); one counted here but
+  // not in the "uniquely found" line below had no match, several, or a failed lookup.
   log.info(
-    `[mention] collected emails=[${[...emailsToResolve].join(",")}] names=[${[...namesToResolve].join(",")}] handles=[${[...handlesToResolve].join(",")}] groups=[${[...groupAliasesToResolve].join(",")}]`,
+    `[mention] looked up emails=${emailsToResolve.size} names=${namesToResolve.size} handles=${handlesToResolve.size} groups=${groupAliasesToResolve.size}`,
   );
 
   if (
@@ -264,7 +263,6 @@ export async function resolveUnboundMentions(
     ...[...namesToResolve].map(async (name) => {
       try {
         const matches = await lookups.byName(name);
-        log.info(`[mention] byName "${name}" -> ${matches.length} match(es)${matches.length === 1 ? ` id=${matches[0]?.id}` : ""}`);
         if (matches.length === 1 && matches[0]?.id) {
           resolvedByName.set(name, {
             id: matches[0].id,
@@ -272,7 +270,7 @@ export async function resolveUnboundMentions(
           });
         }
       } catch (err) {
-        log.warn(`[mention] byName "${name}" threw: ${errMsg(err)}`);
+        log.warn(`[mention] byName threw: ${errorCode(err)}`);
         // Swallow per-name failures so one bad lookup doesn't kill the post.
       }
     }),
@@ -280,9 +278,7 @@ export async function resolveUnboundMentions(
       try {
         const matches = await lookups.byEmail(email);
         // DIAG: byEmail needs EXACTLY one match (query is LIMIT 2) — 0 (not found
-        // / wrong reader) or 2 (dupes) leaves the mention unresolved. Logs the
-        // count so we can see whether the lookup is the failure point.
-        log.info(`[mention] byEmail "${email}" → ${matches.length} match(es)${matches.length === 1 ? ` id=${matches[0]?.id}` : ""}`);
+        // / wrong reader) or 2 (dupes) leaves the mention unresolved.
         if (matches.length === 1 && matches[0]?.id) {
           resolvedByEmail.set(email, {
             id: matches[0].id,
@@ -290,13 +286,12 @@ export async function resolveUnboundMentions(
           });
         }
       } catch (err) {
-        log.warn(`[mention] byEmail "${email}" threw: ${errMsg(err)}`);
+        log.warn(`[mention] byEmail threw: ${errorCode(err)}`);
       }
     }),
     ...[...handlesToResolve].map(async (handle) => {
       try {
         const matches = await lookups.byHandle!(handle);
-        log.info(`[mention] byHandle "${handle}" -> ${matches.length} match(es)${matches.length === 1 ? ` id=${matches[0]?.id}` : ""}`);
         if (matches.length === 1 && matches[0]?.id) {
           resolvedByHandle.set(handle, {
             id: matches[0].id,
@@ -304,14 +299,13 @@ export async function resolveUnboundMentions(
           });
         }
       } catch (err) {
-        log.warn(`[mention] byHandle "${handle}" threw: ${errMsg(err)}`);
+        log.warn(`[mention] byHandle threw: ${errorCode(err)}`);
         // Same fallthrough as above.
       }
     }),
     ...[...groupAliasesToResolve].map(async (alias) => {
       try {
         const matches = await lookups.byGroupAlias!(alias);
-        log.info(`[mention] byGroupAlias "${alias}" -> ${matches.length} match(es)${matches.length === 1 ? ` id=${matches[0]?.id}` : ""}`);
         if (matches.length === 1 && matches[0]?.id) {
           resolvedByGroupAlias.set(alias, {
             id: matches[0].id,
@@ -320,14 +314,14 @@ export async function resolveUnboundMentions(
           });
         }
       } catch (err) {
-        log.warn(`[mention] byGroupAlias "${alias}" threw: ${errMsg(err)}`);
+        log.warn(`[mention] byGroupAlias threw: ${errorCode(err)}`);
         // Same fallthrough as above.
       }
     }),
   ]);
 
   log.info(
-    `[mention] resolved names=${resolvedByName.size}/${namesToResolve.size} emails=${resolvedByEmail.size}/${emailsToResolve.size} handles=${resolvedByHandle.size}/${handlesToResolve.size} groups=${resolvedByGroupAlias.size}/${groupAliasesToResolve.size}`,
+    `[mention] uniquely found names=${resolvedByName.size}/${namesToResolve.size} emails=${resolvedByEmail.size}/${emailsToResolve.size} handles=${resolvedByHandle.size}/${handlesToResolve.size} groups=${resolvedByGroupAlias.size}/${groupAliasesToResolve.size}`,
   );
 
   // Second pass: rewrite non-code segments. Apply email rewrites BEFORE

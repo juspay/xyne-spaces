@@ -14,6 +14,7 @@
 import type { SynthesizeFileRequest, SynthesizeFileResult, SynthesizeFileTrace } from "xyne-claw-shared";
 import { postChatCompletion, tokenUsage, type ChatCompletionResponse } from "./litellm-chat.js";
 import { createLogger } from "./logger.js";
+import { gatewayErrorCode, parseSafeMessage } from "xyne-claw-shared";
 import { recordChatCompletion } from "./llm-usage.js";
 
 const log = createLogger("twin-soul-synthesizer");
@@ -134,11 +135,11 @@ export async function synthesizeMemoryFile(req: SynthesizeFileRequest): Promise<
         // full-length file always fits in the output budget.
         max_tokens: Math.max(256, Math.min(16_384, Math.ceil(maxChars / 3))),
       },
-      { timeoutMs: SYNTH_TIMEOUT_MS, label: `twin-soul-synth:${req.fileName}` },
+      { timeoutMs: SYNTH_TIMEOUT_MS, label: "twin-soul-synth" },
     );
     if (!res.ok) {
       const body = await res.text().catch(() => "");
-      log.warn(`[twin-soul-synth] LiteLLM ${res.status} file=${req.fileName}: ${body.slice(0, 200)}`);
+      log.warn(`[twin-soul-synth] LiteLLM ${res.status}: ${gatewayErrorCode(body)}`);
       return { content: null, error: `llm-http-${res.status}`, trace: traced({ rawOutput: body.slice(0, 20_000) }) };
     }
     const data = (await res.json()) as ChatCompletionResponse;
@@ -158,7 +159,7 @@ export async function synthesizeMemoryFile(req: SynthesizeFileRequest): Promise<
     return { content: content.slice(0, maxChars), trace };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
-    log.warn(`[twin-soul-synth] failed file=${req.fileName}: ${error}`);
+    log.warn(`[twin-soul-synth] failed: ${parseSafeMessage(err)}`);
     return { content: null, error, trace: traced() };
   }
 }

@@ -20,6 +20,7 @@ import { answerProb, band, runJudgeSite } from "./judge-site.js";
 import { parseArgMarkup, parseJsonObject } from "./leaked-tool-call.js";
 import { postChatCompletion, type ChatCompletionResponse } from "./litellm-chat.js";
 import { createLogger } from "./logger.js";
+import { parseSafeMessage } from "xyne-claw-shared";
 import { optEnabled } from "./optimizations.js";
 import { recordChatCompletion } from "./llm-usage.js";
 
@@ -333,7 +334,7 @@ async function decideRespondLlm(req: RespondGateRequest): Promise<RespondGateRes
     }
     return { ...decision, source: "llm", ...(trace ? { trace } : {}) };
   } catch (err) {
-    log.warn(`[twin-respond-gate] failed — fail-closed: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[twin-respond-gate] failed — fail-closed: ${parseSafeMessage(err)}`);
     return FAIL_CLOSED;
   }
 }

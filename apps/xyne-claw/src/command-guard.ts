@@ -48,7 +48,7 @@ export function createCommandGuard(): (context: BeforeToolCallContext, signal?: 
 
     const result = checkCommand(command);
     if (result.blocked) {
-      log.warn(`[guard] Blocked command (${result.label}): ${command.slice(0, 200)}`);
+      log.warn(`[guard] Blocked command (${result.label}): chars=${command.length}`);
       return {
         block: true,
         reason: `Command blocked by safety guard: "${result.label}" is not allowed. Use the appropriate tool instead.`,

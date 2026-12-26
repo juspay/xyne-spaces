@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { logger } from "../logger.js";
 import {
   expandSpacesMentions,
   mentionShorthandToText,
@@ -258,6 +259,27 @@ describe("resolveUnboundMentions — email workspace-scoping (prod bug: @email n
     const lk: MentionLookups = { ...lookups(), byEmail: async () => one };
     const out = await resolveUnboundMentions(`Looping in ${EMAIL} — review`, lk);
     expect(out).toBe("Looping in @Radheyshree Agrawal[usr_radheyshree0000] — review");
+  });
+});
+
+describe("mention log lines", () => {
+  const text = "cc @Zebra Smith and @zebra.mail@example.com and @zebra.handle, also @zebra-group";
+  const found = async () => [{ id: "id_000000000000", name: "Zebra", alias: "zebra-group" }];
+  const failing = async (value: string) => {
+    throw new Error(`no answer for ${value}`);
+  };
+
+  it.each([
+    ["found", found, "uniquely found names="],
+    ["failing", failing, "threw: Error"],
+  ])("give counts, not the mentions, when lookups are %s", async (_what, lookup, logged) => {
+    const write = vi.spyOn(logger, "write").mockReturnValue(true);
+    await resolveUnboundMentions(text, { byName: lookup, byEmail: lookup, byHandle: lookup, byGroupAlias: lookup });
+    const lines = JSON.stringify(write.mock.calls);
+    write.mockRestore();
+    expect(lines).toMatch(/looked up emails=1 names=[1-9]\d* handles=[1-9]\d* groups=[1-9]/);
+    expect(lines).toContain(logged);
+    expect(lines.toLowerCase()).not.toContain("zebra");
   });
 });
 

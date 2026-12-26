@@ -7,6 +7,7 @@ import { LITELLM, litellmEndpoint } from "./config.js";
 import { xor, xorEnabled, xorThreshold } from "./xor.js";
 
 import { createLogger } from "./logger.js";
+import { parseSafeMessage } from "xyne-claw-shared";
 import { recordChatCompletion } from "./llm-usage.js";
 import { internalFetch } from "./safe-fetch.js";
 const log = createLogger("chain-judge");
@@ -253,21 +254,22 @@ You MUST call the \`decide\` tool — do not respond in plain text.`,
     }
 
     if (decision) {
-      log.info(`[chain-judge] ${sourceAgent} → ${targetAgent}: ${decision.action} (${decision.reason})`);
       // Fail closed: only an explicit "continue" triggers the target agent.
       // Anything malformed defaults to stop, matching every other failure
       // path here — the content fallback above can parse JSON echoed from
       // untrusted agent output, so a permissive default would let planted
       // text drive chain continuation.
+      const action = decision.action === "continue" ? "continue" : "stop";
+      log.info(`[chain-judge] ${sourceAgent} → ${targetAgent}: ${action}`);
       return {
-        action: decision.action === "continue" ? "continue" : "stop",
+        action,
         reason: typeof decision.reason === "string" ? decision.reason : "",
       };
     }
-    log.warn(`[chain-judge] Failed to parse JSON: ${raw.slice(0, 200)}, defaulting to stop`);
+    log.warn(`[chain-judge] Failed to parse JSON: chars=${raw.length}, defaulting to stop`);
     return { action: "stop", reason: "JSON parse error" };
   } catch (err) {
-    log.warn(`[chain-judge] Failed, defaulting to stop:`, err instanceof Error ? err.message : err);
+    log.warn(`[chain-judge] Failed, defaulting to stop:`, parseSafeMessage(err));
     return { action: "stop", reason: "fetch error" };
   }
 }

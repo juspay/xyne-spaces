@@ -9,6 +9,7 @@ import {
   type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import { createLogger } from "./logger.js";
+import { errorCode } from "xyne-claw-shared";
 import { metric } from "./metrics.js";
 
 const log = createLogger("model-fallback");
@@ -51,6 +52,9 @@ function errorMessage(model: Model<Api>, message: string): AssistantMessage {
   };
 }
 
+/** What failed, as text for onFallback and as it was thrown for the log. */
+type PrimaryFailure = { reason: string; error: unknown };
+
 export function installStreamModelFallback(
   agent: StreamAgent,
   primary: Model<Api>,
@@ -60,10 +64,10 @@ export function installStreamModelFallback(
   const base = agent.streamFn;
   let degraded = false;
 
-  const switchToFallback = (reason: string): void => {
+  const switchToFallback = ({ reason, error }: PrimaryFailure): void => {
     if (degraded) return;
     degraded = true;
-    log.warn(`[${opts.label}] ${primary.id} failed before output (${reason.slice(0, 200)}) — falling back to ${fallback.id} for the rest of this session`);
+    log.warn(`[${opts.label}] ${primary.id} failed before output (${errorCode(error)}) — falling back to ${fallback.id} for the rest of this session`);
     metric.count("subagent_model_fallback", { from: primary.id, to: fallback.id });
     opts.onFallback?.(reason);
   };
@@ -80,7 +84,7 @@ export function installStreamModelFallback(
       for (let next = await iterator.next(); !next.done; next = await iterator.next()) out.push(next.value);
     };
 
-    const tryPrimary = async (): Promise<string | null> => {
+    const tryPrimary = async (): Promise<PrimaryFailure | null> => {
       const held: AssistantMessageEvent[] = [];
       try {
         const iterator = (await base(model, context, options))[Symbol.asyncIterator]();
@@ -91,7 +95,8 @@ export function installStreamModelFallback(
             continue;
           }
           if (event.type === "error" && event.reason === "error" && !options?.signal?.aborted) {
-            return errorText(event);
+            const reason = errorText(event);
+            return { reason, error: reason };
           }
           for (const h of held) out.push(h);
           out.push(event);
@@ -102,7 +107,7 @@ export function installStreamModelFallback(
         return null;
       } catch (err) {
         if (options?.signal?.aborted) return null;
-        return err instanceof Error ? err.message : String(err);
+        return { reason: err instanceof Error ? err.message : String(err), error: err };
       }
     };
 
@@ -115,7 +120,7 @@ export function installStreamModelFallback(
     })()
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
-        log.error(`[${opts.label}] fallback stream failed: ${message}`);
+        log.error(`[${opts.label}] fallback stream failed: ${errorCode(err)}`);
         out.push({ type: "error", reason: "error", error: errorMessage(fallback, message) });
       })
       .finally(() => out.end());

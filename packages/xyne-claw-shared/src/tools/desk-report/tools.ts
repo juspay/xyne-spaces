@@ -639,7 +639,7 @@ export const createDeskReportTool: ToolDefinition = {
       const fileName = safeFileName(title);
 
       const b64 = Buffer.from(fullHtml, "utf8").toString("base64");
-      log.info(`[create-desk-report] generated ${fullHtml.length} chars → ${fileName}`);
+      log.info(`[create-desk-report] generated ${fullHtml.length} chars`);
       return `[ATTACHMENT:${fileName}:text/html]\n${b64}\n\n${finalSummary}`;
     } catch (err) {
       log.error("[create-desk-report] error", err);

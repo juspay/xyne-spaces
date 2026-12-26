@@ -30,6 +30,7 @@ import {
 import { GCS, STORAGE } from "./config.js";
 import { indexPrefixFor } from "./debug/keys.js";
 import { createLogger } from "./logger.js";
+import { errorCode } from "xyne-claw-shared";
 import { metric } from "./metrics.js";
 
 const log = createLogger("gcs");
@@ -212,7 +213,7 @@ export async function gcsUploadSessionFromDisk(
           if (isMissingFile(err)) {
             stream.destroy();
             vanished += 1;
-            log.warn(`[gcs] skipping vanished session file ${f.path} for ${conversationId}`);
+            log.warn(`[gcs] skipping vanished session file for ${conversationId}`);
             continue;
           }
           stream.destroy();
@@ -230,7 +231,7 @@ export async function gcsUploadSessionFromDisk(
       return true;
     }
     noteIfCredsError(err);
-    log.warn(`[gcs] direct upload failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] direct upload failed for ${conversationId}:`, errorCode(err));
     return false;
   }
 }
@@ -260,28 +261,25 @@ export async function gcsUploadSessionFile(
   } catch (err) {
     noteIfCredsError(err);
     metric.count("session_file_writethrough_failed");
-    log.warn(
-      `[gcs] write-through failed for ${conversationId}/${relPath}:`,
-      err instanceof Error ? err.message : String(err),
-    );
+    log.warn(`[gcs] write-through failed for ${conversationId} (${data.length} bytes):`, errorCode(err));
     return false;
   }
 }
 
 /** Upload one per-run debug snapshot. Returns true on success. */
-export async function gcsUploadDebugRun(storeKey: string, fileName: string, data: Buffer): Promise<boolean> {
+export async function gcsUploadDebugRun(storeKey: string, debugFile: string, data: Buffer): Promise<boolean> {
   const client = getStorage();
   if (!client) return false;
   try {
     await client.uploadFileV2(data, {
-      path: `${DEBUG_RUN_PREFIX}/${storeKey}/${fileName}`,
+      path: `${DEBUG_RUN_PREFIX}/${storeKey}/${debugFile}`,
       contentType: "application/json",
       timeoutMs: STORAGE_TIMEOUT_MS,
     });
     return true;
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] debug-run upload failed for ${storeKey}/${fileName}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] debug-run upload failed for ${storeKey}/${debugFile}:`, err instanceof Error ? err.message : String(err));
     return false;
   }
 }
@@ -297,13 +295,13 @@ export async function gcsUploadDebugRun(storeKey: string, fileName: string, data
  */
 export async function gcsUploadDebugRunWithRetries(
   storeKey: string,
-  fileName: string,
+  debugFile: string,
   data: Buffer,
   attempts = 3,
 ): Promise<boolean> {
   for (let attempt = 1; attempt <= attempts; attempt++) {
-    if (await gcsUploadDebugRun(storeKey, fileName, data)) {
-      if (attempt > 1) log.info(`[gcs] debug-run upload for ${storeKey}/${fileName} succeeded on attempt ${attempt}`);
+    if (await gcsUploadDebugRun(storeKey, debugFile, data)) {
+      if (attempt > 1) log.info(`[gcs] debug-run upload for ${storeKey}/${debugFile} succeeded on attempt ${attempt}`);
       return true;
     }
     // A credential failure is not retryable within this window — bail early
@@ -427,30 +425,30 @@ export async function gcsDeleteDebugRuns(storeKey: string): Promise<number> {
 }
 
 /** Download an arbitrary object under the debug-run prefix (index markers, packed runs). */
-export async function gcsDownloadDebugObject(relPath: string): Promise<Buffer | null> {
+export async function gcsDownloadDebugObject(debugPath: string): Promise<Buffer | null> {
   const client = getStorage();
   if (!client) return null;
   try {
-    return await client.getFileBuffer(`${DEBUG_RUN_PREFIX}/${relPath}`);
+    return await client.getFileBuffer(`${DEBUG_RUN_PREFIX}/${debugPath}`);
   } catch {
     return null;
   }
 }
 
 /** Upload an arbitrary object under the debug-run prefix (packed v2 runs). */
-export async function gcsUploadDebugObject(relPath: string, data: Buffer, contentType = "application/gzip"): Promise<boolean> {
+export async function gcsUploadDebugObject(debugPath: string, data: Buffer, contentType = "application/gzip"): Promise<boolean> {
   const client = getStorage();
   if (!client) return false;
   try {
     await client.uploadFileV2(data, {
-      path: `${DEBUG_RUN_PREFIX}/${relPath}`,
+      path: `${DEBUG_RUN_PREFIX}/${debugPath}`,
       contentType,
       timeoutMs: STORAGE_TIMEOUT_MS,
     });
     return true;
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] debug object upload failed for ${relPath}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] debug object upload failed for ${debugPath}:`, err instanceof Error ? err.message : String(err));
     return false;
   }
 }
@@ -504,7 +502,7 @@ export async function gcsUploadConversationAttachment(
     return true;
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] attachment upload failed for ${conversationKey}/${relPath}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] attachment upload failed for ${conversationKey} (${data.length} bytes):`, errorCode(err));
     return false;
   }
 }
@@ -540,14 +538,14 @@ export async function gcsDownloadObject(objectName: string): Promise<Buffer | nu
 }
 
 /** Download one per-run debug snapshot. Returns null on error/missing. */
-export async function gcsDownloadDebugRun(storeKey: string, fileName: string): Promise<Buffer | null> {
+export async function gcsDownloadDebugRun(storeKey: string, debugFile: string): Promise<Buffer | null> {
   const client = getStorage();
   if (!client) return null;
   try {
-    return await client.getFileBuffer(`${DEBUG_RUN_PREFIX}/${storeKey}/${fileName}`);
+    return await client.getFileBuffer(`${DEBUG_RUN_PREFIX}/${storeKey}/${debugFile}`);
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] debug-run download failed for ${storeKey}/${fileName}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] debug-run download failed for ${storeKey}/${debugFile}:`, err instanceof Error ? err.message : String(err));
     return null;
   }
 }
@@ -668,7 +666,7 @@ export async function gcsDeleteSession(conversationId: string): Promise<"deleted
       } catch (err) {
         // Best-effort per object; keep going so one stuck object doesn't strand
         // the rest of the archive.
-        log.warn(`[gcs] session object delete failed ${f.name}:`, err instanceof Error ? err.message : String(err));
+        log.warn(`[gcs] session object delete failed for ${conversationId}:`, errorCode(err));
       }
     }
     log.info(`[gcs] Deleted session archive ${conversationId} (${deleted}/${targets.length} objects)`);

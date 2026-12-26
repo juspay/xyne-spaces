@@ -23,7 +23,7 @@ import { runWithSubagentMcpId } from "./subagent-mcp-context.js";
 import { ensureSessionDebugDir, sessionDir } from "./session-store.js";
 import { currentRunSessionId } from "./run-context.js";
 import { openSealedSession, type SealedTranscript } from "./sealed-session.js";
-import { SUBAGENT_DEFINITIONS, findSubagentDefinitionForServer, isPresentationToolSource, type SubagentDefinition } from "xyne-claw-shared";
+import { SUBAGENT_DEFINITIONS, errorCode, findSubagentDefinitionForServer, isPresentationToolSource, type SubagentDefinition } from "xyne-claw-shared";
 import { acquireFollowUpLock, isValidFollowUpHandle } from "./subagent-followup.js";
 import { matchesDirectPick } from "./tool-resolution.js";
 import { optEnabled } from "./optimizations.js";
@@ -611,7 +611,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
       const parentAbortSignal = progressCtx?.abortSignal;
       if (parentAbortSignal?.aborted) callAbort.abort();
       else parentAbortSignal?.addEventListener("abort", () => callAbort.abort(), { once: true });
-      log.info(`[${def.name}] Subagent start t=${execStartedAt} call=${_toolCallId.slice(0,8)}: ${question.slice(0, 100)}`);
+      log.info(`[${def.name}] Subagent start t=${execStartedAt} call=${_toolCallId.slice(0,8)} questionChars=${question.length}`);
 
       // ── Background (non-blocking) spawn. If the parent asked for
       // run_in_background AND this run has a background registry (top-level
@@ -1500,7 +1500,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           const raw: string = providerError;
           const match = /"message"\s*:\s*"([^"]+)"/.exec(raw);
           const human: string = match && match[1] ? match[1] : raw;
-          log.error(`[${def.name}] Provider error: ${human}`);
+          log.error(`[${def.name}] Provider error: ${errorCode(raw)}`);
           text = `${def.name} subagent failed before producing any output. Provider error: ${human}`;
         } else {
           // Genuinely empty session (no tool calls, no text, no error) —
@@ -1598,7 +1598,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         if (stickyTimer) clearInterval(stickyTimer);
         stopStreamRateTimer();
         const msg = err instanceof Error ? err.message : String(err);
-        log.error(`[${def.name}] Failed:`, msg);
+        log.error(`[${def.name}] Failed:`, errorCode(err));
         const failedDurationMs = Date.now() - execStartedAt;
         // A parent-cancelled child is not a failure — it stopped on purpose,
         // and a trace that calls it an error sends readers hunting a bug.

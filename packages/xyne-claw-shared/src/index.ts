@@ -169,6 +169,7 @@ export {
   withLogContext,
   setLogContext,
 } from "./logger.js";
+export { errorCode, gatewayErrorCode, mimeForLog, parseSafeMessage } from "./log-fields.js";
 export type { LogContext, Logger } from "./logger.js";
 export { AGENT_INTROSPECT_TOOL_DEFS } from "./tools/agent-introspect/index.js";
 export { xorDecideTool, MAX_DECIDE_QUESTIONS, validateDecideQuestions, type DecideQuestion, type DecideType } from "./tools/xor/index.js";

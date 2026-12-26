@@ -7,6 +7,7 @@
  * html → zip (the original order).
  */
 import { isVideoAttachment } from "../attachment-types.js";
+import { mimeForLog } from "../log-fields.js";
 import { isXlsxAttachment, xlsxBufferToMarkdown } from "./xlsx.js";
 import { isPdfAttachment, pdfBufferToMarkdown } from "./pdf.js";
 import { isDocxAttachment, docxBufferToMarkdown } from "./docx.js";
@@ -178,11 +179,12 @@ export async function convertAttachments(
       fileName: a.fileName,
       mimeType: "text/plain",
     }));
-  for (const a of unsupportedImages) {
+  for (const [i, a] of unsupportedImages.entries()) {
+    const which = `Image ${i + 1} (${mimeForLog(a.mimeType)}, ${a.data.length} base64 chars)`;
     if (baseMime(a.mimeType) === "image/svg+xml" || /\.svg$/i.test(a.fileName)) {
-      log(`Attachment ${a.fileName} (${a.mimeType}) not a model-supported image — surfaced as text (SVG markup).`);
+      log(`${which} not a model-supported image — surfaced as text (SVG markup).`);
     } else {
-      log(`Attachment ${a.fileName} (${a.mimeType}) is an unsupported image type — dropped (providers accept only jpeg/png/gif/webp).`);
+      log(`${which} is an unsupported image type — dropped (providers accept only jpeg/png/gif/webp).`);
     }
   }
 
@@ -248,11 +250,12 @@ export async function convertAttachments(
   // (not Promise.all) to bound peak memory across large archives.
   const zipAttachments = all.filter((a) => isZipAttachment(a.fileName, a.mimeType));
   const zipDerived: ContextFile[] = [];
-  for (const a of zipAttachments) {
-    const { files: entries, manifest } = await zipBufferToContextFiles(decode(a), a.fileName);
+  for (const [i, a] of zipAttachments.entries()) {
+    const buf = decode(a);
+    const { files: entries, manifest } = await zipBufferToContextFiles(buf, a.fileName);
     const extractedCount = manifest.filter((m) => m.status === "extracted").length;
     const skippedCount = manifest.length - extractedCount;
-    log(`Zip ingest: ${a.fileName} → extracted=${extractedCount} skipped=${skippedCount}`);
+    log(`Zip ingest: zip ${i + 1} (${buf.length} bytes) → extracted=${extractedCount} skipped=${skippedCount}`);
     for (const e of entries) {
       zipDerived.push({ path: `${a.fileName}/${e.path}`, content: e.content });
     }

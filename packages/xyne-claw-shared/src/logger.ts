@@ -1,6 +1,7 @@
 import winston from "winston";
 import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
+import { redactShapedSecrets } from "./tools/sandbox/redact.js";
 
 /**
  * Structured JSON logger shared across the claw backend services
@@ -81,13 +82,54 @@ const captureSplat = winston.format((info) => {
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/(\bapi[_-]?key\b["'\s]*[:=]\s*["']?)([A-Za-z0-9_\-]{12,})/gi, "$1<redacted>"],
   [/\bsk-[A-Za-z0-9]{16,}\b/g, "sk-<redacted>"],
-  [/(\b[Bb]earer\s+)[A-Za-z0-9._\-]{16,}/g, "$1<redacted>"],
 ];
 
+/** Of any length, where the shaped rule stops at 4,096 characters. */
+const BEARER = /(\b[Bb]earer\s+)[A-Za-z0-9._~+/=-]{16,}/g;
+
+/** A longer text is cut: masking runs on every line, and its time can grow with the square of the length. */
+const MAX_TEXT = 10_000;
+
+/** What is kept of its end, where an error can have its reason and its stack. */
+const MAX_END = 2_000;
+
+/** The masked start and end of a long text, each cut at a space so that no value is left in part, with its length. */
+function redactLong(s: string): string {
+  const head = s.slice(0, MAX_TEXT);
+  const start = redactString(head.slice(0, Math.max(head.lastIndexOf(" "), head.lastIndexOf("\n"), 0)));
+  return `${start}… (${s.length} chars)${redactedEnd(s)}`;
+}
+
+function redactedEnd(s: string): string {
+  // Masked from further back, so that the word before a value is seen too; a key that began even earlier is left out.
+  const from = s.length - 2 * MAX_END;
+  const key = s.lastIndexOf("-----BEGIN ", from);
+  const keyEnd = key < 0 ? from : s.indexOf("-----END ", key);
+  if (keyEnd < 0) return "";
+  const end = redactString(s.slice(Math.max(from, keyEnd))).slice(-MAX_END);
+  const space = end.search(/\s/);
+  return space < 0 ? "" : ` …${end.slice(space)}`;
+}
+
 function redactString(s: string): string {
-  let out = s;
+  if (s.length > MAX_TEXT) return redactLong(s);
+  // The shaped rules first: they know the whole of a value of which the others match a part.
+  let out = redactShapedSecrets(s.replace(BEARER, "$1<redacted>"));
   for (const [re, rep] of SECRET_PATTERNS) out = out.replace(re, rep);
   return out;
+}
+
+/** Fields whose text is masked whole, whatever it looks like. */
+const SECRET_FIELD = /(?:^|[_-])(?:authorization|cookie|password|secret|token|api[_-]?key)$/i;
+const SECRET_FIELD_CAMEL = /(?:Token|Secret|Password|Cookie|Authorization|A(?:pi|PI)Key)$/;
+
+function maskText(value: unknown): unknown {
+  if (typeof value === "string") return value && "<redacted>";
+  return Array.isArray(value) ? value.map(maskText) : redactValue(value);
+}
+
+function redactField(key: string, value: unknown): unknown {
+  return SECRET_FIELD.test(key) || SECRET_FIELD_CAMEL.test(key) ? maskText(value) : redactValue(value);
 }
 
 function redactValue(v: unknown): unknown {
@@ -95,17 +137,17 @@ function redactValue(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(redactValue);
   if (v && typeof v === "object") {
     const out: Record<string, unknown> = {};
-    for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = redactValue(val);
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = redactField(k, val);
     return out;
   }
   return v;
 }
 
-const redactSecrets = winston.format((info) => {
-  if (typeof info.message === "string") info.message = redactString(info.message);
+const redactInfo = winston.format((info) => {
+  info.message = redactValue(info.message);
   for (const key of Object.keys(info)) {
     if (key === "message" || key === "level" || key === "timestamp") continue;
-    (info as Record<string, unknown>)[key] = redactValue((info as Record<string, unknown>)[key]);
+    (info as Record<string, unknown>)[key] = redactField(key, (info as Record<string, unknown>)[key]);
   }
   return info;
 });
@@ -115,7 +157,7 @@ const productionFormat = winston.format.combine(
   winston.format.errors({ stack: true }),
   captureSplat(),
   injectContext(),
-  redactSecrets(),
+  redactInfo(),
   winston.format.printf(({ timestamp, level, message, ...meta }) =>
     JSON.stringify({ timestamp, level, message, ...meta }),
   ),
@@ -127,7 +169,7 @@ const devFormat = winston.format.combine(
   winston.format.errors({ stack: true }),
   captureSplat(),
   injectContext(),
-  redactSecrets(),
+  redactInfo(),
   winston.format.printf(({ timestamp, level, message, component, service, ...meta }) => {
     const ctx = component || service;
     const prefix = ctx ? `[${ctx}] ` : "";

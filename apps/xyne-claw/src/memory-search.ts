@@ -7,7 +7,7 @@
 
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { bankIdForAgent, bankIdForAgentOrg, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
+import { bankIdForAgent, bankIdForAgentOrg, errorCode, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
 import type { RecalledMemory } from "xyne-claw-shared";
 import { HINDSIGHT, SERVER } from "./config.js";
 import { jaccard, wordSet } from "./text-similarity.js";
@@ -214,7 +214,7 @@ export function buildMemorySearchTool(
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        log.warn(`[memory-search] recall failed agent=${agentSlug} sessionId=${sessionId}: ${msg}`);
+        log.warn(`[memory-search] recall failed agent=${agentSlug} sessionId=${sessionId}: ${errorCode(err)}`);
         return {
           content: [{ type: "text" as const, text: `Memory search failed: ${msg}` }],
           details: { error: true },

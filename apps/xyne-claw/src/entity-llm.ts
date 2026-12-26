@@ -17,6 +17,7 @@ import { withLlmSlot, pauseLlmGate, retryAfterMs } from "./llm-gate.js";
 import { LITELLM } from "./config.js";
 
 import { createLogger } from "./logger.js";
+import { gatewayErrorCode } from "xyne-claw-shared";
 import { recordChatCompletion } from "./llm-usage.js";
 const log = createLogger("entity-llm");
 
@@ -206,7 +207,7 @@ export async function completeEntityPrompt(
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     log.warn(
-      `[entity-llm] LiteLLM ${res.status} purpose=${purpose ?? "-"}: ${body.slice(0, 300)}`,
+      `[entity-llm] LiteLLM ${res.status} purpose=${purpose ?? "-"}: ${gatewayErrorCode(body)}`,
     );
     throw new EntityLlmError(
       `LiteLLM error: ${res.status} ${body.slice(0, 500)}`,

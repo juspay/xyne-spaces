@@ -277,7 +277,7 @@ export const createHtmlReportTool: ToolDefinition = {
       const base64 = Buffer.from(fullHtml, "utf8").toString("base64");
 
       log.info(
-        `[create-html-report] rendered ${fileName} (${(fullHtml.length / 1024).toFixed(1)}KB ` +
+        `[create-html-report] rendered (${(fullHtml.length / 1024).toFixed(1)}KB ` +
         `from ${detailsMarkdown.length.toLocaleString()}-char markdown, summary ${finalSummary.length} chars)`,
       );
 

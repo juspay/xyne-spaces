@@ -7,6 +7,7 @@ import { PDFParse } from "pdf-parse";
 import { microsoftFetch } from "./oauth.js";
 
 import { createLogger } from "../../logger.js";
+import { mimeForLog } from "../../log-fields.js";
 import { MICROSOFT_HOSTS, providerFetch } from "../../mcp/outbound.js";
 const log = createLogger("onedrive");
 
@@ -263,7 +264,7 @@ export async function readFile(
         const content = result.text.trim();
         return { text: `File: ${name} (PDF, ${result.total} pages)\n\n${content}`, mime: "application/pdf" };
       } catch (e) {
-        log.error(`[onedrive] PDF parse failed for ${name}:`, e);
+        log.error(`[onedrive] PDF parse failed mime=${mimeType} bytes=${buffer.length}: ${e instanceof Error ? e.name : "unknown"}`);
         return { text: `File: ${name} (PDF)\nFailed to extract text. Use the URL to open in browser.\nURL: ${meta.webUrl}`, mime: "application/pdf" };
       } finally {
         await parser.destroy().catch(() => {});
@@ -283,7 +284,7 @@ export async function readFile(
       if (content) {
         return { text: `File: ${name} (Word document)\n\n${content}`, mime: "text/plain" };
       }
-      log.error(`[onedrive] docx parse returned empty for ${name} (${buffer.length} bytes)`);
+      log.error(`[onedrive] docx parse returned empty mime=${mimeForLog(mimeType)} bytes=${buffer.length}`);
     }
   }
 
@@ -299,7 +300,7 @@ export async function readFile(
       if (content) {
         return { text: `File: ${name} (Excel spreadsheet)\n\n${content}`, mime: "text/csv" };
       }
-      log.error(`[onedrive] xlsx parse returned empty for ${name} (${buffer.length} bytes)`);
+      log.error(`[onedrive] xlsx parse returned empty mime=${mimeForLog(mimeType)} bytes=${buffer.length}`);
     }
   }
 
