@@ -373,6 +373,7 @@ export function PendingView({
         confirmLabel={confirmAll === 'approve' ? 'Approve all' : 'Reject all'}
         danger={confirmAll === 'reject'}
         loading={bulkBusy}
+        personOnly
         onConfirm={() => confirmAll && void decideAll(confirmAll)}
       />
     </div>

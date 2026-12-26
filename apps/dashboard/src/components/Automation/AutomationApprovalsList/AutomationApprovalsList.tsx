@@ -176,7 +176,7 @@ export function AutomationApprovalsList(): React.ReactElement {
         title='Reject proposal'
         className='sm:max-w-md'
       >
-        <div className='flex flex-col gap-3 px-5 py-4'>
+        <div data-person-only className='flex flex-col gap-3 px-5 py-4'>
           <p className='text-xs text-muted-foreground'>
             The author will get a DM with this note. Be specific so they can address it in a new
             proposal.

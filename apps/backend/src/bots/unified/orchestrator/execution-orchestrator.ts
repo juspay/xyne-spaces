@@ -22,6 +22,7 @@ import {
   createErrorEvent,
 } from '../index.js';
 import {logger} from '@/utils/logger';
+import { textWithoutCards } from '@xyne/transform';
 
 const messageRepository = new MessageRepository();
 const conversationRepository = new ConversationRepository();
@@ -247,9 +248,10 @@ class ExecutionOrchestrator {
             // Accumulate content
             if (event.content) {
               fullContent += event.content;
-              const msgId = await ensureMessageExists(fullContent);
-              await messageRepository.update(msgId, { content: fullContent });
-              await this.broadcastMessageUpdate(request.channelId, msgId, fullContent);
+              const content = textWithoutCards(fullContent);
+              const msgId = await ensureMessageExists(content);
+              await messageRepository.update(msgId, { content });
+              await this.broadcastMessageUpdate(request.channelId, msgId, content);
             }
             // Forward event with messageId
             yield { ...event, messageId };
@@ -299,6 +301,7 @@ class ExecutionOrchestrator {
                 const toolOutputHtml = serializeToolOutputsToHtml(outputs);
                 finalContent = fullContent + toolOutputHtml;
               }
+              finalContent = textWithoutCards(finalContent);
 
               const finalMsgId = await ensureMessageExists(finalContent);
               await messageRepository.update(finalMsgId, { content: finalContent });
@@ -322,7 +325,7 @@ class ExecutionOrchestrator {
 
           case 'error':
             // Create/update message with error
-            const errorContent = `Sorry, I encountered an error: ${event.error}`;
+            const errorContent = textWithoutCards(`Sorry, I encountered an error: ${event.error}`);
             const errorMsgId = await ensureMessageExists(errorContent);
             await messageRepository.update(errorMsgId, { content: errorContent });
             yield { ...event, messageId: errorMsgId };
@@ -336,7 +339,7 @@ class ExecutionOrchestrator {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       logger.error('[ExecutionOrchestrator] Stream error:', errorMessage);
 
-      const errorContent = `Sorry, I encountered an error: ${errorMessage}`;
+      const errorContent = textWithoutCards(`Sorry, I encountered an error: ${errorMessage}`);
       const errorMsgId = await ensureMessageExists(errorContent);
       await messageRepository.update(errorMsgId, { content: errorContent });
 
