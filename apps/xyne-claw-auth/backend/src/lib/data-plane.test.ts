@@ -70,7 +70,7 @@ const fakeDb = new Proxy({} as Record<string, unknown>, { get: (_t, k: string) =
 vi.mock("../db.js", () => ({ prisma: fakeDb, asSealedImport: (fn: () => unknown) => fn() }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { textTarget, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers } = await import("./data-plane.js");
+const { textTarget, putText, storeText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -836,6 +836,14 @@ describe("ensureText", () => {
     // Now a marker: no second import, and the note is found by its version.
     expect(await ensureText("prompt-note", { orgId: "o1", agentId: "a1", version: 2 })).toEqual({ id: ids(2) });
     expect(calls).toHaveLength(1);
+  });
+
+  it("asks for a comparison only when the row has a text", async () => {
+    rows["skill"] = [{ id: "k1", orgId: "o1", content: "" }, { id: "k2", orgId: "o1", content: `⟦text:${ids(5)}⟧` }];
+    fakePlane();
+    onTexts = () => ({ id: ids(5), version: 1, active: true, marker: `⟦text:${ids(5)}⟧`, versionMarker: `⟦text:${ids(5)}@1⟧`, facts: { chars: 4, tokens: 1, empty: false }, changed: true });
+    for (const skillId of ["k1", "k2"]) await storeText({ orgId: "o1", userId: "agent" }, "skill-body", { orgId: "o1", skillId }, { plain: "body", reason: "seed" }, { ifChanged: true });
+    expect(calls.map((c) => [c.body["id"], c.body["ifChanged"]])).toEqual([[undefined, undefined], [ids(5), true]]);
   });
 
   it("adds a prompt no version row holds as the next version, with its row", async () => {

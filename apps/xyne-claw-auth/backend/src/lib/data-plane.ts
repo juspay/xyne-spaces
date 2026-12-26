@@ -1584,7 +1584,8 @@ export async function ensureText<K extends TextKind>(kind: K, row: TextRows[K]):
 /**
  * Put `source` as `kind`'s text of `row`: a legacy column is imported first (ensureText), so
  * the put is the next version of its history. The put's `marker` is what the column stores;
- * `versionMarker` pins the version (a prompt version row).
+ * `versionMarker` pins the version (a prompt version row). `ifChanged` compares with the text the
+ * row has; a first text has nothing to compare with.
  */
 export async function storeText<K extends TextKind>(
   actor: TextActor,
@@ -1594,7 +1595,7 @@ export async function storeText<K extends TextKind>(
   opts: { base?: number | undefined; ifChanged?: boolean } = {},
 ): Promise<PutTextResult> {
   const ref = await ensureText(kind, row);
-  return putText(actor, { target: textTarget(kind, row), id: ref?.id, source, base: opts.base, ...(opts.ifChanged ? { ifChanged: true } : {}) });
+  return putText(actor, { target: textTarget(kind, row), id: ref?.id, source, base: opts.base, ...(opts.ifChanged && ref ? { ifChanged: true } : {}) });
 }
 
 /**

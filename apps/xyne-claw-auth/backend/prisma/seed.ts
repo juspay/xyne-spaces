@@ -4,7 +4,9 @@ import { fileURLToPath } from "node:url";
 import { PrismaClient, type Prisma } from "@prisma/client";
 import { SDLC_AGENT_SLUG, getAllCustomTools } from "xyne-claw-shared";
 import { sdlcAgentDesiredState } from "../src/lib/sdlc-agent-sync.js";
-import { TEXT_AGENT, storeText } from "../src/lib/data-plane.js";
+import { DataPlaneError, TEXT_AGENT, storeText } from "../src/lib/data-plane.js";
+import { agentPrincipal } from "../src/acl/identity.js";
+import { runAs } from "../src/acl/principal.js";
 import { agentRepository } from "../src/repositories/index.js";
 
 const prisma = new PrismaClient();
@@ -14,17 +16,31 @@ const SEED_DIR = dirname(fileURLToPath(import.meta.url));
 
 /**
  * Seeded texts live at the data plane (G4): each seed run puts the code's text with reason
- * `seed`, a new version only when it changed, and the column holds the marker.
+ * `seed`, a new version only when it changed, and the column holds the marker. A text someone has
+ * edited stays as it is. Acts as an agent's own run in the row's org.
  */
-async function seedPrompt<T extends { id: string; orgId: string }>(agent: T, prompt: string): Promise<T> {
-  const put = await storeText({ orgId: agent.orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId: agent.orgId, agentId: agent.id }, { plain: prompt, reason: "seed" }, { ifChanged: true });
-  if (put.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put });
+async function seedText(row: { orgId: string; slug: string }, store: () => Promise<void>): Promise<void> {
+  try {
+    await runAs(agentPrincipal(row.orgId, row.slug), store);
+  } catch (err) {
+    if (!(err instanceof DataPlaneError) || err.reason !== "if-changed-not-allowed") throw err;
+    console.log(`[seed] Kept the edited text of ${row.slug}`);
+  }
+}
+
+async function seedPrompt<T extends { id: string; orgId: string; slug: string }>(agent: T, prompt: string): Promise<T> {
+  await seedText(agent, async () => {
+    const put = await storeText({ orgId: agent.orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId: agent.orgId, agentId: agent.id }, { plain: prompt, reason: "seed" }, { ifChanged: true });
+    if (put.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put });
+  });
   return agent;
 }
 
-async function seedSkill(skill: { id: string; orgId: string }, content: string): Promise<void> {
-  const put = await storeText({ orgId: skill.orgId, userId: TEXT_AGENT }, "skill-body", { orgId: skill.orgId, skillId: skill.id }, { plain: content, reason: "seed" }, { ifChanged: true });
-  await prisma.skill.update({ where: { id: skill.id }, data: { content: put.marker } });
+async function seedSkill(skill: { id: string; orgId: string; slug: string }, content: string): Promise<void> {
+  await seedText(skill, async () => {
+    const put = await storeText({ orgId: skill.orgId, userId: TEXT_AGENT }, "skill-body", { orgId: skill.orgId, skillId: skill.id }, { plain: content, reason: "seed" }, { ifChanged: true });
+    await prisma.skill.update({ where: { id: skill.id }, data: { content: put.marker } });
+  });
 }
 const SKILLS_DIR = join(SEED_DIR, "..", "..", "..", "xyne-claw", "skills");
 

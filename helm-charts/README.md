@@ -284,25 +284,25 @@ Anything else you need in a pod's environment goes through the same two keys on 
 It is `migrations` in the chart values, and for each entry of `migrations.schemas`:
 
 1. When the schema ships a baseline (`prisma/baseline/migrations.txt` next to it) and the
-   database is **empty**, it applies the baseline (`schema.sql`, then `extras.sql`), runs the
-   entry's `seeds`, and records the baseline migrations as applied. A Job interrupted halfway
-   resumes where it stopped. A database that has tables but no migration history is refused
-   rather than guessed at.
+   database is **empty**, it applies the baseline (`schema.sql`, then `extras.sql`) and records
+   the baseline migrations as applied. A Job interrupted halfway resumes where it stopped. A
+   database that has tables but no migration history is refused rather than guessed at.
 2. It runs `prisma migrate deploy`, applying pending migrations.
-3. With `reseed: true` it runs the `seeds` after that on every deploy, unless step 1 just ran
-   them. The seeds must be idempotent. A schema without a baseline only ever seeds this way.
+3. It runs the entry's `seeds` on a database step 1 just made, and with `reseed: true` on every
+   deploy. The seeds must be idempotent. A schema without a baseline seeds only with `reseed`.
 
 | Chart | Schemas | Seeds | Reseed |
 |---|---|---|---|
 | `xyne-backend` | `prisma/schema.prisma`, `prisma-common/schema.prisma` | `scripts/seed-acl.ts` (the default organisation, workspace, ACL resources and groups, and the admin `DEFAULT_ADMIN_EMAIL`, `admin@xyne.ai` when empty), `scripts/seed-app-permissions.ts` | no |
-| `xyne-claw-auth` | `prisma/schema.prisma` (no baseline) | `prisma/seed.ts` (the built-in global agents, tools, MCP servers and skills, and the admin `DEFAULT_ADMIN_EMAIL`, `admin@xyne.ai`) | yes: the only way it seeds, and a release that adds agents or skills reaches existing installs |
+| `xyne-claw-auth` | `prisma/schema.prisma` | `prisma/seed.ts` (the built-in global agents, tools, MCP servers and skills, and the admin `DEFAULT_ADMIN_EMAIL`, `admin@xyne.ai`) | yes: a release that adds agents or skills reaches existing installs; a prompt or skill someone edited keeps the edit |
 
 The claw-auth seed reads skill files from `apps/xyne-claw/skills`, which ship in the
 `xyne-spaces-claw` image, not claw-auth's. Its Job therefore has an init container
 (`migrations.initContainers`) that copies them from the claw image at the same tag into a
 volume mounted where the seed looks (`migrations.volumes`, `migrations.volumeMounts`;
 `migrations.skillsImage` overrides the image). It also needs `ENCRYPTION_KEY`, to store
-built-in credentials encrypted.
+built-in credentials encrypted, and `CLAW_DATA_PLANE_URL` and `CLAW_ENCRYPTION_URL` in the chart's
+`env`: the seed stores its prompts and skills at the data plane, which must be running first.
 
 The Job reads `DATABASE_URL` (and `COMMON_DATABASE_URL` for the backend) from the service's
 Secret. claw-auth has no access to the Spaces database: set `migrations.env.SPACES_DEFAULT_WORKSPACE_ID`

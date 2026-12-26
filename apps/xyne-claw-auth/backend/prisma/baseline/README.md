@@ -13,7 +13,7 @@ Existing databases never use the baseline.
 | `migrations.txt` | the migrations the baseline already contains |
 
 The `xyne-claw-auth` Helm chart applies it in its migration Job (`migrations` in its values),
-then runs `prisma/seed.ts`.
+applies the newer migrations, then runs `prisma/seed.ts`.
 
 ## Refreshing it
 
