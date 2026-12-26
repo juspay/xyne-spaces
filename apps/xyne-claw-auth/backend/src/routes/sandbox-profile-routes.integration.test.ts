@@ -73,6 +73,7 @@ describe.skipIf(!DB_URL)("saving sandbox profiles (real app, real database)", ()
   beforeAll(async () => {
     const express = (await import("express")).default;
     ({ prisma } = await import("../db.js"));
+    Object.assign((await import("../config.js")).CONFIG, { codeProfileOrgs: [ORG, OTHER_ORG] });
     const shared = await import("xyne-claw-shared");
     // a profile that ships in code and has a repository
     [builtInKey, builtIn] = Object.entries(shared.DEFAULT_REPO_CONFIGS).find(([k, c]) => !!c.repoUrl && !shared.isSharedSandboxProfileKey(k))!;

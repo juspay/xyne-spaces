@@ -14,6 +14,7 @@ import {
   type RepoSetupConfig,
 } from "xyne-claw-shared";
 import { sandboxRepoConfigRepository } from "../repositories/index.js";
+import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("sandbox-repo-configs");
@@ -267,19 +268,25 @@ export async function loadRepoConfigOverrides(orgId: string | null): Promise<Rep
   return repoConfigOverridesFromRows(orgId, await orgRows(orgId));
 }
 
+/** The code's built-ins `orgId` has: one that lists repos is for the orgs in config.codeProfileOrgs, any other for every org. */
+export function builtInsFor(orgId: string | null, codeProfileOrgs: readonly string[] = CONFIG.codeProfileOrgs): RepoConfigMap {
+  if (orgId && codeProfileOrgs.includes(orgId)) return DEFAULT_REPO_CONFIGS;
+  return Object.fromEntries(Object.entries(DEFAULT_REPO_CONFIGS).filter(([, profile]) => gitScopeReposForProfile(profile).length === 0));
+}
+
 /** The effective profiles of `orgId` from rows already read (see loadEffectiveRepoConfigs for `workspaceId`). */
 export function effectiveRepoConfigsFromRows(
   orgId: string | null,
   rows: readonly StoredRepoConfigRow[],
   workspaceId?: string | null,
 ): RepoConfigMap {
-  return buildEffectiveRepoConfigs(repoConfigOverridesFromRows(orgId, rows), DEFAULT_REPO_CONFIGS, workspaceId);
+  return buildEffectiveRepoConfigs(repoConfigOverridesFromRows(orgId, rows), builtInsFor(orgId), workspaceId);
 }
 
 /**
- * The code's built-ins overlaid with the org's rows: its edits of built-ins, and its workspaces'
+ * The org's built-ins (builtInsFor) overlaid with its rows: its edits of built-ins, and its workspaces'
  * profiles. Omit workspaceId for every workspace of the org; null keeps built-ins only. No org:
- * the code's built-ins only.
+ * the built-ins every org has.
  */
 export async function loadEffectiveRepoConfigs(orgId: string | null, workspaceId?: string | null): Promise<RepoConfigMap> {
   return effectiveRepoConfigsFromRows(orgId, await orgRows(orgId), workspaceId);

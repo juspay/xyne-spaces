@@ -4,12 +4,20 @@ import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { getDefaultOrgId } from "./users-jit.js";
+import { builtInsFor } from "./sandbox-repo-configs.js";
 import { copyStoredText } from "./data-plane.js";
 import { agentRepository } from "../repositories/index.js";
 
 const log = createLogger("provision-org-agents");
 
 const DEFAULT_AGENT_SLUGS = ["ask-ai", "xyne-spaces-architect", "call-intelligence"] as const;
+
+/** The config an agent starts with in `orgId`: its source's, without a sandbox profile that isn't built in for that org. */
+function configFor(orgId: string, config: Prisma.JsonValue): Prisma.InputJsonValue {
+  const { sandboxRepo, ...rest } = (config ?? {}) as Record<string, unknown>;
+  const kept = typeof sandboxRepo !== "string" || Object.hasOwn(builtInsFor(orgId), sandboxRepo);
+  return (kept && sandboxRepo !== undefined ? { ...rest, sandboxRepo } : rest) as Prisma.InputJsonValue;
+}
 
 /**
  * Idempotent: copies `ask-ai`, `xyne-spaces-architect` and `call-intelligence`
@@ -67,7 +75,7 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
         systemPrompt: "",
         scope: source.scope,
         color: source.color,
-        config: (source.config ?? {}) as Prisma.InputJsonValue,
+        config: configFor(orgId, source.config),
         delegationTier: source.delegationTier,
         kbScope: source.kbScope,
         enabled: source.enabled,

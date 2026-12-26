@@ -7,6 +7,7 @@ import { prisma } from "../db.js";
 import { sandboxRepoConfigRepository } from "../repositories/index.js";
 import {
   SANDBOX_REPO_KEY_PATTERN,
+  builtInsFor,
   loadEffectiveRepoConfigs,
   parseRepoSetupConfigForSave,
   parseStoredRepoSetupConfig,
@@ -79,11 +80,11 @@ sandboxProfilesInternalRouter.get(
     const workspaceId = str(req.query["workspaceId"]);
     if (!workspaceId) throw badRequest("workspaceId is required");
     const userId = str(req.query["userId"]);
-    // a workspace with no (active) org shows the code's built-ins only
+    // a workspace with no (active) org shows only the built-ins every org has
     const orgId = userId ? (await spacesUserOrg(userId, workspaceId))?.orgId ?? null : await activeWorkspaceOrg(workspaceId, req);
     const rows = new Map((orgId ? await sandboxRepoConfigRepository.list(orgId) : []).map((row) => [row.key, row]));
     const profiles: SandboxProfileRow[] = [];
-    for (const [key, builtIn] of Object.entries(DEFAULT_REPO_CONFIGS)) {
+    for (const [key, builtIn] of Object.entries(builtInsFor(orgId))) {
       // only a row with no workspace owner overrides a built-in; a workspace's own row under that key is ignored
       const stored = rows.get(key);
       const row = stored && !stored.workspaceId ? stored : undefined;
@@ -144,7 +145,8 @@ sandboxProfilesInternalRouter.get(
 /** The org's row for a workspace's own profile, or 404: a key from another workspace or org must look missing. */
 async function ownedRow(orgId: string, key: string, workspaceId: string) {
   const row = await sandboxRepoConfigRepository.find(orgId, key);
-  if (!isBuiltIn(key) && (!row || row.workspaceId !== workspaceId)) {
+  const has = isBuiltIn(key) ? Object.hasOwn(builtInsFor(orgId), key) : row?.workspaceId === workspaceId;
+  if (!has) {
     throw notFound(`no sandbox profile "${key}"`, "sandbox_profile_not_found");
   }
   // A workspace's own row saved under this key before it became a built-in. It is ignored everywhere,
