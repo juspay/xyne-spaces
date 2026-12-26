@@ -57,12 +57,21 @@ class GCSService {
     await this.storage.uploadFileV2(buffer, { path: destPath, contentType: mimeType });
   }
 
+  /** Every caller listens for "error" (lib/send-stored-file.ts does): a missing file arrives as one. */
   createReadStream(gcsPath: string, opts?: { start?: number; end?: number }): Readable {
     const out = new PassThrough();
     this.storage
       .createReadStream(gcsPath, opts)
       .then((stream) => {
         stream.on("error", (err: Error) => out.destroy(err));
+        let ended = false;
+        stream.on("end", () => { ended = true; });
+        stream.on("close", () => { if (!ended) out.destroy(new Error("the read stopped early")); });
+        // Once `out` is closed the rest is read and dropped: destroying a GCS read also closes the
+        // connections of every other one (its library shares them).
+        const drain = (): void => { stream.unpipe(out); stream.resume(); };
+        if (out.destroyed) return drain();
+        out.on("close", drain);
         stream.pipe(out);
       })
       .catch((err: Error) => out.destroy(err));

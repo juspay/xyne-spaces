@@ -62,6 +62,12 @@ describe("pending questions", () => {
     }
   });
 
+  it("refuses a question set that is too long to keep", async () => {
+    const long = { ...question, questions: [{ id: "q1", question: "?".repeat(70_000), type: "open_ended" }] };
+    await expect(call("post", "/", run("user-a", "org-1"), { body: long })).rejects.toMatchObject({ status: 400 });
+    expect(store.size).toBe(0);
+  });
+
   it("refuses a run storing a question under another person", async () => {
     expect((await call("post", "/", run("user-b", "org-1"), { body: { ...question, userId: "user-a" } })).status).toBe(404);
     expect(store.size).toBe(0);

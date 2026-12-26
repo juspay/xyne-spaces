@@ -34,8 +34,8 @@ describe("downloadRootAttachments", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  const ok = (text: string) => ({ ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(text).buffer });
-  const miss = { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+  const ok = (body: string | Buffer) => new Response(body);
+  const miss = new Response("", { status: 404 });
 
   it("downloads through the apps route with the next agent's token and inlines the bytes", async () => {
     fetchMock.mockResolvedValueOnce(ok("%PDF"));
@@ -55,6 +55,25 @@ describe("downloadRootAttachments", () => {
     expect(fetchMock.mock.calls.map((c) => c[0])).toEqual(["http://spaces/api/apps/files/download/att-pdf", "http://spaces/api/apps/files/download/att-2"]);
     expect(out.attachments).toEqual([{ fileName: pdf.fileName, mimeType: pdf.mimeType, gcsRef: "runs/att-pdf", sizeBytes: 4 }]);
     expect(out.failed).toEqual(["spec.docx"]);
+  });
+
+  it("names the files that don't fit in the run's body and carries the rest", async () => {
+    const mb = (n: number) => Buffer.alloc(n * 1024 * 1024);
+    fetchMock.mockResolvedValueOnce(ok(mb(20))).mockResolvedValueOnce(ok(mb(20))).mockResolvedValueOnce(ok(mb(10)));
+    const refs = ["a", "b", "c"].map((id) => ({ attachmentId: id, fileName: `${id}.png`, mimeType: "image/png" }));
+    const out = await downloadRootAttachments(refs, { appToken: "t", scopeId: "conv-1" });
+    expect(out.attachments.map((a) => a.fileName)).toEqual(["a.png", "c.png"]);
+    expect(out.failed).toEqual(["b.png"]);
+  });
+
+  it("counts an image that couldn't be stored as part of the body, and documents not at all", async () => {
+    const mb = (n: number) => Buffer.alloc(n * 1024 * 1024);
+    runAttachmentRefsEnabled.mockReturnValue(true);
+    uploadRunAttachment.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    fetchMock.mockResolvedValueOnce(ok(mb(40))).mockResolvedValueOnce(ok(mb(40)));
+    const out = await downloadRootAttachments([{ attachmentId: "a", fileName: "a.png", mimeType: "image/png" }, pdf], { appToken: "t", scopeId: "conv-1" });
+    expect(out.attachments.map((a) => a.fileName)).toEqual([pdf.fileName]);
+    expect(out.failed).toEqual(["a.png"]);
   });
 });
 
@@ -98,7 +117,7 @@ describe("buildHandoffContext", () => {
       previousAgentSlug: "a",
       previousOutput: "x".repeat(9000),
     });
-    expect(text).toContain("could not be downloaded for this run: spec.docx");
+    expect(text).toContain("could not be downloaded for this run or are too large: spec.docx");
     expect(text).not.toContain("Original request");
     expect(text.endsWith("x".repeat(8000))).toBe(true);
     expect(text).not.toContain("x".repeat(8001));

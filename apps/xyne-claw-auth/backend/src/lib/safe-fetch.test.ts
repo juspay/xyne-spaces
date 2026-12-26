@@ -183,6 +183,11 @@ describe("safeFetch", () => {
         res.end();
         return;
       }
+      if (path === "/redirect-other-name") {
+        res.writeHead(302, { Location: `http://other.example.com:${port}/echo` });
+        res.end();
+        return;
+      }
       if (path === "/redirect-cross-origin") {
         res.writeHead(302, { location: "http://127.0.0.2:1/landing" });
         res.end();
@@ -314,12 +319,35 @@ describe("safeFetch", () => {
     expect((caught as SafeFetchError).code).not.toBe("blocked-address");
   });
 
+  it("sends only general headers on to another origin", async () => {
+    const res = await safeFetch(
+      `http://first.example.com:${port}/redirect-other-name`,
+      { headers: { "x-claw-run": "r", "x-xyne-claw-user": "u", "x-usage-scope": "s", "x-trace-id": "keep-me" } },
+      { ...devLoopback, lookup: async () => [{ address: "127.0.0.1", family: 4 }] },
+    );
+    const { headers } = (await res.json()) as { headers: Record<string, string> };
+    expect(headers["x-trace-id"]).toBe("keep-me");
+    expect(Object.keys(headers).filter((name) => /claw|usage/.test(name))).toEqual([]);
+  });
+
   it("caps the response size", async () => {
     await expect(
       safeFetch(`http://127.0.0.1:${port}/big`, {}, { ...devLoopback, maxResponseBytes: 1024 }),
     ).rejects.toMatchObject({ code: "response-too-large" });
     const ok = await safeFetch(`http://127.0.0.1:${port}/big`, {}, { ...devLoopback, maxResponseBytes: 1024 * 1024 });
     expect(ok.status).toBe(200);
+  });
+
+  it("follows a configured service's redirect to another origin as a public address only", async () => {
+    await expect(
+      safeFetch(`http://127.0.0.1:${port}/redirect-cross-origin`, {}, { allowPrivate: true }),
+    ).rejects.toMatchObject({ code: "blocked-address" });
+  });
+
+  it("returns the redirect itself when the caller asks for manual", async () => {
+    const res = await safeFetch(`http://127.0.0.1:${port}/redirect-same-origin`, { redirect: "manual" }, { ...devLoopback, maxRedirects: 2 });
+    expect(res.status).toBe(302);
+    expect(lastRequest?.url).toBe("/redirect-same-origin");
   });
 
   it("enforces the redirect hop limit", async () => {

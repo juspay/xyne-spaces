@@ -1357,8 +1357,10 @@ const getAppPayload = async (req: Request<{ id: string }>, res: Response): Promi
     return;
   }
 
+  if (res.destroyed) return;
   res.setHeader("Content-Type", ARTIFACT_MIME);
   const stream = gcsService.createReadStream(version.storagePath);
+  res.on("close", () => stream.destroy());
   stream.on("error", (err: Error) => {
     log.error(`failed streaming artifact app id=${app.id} version=${version.id}: ${err.message}`);
     if (!res.headersSent) res.status(502).json({ success: false, error: "Could not read the app" });

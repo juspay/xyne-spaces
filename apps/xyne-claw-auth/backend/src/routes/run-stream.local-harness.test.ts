@@ -318,6 +318,32 @@ describe("run/stream local harness", () => {
     expect(capture.frames.find((f) => f.event === "run")?.data["sessionId"]).toBe("server-session");
   });
 
+  it("takes a file with its bytes, and only its name, type and bytes", async () => {
+    const { runStreamRouter } = await import("./run-stream.js");
+    const file = { fileName: "shot.png", mimeType: "image/png", data: "AAAA" };
+    const named = { fileName: "b.png", mimeType: "image/png", gcsRef: "run-attachments/c2/b" };
+    handle(runStreamRouter, makeRequest({ ...runBody, attachments: [{ ...file, gcsRef: "run-attachments/c2/a" }, named] }), makeResponse().res);
+    await vi.waitFor(() => expect(state.fetchBodies.length).toBeGreaterThan(0));
+    expect(state.fetchBodies[0]!["attachments"]).toEqual([file]);
+  });
+
+  it("sends on the same bytes it checked, however they were wrapped", async () => {
+    const { runStreamRouter } = await import("./run-stream.js");
+    const data = " data:image/png;base64,AAAA";
+    handle(runStreamRouter, makeRequest({ ...runBody, attachments: [{ fileName: "shot.png", mimeType: "image/png", data }] }), makeResponse().res);
+    await vi.waitFor(() => expect(state.fetchBodies.length).toBeGreaterThan(0));
+    expect(state.fetchBodies[0]!["attachments"]).toEqual([{ fileName: "shot.png", mimeType: "image/png", data: "AAAA" }]);
+  });
+
+  it("refuses a file type that uploads refuse, before anything runs", async () => {
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { res, capture } = makeResponse();
+    handle(runStreamRouter, makeRequest({ ...runBody, attachments: [{ fileName: "setup.exe", mimeType: "application/octet-stream", data: "AAAA" }] }), res);
+    await capture.ended;
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(state.runStarts).toHaveLength(0);
+  });
+
   describe("a browser's turn", () => {
     const signed = (body: Record<string, unknown>): Request => {
       const req = makeRequest(body);

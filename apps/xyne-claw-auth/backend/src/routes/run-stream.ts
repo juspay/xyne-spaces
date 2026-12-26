@@ -1,4 +1,6 @@
 import { Router, type Request, type Response } from "express";
+import { normalizeAttachmentBase64 } from "xyne-claw-shared/attachments";
+import { screenUploadFiles } from "../lib/upload-screening.js";
 import { errMsg } from "../lib/errors.js";
 import { randomUUID } from "node:crypto";
 import { CONFIG } from "../config.js";
@@ -589,7 +591,7 @@ publicRouter.post(
       ticketIds,
       callIds,
       attachedContext,
-      attachments,
+      attachments: sentAttachments,
       contextFiles,
       providerConfigs,
       subagentProviders,
@@ -656,6 +658,20 @@ publicRouter.post(
     ) {
       res.status(400).json({ success: false, error: "Invalid Design Studio artifact" });
       return;
+    }
+    // A file comes with its bytes, re-encoded so that what is screened, stored and sent on
+    // is the same. Any other field a client sends is left out.
+    const attachments = Array.isArray(sentAttachments)
+      ? (sentAttachments as StreamAttachment[])
+          .filter((a) => typeof a?.data === "string")
+          .map((a) => ({ fileName: String(a.fileName ?? "attachment"), mimeType: String(a.mimeType ?? "application/octet-stream"), data: Buffer.from(normalizeAttachmentBase64(a.data.trim()), "base64").toString("base64") }))
+      : undefined;
+    if (attachments) {
+      const rejected = screenUploadFiles(attachments.map((a) => ({ originalname: a.fileName, mimetype: a.mimeType, buffer: Buffer.from(a.data, "base64") })));
+      if (rejected) {
+        res.status(400).json({ success: false, error: `File "${rejected.filename}" was rejected: ${rejected.reason}` });
+        return;
+      }
     }
 
 

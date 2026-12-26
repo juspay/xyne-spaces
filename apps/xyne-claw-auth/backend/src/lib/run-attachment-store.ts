@@ -56,3 +56,9 @@ export async function uploadRunAttachment(
     return null;
   }
 }
+
+/** The bytes of a run attachment by its ref; null when the ref isn't one or it can't be read. */
+export async function readRunAttachment(gcsRef: string): Promise<Buffer | null> {
+  if (!gcsRef.startsWith(`${RUN_ATTACHMENT_PREFIX}/`)) return null;
+  return gcsService.getFileBuffer(gcsRef).catch(() => null);
+}

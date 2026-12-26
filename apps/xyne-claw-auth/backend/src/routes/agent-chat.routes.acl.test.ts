@@ -144,6 +144,16 @@ describe("a new chat", () => {
   });
 });
 
+describe("a turn's files", () => {
+  const file = (id: string, mimeType: string, mb: number) => ({ id, mimeType, size: mb * 1024 * 1024, uploaderUserId: "user-b", orgId: "org-1" });
+  it("counts images and videos against what one run can carry, and documents not", async () => {
+    state.tables["ChatAttachment"] = [file("i1", "image/png", 20), file("i2", "image/png", 20), file("d1", "application/pdf", 25), file("d2", "application/pdf", 25)];
+    const send = (attachmentIds: string[]) => call(B, "POST", "/helper/chat", { message: "hi", attachmentIds });
+    expect(await send(["i1", "i2"])).toMatchObject({ status: 400, body: { error: expect.stringContaining("35 MB") } });
+    expect((await send(["i1", "d1", "d2"])).status).toBe(418);
+  });
+});
+
 describe("forking a conversation", () => {
   it("runs the agent the guard loaded for the caller (any of their ids), not a lookup by one id", async () => {
     // No Agent rows: a lookup by the requester's one id finds nothing; the guard's row is used.

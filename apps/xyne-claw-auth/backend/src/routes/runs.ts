@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from "express";
+import { parseIntParam } from "../lib/metrics-core.js";
 import { errMsg } from "../lib/errors.js";
 import { withChatLink } from "../lib/conversation-kind.js";
 import { agentRunRepository, agentRepository } from "../repositories/index.js";
@@ -46,7 +47,7 @@ router.get("/", guard({ who: ["user"] }), asyncHandler(async (req: Request, res:
   const status = typeof req.query["status"] === "string" ? req.query["status"] : undefined;
   const conversationId = typeof req.query["conversationId"] === "string" ? req.query["conversationId"] : undefined;
   const agentSlug = typeof req.query["agentSlug"] === "string" ? req.query["agentSlug"] : undefined;
-  const limit = typeof req.query["limit"] === "string" ? Math.min(parseInt(req.query["limit"], 10) || 50, 200) : 50;
+  const limit = parseIntParam(req.query["limit"], 50, 1, 200);
 
   // "All Runs": every user's runs of a single agent, ACL-filtered
   // (your own always; other users' only when usedUserToken=false). Requires

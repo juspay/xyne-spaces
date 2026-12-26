@@ -5,6 +5,7 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
+import { UploadBudget } from "../lib/run-files.js";
 import { answerWithFiles, inlineBytes, MAX_CALLBACK_BYTES, MAX_OPENED_BYTES, openFiles, type RunAttachment } from "../lib/delivered-files.js";
 import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser } from "../lib/agent-owned-run.js";
@@ -1243,6 +1244,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     const isAllowedAttachment = (att: WebhookAttachment): boolean =>
       isSupportedInboundAttachment(att.fileName ?? "", att.mimeType);
     if (payload.attachments?.length) {
+      const budget = new UploadBudget();
       for (const att of payload.attachments) {
         if (!isAllowedAttachment(att)) {
           log.warn(
@@ -1305,6 +1307,13 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
           `Attachment ${att.attachmentId}: fileUrl=${att.fileUrl ? `"${att.fileUrl.slice(0, 120)}"` : "(empty)"} hasAgentToken=${!!userSpacesToken}`,
         );
 
+        const maxResponseBytes = Math.min(budget.room(att.mimeType, refAttachments), ATTACHMENT_MAX_BYTES);
+        if (Number(att.fileSize) > maxResponseBytes) {
+          failedAttachmentNames.push(att.fileName ?? att.attachmentId);
+          log.warn(`Attachment ${att.attachmentId} is larger than the ${maxResponseBytes} bytes left for this run's files`);
+          continue;
+        }
+
         const safeAttachmentId = safePathSegment(att.attachmentId);
         const sources: Array<{ label: string; url: string; headers?: Record<string, string>; external?: boolean }> = [];
         if (att.fileUrl && /^https?:\/\//i.test(att.fileUrl)) {
@@ -1343,7 +1352,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
             const dlRes = await (src.external ? safeFetch : internalFetch)(src.url, {
               signal: AbortSignal.timeout(CONFIG.attachmentDownloadTimeoutMs),
               ...(src.headers ? { headers: src.headers } : {}),
-            }, { maxResponseBytes: ATTACHMENT_MAX_BYTES });
+            }, { maxResponseBytes });
             if (dlRes.ok) {
               const buffer = Buffer.from(await dlRes.arrayBuffer());
               const uploaded = refAttachments
@@ -1354,6 +1363,10 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
                     att.mimeType,
                   )
                 : null;
+              if (!budget.add(att.mimeType, buffer.length, !!uploaded)) {
+                failures.push(`${src.label}: no room left for it`);
+                break;
+              }
               if (uploaded) {
                 inboundAttachments.push({
                   fileName: att.fileName,
@@ -1388,11 +1401,13 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         }
       }
     }
+    // In the context, which a signed run gets too (its task is built from the message itself).
+    const fileNotes: string[] = [];
     if (skippedRecordingNames.length > 0) {
-      task = `${task}\n\n[${skippedRecordingNames.length} video recording(s) attached (${skippedRecordingNames.join(", ")}) were not processed due to compute constraints — tell the user if the recording content matters for their request.]`;
+      fileNotes.push(`[${skippedRecordingNames.length} video recording(s) attached (${skippedRecordingNames.join(", ")}) were not processed due to compute constraints — tell the user if the recording content matters for their request.]`);
     }
     if (failedAttachmentNames.length > 0) {
-      task = `${task}\n\n[${failedAttachmentNames.length} attachment(s) (${failedAttachmentNames.join(", ")}) could not be downloaded — tell the user their content is missing from this run.]`;
+      fileNotes.push(`[${failedAttachmentNames.length} attachment(s) (${failedAttachmentNames.join(", ")}) could not be downloaded or are too large — tell the user their content is missing from this run.]`);
     }
 
     const fastModeEnabled = await resolveFastMode(payload.conversationId, runAgentSlug, agentRow?.config);
@@ -1410,7 +1425,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     // "acknowledging the AI provider card" to questions that never asked for it.
     // suggest-providers decides during the run, and its tool result tells the
     // agent exactly what will render.
-    const dispatchContext = [twinMentionNote, prBindingsBlock]
+    const dispatchContext = [twinMentionNote, prBindingsBlock, ...fileNotes]
       .filter(Boolean)
       .join("\n\n");
 

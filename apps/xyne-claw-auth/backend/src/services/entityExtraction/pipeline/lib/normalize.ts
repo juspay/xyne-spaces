@@ -44,16 +44,17 @@ export function normalize(input: string): string {
 // Fetch-time cleaning
 // ---------------------------------------------------------------------------
 
+// Each pattern starts at one place per run of characters, so the time grows with the text's length.
 const NOISE_PATTERNS: Array<[RegExp, string]> = [
   [/```[\s\S]*?```/g, ' '], // fenced code
   [/`[^`\n]{1,200}`/g, ' '], // inline code
-  [/<https?:\/\/[^\s>]+>/g, ' '], // angle-wrapped links
+  [/<https?:\/\/[^\s<>]+>/g, ' '], // angle-wrapped links
   [/https?:\/\/\S+/g, ' '], // bare urls
-  [/\b[\w.+-]+@[\w-]+\.[\w.]+\b/g, ' '], // emails
+  [/(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.]+\b/g, ' '], // emails
   [/<@[UW][A-Z0-9]+>/g, ' '], // user refs
-  [/<#[CG][A-Z0-9]+\|?[^>]*>/g, ' '], // channel refs
+  [/<#[CG][A-Z0-9][^<>]*>/g, ' '], // channel refs
   [/:[a-z0-9_+-]+:/g, ' '], // emoji shortcodes
-  [/^\s*(at|caused by)\s+[\w$.]+\([^)]*\)\s*$/gim, ' '], // stack frames
+  [/^[^\S\n\r\u2028\u2029]*(at|caused by)[^\S\n\r\u2028\u2029]+[\w$.]+\([^)\n\r\u2028\u2029]*\)[^\S\n\r\u2028\u2029]*$/gim, ' '], // stack frames
 ]
 
 export interface CleanResult {

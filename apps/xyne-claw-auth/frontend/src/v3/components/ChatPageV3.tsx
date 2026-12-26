@@ -5995,7 +5995,7 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
       }
 
       try {
-        await send(activeAgentSlug, userId, placeholderText, {
+        const sent = await send(activeAgentSlug, userId, placeholderText, {
           attachmentIds: uploadedIds.length > 0 ? uploadedIds : undefined,
           attachedContext: contextSnapshot.length > 0 ? contextSnapshot : undefined,
           ...(mode === "design" ? { studioMode: "design" as const } : {}),
@@ -6013,8 +6013,9 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
           // Per-chat thinking level (composer model menu).
           ...(thinkingOverride ? { thinkingLevel: thinkingOverride } : {}),
         });
-        if (designSelectionSnapshot) setDesignSelection(null);
-        if (manualEditsSnapshot.length > 0) {
+        // A failed or stopped turn keeps the edits, for the next try.
+        if (sent && designSelectionSnapshot) setDesignSelection(null);
+        if (sent && manualEditsSnapshot.length > 0) {
           setManualEdits([]);
           setActiveVersionIndex(null);
         }
