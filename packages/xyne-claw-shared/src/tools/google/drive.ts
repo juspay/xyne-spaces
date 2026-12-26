@@ -5,7 +5,8 @@
 import { PDFParse } from "pdf-parse";
 import { googleFetch } from "./oauth.js";
 import { type CitedText, inlineCitationToken, externalCitation, driveFileUrl } from "./citations.js";
-import { xlsxToText } from "./office.js";
+import { xlsxToText } from "../../attachments/office-text.js";
+import { isTooLarge, orTooLarge, readDownload, type FileContent } from "../file-limits.js";
 import type { Citation } from "../../types/citation.js";
 import { GOOGLE_HOSTS, providerFetch } from "../../mcp/outbound.js";
 
@@ -172,11 +173,11 @@ function detectWorkspaceType(url: string): string | undefined {
 }
 
 /** Read/export a Google Drive file and return its text content. */
-export async function readDriveFile(
-  token: string,
-  urlOrId: string,
-  opts: ReadDriveOptions = {},
-): Promise<{ text: string; dataUrl?: string; mime: string }> {
+export function readDriveFile(token: string, urlOrId: string, opts: ReadDriveOptions = {}): Promise<FileContent> {
+  return orTooLarge(() => readFileContent(token, urlOrId, opts));
+}
+
+async function readFileContent(token: string, urlOrId: string, opts: ReadDriveOptions): Promise<FileContent> {
   const fileId = extractFileId(urlOrId);
   const gid = opts.gid ?? extractGid(urlOrId);
   const meta = await getFileMetadata(token, fileId);
@@ -200,14 +201,15 @@ export async function readDriveFile(
         const dlUrl = `${BASE}/files/${encodeURIComponent(fileId)}?alt=media`;
         const dlResponse = await providerFetch(dlUrl, GOOGLE_HOSTS, { headers: { Authorization: `Bearer ${token}` } }, { followRedirects: true });
         if (dlResponse.ok) {
-          const buffer = Buffer.from(await dlResponse.arrayBuffer());
-          const content = xlsxToText(buffer);
+          const buffer = await readDownload(dlResponse);
+          const content = await xlsxToText(buffer);
           if (content) {
             const truncated = content.length > MAX_SHEET_OUTPUT_CHARS ? content.slice(0, MAX_SHEET_OUTPUT_CHARS) + "\n\n... (truncated)" : content;
             return { text: `File: ${meta.name} (xlsx)\n\n${truncated}`, mime: "text/csv" };
           }
         }
-      } catch {
+      } catch (err) {
+        if (isTooLarge(err)) throw err;
         // All strategies failed
       }
 
@@ -229,7 +231,7 @@ export async function readDriveFile(
       const err = await response.text();
       throw new Error(`Drive export failed: ${response.status} ${err}`);
     }
-    const content = await response.text();
+    const content = new TextDecoder().decode(await readDownload(response));
     return {
       text: `File: ${meta.name} (exported as ${exportInfo.ext})\n\n${content}`,
       mime: exportInfo.mime,
@@ -246,7 +248,7 @@ export async function readDriveFile(
     throw new Error(`Drive download failed: ${response.status} ${err}`);
   }
 
-  const buffer = Buffer.from(await response.arrayBuffer());
+  const buffer = await readDownload(response);
 
   // Text-based files
   if (meta.mimeType.startsWith("text/") || meta.mimeType === "application/json") {

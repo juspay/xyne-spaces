@@ -4,7 +4,8 @@
 
 import { PDFParse } from "pdf-parse";
 import { googleFetch } from "./oauth.js";
-import { xlsxToText, docxToText, pptxToText } from "./office.js";
+import { xlsxToText, docxToText, pptxToText } from "../../attachments/office-text.js";
+import { orTooLarge, type FileContent } from "../file-limits.js";
 import { type CitedText, inlineCitationToken, externalCitation, gmailUrl } from "./citations.js";
 import type { Citation } from "../../types/citation.js";
 
@@ -304,7 +305,7 @@ const PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.
  * matched by extension OR mime type. Returns undefined when the attachment isn't
  * an Office doc, or when the buffer can't be parsed (caller falls back).
  */
-function extractOfficeText(buffer: Buffer, ext: string, mimeType: string): string | undefined {
+async function extractOfficeText(buffer: Buffer, ext: string, mimeType: string): Promise<string | undefined> {
   if (ext === ".xlsx" || mimeType === XLSX_MIME) return xlsxToText(buffer); // sheet cells (dates converted)
   if (ext === ".docx" || mimeType === DOCX_MIME) return docxToText(buffer); // paragraphs + tables
   if (ext === ".pptx" || mimeType === PPTX_MIME) return pptxToText(buffer); // slide text + notes
@@ -312,13 +313,23 @@ function extractOfficeText(buffer: Buffer, ext: string, mimeType: string): strin
 }
 
 /** Download an attachment. Returns text content for text files, data URL for visual files. */
-export async function getAttachment(
+export function getAttachment(
   token: string,
   messageId: string,
   attachmentId: string,
   filename: string,
   mimeType: string,
-): Promise<{ text: string; dataUrl?: string; mime: string }> {
+): Promise<FileContent> {
+  return orTooLarge(() => readAttachment(token, messageId, attachmentId, filename, mimeType));
+}
+
+async function readAttachment(
+  token: string,
+  messageId: string,
+  attachmentId: string,
+  filename: string,
+  mimeType: string,
+): Promise<FileContent> {
   const data = (await googleFetch(
     `${BASE}/messages/${messageId}/attachments/${attachmentId}`,
     token,
@@ -339,7 +350,7 @@ export async function getAttachment(
 
   // Office Open XML docs (.xlsx/.docx/.pptx): extract text so the model sees the
   // sheet/paragraph/slide content instead of "binary file — cannot be displayed".
-  const officeText = extractOfficeText(buffer, ext, mimeType);
+  const officeText = await extractOfficeText(buffer, ext, mimeType);
   if (officeText != null) {
     return {
       text: `File: ${filename} (${mimeType}, ${formatSize(data.size)})\n\n${officeText}`,

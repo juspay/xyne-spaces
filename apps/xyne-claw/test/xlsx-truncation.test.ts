@@ -18,7 +18,7 @@ describe("large workbooks", () => {
 
     expect(md).toContain("25 sheets total; showing the first 20");
     expect(md).toContain("Not shown: Sheet 21, Sheet 22, Sheet 23, Sheet 24, Sheet 25.");
-    expect(md).toContain("The original workbook is saved next to this file");
+    expect(md).toContain("If the original workbook is saved next to this file");
     expect(md).not.toContain("## Sheet: Sheet 21");
   });
 

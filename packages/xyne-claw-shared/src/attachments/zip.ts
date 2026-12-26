@@ -8,8 +8,9 @@
  *
  * Hard safety caps to prevent zip-bombs / runaway parsing:
  *   - MAX_ENTRIES         200          stop after this many files
- *   - MAX_PER_ENTRY_BYTES  50 MB        skip oversized entries
- *   - MAX_TOTAL_BYTES     200 MB        stop reading after the running total
+ *   - ZIP_LIMITS (bounded-zip.ts)       50 MB per entry, 200 MB in all (what was unpacked of an
+ *                                      entry stopped at a limit counts too), 10,000 entries
+ *   - MAX_MANIFEST_ROWS  1,000          the manifest counts the entries past these
  *   - NO recursion        nested .zip entries are skipped (logged in manifest)
  *
  * Unsupported entry types (binary blobs we can't ingest, images, audio,
@@ -20,7 +21,7 @@
  * Returns derived files relative to the archive root — the caller
  * namespaces them under the archive's own filename via `<zipName>/<path>`.
  */
-import JSZip from "jszip";
+import { BoundedZip, ZipLimitError, ZIP_LIMITS, type ZipLimits } from "./bounded-zip.js";
 import { matchesAttachmentType, ZIP_ATTACHMENT, TEXT_LIKE_ATTACHMENT } from "../attachment-types.js";
 import { isPdfAttachment, pdfBufferToMarkdown } from "./pdf.js";
 import { isXlsxAttachment, xlsxBufferToMarkdown } from "./xlsx.js";
@@ -33,8 +34,7 @@ export function isZipAttachment(fileName: string, mimeType?: string | null): boo
 }
 
 const MAX_ENTRIES = 200;
-const MAX_PER_ENTRY_BYTES = 50 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
+const MAX_MANIFEST_ROWS = 1000;
 
 const TEXT_LIKE_EXTENSIONS = TEXT_LIKE_ATTACHMENT.extensions;
 
@@ -65,6 +65,7 @@ export interface DerivedZipFile {
 
 export interface ZipManifestEntry {
   path: string;
+  /** 0 when the entry was not read, or not to its end. */
   bytes: number;
   status: "extracted" | "skipped-binary" | "skipped-nested-zip" | "skipped-oversize" | "skipped-error";
   outputPath?: string;
@@ -81,10 +82,11 @@ export interface ZipManifestEntry {
 export async function zipBufferToContextFiles(
   buf: Buffer,
   archiveFileName: string,
+  limits: ZipLimits = ZIP_LIMITS,
 ): Promise<{ files: DerivedZipFile[]; manifest: ZipManifestEntry[] }> {
-  let zip: JSZip;
+  let zip: BoundedZip;
   try {
-    zip = await JSZip.loadAsync(buf);
+    zip = await BoundedZip.open(buf, limits);
   } catch (err) {
     const stub: DerivedZipFile = {
       path: `_MANIFEST.md`,
@@ -95,15 +97,10 @@ export async function zipBufferToContextFiles(
 
   const manifest: ZipManifestEntry[] = [];
   const files: DerivedZipFile[] = [];
-  let totalBytes = 0;
   let entriesProcessed = 0;
 
   // Stable iteration order — sort entries by path.
-  const allEntries: { path: string; entry: JSZip.JSZipObject }[] = [];
-  zip.forEach((p, e) => { if (!e.dir) allEntries.push({ path: p, entry: e }); });
-  allEntries.sort((a, b) => a.path.localeCompare(b.path));
-
-  for (const { path: rawPath, entry } of allEntries) {
+  for (const rawPath of zip.names.sort((a, b) => a.localeCompare(b))) {
     if (entriesProcessed >= MAX_ENTRIES) {
       manifest.push({ path: rawPath, bytes: 0, status: "skipped-oversize", reason: `entry cap (${MAX_ENTRIES}) reached` });
       continue;
@@ -135,18 +132,15 @@ export async function zipBufferToContextFiles(
 
     let entryBuf: Buffer;
     try {
-      const u8 = await entry.async("uint8array");
-      if (u8.byteLength > MAX_PER_ENTRY_BYTES) {
-        manifest.push({ path: safe, bytes: u8.byteLength, status: "skipped-oversize", reason: `> ${MAX_PER_ENTRY_BYTES.toLocaleString()} bytes per-entry cap` });
-        continue;
-      }
-      if (totalBytes + u8.byteLength > MAX_TOTAL_BYTES) {
-        manifest.push({ path: safe, bytes: u8.byteLength, status: "skipped-oversize", reason: `total cap (${MAX_TOTAL_BYTES.toLocaleString()} bytes) would be exceeded` });
-        continue;
-      }
-      entryBuf = Buffer.from(u8);
-      totalBytes += u8.byteLength;
+      entryBuf = (await zip.read(rawPath))!;
     } catch (err) {
+      if (err instanceof ZipLimitError) {
+        const reason = err.limit === "entryBytes"
+          ? `> ${limits.entryBytes.toLocaleString("en-US")} bytes per-entry cap`
+          : `total cap (${limits.totalBytes.toLocaleString("en-US")} bytes) reached`;
+        manifest.push({ path: safe, bytes: 0, status: "skipped-oversize", reason });
+        continue;
+      }
       manifest.push({ path: safe, bytes: 0, status: "skipped-error", reason: err instanceof Error ? err.message : String(err) });
       continue;
     }
@@ -203,10 +197,14 @@ function buildManifestMd(archiveFileName: string, manifest: ZipManifestEntry[]):
     "| Status | Path | Size | Output / Reason |",
     "| --- | --- | --- | --- |",
   ];
-  for (const m of manifest) {
+  // When the list is cut, extracted files come first, so none of them goes unnamed, then those that should have been.
+  const rank = ({ status }: ZipManifestEntry): number => (status === "extracted" ? 0 : status === "skipped-oversize" || status === "skipped-error" ? 1 : 2);
+  const listed = manifest.length > MAX_MANIFEST_ROWS ? [...manifest].sort((a, b) => rank(a) - rank(b)).slice(0, MAX_MANIFEST_ROWS) : manifest;
+  for (const m of listed) {
     const sizeKb = m.bytes > 0 ? `${Math.max(1, Math.round(m.bytes / 1024))} KB` : "—";
     const tail = m.status === "extracted" ? (m.outputPath ?? "") : (m.reason ?? "");
     lines.push(`| ${m.status} | \`${m.path}\` | ${sizeKb} | ${tail} |`);
   }
+  if (listed.length < manifest.length) lines.push("", `${manifest.length - listed.length} more entries are not listed.`);
   return lines.join("\n") + "\n";
 }
