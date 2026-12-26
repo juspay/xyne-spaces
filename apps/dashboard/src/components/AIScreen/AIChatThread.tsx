@@ -2403,6 +2403,7 @@ export const AIChatThread = forwardRef<AIChatThreadHandle, AIChatThreadProps>(fu
       );
 
       pendingDesignEdit?.clear();
+      designStudio?.noteSend();
       pageSelection?.clearSelection();
     },
     [submitQuery, isLegacyConversation, displayMessages, messages, designStudio, pageSelection],

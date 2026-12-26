@@ -256,8 +256,9 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
     [editedHtml],
   );
 
-  // Select is for the version shown: another one turns it off, like a send (pendingEdit.clear).
-  useEffect(() => setInspecting(false), [activeIndex, entries.length]);
+  // Select is for the version shown and the next message: another version or a send turns it off.
+  const sends = studio?.sends;
+  useEffect(() => setInspecting(false), [activeIndex, entries.length, sends]);
 
   // The preview's picks and edits count only while the person has Select on. Turning it off
   // finishes an open text edit, so the end of one that had begun still counts, for a moment.
@@ -369,7 +370,6 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
       clear: () => {
         setManualEdits([]);
         setSelection(null);
-        setInspecting(false);
       },
     });
     return () => setPendingEdit(null);
