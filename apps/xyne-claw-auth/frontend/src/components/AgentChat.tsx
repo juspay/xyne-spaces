@@ -108,7 +108,9 @@ async function listAgentConversations(userId: string, slug: string): Promise<Con
 export function AgentChat({ userId }: Props) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const slug = searchParams.get("agent") ?? "";
+  const asked = searchParams.get("agent") ?? "";
+  // Only a handle: anything else in the link names no agent.
+  const slug = /^[\w-]+$/.test(asked) ? asked : "";
 
   const [agents, setAgents] = useState<AgentLight[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(true);
