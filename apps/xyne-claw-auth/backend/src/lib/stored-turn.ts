@@ -94,25 +94,24 @@ export function watchTurns(
   of: { conversationId: string; agentSlug: string; userIds: string[] },
   ended: (agentSlug: string, status: StoredTurn["status"]) => void,
 ): { running: (agentSlug: string) => void; heard: (event: { type: string; agentSlug?: string | undefined }) => void; stop: () => void } {
-  // Each agent seen running, with how many looks in a row found no turn of it.
-  const seen = new Map<string, number>();
+  // Each agent seen running, with how many looks in a row found no turn of it. News of it makes a new entry.
+  const seen = new Map<string, { looks: number }>();
   const runs = async (where: object): Promise<boolean> =>
     !!(await prisma.chatMessage.findFirst({ where: { ...where, role: "assistant", status: "running" }, select: { id: true } })) ||
     !!(await prisma.agentRun.findFirst({ where: { ...where, status: "running", completedAt: null }, select: { id: true } }));
   const stop = everyLook(() => true, async () => {
-    for (const agentSlug of [...seen.keys()]) {
+    for (const [agentSlug, entry] of [...seen]) {
       const where = { conversationId: of.conversationId, agentSlug, ...userIdFilter(of.userIds) };
-      const running = await runs(where);
-      if (!seen.has(agentSlug)) continue; // its `done` came while we looked
-      const looks = running ? 0 : seen.get(agentSlug)! + 1;
-      seen.set(agentSlug, looks);
-      if (looks < LOOKS_BEFORE_ENDED) continue;
-      seen.delete(agentSlug);
+      entry.looks = (await runs(where)) ? 0 : entry.looks + 1;
+      if (entry.looks < LOOKS_BEFORE_ENDED) continue;
       const last = await prisma.chatMessage.findFirst({ where: { ...where, role: "assistant" }, orderBy: { createdAt: "desc" }, select: { status: true } });
+      // Its `done` or a new turn came while we read.
+      if (seen.get(agentSlug) !== entry || last?.status === "running") continue;
+      seen.delete(agentSlug);
       ended(agentSlug, statusOf(last?.status ?? "completed"));
     }
   });
-  const running = (agentSlug: string): void => void seen.set(agentSlug, 0);
+  const running = (agentSlug: string): void => void seen.set(agentSlug, { looks: 0 });
   return {
     running,
     heard: ({ type, agentSlug = of.agentSlug }) => {

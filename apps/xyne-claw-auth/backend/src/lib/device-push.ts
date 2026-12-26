@@ -130,9 +130,14 @@ export async function serveDeviceStream(deps: DeviceStreamDeps): Promise<() => v
     void markDeviceConnected(deps.deviceId, deps.capabilities);
     deps.touch();
   }, deps.heartbeatMs);
+  let looking = false;
   const lookTimer = setInterval(() => {
-    if (closed || draining) return;
-    deps.hasCall().then((yes) => { if (yes) void drain(); }, () => undefined);
+    if (closed || draining || looking) return;
+    looking = true;
+    deps
+      .hasCall()
+      .then((yes) => { if (yes) void drain(); }, () => undefined)
+      .finally(() => (looking = false));
   }, deps.lookMs);
 
   return () => {

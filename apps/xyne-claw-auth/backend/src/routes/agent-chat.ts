@@ -480,13 +480,16 @@ async function persistAssistantResult(args: {
    *  time so its id can drive PI session branching and AgentRun linkage. */
   assistantMessageId?: string;
   runProvider?: string;
+  /** Writes waiting for approval, as the run stored them. */
+  pendingActions?: Array<Record<string, unknown>> | undefined;
   /** The turn's ordered parts and/or whole reasoning (lib/chat-run-record finalTurnFields). */
   turn?: { parts: AssistantPart[] | null; reasoning?: string };
   /** Verified workspace of the request — forwarded to artifact session-scoping. */
   workspaceId?: string | undefined;
 }): Promise<{ messageId: string; persistedAttachments: PersistedAttachment[] } | null> {
-  const runProviderField = {
+  const turnFields = {
     ...(args.runProvider ? { runProvider: args.runProvider } : {}),
+    ...(args.pendingActions?.length ? { pendingActions: args.pendingActions } : {}),
     ...(args.turn ? { parts: args.turn.parts, ...(args.turn.reasoning ? { reasoning: args.turn.reasoning } : {}) } : {}),
   };
   if (args.sessionId) {
@@ -500,7 +503,7 @@ async function persistAssistantResult(args: {
     ? await chatMessageRepository.update(args.assistantMessageId, {
         content: args.content,
         status: args.status,
-        ...runProviderField,
+        ...turnFields,
       }).catch(() => null)
     : await chatMessageRepository.create({
         conversationId: args.conversationId,
@@ -510,7 +513,7 @@ async function persistAssistantResult(args: {
         content: args.content,
         status: args.status,
         orgId: args.orgId,
-        ...runProviderField,
+        ...turnFields,
       });
   // If the placeholder was already swept (rare race) or update threw, fall
   // back to creating a fresh row so the assistant text isn't lost.
@@ -522,7 +525,7 @@ async function persistAssistantResult(args: {
     content: args.content,
     status: args.status,
     orgId: args.orgId,
-    ...runProviderField,
+    ...turnFields,
   });
 
   // Persist any tool-generated attachments (e.g. create-ppt .pptx) into GCS
@@ -2603,6 +2606,7 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
         ...(sessionId ? { sessionId } : {}),
         ...(chatMessageId ? { assistantMessageId: chatMessageId } : {}),
         ...(provider ? { runProvider: provider } : {}),
+        ...(Array.isArray(stored["pendingActions"]) ? { pendingActions: stored["pendingActions"] as Array<Record<string, unknown>> } : {}),
         turn,
       });
       persistedFlag = true; // non-null = written now; null = guard loss = a retry already wrote it

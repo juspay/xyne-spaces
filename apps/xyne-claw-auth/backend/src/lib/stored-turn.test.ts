@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** A finished turn is found where it is stored when the message that announces it never came. */
-const db = vi.hoisted(() => ({ tables: { ChatMessage: [], AgentRun: [] } as Record<string, Array<Record<string, unknown>>> }));
+const db = vi.hoisted(() => ({ tables: { ChatMessage: [], AgentRun: [] } as Record<string, Array<Record<string, unknown>>>, read: (_model: string): void => undefined }));
 vi.hoisted(async () => {
   process.env["ENCRYPTION_KEY"] ||= (await import("node:crypto")).randomBytes(32).toString("hex");
 });
 vi.mock("../logger.js", async (importOriginal) => ({ ...(await importOriginal<object>()), createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../db.js", async () => {
   const { memoryDb } = await import("../acl/memory-db.testkit.js");
-  return { prisma: memoryDb(new Proxy({}, { get: (_t, model: string) => (db.tables[model] ??= []) }) as never).client };
+  return { prisma: memoryDb(new Proxy({}, { get: (_t, model: string) => (db.read(model), (db.tables[model] ??= [])) }) as never).client };
 });
 
 /** Opened as run s1 delivers it (reveal-answer.test.ts has the rules). */
@@ -33,7 +33,10 @@ beforeEach(() => {
   vi.useFakeTimers();
   db.tables = { ChatMessage: [row()], AgentRun: [] };
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  db.read = () => undefined;
+  vi.useRealTimers();
+});
 
 describe("a stream waiting for its result", () => {
   it("takes the stored answer as it is delivered, once, with time left for its files and cards", async () => {
@@ -99,6 +102,46 @@ describe("a viewer", () => {
     db.tables["AgentRun"] = [];
     await looks(5);
     expect(ended.mock.calls).toEqual([["helper", "failed"]]);
+    turns.stop();
+  });
+
+  /** Runs `then` once, as the last read of a look that found the turn over begins. */
+  const beforeLastRead = (then: () => void) => {
+    let runsRead = 0;
+    db.read = (model) => {
+      if (model === "AgentRun") return void runsRead++;
+      if (runsRead < 2) return;
+      db.read = () => undefined;
+      then();
+    };
+  };
+
+  it.each([
+    ["its `done` came", (turns: ReturnType<typeof watch>) => turns.heard({ type: "done" })],
+    ["a new turn began", () => void (db.tables["ChatMessage"] = [row({ id: "m2" })])],
+  ])("is told nothing when %s while the last answer is read", async (_name, news) => {
+    const ended = vi.fn();
+    const turns = watch(ended);
+    db.tables["ChatMessage"] = [row({ status: "completed" })];
+    turns.running("helper");
+    const came = vi.fn(() => news(turns));
+    beforeLastRead(came);
+    await looks(5);
+    expect(came).toHaveBeenCalledTimes(1);
+    expect(ended).not.toHaveBeenCalled();
+    turns.stop();
+  });
+
+  it("is still told when that read fails at first", async () => {
+    const ended = vi.fn();
+    const turns = watch(ended);
+    db.tables["ChatMessage"] = [row({ status: "completed" })];
+    turns.running("helper");
+    beforeLastRead(() => { throw new Error("database away"); });
+    await looks(2);
+    expect(ended).not.toHaveBeenCalled();
+    await looks(3);
+    expect(ended.mock.calls).toEqual([["helper", "completed"]]);
     turns.stop();
   });
 

@@ -197,13 +197,14 @@ describe("a chat run's result", () => {
   it("is stored as it came and sent to the stream as delivered", async () => {
     const marker = `⟦ref:r_${"a".repeat(24)}⟧`;
     const finalize = vi.spyOn(agentRunRepository, "finalize").mockResolvedValue(undefined as never);
-    const stored = { sessionId: "s1", status: "completed", result: marker, parts: [{ type: "text", id: "1:0", text: marker }] };
-    const delivered = { ...stored, result: "The answer", parts: [{ type: "text", id: "1:0", text: "The answer" }] };
+    const action = { serverType: "github", tool: "create-issue", signature: "sig-1" };
+    const stored = { sessionId: "s1", status: "completed", result: marker, parts: [{ type: "text", id: "1:0", text: marker }], pendingActions: [{ ...action, params: { sealedJson: marker } }] };
+    const delivered = { ...stored, pendingActions: [{ ...action, params: { title: "Bug" } }], result: "The answer", parts: [{ type: "text", id: "1:0", text: "The answer" }] };
     const out = await runAs(A, () => handleAgentChatCallback("s1", { slug: "helper", convId: "chat-a", callbackId: "cb-1" }, stored, delivered));
     await runAs(A, async () => out.after?.());
     expect(finalize).toHaveBeenCalledWith("s1", expect.objectContaining({ result: marker }));
-    expect(state.tables["ChatMessage"]).toEqual([expect.objectContaining({ role: "assistant", content: marker, parts: stored.parts })]);
-    expect(state.published.filter((e) => e["kind"] === "result")).toEqual([expect.objectContaining({ content: marker, shown: { content: "The answer", parts: delivered.parts } })]);
+    expect(state.tables["ChatMessage"]).toEqual([expect.objectContaining({ role: "assistant", content: marker, parts: stored.parts, pendingActions: stored.pendingActions })]);
+    expect(state.published.filter((e) => e["kind"] === "result")).toEqual([expect.objectContaining({ content: marker, shown: { content: "The answer", parts: delivered.parts }, pendingActions: delivered.pendingActions })]);
   });
 });
 

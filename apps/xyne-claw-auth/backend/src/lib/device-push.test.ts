@@ -47,6 +47,8 @@ describe("device push stream", () => {
 
   it("announces capabilities, drains queued calls on connect and on wake, then stops", async () => {
     const written: string[] = [];
+    let looks = 0;
+    let slow: Promise<void> | undefined;
     const queue = [{ id: "c1", toolName: "page-read", args: {} }];
     const stop = await serveDeviceStream({
       deviceId: "dev-1",
@@ -55,7 +57,7 @@ describe("device push stream", () => {
       nextCall: async () => queue.shift() ?? null,
       touch: () => undefined,
       heartbeatMs: 15_000,
-      hasCall: async () => queue.length > 0,
+      hasCall: async () => (looks++, await slow, queue.length > 0),
       lookMs: 3_000,
     });
 
@@ -72,7 +74,11 @@ describe("device push stream", () => {
     await vi.advanceTimersByTimeAsync(3_100);
     expect(written.some((w) => w.includes('"id":"missed"'))).toBe(true);
 
+    // A slow look is not joined by the next one.
+    slow = new Promise(() => undefined);
+    const before = looks;
     await vi.advanceTimersByTimeAsync(15_000);
+    expect(looks - before).toBe(1);
     expect(written).toContain(":ka\n\n");
 
     stop();
