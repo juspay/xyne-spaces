@@ -211,6 +211,21 @@ async function claimJti(jti: string): Promise<"fresh" | "replay" | "unavailable"
   return "fresh";
 }
 
+/**
+ * Before a request's body is read: only a caller that may call some route here gets that far. The
+ * assertion isn't used up; the route's own requireService checks it again and does that.
+ */
+export function requireSignedCaller(req: Request, res: Response, next: NextFunction): void {
+  const path = (req.originalUrl || req.url || "").split("?")[0] ?? "";
+  const result = verifyServiceAssertion(req.headers[SERVICE_ASSERTION_HEADER], { allow: ["xyne-claw-auth", SELF], method: req.method, path });
+  if (typeof result === "string") {
+    log.warn(`[service-assertion] rejected (${result}) ${req.method} ${path}`);
+    res.status(401).json({ success: false, error: "Unauthorized" });
+    return;
+  }
+  next();
+}
+
 /** Only the listed services may call this route (default: claw-auth). */
 export function requireService(...allow: ServiceName[]) {
   const allowed: ServiceName[] = allow.length ? allow : ["xyne-claw-auth"];

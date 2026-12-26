@@ -3,6 +3,7 @@
  */
 
 import { microsoftFetch } from "./oauth.js";
+import { stripTags } from "../../text-clean.js";
 
 const BASE = "https://graph.microsoft.com/v1.0";
 
@@ -37,7 +38,7 @@ interface Chat {
 }
 
 function stripHtml(html: string): string {
-  return html.replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
+  return stripTags(html).replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
 }
 
 function validateId(id: string, name: string) {

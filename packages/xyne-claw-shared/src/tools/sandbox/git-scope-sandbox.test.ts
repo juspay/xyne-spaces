@@ -138,6 +138,16 @@ describe("sandbox-create", () => {
     expect(signer.requests.length).toBe(requests);
   });
 
+  it("a sandbox lives at most a day, whatever the model asks for", async () => {
+    const before = k8s.claimBodies.length;
+    await sandboxCreate.execute({ timeoutMs: 30 * 24 * 3600_000, idleTimeoutMs: 2 ** 31 }, chat());
+    const [claim] = claimsSince(before);
+    const left = Date.parse(claim!.spec.lifecycle.shutdownTime) - Date.now();
+    expect(left).toBeGreaterThan(23 * 3600_000);
+    expect(left).toBeLessThanOrEqual(24 * 3600_000 + 60_000);
+    expect(claim!.metadata.labels!["xyne.ai/sandbox-idle-ms"]).toBe(String(3 * 3600_000));
+  });
+
   it("with a template named by the agent and no profile: no annotation", async () => {
     const before = k8s.claimBodies.length;
     await sandboxCreate.execute({ template: "kata-workspace-template" }, chat());

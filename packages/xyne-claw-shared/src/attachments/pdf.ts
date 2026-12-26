@@ -17,6 +17,7 @@
  */
 import { extractText } from "unpdf";
 import { matchesAttachmentType, PDF_ATTACHMENT } from "../attachment-types.js";
+import { trimLineEnds } from "../text-clean.js";
 
 const MAX_PAGES = 100;
 const MAX_CHARS_PER_PAGE = 10_000;
@@ -30,7 +31,7 @@ function clampText(s: string, cap: number): { out: string; truncated: boolean } 
   // Collapse runs of internal whitespace — PDF.js often emits text with
   // extra newlines/spaces between layout-positioned glyphs that the model
   // doesn't need.
-  const normalized = s.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  const normalized = trimLineEnds(s).replace(/\n{3,}/g, "\n\n").trim();
   if (normalized.length <= cap) return { out: normalized, truncated: false };
   return { out: normalized.slice(0, cap), truncated: true };
 }

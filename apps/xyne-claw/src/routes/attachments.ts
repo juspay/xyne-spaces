@@ -23,12 +23,16 @@ import { Router } from "express";
 import type { Request, Response } from "express";
 import { requireClawAuthService } from "../middleware/auth.js";
 import { ingestAttachments, type AttachmentInput } from "../attachment-ingest.js";
+import { normalizeAttachmentBase64 } from "../attachment-write.js";
 import { createLogger } from "../logger.js";
-import { safeFetch } from "../safe-fetch.js";
+import { safeFetch, SafeFetchError } from "../safe-fetch.js";
 
 const log = createLogger("attachments-ingest");
 const URL_ATTACHMENT_DOWNLOAD_TIMEOUT_MS = Number(process.env["ATTACHMENT_URL_DOWNLOAD_TIMEOUT_MS"] ?? 120_000);
-const URL_ATTACHMENT_MAX_BYTES = Number(process.env["ATTACHMENT_URL_MAX_BYTES"] ?? 50 * 1024 * 1024);
+const URL_ATTACHMENT_MAX_BYTES = Number(process.env["ATTACHMENT_URL_MAX_BYTES"]) || 50 * 1024 * 1024;
+/** As many files as claw-auth's upload route takes at once, and their size together. */
+const MAX_ATTACHMENTS = 20;
+const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
 
 /**
  * SSRF fence for the URL-ingest path.
@@ -103,6 +107,9 @@ function parseAttachments(raw: unknown): AttachmentIngestRequestItem[] {
   if (!Array.isArray(raw)) {
     throw new IngestBadRequest("`attachments` must be an array");
   }
+  if (raw.length > MAX_ATTACHMENTS) {
+    throw new IngestBadRequest(`At most ${MAX_ATTACHMENTS} attachments can be read at once`);
+  }
   return raw.map((a, i) => {
     if (a === null || typeof a !== "object") {
       throw new IngestBadRequest(`attachments[${i}] must be an object`);
@@ -130,18 +137,22 @@ function parseAttachments(raw: unknown): AttachmentIngestRequestItem[] {
   });
 }
 
-async function downloadUrlAttachment(item: AttachmentIngestRequestItem, index: number): Promise<AttachmentInput> {
+async function downloadUrlAttachment(item: AttachmentIngestRequestItem, index: number, bytesLeft: number, signal: AbortSignal): Promise<{ attachment: AttachmentInput; bytes: number }> {
+  const tooLarge = (size: string, together = bytesLeft < URL_ATTACHMENT_MAX_BYTES): IngestBadRequest => new IngestBadRequest(
+    together
+      ? `Attachment "${item.fileName}" (${item.mimeType}, ${size}) exceeds the ${formatBytes(MAX_TOTAL_BYTES)} the attachments may have together`
+      : `Attachment "${item.fileName}" (${item.mimeType}, ${size}) exceeds URL ingest limit ${formatBytes(URL_ATTACHMENT_MAX_BYTES)}`,
+  );
   if (typeof item.data === "string") {
-    return { fileName: item.fileName, mimeType: item.mimeType, data: item.data };
+    const bytes = Buffer.byteLength(normalizeAttachmentBase64(item.data), "base64");
+    if (bytes > bytesLeft) throw tooLarge(formatBytes(bytes), true);
+    return { attachment: { fileName: item.fileName, mimeType: item.mimeType, data: item.data }, bytes };
   }
   if (!item.url) {
     throw new IngestBadRequest(`attachments[${index}] requires either string data or url`);
   }
-  if (typeof item.size === "number" && item.size > URL_ATTACHMENT_MAX_BYTES) {
-    throw new IngestBadRequest(
-      `Attachment "${item.fileName}" (${item.mimeType}, ${formatBytes(item.size)}) exceeds URL ingest limit ${formatBytes(URL_ATTACHMENT_MAX_BYTES)}`,
-    );
-  }
+  const maxBytes = Math.min(URL_ATTACHMENT_MAX_BYTES, bytesLeft);
+  if (typeof item.size === "number" && item.size > maxBytes) throw tooLarge(formatBytes(item.size), item.size <= URL_ATTACHMENT_MAX_BYTES);
 
   // Validate BEFORE fetching. Errors deliberately name the host, never the URL —
   // a signed URL is a bearer credential and must not reach logs or the model.
@@ -149,30 +160,27 @@ async function downloadUrlAttachment(item: AttachmentIngestRequestItem, index: n
   // The host is on the operator's storage list (checked above), so it is called as configured.
   // A redirect is returned, not followed: a 302 to an internal host would bypass the allowlist.
   const response = await safeFetch(downloadUrl.toString(), {
-    signal: AbortSignal.timeout(URL_ATTACHMENT_DOWNLOAD_TIMEOUT_MS),
-  }, { allowPrivate: true, maxRedirects: 0, stream: true });
+    signal,
+  }, { allowPrivate: true, maxRedirects: 0, maxResponseBytes: maxBytes }).catch((err: unknown) => {
+    throw err instanceof SafeFetchError && err.code === "response-too-large" ? tooLarge(`more than ${formatBytes(maxBytes)}`) : err;
+  });
   if (!response.ok) {
     throw new Error(`Download failed for "${item.fileName}" (${item.mimeType}): signed URL returned HTTP ${response.status}`);
   }
-  const contentLength = response.headers.get("content-length");
-  const declaredBytes = contentLength ? Number(contentLength) : undefined;
-  if (declaredBytes !== undefined && Number.isFinite(declaredBytes) && declaredBytes > URL_ATTACHMENT_MAX_BYTES) {
-    throw new IngestBadRequest(
-      `Attachment "${item.fileName}" (${item.mimeType}, ${formatBytes(declaredBytes)}) exceeds URL ingest limit ${formatBytes(URL_ATTACHMENT_MAX_BYTES)}`,
-    );
-  }
   const buffer = Buffer.from(await response.arrayBuffer());
-  if (buffer.length > URL_ATTACHMENT_MAX_BYTES) {
-    throw new IngestBadRequest(
-      `Attachment "${item.fileName}" (${item.mimeType}, ${formatBytes(buffer.length)}) exceeds URL ingest limit ${formatBytes(URL_ATTACHMENT_MAX_BYTES)}`,
-    );
-  }
-  return { fileName: item.fileName, mimeType: item.mimeType, data: buffer.toString("base64") };
+  return { attachment: { fileName: item.fileName, mimeType: item.mimeType, data: buffer.toString("base64") }, bytes: buffer.length };
 }
 
 export async function materializeIngestAttachments(raw: unknown): Promise<AttachmentInput[]> {
-  const requestAttachments = parseAttachments(raw);
-  return Promise.all(requestAttachments.map(downloadUrlAttachment));
+  const attachments: AttachmentInput[] = [];
+  let bytesLeft = MAX_TOTAL_BYTES;
+  const signal = AbortSignal.timeout(URL_ATTACHMENT_DOWNLOAD_TIMEOUT_MS); // for all of them: claw-auth waits no longer
+  for (const [index, item] of parseAttachments(raw).entries()) {
+    const { attachment, bytes } = await downloadUrlAttachment(item, index, bytesLeft, signal);
+    bytesLeft -= bytes;
+    attachments.push(attachment);
+  }
+  return attachments;
 }
 
 attachmentsRouter.post(

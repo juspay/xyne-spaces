@@ -267,6 +267,11 @@ async function bufferCapped(response: Response, maxBytes: number, url: string): 
   const chunks: Buffer[] = [];
   let total = 0;
   if (response.body) {
+    // Already too large by what it says of itself: nothing is read.
+    if (Number(response.headers.get("content-length")) > maxBytes) {
+      await response.body.cancel().catch(() => undefined);
+      throw new SafeFetchError(`Response exceeded ${maxBytes} bytes`, "response-too-large", url);
+    }
     const reader = (response.body as ReadableStream<Uint8Array>).getReader();
     try {
       for (;;) {

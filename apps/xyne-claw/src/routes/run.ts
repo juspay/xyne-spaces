@@ -232,7 +232,7 @@ import { toolOutputBaseDir, deleteSession, branchSession, sessionDir, sessionExi
 import { gcsUploadResultMarker, gcsDownloadResultMarker } from "../storage.js";
 import { takeLlmCitations } from "xyne-claw-shared";
 import { BRAIN_BUILD_AGENT_SLUG, isBrainBuildTool } from "xyne-claw-shared/mcp/spaces-tool-names";
-import { ingestAttachments } from "../attachment-ingest.js";
+import { ingestAttachments, leftOutNote } from "../attachment-ingest.js";
 import { metric } from "../metrics.js";
 import { decidePlanTracking, isShortFollowUp, previousAgentReply } from "../plan-gate.js";
 import { producedNothingVisible, runWithProviderFallback } from "../provider-fallback.js";
@@ -1838,6 +1838,7 @@ async function processBoundTask(
       videoBuffers: videoBuffersByName,
       imageAttachments,
       videoAttachments,
+      leftOut: attachmentsLeftOut,
     } = await ingestAttachments(attachments, log, { deferVideoProcessing: recordSkillCommand });
     const dropped = derivedContextFiles.filter((f) => !f.path.endsWith(".video.md")).length;
     if (dropped > 0) log(`Attachments other than images and videos dropped: ${dropped} (claw-auth converts them)`);
@@ -3842,6 +3843,8 @@ async function processBoundTask(
         ? `${fullContext}\n\n${idLines.join("\n")}`
         : idLines.join("\n");
     }
+    const leftOut = leftOutNote(attachmentsLeftOut);
+    if (leftOut) fullContext = fullContext ? `${fullContext}\n\n${leftOut}` : leftOut;
 
     // Answer from Context: the palette is final, so its search tools can run the
     // question now — through their own `execute`, so ACL and KB grants apply.
