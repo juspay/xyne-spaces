@@ -10,6 +10,11 @@ describe("hideValues", () => {
     }
   });
 
+  it("hides the host of a URL, with or without its port", () => {
+    const hide = hideValues({ url: "https://Tools.Corp.example:8443/mcp", other: "http://[fd00::12]:80/x", note: "plain: text" });
+    expect(hide("tools.corp.example, tools.corp.example:8443, fd00::12, plain")).toBe("[hidden], [hidden], [hidden], plain");
+  });
+
   it("hides the longer of two values whole, and leaves other text alone", () => {
     const hide = hideValues({ a: "part", b: "part-and-more", c: "on", d: "", e: 7 });
     expect(hide("part-and-more, part, on 7")).toBe("[hidden], [hidden], on 7");

@@ -100,8 +100,11 @@ function materialiseFiles(launch: Extract<LaunchSpec, { transport: "stdio" }>): 
   };
 }
 
-/** A stdio server's largest message: a tool result of the data plane's 64 MB, whose quotes JSON escapes. */
-const MAX_STDIO_MESSAGE_BYTES = 129 * 1024 * 1024;
+/**
+ * A stdio server's largest message. Not higher: the SDK copies and scans its whole buffer for each
+ * chunk, and every session here waits meanwhile.
+ */
+const MAX_STDIO_MESSAGE_BYTES = 20 * 1024 * 1024;
 
 /** A session to use or start; `hide` takes its credential values out of what is logged. */
 export type PoolTarget = SessionTarget & { hide: Hide };

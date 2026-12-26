@@ -256,8 +256,7 @@ export async function checkLaunchAddresses(
     } catch {
       return `http: cannot resolve ${host}`;
     }
-    const blocked = addresses.find((a) => isBlockedAddress(a));
-    if (blocked) return `http: ${host} resolves to internal address ${blocked}`;
+    if (addresses.some((a) => isBlockedAddress(a))) return `http: ${host} resolves to an internal address`;
   }
   return null;
 }

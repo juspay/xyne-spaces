@@ -120,7 +120,7 @@ describe("launch policy", () => {
     const resolveTo = (addr: string) => async () => [addr];
     const http = { transport: "http" as const, url: "https://169.254.169.254.nip.io/x", headers: {} };
     expect(await checkLaunchAddresses(http, policy, resolveTo("169.254.169.254"))).toMatch(/internal address/);
-    expect(await checkLaunchAddresses(http, policy, resolveTo("10.1.2.3"))).toMatch(/internal address/);
+    expect(await checkLaunchAddresses(http, policy, resolveTo("10.1.2.3"))).toMatch(/internal address$/);
     expect(await checkLaunchAddresses(http, policy, resolveTo("93.184.216.34"))).toBeNull();
     const listed = policyFromEnv({ MCP_ALLOWED_HTTP_HOSTS: "nip.io" });
     expect(await checkLaunchAddresses(http, listed, resolveTo("10.1.2.3"))).toBeNull();
