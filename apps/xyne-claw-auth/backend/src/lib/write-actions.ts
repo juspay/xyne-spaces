@@ -7,7 +7,7 @@
  * it through one of two surfaces:
  *
  *  1. Spaces webhook flow — buttons posted into a Spaces thread, clicked
- *     context POSTs to /flow/action
+ *     context POSTs to /flow/app/:appId/action
  *  2. /chat UI flow — buttons rendered inline in the assistant bubble, clicks
  *     POST to the chat-approve endpoint
  *

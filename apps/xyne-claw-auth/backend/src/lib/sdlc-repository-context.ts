@@ -136,9 +136,9 @@ export async function resolveSdlcHubContextForUser(
 }
 
 /** claw-auth calling Spaces' internal SDLC routes as itself (a signed service assertion per request). */
-function spacesServiceAuth(): { serviceSigner: (method: string, path: string) => Record<string, string>; baseUrl: string } | undefined {
+function spacesServiceAuth(): { serviceSigner: (method: string, path: string, body?: string) => Record<string, string>; baseUrl: string } | undefined {
   if (!serviceSigningConfigured()) return undefined;
-  return { serviceSigner: (method, path) => serviceAuthHeaders("xyne-spaces", method, path), baseUrl: CONFIG.spacesInternalUrl };
+  return { serviceSigner: (method, path, body) => serviceAuthHeaders("xyne-spaces", method, path, body), baseUrl: CONFIG.spacesInternalUrl };
 }
 
 /** Document: legacy markdown, or a content blob of a keyed canvas. */

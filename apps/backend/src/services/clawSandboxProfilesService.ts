@@ -21,10 +21,11 @@ export interface ClawSandboxProfile {
 async function call<T>(method: 'GET' | 'PUT' | 'POST', path: string, body?: unknown): Promise<T> {
   const base = config.xyneClaw.authUrl.replace(/\/+$/, '');
   const url = `${base}/claw/api/v1/internal/sandbox-profiles${path}`;
+  const requestBody = body === undefined ? undefined : JSON.stringify(body);
   const res = await fetch(url, {
     method,
-    headers: { ...serviceAuthHeaders('xyne-claw-auth', method, url), 'content-type': 'application/json' },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    headers: { ...serviceAuthHeaders('xyne-claw-auth', method, url, requestBody), 'content-type': 'application/json' },
+    ...(requestBody === undefined ? {} : { body: requestBody }),
     signal: AbortSignal.timeout(15_000),
   });
   const text = await res.text().catch(() => '');

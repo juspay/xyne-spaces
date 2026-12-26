@@ -71,9 +71,9 @@ class ClawClient {
     return config.xyneClaw.authUrl.replace(/\/$/, '');
   }
 
-  /** Proves Spaces is calling claw-auth (signed per request, no shared key). */
-  private serviceHeaders(method: string, url: string): Record<string, string> {
-    return serviceAuthHeaders('xyne-claw-auth', method, url);
+  /** Proves Spaces is calling claw-auth with exactly `body` (signed per request, no shared key). */
+  private serviceHeaders(method: string, url: string, body: string): Record<string, string> {
+    return serviceAuthHeaders('xyne-claw-auth', method, url, body);
   }
 
   /** The enabled agents added to `workspaceId` (its org's), each with its app and bot there (listS2SClawAgents). */
@@ -107,7 +107,7 @@ class ClawClient {
           'Content-Type': 'application/json',
           'X-Xyne-Signature': signature,
           'X-Source': 'XyneSpaces',
-          ...this.serviceHeaders('POST', url),
+          ...this.serviceHeaders('POST', url, body),
         },
         body,
         signal: AbortSignal.timeout(30_000),
@@ -134,13 +134,14 @@ class ClawClient {
   async runAgentForAutomation(req: RunAutomationAgentRequest): Promise<RunAgentResponse> {
     const url = `${this.authUrl}/claw/api/v1/webhook/automation`;
     const notes = await ownRunNotes(req.workspaceId, req.agentSlug.trim(), { channel: req.channelId });
+    // A sealed task goes as stored (see RunAutomationAgentRequest.task).
+    const body = externalBody({ ...req, ...notes.body });
     let res: Response;
     try {
       res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url), ...notes.headers },
-        // A sealed task goes as stored (see RunAutomationAgentRequest.task).
-        body: externalBody({ ...req, ...notes.body }),
+        headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url, body), ...notes.headers },
+        body,
         signal: AbortSignal.timeout(30_000),
       });
     } catch (err) {

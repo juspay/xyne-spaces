@@ -286,20 +286,21 @@ export async function shouldTwinRespond(userId: string, args: RespondGateArgs): 
     const allPatterns = [...corrections, ...patterns];
 
     const shouldRespondUrl = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/internal/user-memory/should-respond`;
+    const requestBody = JSON.stringify({
+      incoming: args.incoming,
+      ...(args.channelName ? { channelName: args.channelName } : {}),
+      ...(args.senderName ? { senderName: args.senderName } : {}),
+      patterns: allPatterns,
+      relevantContext: relevant,
+      ...(stats ? { stats } : {}),
+      isDirectMessage: false, // kept for claw's contract; the webhook only gates @mentions
+      isThreadParticipant: activeInThread,
+      includeTrace: true,
+    });
     const res = await internalFetch(shouldRespondUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", shouldRespondUrl) },
-      body: JSON.stringify({
-        incoming: args.incoming,
-        ...(args.channelName ? { channelName: args.channelName } : {}),
-        ...(args.senderName ? { senderName: args.senderName } : {}),
-        patterns: allPatterns,
-        relevantContext: relevant,
-        ...(stats ? { stats } : {}),
-        isDirectMessage: false, // kept for claw's contract; the webhook only gates @mentions
-        isThreadParticipant: activeInThread,
-        includeTrace: true,
-      }),
+      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", shouldRespondUrl, requestBody) },
+      body: requestBody,
       signal: AbortSignal.timeout(GATE_TIMEOUT_MS),
     });
     if (!res.ok) {
