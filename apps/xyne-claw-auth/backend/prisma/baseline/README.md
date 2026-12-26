@@ -9,7 +9,7 @@ Existing databases never use the baseline.
 | File | What it is |
 |---|---|
 | `schema.sql` | the full schema, generated from `../schema.prisma` |
-| `extras.sql` | what the schema cannot express: CHECK constraints. Keep it idempotent |
+| `extras.sql` | what the schema cannot express: CHECK constraints and partial unique indexes. Keep it idempotent |
 | `migrations.txt` | the migrations the baseline already contains |
 
 The `xyne-claw-auth` Helm chart applies it in its migration Job (`migrations` in its values),

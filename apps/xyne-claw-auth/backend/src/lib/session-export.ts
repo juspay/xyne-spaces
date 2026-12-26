@@ -296,7 +296,7 @@ function renderReadme(agent: ProjectBundleInput["agent"], subagentCount: number,
     "The remaining subagents (`spaces`, `bitbucket`, `grafana`) need MCP servers you'd set up yourself. `.mcp.json` has **commented-out templates** under `_disabled` — copy the ones you want into `mcpServers` and fill in the env values:",
     "",
     "- **Bitbucket** — community MCP at [matanyemini/bitbucket-mcp](https://github.com/MatanYemini/bitbucket-mcp). Needs `BITBUCKET_USERNAME`, `BITBUCKET_TOKEN`, `BITBUCKET_WORKSPACE`.",
-    "- **Grafana** — official `@grafana/mcp-grafana`. Needs `GRAFANA_URL` + `GRAFANA_API_KEY`.",
+    "- **Grafana** — official [mcp-grafana](https://github.com/grafana/mcp-grafana), run with `uvx`. Needs `GRAFANA_URL` + `GRAFANA_SERVICE_ACCOUNT_TOKEN`.",
     "- **Sequential-thinking** — Anthropic's reasoning MCP, no auth.",
     "- **Filesystem** — scoped file access, point at your project path.",
     "",
@@ -322,38 +322,38 @@ function renderMcpJson(): string {
     mcpServers: {
       context7: {
         command: "npx",
-        args: ["-y", "@upstash/context7-mcp@latest"],
+        args: ["-y", "@upstash/context7-mcp@2.3.0"],
       },
       deepwiki: {
         command: "npx",
-        args: ["-y", "deepwiki-mcp"],
+        args: ["-y", "deepwiki-mcp@0.0.6"],
       },
     },
     _disabled: {
       "// bitbucket (community MCP — needs your Bitbucket token)": {
         command: "npx",
-        args: ["-y", "@matanyemini/bitbucket-mcp"],
+        args: ["-y", "bitbucket-mcp@5.0.6"],
         env: {
           BITBUCKET_USERNAME: "${BITBUCKET_USERNAME}",
           BITBUCKET_TOKEN: "${BITBUCKET_TOKEN}",
           BITBUCKET_WORKSPACE: "${BITBUCKET_WORKSPACE}",
         },
       },
-      "// grafana (official MCP — needs your Grafana URL + API key)": {
-        command: "npx",
-        args: ["-y", "@grafana/mcp-grafana"],
+      "// grafana (official MCP — needs uv, your Grafana URL + service account token)": {
+        command: "uvx",
+        args: ["mcp-grafana==2.10.0"],
         env: {
           GRAFANA_URL: "${GRAFANA_URL}",
-          GRAFANA_API_KEY: "${GRAFANA_API_KEY}",
+          GRAFANA_SERVICE_ACCOUNT_TOKEN: "${GRAFANA_SERVICE_ACCOUNT_TOKEN}",
         },
       },
       "// sequential-thinking (Anthropic's reasoning MCP)": {
         command: "npx",
-        args: ["-y", "@modelcontextprotocol/server-sequential-thinking"],
+        args: ["-y", "@modelcontextprotocol/server-sequential-thinking@2.2.2"],
       },
       "// filesystem (local file read/write)": {
         command: "npx",
-        args: ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/your/project"],
+        args: ["-y", "@modelcontextprotocol/server-filesystem@2.6.0", "/path/to/your/project"],
       },
     },
   };

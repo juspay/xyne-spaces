@@ -79,6 +79,8 @@ function fastColumns(
  * The prompt and samples put at the data plane: what their columns hold (a marker, or null
  * samples). A field the row already holds (its marker, or the same legacy text) is not put again.
  * A sealed field was validated in the browser; the server sees only its size.
+ * `changed` gets the name of each text that differs from before, as it is stored: a text keeps its
+ * marker, and is live even when a later one is refused.
  */
 async function storeSubagentTexts(
   req: Request,
@@ -86,6 +88,7 @@ async function storeSubagentTexts(
   v: Pick<ValidatedSubagentInput, "systemPrompt" | "samples">,
   existing: { systemPrompt: string; samples: unknown } | null,
   reason?: "clone",
+  changed: string[] = [],
 ): Promise<{ systemPrompt?: string; samples?: string | typeof Prisma.JsonNull }> {
   const actor = { orgId: row.orgId, userId: getRequesterId(req) ?? TEXT_AGENT };
   const put = async (kind: "subagent-prompt" | "subagent-samples", field: string, raw: unknown, current: unknown) => {
@@ -94,6 +97,7 @@ async function storeSubagentTexts(
     if (!input.success || (typeof input.data === "string" && hasAnyMarker(input.data))) throw badRequest(`${field}: send the text, a sealed text or the marker the row holds`);
     const { source, base }: { source: TextSource; base?: number } = reason && typeof input.data === "string" ? { source: { plain: input.data, reason } } : textSource(req, input.data);
     const stored = await storeText(actor, kind, row, source, { base });
+    if (stored.changed) changed.push(field);
     if (kind === "subagent-prompt" && stored.facts.empty) throw badRequest("systemPrompt cannot be empty");
     return stored.marker;
   };
@@ -128,6 +132,30 @@ async function createWithTexts(req: Request, v: Pick<ValidatedSubagentInput, "sy
     await prisma.subagentDefinition.delete({ where: { id: created.id } }).catch(() => {});
     throw err;
   }
+}
+
+// ── Audit ────────────────────────────────────────────────────────────────
+
+type SubagentRow = Awaited<ReturnType<typeof subagentDefinitionRepository.update>>;
+
+/** One audit row for a change to a subagent: its name, ids and field names, never a text. */
+async function audit(req: Request, row: Pick<SubagentRow, "id" | "orgId" | "name">, kind: "create" | "clone" | "update" | "disable" | "enable" | "share" | "unshare", detail: Record<string, unknown> = {}): Promise<void> {
+  const actorUserId = getRequesterId(req);
+  await writeAuditLog({
+    orgId: row.orgId,
+    ...(actorUserId ? { actorUserId } : {}),
+    eventType: kind === "create" || kind === "clone" ? "SUBAGENT_CREATED" : "SUBAGENT_UPDATED",
+    targetId: row.id,
+    description: `Subagent ${row.name}: ${kind}`,
+    metadata: { kind, ...detail },
+  });
+}
+
+const AUDITED_FIELDS = ["description", "progressLabels", "systemPrompt", "paramName", "paramDescription", "tools", "mcpInstanceMap", "fast", "checks", "samples", "model", "budget"] as const;
+
+/** The names of the fields an update changed. A text keeps its marker when it changes, so those are named in `texts`. */
+function changedFields(before: SubagentRow, after: SubagentRow, texts: string[]): string[] {
+  return AUDITED_FIELDS.filter((f) => texts.includes(f) || JSON.stringify(before[f]) !== JSON.stringify(after[f]));
 }
 
 // ── Response shapes ──────────────────────────────────────────────────────
@@ -378,6 +406,7 @@ router.post("/templates/:id/clone", guard({ who: ["user"], check: org.member }),
     createdByUserId: requesterId,
     org: { connect: { id: orgId } },
   }, "clone");
+  await audit(req, created, "clone", { templateId: template.id });
   log.info(`[subagents/clone] template=${template.id} name=${created.name} samples=${samples.length} userId=${requesterId}`);
   res.status(201).json({ success: true, data: dbRowAsListItem(created, []) });
 }));
@@ -457,6 +486,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
         }
       : {}),
   });
+  await audit(req, created, "create");
 
   res.status(201).json({ success: true, data: dbRowAsListItem(created, []) });
 }));
@@ -612,23 +642,30 @@ router.put("/:name", guard({ who: ["user"], params: { name: subagent.edit } }), 
     }
   }
 
-  const texts = await storeSubagentTexts(req, { orgId: existing.orgId!, subagentId: existing.id }, validated, existing);
-  const updated = await subagentDefinitionRepository.update(name, existing.orgId, {
-    ...texts,
-    description: validated.description,
-    progressLabels: validated.progressLabels,
-    paramName: validated.paramName,
-    paramDescription: validated.paramDescription,
-    tools: validated.tools as object,
-    // Prisma's nullable-JSON-column convention: use `Prisma.JsonNull` to
-    // clear back to inherit-all; non-empty replaces it.
-    mcpInstanceMap: Object.keys(validated.mcpInstanceMap).length > 0
-      ? (validated.mcpInstanceMap as Prisma.InputJsonValue)
-      : Prisma.JsonNull,
-    ...fastColumns(validated, existing),
-  });
-
-  await subagentDefinitionRepository.replaceSkills(updated.id, validated.skillIds);
+  const changed: string[] = [];
+  try {
+    const texts = await storeSubagentTexts(req, { orgId: existing.orgId!, subagentId: existing.id }, validated, existing, undefined, changed);
+    const updated = await subagentDefinitionRepository.update(name, existing.orgId, {
+      ...texts,
+      description: validated.description,
+      progressLabels: validated.progressLabels,
+      paramName: validated.paramName,
+      paramDescription: validated.paramDescription,
+      tools: validated.tools as object,
+      // Prisma's nullable-JSON-column convention: use `Prisma.JsonNull` to
+      // clear back to inherit-all; non-empty replaces it.
+      mcpInstanceMap: Object.keys(validated.mcpInstanceMap).length > 0
+        ? (validated.mcpInstanceMap as Prisma.InputJsonValue)
+        : Prisma.JsonNull,
+      ...fastColumns(validated, existing),
+    });
+    changed.splice(0, changed.length, ...changedFields(existing, updated, changed));
+    await subagentDefinitionRepository.replaceSkills(updated.id, validated.skillIds);
+    const had = existing.skills.map((s) => s.skillId).sort().join();
+    if (had !== [...new Set(validated.skillIds)].sort().join()) changed.push("skills");
+  } finally {
+    if (changed.length > 0) await audit(req, existing, "update", { changed });
+  }
   const refreshed = await subagentDefinitionRepository.findByName(name, getOrgId(req));
   const shares = refreshed ? await subagentShareRepository.listBySubagent(refreshed.id) : [];
   ok(res, dbRowAsListItem(refreshed!, shares));
@@ -651,6 +688,7 @@ router.delete("/:name", guard({ who: ["user"], params: { name: subagent.edit } }
     throw notFound("subagent not found");
   }
   await subagentDefinitionRepository.disable(name, existing.orgId);
+  if (existing.enabled) await audit(req, existing, "disable");
   ok(res);
 }));
 
@@ -671,6 +709,7 @@ router.post("/:name/enable", guard({ who: ["user"], params: { name: subagent.edi
     throw notFound("subagent not found");
   }
   const updated = await subagentDefinitionRepository.enable(name, existing.orgId);
+  if (!existing.enabled) await audit(req, existing, "enable");
   const shares = await subagentShareRepository.listBySubagent(updated.id);
   ok(res, dbRowAsListItem(updated, shares));
 }));
@@ -740,6 +779,7 @@ router.post("/:name/shares", guard({ who: ["user"], params: { name: subagent.edi
   }
 
   const share = await subagentShareRepository.upsert(row.id, target.id, role, requesterId);
+  await audit(req, row, "share", { userId: target.id, role });
   res.status(201).json({
     success: true,
     data: {
@@ -771,7 +811,8 @@ router.delete("/:name/shares/:userId", guard({ who: ["user"], params: { name: su
     log.warn(`[subagents/unshare] subagent org-scoped miss name=${name} orgId=${getOrgId(req) ?? "none"} userId=${requesterId} targetUserId=${userId}`);
     throw notFound("subagent not found");
   }
-  await subagentShareRepository.delete(row.id, userId).catch(() => undefined);
+  const removed = await subagentShareRepository.delete(row.id, userId).then(() => true, () => false);
+  if (removed) await audit(req, row, "unshare", { userId });
   ok(res);
 }));
 

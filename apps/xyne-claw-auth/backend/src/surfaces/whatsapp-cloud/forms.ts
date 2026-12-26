@@ -11,6 +11,7 @@
  * Published Flows are immutable. Changing anything below means publishing a
  * new Flow and pointing the account's `questionFormId` at it.
  */
+import { HttpError } from "../../lib/http.js";
 import { FORM_SCREEN, MAX_FORM_QUESTIONS } from "../messaging/questions.js";
 import { GRAPH_HOSTS, GRAPH_ORIGIN, GRAPH_VERSION } from "./schema.js";
 import { providerFetch } from "../../lib/safe-fetch.js";
@@ -135,11 +136,11 @@ export async function publishQuestionForm(accessToken: string, wabaId: string): 
   } | null;
   if (!response.ok || !payload?.id) {
     const validation = payload?.validation_errors?.map((e) => e.message ?? e.error).filter(Boolean).join("; ");
-    throw new Error(`Could not publish the question form: ${validation || payload?.error?.message || `HTTP ${response.status}`}`);
+    throw new HttpError(502, `Could not publish the question form: ${validation || payload?.error?.message || `HTTP ${response.status}`}`);
   }
   if (payload.validation_errors?.length) {
     // Created but left as a draft: a draft cannot be sent to real users.
-    throw new Error(`The question form was created as a draft (${payload.id}) but not published: ${payload.validation_errors.map((e) => e.message ?? e.error).join("; ")}`);
+    throw new HttpError(502, `The question form was created as a draft (${payload.id}) but not published: ${payload.validation_errors.map((e) => e.message ?? e.error).join("; ")}`);
   }
   return payload.id;
 }

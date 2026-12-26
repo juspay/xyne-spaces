@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   memories: [] as Array<{ id: string; content: string; tags: string[] }>,
   agentAdmins: new Set<string>(),
   jobs: new Map<string, { data: Record<string, string> }>(),
+  logged: [] as unknown[],
 }));
 
 const provider = vi.hoisted(() => ({
@@ -38,7 +39,10 @@ vi.mock("xyne-claw-shared", async (importOriginal) => ({
   getMemoryProvider: () => provider,
 }));
 vi.mock("../logger.js", () => ({
-  createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
+  createLogger: () => {
+    const put = (...args: unknown[]) => void state.logged.push(...args);
+    return { info: put, warn: put, error: put, debug: put };
+  },
   createTraceId: () => "t",
 }));
 // The curators are paused (G4 step 1): the pause guard passes here so the routes' access rules stay covered.
@@ -225,6 +229,13 @@ describe("memory bank routes: who may read", () => {
     expect((await call(C, "GET", "/banks/helper/memories")).status).toBe(200);
     expect(provider.listMemories).toHaveBeenLastCalledWith(BANK2, expect.anything());
     expect(BANK1).not.toBe(BANK2);
+  });
+
+  it("logs a recall by its counts, not the search text", async () => {
+    state.logged = [];
+    await call(A, "POST", "/banks/helper/recall", { query: "marker-search-text" });
+    expect(JSON.stringify(state.logged)).toContain("recall result");
+    expect(JSON.stringify(state.logged)).not.toContain("marker-search-text");
   });
 
   it("never lists or recalls another person's user-scoped memories from a shared bank", async () => {

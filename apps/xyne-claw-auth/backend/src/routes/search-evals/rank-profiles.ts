@@ -12,6 +12,7 @@ import { getSchemaRankProfiles, getCommonRankProfiles } from "xyne-claw-shared/m
 import { guard } from "../../acl/guard.js";
 import * as searchEval from "../../acl/policies/search-eval.js";
 import { createLogger } from "../../logger.js";
+import { publicError } from "../../lib/http.js";
 const log = createLogger("search-evals/rank-profiles");
 
 const router = Router();
@@ -45,7 +46,7 @@ router.get("/rank-profiles", guard({ who: ["user"], check: searchEval.access }),
     log.error(`[search-evals/rank-profiles] failed for type "${type}":`, err instanceof Error ? err.message : err);
     res.status(502).json({
       success: false,
-      error: err instanceof Error ? err.message : "Failed to fetch rank profiles from Vespa's config server.",
+      error: publicError(err, "Failed to fetch rank profiles from Vespa's config server."),
     });
   }
 });

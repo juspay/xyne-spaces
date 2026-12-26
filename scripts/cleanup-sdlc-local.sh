@@ -4,6 +4,14 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
+claw_env="$(sed -nE 's/^NODE_ENV="?([A-Za-z]*).*/\1/p' apps/xyne-claw-auth/backend/.env 2>/dev/null | tail -n 1)" || true
+for env in "${NODE_ENV:-development}" "${claw_env:-development}"; do
+  case "$env" in
+    development | test) ;;
+    *) echo "Refusing cleanup: NODE_ENV is $env" >&2; exit 1 ;;
+  esac
+done
+
 expect_repo_value=false
 scoped_cleanup=false
 for arg in "$@"; do
@@ -42,5 +50,5 @@ echo "Spaces SDLC data and queue:"
 echo "Claw SDLC run history:"
 (
   cd apps/xyne-claw-auth/backend
-  node --import tsx --env-file=.env scripts/cleanup-sdlc-local.ts "${cleanup_args[@]}"
+  NODE_ENV=development node --import tsx --env-file=.env scripts/cleanup-sdlc-local.ts "${cleanup_args[@]}"
 )

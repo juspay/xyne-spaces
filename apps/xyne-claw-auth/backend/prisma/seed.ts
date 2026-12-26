@@ -6,6 +6,7 @@ import { SDLC_AGENT_SLUG, getAllCustomTools } from "xyne-claw-shared";
 import { sdlcAgentDesiredState } from "../src/lib/sdlc-agent-sync.js";
 import { TEXT_AGENT, storeText } from "../src/lib/data-plane.js";
 import { agentRepository } from "../src/repositories/index.js";
+import { linkDefaultWorkspace } from "../src/lib/default-workspace-link.js";
 
 const prisma = new PrismaClient();
 
@@ -211,24 +212,8 @@ async function main() {
   // Link Spaces default workspace → default org via SurfaceTenantLink.
   // This lets ensureUserExists() resolve the org from the user's workspaceId.
   // The workspace id comes from SPACES_DEFAULT_WORKSPACE_ID (claw-auth has no
-  // access to the Spaces database); otherwise keep any existing link.
-  let spacesWorkspaceId = (process.env.SPACES_DEFAULT_WORKSPACE_ID ?? "").trim();
-  if (!spacesWorkspaceId) {
-    // Fallback: query the claw-auth DB for any existing link, keep it as-is
-    const existingLink = await prisma.surfaceTenantLink.findFirst({
-      where: { surfaceType: "spaces" },
-    });
-    spacesWorkspaceId = existingLink?.surfaceTenantId ?? "dev-workspace";
-  }
-
-  if (spacesWorkspaceId) {
-    await prisma.surfaceTenantLink.upsert({
-      where: { surfaceType_surfaceTenantId: { surfaceType: "spaces", surfaceTenantId: spacesWorkspaceId } },
-      create: { surfaceType: "spaces", surfaceTenantId: spacesWorkspaceId, orgId: defaultOrg.id },
-      update: { orgId: defaultOrg.id },
-    });
-    console.log(`[seed] Linked Spaces workspace "${spacesWorkspaceId}" → org "${defaultOrg.name}"`);
-  }
+  // access to the Spaces database); without it no link is made or changed.
+  await linkDefaultWorkspace(prisma, defaultOrg, process.env.SPACES_DEFAULT_WORKSPACE_ID);
 
   // Built-in connectors' registry rows (their definitions are the code adapters).
   for (const server of SERVERS) {

@@ -11,7 +11,7 @@ import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser } from "../lib/a
 import { agentAppId, findAgentInstall } from "../lib/spaces-agent-client.js";
 import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
 import { Router, type Request, type Response } from "express";
-import { errMsg } from "../lib/errors.js";
+import { errKind, errMsg } from "../lib/errors.js";
 import {
   deliveredDesignCommand,
   recordDeliveredArtifacts,
@@ -378,7 +378,7 @@ async function judgeChainContinuation(
 
     const data = (await res.json()) as { success: boolean; data?: { action: string; reason: string } };
     if (data.success && data.data) {
-      clog.info(`[chain-judge] ${sourceAgent} → ${targetAgent}: ${data.data.action} (${data.data.reason})`);
+      clog.info(`[chain-judge] ${sourceAgent} → ${targetAgent}: ${data.data.action}`);
       return data.data.action === "continue" ? "continue" : "stop";
     }
 
@@ -1246,7 +1246,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       for (const att of payload.attachments) {
         if (!isAllowedAttachment(att)) {
           log.warn(
-            `Skipping attachment ${att.attachmentId} (${att.fileName}, ${att.mimeType}) — not in the inbound attachment allow-list. Update INBOUND_ATTACHMENT_FAMILIES in xyne-claw-shared/src/attachment-types.ts.`,
+            `Skipping attachment ${att.attachmentId} (${att.mimeType}) — not in the inbound attachment allow-list. Update INBOUND_ATTACHMENT_FAMILIES in xyne-claw-shared/src/attachment-types.ts.`,
           );
           continue;
         }
@@ -1254,7 +1254,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         const isVideoRecording = isVideoAttachment(att.fileName, att.mimeType);
         if (recordSkillCommand && isVideoRecording) {
             const notifyRecordingDropped = (reason: string) => {
-            log.warn(`Skipping /record-skill recording ${att.attachmentId} (${att.fileName}) — ${reason}`);
+            log.warn(`Skipping /record-skill recording ${att.attachmentId} — ${reason}`);
             if (!payload.conversationId) return;
             void postAgentMessage(
               agent.bot,
@@ -1292,17 +1292,17 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
             fileSize,
           });
           log.info(
-            `Deferred /record-skill recording ${att.attachmentId} (${safeFileName}, ${fileSize} bytes, ${normalizedMime}) to sandbox stream`,
+            `Deferred /record-skill recording ${att.attachmentId} (${fileSize} bytes, ${normalizedMime}) to sandbox stream`,
           );
           continue;
         }
         if (isVideoRecording) {
           skippedRecordingNames.push(att.fileName ?? att.attachmentId);
-          log.info(`Skipping video recording ${att.attachmentId} (${att.fileName}) — recording processing disabled for non-/record-skill runs`);
+          log.info(`Skipping video recording ${att.attachmentId} — recording processing disabled for non-/record-skill runs`);
           continue;
         }
         log.info(
-          `Attachment ${att.attachmentId}: fileUrl=${att.fileUrl ? `"${att.fileUrl.slice(0, 120)}"` : "(empty)"} hasAgentToken=${!!userSpacesToken}`,
+          `Attachment ${att.attachmentId}: fileUrl=${att.fileUrl ? "set" : "(empty)"} hasAgentToken=${!!userSpacesToken}`,
         );
 
         const safeAttachmentId = safePathSegment(att.attachmentId);
@@ -1369,21 +1369,20 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
                 });
               }
               log.info(
-                `Downloaded attachment ${att.attachmentId} (${att.fileName}, ${att.mimeType}, ${buffer.length} bytes) via ${src.label}`,
+                `Downloaded attachment ${att.attachmentId} (${att.mimeType}, ${buffer.length} bytes) via ${src.label}`,
               );
               downloaded = true;
               break;
             }
-            const body = await dlRes.text().catch(() => "");
-            failures.push(`${src.label}: HTTP ${dlRes.status} ${body.slice(0, 120)}`);
+            failures.push(`${src.label}: HTTP ${dlRes.status}`);
           } catch (err) {
-            failures.push(`${src.label}: ${errMsg(err)}`);
+            failures.push(`${src.label}: ${errKind(err)}`);
           }
         }
         if (!downloaded) {
           failedAttachmentNames.push(att.fileName ?? att.attachmentId);
           log.warn(
-            `Failed to download attachment ${att.attachmentId} (${att.fileName}); tried ${sources.length} source(s): ${failures.join(" | ")}`,
+            `Failed to download attachment ${att.attachmentId}; tried ${sources.length} source(s): ${failures.join(" | ")}`,
           );
         }
       }
@@ -2425,7 +2424,7 @@ async function handleAutomationWebhookAs(
   const automationOrgId = pathAgentOrgId ?? null;
   if (!automationOrgId) {
     clog.error(
-      `[webhook/automation-run] orgId is required agentSlug=${agentSlug} sessionId=${sessionId} callbackUrl=${callbackUrl ?? "none"}`,
+      `[webhook/automation-run] orgId is required agentSlug=${agentSlug} sessionId=${sessionId} callbackUrl=${callbackUrl ? "set" : "none"}`,
     );
     res.status(400).json({ success: false, error: "orgId is required" });
     return;
@@ -3827,7 +3826,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         });
         if (decision.kind === "terminated") {
           await enqueueOutbound(channelTarget.connectedSurfaceId, { kind: "text", chatId: channelTarget.chatId, text: decision.replyToUser });
-          clog.info(`[goal] terminated for chat conv ${ctx.conversationId}: ${decision.reason}`);
+          clog.info(`[goal] terminated for chat conv ${ctx.conversationId}`);
         } else if (decision.kind === "continue") {
           const { dispatchGoalTurn } = await import("../surfaces/messaging/busy.js");
           const next = await dispatchGoalTurn({
@@ -5386,7 +5385,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
                 metadata: { contentFormat: "markdown" },
               }
             ).catch(() => {});
-            log.info(`[goal] terminated for conv ${ctx.conversationId}: ${decision.reason}`);
+            log.info(`[goal] terminated for conv ${ctx.conversationId}`);
           } else if (decision.kind === "continue") {
             // Per-turn "Turn N/M — reason" rides the ephemeral progress spinner
             // (same surface as tool calls), not a new chat message — only the
@@ -6167,7 +6166,7 @@ router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-space
 
   const ev = coercePrEventInput(req.body);
   if (!ev) {
-    clog.warn(`[webhook/pr-event] rejected payload: ${JSON.stringify(req.body)?.slice(0, 300)}`);
+    clog.warn(`[webhook/pr-event] rejected payload: ${Object.keys(req.body ?? {}).length} fields`);
     return;
   }
 
@@ -6628,7 +6627,7 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
       );
     } else {
       clog.warn(
-        `[webhook/progress] kind:pr REJECTED by coercePrInput sessionId=${sessionId} raw=${JSON.stringify(rawPr)?.slice(0, 300)}`,
+        `[webhook/progress] kind:pr REJECTED by coercePrInput sessionId=${sessionId} fields=${Object.keys(rawPr ?? {}).join(",").slice(0, 300)}`,
       );
     }
     return;

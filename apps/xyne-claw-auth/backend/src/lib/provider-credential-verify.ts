@@ -6,6 +6,7 @@
  * never comes back, only its status.
  */
 import { createLogger } from "../logger.js";
+import { HttpError } from "./http.js";
 import { callCredential, DataPlaneError, type ConnectionActor } from "./data-plane.js";
 import { effectiveLlmEndpoint, endpointOrigin, isLlmEndpointApproved } from "./llm-endpoints.js";
 import type { CredentialScope } from "./provider-credential-scope.js";
@@ -144,7 +145,7 @@ export interface StoredModelSource {
 /** The models a stored credential can use, listed by the data plane; throws with a message the user can read. */
 export async function listStoredModels(actor: ConnectionActor, provider: string, row: StoredModelSource): Promise<VerifiedModel[]> {
   const v = await verifyStoredCredential({ actor, credential: row.vaultScope, provider, baseUrl: row.baseUrl, authType: row.authType });
-  if (!v.ok) throw new Error(v.message);
+  if (!v.ok) throw new HttpError(502, v.message);
   return v.models;
 }
 
