@@ -25,7 +25,6 @@ import { brainCardInternalRouter } from "../routes/brain-card-internal.js";
 import { agentsRouter } from "../routes/agents.js";
 import { spacesRouter } from "../routes/spaces.js";
 import { toolsRouter } from "../routes/tools.js";
-import { researchAgentRouter } from "../routes/research-agent.js";
 import { skillsInternalRouter, skillsRouter } from "../routes/skills.js";
 import { textsRouter } from "../routes/texts.js";
 import { knowledgeBaseRouter } from "../routes/knowledge-base.js";
@@ -307,7 +306,6 @@ function mountWorkspace(app: Express): void {
   app.use(`${BASE}/tool-index`, requireAuth, toolIndexRouter);
   app.use(`${BASE}/digital-twin`, requireUserAuth, digitalTwinRouter);
   app.use(`${BASE}/control-center`, requireAuth, twinReplyMetricsRouter);
-  app.use(`${BASE}/research-agent`, requireAuth, researchAgentRouter);
   // Disabled: not org-scoped (eval folders, conversations and judges have no org column, shared by every org). Re-enable per org or for platform operators.
   // app.use(`${BASE}/evals`, requireAuth, requireOrgAdmin, evalsRouter);
   app.use(`${BASE}/search-evals`, requireAuth, requireSearchEvalAccess, searchEvalsRouter);

@@ -1,6 +1,7 @@
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { isOAuthConnector } from "../routes/oauth-token.js";
+import { alwaysOnTypes, isOffInOrg } from "./deployment-connectors.js";
 import { SPACES_SERVERS, SPACES_SESSION_CREDENTIAL_SERVER_TYPES } from "./spaces-session-server-types.js";
 
 const log = createLogger("connector-availability");
@@ -12,6 +13,13 @@ const log = createLogger("connector-availability");
  */
 export function orgCredentialsFallBack(type: string, isOauth?: boolean): boolean {
   return !isOAuthConnector(type, isOauth) && !SPACES_SESSION_CREDENTIAL_SERVER_TYPES.has(type);
+}
+
+/** The connectors `orgId` has without connecting, of those `where` picks. */
+async function alwaysOn(orgId: string | null, where: { id: { in: string[] } } | { type: { in: string[] } }): Promise<Array<{ id: string; type: string }>> {
+  const types = alwaysOnTypes(orgId);
+  if (types.length === 0) return [];
+  return prisma.mcpServer.findMany({ where: { AND: [where, { type: { in: types }, enabled: true }] }, select: { id: true, type: true } });
 }
 
 export interface ConnectorAvailability {
@@ -36,7 +44,8 @@ export async function availabilityForServerIds(
     (await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } }))?.orgId ?? null;
   const agentOrgId = scope.agentOrgId ?? orgId;
 
-  const [personal, shared, agentConns] = await Promise.all([
+  const [on, personal, shared, agentConns] = await Promise.all([
+    alwaysOn(agentOrgId, { id: { in: serverIds } }),
     prisma.userMcpConnection.findMany({
       where: { userId, mcpServerId: { in: serverIds } },
       select: { mcpServerId: true },
@@ -59,7 +68,7 @@ export async function availabilityForServerIds(
 
   return {
     personal: new Set(personal.map((c) => c.mcpServerId)),
-    org: new Set(shared.filter((s) => orgCredentialsFallBack(s.type, s.isOauth)).map((s) => s.id)),
+    org: new Set([...on, ...shared.filter((s) => orgCredentialsFallBack(s.type, s.isOauth))].map((s) => s.id)),
     agent: new Set(agentConns.map((c) => c.mcpServerId)),
   };
 }
@@ -75,7 +84,8 @@ export async function availableServerTypes(
   const credOrgId = scope.agentOrgId ?? (await userOrg());
   const agentOrgId = scope.agentSlug ? credOrgId : null;
 
-  const [personal, shared, agentConns] = await Promise.all([
+  const [on, personal, shared, agentConns] = await Promise.all([
+    alwaysOn(credOrgId, { type: { in: serverTypes } }),
     prisma.userMcpConnection.findMany({
       where: { userId, mcpServer: { type: { in: serverTypes } } },
       select: { mcpServer: { select: { type: true } } },
@@ -96,10 +106,11 @@ export async function availableServerTypes(
 
   return new Set([
     ...serverTypes.filter((type) => SPACES_SERVERS.has(type)),
+    ...on.map((s) => s.type),
     ...personal.map((c) => c.mcpServer.type),
     ...shared.filter((s) => orgCredentialsFallBack(s.type, s.isOauth)).map((s) => s.type),
     ...agentConns.map((c) => c.mcpServer.type),
-  ]);
+  ].filter((type) => !isOffInOrg(type, credOrgId)));
 }
 
 export async function availableServerTypesSafe(

@@ -66,6 +66,14 @@ REFUSED.forEach((command, i) => stdioAdapter(`refused-${i}`, () => command));
   buildHttpUrl: () => ({ url: "http://169.254.169.254/latest/meta-data", headers: {} }),
 };
 
+(STATIC_ADAPTERS as Record<string, unknown>)["to-url"] = {
+  transport: "http",
+  type: "to-url",
+  credentialFields: [],
+  healthCheck: { name: "echo", params: {} },
+  buildHttpUrl: (c: Record<string, unknown>) => ({ url: String(c["token"]), headers: {} }),
+};
+
 let server: Server;
 let baseUrl = "";
 let client: ReturnType<typeof createMcpServiceClient>;
@@ -171,6 +179,28 @@ describe("xyne-claw-mcp service", () => {
     const after = text(await executor.callTool(req("u2:echo", "b")));
     expect(after["token"]).toBe("b");
     expect(after["pid"]).not.toBe(before["pid"]);
+  });
+
+  it("fails the waiting calls at once when their server exits", async () => {
+    await mcpExecutor().callTool(req("u20:echo", "a"));
+    await expect(mcpExecutor().callTool(req("u20:echo", "a", { tool: "exit" }))).rejects.toThrow(/closed/i);
+    expect(text(await mcpExecutor().callTool(req("u20:echo", "a")))["token"]).toBe("a");
+  });
+
+  it("takes a result larger than the SDK's default message limit", async () => {
+    const size = 11 * 1024 * 1024;
+    const result = await mcpExecutor().callTool(req("u21:echo", "a", { tool: "large", args: { size } }));
+    expect(result.content.length).toBe(size);
+  }, 60_000);
+
+  it("closes a session whose message is over the limit, and starts a new one for the next call", async () => {
+    await expect(mcpExecutor().callTool(req("u22:echo", "a", { tool: "large", args: { size: 20 * 1024 * 1024 } }))).rejects.toThrow(/closed/i);
+    expect(text(await mcpExecutor().callTool(req("u22:echo", "a")))["token"]).toBe("a");
+  }, 60_000);
+
+  it("leaves the host of a URL setting out of the reason a launch is refused", async () => {
+    const error = await mcpExecutor().callTool(req("u23:to-url", "https://tools.corp.internal:8443/mcp", { serverType: "to-url" })).catch((e: unknown) => String(e));
+    expect(error).toContain("internal host [hidden] is not allowed");
   });
 
   it("evicts scoped sessions so the next call starts fresh", async () => {

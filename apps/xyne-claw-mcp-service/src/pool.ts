@@ -100,6 +100,12 @@ function materialiseFiles(launch: Extract<LaunchSpec, { transport: "stdio" }>): 
   };
 }
 
+/**
+ * A stdio server's largest message. Not higher: the SDK copies and scans its whole buffer for each
+ * chunk, and every session here waits meanwhile.
+ */
+const MAX_STDIO_MESSAGE_BYTES = 20 * 1024 * 1024;
+
 /** A session to use or start; `hide` takes its credential values out of what is logged. */
 export type PoolTarget = SessionTarget & { hide: Hide };
 
@@ -163,7 +169,7 @@ function enforceCap(): void {
  * Hosts in MCP_ALLOWED_HTTP_HOSTS are trusted, as in the launch policy. A server may be
  * silent for as long as a tool call may take.
  */
-const httpFetch = createStreamingFetch({ allowHosts: policyFromEnv().httpHosts, quietMs: MCP_REQUEST_TIMEOUT_MS + 60_000 });
+export const httpFetch = createStreamingFetch({ allowHosts: policyFromEnv().httpHosts, quietMs: MCP_REQUEST_TIMEOUT_MS + 60_000 });
 
 async function startSession(target: PoolTarget, owner: string, launch: LaunchSpec): Promise<PoolSession> {
   let transport: StdioClientTransport | StreamableHTTPClientTransport;
@@ -195,7 +201,7 @@ async function startSession(target: PoolTarget, owner: string, launch: LaunchSpe
     const env = { ...childBaseEnv(), ...prepared.env, ...(builtin ? { LOG_STREAM: "stderr" } : {}) };
     // Each in its own bubblewrap sandbox (child-sandbox.ts).
     const run = sandboxed(started.command, started.args, { env, filesDir });
-    transport = new StdioClientTransport({ command: run.command, args: run.args, env, cwd: "/tmp", stderr: "pipe" });
+    transport = new StdioClientTransport({ command: run.command, args: run.args, env, cwd: "/tmp", stderr: "pipe", maxBufferSize: MAX_STDIO_MESSAGE_BYTES });
     // The server's stderr, line by line under its session: it can't write lines of its own here.
     logStderr(transport.stderr, `${target.key} of ${owner}`, target.hide);
     log.info(`[mcp-pool] spawning stdio session for ${target.key} of ${owner}`);
@@ -226,7 +232,10 @@ async function startSession(target: PoolTarget, owner: string, launch: LaunchSpe
     lastUsedAt: Date.now(),
     ...(filesDir ? { filesDir } : {}),
   };
+  // The client's own handler fails the calls still waiting on it.
+  const failPending = transport.onclose;
   transport.onclose = () => {
+    failPending?.();
     if (sessions.get(slot) === session) sessions.delete(slot);
     removeDir(session.filesDir);
   };

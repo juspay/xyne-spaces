@@ -40,10 +40,9 @@ export function configOrigins(): string[] {
     CONFIG.spacesBackendUrl,
     CONFIG.clawDataPlaneUrl,
     CONFIG.clawEncryptionUrl,
-    // The platform's LiteLLM gateway, research agent, Vespa feed and the admin
+    // The platform's LiteLLM gateway, Vespa feed and the admin
     // dashboard's Bitbucket: deployment config, often in-cluster.
     CONFIG.litellmBaseUrl,
-    CONFIG.researchAgentBaseUrl,
     CONFIG.vespaFeedEndpoint,
     CONFIG.bitbucketDashboardBaseUrl,
     // The python agent's /transcribe-audio (surfaces/messaging/transcribe.ts).

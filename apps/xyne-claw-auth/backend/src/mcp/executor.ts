@@ -17,8 +17,8 @@ const log = createLogger("mcp-executor");
 export interface McpExecutor {
   /** The server's tools, for `userId` (`agentOrgId`: the agent's org, for a run it owns). */
   listTools(userId: string, dispatch: DispatchRequest, agentOrgId?: string): Promise<McpToolInfo[]>;
-  /** One tool call for `userId`; throws ToolResultError when the tool failed it. */
-  callTool(userId: string, dispatch: DispatchRequest): Promise<McpCallResult>;
+  /** One tool call for `userId` (`agentOrgId` as for listTools); throws ToolResultError when the tool failed it. */
+  callTool(userId: string, dispatch: DispatchRequest, agentOrgId?: string): Promise<McpCallResult>;
   /** Best effort. */
   evict(scopedKeys: string[]): Promise<void>;
   /** Closes a server type's sessions, or all of them. → how many. */
@@ -37,8 +37,8 @@ export function mcpServiceConfigured(): boolean {
 
 const executor: McpExecutor = {
   listTools: async (userId, dispatch, agentOrgId) => (await dispatchIssued(await connectionActor(userId, agentOrgId), { ...dispatch, action: "list" }, ToolList)).tools,
-  callTool: async (userId, dispatch) => {
-    const { isError, ...result } = await dispatchIssued(await connectionActor(userId), { ...dispatch, action: "call" }, CallResult);
+  callTool: async (userId, dispatch, agentOrgId) => {
+    const { isError, ...result } = await dispatchIssued(await connectionActor(userId, agentOrgId), { ...dispatch, action: "call" }, CallResult);
     if (isError) throw new ToolResultError(result.content || `${dispatch.tool} failed`);
     return result as unknown as McpCallResult;
   },

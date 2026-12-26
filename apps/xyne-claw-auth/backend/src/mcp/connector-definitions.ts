@@ -11,6 +11,7 @@ import type {
 } from "./types.js";
 import { STATIC_ADAPTERS } from "./static-adapters.js";
 import { connectorAccessSelect, isUsableInOrg, userOrgId } from "../lib/connector-visibility.js";
+import { isOffInOrg } from "../lib/deployment-connectors.js";
 import { applyTemplate } from "xyne-claw-shared/mcp/connectors/launch";
 
 import { createLogger } from "../logger.js";
@@ -192,7 +193,7 @@ export async function hasConnectorDefinition(serverType: string, orgId: string |
 /** Credential fields by type, for the connectors usable in `orgId`. */
 export async function getCredentialFieldsByServerType(orgId: string | null): Promise<Record<string, readonly CredentialField[]>> {
   const map: Record<string, readonly CredentialField[]> = {};
-  for (const [type, adapter] of Object.entries(STATIC_ADAPTERS)) map[type] = adapter.credentialFields;
+  for (const [type, adapter] of Object.entries(STATIC_ADAPTERS)) if (!isOffInOrg(type, orgId)) map[type] = adapter.credentialFields;
   if (!orgId) return map;
   const rows = await prisma.mcpServer.findMany({ where: { custom: { orgId, status: "approved" } }, select: connectorAccessSelect });
   for (const row of rows) {

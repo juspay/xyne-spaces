@@ -115,6 +115,8 @@ const ClawMcpDetailV2 = (): ReactElement => {
   const canEditCredentials = credentialFields.length > 0;
   const signsIn =
     !!server && (server.oauth || server.type === 'google' || server.type === 'microsoft');
+  // On for the whole org, with no key of one's own to enter: nothing to connect.
+  const nothingToConnect = orgCovered && !canEditCredentials && !signsIn;
   const health = useMcpHealth(connected ? connection?.id : undefined, {
     serverType: server?.type,
   });
@@ -284,7 +286,9 @@ const ClawMcpDetailV2 = (): ReactElement => {
                         connected
                           ? 'Runs with the key you connected.'
                           : orgCovered
-                            ? 'Runs with a key your organisation shares. Connect your own to use it instead.'
+                            ? nothingToConnect
+                              ? 'On for everyone in your organisation.'
+                              : 'Runs with a key your organisation shares. Connect your own to use it instead.'
                             : 'Needs a key before this connector can do anything.'
                       }
                       side='top'
@@ -362,7 +366,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
                       >
                         {connecting ? 'Disconnecting…' : 'Disconnect'}
                       </Button>
-                    ) : (
+                    ) : nothingToConnect ? null : (
                       <Button
                         size='sm'
                         onClick={(): void => void handleConnect()}

@@ -533,6 +533,8 @@ export async function callTool(
    *  Flow card's `flow-action:<messageId>`: the call runs as that person. Not a run's session id,
    *  so the host token names no run and the relay acts as the token's person. */
   userTokenKey?: string,
+  /** The agent's org, for a run it owns (executor.ts). */
+  agentOrgId?: string,
 ): Promise<McpCallResult> {
   const { ref, credentials: resolved } = await resolveSession(userId, serverType, credentials, agentSlug, lane, instance, userTokenKey);
   const forgetIfMissing = (message: string) => {
@@ -543,7 +545,7 @@ export async function callTool(
   if (!isSpacesServer(serverType)) {
     const dispatch = await buildDispatch(userId, ref, resolved, serverType, { credentials }, tool, params, {}, { connectorTools: isConnectorTool(serverType, tool) });
     return mcpExecutor()
-      .callTool(userId, dispatch)
+      .callTool(userId, dispatch, agentOrgId)
       .catch((err: unknown) => {
         forgetIfMissing(errMsg(err));
         throw err;

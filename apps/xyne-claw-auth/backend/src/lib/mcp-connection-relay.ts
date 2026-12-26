@@ -3,20 +3,23 @@
  * (lib/data-plane.ts): an approved write, a health check or tool list on the connections
  * screens, an artifact app's call. claw-auth resolves which row (credentials-loader.ts, by
  * handle), builds the dispatch, and passes the person's proof through; the data plane opens the
- * row. A Spaces write runs at the data plane as the approver (mcp/runner.ts callTool).
+ * row. A connector the deployment configures has no credentials in its row: its health check and
+ * list run here on the deployment's settings (lib/deployment-connectors.ts). A Spaces write runs at the data plane as the approver (mcp/runner.ts callTool).
  */
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
 import { isConnectorTool } from "xyne-claw-shared/mcp/connector-tools/index";
 import { ToolResultError } from "xyne-claw-shared/mcp/shape";
 import { prisma } from "../db.js";
 import { resolveConnectorDefinitionForUser } from "../mcp/connector-definitions.js";
-import { callTool, prepareDispatch } from "../mcp/runner.js";
+import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
+import { callTool, listToolsForUser, prepareDispatch } from "../mcp/runner.js";
 import type { McpCallResult } from "../mcp/types.js";
 import { loadEffectiveCredentials, type EffectiveCredentials } from "./credentials-loader.js";
 import {
   connectionActor,
   connectionHealth,
   connectionTools,
+  DataPlaneError,
   executeApproved,
   type ConnectionHealth,
   type ConnectionOwner,
@@ -24,6 +27,8 @@ import {
   type ConnectionTarget,
   type DataPlaneToolDescriptor,
 } from "./data-plane.js";
+import { notConfiguredMessage } from "./deployment-connectors.js";
+import { errMsg } from "./errors.js";
 import type { SealedMcpCredential } from "./mcp-credential-vault.js";
 
 /**
@@ -101,7 +106,7 @@ export async function runApprovedMcpWrite(write: ApprovedMcpWrite): Promise<{ re
   const effective = await loadEffectiveCredentials(write.ownerUserId, write.serverType, write.agentSlug, undefined, write.agentOrgId, write.subagentId);
   if (!effective) throw new NoConnectionError(`No ${write.serverType} connection for this user.`);
   if (!effective.sealed) {
-    const result = await callTool(write.ownerUserId, write.serverType, effective.credentials, write.tool, write.params, write.agentSlug, undefined, effective.instance, write.runId);
+    const result = await callTool(write.ownerUserId, write.serverType, effective.credentials, write.tool, write.params, write.agentSlug, undefined, effective.instance, write.runId, write.agentOrgId);
     return { result, effective };
   }
   if (!write.proof) throw new DeviceSignatureRequiredError();
@@ -152,11 +157,37 @@ export interface StoredConnection {
   instance?: string | undefined;
 }
 
+/** The deployment's credentials for the row's connector in the row's org (EXTRA_CONNECTORS.envCredentials). */
+const deploymentCredentials = (conn: StoredConnection) => EXTRA_CONNECTORS.envCredentials(conn.serverType, conn.sealed.scope.org);
+
+/** As the person asking: a row's own session id (`agent:<id>:<instance>`) names no user. */
+function issuedTools(actorUserId: string, conn: StoredConnection, credentials: Record<string, unknown>) {
+  return listToolsForUser(actorUserId, conn.serverType, conn.serverType, credentials, conn.agentSlug, { fresh: true });
+}
+
+async function issuedHealth(actorUserId: string, conn: StoredConnection, credentials: Record<string, unknown>, check: { name: string; params: Record<string, unknown> }): Promise<ConnectionHealth> {
+  const started = Date.now();
+  const answer = (healthy: boolean, message: string) => ({ healthy, message, latencyMs: Date.now() - started });
+  try {
+    if (check.name === "__list_tools__") {
+      const { tools } = await issuedTools(actorUserId, conn, credentials);
+      return tools.length > 0 ? answer(true, "ok") : answer(false, "it has no tools");
+    }
+    await callTool(actorUserId, conn.serverType, credentials, check.name, check.params, conn.agentSlug);
+    return answer(true, "ok");
+  } catch (err) {
+    return answer(false, errMsg(err));
+  }
+}
+
 /** A stored connection's health, under the person's device signature for `{ server, owner, action: "health" }`. */
 export async function storedConnectionHealth(actorUserId: string, conn: StoredConnection, proof: ConnectionProof): Promise<ConnectionHealth> {
   const definition = await resolveConnectorDefinitionForUser(conn.serverType, actorUserId);
   if (!definition) return { healthy: false, message: `No adapter for: ${conn.serverType}`, latencyMs: 0 };
   const { name, params } = definition.healthCheck;
+  const env = deploymentCredentials(conn);
+  if (env === null) return { healthy: false, message: notConfiguredMessage(conn.serverType), latencyMs: 0 };
+  if (env) return issuedHealth(actorUserId, conn, env.credentials, definition.healthCheck);
   return connectionHealth({
     actor: await connectionActor(actorUserId),
     credential: conn.sealed.scope,
@@ -170,6 +201,9 @@ export async function storedConnectionHealth(actorUserId: string, conn: StoredCo
 
 /** A stored connection's tools, under the person's signature for `{ action: "list" }` or their app-connectors delegation. */
 export async function storedConnectionTools(actorUserId: string, conn: StoredConnection, proof: ConnectionProof): Promise<DataPlaneToolDescriptor[]> {
+  const env = deploymentCredentials(conn);
+  if (env === null) throw new DataPlaneError(400, notConfiguredMessage(conn.serverType), notConfiguredMessage(conn.serverType));
+  if (env) return (await issuedTools(actorUserId, conn, env.credentials)).tools;
   return connectionTools({
     actor: await connectionActor(actorUserId),
     credential: conn.sealed.scope,
