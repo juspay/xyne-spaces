@@ -39,6 +39,7 @@ import { clawAuthHeaders } from "./run-credentials.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { REF_MARKER_RE, TEXT_MARKER_RE, collectRefMarkers, collectTextMarkers, hasMarker, isTextId, refOf } from "./markers.js";
 import { artifactSignal, checkReplyFormat, isSealedJson, runPush, toolErrorClass, type ReplyFormatCheck, type ResultSectionLimits, type RunPush, type SealForClaimRequest, type ToolFacts } from "xyne-claw-shared";
+import { bodyHash } from "xyne-claw-shared/mcp/protocol";
 import { heldFor, type HeldCitation, type HeldDebug } from "./citations.js";
 import { slowReplyDispatcher } from "./http-dispatcher.js";
 import { internalFetch, registerInternalOrigin } from "./safe-fetch.js";
@@ -244,7 +245,7 @@ function proof(runId: string, path: string, body: string): string {
     run: runId,
     htm: "POST",
     htu: path,
-    bh: createHash("sha256").update(body).digest("base64url"),
+    bh: bodyHash(body),
     iat: now,
     exp: now + PROOF_LIFETIME_SECONDS,
     jti: randomUUID(),
@@ -253,11 +254,11 @@ function proof(runId: string, path: string, body: string): string {
   return `${input}.${b64url(sign("sha256", Buffer.from(input), { key: POD_KEY.privateKey, dsaEncoding: "ieee-p1363" }))}`;
 }
 
-/** The data plane's headers for a call as the runtime, for `run` when given (with its proof). */
+/** The data plane's headers for a call as the runtime: `run`'s proof names the body, else (the claim) the assertion does. */
 function dataPlaneHeaders(path: string, body: string, run: DataPlaneRun | undefined): Record<string, string> {
   return {
     "content-type": "application/json",
-    ...serviceAuthHeaders("POST", path, { aud: "xyne-claw-data-plane" }),
+    ...serviceAuthHeaders("POST", path, { aud: "xyne-claw-data-plane", ...(run ? {} : { bodyHash: bodyHash(body) }) }),
     ...(run ? { [PROOF_HEADER]: proof(run.runId, path, body) } : {}),
   };
 }

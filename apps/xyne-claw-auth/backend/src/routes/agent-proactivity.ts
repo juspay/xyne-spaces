@@ -12,6 +12,7 @@
 import { randomUUID } from "crypto";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
+import { proactivityConversationId } from "../lib/conversation-kind.js";
 import { asyncHandler } from "../lib/http.js";
 import { requireSpacesService } from "../lib/service-assertion.js";
 import { runFor } from "../lib/run-control.js";
@@ -120,7 +121,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
   const key = `${episodeId}:${agent.slug}:${randomUUID()}`;
   // Its own claw conversation, so the agent's session store never mixes with the
   // tagged runs in the same thread; the real thread rides in the SessionContext.
-  const runConversationId = `proactivity_${episodeId}_${agent.slug}`;
+  const runConversationId = proactivityConversationId(episodeId, agent.slug);
   const baseConfig = (agent.config ?? {}) as Record<string, unknown>;
   const existingPermissions = (baseConfig["toolPermissions"] as Record<string, string> | undefined) ?? {};
   const agentConfig: Record<string, unknown> = {
@@ -299,7 +300,7 @@ agentProactivityRouter.get(
       where: {
         triggerSource: PROACTIVITY_TRIGGER,
         channelId,
-        conversationId: { startsWith: `proactivity_${episodeId}_` },
+        conversationId: { startsWith: proactivityConversationId(episodeId, "") },
       },
       orderBy: { startedAt: "asc" },
       select: {

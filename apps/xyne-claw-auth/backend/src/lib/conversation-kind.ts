@@ -49,6 +49,14 @@ export function conversationKind(id: string): ConversationKind {
 }
 
 /**
+ * The conversation of an agent's drafts for one episode (routes/agent-proactivity.ts). Spaces
+ * computes the same id for its note for the run (apps/backend/src/claw/ownRunConversation.ts).
+ */
+export function proactivityConversationId(episodeId: string, agentSlug: string): string {
+  return `proactivity_${episodeId}_${agentSlug}`;
+}
+
+/**
  * A conversation a person has as a chat: one minted by a chat surface (`chat-<uuid>`) or a Spaces
  * thread. Everything else (daily briefs, WhatsApp, Slack, evals, desk, awakening, apps, a2a,
  * scheduled, automation and agent runs, any id of no known kind) is a run's, so every surface that
