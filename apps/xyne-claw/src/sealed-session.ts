@@ -61,11 +61,17 @@ async function replaceFile(path: string, text: string): Promise<void> {
   }
 }
 
-function metaOf(entry: FileEntry): LineMeta {
+/** An entry's place in the conversation: its line's left part without the references. */
+function shapeOf(entry: FileEntry): LineMeta {
   const e = entry as { id: string; parentId?: string | null; type: string; message?: { role?: unknown } };
   const meta: LineMeta = { i: e.id, t: e.type };
   if (e.parentId !== undefined) meta.p = e.parentId;
   if (typeof e.message?.role === "string") meta.r = e.message.role;
+  return meta;
+}
+
+function metaOf(entry: FileEntry): LineMeta {
+  const meta = shapeOf(entry);
   const refs = collectRefMarkers(entry);
   if (refs.length > 0) meta.f = refs;
   return meta;
@@ -98,20 +104,30 @@ export async function readSealedLines(absPath: string): Promise<SealedLine[]> {
 export const writeSealedLines = (absPath: string, lines: SealedLine[]) => replaceFile(absPath, lines.map(formatLine).join("\n") + "\n");
 
 async function sealLines(entries: FileEntry[], sessionId: string | undefined): Promise<string[]> {
+  // Both parts of a line are taken now, before the wait: they must stay the same entry's.
+  const metas = entries.map(metaOf);
   const sealed = await sealRecords(
     entries.map((e) => ({ path: recordPath((e as { id: string }).id), data: JSON.stringify(e) })),
     sessionId,
   );
-  return entries.map((e, i) => formatLine({ meta: metaOf(e), sealed: sealed[i]! }));
+  return metas.map((meta, i) => formatLine({ meta, sealed: sealed[i]! }));
 }
 
+/** The lines' entries. Throws when one can't be opened, or its left part isn't its entry's. */
 async function openLines(lines: SealedLine[], sessionId: string | undefined): Promise<FileEntry[]> {
   const plain = await openRecords(
     lines.map((l) => ({ path: recordPath(l.meta.i), sealed: l.sealed })),
     sessionId,
   );
-  return plain.map((buf) => JSON.parse(buf.toString("utf8")) as FileEntry);
+  return plain.map((buf, i) => {
+    const entry = JSON.parse(buf.toString("utf8")) as FileEntry;
+    if (!sameShape(shapeOf(entry), lines[i]!.meta)) throw new Error(`${recordPath(lines[i]!.meta.i)}: the line doesn't match its entry`);
+    return entry;
+  });
 }
+
+/** Not compared: `f`, since how references are found may change between versions. */
+const sameShape = (a: LineMeta, b: LineMeta) => a.i === b.i && a.t === b.t && a.p === b.p && a.r === b.r;
 
 /** The most recently modified file in `dir` with `ext`, or undefined. */
 async function newest(dir: string, ext: string): Promise<string | undefined> {
@@ -210,7 +226,8 @@ export async function openSealedSession(
   const sessionManager = SessionManager.inMemory(cwd);
   const pi = sessionManager as unknown as PiSessionInternals;
   const header = entries?.find((e) => e.type === "session") as { id?: string; version?: number } | undefined;
-  const loaded = !!entries && entries.length > 0 && !!header?.id;
+  if (entries?.length && !header?.id) throw new Error(`no session header in ${path}`);
+  const loaded = !!entries?.length;
   let migrated = false;
   if (loaded) {
     migrated = header!.version !== CURRENT_SESSION_VERSION;
@@ -261,8 +278,10 @@ export type SealedBranchMode = "lastUser" | "beforeLastUser";
 /**
  * Branch the newest sealed transcript in `sourceDir` into `targetDir` without opening it:
  * lines are picked along the parent chain using their shape only, so the branch carries
- * the same sealed entries (same conversation scope). Labels are dropped (UI-only).
- * Returns the new file, or null when there is nothing to branch from.
+ * the same sealed entries (same conversation scope). The shape is taken as written; the
+ * picked lines are compared with their entries when the branch is opened.
+ * Returns the new file, or null when there is nothing to branch from. Throws when a
+ * picked line's parent is missing.
  */
 export async function branchSealedSession(sourceDir: string, targetDir: string, mode: SealedBranchMode): Promise<string | null> {
   const source = await newest(sourceDir, SEALED_SESSION_EXT);
@@ -276,7 +295,7 @@ export async function branchSealedSession(sourceDir: string, targetDir: string, 
   for (let i = body.length - 1; i >= 0; i--) {
     const meta = body[i]!.meta;
     if (meta.t === "message" && meta.r === "user") {
-      from = mode === "beforeLastUser" ? (body[i - 1]?.meta.i ?? null) : meta.i;
+      from = mode === "beforeLastUser" ? (meta.p ?? null) : meta.i;
       break;
     }
   }
@@ -285,9 +304,12 @@ export async function branchSealedSession(sourceDir: string, targetDir: string, 
   const byId = new Map(body.map((l) => [l.meta.i, l]));
   const chain: SealedLine[] = [];
   const seen = new Set<string>();
-  for (let cur = byId.get(from); cur && !seen.has(cur.meta.i); cur = cur.meta.p ? byId.get(cur.meta.p) : undefined) {
-    seen.add(cur.meta.i);
-    if (cur.meta.t !== "label") chain.push(cur);
+  for (let id: string | null | undefined = from; id && !seen.has(id); ) {
+    const line = byId.get(id);
+    if (!line) throw new Error(`${recordPath(id)} is missing in ${source}`);
+    seen.add(id);
+    chain.push(line);
+    id = line.meta.p;
   }
   chain.reverse();
 
