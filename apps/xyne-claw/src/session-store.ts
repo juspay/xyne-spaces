@@ -210,7 +210,7 @@ export async function deleteSession(conversationId: string): Promise<void> {
   const dir = sessionDir(conversationId);
   const transcript = await currentTranscript(dir).catch(() => null);
   if (transcript && createdSince(transcript, clearedAt.getTime())) {
-    await dropClearedTranscripts(dir, clearedAt.getTime()); // a run began a new session here while the mark was written
+    await dropClearedFiles(dir, clearedAt.getTime()); // a run began a new session here while the mark was written
   } else {
     const doomed = `${dir}.stale-${Date.now()}`;
     await rename(dir, doomed).catch((err: NodeJS.ErrnoException) => {
@@ -721,7 +721,7 @@ export async function ensureFreshSession(conversationId: string): Promise<Sessio
       await rm(doomed, { recursive: true, force: true }).catch(() => {}); // the sweep deletes what is left
       localAt = 0;
     } else if (clearedAt) {
-      await dropClearedTranscripts(sessionDir(conversationId), clearedAt);
+      await dropClearedFiles(sessionDir(conversationId), clearedAt);
       localAt = await localSessionUpdatedAt(conversationId); // as old as what is left, whoever took the others out
     }
   }
@@ -950,7 +950,7 @@ export async function dropClearedCopy(conversationId: string): Promise<boolean> 
       const now = await currentTranscript(dir); // a run here may have replaced it meanwhile
       return !(clearedAt && now && fromBeforeClear(now, Date.now(), clearedAt));
     }
-    await dropClearedTranscripts(dir, clearedAt);
+    await dropClearedFiles(dir, clearedAt);
     return true;
   }
   // A run here may have replaced it while its files were being listed.
@@ -975,13 +975,11 @@ async function copyCleared(dir: string, clearedAt: number | null): Promise<boole
   return files.length > 0 && keptAfterClear(files, clearedAt).length === 0;
 }
 
-/** Delete the transcripts of `dir` from before `clearedAt` that lie beside a newer one, so that none is taken for the current one. */
-async function dropClearedTranscripts(dir: string, clearedAt: number | null): Promise<void> {
+/** Delete the files of `dir` from before `clearedAt` that lie beside newer ones: no old transcript is taken for the current one, and no saved result stays. */
+async function dropClearedFiles(dir: string, clearedAt: number | null): Promise<void> {
   if (!clearedAt) return;
   for (const f of await listSessionFiles(dir).catch(() => [])) {
-    if (f.path.endsWith(SEALED_SESSION_EXT) && fromBeforeClear(f.path, f.mtimeMs, clearedAt)) {
-      await rm(f.absPath, { force: true });
-    }
+    if (fromBeforeClear(f.path, f.mtimeMs, clearedAt)) await rm(f.absPath, { force: true });
   }
 }
 
@@ -1057,7 +1055,7 @@ export async function branchSession(
       const clearedAt = await gcsSessionClearedAt(sourceConversationId);
       if (clearedAt === null) throw new Error("can't tell whether the source was cleared");
       await cp(sourceDir, staging, { recursive: true });
-      await dropClearedTranscripts(staging, clearedAt);
+      await dropClearedFiles(staging, clearedAt);
       // Named as new: the target may have been cleared after the source's transcript was created.
       const transcript = await currentTranscript(sourceDir);
       if (transcript) await rename(path.join(staging, path.basename(transcript)), newTranscriptPath(staging, randomUUID()));

@@ -323,6 +323,20 @@ describe("a cleared session", () => {
     expect(local("conv-just", before)).toBeNull();
   });
 
+  it("takes the older results out of a folder that stays", async () => {
+    const dir = store.sessionDir("conv-results");
+    write("conv-results", "turn 1", HOUR);
+    writeFileSync(path.join(dir, "old-result.txt"), "old");
+    const then = new Date(Date.now() - HOUR);
+    utimesSync(path.join(dir, "old-result.txt"), then, then);
+    s.onMark = () => {
+      write("conv-results", "new turn", 0, NEW);
+      writeFileSync(path.join(dir, "new-result.txt"), "new");
+    };
+    await store.deleteSession("conv-results");
+    expect(readdirSync(dir).sort()).toEqual([NEW, "new-result.txt"].sort());
+  });
+
   it("doesn't hide a newer archive when another call takes it out of the copy", async () => {
     mark("conv-other", 60 * HOUR);
     const since = named(50 * HOUR);
