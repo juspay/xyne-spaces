@@ -1362,7 +1362,7 @@ export function AdminPageV3({ userId }: Props) {
               </Button>
               <Button
                 variant="primary"
-                disabled={!viewingAgent || hasAnyMarker([viewingAgent.name, viewingAgent.description, viewingAgent.systemPrompt, reviewOf(viewingAgent.config).rest])}
+                disabled={!viewingAgent || hasAnyMarker([viewingAgent.name, viewingAgent.description, viewingAgent.systemPrompt, viewingAgent.config])}
                 onClick={() => {
                   handleCloseViewAgent();
                   void viewAction.run();
@@ -3290,6 +3290,7 @@ type SkillForReview = Awaited<ReturnType<typeof getSkillForReview>>;
 
 function ViewAgentBody({ agent }: { agent: Agent }) {
   const { subagents, callableAgents, direct, custom, rest } = reviewOf(agent.config);
+  const collections = agent.collections ?? [];
 
   return (
     <div className="space-y-4 text-[13px]">
@@ -3316,7 +3317,29 @@ function ViewAgentBody({ agent }: { agent: Agent }) {
           <p className="text-[11px] uppercase tracking-wide text-xyne-fg-tertiary">Model</p>
           <p className="mt-1 font-mono text-xyne-fg-secondary">{agent.modelId ?? "—"}</p>
         </div>
+        <div>
+          <p className="text-[11px] uppercase tracking-wide text-xyne-fg-tertiary">Delegation</p>
+          <p className="mt-1 font-mono text-xyne-fg-secondary">{agent.delegationTier ?? "standard"}</p>
+        </div>
+        <div>
+          <p className="text-[11px] uppercase tracking-wide text-xyne-fg-tertiary">Knowledge</p>
+          <p className="mt-1 text-xyne-fg-secondary">
+            {agent.kbScope === "USER" ? "Everything the person asking can read" : `Granted collections (${collections.length})`}
+          </p>
+        </div>
       </div>
+      {collections.length > 0 && (
+        <div>
+          <p className="text-[11px] uppercase tracking-wide text-xyne-fg-tertiary">
+            {agent.kbScope === "USER" ? "Granted collections (not in use)" : "Granted collections"}
+          </p>
+          <div className="mt-1 flex flex-wrap gap-1">
+            {collections.map((c) => (
+              <Badge key={c.id} as="span" size="sm" label={c.fileId ? `${c.collectionId} · file ${c.fileId}` : c.collectionId} />
+            ))}
+          </div>
+        </div>
+      )}
       {agent.systemPrompt && (
         <div>
           <p className="text-[11px] uppercase tracking-wide text-xyne-fg-tertiary">
