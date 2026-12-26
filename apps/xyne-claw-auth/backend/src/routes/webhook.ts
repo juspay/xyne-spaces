@@ -959,6 +959,12 @@ export function runSignedCommand(agent: ResolvedAgent, payload: { conversationId
   return handleSignedCommand({ agent, payload, log, ...commandReplies(agent, payload, log), reconcileStoppedRuns }, signed);
 }
 
+/** Whether the event is a message its sender wrote to the agent. An email auto-draft comes as a mention too, with a forward URL. */
+export function isSendersMessage({ eventType, payload }: Pick<WebhookEvent, "eventType"> & { payload: object }): boolean {
+  return (eventType === "APP_MENTIONED" || eventType === "DIRECT_MESSAGE")
+    && !(payload as { metadata?: Record<string, unknown> }).metadata?.["resultForwardUrl"];
+}
+
 async function handleWebhook(req: Request, res: Response, clawUserToken?: string): Promise<void> {
   const traceId = createTraceId();
   const log = createLogger("webhook", traceId);
@@ -1147,6 +1153,8 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       ).catch(() => undefined) ?? allMentionedIds[0]!)
     : clawSenderId;
 
+  const startedByPerson = isSendersMessage(event);
+
   const runAgentSlug = agent.slug;
   if (runAsTwin) {
     log.info(`USER_MENTIONED Twin dispatch — running ${agent.slug}`);
@@ -1176,6 +1184,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         ...(clawRunApproval ? { runApproval: clawRunApproval } : {}),
         ...(clawRunAgent ? { spacesAgent: clawRunAgent } : {}),
         spacesUserId: payload.userId,
+        startedByPerson,
       },
       explicitQueueOnly,
     });
@@ -1643,6 +1652,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
             ...(approval?.deviceSignature ? { browser: approval } : {}),
             ...(taskCommand ? { taskCommand } : {}),
             ...(payload.messageId ? { replyToMessage: payload.messageId } : {}),
+            startedByPerson,
           },
         );
         body = started.ok
@@ -2201,6 +2211,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     fastMode: fastModeEnabled,
   }, {
     userId: msg.userId,
+    startedByPerson: msg.startedByPerson,
     spacesAgent: msg.spacesAgent,
     ...(own && deskCanvasOf(msg.conversationId) ? { canvasConversationId: msg.conversationId } : {}),
     // The sender's approval for this message (it names the message, eventId, or the card it
@@ -2308,7 +2319,7 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
 async function redispatchStoredQueuedMessage(msg: QueuedMessage): Promise<void> {
   const traceId = createTraceId();
   const dispatch: Record<string, unknown> = { ...(msg.dispatchPayload as Record<string, unknown>), traceId };
-  const body = await runFor(dispatch, { userId: typeof dispatch["userId"] === "string" ? dispatch["userId"] : undefined });
+  const body = await runFor(dispatch, { userId: typeof dispatch["userId"] === "string" ? dispatch["userId"] : undefined, startedByPerson: msg.startedByPerson });
   if (!body.ok) {
     throw new Error(`run for queued twin message failed conv=${msg.conversationId} owner=${msg.twinUserScopeId ?? "?"}: ${body.error}`);
   }

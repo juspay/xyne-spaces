@@ -627,6 +627,7 @@ async function handleOne(ctx: InboundContext, msg: InboundMessage): Promise<void
       // A command's task must reach the run at byte zero (claw reads task
       // commands there), so no overheard-chat preamble in front of it.
       task: contextBlock && !commandRun ? `${contextBlock}${task}` : task,
+      startedByPerson: !contextBlock || !!commandRun,
       ...(commandRun?.compactBeforeRun ? { compactBeforeRun: true } : {}),
       ...(commandRun?.explicitQueueOnly ? { explicitQueueOnly: true } : {}),
       ...(commandRun?.pendingGoalStart?.providerOverride ? { providerOverride: commandRun.pendingGoalStart.providerOverride } : {}),

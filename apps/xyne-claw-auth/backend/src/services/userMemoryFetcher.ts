@@ -531,18 +531,13 @@ export async function fetchUserCanvases(
         ts: cv.updatedAt,
         ...(cv.channelId ? { channelId: cv.channelId } : {}),
         ...(cv.title ? { title: cv.title } : {}),
-        // A canvas doesn't say who wrote which line: it counts as its creator's.
-        ...userMemoryText([
-          {
-            text: (
-              await extractCanvasText(cv).catch((err) => {
-                logger.warn("[user-memory-fetcher] canvas decrypt failed", { canvasId: cv.id, err: errMsg(err) });
-                return "";
-              })
-            ).slice(0, MAX_TEXT_CHARS),
-            own: cv.createdBy === spacesUserId,
-          },
-        ]),
+        // No `ownLines`: a canvas doesn't say who wrote which line, or who else edited it.
+        text: (
+          await extractCanvasText(cv).catch((err) => {
+            logger.warn("[user-memory-fetcher] canvas decrypt failed", { canvasId: cv.id, err: errMsg(err) });
+            return "";
+          })
+        ).slice(0, MAX_TEXT_CHARS),
       })),
   );
   return records.filter((r) => r.text.trim().length > 0);

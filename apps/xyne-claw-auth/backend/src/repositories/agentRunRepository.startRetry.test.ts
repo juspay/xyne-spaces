@@ -47,6 +47,14 @@ describe("agentRunRepository.startRetry", () => {
     expect(db.rows.find((r) => r["sessionId"] === "sess-retry-1")?.["usedUserToken"]).toBe(true);
   });
 
+  it("keeps that the person's own message started the run", async () => {
+    db.rows = [];
+    await agentRunRepository.start({ sessionId: "s1", userId: "user-a", agentSlug: "helper", orgId: "org-1", triggerSource: "spaces", task: "t", conversationId: "c", metadata: { command: "/x" }, startedByPerson: true });
+    await agentRunRepository.start({ sessionId: "s2", userId: "user-a", agentSlug: "helper", orgId: "org-1", triggerSource: "chat", task: "t", conversationId: "c", startedByPerson: false });
+    await agentRunRepository.startRetry("s1", "s1-retry", "c");
+    expect(db.rows.map((r) => r["metadata"])).toEqual([{ command: "/x", startedByPerson: true }, undefined, { command: "/x", startedByPerson: true }]);
+  });
+
   it("keeps the first run as the root of a retry of a retry", async () => {
     await agentRunRepository.startRetry("sess-root", "sess-retry-1", "c");
     await agentRunRepository.startRetry("sess-retry-1", "sess-retry-2", "c");

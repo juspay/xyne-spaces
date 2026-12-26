@@ -64,6 +64,13 @@ describe("run-control", () => {
     });
   });
 
+  it("runFor says whose message started the run only when its caller does", async () => {
+    m.startRun.mockResolvedValue({ ok: true, sessionId: "s1" });
+    await runFor({ task: "hi" }, { userId: "u1", background: true, startedByPerson: true });
+    await runFor({ task: "hi", startedByPerson: true, eventType: "APP_MENTIONED" }, { userId: "u1", background: true });
+    expect(m.startRun.mock.calls.map(([input]) => input.startedByPerson)).toEqual([true, undefined]);
+  });
+
   it("runFor runs as the named person, and refuses to switch persons inside a request", async () => {
     const { currentPrincipal, runAs } = await import("../acl/principal.js");
     m.startRun.mockImplementation(async () => ({ ok: true, sessionId: (currentPrincipal() as { userId: string }).userId }));

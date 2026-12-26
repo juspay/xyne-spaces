@@ -230,6 +230,8 @@ export interface StartRunInput {
   workspaceId?: string | null;
   /** A retry of a run that used its person's own credential: it resumes that run's session, so it is as private. */
   usedUserToken?: boolean;
+  /** Its user's own message started the run (lib/start-run.ts StartRunInput); kept in `metadata`, so a retry copies it. */
+  startedByPerson?: boolean;
 }
 
 export interface FinalizeRunInput {
@@ -575,7 +577,9 @@ export const agentRunRepository = {
           ...(input.channelId ? { channelId: input.channelId } : {}),
           ...(input.projectId ? { projectId: input.projectId } : {}),
           ...(input.projectName ? { projectName: input.projectName } : {}),
-          ...(input.metadata !== undefined ? { metadata: input.metadata as Prisma.InputJsonValue } : {}),
+          ...(input.metadata !== undefined || input.startedByPerson
+            ? { metadata: { ...(input.metadata as Prisma.InputJsonObject | undefined), ...(input.startedByPerson ? { startedByPerson: true } : {}) } }
+            : {}),
           ...(input.parentSessionId ? { parentSessionId: input.parentSessionId } : {}),
           ...(input.parentAgentSlug ? { parentAgentSlug: input.parentAgentSlug } : {}),
           ...(input.parentToolCallId ? { parentToolCallId: input.parentToolCallId } : {}),
@@ -650,6 +654,12 @@ export const agentRunRepository = {
       workspaceId: from.workspaceId,
       usedUserToken: from.usedUserToken,
     });
+  },
+
+  /** Did `userId` start their run `sessionId` with a message of their own? False for a run whose row doesn't say so. */
+  startedByPerson: async (sessionId: string, userId: string): Promise<boolean> => {
+    const run = await prisma.agentRun.findFirst({ where: { sessionId, userId }, select: { metadata: true } });
+    return (run?.metadata as { startedByPerson?: unknown } | null | undefined)?.startedByPerson === true;
   },
 
   /** Close a run that never reached a terminal callback. Guarded on status

@@ -61,9 +61,11 @@ export interface RunFor {
   spacesAgent?: string | undefined;
   /** Started outside any request (a worker, a socket listener): may act as `userId` with no principal (lib/act-as.ts asPerson). */
   background?: boolean | undefined;
+  /** `userId`'s own message started the run (StartRunInput.startedByPerson). */
+  startedByPerson?: StartRunInput["startedByPerson"];
 }
 
-function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, continuesRun, taskCommand, onTask, makeTitle, canvasConversationId, spacesAgent }: RunFor, wantsSse: boolean): StartRunInput {
+function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, continuesRun, taskCommand, onTask, makeTitle, canvasConversationId, spacesAgent, startedByPerson }: RunFor, wantsSse: boolean): StartRunInput {
   const user = userId?.trim() || undefined;
   return {
     // Through JSON, as the body used to travel: undefined fields are dropped.
@@ -80,6 +82,7 @@ function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, br
     ...(makeTitle ? { makeTitle } : {}),
     ...(canvasConversationId ? { canvasConversationId } : {}),
     ...(spacesAgent ? { spacesAgent } : {}),
+    ...(startedByPerson ? { startedByPerson } : {}),
   };
 }
 

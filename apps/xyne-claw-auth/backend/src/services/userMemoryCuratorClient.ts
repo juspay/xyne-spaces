@@ -33,6 +33,7 @@ import {
   type PipelineEventStatus,
   type PipelineRecordPreview,
 } from "./digitalTwinPipelineEvents.js";
+import { autoApproves } from "./twinMemoryApproval.js";
 import { ensureTwinBank, retainTwinMemory, subsystemOfTags } from "./twinMemoryBank.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
 import { usageHeaders } from "../lib/http.js";
@@ -343,7 +344,7 @@ export async function curateAndPersistBatch(args: {
       digitalTwinMemoryAutoApproveMinScore: true,
     },
   });
-  const autoApproveEnabled = user?.digitalTwinMemoryApprovalMode === "auto";
+  const autoApproveEnabled = autoApproves(user);
   const minScore =
     user?.digitalTwinMemoryAutoApproveMinScore ??
     DEFAULT_AUTO_APPROVE_MIN_SCORE;

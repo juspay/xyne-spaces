@@ -77,6 +77,20 @@ it("gives a plain signed turn's rows the data plane's marker before it runs, and
   expect(m.cancel).toHaveBeenCalledTimes(1);
 });
 
+it("takes whose message started the run from its caller, never from the request", async () => {
+  m.mint.mockReset().mockReturnValue("token");
+  m.prepareDataPlaneRun.mockResolvedValue({ runId: "run-1", task: { ref: "r_1", marker: `⟦ref:r_${"a".repeat(24)}⟧` }, taskMeta: {}, platformCredentialRef: "p", classifierCredentialRef: "c" });
+  const starter = async (input: object) => {
+    const started = await prepareRun({
+      body: { userId: "u1", task: "hi", agentSlug: "helper", conversationId: "chat-1", providerConfigs: {}, eventType: "APP_MENTIONED", triggerSource: "chat", startedByPerson: true, metadata: { startedByPerson: true } },
+      isInternalRun: true, wantsSse: false, ...input,
+    } as never);
+    return (started as unknown as { prepared: { startedByPerson: boolean } }).prepared.startedByPerson;
+  };
+  expect(await starter({})).toBe(false);
+  expect(await starter({ startedByPerson: true })).toBe(true);
+});
+
 it("leaves out the agent's pinned sandbox profile when its org doesn't have it", async () => {
   m.mint.mockReset().mockReturnValue("token");
   m.prepareDataPlaneRun.mockResolvedValue({ runId: "run-1", task: { ref: "r_1", marker: `⟦ref:r_${"a".repeat(24)}⟧` }, taskMeta: {}, platformCredentialRef: "p", classifierCredentialRef: "c" });

@@ -129,11 +129,11 @@ vi.mock("undici", () => ({
 // The run start is in-process now (lib/run-control.ts). These tests stub fetch, so
 // route it through a fake /internal/run hop to keep asserting on the run body.
 vi.mock("../../../lib/run-control.js", () => ({
-  runFor: async (body: Record<string, unknown>, who: { userId?: string } = {}) => {
+  runFor: async (body: Record<string, unknown>, who: { userId?: string; startedByPerson?: boolean } = {}) => {
     const res = await globalThis.fetch("http://claw-auth.test/claw/api/v1/internal/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...body, ...(who.userId ? { userId: who.userId } : {}) }),
+      body: JSON.stringify({ ...body, ...(who.userId ? { userId: who.userId } : {}), who }),
     });
     const json = (await res.json().catch(() => null)) as { success?: boolean; sessionId?: string; error?: string } | null;
     return res.ok && json?.success && json.sessionId
@@ -958,6 +958,7 @@ describe("Slack surfaces route", () => {
       triggerSource: "slack",
       provider: "claude",
       providerConfigs: { claude: { apiKey: "provider-key" } },
+      who: { startedByPerson: true },
     });
     expect(mocks.setSession).toHaveBeenCalledWith(
       "slack-session",
@@ -1347,6 +1348,7 @@ describe("Slack slash commands", () => {
       conversationId: "slack-T123-C42-111_222",
       slackDelivery: expect.objectContaining({ connectedSurfaceId: "team-row", threadTs: "111.222" }),
       agentConfig: { tools: { subagents: ["spaces", "slack"] } },
+      who: { startedByPerson: true },
     });
     expect(runBody.providerConfigs).toBeDefined();
     const ctx = (mocks.setSession.mock.calls as unknown as Array<[string, Record<string, any>]>)[0]![1];

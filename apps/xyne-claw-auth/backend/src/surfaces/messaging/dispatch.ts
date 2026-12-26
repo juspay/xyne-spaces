@@ -206,6 +206,8 @@ export interface ChannelRunInput {
   providerOverride?: { provider: string; model?: string };
   /** /queue <message>: wait behind the active run instead of interrupting it. */
   explicitQueueOnly?: boolean;
+  /** `userId` sent this message, and `task` has no one else's words in it (StartRunInput.startedByPerson). */
+  startedByPerson?: boolean;
 }
 
 export interface ChannelRun {
@@ -213,6 +215,7 @@ export interface ChannelRun {
   sessionContext: SessionContext;
   /** A /goal loop turn after the first (StartRunInput.goalTurn): the data plane writes its text. */
   goalTurn?: GoalTurn;
+  startedByPerson?: boolean;
 }
 
 export async function buildChannelRun(input: ChannelRunInput): Promise<ChannelRun> {
@@ -270,6 +273,7 @@ export async function buildChannelRun(input: ChannelRunInput): Promise<ChannelRu
       triggerSource: input.target.channel,
       channelDelivery: input.target,
     },
+    ...(input.startedByPerson ? { startedByPerson: true } : {}),
   };
 }
 
@@ -277,6 +281,7 @@ export async function postChannelRun(run: ChannelRun): Promise<string> {
   const started = await runFor(run.body, {
     userId: run.body.userId ? String(run.body.userId) : undefined,
     ...(run.goalTurn ? { goalTurn: run.goalTurn } : {}),
+    startedByPerson: run.startedByPerson,
     // Reached from the channel's socket listener (account-manager.ts), outside any request.
     background: true,
   });

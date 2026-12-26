@@ -447,6 +447,11 @@ export interface StartRunInput {
   /** The desk canvas the run generates (`desk-canvas-<id>`): its row, which binds the canvas, is
    *  written before the run is dispatched. */
   canvasConversationId?: string | undefined;
+  /**
+   * The run's user started it with a message of their own, and the task has no one else's words in
+   * front of it. Set only where such a message comes in; its row keeps it (metadata.startedByPerson).
+   */
+  startedByPerson?: boolean | undefined;
 }
 
 export type StartRunResult =
@@ -481,6 +486,7 @@ export interface PreparedRun {
   canvasConversationId: string | undefined;
   /** The /command the task starts with, as the data plane read it from the text it filled. */
   command: string | undefined;
+  startedByPerson: boolean;
 }
 
 export type PrepareRunResult =
@@ -513,6 +519,7 @@ function runRow(prepared: PreparedRun, sessionId: string): RunRowInput {
     fastMode: prepared.effectiveFastMode,
     ...(prepared.workspaceId ? { workspaceId: prepared.workspaceId } : {}),
     ...(prepared.canvasConversationId ? { canvasConversationId: prepared.canvasConversationId } : {}),
+    startedByPerson: prepared.startedByPerson,
   };
 }
 
@@ -1597,6 +1604,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         workspaceId: runWorkspaceId ?? undefined,
         canvasConversationId: input.canvasConversationId,
         command: dataPlaneRun.taskMeta.command,
+        startedByPerson: input.startedByPerson === true,
       },
     };
   }
