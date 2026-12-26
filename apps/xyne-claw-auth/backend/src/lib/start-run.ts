@@ -15,7 +15,7 @@ import {
   userProviderCredentialsRepository,
   userAgentInstructionRepository,
 } from "../repositories/index.js";
-import type { StartRunInput as RunRowInput } from "../repositories/agentRunRepository.js";
+import type { RunDelivery, StartRunInput as RunRowInput } from "../repositories/agentRunRepository.js";
 import { resolveBriefAgentSlug } from "../services/dailyBrief.js";
 import { buildAgentCatalog } from "../services/agentCatalogService.js";
 import {
@@ -450,7 +450,7 @@ export interface StartRunInput {
 }
 
 export type StartRunResult =
-  | { ok: true; sessionId: string; task: string; queued?: boolean; queuePosition?: number }
+  | { ok: true; sessionId: string; task: string; queued?: boolean; queuePosition?: number; /** For a row its caller writes now. */ delivery?: RunDelivery }
   | { ok: false; status: number; code?: string; error: string };
 
 export interface PreparedRun {
@@ -513,7 +513,7 @@ function runRow(prepared: PreparedRun, sessionId: string): RunRowInput {
     fastMode: prepared.effectiveFastMode,
     ...(prepared.workspaceId ? { workspaceId: prepared.workspaceId } : {}),
     ...(prepared.canvasConversationId ? { canvasConversationId: prepared.canvasConversationId } : {}),
-    ...(prepared.effectiveCallbackUrl && isOwnUrl(prepared.effectiveCallbackUrl) ? { callbackUrl: prepared.effectiveCallbackUrl } : {}),
+    ...runDelivery(prepared),
   };
 }
 
@@ -541,17 +541,23 @@ export async function persistRunStart(prepared: PreparedRun, rowSessionId?: stri
     (conversationId || isScheduledOrAutomationEvent(eventType) || defaultTriggerSource === "api") &&
     !persistedByCaller
   ) {
-    agentRunRepository
+    // Awaited: its result finds the row.
+    await agentRunRepository
       .start(runRow(prepared, sessionId))
       .catch((e) => log.warn("[run] AgentRun.start failed:", e instanceof Error ? e.message : e));
   }
 }
 
-/** A row its caller wrote learns where the run's result goes (services/unfinished-runs.ts). */
-export async function recordCallback(prepared: PreparedRun): Promise<void> {
+/** Where the run's result goes, when that is claw-auth itself, and what it is saved under. */
+function runDelivery(prepared: PreparedRun): RunDelivery {
   const url = prepared.effectiveCallbackUrl;
-  if (!(prepared.body as { __persistedByCaller?: boolean }).__persistedByCaller || !url || !isOwnUrl(url)) return;
-  await agentRunRepository.setCallback(prepared.sessionId, url).catch((e) => log.warn(`[run] callback not recorded: ${errMsg(e)}`));
+  const key = prepared.forwardBody["idempotencyKey"];
+  return { ...(url && isOwnUrl(url) ? { callbackUrl: url } : {}), ...(typeof key === "string" ? { resultKey: key } : {}) };
+}
+
+/** A row that is already there learns it (services/unfinished-runs.ts). */
+export async function recordDelivery(prepared: PreparedRun): Promise<void> {
+  await agentRunRepository.setDelivery(prepared.sessionId, runDelivery(prepared)).catch((e) => log.warn(`[run] delivery not recorded: ${errMsg(e)}`));
 }
 
 async function persistDetachedRunStart(prepared: PreparedRun): Promise<void> {
@@ -1674,7 +1680,7 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
 }
 
 async function startPrepared(prepared: PreparedRun): Promise<StartRunResult> {
-  await recordCallback(prepared);
+  await recordDelivery(prepared);
   // A desk canvas's run: its row binds the canvas (acl/policies/runtime.ts canvasRun), so it is
   // written before the run can call back. No row, no run.
   if (prepared.canvasConversationId) {
@@ -1704,6 +1710,7 @@ async function startPrepared(prepared: PreparedRun): Promise<StartRunResult> {
     ok: true,
     sessionId: dispatched.sessionId,
     task: prepared.task,
+    delivery: runDelivery(prepared),
     ...(dispatched.queued ? { queued: true } : {}),
     ...(typeof dispatched.queuePosition === "number" ? { queuePosition: dispatched.queuePosition } : {}),
   };

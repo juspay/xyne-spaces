@@ -205,6 +205,8 @@ function enqueueToolInvocation(sessionId: string, invocation: unknown): Promise<
 /** Inclusive window for time-series padding. `null` = all time (unbounded left). */
 export type TimeWindow = { start: Date; end: Date } | null;
 
+export type RunDelivery = Pick<StartRunInput, "callbackUrl" | "resultKey">;
+
 /** A result is stored within seconds of being taken: after this its pod is gone. */
 const RETAKE_RESULT_MS = 10 * 60_000;
 
@@ -231,7 +233,9 @@ export interface StartRunInput {
   rootSessionId?: string | null;
   canvasConversationId?: string | null;
   workspaceId?: string | null;
+  /** Where its result goes when that is claw-auth itself, and what the runtime saves it under (services/unfinished-runs.ts). */
   callbackUrl?: string | null;
+  resultKey?: string | null;
   /** A retry of a run that used its person's own credential: it resumes that run's session, so it is as private. */
   usedUserToken?: boolean;
 }
@@ -587,6 +591,7 @@ export const agentRunRepository = {
           ...(input.canvasConversationId ? { canvasConversationId: input.canvasConversationId } : {}),
           ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
           ...(input.callbackUrl ? { callbackUrl: input.callbackUrl } : {}),
+          ...(input.resultKey ? { resultKey: input.resultKey } : {}),
           ...(input.usedUserToken ? { usedUserToken: true } : {}),
         },
       });
@@ -669,9 +674,16 @@ export const agentRunRepository = {
     return res.count;
   },
 
-  /** Record where a run's result goes, on a row its caller wrote. */
-  setCallback: async (sessionId: string, callbackUrl: string): Promise<number> =>
-    (await prisma.agentRun.updateMany({ where: { sessionId }, data: { callbackUrl } })).count,
+  /** Record where a run's result goes, on a row written before that was known. */
+  setDelivery: async (sessionId: string, delivery: RunDelivery): Promise<number> =>
+    (await prisma.agentRun.updateMany({ where: { sessionId }, data: delivery })).count,
+
+  /** End a run that is still "running" though its result was handled. */
+  endIfRunning: async (sessionId: string, status: "completed" | "failed" | "cancelled", result?: string): Promise<number> =>
+    (await prisma.agentRun.updateMany({
+      where: { sessionId, status: "running" },
+      data: { status, completedAt: new Date(), ...(result !== undefined ? { result } : {}) },
+    })).count,
 
   /**
    * Take this run's result, before anything is stored or posted for it: one conditional write, so of
@@ -684,7 +696,8 @@ export const agentRunRepository = {
       where: {
         sessionId,
         OR: [
-          { resultTakenAt: null },
+          // Not one that a pod of the previous version completed: that took it without a note here.
+          { resultTakenAt: null, status: { not: "completed" } },
           { status: "running", resultTakenAt: { lt: new Date(now.getTime() - RETAKE_RESULT_MS) } },
           ...(status === "completed" ? [{ resultStatus: "failed" }] : []),
         ],
@@ -815,7 +828,8 @@ export const agentRunRepository = {
     const completedAt = new Date();
 
     const updated = await tx.agentRun.updateMany({
-      where: { sessionId },
+      // A failure that is slower than the run's completed result doesn't replace it.
+      where: { sessionId, ...(input.status === "completed" ? {} : { status: { not: "completed" } }) },
       data: {
         status: input.status,
         ...(mergedMetadata ? { metadata: mergedMetadata as Prisma.InputJsonValue } : {}),

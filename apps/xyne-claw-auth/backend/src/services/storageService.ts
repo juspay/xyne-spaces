@@ -73,6 +73,11 @@ class GCSService {
     return this.storage.getFileBuffer(gcsPath);
   }
 
+  /** Whether it exists; throws when the storage can't say. */
+  async has(gcsPath: string): Promise<boolean> {
+    return (await this.storage.headObject(gcsPath)) !== null;
+  }
+
   async getMetadata(gcsPath: string): Promise<{ size: number; contentType: string | undefined }> {
     const meta = await this.storage.getFileMetadata(gcsPath);
     const size = typeof meta.size === "string" ? Number(meta.size) : (meta.size ?? 0);

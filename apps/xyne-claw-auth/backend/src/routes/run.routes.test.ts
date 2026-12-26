@@ -8,6 +8,7 @@ const m = vi.hoisted(() => ({
   findRun: vi.fn(),
   startRun: vi.fn(async () => undefined),
   finalize: vi.fn(async () => undefined),
+  take: vi.fn(async () => true),
   createMessage: vi.fn(async () => ({ id: "msg-1" })),
   ticket: vi.fn(async () => ({ claimTicket: "t1" })),
   finished: vi.fn(async () => false),
@@ -18,7 +19,7 @@ vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.
 vi.mock("../db.js", () => ({ prisma: { user: { findUnique: m.findUser } } }));
 vi.mock("../redis.js", () => ({ redisService: {} }));
 vi.mock("../repositories/index.js", () => ({
-  agentRunRepository: { findBySessionId: m.findRun, start: m.startRun, finalize: m.finalize },
+  agentRunRepository: { findBySessionId: m.findRun, start: m.startRun, finalize: m.finalize, takeResult: m.take },
   chatMessageRepository: { create: m.createMessage, latestMessageId: vi.fn(async () => null) },
   chatAttachmentRepository: { linkToMessage: vi.fn() },
   agentRepository: {},
@@ -206,6 +207,18 @@ describe("POST /sessions/:id/result", () => {
     expect(m.createMessage).toHaveBeenCalledWith(
       expect.objectContaining({ userId: "u1", conversationId: "conv-1", agentSlug: "agent-a", content: "hi" }),
     );
+  });
+
+  it("stores a second copy of a result nowhere", async () => {
+    m.createMessage.mockClear();
+    m.finalize.mockClear();
+    m.take.mockResolvedValueOnce(false);
+    m.findRun.mockResolvedValue({ sessionId: "s1", userId: "u1", conversationId: "conv-1", agentSlug: "agent-a", orgId: "o" });
+    expect((await call(runRouter, "/sessions/:id/result", { params: { id: "s1" }, body: { status: "completed", result: "hi" } })).status).toBe(200);
+    await vi.waitFor(() => expect(m.take).toHaveBeenCalledWith("s1", "completed"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(m.createMessage).not.toHaveBeenCalled();
+    expect(m.finalize).not.toHaveBeenCalled();
   });
 
   it("refuses a malformed result", async () => {

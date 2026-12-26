@@ -1311,6 +1311,8 @@ model AgentRun {
   workspaceId          String?
   /// Where the run's result goes, when that is claw-auth itself (services/unfinished-runs.ts).
   callbackUrl          String?        @db.Text
+  /// What the runtime saves its result under (claw-results/<key>.json).
+  resultKey            String?
   /// The result taken for this run, and when: a copy of it is not taken again (agentRunRepository.takeResult).
   resultStatus         String?
   resultTakenAt        DateTime?

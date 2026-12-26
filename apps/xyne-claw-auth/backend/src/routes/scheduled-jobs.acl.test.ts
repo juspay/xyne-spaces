@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   replaced: undefined as string | undefined,
   /** Whether this copy of a result is the one taken. */
   takes: true,
+  endedRuns: [] as string[],
   tables: {} as Record<string, Array<Record<string, any>>>,
   agentAdmins: new Set<string>(),
   members: new Map<string, string[]>(),
@@ -71,6 +72,7 @@ vi.mock("../repositories/index.js", () => ({
     withOpenScope: async (rows: unknown) => rows,
     finalize: async (_sid: string, data: unknown) => void state.finalized.push(data),
     takeResult: async () => state.takes,
+    endIfRunning: async (sessionId: string) => void state.endedRuns.push(sessionId),
     findBySessionId: async (sessionId: string) => (state.tables["AgentRun"] ?? []).find((r) => r["sessionId"] === sessionId) ?? null,
   },
   chatMessageRepository: { create: async (data: unknown) => (state.messages.push(data), { id: "msg-1" }) },
@@ -541,6 +543,21 @@ describe("a job's result (handleScheduledJobResult)", () => {
     expect(state.tables["ScheduledJobRun"]).toEqual([expect.objectContaining({ result: "⟦ref:r_out⟧" })]);
     expect(vi.mocked(deliverToJobThread).mock.calls.at(-1)![2]).toMatchObject({ markdownText: "Three new tickets today" });
     expect(JSON.stringify([state.finalized, state.messages, state.tables["ScheduledJobRun"]])).not.toContain("Three new tickets");
+  });
+
+  it("still delivers a run's completed result after its stream was reported broken, then ends a repeat's run", async () => {
+    Object.assign(state, { finalized: [], messages: [], endedRuns: [] });
+    state.tables["AgentRun"]![0]!["conversationId"] = "chat-of-a";
+    state.tables["ScheduledJobRun"] = [{ id: "jr-1", scheduledJobId: "job-a", sessionId: "sess-job-a", status: "failed", completedAt: new Date() }];
+    const payload = { sessionId: "sess-job-a", status: "completed", result: "done after all" };
+    const asRun = <T>(fn: () => Promise<T>) => runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: ORG1, sessionId: "sess-job-a", agentSlug: "helper" }, fn);
+    const deliver = () => asRun(async () => (await handleScheduledJobResult({ sid: "sess-job-a", uid: "user-a" }, "job-a", payload, payload)).after?.());
+    await deliver();
+    expect(state.messages).toEqual([expect.objectContaining({ content: "done after all" })]);
+    expect(state.tables["ScheduledJobRun"]).toEqual([expect.objectContaining({ status: "completed" })]);
+    await deliver();
+    expect(state.messages).toHaveLength(1);
+    expect(state.endedRuns).toEqual(["sess-job-a"]);
   });
 
   it("writes and posts nothing for a second copy of a result", async () => {

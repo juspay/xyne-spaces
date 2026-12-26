@@ -56,6 +56,7 @@ vi.mock("./run-execution-queue.js", () => ({ isRunWaitingInQueue: async () => wa
 const saved = vi.hoisted(() => ({ marker: undefined as Record<string, unknown> | undefined, row: "running", during: undefined as (() => Promise<void>) | undefined, posts: [] as Array<{ run: unknown; url: string; body: Record<string, unknown> }>, status: 200 }));
 vi.mock("../services/storageService.js", () => ({
   gcsService: {
+    has: async () => saved.marker !== undefined,
     getFileBuffer: async () => {
       if (!saved.marker) throw new Error("404");
       return Buffer.from(JSON.stringify({ status: "completed", ...saved.marker }));
@@ -304,7 +305,7 @@ describe("a finished run whose result never came", () => {
     expect(saved.posts).toEqual([{
       run: { sessionId: "root-1", userId: "user-a", agentSlug: "helper" },
       url: "http://claw.invalid/claw/api/v1/scheduled-jobs/j1/result",
-      body: { sessionId: "root-1", userId: "user-a", conversationId: "chat-1", agentSlug: "helper", status: "completed", result: "⟦ref:r_a⟧", toolsUsed: ["bash"] },
+      body: { sessionId: "root-1", userId: "user-a", conversationId: "chat-1", agentSlug: "helper", status: "completed", result: "⟦ref:r_a⟧", toolsUsed: ["bash"], lateDelivery: true },
     }]);
     expect(m.starts).toBe(0);
     // Its callback settles it.

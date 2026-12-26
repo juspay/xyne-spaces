@@ -1257,7 +1257,8 @@ export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "s
     jobRun = !!job && (await isJobRun(id, run.sid));
     // Once per run: a result already delivered for this session (its job run completed) is acked.
     delivered = jobRun && !!(await prisma.scheduledJobRun.findFirst({
-      where: { scheduledJobId: id, sessionId: run.sid, completedAt: { not: null } },
+      // A failed one (a broken stream) still gives way to the run's completed result.
+      where: { scheduledJobId: id, sessionId: run.sid, completedAt: { not: null }, ...(payload.status === "completed" ? { status: "completed" } : {}) },
       select: { id: true },
     }));
   } catch (err) {
@@ -1270,6 +1271,7 @@ export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "s
   }
   if (delivered) {
     log.info(`[scheduled-jobs/result] Job ${id}: session ${run.sid} already delivered; ignoring a repeat`);
+    await agentRunRepository.endIfRunning(run.sid, payload.status === "completed" ? "completed" : "failed", stored.result).catch(() => 0);
     return { status: 200, body: { success: true } };
   }
   log.info(`[scheduled-jobs/result] Job ${id}: status=${payload.status}`);

@@ -60,6 +60,7 @@ import { resolveFastMode } from "../lib/fast-mode.js";
 import { acquireTwinSlot, renameTwinSlot, releaseTwinSlot } from "../lib/twin-limiter.js";
 import { isGoalTurn, normalizeGoalCondition, persistGoalStart, recordTurnAndDecide } from "../services/goalRelooper.js";
 import {
+  getSlotOwner,
   tryAcquireSlot,
   releaseSlot,
   refreshSlot,
@@ -3238,6 +3239,8 @@ export interface RunResultPayload {
   // writing. Reported so a blank answer is diagnosable instead of a mystery.
   emptyReason?: "provider_capacity" | "no_output";
   emptyReasonDetail?: string;
+  /** A saved result, or word of a lost run: minutes or hours after the run (services/unfinished-runs.ts). */
+  lateDelivery?: boolean;
   // Digital Twin mention flow: the structured delivery produced by the
   // mandatory twin_deliver tool (react and/or reply, and where). Absent when
   // the model never delivered — claw-auth then stays silent (fail-closed).
@@ -3314,11 +3317,11 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     }
 
     // Of two copies one is delivered. A superseded attempt's is not taken: recovery may still deliver it.
-    const superseded = async () =>
+    const superseded =
       (await classifyRunRecoveryCallback(sessionId).catch(() => "untracked")) === "stale" && (await hasActiveRunRecovery(sessionId).catch(() => false));
     if (
       sessionId &&
-      !(await superseded()) &&
+      !superseded &&
       !(await agentRunRepository.takeResult(sessionId, payload.status === "completed" ? "completed" : payload.status === "cancelled" ? "cancelled" : "failed").catch(() => true))
     ) {
       clog.info(`[webhook/result] a result of ${sessionId} was already taken; ignoring a repeat`);
@@ -3350,6 +3353,12 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   // model never delivered (no twinDelivery), the Twin wasn't confident enough to
   // speak, so we stay silent rather than posting anything.
   if (ctx?.responseMode === "approval" && payload.status === "completed") {
+    if (superseded) {
+      // The draft is the later attempt's to make, which still has the turn.
+      skipQueueDrain = true;
+      runContinues = true;
+      return;
+    }
     await handleTwinApprovalResult(ctx, stored, payload, sessionId);
     return;
   }
@@ -3503,6 +3512,8 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     // terminal callback classifies as stale here). Dropping it silently left
     // the spinner showing the last tool label until its 10-minute TTL.
     if (USE_EPHEMERAL_PROGRESS) await clearSpacesAgentProgress(sessionId, ctx);
+    // A stopped run has ended; a superseded one is ended with its recovery.
+    if (!superseded) await agentRunRepository.endIfRunning(sessionId, payload.status === "completed" ? "completed" : "cancelled", stored.result).catch(() => 0);
     return;
   }
 
@@ -5594,7 +5605,11 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       }).catch(() => false);
     }
     if (resultConversationId && resultAgentSlug && !goalContinues && !experimentContinues && !skipQueueDrain && !brainContinues) {
-      await drainNextQueued(resultConversationId, resultAgentSlug, undefined, resultUserScope || undefined).catch(() => {});
+      // Late, the turn may be another run's by now: that one goes on, and drains the queue when it ends.
+      const scope = resultUserScope || undefined;
+      const ours = !payload.lateDelivery || (await getSlotOwner(resultConversationId, resultAgentSlug, scope))?.sessionId === sessionId;
+      const token = ours ? undefined : await tryAcquireSlot(resultConversationId, resultAgentSlug, scope);
+      if (token !== null) await drainNextQueued(resultConversationId, resultAgentSlug, token, scope).catch(() => {});
     }
     scheduleAgentRunQueueDrain();
   }

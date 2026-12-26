@@ -169,6 +169,7 @@ export async function resumeLocalHarnessRunForAction(args: {
       triggerSource: "chat",
       task,
       conversationId: envelope.conversationId,
+      callbackUrl: resumeCallbackUrl(run.callbackUrl, placeholderId),
     })
     .catch((err: unknown) => log.warn(`[local-harness] AgentRun.start failed for the resumed run: ${err instanceof Error ? err.message : String(err)}`));
 

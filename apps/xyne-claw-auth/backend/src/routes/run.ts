@@ -521,6 +521,11 @@ router.post(
     const userId = run?.userId;
     const content = payload.result || (payload.error ? PLATFORM_TEXT.runFailed : "");
     const status = payload.status;
+    // Of two copies one is stored.
+    if (!(await agentRunRepository.takeResult(id, status === "completed" ? "completed" : "failed").catch(() => true))) {
+      log.info(`[sessions] a result of ${id} was already taken; ignoring a repeat`);
+      return;
+    }
     const reasoning = payload.reasoning || undefined;
     const toolsUsed = payload.toolsUsed;
     const attachments = delivered.data.attachments;

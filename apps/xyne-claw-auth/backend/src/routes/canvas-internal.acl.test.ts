@@ -30,7 +30,9 @@ vi.mock("../acl/identity.js", () => ({
   storedRunPrincipal: async (sid: string) =>
     sid === "s-app" ? { kind: "run", userId: "agent", ids: ["agent"], orgId: "org-1", sessionId: sid, agentSlug: "desk" } : undefined,
 }));
-vi.mock("../middleware/require-auth.js", () => ({ requireResultToken: () => (_q: Request, _s: Response, n: NextFunction) => n() }));
+vi.mock("../middleware/require-auth.js", () => ({ requireResultToken: () => (q: Request, s: Response, n: NextFunction) => ((s.locals ??= {})["sid"] = (q.body as { sessionId?: string } | undefined)?.sessionId, n()),
+  resultRun: (s: Response) => ({ sid: s.locals["sid"] as string }),
+}));
 vi.mock("../db.js", () => ({
   prisma: { agentRun: { findUnique: vi.fn(async ({ where }: { where: { sessionId: string } }) => (m.runs.has(where.sessionId) ? { canvasConversationId: m.runs.get(where.sessionId) } : null)) } },
 }));
@@ -69,7 +71,7 @@ beforeEach(() => {
 describe("POST /internal/desk-canvas/callback/:canvasId", () => {
   it("lets the run generating the canvas fill it", async () => {
     expect((await call(deskCanvasCallbackRouter, "/callback/:canvasId", runOf("s-1"), { params: { canvasId: "cv-1" }, query: { runId: "r-1" }, body: { sessionId: "s-1", result: "# done" } })).status).toBe(200);
-    expect(m.fill).toHaveBeenCalledWith("cv-1", { sessionId: "s-1", result: "# done" }, "r-1");
+    expect(m.fill).toHaveBeenCalledWith("s-1", "cv-1", { sessionId: "s-1", result: "# done" }, "r-1");
   });
 
   it("refuses another run, or the runtime with no run, and fills nothing", async () => {

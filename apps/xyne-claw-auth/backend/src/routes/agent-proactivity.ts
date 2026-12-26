@@ -245,6 +245,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
         conversationId: runConversationId,
         channelId,
         workspaceId,
+        ...dispatched.delivery,
       })
       .catch((err: unknown) => log.warn(`[proactivity] AgentRun.start failed: ${err instanceof Error ? err.message : err}`));
   });

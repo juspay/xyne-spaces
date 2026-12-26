@@ -7,6 +7,7 @@ const db = vi.hoisted(() => ({ row: undefined as Record<string, unknown> | undef
 function matches(row: Record<string, any>, where: Record<string, any>): boolean {
   return Object.entries(where).every(([key, want]) => {
     if (key === "OR") return (want as Array<Record<string, any>>).some((w) => matches(row, w));
+    if (want && typeof want === "object" && "not" in want) return row[key] !== want.not;
     if (want && typeof want === "object" && "lt" in want) return row[key] !== null && row[key] < want.lt;
     return row[key] === want;
   });
@@ -54,6 +55,17 @@ describe("agentRunRepository.takeResult", () => {
     expect(await take("completed")).toBe(false);
     row({ status: "completed", resultStatus: "completed", resultTakenAt: old });
     expect(await take("completed")).toBe(false);
+  });
+
+  it("does not take a copy of what a pod of the previous version completed", async () => {
+    row({ status: "completed" });
+    expect([await take("completed"), await take("failed")]).toEqual([false, false]);
+  });
+
+  it("ends only a run that is still running", async () => {
+    await agentRunRepository.endIfRunning("s1", "completed", "hi");
+    await agentRunRepository.endIfRunning("s1", "cancelled");
+    expect(db.row).toMatchObject({ status: "completed", result: "hi" });
   });
 
   it("takes the result of a run without a row", async () => {

@@ -2083,7 +2083,8 @@ router.post(
     // create in the fallback to keep the assistant id stable.
     const persistedAttachments: PersistedAttachment[] = result.persistedAttachments ?? [];
     if (!result.persisted) {
-      await chatMessageRepository.update(assistantMsg.id, { content: result.content, status: result.status });
+      // Not over an answer that was stored meanwhile.
+      await chatMessageRepository.finishRunning(assistantMsg.id, { content: result.content, status: result.status });
     }
 
     // Send final result and close. pendingActions flow through so the chat UI

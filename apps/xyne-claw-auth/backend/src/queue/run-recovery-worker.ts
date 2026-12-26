@@ -188,7 +188,8 @@ let worker: Worker<RunRecoveryJobData> | undefined;
  * already-completed, side-effecting work again, so deliverFinished gives its result instead
  * (the 2026-06-11 "completed sessions re-ran on restart" incident).
  */
-const finishedRun = (state: RunRecoveryState): Promise<SavedResult | null> => readSavedResult(recoveryIdempotencyKey(state));
+const finishedRun = (state: RunRecoveryState): Promise<SavedResult | null> =>
+  readSavedResult(recoveryIdempotencyKey(state)).catch(() => null);
 
 function stateKey(rootSessionId: string): string {
   return `${RECOVERY_PREFIX}${rootSessionId}`;
