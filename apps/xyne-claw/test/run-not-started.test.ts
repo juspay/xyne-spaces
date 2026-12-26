@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useRuntimeTestKey } from "./runtime-test-key.js";
 
@@ -48,6 +49,10 @@ describe("a run that gets no claim ticket", () => {
         : reply(500));
     expect(await run()).toBe("failed");
     expect(callsTo("/v1/runs/claim")).toBe(1);
+    // The claim carries no run proof: its service assertion names the body.
+    const [, init] = m.internalFetch.mock.calls.find(([url]) => String(url).endsWith("/v1/runs/claim"))!;
+    const claims = JSON.parse(Buffer.from(init.headers["x-service-assertion"].split(".")[1], "base64url").toString());
+    expect(claims).toMatchObject({ aud: "xyne-claw-data-plane", htu: "/v1/runs/claim", bh: createHash("sha256").update(init.body).digest("base64url") });
     expect(answers()).toEqual([expect.objectContaining({ status: "failed" })]);
   });
 

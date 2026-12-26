@@ -3,11 +3,11 @@
  * and checks every signature; claw-auth only says who the user is and relays what their browser
  * produced (a WebAuthn credential or assertion, Spaces' vouch for a first passkey), unread.
  *
- *   POST /devices/challenge { purpose: "register" | "approve" | "admin" | "org-admin" | "agent-grant"
- *                             | "llm-endpoint" | "add-passkey" | "remove-passkey" | "passkeys-reset"
+ *   POST /devices/challenge { purpose: "register" | "approve" | "admin" | "org-admin" | "org-address"
+ *                             | "agent-grant" | "llm-endpoint" | "add-passkey" | "remove-passkey" | "passkeys-reset"
  *                             | "revoke" | "delegate" | "delegate-connection", devicePublicKey?, label?, action?,
- *                             target?, agent?, grants?, origin?, passkey?, delegation? }  ("admin":
- *                             lib/admin-passkey.ts; the admin route that needs it, not the browser,
+ *                             target?, agent?, grants?, origin?, passkey?, delegation? }  ("admin" and
+ *                             "org-address": lib/admin-passkey.ts; the admin route that needs it, not the browser,
  *                             confirms it. "org-admin" and "agent-grant": confirmed by admins-change
  *                             (or push-allowed-change) and agent-grants-change)
  *   POST /devices/register  { challenge, credential, name?, spacesVouch | approval }: a first passkey
@@ -99,7 +99,7 @@ const Delegation = z.record(z.string().max(32), z.union([z.string().max(256), z.
 const Proof = { challenge: b64, assertion: Assertion };
 const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   challenge: z.object({
-    purpose: z.enum(["register", "approve", "admin", "org-admin", "agent-grant", "llm-endpoint", "add-passkey", "remove-passkey", "passkeys-reset", "revoke", "delegate", "delegate-connection"]),
+    purpose: z.enum(["register", "approve", "admin", "org-admin", "org-address", "agent-grant", "llm-endpoint", "add-passkey", "remove-passkey", "passkeys-reset", "revoke", "delegate", "delegate-connection"]),
     devicePublicKey: b64.optional(),
     label: str,
     action: z.string().regex(/^[a-z-]{1,64}$/).optional(),

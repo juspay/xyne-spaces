@@ -4,7 +4,8 @@
  * `opensInChat`, withChatLink) all use this rule.
  */
 import { describe, expect, it } from "vitest";
-import { conversationKind, isChatConversation, isSpacesThreadId, withChatLink } from "./conversation-kind.js";
+import { agentRunConversationId } from "./agent-owned-run.js";
+import { conversationKind, isChatConversation, isSpacesThreadId, proactivityConversationId, withChatLink } from "./conversation-kind.js";
 
 const CHATS = [
   "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e5f",
@@ -64,5 +65,13 @@ describe("conversationKind", () => {
     expect(conversationKind("agent-0f3c")).toBe("agent");
     expect(conversationKind(CHATS[2]!)).toBe("thread");
     for (const id of ["daily_brief_u1", "desk-canvas-cv1", "thread-1", "conv-1"]) expect(conversationKind(id)).toBe("other");
+  });
+});
+
+// Spaces' note for an agent's own run names these ids; its claw/events.test.ts pins the same two.
+describe("the conversations Spaces computes too", () => {
+  it("are an automation run's, from its session id, and an episode's drafts', from its id and the agent", () => {
+    expect(agentRunConversationId("exec-1:step_0")).toBe("automation-ae936d429a82f2ba2d254f504e0f7d24");
+    expect(proactivityConversationId("ep-1", "helper")).toBe("proactivity_ep-1_helper");
   });
 });

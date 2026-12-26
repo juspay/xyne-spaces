@@ -164,6 +164,8 @@ export interface AdminMcpServerSummary {
 
 export interface McpPublishRequest {
   id: string;
+  /** The Claw org the connector belongs to. */
+  orgId: string;
   name: string;
   type: string;
   description: string | null;

@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from 'crypto';
+import { createHash, generateKeyPairSync } from 'crypto';
 
 const spaces = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const dataPlane = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
@@ -10,6 +10,8 @@ const mockConfig = {
     servicePublicKeys: '',
     dataPlanePublicKeys: JSON.stringify({ 'data-plane-1': dataPlane.publicKey.export({ type: 'spki', format: 'pem' }).toString() }),
     authUrl: 'http://claw-auth.internal:3003/',
+    callbackUrl: 'http://spaces/',
+    clawAuthCallbackUrlAutomation: 'http://claw-auth.internal:3003/claw/api/v1/webhook/result',
   },
   digitalTwinAppEmail: 'twin@app.example',
 };
@@ -19,9 +21,31 @@ jest.mock('@xyne/shared', () => ({ UserType: { AGENT: 'AGENT' }, UserStatus: { A
 jest.mock('@/utils/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }));
 jest.mock('@/database/client', () => ({ db: { user: { findFirst: (args: unknown) => mockTwin(args) } } }));
 jest.mock('@/database/tenant/context', () => ({ runAsSystem: (fn: () => unknown) => fn() }));
+jest.mock('@/bypassAcl/workspace/claw', () => ({ findAgentBotInstall: async (install: object) => install }));
+jest.mock('./agentApps', () => ({ findAgentInstall: async (appId: string, workspaceId: string) => ({ appId, installedAppId: 'iid1', botUserId: 'bot1', workspaceId }) }));
+jest.mock('./workspaceFacts', () => ({ workspaceQuery: async (workspaceId: string) => `workspaceId=${workspaceId}`, isWorkspaceUnmapped: async () => false }));
+jest.mock('@/apps/core/eventSubscriptionUtils', () => ({}));
+jest.mock('@/apps/core/flowToken', () => ({}));
+jest.mock('@/services/accessTokenService', () => ({}));
+jest.mock('@/services/clawUserToken', () => ({}));
+jest.mock('@/services/encryptionService', () => ({}));
+jest.mock('@/services/redisService', () => ({}));
+jest.mock('@/services/llm/unreadablePrompt', () => ({ holdsUnreadable: () => false, unreadableTextValue: async (parts: string[]) => parts.join('') }));
+jest.mock('@/services/encryption/unreadableBuilder', () => ({}));
+jest.mock('@/services/encryption/egress', () => ({
+  ...jest.requireActual<object>('@/services/encryption/egress'),
+  isEgressGatewayOn: () => false,
+  sendExternal: async ({ direct, body }: { direct: { url: string }; body: unknown }) => {
+    const res = await fetch(direct.url, { method: 'POST', body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  },
+}));
 jest.mock('./runApproval', () => ({ runApprovalFor: jest.fn(async () => undefined) }));
 
 import { UnreadableString } from '@xyne/spec';
+import { clawClient } from '@/automations/services/claw-client';
+import { runS2SClawAgent } from '@/services/clawAgentService';
+import { requestDraft } from '@/services/proactivity/dispatch';
 import { signEs256, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
 import { personBotNote, readBotNote } from './botNote';
 import { agentEventUrl, agentFlowActionUrl, bodyHash, dispatchAgentEvent, mintEventToken, mintOwnRunToken, postAgentFlowAction } from './events';
@@ -57,6 +81,34 @@ describe('claw events', () => {
     expect(a).toMatchObject({ app: 'app1', ws: 'ws1' });
     expect(Number(a.exp) - Number(a.iat)).toBe(86_400);
     expect(a.jti).not.toBe(b.jti);
+  });
+
+  it("the note for an agent's own run names the conversation claw-auth starts it in", async () => {
+    const posted: Array<Record<string, unknown>> = [];
+    const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      if (init?.method === 'POST') posted.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      const agents = [{ slug: 'helper', enabled: true, spacesAppId: 'app1', spacesAppUserId: 'bot1' }];
+      return Response.json(String(url).includes('/agents/installed') ? { success: true, data: agents } : { success: true, sessionId: 's' });
+    });
+    const run = { sessionId: 'exec-1:step_0', agentSlug: 'helper', workspaceId: 'ws1', task: 't', callbackUrl: 'http://spaces/cb' };
+    await clawClient.runAgentForAutomation(run);
+    await runS2SClawAgent({ ...run, userId: 'u1' } as never);
+    await runS2SClawAgent({ ...run, sessionId: undefined, userId: 'u1' } as never);
+    await requestDraft({
+      episodeId: 'ep-1', workspaceId: 'ws1', channelId: 'c1', conversationId: 'thread-1', agent: { slug: 'helper', userId: 'bot1', name: 'Helper', description: '' },
+      snapshot: { asked: [{ label: 'a', text: 'why?' }] }, answer: ['a'], why: '', context: {},
+    } as never);
+    fetchMock.mockRestore();
+
+    const conv = (body: Record<string, unknown>) => {
+      const v = verifyEs256(String(body.clawRunAgent), spacesPublicKey, { issuer: 'xyne-spaces', audience: 'xyne-claw-data-plane', typ: 'claw-own-run+jwt', maxLifetimeSeconds: 86_400 });
+      return typeof v === 'string' ? v : v.payload.conv;
+    };
+    // claw-auth's lib/conversation-kind.test.ts pins the same two ids.
+    const automation = 'automation-ae936d429a82f2ba2d254f504e0f7d24';
+    const generated = `automation-${createHash('sha256').update(String(posted[2]!.sessionId)).digest('hex').slice(0, 32)}`;
+    expect(posted.map(conv)).toEqual([automation, automation, generated, 'proactivity_ep-1_helper']);
+    expect(conv({ clawRunAgent: mintOwnRunToken(agent) })).toBeUndefined();
   });
 
   it('targets the fixed claw-auth agent endpoint', () => {

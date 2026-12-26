@@ -84,7 +84,7 @@ const Challenge = z.object({ challenge: z.string(), nonce: z.string().optional()
  * action that claw-auth put in the request makes another challenge, so Touch ID never signs it.
  */
 type BoundPurpose =
-  | "approve" | "admin" | "org-admin" | "agent-grant" | "llm-endpoint"
+  | "approve" | "admin" | "org-admin" | "org-address" | "agent-grant" | "llm-endpoint"
   | "add-passkey" | "remove-passkey" | "passkeys-reset" | "revoke" | "delegate" | "delegate-connection";
 
 export async function boundChallenge(purpose: BoundPurpose, approved: string[], nonce: string): Promise<string> {
@@ -441,9 +441,10 @@ async function passkeyProof(api: DeviceApi, user: User, vouch: SpacesVouch | nul
  * which checks it and uses it once. Call from a click.
  */
 async function adminPasskey(api: DeviceApi, user: User, vouch: SpacesVouch, action: string, target: string): Promise<string> {
-  const proof = await passkeyProof(api, user, vouch, "admin", { action, target }, [action, target]);
-  return b64url(enc.encode(JSON.stringify(proof)));
+  return passkeyHeader(await passkeyProof(api, user, vouch, "admin", { action, target }, [action, target]));
 }
+
+const passkeyHeader = (proof: PasskeyProof) => b64url(enc.encode(JSON.stringify(proof)));
 
 /** Someone else's connection (`agent:<id>`, `global`, `subagent:<id>`) on a server, for an agent. */
 export type AgentGrant = { server: string; credential: string };
@@ -487,6 +488,14 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
     list: () => api("list", {}, DeviceList),
     /** The `x-claw-admin-passkey` header value for one admin action on one target. */
     adminPasskey: (user: User, action: string, target: string) => adminPasskey(api, user, vouch, action, target),
+    /**
+     * That header's value for approving where one of the connectors of `org`, the user's org, goes
+     * (`target`: `<serverType> <origin>`). The passkey signs `org`, the action and `target`.
+     */
+    connectorAddressPasskey: async (user: User, org: string, target: string) => {
+      const action = "mcp-connector-approve";
+      return passkeyHeader(await passkeyProof(api, user, vouch, "org-address", { action, target }, [org, action, target]));
+    },
     /** Grants of others' credentials in the user's org, or only `agentId`'s. */
     agentGrants: (agentId?: string) => api("agent-grants", agentId ? { agent: agentId } : {}, AgentGrantList),
     /**
