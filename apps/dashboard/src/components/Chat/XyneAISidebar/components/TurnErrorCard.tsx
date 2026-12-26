@@ -22,10 +22,13 @@ export function TurnErrorCard({
   errorInfo,
   className,
   onApproveAndResend,
+  approveLabel,
 }: {
   errorInfo: NonNullable<Message['errorInfo']>;
   className?: string;
   onApproveAndResend?: (() => Promise<void>) | undefined;
+  /** The approve button's text, when nothing is sent after it. */
+  approveLabel?: string;
 }): ReactElement {
   return (
     <div
@@ -46,7 +49,10 @@ export function TurnErrorCard({
             <div className='mt-1 text-[11px] text-muted-foreground/80'>{errorInfo.helpText}</div>
           )}
           {errorInfo.code === 'CLAW_DEVICE_REQUIRED' && onApproveAndResend ? (
-            <ClawDeviceApproval onApproved={onApproveAndResend} />
+            <ClawDeviceApproval
+              onApproved={onApproveAndResend}
+              {...(approveLabel ? { label: approveLabel } : {})}
+            />
           ) : errorInfo.code === 'CLAW_DEVICE_REQUIRED' ? (
             <ClawDeviceApproval label={`Approve this ${THIS}`} onApproved={reloadChat} />
           ) : errorInfo.code === 'REFRESH_REQUIRED' ? (

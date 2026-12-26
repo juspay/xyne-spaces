@@ -32,7 +32,7 @@ import {
   widgetErrorContent,
   type AssistantPart,
 } from "../lib/chat-run-record.js";
-import { isDirectChatConversation } from "../lib/conversation-kind.js";
+import { conversationKind, isDirectChatConversation } from "../lib/conversation-kind.js";
 import { NOTE_TEXT_MAX_CHARS, NOTE_TURNS_MAX, noteParentId, noteTurnsOf, replyRunning } from "../lib/chat-notes.js";
 import {
   agentFacets,
@@ -72,7 +72,7 @@ import { decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
 import { KNOWN_PROVIDERS, buildProviderConfig, type ProviderConfig, agentDefaultSpeed, providerConfigForSpeed, applyFastModeModels } from "../lib/agent-provider-config.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
-import { textShouldBeSealed, turnRunsOnDevice } from "../lib/turn-text.js";
+import { taskIntakeFor, textShouldBeSealed, turnRunsOnDevice } from "../lib/turn-text.js";
 import { dispatchLocalHarnessRun, isLocalHarnessProvider, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
 
 import { planServerContinuation } from "../lib/local-harness-continuation.js";
@@ -308,8 +308,8 @@ import {
 import { revealAnswerBody } from "../lib/reveal-answer.js";
 import { z } from "zod";
 import { browserRunFromRequest, DeviceSignature, isSealedText, PLAIN_TASK_REQUIRED, PLATFORM_TEXT, REFRESH_REQUIRED, sealedTaskFromBody, TransitKey, type BrowserRun } from "../lib/transit.js";
-import { citationTokensOf, credentialIntakeKey, DataPlaneError, heldOwnerOfRun, openForBrowser, sealHeld, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
-import { encryptionTransferToken, runEncryptionScopeToken, runScopeOwner } from "../lib/encryption-scope-token.js";
+import { citationTokensOf, DataPlaneError, heldOwnerOfRun, openForBrowser, sealHeld, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
+import { encryptionTransferToken, runEncryptionScopeToken } from "../lib/encryption-scope-token.js";
 import { inRootContext } from "../lib/root-context.js";
 
 interface PersistedAttachment {
@@ -2584,7 +2584,7 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
   let persisted: { messageId: string; persistedAttachments: PersistedAttachment[] } | null = null;
   if (userId && callbackOrgId) {
     try {
-      const agent = await agentRepository.findBySlugVisibleTo(slug, callbackOrgId, userId);
+      const agent = await conversationAgent(slug, callbackOrgId, userId, convId);
       if (!agent) {
         log.warn(`[agent-chat/result] agent org-scoped miss slug=${slug} orgId=${callbackOrgId ?? "none"} userId=${userId ?? "none"} sessionId=${convId}`);
         throw new Error("Agent not found"); // caught below: the SSE pod falls back
@@ -2907,10 +2907,7 @@ router.get("/:slug/task-intake", guard({ who: ["user"], params: { slug: agentAcl
       res.json({ success: true, data: { plainOnly: true } });
       return;
     }
-    // The user as start-run resolves them, so the box opens for the run's token.
-    const owner = runScopeOwner({ id: agent.id, orgId: agent.orgId }, await resolveCanonicalUserIdOrSelf(userId));
-    const { keyId, publicKey } = await credentialIntakeKey();
-    res.json({ success: true, data: { keyId, publicKey, org: owner.orgId, user: owner.userId, agent: owner.agentId } });
+    res.json({ success: true, data: await taskIntakeFor(agent, userId) });
   } catch (err) {
     log.warn(`[agent-chat/task-intake] ${req.params.slug}: ${errMsg(err)}`);
     const unavailable = err instanceof DataPlaneError && err.status === 503;
@@ -2930,6 +2927,16 @@ const OpenBody = z.object({
 });
 
 /**
+ * The agent of `userId`'s own conversation. An app's run may be with any agent of the org for an
+ * agent admin (routes/artifact-app-agents.ts listReachableAgents): the same rule holds after it.
+ */
+async function conversationAgent(slug: string, orgId: string | undefined, userId: string, convId: string) {
+  const agent = await agentRepository.findBySlugVisibleTo(slug, orgId, userId);
+  if (agent || conversationKind(convId) !== "app" || !(await isAgentAdmin(userId, orgId))) return agent;
+  return agentRepository.findBySlug(slug, orgId);
+}
+
+/**
  * References of the requester's conversation with `slug`, opened at the data plane and sealed to `key`,
  * with the user's device signature over them. Null for a conversation they have no messages in,
  * unless the agent owns it (its editors may open it: the route's guard checked the edit right).
@@ -2945,7 +2952,7 @@ async function openConversation(
   const person = personInOrg(req);
   const agentOwned = !mine && !!person && (await conversation.agentOwned(person.orgId, slug, baseConversationId(convId) ?? convId));
   // Once per request: a list's chats share the agent and the user.
-  const agent = mine || agentOwned ? await memoized(`openAgent:${slug}`, () => agentRepository.findBySlugVisibleTo(slug, getOrgId(req), userId)) : null;
+  const agent = mine || agentOwned ? await memoized(`openAgent:${conversationKind(convId)}:${slug}`, () => conversationAgent(slug, getOrgId(req), userId, convId)) : null;
   if (!agent?.orgId) return null;
   // The owner the conversation's runs sealed under (lib/start-run.ts resolves the user the same way).
   const clawUserId = await memoized(`openUser:${userId}`, () => resolveCanonicalUserIdOrSelf(userId));

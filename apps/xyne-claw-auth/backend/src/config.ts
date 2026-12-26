@@ -306,7 +306,7 @@ export const CONFIG = {
   // watchdog fires on the same cadence, so every recovery retry lands inside a
   // still-locked window and burns through maxRetries before the original run
   // releases (incident 2026-06-09 euler-doctor session dea1f67c).
-  runRecoveryTimeoutMs: Number(process.env["RUN_RECOVERY_TIMEOUT_MS"] ?? 1_200_000),
+  runRecoveryTimeoutMs: Number(process.env["RUN_RECOVERY_TIMEOUT_MS"]) || 1_200_000,
   runRecoveryBackoffMs: Number(process.env["RUN_RECOVERY_BACKOFF_MS"] ?? 30000),
   /** Poll cadence for a WRITE sandbox to free up. The agent-sandbox operator
    *  keeps reconciling the (still-alive) SandboxClaim and the kata node pool may

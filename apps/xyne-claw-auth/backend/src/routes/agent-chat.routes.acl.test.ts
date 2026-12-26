@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * the testkit): "helper" is anyone's in org 1.
  */
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, clones: [] as unknown[] }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, clones: [] as unknown[], admin: false }));
 
 vi.hoisted(async () => {
   const { randomBytes: bytes } = await import("node:crypto");
@@ -21,7 +21,7 @@ vi.mock("../lib/conversation-access.js", () => ({
 }));
 vi.mock("../acl/policies/agent.js", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../acl/policies/agent.js")>();
-  const helper = async (p: { orgId?: string }, slug: string) => p.orgId === "org-1" && slug === "helper";
+  const helper = async (p: { orgId?: string }, slug: string) => p.orgId === "org-1" && (slug === "helper" || (slug === "private" && state.admin));
   // invoke passes with the agent's row, which the new-chat handler runs.
   const invoke = async (p: { orgId?: string }, slug: string) => (await helper(p, slug)) && { ok: true as const, value: { id: "ag-1", slug, orgId: "org-1", config: {} } };
   // seen passes with the row; the person sees "helper" by an alias only (user-a's Spaces id).
@@ -37,6 +37,15 @@ vi.mock("./lib/branching.js", async (importOriginal) => ({
 vi.mock("../lib/sdlc-repository-context.js", () => ({
   resolveSdlcRepositoryForUser: vi.fn(async () => ({ ok: false, status: 418, error: "stop here" })),
 }));
+// "private" is an agent user-a neither owns nor shares.
+vi.mock("../repositories/agentRepository.js", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../repositories/agentRepository.js")>();
+  return { ...orig, agentRepository: { ...orig.agentRepository, findBySlugVisibleTo: async () => null } };
+});
+vi.mock("../middleware/agent-acl.js", async (importOriginal) => ({ ...(await importOriginal<object>()), isAgentAdmin: async () => state.admin }));
+vi.mock("../lib/users-jit.js", async (importOriginal) => ({ ...(await importOriginal<object>()), resolveCanonicalUserIdOrSelf: async (id: string) => id }));
+vi.mock("../lib/encryption-scope-token.js", async (importOriginal) => ({ ...(await importOriginal<object>()), runEncryptionScopeToken: (scope: { agentId: string }) => `scope-${scope.agentId}` }));
+vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), openForBrowser: async (scope: string) => ({ scope }) }));
 vi.mock("../db.js", async () => {
   const { memoryDb } = await import("../acl/memory-db.testkit.js");
   const db = memoryDb(new Proxy({}, {
@@ -85,6 +94,7 @@ const owners = () => (state.tables["Conversation"] ?? []).map((c) => `${String(c
 const NOT_FOUND = { status: 404, body: { success: false, error: "Not found" } };
 
 beforeEach(() => {
+  state.admin = false;
   state.tables = {
     Conversation: [{ id: "chat-a", ownerUserId: "user-a", orgId: "org-1", kind: "direct" }],
     ChatMessage: [{ id: "m-1", conversationId: "chat-a", agentSlug: "helper", userId: "user-a", orgId: "org-1", role: "user", content: "mine", status: "completed" }],
@@ -110,6 +120,28 @@ describe("another member against a person's conversation", () => {
     expect(await call(B, method, url, body)).toEqual(NOT_FOUND);
     expect(owners()).toEqual(["chat-a:user-a"]);
     expect(state.tables["ChatMessage"]).toHaveLength(1);
+  });
+});
+
+describe("opening an app's run", () => {
+  const body = { refs: [`r_${"a".repeat(24)}`], key: { id: "k1", publicKey: "A".repeat(87) } };
+  const APP = "app_x_1_default";
+  beforeEach(() => {
+    const own = { ownerUserId: "user-a", orgId: "org-1" };
+    state.tables["Agent"] = [{ id: "ag-2", slug: "private", orgId: "org-1" }];
+    state.tables["Conversation"]!.push({ ...own, id: APP, kind: "app" }, { ...own, id: "chat-p", kind: "direct" });
+    for (const id of [APP, "chat-p"]) state.tables["ChatMessage"]!.push({ id: `m-${id}`, conversationId: id, agentSlug: "private", userId: "user-a", orgId: "org-1", role: "user", content: "", status: "completed" });
+  });
+
+  it("lets an agent admin open their own app's run with the agent it was started with", async () => {
+    state.admin = true;
+    expect(await call(A, "POST", `/private/chat/${APP}/open`, body)).toMatchObject({ status: 200, body: { data: { scope: "scope-ag-2" } } });
+    expect((await call(B, "POST", `/private/chat/${APP}/open`, body)).status).toBe(404);
+    expect((await call(A, "POST", "/private/chat/chat-p/open", body)).status).toBe(404);
+  });
+
+  it("refuses the same person once they aren't an agent admin", async () => {
+    expect((await call(A, "POST", `/private/chat/${APP}/open`, body)).status).toBe(404);
   });
 });
 

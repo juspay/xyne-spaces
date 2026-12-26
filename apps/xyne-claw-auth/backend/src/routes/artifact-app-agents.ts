@@ -19,6 +19,11 @@
  *    (lib/callback-binding.ts) because a callback may land on a pod that never held the SSE — a dispatch
  *    with no SSE consumer at all is just the limiting case of that.
  *
+ *  - **The prompt comes sealed.** The browser asks GET /intake which agent and conversation the
+ *    run is for and the key to seal to, then sends POST /runs the sealed prompt with its device
+ *    signature and transit key, as a chat turn does (lib/transit.ts). Rows hold markers, which
+ *    the viewer's browser opens; the answer is never opened here.
+ *
  *  - **Resync needs no client state.** The conversation id is a pure function of
  *    (app, viewer, runKey), so a reopened app finds work it started an hour ago
  *    by asking for that key, and attaches to the existing /live stream.
@@ -43,10 +48,15 @@ import { visibleAgentWhereForRunningUser } from "../lib/callable-agent-resolver.
 import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
 import { resolveFastMode } from "../lib/fast-mode.js";
 import { agentRunRepository, chatMessageRepository, chatAttachmentRepository } from "../repositories/index.js";
-import { bindRun } from "../lib/callback-binding.js";
-import { mintChatSessionId } from "../lib/chat-run-record.js";
-import { revealForDelivery } from "../lib/reveal-answer.js";
-import { citationTokensOf } from "../lib/data-plane.js";
+import { bindRun, unbindRun } from "../lib/callback-binding.js";
+import { discardChatRun, failChatRun, mintChatSessionId, recordRunTask } from "../lib/chat-run-record.js";
+import { lostSessions, ownedSessions } from "../lib/agent-run-health.js";
+import { publishLiveEvent } from "../lib/live-conversation-bus.js";
+import { citationTokensOf, DataPlaneError } from "../lib/data-plane.js";
+import { RUN_APPROVAL_REQUIRED } from "../lib/approval-retry.js";
+import { browserRunFromRequest, PLATFORM_TEXT, REFRESH_REQUIRED, sealedTaskFromBody, sealedTurnMessage, type BrowserRun } from "../lib/transit.js";
+import { taskIntakeFor } from "../lib/turn-text.js";
+import { errMsg } from "../lib/errors.js";
 import { guard } from "../acl/guard.js";
 import * as org from "../acl/policies/org.js";
 import * as artifactApp from "../acl/policies/artifact-app.js";
@@ -61,7 +71,8 @@ export const artifactAppAgentsRouter: Router = Router();
 
 const VISIBILITY_WORKSPACE = "WORKSPACE";
 
-const MAX_PROMPT_CHARS = 8000;
+/** The longest box a prompt makes: 8000 characters (the dashboard's limit) of at most 3 UTF-8 bytes, with the IV and tag, as base64url. */
+const MAX_SEALED_PROMPT = Math.ceil(((8000 * 3 + 28) * 4) / 3);
 const RUN_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Runs a viewer may start per hour, across every app. Cost guard, not a
@@ -74,19 +85,19 @@ const RATE_WINDOW_SECONDS = 3600;
  *  session lock. */
 const ACTIVE_STATUSES = ["pending", "running"];
 
-/** How long a run may sit with no session id before we call the dispatch dead. */
+/** How long a run may sit "pending" before we call the dispatch dead. */
 const STALE_DISPATCH_MS = 2 * 60 * 1000;
 
 /**
- * How long a run may claim to be "running" before we stop believing it.
- *
- * A run's terminal status arrives on a callback. If that callback never lands —
- * pod restart mid-run, a crash, a dropped request — the row stays "running"
- * forever and, without this, its key would be permanently unusable with no way
- * out but a manual DB edit. Reuses the horizon the run-recovery worker already
- * treats a run as lost at, so the two agree.
+ * How long a row whose run has no `AgentRun` may claim to be "running". With one, the run is
+ * lost by the monitor's rule (lib/agent-run-health.ts lostSessions): a run may take hours.
  */
-const STUCK_RUN_MS = CONFIG.runRecoveryTimeoutMs;
+const UNRECORDED_RUN_MS = CONFIG.runRecoveryTimeoutMs;
+
+/** Holds the time between finding a thread free and writing its row; expires if the pod dies. */
+const START_LOCK_MS = 30_000;
+const START_LOCK_POLL_MS = 100;
+const RELEASE_LOCK = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`;
 
 /**
  * Conversation id for a run. Stable per (app, viewer, key) so repeat runs
@@ -102,10 +113,10 @@ function conversationIdFor(ownerKey: string, userId: string, runKey: string): st
   return `app_${ownerKey}_${who}_${runKey}`;
 }
 
-const runBody = z.object({
+/** Which run: the app, the agent asked for and the thread. The prompt comes beside it, sealed. */
+const runTarget = z.object({
   appId: z.string().min(1).optional(),
   attachmentId: z.string().min(1).optional(),
-  prompt: z.string().trim().min(1).max(MAX_PROMPT_CHARS),
   agentSlug: z.string().trim().min(1).optional(),
   key: z.string().trim().regex(RUN_KEY_RE).optional(),
 });
@@ -119,17 +130,46 @@ function badRequest(res: Response, parsed: z.ZodSafeParseError<unknown>): void {
  * whoever's identity the run executes under, and one person hopping between apps
  * is the same spend as one app in a loop. Mirrors routes/cli-auth.ts.
  */
-async function overQuota(userId: string): Promise<boolean> {
+async function takeQuota(userId: string): Promise<{ over: boolean; giveBack: () => Promise<void> }> {
+  // The hour is in the key, so a slot given back is always the hour's it was taken from.
+  const key = `artifact-app-agents:rate:${userId}:${Math.floor(Date.now() / (RATE_WINDOW_SECONDS * 1000))}`;
   try {
     const redis = redisService.getConnection();
-    const key = `artifact-app-agents:rate:${userId}`;
     const count = await redis.incr(key);
-    if (count === 1) await redis.expire(key, RATE_WINDOW_SECONDS);
-    return count > RUNS_PER_HOUR;
+    if (count === 1) await redis.expire(key, 2 * RATE_WINDOW_SECONDS);
+    const giveBack = async (): Promise<void> => {
+      await redis.decr(key).catch((err: unknown) => log.warn(`rate limit not given back for ${userId}: ${errMsg(err)}`));
+    };
+    const over = count > RUNS_PER_HOUR;
+    // A start over the limit takes no slot.
+    if (over) await giveBack();
+    return { over, giveBack };
   } catch (err) {
     // Redis down must not take the feature down; the other limits still hold.
     log.warn(`rate limit check failed for ${userId}: ${String(err)}`);
-    return false;
+    return { over: false, giveBack: async () => undefined };
+  }
+}
+
+/** One start at a time per thread, across pods, so a second one sees the first one's row; `busy` when the first doesn't end. */
+async function withStartLock<T>(conversationId: string, fn: () => Promise<T>, busy: () => T): Promise<T> {
+  const redis = redisService.getConnection();
+  const key = `artifact-app-agents:starting:${conversationId}`;
+  const holder = randomUUID();
+  const until = Date.now() + START_LOCK_MS;
+  try {
+    while ((await redis.set(key, holder, "PX", START_LOCK_MS, "NX")) !== "OK") {
+      if (Date.now() >= until) return busy();
+      await new Promise((resolve) => setTimeout(resolve, START_LOCK_POLL_MS));
+    }
+  } catch (err) {
+    // As for the rate limit: Redis down doesn't stop a start.
+    log.warn(`starting without a lock: ${errMsg(err)}`);
+  }
+  try {
+    return await fn();
+  } finally {
+    await redis.eval(RELEASE_LOCK, 1, key, holder).catch(() => undefined);
   }
 }
 
@@ -282,6 +322,79 @@ artifactAppAgentsRouter.get("/agents", guard({ who: ["user"], check: org.member 
   res.json({ success: true, agents, declared: resolved.ctx.declaredAgents });
 });
 
+type ResolvedRun = {
+  ctx: AppContext;
+  /** The agent the run is for, in the caller's org. */
+  agent: { id: string; slug: string; orgId: string; config: unknown };
+  runKey: string;
+  conversationId: string;
+};
+
+/** The app, agent and conversation a run is for: GET /intake names them and POST /runs starts them, by the same rules. */
+async function resolveRun(
+  req: Request,
+  target: z.output<typeof runTarget>,
+  requesterId: string,
+  orgId: string,
+): Promise<({ ok: true } & ResolvedRun) | { ok: false; status: number; error: string }> {
+  const resolved = await resolveAppContext(target, requesterId, requestWorkspaceHint(req));
+  if (!resolved.ok) return resolved;
+  const { ctx } = resolved;
+
+  // Agent choice: what the caller asked for, else what the app declared first,
+  // else the viewer's first reachable agent. Every branch goes through the same
+  // reachability list, so none of them can widen access.
+  const reachable = await listReachableAgents(requesterId, orgId, ctx.declaredAgents);
+  if (reachable.length === 0) {
+    return {
+      ok: false,
+      status: 403,
+      error: ctx.declaredAgents.length
+        ? "This app uses an agent you do not have access to."
+        : "You do not have access to any agents.",
+    };
+  }
+  const chosen = target.agentSlug ? reachable.find((a) => a.slug === target.agentSlug) : reachable[0];
+  if (!chosen) return { ok: false, status: 403, error: `You do not have access to the agent "${target.agentSlug}".` };
+
+  const agentRow = await prisma.agent.findUnique({
+    where: { orgId_slug: { orgId, slug: chosen.slug } },
+    select: { id: true, config: true, orgId: true },
+  });
+  if (!agentRow) return { ok: false, status: 404, error: "Agent not found" };
+
+  const runKey = target.key ?? "default";
+  return { ok: true, ctx, agent: { ...agentRow, slug: chosen.slug }, runKey, conversationId: conversationIdFor(ctx.ownerKey, requesterId, runKey) };
+}
+
+/**
+ * GET /intake?appId=|attachmentId=&agentSlug=&key= — what the browser seals and signs a run with:
+ * the agent and conversation the run is for, and the data plane's intake key with whose run it is.
+ */
+artifactAppAgentsRouter.get("/intake", guard({ who: ["user"], check: org.member }), async (req: Request, res: Response): Promise<void> => {
+  const requesterId = getRequesterId(req);
+  const orgId = getOrgId(req);
+  if (!requesterId || !orgId) {
+    res.status(401).json({ success: false, error: "Unauthorized" });
+    return;
+  }
+  const parsed = runTarget.safeParse(req.query);
+  if (!parsed.success) return badRequest(res, parsed);
+  const run = await resolveRun(req, parsed.data, requesterId, orgId);
+  if (!run.ok) {
+    res.status(run.status).json({ success: false, error: run.error });
+    return;
+  }
+  try {
+    const intake = await taskIntakeFor(run.agent, requesterId);
+    res.json({ success: true, conversationId: run.conversationId, agentSlug: run.agent.slug, intake });
+  } catch (err) {
+    log.warn(`no intake key for an app run: ${errMsg(err)}`);
+    const unavailable = err instanceof DataPlaneError && err.status === 503;
+    res.status(unavailable ? 503 : 502).json({ success: false, error: "Could not start the agent." });
+  }
+});
+
 /** POST /runs — dispatch a detached run and return its ids immediately. */
 artifactAppAgentsRouter.post("/runs", guard({ who: ["user"], check: org.member }), async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
@@ -291,97 +404,94 @@ artifactAppAgentsRouter.post("/runs", guard({ who: ["user"], check: org.member }
     return;
   }
 
-  const parsed = runBody.safeParse(req.body);
+  // The prompt comes only as the box the browser sealed it in: a page that sends text is out of date.
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  if (body["prompt"] !== undefined || body["sealedTask"] === undefined) {
+    res.status(400).json({ success: false, error: REFRESH_REQUIRED });
+    return;
+  }
+  const turn = sealedTaskFromBody(body, undefined, "prompt");
+  if (!turn.ok) {
+    res.status(400).json({ success: false, error: turn.error });
+    return;
+  }
+  const { sealedTask, command } = turn;
+  if (!sealedTask || sealedTask.sealed.length > MAX_SEALED_PROMPT) {
+    res.status(400).json({ success: false, error: "The prompt is too long." });
+    return;
+  }
+  const parsed = runTarget.safeParse(body);
   if (!parsed.success) return badRequest(res, parsed);
-  const { prompt, agentSlug: requestedSlug } = parsed.data;
-  const runKey = parsed.data.key ?? "default";
+  // The viewer's device approves the run, and its answer goes to that browser's key.
+  const browser: BrowserRun = { ...browserRunFromRequest(req), signed: { sealedTask, ...(command ? { command } : {}) } };
+  if (!browser.deviceSignature || !browser.transitKey) {
+    res.status(403).json({ success: false, error: RUN_APPROVAL_REQUIRED });
+    return;
+  }
 
-  const resolved = await resolveAppContext(parsed.data, requesterId, requestWorkspaceHint(req));
+  const resolved = await resolveRun(req, parsed.data, requesterId, orgId);
   if (!resolved.ok) {
     res.status(resolved.status).json({ success: false, error: resolved.error });
     return;
   }
-  const ctx = resolved.ctx;
+  const { ctx, agent, runKey, conversationId } = resolved;
 
-  // Agent choice: what the caller asked for, else what the app declared first,
-  // else the viewer's first reachable agent. Every branch goes through the same
-  // reachability list, so none of them can widen access.
-  const reachable = await listReachableAgents(requesterId, orgId, ctx.declaredAgents);
-  if (reachable.length === 0) {
-    res.status(403).json({
-      success: false,
-      error: ctx.declaredAgents.length
-        ? "This app uses an agent you do not have access to."
-        : "You do not have access to any agents.",
-    });
-    return;
-  }
-  const chosen = requestedSlug ? reachable.find((a) => a.slug === requestedSlug) : reachable[0];
-  if (!chosen) {
-    res.status(403).json({ success: false, error: `You do not have access to the agent "${requestedSlug}".` });
-    return;
-  }
-
-  const conversationId = conversationIdFor(ctx.ownerKey, requesterId, runKey);
-
-  // One in-flight run per key. Checked before the quota is spent so a user
-  // hammering a busy key does not burn their hourly allowance on refusals.
-  if (await hasActiveRun(conversationId, requesterId)) {
-    // Actionable, because the alternative is a dead end: the caller can always
-    // cancel the in-flight run and start again.
+  // Actionable, because the alternative is a dead end: the caller can always
+  // cancel the in-flight run and start again.
+  const busy = (): null => {
     res.status(409).json({
       success: false,
       error: "This app is already running an agent. Wait for it to finish, or cancel it and try again.",
       code: "run_in_progress",
     });
-    return;
-  }
+    return null;
+  };
+  const claimed = await withStartLock(conversationId, async () => {
+    // One in-flight run per key. Checked before the quota is spent so a user
+    // hammering a busy key does not burn their hourly allowance on refusals.
+    if (await hasActiveRun(conversationId, requesterId)) return busy();
 
-  if (await overQuota(requesterId)) {
-    res.status(429).json({ success: false, error: "You have started too many agent runs recently. Try again later." });
-    return;
-  }
+    const quota = await takeQuota(requesterId);
+    if (quota.over) {
+      res.status(429).json({ success: false, error: "You have started too many agent runs recently. Try again later." });
+      return null;
+    }
 
-  const agentRow = await prisma.agent.findUnique({
-    where: { orgId_slug: { orgId, slug: chosen.slug } },
-    select: { id: true, config: true, orgId: true },
-  });
-  if (!agentRow) {
-    res.status(404).json({ success: false, error: "Agent not found" });
-    return;
-  }
+    // The app's conversation is the person's running it (acl/policies/conversation.ts): never run
+    // into one someone else owns.
+    const runner = personInOrg(req)!;
+    if (!(await claimAtCreation({ ...ownerOf(runner), id: conversationId, kind: "app" }))) {
+      res.status(404).json({ success: false, error: "Not found" });
+      return null;
+    }
 
-  // The app's conversation is the person's running it (acl/policies/conversation.ts): never run
-  // into one someone else owns.
-  const runner = personInOrg(req)!;
-  if (!(await claimAtCreation({ ...ownerOf(runner), id: conversationId, kind: "app" }))) {
-    res.status(404).json({ success: false, error: "Not found" });
-    return;
-  }
-
-  const row = await prisma.artifactAppAgentRun.create({
-    data: {
-      workspaceId: ctx.workspaceId,
-      orgId,
-      ...(ctx.appId ? { appId: ctx.appId } : {}),
-      ...(ctx.attachmentId ? { attachmentId: ctx.attachmentId } : {}),
-      userId: requesterId,
-      runKey,
-      conversationId,
-      agentSlug: chosen.slug,
-      prompt: "",
-      status: "pending",
-    },
-  });
+    const row = await prisma.artifactAppAgentRun.create({
+      data: {
+        workspaceId: ctx.workspaceId,
+        orgId,
+        ...(ctx.appId ? { appId: ctx.appId } : {}),
+        ...(ctx.attachmentId ? { attachmentId: ctx.attachmentId } : {}),
+        userId: requesterId,
+        runKey,
+        conversationId,
+        agentSlug: agent.slug,
+        prompt: "",
+        status: "pending",
+      },
+    });
+    return { quota, row };
+  }, busy);
+  if (!claimed) return;
+  const { quota, row } = claimed;
 
   try {
     const dispatched = await dispatchRun({
       row,
-      agentRow,
+      agentRow: agent,
       userId: requesterId,
-      prompt,
+      browser,
       conversationId,
-      agentSlug: chosen.slug,
+      agentSlug: agent.slug,
       artifactAppId: ctx.appId ?? ctx.attachmentId ?? "",
       runKey,
       workspaceId: ctx.workspaceId,
@@ -393,86 +503,142 @@ artifactAppAgentsRouter.post("/runs", guard({ who: ["user"], check: org.member }
         id: row.id,
         sessionId: dispatched.sessionId,
         conversationId,
-        agentSlug: chosen.slug,
+        agentSlug: agent.slug,
         runKey,
         status: "running",
       },
     });
   } catch (err) {
-    const errorClass = runErrorClass(err instanceof Error ? err.message : String(err));
-    await prisma.artifactAppAgentRun
-      .update({ where: { id: row.id }, data: { status: "failed", error: errorClass } })
-      .catch(() => undefined);
+    const errorClass = runErrorClass(errMsg(err));
     log.error(`dispatch failed appRun=${row.id}: ${errorClass}`);
+    const refused = err instanceof StartRefused;
+    // dispatchRun left nothing of a refused start.
+    if (!refused) {
+      await prisma.artifactAppAgentRun
+        .update({ where: { id: row.id }, data: { status: "failed", error: errorClass } })
+        .catch(() => undefined);
+    }
+    // No callback comes: tell a tab that follows this start, so it reads what became of it.
+    if (CONFIG.liveToolCallsEnabled) {
+      publishLiveEvent(conversationId, { type: "done", conversationId, agentSlug: agent.slug, userId: requesterId, status: "failed", ts: Date.now() });
+    }
+    if (refused) {
+      await quota.giveBack();
+      res.status(err.status).json({ success: false, error: err.message });
+      return;
+    }
     res.status(502).json({ success: false, error: "Could not start the agent." });
   }
 });
 
-async function releaseStuck(id: string, error: string): Promise<void> {
-  await prisma.artifactAppAgentRun
-    .update({ where: { id }, data: { status: "failed", error: runErrorClass(error) } })
-    .catch(() => undefined);
+const isActive = (status: string): boolean => ACTIVE_STATUSES.includes(status);
+
+interface AppRunRow {
+  id: string;
+  sessionId: string | null;
+  conversationId: string;
+  agentSlug: string;
+  runKey: string;
+  prompt: string;
+  status: string;
+  error: string | null;
+  createdAt: Date;
+}
+
+const recordOf = (sessionIds: string[]) =>
+  prisma.agentRun.findMany({
+    where: { sessionId: { in: sessionIds } },
+    select: {
+      sessionId: true,
+      status: true,
+      result: true,
+      error: true,
+      toolInvocations: true,
+      currentToolLabel: true,
+      startedAt: true,
+      completedAt: true,
+      metadata: true,
+    },
+  });
+type RunRecord = Awaited<ReturnType<typeof recordOf>>[number];
+
+/** An app-run row with its run's record, and what the two say together. */
+interface Settled {
+  row: AppRunRow;
+  run: RunRecord | undefined;
+  status: string;
+  error: string | null;
 }
 
 /**
- * Is a run for this key genuinely still going?
- *
- * Our own `status` column is written at dispatch and never again: the run's
- * terminal state is recorded on `AgentRun` by agent-chat's callback, which knows
- * nothing about this table. Trusting our column alone therefore locks a key
- * forever after its first run.
- *
- * `AgentRun` is the source of truth, exactly as it is for the read path, so this
- * resolves against it and writes the settled status back — the row converges
- * instead of drifting further every run.
+ * Our own `status` column is written at dispatch, at a cancel and when a row settles; the run's
+ * terminal state is recorded on `AgentRun` by agent-chat's callback, which knows nothing about
+ * this table. So a finished `AgentRun` wins, with its own error; but a row settled here
+ * (cancelled, released) isn't reopened by an `AgentRun` nobody finished.
  */
-async function hasActiveRun(conversationId: string, userId: string): Promise<boolean> {
-  const candidates = await prisma.artifactAppAgentRun.findMany({
-    where: { conversationId, userId, status: { in: ACTIVE_STATUSES } },
-    select: { id: true, sessionId: true, createdAt: true },
-  });
-  if (candidates.length === 0) return false;
-
-  const sessionIds = candidates.map((c) => c.sessionId).filter((s): s is string => Boolean(s));
-  const runs = sessionIds.length
-    ? await prisma.agentRun.findMany({
-        where: { sessionId: { in: sessionIds } },
-        select: { sessionId: true, status: true },
-      })
-    : [];
-  const statusBySession = new Map(runs.map((r) => [r.sessionId, r.status]));
-
-  let active = false;
-  for (const candidate of candidates) {
-    const settled = candidate.sessionId ? statusBySession.get(candidate.sessionId) : undefined;
-    const ageMs = Date.now() - candidate.createdAt.getTime();
-
-    if (settled && !ACTIVE_STATUSES.includes(settled)) {
-      await prisma.artifactAppAgentRun
-        .update({ where: { id: candidate.id }, data: { status: settled } })
-        .catch(() => undefined);
-      continue;
-    }
-
-    // No session id: dispatch died between our insert and claw accepting it.
-    if (!candidate.sessionId && ageMs > STALE_DISPATCH_MS) {
-      await releaseStuck(candidate.id, "Dispatch did not complete.");
-      continue;
-    }
-
-    // Dispatched, but still claiming to run long past the point a run can be
-    // alive — or with no AgentRun row at all, which means even `start` was lost.
-    // Either way the callback is not coming, so free the key.
-    if (candidate.sessionId && ageMs > STUCK_RUN_MS) {
-      await releaseStuck(candidate.id, "The agent run stopped responding.");
-      log.warn(`released stuck app run ${candidate.id} (session=${candidate.sessionId}, age=${Math.round(ageMs / 1000)}s)`);
-      continue;
-    }
-
-    active = true;
-  }
-  return active;
+function together(row: AppRunRow, run: RunRecord | undefined): Settled {
+  if (run && !isActive(run.status)) return { row, run, status: run.status, error: run.error };
+  return { row, run, status: row.status, error: row.error };
 }
+
+/** Each row's status now, written back when it settled. */
+async function settleAll(rows: AppRunRow[]): Promise<Settled[]> {
+  const sessionIds = rows.flatMap((r) => (r.sessionId ? [r.sessionId] : []));
+  const runs = sessionIds.length ? await recordOf(sessionIds) : [];
+  const bySession = new Map(runs.map((r) => [r.sessionId, r]));
+  const unfinished = (status: string) => rows.flatMap((r) => {
+    const run = r.sessionId && r.status === status ? bySession.get(r.sessionId) : undefined;
+    return run && isActive(run.status) ? [{ ...run, ageMs: Date.now() - r.createdAt.getTime() }] : [];
+  });
+  const lost = await lostSessions(unfinished("running"));
+  // Still "pending" past the dispatch: lost unless a pod holds the run (only our row wasn't written).
+  const undispatched = unfinished("pending").filter((r) => r.ageMs > STALE_DISPATCH_MS).map((r) => r.sessionId);
+  const held = await ownedSessions(undispatched);
+  for (const id of undispatched) if (!held.has(id)) lost.add(id);
+  return Promise.all(rows.map((row) => settle(together(row, row.sessionId ? bySession.get(row.sessionId) : undefined), lost)));
+}
+
+async function settle(now: Settled, lost: Set<string>): Promise<Settled> {
+  const { row, run } = now;
+  if (!isActive(row.status)) return now;
+  // Only while the row is as it was read: a dispatch, a cancel or another reader may have written it since.
+  const write = (data: { status: string; error?: string }) =>
+    prisma.artifactAppAgentRun
+      .updateMany({ where: { id: row.id, status: row.status, sessionId: row.sessionId }, data })
+      .catch((err: unknown) => (log.warn(`app run ${row.id} not settled: ${errMsg(err)}`), { count: 0 }));
+  if (!isActive(now.status)) {
+    await write({ status: now.status });
+    return now;
+  }
+  const ageMs = Date.now() - row.createdAt.getTime();
+  // The run is lost, its dispatch died, or it was never recorded. Either way the callback is not
+  // coming, so free the key.
+  const gone = run ? lost.has(run.sessionId) : ageMs > (row.status === "running" ? UNRECORDED_RUN_MS : STALE_DISPATCH_MS);
+  if (!gone) return now;
+  const error = runErrorClass(row.status === "running" ? "The agent run stopped responding." : "Dispatch did not complete.");
+  const { count } = await write({ status: "failed", error });
+  if (count > 0) log.warn(`released stuck app run ${row.id} (session=${row.sessionId ?? "none"}, age=${Math.round(ageMs / 1000)}s)`);
+  // The result may have come meanwhile: read both again before saying it failed.
+  const fresh = (await prisma.artifactAppAgentRun.findUnique({ where: { id: row.id } })) ?? row;
+  return together(fresh, fresh.sessionId ? (await recordOf([fresh.sessionId]))[0] : undefined);
+}
+
+/** Is a run for this key genuinely still going? */
+async function hasActiveRun(conversationId: string, userId: string): Promise<boolean> {
+  const candidates = await prisma.artifactAppAgentRun.findMany({ where: { conversationId, userId, status: { in: ACTIVE_STATUSES } } });
+  return (await settleAll(candidates)).some((c) => isActive(c.status));
+}
+
+/** Refused before any run, for a reason the browser acts on: `message` is what it is told. */
+class StartRefused extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+/** Approve this browser, or send again (a changed intake key, a box not verified); undefined for any other failure. */
+const refusalText = (error: string | undefined): string | undefined =>
+  error === RUN_APPROVAL_REQUIRED ? error : sealedTurnMessage(error);
 
 /**
  * Fire the run at xyne-claw.
@@ -485,7 +651,8 @@ async function dispatchRun(input: {
   row: { id: string };
   agentRow: { id: string; config: unknown; orgId: string };
   userId: string;
-  prompt: string;
+  /** The sealed prompt, the viewer's device signature and the browser key the answer goes to. */
+  browser: BrowserRun;
   conversationId: string;
   agentSlug: string;
   artifactAppId: string;
@@ -527,11 +694,11 @@ async function dispatchRun(input: {
 
   // The run's session, chosen here so its stream is bound before it starts (lib/callback-binding.ts).
   const sessionId = mintChatSessionId();
-  await bindRun(callbackId, { sid: sessionId, userId: input.userId, orgId: input.agentRow.orgId, conversationId: input.conversationId, agentSlug: input.agentSlug, assistantMessageId: assistantMsg.id });
+  const binding = { sid: sessionId, userId: input.userId, orgId: input.agentRow.orgId, conversationId: input.conversationId, agentSlug: input.agentSlug, assistantMessageId: assistantMsg.id };
   const dispatchPayload = {
     sessionId,
     userId: input.userId,
-    task: input.prompt,
+    task: "",
     agentSlug: input.agentSlug,
     orgId: input.agentRow.orgId,
     conversationId: input.conversationId,
@@ -559,40 +726,62 @@ async function dispatchRun(input: {
     fastMode: fastModeEnabled,
   };
 
-  const body = await runFor(dispatchPayload, {
-    userId: input.userId,
-    onTask: async (marker) => {
-      await Promise.all([
-        chatMessageRepository.update(userMsg.id, { content: marker, status: "completed" }),
-        prisma.artifactAppAgentRun.update({ where: { id: input.row.id }, data: { prompt: marker } }),
-      ]);
-    },
-  });
-  if (!body.ok) {
-    throw new Error(body.error || `HTTP ${body.status}`);
-  }
-
-  await prisma.artifactAppAgentRun.update({
-    where: { id: input.row.id },
-    data: { sessionId: body.sessionId, status: "running" },
-  });
-
-  await agentRunRepository
-    .start({
-      sessionId: body.sessionId,
+  // What finds the run and its record go first, as a chat turn's do: its result may come before the dispatch returns.
+  const start = async () => {
+    await bindRun(callbackId, binding);
+    await prisma.artifactAppAgentRun.update({ where: { id: input.row.id }, data: { sessionId } });
+    await agentRunRepository.start({
+      sessionId,
       userId: input.userId,
       agentSlug: input.agentSlug,
       orgId: input.agentRow.orgId,
       triggerSource: "app",
-      task: body.task,
+      task: "",
       conversationId: input.conversationId,
       // Attribution: what makes a run traceable back to the app that issued it
       // from the Agent Control Center.
       metadata: { artifactAppId: input.artifactAppId, runKey: input.runKey, appRunId: input.row.id },
       workspaceId: input.workspaceId,
       fastMode: fastModeEnabled,
-    })
-    .catch((e) => log.warn(`AgentRun.start failed: ${e instanceof Error ? e.message : String(e)}`));
+    });
+    return runFor(dispatchPayload, {
+      userId: input.userId,
+      browser: input.browser,
+      onTask: async (marker, command) => {
+        await Promise.all([
+          recordRunTask({ sessionId, userId: input.userId, userMessageId: userMsg.id }, marker, command),
+          prisma.artifactAppAgentRun.update({ where: { id: input.row.id }, data: { prompt: marker } }),
+        ]);
+      },
+    });
+  };
+  const body = await start().catch((err: unknown) => ({ ok: false as const, status: 500, error: errMsg(err) }));
+  if (!body.ok) {
+    const refusal = refusalText(body.error);
+    if (!refusal) {
+      await failChatRun(sessionId, body.error);
+      await chatMessageRepository
+        .update(assistantMsg.id, { status: "failed", content: PLATFORM_TEXT.startFailed })
+        .catch(() => undefined);
+    } else {
+      // Nothing ran and the browser sends again: take back all that was written for the run.
+      const undone = await Promise.allSettled([
+        chatMessageRepository.deleteById(userMsg.id),
+        chatMessageRepository.deleteById(assistantMsg.id),
+        unbindRun(callbackId),
+        discardChatRun(sessionId),
+        prisma.artifactAppAgentRun.delete({ where: { id: input.row.id } }),
+      ]);
+      for (const u of undone) if (u.status === "rejected") log.warn(`refused start not cleaned up appRun=${input.row.id}: ${errMsg(u.reason)}`);
+    }
+    if (refusal) throw new StartRefused(body.status, refusal);
+    throw new Error(body.error || `HTTP ${body.status}`);
+  }
+
+  // The run goes on whether or not this is written: its row already names it.
+  await prisma.artifactAppAgentRun
+    .update({ where: { id: input.row.id }, data: { sessionId: body.sessionId, status: "running" } })
+    .catch((err: unknown) => log.warn(`app run ${input.row.id} not marked running: ${errMsg(err)}`));
 
   return { sessionId: body.sessionId };
 }
@@ -686,69 +875,33 @@ artifactAppAgentsRouter.get("/runs/:id", guard({ who: ["user"], params: { id: ar
  * Join app-run rows to the durable answer.
  *
  * `AgentRun` is the source of truth for the result, status and tool calls; this
- * table only indexes them by app. Where the two disagree — an app row still
- * "running" whose AgentRun has completed, because the callback updates AgentRun
- * and not us — AgentRun wins.
+ * table only indexes them by app. Where the two disagree, `together` says which wins, and `settle`
+ * frees a row whose run is lost, so an app reopened on one can start again.
+ *
+ * The answer and tool calls go as stored: markers the viewer's browser opens
+ * (dashboard artifactAppAgentsService), with the citation tokens it checks the answer against.
  */
-async function hydrate(
-  rows: Array<{
-    id: string;
-    sessionId: string | null;
-    conversationId: string;
-    agentSlug: string;
-    runKey: string;
-    prompt: string;
-    status: string;
-    error: string | null;
-    createdAt: Date;
-  }>,
-): Promise<unknown[]> {
-  const sessionIds = rows.map((r) => r.sessionId).filter((s): s is string => Boolean(s));
-  const agentRuns = sessionIds.length
-    ? await prisma.agentRun.findMany({
-        where: { sessionId: { in: sessionIds } },
-        select: {
-          sessionId: true,
-          status: true,
-          result: true,
-          error: true,
-          toolInvocations: true,
-          currentToolLabel: true,
-          completedAt: true,
-          metadata: true,
-        },
-      })
-    : [];
-  const bySession = new Map(agentRuns.map((r) => [r.sessionId, r]));
-
-  return Promise.all(rows.map(async (row) => {
-    const run = row.sessionId ? bySession.get(row.sessionId) : undefined;
-    // The app can't open markers: its answer is revealed in memory, or null when it can't be
-    // (the reveal failed, or its window passed and the marker came back as it was).
-    const stored = run?.result ? { result: run.result, citationTokens: citationTokensOf(run.metadata) } : null;
-    const output = stored && row.sessionId
-      ? (await revealForDelivery(row.sessionId, stored).catch((err: unknown) => {
-          log.warn(`[artifact-app-agents] output reveal failed session=${row.sessionId}: ${err instanceof Error ? err.message : String(err)}`);
-          return { result: null };
-        })).result
-      : run?.result ?? null;
+async function hydrate(rows: AppRunRow[]): Promise<unknown[]> {
+  return (await settleAll(rows)).map(({ row, run, status, error }) => {
+    const citationTokens = citationTokensOf(run?.metadata);
     return {
       id: row.id,
       sessionId: row.sessionId,
       conversationId: row.conversationId,
       agentSlug: row.agentSlug,
       runKey: row.runKey,
-      // The stored prompt is the data plane's marker, which the app can't open.
+      // The stored prompt is a marker nothing here reads.
       prompt: hasAnyMarker(row.prompt) ? "" : row.prompt,
-      status: run?.status ?? row.status,
-      output: hasAnyMarker(output) ? null : output,
-      error: run?.error ?? row.error,
+      status,
+      output: run?.result ?? null,
+      ...(citationTokens ? { citationTokens } : {}),
+      error,
       toolInvocations: run?.toolInvocations ?? null,
       currentToolLabel: run?.currentToolLabel ?? null,
       completedAt: run?.completedAt ?? null,
       createdAt: row.createdAt,
     };
-  }));
+  });
 }
 
 /** POST /runs/:id/cancel — stop a run the caller started. */
@@ -764,7 +917,8 @@ artifactAppAgentsRouter.post("/runs/:id/cancel", guard({ who: ["user"], params: 
     res.status(404).json({ success: false, error: "Run not found" });
     return;
   }
-  if (!row.sessionId) {
+  // Until claw accepted the run there is nothing to stop; a row "pending" for longer wasn't written then.
+  if (!row.sessionId || (row.status === "pending" && Date.now() - row.createdAt.getTime() < STALE_DISPATCH_MS)) {
     res.status(409).json({ success: false, error: "This run has not started yet." });
     return;
   }
@@ -773,13 +927,12 @@ artifactAppAgentsRouter.post("/runs/:id/cancel", guard({ who: ["user"], params: 
   const cancelled = await cancelRun(row.sessionId, row.userId).catch(() => null);
 
   const ok = cancelled?.status === 200;
-  await prisma.artifactAppAgentRun
-    .update({ where: { id: row.id }, data: { status: ok ? "cancelled" : row.status } })
-    .catch(() => undefined);
-
   if (!ok) {
     res.status(502).json({ success: false, error: "Could not cancel the run." });
     return;
   }
+  await prisma.artifactAppAgentRun
+    .updateMany({ where: { id: row.id, status: { in: ACTIVE_STATUSES } }, data: { status: "cancelled" } })
+    .catch(() => undefined);
   res.json({ success: true, status: "cancelled" });
 });

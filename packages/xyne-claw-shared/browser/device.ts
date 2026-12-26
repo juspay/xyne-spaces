@@ -942,7 +942,8 @@ export function isSealedText(s: unknown): boolean {
  * else the one the text has (`chatCommand`). The box holds the whole message as typed. The text
  * is signed and sent as typed only when it is blank, or the turn runs on the user's own device: a local folder is attached, or
  * claw-auth says so (`plainOnly`; `localProvider` is the local model picked for this turn).
- * Otherwise a turn that can't be sealed rejects.
+ * Otherwise a turn that can't be sealed rejects. With `intake` (the caller already has the key, as
+ * an artifact app's run does) claw-auth isn't asked for one.
  */
 export async function prepareChatTurn(input: {
   clawApiBase: string;
@@ -953,6 +954,7 @@ export async function prepareChatTurn(input: {
   attached?: readonly AttachedItem[] | undefined;
   localProvider?: string | undefined;
   command?: string | undefined;
+  intake?: TaskIntake | undefined;
   fetch?: typeof fetch | undefined;
 }): Promise<{ headers: Record<string, string>; sealedTask?: { keyId: string; epk: string; sealed: string }; command?: string }> {
   const { slug, conversationId, text, transitKey, attached, localProvider } = input;
@@ -960,7 +962,7 @@ export async function prepareChatTurn(input: {
   // Without an approved device, signing rejects and nothing is sent.
   if (!text.trim() || attached?.some((item) => item.type === "local-folder") || !(await stored())) return plain();
   const query = new URLSearchParams({ conversation: conversationId, ...(localProvider ? { localProvider } : {}) });
-  const intake = await taskIntake(`${input.clawApiBase}/api/v1/agent-chat/${encodeURIComponent(slug)}/task-intake?${query}`, input.fetch ?? fetch);
+  const intake = input.intake ?? await taskIntake(`${input.clawApiBase}/api/v1/agent-chat/${encodeURIComponent(slug)}/task-intake?${query}`, input.fetch ?? fetch);
   if (!intake) return plain();
   const sealedTask = await sealTask(intake, conversationId, text);
   const command = input.command ?? chatCommand(text);

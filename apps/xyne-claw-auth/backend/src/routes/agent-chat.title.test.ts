@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
   sealed: [] as unknown[][],
   published: [] as Array<Record<string, unknown>>,
   bound: [] as unknown[],
+  conversationId: "chat-a",
+  admin: false,
 }));
 
 vi.hoisted(async () => {
@@ -56,8 +58,9 @@ vi.mock("../lib/encryption-scope-token.js", async (importOriginal) => ({
 vi.mock("../lib/turn-text.js", async (importOriginal) => ({ ...(await importOriginal<object>()), turnRunsOnDevice: async () => false, textShouldBeSealed: async () => false }));
 vi.mock("../lib/callback-binding.js", () => ({
   bindRun: async (_stream: string, run: unknown) => void state.bound.push(run),
-  boundRun: async (_stream: string, sid: string) => ({ sid, userId: "user-a", orgId: "org-1", conversationId: "chat-a", agentSlug: "helper" }),
+  boundRun: async (_stream: string, sid: string) => ({ sid, userId: "user-a", orgId: "org-1", conversationId: state.conversationId, agentSlug: "helper" }),
 }));
+vi.mock("../middleware/agent-acl.js", async (importOriginal) => ({ ...(await importOriginal<object>()), isAgentAdmin: async () => state.admin }));
 vi.mock("../lib/run-control.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   runFor: async (_body: unknown, opts: Run) => (state.runs.push(opts), { ok: false, error: "stop here" }),
@@ -111,6 +114,8 @@ beforeEach(() => {
   state.published.length = 0;
   state.bound.length = 0;
   state.sealedTitle = undefined;
+  state.conversationId = "chat-a";
+  state.admin = false;
   state.tables = { Conversation: [{ id: "chat-a", ownerUserId: "user-a", orgId: "org-1", kind: "direct" }] };
   vi.spyOn(agentRepository, "findBySlugVisibleTo").mockResolvedValue({ id: "ag-1", slug: "helper", orgId: "org-1", config: {} } as never);
 });
@@ -182,5 +187,23 @@ describe("a chat run's result", () => {
     expect(finalize).toHaveBeenCalledWith("s1", expect.objectContaining({ result: marker }));
     expect(state.tables["ChatMessage"]).toEqual([expect.objectContaining({ role: "assistant", content: marker, parts: stored.parts })]);
     expect(state.published.filter((e) => e["kind"] === "result")).toEqual([expect.objectContaining({ content: marker, shown: { content: "The answer", parts: delivered.parts } })]);
+  });
+
+  it("is stored for an agent admin's app run with an agent only they reach as admin, and for no one else", async () => {
+    vi.spyOn(agentRepository, "findBySlugVisibleTo").mockResolvedValue(null);
+    vi.spyOn(agentRunRepository, "finalize").mockResolvedValue(undefined as never);
+    state.tables["Agent"] = [{ id: "ag-1", slug: "helper", orgId: "org-1", scope: "personal" }];
+    state.conversationId = "app_x_1_default";
+    state.tables["Conversation"]!.push({ id: state.conversationId, ownerUserId: "user-a", orgId: "org-1", kind: "app" });
+    const marker = `⟦ref:r_${"a".repeat(24)}⟧`;
+    const deliver = async (sid: string) => {
+      const body = { sessionId: sid, status: "completed", result: marker };
+      const out = await runAs(A, () => handleAgentChatCallback(sid, { slug: "helper", convId: state.conversationId, callbackId: "cb-1" }, body, body));
+      await runAs(A, async () => out.after?.());
+      return state.tables["ChatMessage"] ?? [];
+    };
+    expect(await deliver("s-member")).toEqual([]);
+    state.admin = true;
+    expect(await deliver("s-admin")).toEqual([expect.objectContaining({ role: "assistant", content: marker, status: "completed" })]);
   });
 });

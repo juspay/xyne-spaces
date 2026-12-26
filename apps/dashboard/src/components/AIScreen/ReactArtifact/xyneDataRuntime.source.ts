@@ -422,20 +422,6 @@ function applyAgentMessage(message: Record<string, unknown>): void {
     return;
   }
 
-  if (kind === 'done') {
-    const status = message['status'];
-    setAgentState(key, {
-      ...current,
-      status: status === 'cancelled' ? 'cancelled' : status === 'failed' ? 'failed' : 'completed',
-      // `done` carries the canonical answer; prefer it over accumulated deltas,
-      // which can be missing a window if the stream reconnected mid-run.
-      output: text || current.output,
-      label: null,
-      error: typeof message['error'] === 'string' ? message['error'] : current.error,
-    });
-    return;
-  }
-
   if (kind === 'error') {
     setAgentState(key, {
       ...current,
@@ -492,7 +478,7 @@ export interface XyneAgentResult {
  *   <Button disabled={status === 'running'} onClick={() => run('Summarise these tickets')}>
  */
 export function useXyneAgent(options?: { key?: string; agent?: string }): XyneAgentResult {
-  const key = options?.key ?? 'default';
+  const key = options?.key?.trim() || 'default';
   const preferredAgent = options?.agent;
 
   const state = useSyncExternalStore(
