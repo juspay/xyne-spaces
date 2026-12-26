@@ -1,6 +1,7 @@
 import { type Express, type NextFunction, type Request, type Response } from "express";
 import { scheduledJobsRouter } from "../routes/scheduled-jobs.js";
 import { requestLogger } from "../middleware/requestLogger.js";
+import { BASE, installParsers } from "./parsers.js";
 import { asyncHandler, errorMiddleware } from "../lib/http.js";
 import { serversRouter } from "../routes/servers.js";
 import { connectionsRouter } from "../routes/connections.js";
@@ -92,14 +93,11 @@ import { searchEvalsRouter } from "../routes/search-evals/index.js";
 import { slackRouter } from "../surfaces/slack/routes/index.js";
 import { requireAgentRun, requireAuth, requireSpacesUser, requireUserAuth } from "../middleware/require-auth.js";
 import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
-import { apiLimiter, oauthLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
+import { apiLimiter, oauthLimiter, sampleClientIp } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
 import { guard } from "../acl/guard.js";
+import { EVENT_HEADER, isSpacesEvent } from "../lib/spaces-delegation.js";
 import { keepRequestBotNote } from "../lib/bot-notes.js";
-
-const SIGNED_INGRESS_PREFIXES = ["/webhook"] as const;
-
-const BASE = "/claw/api/v1";
 
 function mountRequestContext(app: Express): void {
   // Per-request structured log context (requestId) + request start/end.
@@ -121,22 +119,19 @@ function mountRequestContext(app: Express): void {
     res.json({ status: "ok", service: "xyne-claw-auth", uptime: process.uptime() });
   });
 
+  // Everything above and the limit read headers only, so they run before the body is read.
   app.use(BASE, limitApi);
+  installParsers(app);
   app.use(BASE, keepRequestBotNote);
 }
 
-/** The API rate limit, except for signed ingress and Spaces' unlimited calls. */
+/** The API rate limit. Events Spaces signed aren't counted: they all come from its address. */
 function limitApi(req: Request, res: Response, next: NextFunction): void {
-  if (SIGNED_INGRESS_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`))) {
-    next();
-    return;
-  }
-  sampleClientIp(req);
-  if (isUnlimitedSpacesCall(req)) {
-    next();
-    return;
-  }
-  apiLimiter(req, res, next);
+  isSpacesEvent(req.headers[EVENT_HEADER]).then((signed) => {
+    if (signed) return next();
+    sampleClientIp(req);
+    return apiLimiter(req, res, next);
+  }).catch(next);
 }
 
 function mountCoreApi(app: Express): void {

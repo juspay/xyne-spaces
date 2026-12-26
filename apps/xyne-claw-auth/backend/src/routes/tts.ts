@@ -1,6 +1,9 @@
-import { Router, type Request, type Response } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import { synthesizeSpeech, TtsServiceError } from "../lib/azure-tts.js";
 import { guard } from "../acl/guard.js";
+import { callerService } from "../lib/service-assertion.js";
+import { personLimiter } from "../middleware/rate-limiters.js";
+import { requireAgentRun } from "../middleware/require-auth.js";
 
 const MAX_TEXT_LENGTH = 2_000;
 
@@ -11,7 +14,18 @@ interface TtsBody {
   voice?: unknown;
 }
 
-ttsRouter.post("/", guard({ who: ["service:xyne-spaces", "service:xyne-claw"] }), async (req: Request, res: Response) => {
+const narrationLimiter = personLimiter(60);
+
+/** The runtime narrates for a run: it sends the run's token, and the run's person is counted. Spaces calls as itself. */
+function runtimeNeedsRun(req: Request, res: Response, next: NextFunction): void {
+  if (callerService(req) !== "xyne-claw") {
+    next();
+    return;
+  }
+  requireAgentRun(req, res, (err?: unknown) => (err ? next(err) : narrationLimiter(req, res, next))).catch(next);
+}
+
+ttsRouter.post("/", runtimeNeedsRun, guard({ who: ["service:xyne-spaces", "run"] }), async (req: Request, res: Response) => {
   const body = req.body as TtsBody;
   if (
     typeof body.text !== "string" ||

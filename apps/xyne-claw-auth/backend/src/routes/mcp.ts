@@ -60,6 +60,7 @@ import {
   type SubagentMcpListingEntry,
 } from "../lib/subagent-mcp-listing.js";
 import { requireSessionToken } from "../middleware/require-session-token.js";
+import { sessionCallLimiter } from "../middleware/rate-limiters.js";
 import { callerService, requireRuntime, requireService } from "../lib/service-assertion.js";
 import { validateWriteAction, validatorCredentials } from "../mcp/validators.js";
 import { KB_TOOLS, KB_TOOL_NAMES } from "xyne-claw-shared/mcp/spaces-tools/knowledge-base/tools";
@@ -932,8 +933,8 @@ const router = Router();
 // a service assertion + x-session-token, never a Bearer. Found 2026-07-16 when a drain
 // dropped ~50 handoff callbacks; the route had never worked.
 const requireRuntimeOrDataPlane = requireService("xyne-claw", "xyne-claw-data-plane");
-router.use("/:sessionId/mcp", requireRuntimeOrDataPlane, mcpCallerGate, requireSessionToken);
-router.use("/:sessionId/actions", requireRuntime, requireSessionToken);
+router.use("/:sessionId/mcp", requireRuntimeOrDataPlane, mcpCallerGate, requireSessionToken, sessionCallLimiter);
+router.use("/:sessionId/actions", requireRuntime, requireSessionToken, sessionCallLimiter);
 
 /**
  * Every server this session has a credential path to, in resolution order —

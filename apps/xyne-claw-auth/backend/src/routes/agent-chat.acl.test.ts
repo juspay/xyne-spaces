@@ -121,7 +121,7 @@ describe("agent-chat.ts declares these guards", () => {
   const source = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "agent-chat.ts"), "utf8");
   const squash = (s: string) => s.replace(/\s+/g, " ");
   it("POST /:slug/chat", () => {
-    expect(squash(source)).toContain(squash(`"/:slug/chat", guard({ who: ["user"], params: { slug: agentAcl.invoke }, body: { conversationId: conversation.write, designArtifactAttachmentId: attachment.own }, }),`));
+    expect(squash(source)).toContain(squash(`"/:slug/chat", runStartLimiter, guard({ who: ["user"], params: { slug: agentAcl.invoke }, body: { conversationId: conversation.write, designArtifactAttachmentId: attachment.own }, }),`));
   });
   it("POST /:slug/chat/:convId/fork", () => {
     expect(squash(source)).toContain(squash(`"/:slug/chat/:convId/fork", guard({ who: ["user"], params: { slug: agentAcl.seen, convId: conversation.write }, body: { targetConversationId: conversation.write }, required: ["targetConversationId"], }),`));

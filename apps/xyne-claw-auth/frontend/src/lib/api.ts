@@ -3652,6 +3652,7 @@ export async function sendChatMessage(
     forgetTaskIntake();
     // An out-of-date page (xyne-claw-auth transit.ts REFRESH_REQUIRED).
     if (typeof error === "string" && error.startsWith("refresh-required: ")) throw new Error(error.slice("refresh-required: ".length));
+    if (res.status === 429) throw new Error("too many messages in a minute. Wait a moment");
     throw new Error(`HTTP ${res.status}`);
   }
 

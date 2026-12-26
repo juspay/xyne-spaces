@@ -21,6 +21,9 @@ router.get("/page-calls/next", guard({ who: ["user"] }), async (req: Request, re
 
 // Under the presence TTL, so the run reads as open for as long as the stream is.
 const STREAM_HEARTBEAT_MS = 3_000;
+const MAX_STREAMS_PER_PERSON = 10;
+/** Open streams on this server, by user. */
+const openStreams = new Map<string, number>();
 
 router.get("/page-calls/stream", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
@@ -34,6 +37,13 @@ router.get("/page-calls/stream", guard({ who: ["user"] }), async (req: Request, 
     res.status(400).json({ success: false, error: "runIds is required" });
     return;
   }
+  if (res.destroyed) return; // The client left during sign-in.
+  const open = openStreams.get(userId) ?? 0;
+  if (open >= MAX_STREAMS_PER_PERSON) {
+    res.status(429).json({ success: false, error: "Too many open page streams. Close another window and try again." });
+    return;
+  }
+  openStreams.set(userId, open + 1);
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
     "Cache-Control": "no-cache, no-transform",
@@ -44,6 +54,9 @@ router.get("/page-calls/stream", guard({ who: ["user"] }), async (req: Request, 
   let closed = false;
   res.on("close", () => {
     closed = true;
+    const left = (openStreams.get(userId) ?? 1) - 1;
+    if (left > 0) openStreams.set(userId, left);
+    else openStreams.delete(userId);
     stop?.();
   });
   const started = await servePagePanelStream({

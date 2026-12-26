@@ -1,6 +1,4 @@
-import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import { randomUUID, sign as cryptoSign, type KeyObject } from "node:crypto";
@@ -11,7 +9,7 @@ process.env["ENCRYPTION_KEY"] = "00".repeat(32);
 const keys = await vi.hoisted(async () => {
   const { generateKeyPairSync } = await import("node:crypto");
   const pair = () => generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  return { spaces: pair(), runtime: pair(), claw: pair(), stranger: pair() };
+  return { spaces: pair(), runtime: pair(), dataPlane: pair(), claw: pair(), stranger: pair() };
 });
 const pem = (k: KeyObject, type: "pkcs8" | "spki") => k.export({ type, format: "pem" } as never).toString();
 
@@ -21,12 +19,14 @@ const state = vi.hoisted(() => ({
     encryptionKey: Buffer.from("00".repeat(32), "hex"),
     spacesDelegationPublicKeys: {} as Record<string, string>,
     clawRuntimePublicKeys: {} as Record<string, string>,
+    clawDataPlanePublicKeys: {} as Record<string, string>,
     clawServicePrivateKey: "",
     clawServiceKeyId: "claw-1",
   },
 }));
 state.config.spacesDelegationPublicKeys = { "spaces-1": pem(keys.spaces.publicKey, "spki") };
 state.config.clawRuntimePublicKeys = { "runtime-1": pem(keys.runtime.publicKey, "spki") };
+state.config.clawDataPlanePublicKeys = { "data-plane-1": pem(keys.dataPlane.publicKey, "spki") };
 state.config.clawServicePrivateKey = pem(keys.claw.privateKey, "pkcs8");
 
 vi.mock("../config.js", () => ({ CONFIG: state.config }));
@@ -34,8 +34,9 @@ vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ set: vi.
 
 /** A service assertion as `iss` would sign it for `method path` (aud claw-auth). */
 function assertion(iss: string, method: string, path: string, opts: { key?: KeyObject; kid?: string } = {}): string {
-  const key = opts.key ?? (iss === "xyne-spaces" ? keys.spaces.privateKey : keys.runtime.privateKey);
-  const kid = opts.kid ?? (iss === "xyne-spaces" ? "spaces-1" : "runtime-1");
+  const [pair, name] = iss === "xyne-spaces" ? [keys.spaces, "spaces-1"] : iss === "xyne-claw-data-plane" ? [keys.dataPlane, "data-plane-1"] : [keys.runtime, "runtime-1"];
+  const key = opts.key ?? pair.privateKey;
+  const kid = opts.kid ?? name;
   const now = Math.floor(Date.now() / 1000);
   const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
   const input = `${b64({ alg: "ES256", typ: "xyne-service+jwt", kid })}.${b64({ iss, aud: "xyne-claw-auth", htm: method, htu: path, iat: now, exp: now + 60, jti: randomUUID() })}`;
@@ -99,11 +100,11 @@ describe("createRequesterLimiter", () => {
     expect(statuses.slice(3)).toEqual([429, 429]);
   });
 
-  it("never limits a caller presenting a valid service assertion", async () => {
+  it.each(["xyne-claw", "xyne-claw-data-plane", "xyne-spaces"])("never limits %s presenting a valid service assertion", async (iss) => {
     await startApp(3);
     const statuses: number[] = [];
     for (let i = 0; i < 20; i += 1) {
-      const res = await fetch(`${baseUrl}/ping`, { headers: { "x-service-assertion": assertion("xyne-claw", "GET", "/ping") } });
+      const res = await fetch(`${baseUrl}/ping`, { headers: { "x-service-assertion": assertion(iss, "GET", "/ping") } });
       statuses.push(res.status);
     }
     expect(statuses.every((s) => s === 200)).toBe(true);
@@ -239,19 +240,39 @@ describe("forged session cookies cannot mint fresh buckets", () => {
   });
 });
 
-describe("isUnlimitedSpacesCall", () => {
-  // Mirrors http/routes.ts: the skip runs inside app.use(BASE), so req.path is base-relative.
-  async function startBaseApp(max: number): Promise<void> {
-    const { createRequesterLimiter, isUnlimitedSpacesCall } = await import("./rate-limiters.js");
-    const limiter = createRequesterLimiter({ windowMs: 60_000, max });
-    const app = express();
-    app.use("/claw/api/v1", (req, res, next) => {
-      if (isUnlimitedSpacesCall(req)) {
-        next();
-        return;
-      }
-      limiter(req, res, next);
+describe("personLimiter", () => {
+  it("counts each verified person, also when a service calls for them", async () => {
+    await startWith((mod) => {
+      const limiter = mod.personLimiter(2);
+      return (req, res, next) => {
+        req.headers["x-user-id"] = String(req.headers["x-test-user"]);
+        return limiter(req, res, next);
+      };
     });
+    const hit = (user: string) =>
+      fetch(`${baseUrl}/ping`, { headers: { "x-test-user": user, "x-service-assertion": assertion("xyne-spaces", "GET", "/ping") } }).then((r) => r.status);
+    expect([await hit("user-a"), await hit("user-a"), await hit("user-a")]).toEqual([200, 200, 429]);
+    expect(await hit("user-b")).toBe(200);
+  });
+
+  it("counts an agent's own runs per org", async () => {
+    const { enterAs } = await import("../acl/principal.js");
+    await startWith((mod) => {
+      const limiter = mod.personLimiter(1);
+      return (req, res, next) =>
+        enterAs(req, { kind: "run", userId: "agent-run", ids: ["agent-run"], orgId: String(req.headers["x-test-org"]), sessionId: "s", agentSlug: "helper" }, () => limiter(req, res, next));
+    });
+    const hit = (org: string) => fetch(`${baseUrl}/ping`, { headers: { "x-test-org": org } }).then((r) => r.status);
+    expect([await hit("org-1"), await hit("org-1"), await hit("org-2")]).toEqual([200, 429, 200]);
+  });
+});
+
+describe("a service assertion under the API base", () => {
+  // Mirrors http/routes.ts: the limiter runs inside app.use(BASE), the assertion names the full path.
+  async function startBaseApp(max: number): Promise<void> {
+    const { createRequesterLimiter } = await import("./rate-limiters.js");
+    const app = express();
+    app.use("/claw/api/v1", createRequesterLimiter({ windowMs: 60_000, max }));
     app.get("/claw/api/v1/*", (_req, res) => {
       res.json({ ok: true });
     });
@@ -284,28 +305,6 @@ describe("isUnlimitedSpacesCall", () => {
     expect(await statuses("/internal/agents/by-spaces-app/app-1", 3, (f) => assertion("xyne-spaces", "GET", f, { key: keys.stranger.privateKey }))).toEqual([200, 200, 429]);
   });
 
-  it("still limits other internal routes called by Spaces", async () => {
-    await startBaseApp(2);
-    expect(await statuses("/internal/app-connectors/tools", 3, fromSpaces)).toEqual([200, 200, 429]);
-  });
-
-  it("does not match a prefix that only starts with the same letters", async () => {
-    await startBaseApp(2);
-    expect(await statuses("/internal/agentsx", 3, fromSpaces)).toEqual([200, 200, 429]);
-  });
-
-  it("never limits the bare /internal/agents path called by Spaces", async () => {
-    await startBaseApp(2);
-    const got = await statuses("/internal/agents", 5, fromSpaces);
-    expect(got.every((s) => s === 200)).toBe(true);
-  });
-
-  // Express routes case-insensitively, so this still reaches the agents router; it must stay limited.
-  it("still limits a differently-cased path", async () => {
-    await startBaseApp(2);
-    expect(await statuses("/INTERNAL/AGENTS/by-spaces-app/app-1", 3, fromSpaces)).toEqual([200, 200, 429]);
-  });
-
   it("still limits a duplicated assertion header", async () => {
     await startBaseApp(2);
     const out: number[] = [];
@@ -333,16 +332,5 @@ describe("isUnlimitedSpacesCall", () => {
     } finally {
       state.config.spacesDelegationPublicKeys = saved;
     }
-  });
-
-  // The cases above mirror the mount; this pins the real one in http/routes.ts.
-  it("is wired into routes.ts ahead of apiLimiter", () => {
-    const source = readFileSync(fileURLToPath(new URL("../http/routes.ts", import.meta.url)), "utf8");
-    expect(source).toContain("app.use(BASE, limitApi);");
-    const mount = source.slice(source.indexOf("function limitApi(req: Request, res: Response, next: NextFunction)"));
-    const skip = mount.indexOf("if (isUnlimitedSpacesCall(req))");
-    const limiter = mount.indexOf("apiLimiter(req, res, next)");
-    expect(skip).toBeGreaterThan(0);
-    expect(limiter).toBeGreaterThan(skip);
   });
 });
