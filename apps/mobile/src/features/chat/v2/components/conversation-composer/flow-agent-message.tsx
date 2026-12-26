@@ -82,6 +82,7 @@ const FlowAgentMessageComponent = ({
 
   const hasBodyBelowHeader =
     viewModel.description.trim().length > 0 ||
+    Boolean(viewModel.footnote?.trim()) ||
     Boolean(viewModel.auditLine) ||
     Boolean(viewModel.decidedByLabel) ||
     buttons.length > 0;
@@ -204,6 +205,10 @@ const FlowAgentMessageComponent = ({
       />
 
       {identity}
+
+      {viewModel.footnote?.trim() ? (
+        <Text className='text-sm text-foreground'>{viewModel.footnote}</Text>
+      ) : null}
 
       {viewModel.decidedByLabel ? (
         <View

@@ -27,7 +27,6 @@ export interface BriefCitation {
   mailId?: string;
   url?: string;
   iconKey?: string;
-  iconUrl?: string;
   fileName?: string;
   chunkIndex?: number;
 }

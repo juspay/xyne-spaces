@@ -153,9 +153,10 @@ export function buildThreadCitationMeta(
     // Only bake what the reply actually cites (when we can tell). Drops the
     // redundant subagent parent-wrapper aggregate and bounds the row size.
     if (citedIds && !citedIds.has(toolCallId)) continue;
-    const structured = citations.filter((c): c is StructuredCitation =>
-      isStructuredCitation(c),
-    );
+    // The icon is one of ours, looked up by `iconKey` (`clawCitationIcons` below).
+    const structured = citations
+      .filter((c): c is StructuredCitation => isStructuredCitation(c))
+      .map(({ iconUrl: _iconUrl, ...citation }) => citation);
     if (structured.length === 0) continue;
     // Keep whole invocations intact so `#chunkIndex` always resolves — stop
     // adding once we'd blow the backstop rather than truncating an array.

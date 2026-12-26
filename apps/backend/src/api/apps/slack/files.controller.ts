@@ -21,6 +21,7 @@ import { classifyUpload, MAX_FILE_SIZE_BYTES, screenUploadBuffer, uploadConfig }
 import { type UploadedFileResult, uploadFiles } from '@/services/fileUploadService';
 import { redisService } from '@/services/redisService';
 import type { AuthenticatedUser } from '@/types/express';
+import { textWithoutCards } from '@xyne/transform';
 import { decodeUploadFilename } from '@/utils/filename';
 import { logger } from '@/utils/logger';
 import { fieldNames } from '@/utils/redact';
@@ -473,7 +474,7 @@ export const slackFilesCompleteUploadExternal = controller(
 			const conversationResult = await findOrCreateConversation(
 				channelId,
 				userId,
-				initial_comment ?? '',
+				textWithoutCards(initial_comment ?? ''),
 				false,
 				threadResolution.conversationId,
 				uploadedResults,
