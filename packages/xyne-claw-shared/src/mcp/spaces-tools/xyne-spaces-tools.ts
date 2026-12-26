@@ -75,6 +75,7 @@ import {
 } from "../spaces-api/canvases-calls.js";
 import { mutateMarkdownSection } from "../markdown-section.js";
 import { MAX_BULK_TICKETS } from "../bulk-tickets.js";
+import { quotedLine, quotedText } from "../quoted-text.js";
 import { esc, queryDirect, transformHit, type DirectSearchResponse } from "../vespa-direct.js";
 import { AREA_NAMES, AREA_ALIASES, describeAreasForPrompt } from "../vespa-search-areas.js";
 import { brainTools } from "./brain-tools.js";
@@ -753,9 +754,14 @@ const SNIPPET_TAGS: ReadonlyArray<readonly [RegExp, string]> = [
  *  - `<br>` and block closers (`</p></div></li></ul>…`) → newlines
  *  - every other tag removed; HTML entities decoded; blank runs collapsed
  * Plain-text messages (no tags) are returned trimmed unchanged (fast path).
+ * Lines after the first are indented and citation marks taken out (quoted-text.ts).
  */
 function cleanSnippet(text: string): string {
   if (!text || typeof text !== "string") return text ?? "";
+  return quotedText(snippetText(text));
+}
+
+function snippetText(text: string): string {
   // Flow JSON (app/bot block messages) hide their real content in a
   // `data-flow-json` attribute; the tag-strip below would drop it, so flatten
   // the block tree first. Falls through to normal handling when empty.
@@ -795,7 +801,7 @@ function formatSearchResult(r: SearchResult, chunkIndex: number | null): string 
       : r.type === "canvas" || subApp === "CANVAS"
         ? "canvas"
         : r.type;
-  const lines = [`[${displayType}] ${r.title}${r.subtitle ? ` — ${r.subtitle}` : ""}`];
+  const lines = [quotedLine(`[${displayType}] ${r.title}${r.subtitle ? ` — ${r.subtitle}` : ""}`)];
   if (r.context && typeof r.context === "string") lines.push(`  ${cleanSnippet(r.context)}`);
   const meta = r.metadata;
   const detail: string[] = [];
@@ -1752,7 +1758,7 @@ const spacesMessageDetail: ToolDef = {
         ...(typeof convMeta?.replyCount === "number" ? [`Thread replies: ${convMeta.replyCount}`] : []),
         ...(reactions ? [`Reactions: ${reactions}`] : []),
         // Message body is rich-text HTML — clean to markdown-ish plain text.
-        `\n${cleanSnippet(m.content ?? "")}`,
+        `\n    ${cleanSnippet(m.content ?? "")}`,
       ];
 
       if (m.hasAttachment) {
@@ -1901,7 +1907,7 @@ const spacesChannels: ToolDef = {
       const lines = rows.map((c, idx) => {
         const convId = c.latestConversationId ?? undefined;
         const parts = [`#${c.name} (id: ${c.id}) (${c.scopeType}, ${c.visibility})${c.isArchived ? " [archived]" : ""}`];
-        if (c.description) parts.push(`  ${c.description}`);
+        if (c.description) parts.push(`  ${quotedText(c.description)}`);
         // The count is always shown; names only on includeMembers, paged to stay bounded.
         const countLabel = `${c.memberCount}`;
         if (includeMembers && c.memberCount > 0) {
@@ -2471,7 +2477,7 @@ const spacesProjects: ToolDef = {
 
       const lines = rows.map((p, idx) => {
         const parts = [`${p.name}${p.code ? ` [${p.code}]` : ""}`];
-        if (p.description) parts.push(`  ${p.description}`);
+        if (p.description) parts.push(`  ${quotedText(p.description)}`);
         parts.push(`  ID: ${p.id}`);
         if (p.updatedAt) parts.push(`  Updated: ${toIST(p.updatedAt)}`);
         return prefixChunk(idx + 1, parts[0]!, parts.slice(1));
@@ -2861,7 +2867,7 @@ const spacesCalls: ToolDef = {
       const lines = rows.map((c, idx) => {
         const parts = [c.title ?? "(untitled call)"];
         parts.push(`  Type: ${c.callType ?? "VIDEO"} · Status: ${c.status}`);
-        if (c.description) parts.push(`  ${c.description}`);
+        if (c.description) parts.push(`  ${quotedText(c.description)}`);
         if (c.channelId) parts.push(`  ChannelID: ${c.channelId}`);
         if (c.organizerId) parts.push(`  Organizer: ${formatUserRef(c.organizerId, userInfo)}`);
         if (c.createdByUserId && c.createdByUserId !== c.organizerId) {
@@ -2966,7 +2972,7 @@ const spacesBoards: ToolDef = {
 
       const lines = rows.map((b) => {
         const parts = [b.name];
-        if (b.description) parts.push(`  ${b.description}`);
+        if (b.description) parts.push(`  ${quotedText(b.description)}`);
         if (b.projectName) parts.push(`  Project: ${b.projectName}`);
         parts.push(`  ID: ${b.id}`);
         if (b.updatedAt) parts.push(`  Updated: ${toIST(b.updatedAt)}`);
@@ -4154,7 +4160,7 @@ const spacesMeetingInsights: ToolDef = {
             // The matched transcript excerpt (Vespa's best-scoring chunk), not a
             // substring of it — no cap here, highlights preserved. Oversized
             // output is handled centrally by claw's promoteIfOversized().
-            subLines.push(cleanSnippet(context));
+            subLines.push(`  ${cleanSnippet(context)}`);
           }
 
           const meta = r.metadata ?? {};
@@ -4811,8 +4817,8 @@ const spacesEmails: ToolDef = {
 
       const lines = chronologicalRows.map((e, idx) => {
         const parts = [`[${idx + 1}] ${e.type === "DEFAULT" ? "\u{1F4E5} Inbound" : "\u{1F4E4} Outbound"}`];
-        parts.push(`  Subject: ${e.subject}`);
-        parts.push(`  From: ${e.from}`);
+        parts.push(`  Subject: ${quotedLine(e.subject)}`);
+        parts.push(`  From: ${quotedLine(e.from)}`);
         parts.push(`  To: ${Array.isArray(e.to) ? e.to.join(", ") : e.to}`);
         if (e.cc && e.cc.length > 0) parts.push(`  CC: ${e.cc.join(", ")}`);
         if (e.bcc && e.bcc.length > 0) parts.push(`  BCC: ${e.bcc.join(", ")}`);
@@ -4820,7 +4826,7 @@ const spacesEmails: ToolDef = {
         const body = e.body
           ? stripTags(stripGmailQuote(e.body), " ").replace(/\s+/g, " ").trim()
           : "(no body)";
-        parts.push(`  Body: ${body}`);
+        parts.push(`  Body: ${quotedText(body)}`);
         return prefixChunk(idx + 1, parts[0]!, parts.slice(1));
       });
 

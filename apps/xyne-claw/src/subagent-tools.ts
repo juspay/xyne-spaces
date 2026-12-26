@@ -7,6 +7,7 @@
  */
 
 import { sealCardlessEnd, sealToolResults, takeToolCard } from "./data-plane.js";
+import { OUTSIDE_TEXT_RULE } from "./outside-text.js";
 import { Type } from "@sinclair/typebox";
 import {
   createAgentSession,
@@ -1016,6 +1017,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           // keep-recent budget, so without this they re-compact almost immediately.
           extensionFactories: [compactionExtension],
           ...(childSkillsDir ? { additionalSkillPaths: [childSkillsDir] } : {}),
+          appendSystemPrompt: [OUTSIDE_TEXT_RULE],
         });
         await childResourceLoader.reload();
 

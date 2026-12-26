@@ -19,6 +19,7 @@ import { installStopAfterDelivery, recoverTwinDeliveryFromText, TWIN_DELIVER_EXT
 import { checkTwinDelivery } from "./twin-delivery-check.js";
 import { installMidTurnCompaction, forceCompaction } from "./mid-turn-compaction.js";
 import { promoteIfOversized } from "./tool-output.js";
+import { OUTSIDE_TEXT_RULE } from "./outside-text.js";
 import { openSealedSession, type SealedTranscript } from "./sealed-session.js";
 import { begunBefore, lastLlmCall, markRunBegun, resumeNote, stopChildTasks, type RunMark } from "./handover.js";
 import { createReadSkillTool, READ_SKILL } from "./read-skill-tool.js";
@@ -2105,6 +2106,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     extensionFactories: extensions,
     ...(additionalSkillPaths.length > 0 ? { additionalSkillPaths } : {}),
     ...(personaSystemPrompt ? { systemPrompt: personaSystemPrompt } : {}),
+    appendSystemPrompt: [OUTSIDE_TEXT_RULE],
   });
   await resourceLoader.reload();
 

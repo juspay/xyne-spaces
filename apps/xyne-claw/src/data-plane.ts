@@ -41,6 +41,7 @@ import { REF_MARKER_RE, TEXT_MARKER_RE, collectRefMarkers, collectTextMarkers, h
 import { artifactSignal, checkReplyFormat, isSealedJson, runPush, toolErrorClass, type ReplyFormatCheck, type ResultSectionLimits, type RunPush, type SealForClaimRequest, type ToolFacts } from "xyne-claw-shared";
 import { heldFor, type HeldCitation, type HeldDebug } from "./citations.js";
 import { slowReplyDispatcher } from "./http-dispatcher.js";
+import { markOutside, markOutsideRefs, outsidePart } from "./outside-text.js";
 import { internalFetch, registerInternalOrigin } from "./safe-fetch.js";
 
 const log = createLogger("data-plane");
@@ -572,12 +573,13 @@ export async function sealPendingAction(action: Record<string, unknown>): Promis
  * A tool end's seals: the result's open text blocks, the free-text args, the runtime's plain
  * debug and the artifact titles in one putTexts call; its plain citations in a reply one beside
  * it, which claw-auth may reveal for a thread post in a run with no browser key. Returns the history
- * copy (markers, images and details as the tool gave them) for pi, and the card claw-auth
- * stores. The facts are computed on the plain result before it is sealed.
+ * copy (markers, images and details as the tool gave them) for pi, with the text from outside
+ * between its marks (outside-text.ts), and the card claw-auth stores, without them. The facts are
+ * computed on the plain result before it is sealed.
  */
 export async function sealToolEnd(
   run: DataPlaneRun,
-  tool: { name: string },
+  tool: { name: string; mcpToolName?: string; source?: string },
   toolCallId: string | undefined,
   args: unknown,
   result: unknown,
@@ -592,6 +594,9 @@ export async function sealToolEnd(
   const tokens = [...new Set([...texts.flatMap((t) => t.match(CLF_TOKEN_RE) ?? []), ...(Array.isArray(priorTokens) ? priorTokens.filter((t): t is string => typeof t === "string") : [])])];
   const plainResult = texts.join("\n");
   const artifact = isError ? null : artifactSignal(tool.name, result);
+  const outside = (result as { details?: { ownText?: unknown } } | null)?.details?.ownText === true ? "none" : outsidePart(tool);
+  // Our words around a reference: the model's copy is sealed with the marks inside, around the reference.
+  const mixed = outside === "refs" ? texts.filter(hasMarker) : [];
   const { out: cardArgs, leaves } = stringLeaves(args);
   const held = toolCallId ? heldFor(toolCallId) : {};
   const plainCitations = (held.citations ?? []).map((c, i) => ({ c, i })).filter(({ c }) => !isSealedJson(c));
@@ -599,6 +604,7 @@ export async function sealToolEnd(
 
   const items = [
     ...texts,
+    ...mixed.map(markOutsideRefs),
     ...leaves.map((l) => l.text),
     ...(plainDebug ? [JSON.stringify(plainDebug)] : []),
     ...(artifact ? [artifact.title] : []),
@@ -611,6 +617,7 @@ export async function sealToolEnd(
   let i = 0;
   const next = () => sealed[i++]!.marker;
   const blockMarkers = texts.map(next);
+  const mixedMarkers = new Map(mixed.map((t) => [t, next()]));
   for (const leaf of leaves) leaf.set(next());
   const citations = held.citations?.slice();
   plainCitations.forEach(({ i: at }, k) => { citations![at] = { sealedJson: sealedCitations[k]!.marker }; });
@@ -620,10 +627,15 @@ export async function sealToolEnd(
   let b = 0;
   const sealedBlocks = blocks.map((block) => (open(block) ? { ...block, text: blockMarkers[b++]! } : block));
   const details = (result as { details?: unknown } | null)?.details;
-  const history = blocks.some(open)
+  const forModel = (block: unknown, sealed: unknown): unknown => {
+    if (outside === "none" || !isTextBlock(block) || !isTextBlock(sealed) || !block.text.trim()) return sealed;
+    if (outside === "whole" || !open(block)) return { ...sealed, text: markOutside(sealed.text.trim()) };
+    return { ...sealed, text: mixedMarkers.get(block.text) ?? sealed.text };
+  };
+  const history = blocks.some(open) || (outside !== "none" && blocks.some(isTextBlock))
     ? {
         ...(result as object),
-        content: sealedBlocks,
+        content: blocks.map((block, k) => forModel(block, sealedBlocks[k])),
         // The citation tokens stay readable in the details: the session's valid tokens are
         // collected from the history (extractSessionClfTokens) and checked by claw-auth.
         ...(tokens.length > 0 ? { details: { ...(details && typeof details === "object" ? details : {}), clfTokens: tokens } } : {}),
@@ -657,7 +669,7 @@ export async function sealToolEnd(
  * into the history, and its card kept for the tool's end event (takeToolCard). Everything
  * inside (spill, sift, citations) still sees the text.
  */
-export function sealToolResults<T extends { execute: ToolExecute; name: string }>(tools: T[]): T[] {
+export function sealToolResults<T extends { execute: ToolExecute; name: string; mcpToolName?: string; source?: string }>(tools: T[]): T[] {
   return tools.map((tool) => {
     const orig = tool.execute.bind(tool) as unknown as (...args: unknown[]) => Promise<unknown>;
     const execute = async (...args: unknown[]): Promise<unknown> => {
