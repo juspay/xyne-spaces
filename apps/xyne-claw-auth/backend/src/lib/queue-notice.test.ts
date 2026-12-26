@@ -13,6 +13,7 @@ const spacesAppFetch = vi.fn(async (_path: string, _body: Record<string, unknown
 const findUnique = vi.fn(async (_args: unknown): Promise<unknown> => ({ id: "agent-1", spacesAppUserId: "bot-1" }));
 
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => redis } }));
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../db.js", () => ({ prisma: { agent: { findUnique } } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../surfaces/spaces/client.js", () => ({ spacesBot: (route: string, input: { body: Record<string, unknown> }, bot?: unknown) => spacesAppFetch(`/${route}`, input.body, bot) }));
@@ -27,6 +28,8 @@ const {
   queueNoticeText,
   refreshQueueNotice,
 } = await import("./queue-notice.js");
+
+const { readNote } = await import("./session-note.js");
 
 const target = {
   conversationId: "conv-1",
@@ -112,7 +115,8 @@ describe("publishQueueNotice", () => {
     });
     await publishQueueNotice(target, { kind: "queued", depth: 2 });
     expect(calls("/chat/postMessage")).toHaveLength(2);
-    expect([...store.values()].join()).toContain("notice-2");
+    const [[key, kept]] = [...store] as [[string, string]];
+    expect(readNote(key, kept)).toMatchObject({ messageId: "notice-2" });
   });
 
   it("never throws when Spaces is down", async () => {

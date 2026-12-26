@@ -22,12 +22,14 @@ import { runAs, type Principal } from "../acl/principal.js";
 import { agentPrincipal, userPrincipal } from "../acl/identity.js";
 import { agentRunRepository } from "../repositories/index.js";
 import { runErrorClass } from "../lib/run-error-class.js";
+import { readNote, signNote } from "../lib/session-note.js";
+import { anyRunStopped } from "../lib/brain-run-stops.js";
 const log = createLogger("run-recovery-worker");
 
-const RECOVERY_PREFIX = "run-recovery:";
-const SESSION_TO_ROOT_PREFIX = "run-recovery-session:";
+const RECOVERY_PREFIX = "sealed:run-recovery:";
+const SESSION_TO_ROOT_PREFIX = "sealed:run-recovery-session:";
 const RECOVERY_TTL_SECONDS = 24 * 60 * 60;
-const QUEUE_NAME = "agent-run-recovery";
+const QUEUE_NAME = "agent-run-recovery-sealed";
 
 interface RecoveryDispatchPayload {
   userId: string;
@@ -418,22 +420,25 @@ function getQueue(): Queue<RunRecoveryJobData> {
 }
 
 async function loadState(rootSessionId: string): Promise<RunRecoveryState | null> {
-  const raw = await redisService.getConnection().get(stateKey(rootSessionId));
-  return raw ? JSON.parse(raw) as RunRecoveryState : null;
+  const key = stateKey(rootSessionId);
+  return readNote<RunRecoveryState>(key, await redisService.getConnection().get(key));
 }
 
 async function saveState(state: RunRecoveryState): Promise<void> {
   // The error is stored as its class; the branches here read the raw text from memory.
   const stored = { ...state, lastError: state.lastError && runErrorClass(state.lastError) };
-  await redisService.getConnection().set(stateKey(state.rootSessionId), JSON.stringify(stored), "EX", RECOVERY_TTL_SECONDS);
+  const key = stateKey(state.rootSessionId);
+  await redisService.getConnection().set(key, signNote(key, stored), "EX", RECOVERY_TTL_SECONDS);
 }
 
 async function mapSessionToRoot(sessionId: string, rootSessionId: string): Promise<void> {
-  await redisService.getConnection().set(sessionMapKey(sessionId), rootSessionId, "EX", RECOVERY_TTL_SECONDS);
+  const key = sessionMapKey(sessionId);
+  await redisService.getConnection().set(key, signNote(key, rootSessionId), "EX", RECOVERY_TTL_SECONDS);
 }
 
 export async function getRecoveryRootSessionId(sessionId: string): Promise<string | null> {
-  const mapped = await redisService.getConnection().get(sessionMapKey(sessionId));
+  const key = sessionMapKey(sessionId);
+  const mapped = readNote<string>(key, await redisService.getConnection().get(key));
   if (mapped) return mapped;
   const fallback = await loadState(sessionId);
   return fallback ? sessionId : null;
@@ -590,6 +595,14 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
     await saveState(state);
     await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
     log.info(`[run-recovery] root=${rootSessionId} already completed (result marker present) — skipping retry`);
+    return;
+  }
+
+  // Nor a run that was stopped, when the pod that took the stop couldn't end its recovery: its row
+  // is failed without an error (webhook.ts handleRunResult), and the stop itself was noted.
+  const row = await agentRunRepository.findBySessionId(state.activeSessionId).catch(() => null);
+  if (row?.status === "cancelled" || (row?.status === "failed" && !row.error && (await anyRunStopped([state.activeSessionId])))) {
+    await cancelRunRecovery(state.activeSessionId);
     return;
   }
 

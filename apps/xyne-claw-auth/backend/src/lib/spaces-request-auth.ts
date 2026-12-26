@@ -13,6 +13,7 @@ import { redisService } from "../redis.js";
 import { SPACES_HOST_OPS, type SpacesHostOp } from "xyne-claw-shared/mcp/protocol";
 import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { getWorkspaceIdForUser } from "./spaces-db.js";
+import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("spaces-request-auth");
 
@@ -23,7 +24,7 @@ export const CLAW_USER_TOKEN_HEADER = "x-xyne-claw-user-token";
  * (CLAW_USER_JWT_TTL_SECONDS), so a long run keeps its person to the end.
  */
 const CLAW_USER_TOKEN_TTL_SECONDS = 6 * 60 * 60;
-const runTokenKey = (runId: string) => `claw:run-user-token:${runId}`;
+const runTokenKey = (runId: string) => `sealed:claw:run-user-token:${runId}`;
 
 const ClawUserClaims = z.object({ sub: z.string().min(1), workspaceId: z.string().min(1) });
 
@@ -70,7 +71,7 @@ export function takeEventClawUserToken(event: unknown, spacesUserId: string): st
 export async function rememberRunClawUserToken(runId: string, token: string | undefined): Promise<void> {
   if (!runId || !token || !clawUserClaims(token)) return;
   try {
-    await redisService.getConnection().set(runTokenKey(runId), token, "EX", CLAW_USER_TOKEN_TTL_SECONDS);
+    await redisService.getConnection().set(runTokenKey(runId), signNote(runTokenKey(runId), token), "EX", CLAW_USER_TOKEN_TTL_SECONDS);
   } catch {
     log.warn(`[spaces-request-auth] could not keep the Claw user token for run ${runId}`);
   }
@@ -80,7 +81,7 @@ export async function rememberRunClawUserToken(runId: string, token: string | un
 export async function runClawUserToken(runId: string, spacesUserId: string, workspaceId: string): Promise<string | undefined> {
   let token: string | null = null;
   try {
-    token = await redisService.getConnection().get(runTokenKey(runId));
+    token = readNote<string>(runTokenKey(runId), await redisService.getConnection().get(runTokenKey(runId)));
   } catch {
     log.warn(`[spaces-request-auth] could not read run ${runId}'s Claw user token (Redis)`);
     return undefined;

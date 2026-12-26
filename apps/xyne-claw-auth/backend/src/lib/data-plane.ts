@@ -42,6 +42,7 @@ import { mintEncryptionScopeToken } from "./encryption-scope-token.js";
 import type { DispatchRequest } from "xyne-claw-shared/mcp/protocol";
 import { keepBotNote } from "./bot-notes.js";
 import { getAgentBotAuth } from "./spaces-bot.js";
+import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("data-plane");
 
@@ -52,7 +53,7 @@ const START_TIMEOUT_MS = 60_000;
 const FILE_TIMEOUT_MS = 120_000;
 /** As long as the run's session token. */
 const RUN_KEY_TTL_SECONDS = 6 * 60 * 60;
-const runKey = (sessionId: string) => `claw:data-plane-run:${sessionId}`;
+const runKey = (sessionId: string) => `sealed:claw:data-plane-run:${sessionId}`;
 
 const RefFacts = z.object({ chars: z.number(), tokens: z.number(), empty: z.boolean() });
 type RefFacts = z.infer<typeof RefFacts>;
@@ -142,6 +143,8 @@ const StoredRun = z.object({
   context: z.string().optional(),
   /** The marker of the chat's title, when the run was asked for one (sealedTitleOf). */
   title: z.string().optional(),
+  /** Its answer goes to the browser as markers (isTransitRun). */
+  transit: z.boolean().optional(),
 });
 type StoredRun = z.infer<typeof StoredRun>;
 
@@ -235,7 +238,7 @@ async function call<S extends z.ZodType>(
   return parsed.data;
 }
 
-const approvedRunKey = (userId: string, conversationId: string) => `claw:approved-run:${userId}:${conversationId}`;
+const approvedRunKey = (userId: string, conversationId: string) => `sealed:claw:approved-run:${userId}:${conversationId}`;
 
 /** A run the user approved with their device: its id, and the browser key its reply went to. */
 const ApprovedRun = z.object({ runId: z.string(), transitKey: TransitKey.optional() });
@@ -248,26 +251,23 @@ export type ApprovedRun = z.infer<typeof ApprovedRun>;
  * had none). Undefined when there is none; kept 6 hours, the data plane's own bound.
  */
 export async function approvedRunIn(userId: string, conversationId: string): Promise<ApprovedRun | undefined> {
-  const raw = await redisService.getConnection().get(approvedRunKey(userId, conversationId)).catch(() => null);
-  return fromJson(ApprovedRun, raw);
+  const key = approvedRunKey(userId, conversationId);
+  return kept(ApprovedRun, key, await redisService.getConnection().get(key).catch(() => null));
 }
 
 async function storeRun(sessionId: string, run: StoredRun): Promise<void> {
-  await redisService.getConnection().setex(runKey(sessionId), RUN_KEY_TTL_SECONDS, JSON.stringify(run));
+  const key = runKey(sessionId);
+  await redisService.getConnection().setex(key, RUN_KEY_TTL_SECONDS, signNote(key, run));
 }
 
-/** `raw` (JSON kept in Redis) as `schema`; undefined when absent or not that shape. */
-export function fromJson<S extends z.ZodType>(schema: S, raw: string | null): z.output<S> | undefined {
-  if (!raw) return undefined;
-  try {
-    return schema.safeParse(JSON.parse(raw)).data;
-  } catch {
-    return undefined;
-  }
+/** The record kept at `key` (signNote) as `schema`; undefined when absent, not claw-auth's or not that shape. */
+export function kept<S extends z.ZodType>(schema: S, key: string, raw: string | null): z.output<S> | undefined {
+  return schema.safeParse(readNote<unknown>(key, raw)).data;
 }
 
 async function storedRun(sessionId: string): Promise<StoredRun | undefined> {
-  return fromJson(StoredRun, await redisService.getConnection().get(runKey(sessionId)));
+  const key = runKey(sessionId);
+  return kept(StoredRun, key, await redisService.getConnection().get(key));
 }
 
 /** The markers the session's run holds its task and context under, and its command. Undefined when the run isn't stored. */
@@ -277,7 +277,7 @@ export async function runInputMarkers(sessionId: string): Promise<{ task: string
   return { task: `${REF_MARKER_START}${run.task.ref}⟧`, ...(run.context ? { context: run.context } : {}), ...(run.task.command ? { command: run.task.command } : {}) };
 }
 
-const transitRunKey = (runId: string) => `claw-dp:transit:${runId}`;
+const transitRunKey = (runId: string) => `sealed:claw-dp:transit:${runId}`;
 
 /** A transit run's browser side, by run id: its user and the run key wrapped for their browser. */
 const TransitRunRecord = z.object({ userId: z.string(), streamKeys: z.array(z.unknown()) });
@@ -299,9 +299,14 @@ const StartReply = z.object({
   jobTicket: z.string().min(1).optional(),
 });
 
+async function transitRun(runId: string): Promise<z.infer<typeof TransitRunRecord> | undefined> {
+  const key = transitRunKey(runId);
+  return kept(TransitRunRecord, key, await redisService.getConnection().get(key));
+}
+
 /** A transit run's wrapped run key, for `userIds` (the requester's ids) only; null otherwise. */
 export async function streamKeysForRun(runId: string, userIds: readonly string[]): Promise<unknown[] | null> {
-  const record = fromJson(TransitRunRecord, await redisService.getConnection().get(transitRunKey(runId)));
+  const record = await transitRun(runId);
   return record && userIds.includes(record.userId) ? record.streamKeys : null;
 }
 
@@ -322,8 +327,7 @@ export async function sealedTitleOf(sessionId: string): Promise<string | undefin
 
 /** The session's run is a transit run: its answer and cards stay markers (lib/transit.ts). */
 export async function isTransitRun(sessionId: string): Promise<boolean> {
-  const runId = (await storedRun(sessionId).catch(() => null))?.runId;
-  return Boolean(runId && (await redisService.getConnection().exists(transitRunKey(runId)).catch(() => 0)));
+  return (await storedRun(sessionId).catch(() => null))?.transit === true;
 }
 
 /**
@@ -632,15 +636,16 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     // The browser fetches the wrapped run key by run id (GET …/chat/stream-keys/:runId).
     if (!streamKeys?.length) throw new DataPlaneError(502, "data plane: no stream keys for a transit run");
     const record: z.infer<typeof TransitRunRecord> = { userId: transit.userId, streamKeys };
-    await redisService.getConnection().setex(transitRunKey(runId), RUN_KEY_TTL_SECONDS, JSON.stringify(record));
+    await redisService.getConnection().setex(transitRunKey(runId), RUN_KEY_TTL_SECONDS, signNote(transitRunKey(runId), record));
   }
   // A run the user approved with their device: later turns claw-auth starts on its own in this
   // conversation chain to it (`continues`, approvedRunIn).
   if (input.approval && "deviceSignature" in input.approval && input.tokenScope.conversationId) {
     const approved: ApprovedRun = { runId, ...(transit ? { transitKey: transit.key } : {}) };
+    const key = approvedRunKey(input.tokenScope.userId, input.tokenScope.conversationId);
     await redisService
       .getConnection()
-      .setex(approvedRunKey(input.tokenScope.userId, input.tokenScope.conversationId), RUN_KEY_TTL_SECONDS, JSON.stringify(approved))
+      .setex(key, RUN_KEY_TTL_SECONDS, signNote(key, approved))
       .catch((err: unknown) => log.warn(`approved run not kept run=${runId}: ${errMsg(err)}`));
   }
   const providerConfigs = handOutProviderConfigs(input.providerConfigs, input.tokenScope.creds);
@@ -655,6 +660,7 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     task: taskMeta,
     ...(sealedContext ? { context: sealedContext.marker } : {}),
     ...(title ? { title: title.marker } : {}),
+    ...(transit ? { transit: true } : {}),
   });
   return {
     runId,

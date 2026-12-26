@@ -9,6 +9,7 @@ vi.mock("../redis.js", () => ({
     }),
   },
 }));
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("./spaces-db.js", () => ({ getWorkspaceIdForUser: async () => null }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: () => {}, info: () => {}, error: () => {} }) }));
 
@@ -57,17 +58,27 @@ describe("a run's kept token", () => {
     const token = userToken("su-1", now() + 600);
     await rememberRunClawUserToken("run-1", token);
     // Expiry is left for later (Spaces ignores it too): kept as long as a run token lasts.
-    expect(store.get("claw:run-user-token:run-1")?.ttl).toBe(6 * 60 * 60);
+    expect(store.get("sealed:claw:run-user-token:run-1")?.ttl).toBe(6 * 60 * 60);
     expect(await runClawUserToken("run-1", "su-1", "ws-1")).toBe(token);
     expect(await runClawUserToken("run-1", "su-2", "ws-1")).toBeUndefined();
     expect(await runClawUserToken("run-1", "su-1", "ws-2")).toBeUndefined();
     expect(await runClawUserToken("run-2", "su-1", "ws-1")).toBeUndefined();
   });
 
+  it("is read only from where it was kept", async () => {
+    const token = userToken("su-1", now() + 600);
+    await rememberRunClawUserToken("run-1", token);
+    const kept = store.get("sealed:claw:run-user-token:run-1")!;
+    expect(JSON.stringify(kept)).not.toContain(token);
+    store.set("sealed:claw:run-user-token:run-2", kept);
+    store.set("sealed:claw:run-user-token:run-3", { ...kept, value: token });
+    for (const run of ["run-2", "run-3"]) expect(await runClawUserToken(run, "su-1", "ws-1")).toBeUndefined();
+  });
+
   it("is kept once expired, but not when absent or not a token", async () => {
     await rememberRunClawUserToken("run-1", userToken("su-1", now() - 1));
     await rememberRunClawUserToken("run-2", undefined);
     await rememberRunClawUserToken("run-3", "garbage");
-    expect([...store.keys()]).toEqual(["claw:run-user-token:run-1"]);
+    expect([...store.keys()]).toEqual(["sealed:claw:run-user-token:run-1"]);
   });
 });

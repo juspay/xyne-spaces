@@ -26,8 +26,8 @@ vi.mock("./session-tokens.js", async (orig) => ({
   ...(await orig<typeof import("./session-tokens.js")>()),
   mintSessionToken: (c: { sessionId: string; userId: string }) => `tok-${c.sessionId}-${c.userId}`,
 }));
-vi.mock("../config.js", () => ({
-  CONFIG: { clawDataPlaneUrl: "http://plane", clawEncryptionUrl: "http://enc", selfUrl: "http://claw-auth", litellmBaseUrl: "http://litellm:4000", xorUrl: "https://xor.example/v1/decisions", xorApiKey: "xor-key", litellmApiKey: "platform-key", litellmAutomationApiKey: "automation-key", webhookHistoryWordLimit: 1500 },
+vi.mock("../config.js", async () => ({
+  CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32), clawDataPlaneUrl: "http://plane", clawEncryptionUrl: "http://enc", selfUrl: "http://claw-auth", litellmBaseUrl: "http://litellm:4000", xorUrl: "https://xor.example/v1/decisions", xorApiKey: "xor-key", litellmApiKey: "platform-key", litellmAutomationApiKey: "automation-key", webhookHistoryWordLimit: 1500 },
 }));
 // The run's agent's bot in a workspace (lib/spaces-bot.ts), or null where it isn't added.
 const botAuth = vi.hoisted(() => vi.fn(async (agentId: string, ws?: string | null) =>
@@ -41,6 +41,8 @@ vi.mock("./encryption-scope-token.js", () => ({
   runEncryptionScopeToken: (s: { creds: unknown[] }) => `token-with-${s.creds.length}-creds`,
   mintEncryptionScopeToken: mint,
 }));
+
+const { readNote, signNote } = await import("./session-note.js");
 
 // A tiny in-memory claw-auth database for ensureText: equality wheres (and Json `equals`).
 const rows: Record<string, Array<Record<string, unknown>>> = {};
@@ -177,7 +179,7 @@ describe("prepareDataPlaneRun", () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ path: "/v1/runs/start", headers: { "x-claw-scope-token": "scope-jwt" }, body: { task: "fix the login bug", context: "ticket text" } });
-    expect(JSON.parse(store.get("claw:data-plane-run:sess-1")!)).toEqual({ runId: "run_1", token: tokenScope, task: run.taskMeta, context: run.context?.marker });
+    expect(readNote<any>("sealed:claw:data-plane-run:sess-1", store.get("sealed:claw:data-plane-run:sess-1"))).toEqual({ runId: "run_1", token: tokenScope, task: run.taskMeta, context: run.context?.marker });
     await expect(runInputMarkers("sess-1")).resolves.toEqual({ task: run.task.marker, context: run.context?.marker });
     await expect(runInputMarkers("none")).resolves.toBeUndefined();
     expect(run.taskMeta.command).toBeUndefined();
@@ -203,7 +205,7 @@ describe("prepareDataPlaneRun", () => {
     expect(run.context).toBeUndefined();
     expect(calls[0]!.body).not.toHaveProperty("context");
     expect(run.providerConfigs).toBeUndefined();
-    expect(JSON.parse(store.get("claw:data-plane-run:s")!).token.automation).toBe(true);
+    expect(readNote<any>("sealed:claw:data-plane-run:s", store.get("sealed:claw:data-plane-run:s")).token.automation).toBe(true);
   });
 
   it("refuses a run without a scope token, and surfaces data-plane failures", async () => {
@@ -336,6 +338,9 @@ describe("transit runs", () => {
     expect(calls.find((c) => c.path === "/v1/runs/start")!.body).toEqual({ task: "x", transitKeys: [key], deviceSignature: "dev_1.p.s" });
     expect(await streamKeysForRun("run_1", ["u1", "spaces-u1"])).toEqual([{ keyId: "laptop", epk: "e", box: "b" }]);
     expect(await streamKeysForRun("run_1", ["someone-else"])).toBeNull();
+    expect(JSON.stringify([...store.values()])).not.toContain("laptop");
+    // Said by the run's own record: it stays one when the browser's is gone.
+    store.delete("sealed:claw-dp:transit:run_1");
     expect(await isTransitRun("sess-t")).toBe(true);
   });
 
@@ -469,7 +474,7 @@ describe("run approvals", () => {
 
   it("a /goal turn continues the approved run with no task, context or files, and is never itself the run to continue", async () => {
     fakePlane();
-    store.set("claw:approved-run:u1:chat-1", JSON.stringify({ runId: "run_origin" }));
+    store.set("sealed:claw:approved-run:u1:chat-1", signNote("sealed:claw:approved-run:u1:chat-1", { runId: "run_origin" }));
     const run = await prepareDataPlaneRun({
       sessionId: "s3", scopeToken: "t", tokenScope: convScope(), task: "/goal turn 2", context: "notes",
       files: [{ name: "a.txt", text: "attached" }],
@@ -586,7 +591,7 @@ describe("addRunCredentials", () => {
     expect(configs).toEqual({ codex: { apiKey: credentialHandle(calleeKey), model: "gpt" } });
     const swap = calls.filter((c) => c.path === "/v1/runs/credentials");
     expect(swap).toEqual([expect.objectContaining({ headers: expect.objectContaining({ "x-claw-scope-token": "token-with-2-creds" }), body: { runId: "run_1" } })]);
-    expect(JSON.parse(store.get("claw:data-plane-run:sess-1")!).token.creds).toEqual([own, calleeKey]);
+    expect(readNote<any>("sealed:claw:data-plane-run:sess-1", store.get("sealed:claw:data-plane-run:sess-1")).token.creds).toEqual([own, calleeKey]);
 
     await addRunCredentials("sess-1", { codex: { apiKey: "codex-bearer", model: "gpt", credential: calleeKey } });
     expect(calls.filter((c) => c.path === "/v1/runs/credentials")).toHaveLength(1);
@@ -602,7 +607,7 @@ describe("listRunCredential", () => {
     const github = { org: "org-a", user: "user-1", path: "creds/mcp/user/srv-github" };
     const grafana = { org: "org-a", user: "user-1", path: "creds/mcp/user/srv-grafana" };
     await Promise.all([listRunCredential("sess-2", github), listRunCredential("sess-2", grafana)]);
-    expect(JSON.parse(store.get("claw:data-plane-run:sess-2")!).token.creds).toEqual(expect.arrayContaining([own, github, grafana]));
+    expect(readNote<any>("sealed:claw:data-plane-run:sess-2", store.get("sealed:claw:data-plane-run:sess-2")).token.creds).toEqual(expect.arrayContaining([own, github, grafana]));
     const swaps = calls.filter((c) => c.path === "/v1/runs/credentials").length;
     await listRunCredential("sess-2", github);
     expect(calls.filter((c) => c.path === "/v1/runs/credentials")).toHaveLength(swaps);

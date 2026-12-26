@@ -66,6 +66,7 @@ import {
   attachSlotSession,
   enqueueMessage,
   dequeueMessage,
+  dropOldQueue,
   clearQueue,
   queueDepth,
   type QueuedMessage,
@@ -87,9 +88,12 @@ import {
   handleRunCompletion,
   classifyRunRecoveryCallback,
   cancelRunRecovery,
+  getRecoveryRootSessionId,
   getRecoveryContextForSession,
   type RecoverySessionContext,
 } from "../queue/run-recovery-worker.js";
+import { anyRunStopped } from "../lib/brain-run-stops.js";
+import { draftOwnerScope } from "../lib/twin-scope.js";
 import { appendCitations, buildThreadCitationMeta } from "../lib/citations.js";
 import { cleanSpacesAnswer, friendlyRunError, stripWorkingNote } from "../lib/answer-cleanup.js";
 import { runErrorClass } from "../lib/run-error-class.js";
@@ -115,7 +119,7 @@ import { currentPrincipal, enterAs, principalOf, runAs } from "../acl/principal.
 import { sharedRuns, threadRuns } from "../acl/policies/agent-run.js";
 import { agentOfAppIn, userPrincipal } from "../acl/identity.js";
 import { queuedPrincipal } from "../lib/queued-principal.js";
-import { appEventSender, beforeSender, automationPrincipal, resolveResultContext, RUN_EVENT_TYPES, senderWritesConversation } from "./webhook-acl.js";
+import { appEventSender, beforeSender, automationPrincipal, resolveResultContext, undeliveredTwinQueue, RUN_EVENT_TYPES, senderWritesConversation } from "./webhook-acl.js";
 import * as session from "../acl/policies/session.js";
 import { sendStoredExternalResultCallback, isInternalCallbackOrigin, isAllowedExternalCallbackUrl, type ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
 import { decryptSurfaceSecret, encryptSurfaceSecret } from "../lib/surface-resolver.js";
@@ -573,6 +577,7 @@ import {
   queueEventFor,
   queueNoticeTargetFor,
   refreshQueueNotice,
+  type QueueNoticeTarget,
 } from "../lib/queue-notice.js";
 import { postGoalPhase, USE_EPHEMERAL_PROGRESS } from "../lib/goal-phase.js";
 import { postGeneratedMarkdownFile } from "../lib/spaces-generated-file.js";
@@ -2214,6 +2219,8 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
   clog.info(`[msg-queue] registered queued session context sessionId=${res.sessionId} conv=${msg.conversationId} agent=${msg.agentSlug} workspaceId=${workspaceId ?? "(none)"}`);
 }
 
+const UNREAD_REASON = "An update came while it waited.";
+
 // Drain the next queued message for a conversation, or release the slot when
 // the queue is empty. Called from the /webhook/result finalizer (no token) and
 // the same-request dispatch-failure paths (token in hand). The slot stays HELD
@@ -2221,14 +2228,26 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
 // is refreshed so a long drain-chain can't let the marker expire mid-flight; it
 // is released only when nothing remains to run. Release is owner-checked when a
 // `token` is supplied, so a late finalizer can't delete a newer run's slot.
-export async function drainNextQueued(conversationId: string, agentSlug: string, token?: string | null, twinUserScopeId?: string): Promise<void> {
+// `droppedAt`: where a finished run can say that messages which waited were dropped.
+export async function drainNextQueued(conversationId: string, agentSlug: string, token?: string | null, twinUserScopeId?: string, droppedAt?: QueueNoticeTarget): Promise<void> {
   if (!conversationId || !agentSlug) return;
-  const next = await dequeueMessage(conversationId, agentSlug, twinUserScopeId);
+  const noticeScope = { conversationId, agentSlug, twinUserScopeId };
+  let unread = 0;
+  const next = await dequeueMessage(conversationId, agentSlug, twinUserScopeId, () => unread++);
   if (!next) {
     await releaseSlot(conversationId, agentSlug, token ?? undefined, twinUserScopeId);
+    if (droppedAt) unread += await dropOldQueue(conversationId, agentSlug, twinUserScopeId);
+    if (!unread) return;
+    clog.error(`[msg-queue] conv ${conversationId} agent ${agentSlug}: ${unread} queued message(s) dropped unread`);
+    if (droppedAt) await postDroppedNotice(droppedAt, unread, UNREAD_REASON);
+    await refreshQueueNotice(noticeScope, { kind: "cleared", discarded: droppedAt ? 0 : unread });
     return;
   }
-  const noticeScope = { conversationId, agentSlug, twinUserScopeId };
+  if (unread) {
+    // Never for a twin: its thread doesn't know of the owner's queue.
+    const to = droppedAt ?? (twinUserScopeId || next.resultForwardUrl ? null : await queueNoticeTargetFor(next));
+    if (to) await postDroppedNotice(to, unread, UNREAD_REASON);
+  }
   try {
     // Twin and messaging-channel FIFO entries carry a fully-built replay blob
     // (dispatchPayload + sessionContext) and are replayed VERBATIM (approval
@@ -2248,7 +2267,7 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
     if (err instanceof QueuedApprovalAsked) {
       // Only this message waits for its sender: the next one goes on.
       clog.info(`[msg-queue] conv ${conversationId} agent ${agentSlug}: eventId=${next.eventId} asked for approval again`);
-      return drainNextQueued(conversationId, agentSlug, token, twinUserScopeId);
+      return drainNextQueued(conversationId, agentSlug, token, twinUserScopeId, droppedAt);
     }
     clog.warn(`[msg-queue] conv ${conversationId} agent ${agentSlug}: redispatch failed, releasing slot: ${errMsg(err)}`);
     await releaseSlot(conversationId, agentSlug, token ?? undefined, twinUserScopeId);
@@ -3300,6 +3319,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   // scope (not inside the try) so the approval-mode early return — the twin case —
   // still drains the right owner's queue in the finally. Empty for non-twin.
   let resultUserScope = "";
+  let droppedTarget: QueueNoticeTarget | undefined;
   let dedupReleaseConversationId = "";
   let dedupReleaseAgentSlug = "";
   try {
@@ -3313,17 +3333,21 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     }
 
     let ctx = await resolveResultContext(sessionId);
+    const twin = ctx ? null : await undeliveredTwinQueue(sessionId);
     if (!ctx) {
-      // Nothing of this run's to settle: never drain or release a queue the body named.
-      resultConversationId = "";
-      resultAgentSlug = "";
+      // Nothing of this run's to settle: never drain or release a queue the body named. A twin's own goes on.
+      resultConversationId = twin?.conversationId ?? "";
+      resultAgentSlug = twin ? "digital-twin" : "";
     }
     ctx = await ensureSessionContextOrg(ctx, sessionId);
     resultConversationId = ctx?.conversationId ?? resultConversationId;
     resultAgentSlug = ctx?.agentSlug ?? resultAgentSlug;
-    // Twin runs are drained per-owner (mentionedUserId = the twin owner). Only
-    // digital-twin uses a user-scoped queue; everything else stays unscoped.
-    resultUserScope = ctx?.agentSlug === "digital-twin" ? (ctx?.mentionedUserId ?? "") : "";
+    // A twin's drafts are drained per owner (mentionedUserId = the twin owner). A twin that was
+    // itself mentioned or messaged waits as any agent does (conversation-gate.ts), unscoped.
+    resultUserScope = ctx ? draftOwnerScope(ctx) ?? "" : (twin?.owner ?? "");
+    if (ctx?.bot && ctx.agentSlug && ctx.channelId && ctx.responseMode === "conversation" && !ctx.channelDelivery && !ctx.resultForwardUrl) {
+      droppedTarget = { conversationId: ctx.conversationId, agentSlug: ctx.agentSlug, channelId: ctx.channelId, orgId: ctx.agentOrgId, spacesAppUserId: ctx.spacesAppUserId ?? "", bot: ctx.bot };
+    }
     dedupReleaseConversationId = ctx?.conversationId ?? "";
     dedupReleaseAgentSlug = ctx?.agentSlug ?? "";
 
@@ -3642,7 +3666,14 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     return;
   }
 
-  if (payload.status === "failed" || payload.status === "cancelled") {
+  // Stopped by someone: never started again, whichever pod took the stop. A run abandoned at its time
+  // limit reports "cancelled" too, and is retried like any failure.
+  const stoppedByPerson = payload.status === "cancelled" && (await anyRunStopped([sessionId]));
+  if (stoppedByPerson) {
+    externalCallbackSessionId = (await getRecoveryRootSessionId(sessionId).catch(() => null)) ?? sessionId;
+    await cancelRunRecovery(sessionId).catch((err) => clog.warn(`[webhook/result] recovery of ${sessionId} not cancelled: ${errMsg(err)}`));
+  }
+  if (payload.status === "failed" || (payload.status === "cancelled" && !stoppedByPerson)) {
     const recoveryFailure = await handleRunCompletion(sessionId, "failed", payload.error ?? payload.status).catch((err) => {
       clog.warn(`[webhook/result] Failed to process ${sessionId} failure in run recovery:`, err instanceof Error ? err.message : err);
       return null;
@@ -5579,7 +5610,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       }).catch(() => false);
     }
     if (resultConversationId && resultAgentSlug && !goalContinues && !experimentContinues && !skipQueueDrain && !brainContinues) {
-      await drainNextQueued(resultConversationId, resultAgentSlug, undefined, resultUserScope || undefined).catch(() => {});
+      await drainNextQueued(resultConversationId, resultAgentSlug, undefined, resultUserScope || undefined, droppedTarget).catch(() => {});
     }
     scheduleAgentRunQueueDrain();
   }
@@ -6536,9 +6567,10 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
     // wrong-key refresh reintroduces the concurrency bug).
     if (agentSlug === "digital-twin") {
       const ctx = sessionId ? await getSession(sessionId).catch(() => null) : null;
-      if (ctx?.mentionedUserId) {
-        await refreshSlot(conversationId, agentSlug, undefined, ctx.mentionedUserId).catch(() => {});
-        if (sessionId) await attachSlotSession(conversationId, agentSlug, sessionId, ctx.mentionedUserId).catch(() => {});
+      if (ctx) {
+        const owner = draftOwnerScope(ctx);
+        await refreshSlot(conversationId, agentSlug, undefined, owner).catch(() => {});
+        if (sessionId) await attachSlotSession(conversationId, agentSlug, sessionId, owner).catch(() => {});
       }
     } else {
       await refreshSlot(conversationId, agentSlug).catch(() => {});

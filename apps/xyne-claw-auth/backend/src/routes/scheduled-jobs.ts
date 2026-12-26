@@ -39,7 +39,8 @@ import {
   cancelCronJob,
   type ScheduledJobData,
 } from "../queue/scheduled-jobs-queue.js";
-import { handleRunCompletion } from "../queue/run-recovery-worker.js";
+import { cancelRunRecovery, handleRunCompletion } from "../queue/run-recovery-worker.js";
+import { anyRunStopped } from "../lib/brain-run-stops.js";
 import { isDashboardCommand, refreshScheduledDashboardShare } from "../services/dashboardShareRefreshService.js";
 import { designShareUrl } from "./design-shares.js";
 import { deliverToJobThread } from "../lib/scheduled-job-card.js";
@@ -1397,6 +1398,11 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
       log.info(`[scheduled-jobs/result] Job ${id}: ignoring the result of replaced run ${payload.sessionId}`);
       return;
     }
+  } else if (payload.sessionId && payload.status === "cancelled" && (await anyRunStopped([payload.sessionId]))) {
+    // Stopped by someone: it isn't started again, and there is no failure to tell of.
+    await cancelRunRecovery(payload.sessionId).catch((err) => log.warn(`[scheduled-jobs/result] recovery of ${payload.sessionId} not cancelled:`, err instanceof Error ? err.message : err));
+    log.info(`[scheduled-jobs/result] Job ${id}: run ${payload.sessionId} was stopped`);
+    return;
   } else if (payload.sessionId) {
     const recoveryFailure = await handleRunCompletion(payload.sessionId, "failed", payload.error ?? payload.status ?? "failed").catch((err) => {
       log.warn(`[scheduled-jobs/result] handleRunCompletion failed for ${payload.sessionId}:`, err instanceof Error ? err.message : err);
