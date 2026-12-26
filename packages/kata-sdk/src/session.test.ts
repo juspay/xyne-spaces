@@ -25,6 +25,9 @@ function watched(options: { kept?: boolean; idleTimeoutMs?: number; endsAt?: num
 const session = (signCall?: SandboxCallSigner) =>
   new Session({ sandboxId: "box-1", claimName: "claim-1", namespace: "ns-1", routerUrl: "http://router", k8sClient: { deleteNamespacedCustomObject: async () => ({}) } as unknown as CustomObjectsApi, ...(signCall && { signCall }) });
 
+/** A call whose answer is read. */
+const call = async (s: Session, path: string) => (await s.request(path, { method: "GET" })).text();
+
 afterEach(() => vi.unstubAllGlobals());
 
 it("signs each call for its own sandbox and port", async () => {
@@ -105,11 +108,11 @@ it("notes in a kept sandbox that it is used, once a minute at most", async () =>
       return Response.json({});
     });
     const { s } = watched({ kept: true });
-    await s.request("/a", { method: "GET" });
-    await s.request("/b", { method: "GET" });
+    await call(s, "/a");
+    await call(s, "/b");
     expect(commands).toEqual([expect.stringContaining("touch")]);
     await vi.advanceTimersByTimeAsync(61_000);
-    await s.request("/c", { method: "GET" });
+    await call(s, "/c");
     expect(commands).toHaveLength(2);
     await s.destroy();
   } finally {
@@ -155,7 +158,7 @@ describe("a deletion that fails", () => {
     const { state, onDelete } = flaky();
     const listeners = process.listenerCount("SIGTERM");
     const { s, deleted } = watched({}, onDelete);
-    await expect(s.destroy()).rejects.toThrow("not now");
+    await expect(s.destroy()).rejects.toThrow("Deleting SandboxClaim claim-1 failed: 503 Service Unavailable");
     expect(String(logged.mock.calls[0])).toBe("Failed to delete SandboxClaim claim-1 in ns-1: 503");
     await vi.advanceTimersByTimeAsync(160_000);
     expect(state.tries).toBe(4);
@@ -171,7 +174,7 @@ describe("a deletion that fails", () => {
   it("is tried for a day at most", async () => {
     const { state, onDelete } = flaky();
     const { s } = watched({ idleTimeoutMs: 7 * 86_400_000 }, onDelete);
-    await expect(s.destroy()).rejects.toThrow("not now");
+    await expect(s.destroy()).rejects.toThrow("Deleting SandboxClaim claim-1 failed: 503 Service Unavailable");
     await vi.advanceTimersByTimeAsync(2 * 86_400_000);
     expect(state.tries).toBe(301);
     state.failing = false;
@@ -181,7 +184,7 @@ describe("a deletion that fails", () => {
   it("is tried at once when it is asked for again, and then no more", async () => {
     const { state, onDelete } = flaky();
     const { s } = watched({}, onDelete);
-    await expect(s.destroy()).rejects.toThrow("not now");
+    await expect(s.destroy()).rejects.toThrow("Deleting SandboxClaim claim-1 failed: 503 Service Unavailable");
     state.failing = false;
     await s.destroy();
     await vi.advanceTimersByTimeAsync(3_600_000);
@@ -192,8 +195,9 @@ describe("a deletion that fails", () => {
     let first = true;
     const { s, deleted } = watched({}, () => (first ? ((first = false), new Promise(() => undefined)) : undefined));
     const failed = expect(s.destroy()).rejects.toThrow("took too long");
-    await vi.advanceTimersByTimeAsync(40_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     await failed;
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(deleted).toEqual(["claim-1"]);
   });
 
@@ -202,7 +206,7 @@ describe("a deletion that fails", () => {
     vi.stubGlobal("fetch", async () => Response.json({ stdout: `${unusedS}\n` }));
     const { state, onDelete } = flaky();
     const { s, deleted } = watched({ kept: true, idleTimeoutMs: 600_000 }, onDelete);
-    await expect(s.destroy()).rejects.toThrow("not now");
+    await expect(s.destroy()).rejects.toThrow("Deleting SandboxClaim claim-1 failed: 503 Service Unavailable");
     state.failing = false;
     // another process took it up
     await vi.advanceTimersByTimeAsync(3_600_000);
@@ -222,7 +226,7 @@ describe("a deletion that fails", () => {
     state.failing = false;
     await vi.advanceTimersByTimeAsync(200_000);
     unusedS = 0;
-    await s.request("/a", { method: "GET" });
+    await call(s, "/a");
     await vi.advanceTimersByTimeAsync(599_000);
     expect(state.tries).toBe(1);
     unusedS = 600;
@@ -236,7 +240,7 @@ describe("a deletion that fails", () => {
     let tries = 0;
     const { s } = watched({ idleTimeoutMs: 1_200_000 }, () => (tries++ ? undefined : new Promise((_, reject) => (refuse = reject))));
     await vi.advanceTimersByTimeAsync(1_200_000);
-    await s.request("/a", { method: "GET" });
+    await call(s, "/a");
     refuse(new Error("not now"));
     await vi.advanceTimersByTimeAsync(1_199_000);
     expect(tries).toBe(1);
@@ -250,6 +254,84 @@ describe("a deletion that fails", () => {
     await vi.advanceTimersByTimeAsync(600_000);
     state.failing = false;
     await vi.advanceTimersByTimeAsync(300_000);
+    expect(deleted).toEqual(["claim-1"]);
+  });
+});
+
+describe("while a call is open", () => {
+  let commands: string[];
+  let bodies: ReadableStreamDefaultController<Uint8Array>[];
+  let unusedS: number;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    commands = [];
+    bodies = [];
+    unusedS = 6_000;
+    // the session's own commands are answered at once, any other call when its body is ended
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url.endsWith("/execute")) {
+        commands.push((JSON.parse(String(init.body)) as { command: string }).command);
+        return Response.json({ stdout: String(unusedS) });
+      }
+      return new Response(new ReadableStream<Uint8Array>({ start: (body) => void bodies.push(body) }));
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+  const marks = () => commands.filter((command) => command.startsWith("touch")).length;
+
+  it.each([true, false])("a sandbox stays, and its idle time counts from the end of the last call (kept: %s)", async (kept) => {
+    const { s, deleted } = watched({ kept, idleTimeoutMs: 600_000 });
+    const [one, two] = [call(s, "/a"), call(s, "/b")];
+    await vi.advanceTimersByTimeAsync(3_000_000);
+    expect(deleted).toEqual([]);
+    // so another process sees it is used
+    expect(marks()).toBe(kept ? 51 : 0);
+    bodies[0]!.close();
+    await one;
+    await vi.advanceTimersByTimeAsync(1_020_000);
+    expect(deleted).toEqual([]);
+    expect(marks()).toBe(kept ? 68 : 0);
+    bodies[1]!.close();
+    await two;
+    const marked = marks();
+    await vi.advanceTimersByTimeAsync(599_000);
+    expect(deleted).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(deleted).toEqual(["claim-1"]);
+    expect(marks()).toBe(marked);
+  });
+
+  it.each([true, false])("a sandbox goes at its end all the same (kept: %s)", async (kept) => {
+    const { s, deleted } = watched({ kept, idleTimeoutMs: 600_000, endsAt: Date.now() + 1_500_000 });
+    void call(s, "/a").catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(1_499_000);
+    expect(deleted).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(deleted).toEqual(["claim-1"]);
+    const marked = marks();
+    await vi.advanceTimersByTimeAsync(600_000);
+    bodies[0]!.close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(marks()).toBe(marked);
+  });
+
+  it("a call that fails, is refused, is too long or is cancelled has ended", async () => {
+    const { s, deleted } = watched({ idleTimeoutMs: 600_000 });
+    const failed = expect(call(s, "/a")).rejects.toThrow("gone");
+    await vi.advanceTimersByTimeAsync(0);
+    bodies[0]!.error(new Error("gone"));
+    await failed;
+    const open = await s.request("/b", { method: "GET" });
+    await open.body!.cancel();
+    const long = expect(s.request("/c", { method: "GET" }, 2).then((response) => response.text())).rejects.toThrow("over 2 bytes");
+    await vi.advanceTimersByTimeAsync(0);
+    bodies[2]!.enqueue(new Uint8Array(3));
+    await long;
+    for (const answer of [() => Promise.reject(new Error("no answer")), async () => new Response("no", { status: 500 }), async () => new Response(null, { status: 204 })]) {
+      vi.stubGlobal("fetch", answer);
+      await call(s, "/d").catch(() => undefined);
+    }
+    await vi.advanceTimersByTimeAsync(600_000);
     expect(deleted).toEqual(["claim-1"]);
   });
 });
@@ -294,8 +376,8 @@ it("stops reading an answer at its limit", async () => {
 
 const MiB = 1024 * 1024;
 it.each<[string, number, (s: Session) => Promise<unknown>]>([
-  ["a command's output", 512, (s) => s.commands.run("true")],
-  ["a job's output", 512, (s) => s.commands.pollJob("j")],
+  ["a command's output", 256, (s) => s.commands.run("true")],
+  ["a job's output", 256, (s) => s.commands.pollJob("j")],
   ["a job's start", 1, (s) => s.commands.runDetached("true")],
   ["a folder's entries", 8, (s) => s.files.list("/d")],
 ])("reads %s up to its own limit, and no more", async (_what, limit, call) => {

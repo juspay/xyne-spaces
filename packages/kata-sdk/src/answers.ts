@@ -13,9 +13,9 @@ export const MAX_ANSWER_BYTES = fileAnswerBytes(MAX_FILE_BYTES);
 
 /**
  * What a command or a job printed. The workspace server gives up to 100 MiB of each of stdout and
- * stderr, and JSON makes that longer: this is as much as a string can hold.
+ * stderr, and JSON makes that longer. Reading it takes several times its size in memory.
  */
-export const MAX_OUTPUT_BYTES = 512 * 1024 * 1024;
+export const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 /** The entries of a folder. */
 export const MAX_LIST_BYTES = 8 * 1024 * 1024;
 
@@ -41,22 +41,29 @@ export async function jsonOf(response: Response): Promise<object> {
   return answer;
 }
 
-/** `response` with a body that fails once more than `maxBytes` of it came, whoever reads it. */
-export function limited(response: Response, maxBytes: number): Response {
-  if (!response.body) return response;
+/**
+ * `response` with a body that fails once more than `maxBytes` of it came, whoever reads it.
+ * `ended` is called when it was read to its end, failed or was cancelled.
+ */
+export function limited(response: Response, maxBytes: number, ended: () => void = () => undefined): Response {
+  if (!response.body) {
+    ended();
+    return response;
+  }
   if (Number(response.headers.get("content-length")) > maxBytes) {
     void response.body.cancel().catch(() => undefined);
     throw answerTooLarge(maxBytes);
   }
   let total = 0;
-  const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+  const counter = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, to) {
       total += chunk.byteLength;
       if (total > maxBytes) throw answerTooLarge(maxBytes);
       to.enqueue(chunk);
     },
-  }));
-  return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+  });
+  void response.body.pipeTo(counter.writable).then(ended, ended);
+  return new Response(counter.readable, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
 /** Read an answer nobody needs to its end, so its connection is free again. */
@@ -79,7 +86,7 @@ async function startOf(response: Response, maxBytes: number): Promise<string> {
 }
 
 /** What the router (`detail`) or the workspace server (`message`) says; undefined for a page or other JSON. */
-function saidIn(text: string): string | undefined {
+export function saidIn(text: string): string | undefined {
   if (!/^\s*[{["<]/.test(text)) return text;
   try {
     const { message, detail } = JSON.parse(text) as { message?: unknown; detail?: unknown };

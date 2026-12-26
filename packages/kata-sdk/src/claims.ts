@@ -1,4 +1,6 @@
+import { STATUS_CODES } from "node:http";
 import { createConfiguration, type ConfigurationOptions, type CustomObjectsApi } from "@kubernetes/client-node";
+import { saidIn, shortened } from "./answers.js";
 
 export const GROUP = "extensions.agents.x-k8s.io";
 export const VERSION = "v1alpha1";
@@ -23,6 +25,24 @@ export interface Claim {
   name: string;
 }
 
+/** What `work` gives, or a failure after `ms`; `late` is called then. */
+export async function within<T>(ms: number, what: string, work: Promise<T>, late: () => void = () => undefined): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${what} took too long.`));
+          late();
+        }, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** A call to the Kubernetes API, ended when it takes too long. `call` passes the options on. */
 export async function answered<T>(what: string, call: (options: ConfigurationOptions) => Promise<T>): Promise<T> {
   const ended = new AbortController();
@@ -35,20 +55,23 @@ export async function answered<T>(what: string, call: (options: ConfigurationOpt
       post: async (response) => response,
     }],
   });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      call({ middleware, middlewareMergeStrategy: "append" }),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error(`${what} took too long.`));
-          ended.abort();
-        }, CALL_TIMEOUT_MS);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
+  const answer = call({ middleware, middlewareMergeStrategy: "append" }).catch((err: unknown) => { throw apiError(what, err); });
+  return within(CALL_TIMEOUT_MS, what, answer, () => ended.abort());
+}
+
+/** A failed call's error in one short line, with its `code`: the client's own message holds the whole answer. */
+function apiError(what: string, err: unknown): Error {
+  const { code: own, cause, body, message } = (err ?? {}) as { code?: unknown; cause?: { code?: unknown }; body?: unknown; message?: unknown };
+  const code = own ?? cause?.code;
+  let why: string;
+  if (typeof code === "number") {
+    const said = shortened((typeof body === "string" ? saidIn(body) : saidIn(JSON.stringify(body ?? {}))) ?? "");
+    why = [code, STATUS_CODES[code], said && `(${said})`].filter(Boolean).join(" ");
+  } else {
+    // the address called comes before the reason
+    why = typeof code === "string" ? code : shortened(String(message).split("reason: ").at(-1)!) || "no answer";
   }
+  return Object.assign(new Error(`${what} failed: ${why}`), code !== undefined && { code });
 }
 
 /** The API said no: asking again gives the same answer. */

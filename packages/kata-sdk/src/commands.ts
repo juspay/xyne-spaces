@@ -22,7 +22,7 @@ interface JobResponse {
 export class CommandsModule {
   constructor(private readonly session: Session) {}
 
-  async run(cmd: string, timeoutMs = 60_000): Promise<ExecResult> {
+  async run(cmd: string, timeoutMs = 60_000, maxBytes = MAX_OUTPUT_BYTES): Promise<ExecResult> {
     if (cmd.trim().length === 0) {
       throw new Error("Command must be a non-empty string.");
     }
@@ -34,7 +34,7 @@ export class CommandsModule {
       },
       body: JSON.stringify({ command: cmd }),
       signal: AbortSignal.timeout(timeoutMs),
-    }, MAX_OUTPUT_BYTES);
+    }, maxBytes);
 
     return {
       stdout: typeof response.stdout === "string" ? response.stdout : "",

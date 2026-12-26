@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { CustomObjectsApi, KubeConfig } from "@kubernetes/client-node";
-import { answered, deleteClaim, deleteForGood, GROUP, isRefusal, logNotDeleted, ownedClaims, SANDBOX_CLAIMS_PLURAL, VERSION } from "./claims.js";
+import { answered, deleteClaim, deleteForGood, GROUP, isRefusal, logNotDeleted, ownedClaims, SANDBOX_CLAIMS_PLURAL, VERSION, within } from "./claims.js";
 import { DEFAULT_IDLE_TIMEOUT_MS, Session } from "./session.js";
 import type { CreateSessionOptions, ExecResult, FoundSession, KataClientOptions, SandboxCallSigner, SessionConstructorOptions } from "./types.js";
 
@@ -27,8 +27,24 @@ const DEFAULT_MIN_CREATE_SPACING_MS = 10_000;
 const MAX_CREATE_WAIT_MS = 10 * 60 * 1000;
 /** A create without an answer may still arrive after its deletion. */
 const LATE_CREATE_MS = 30_000;
-/** Wall-clock time (ms since epoch) at which the next claim may be made, by namespace and template. */
-const nextCreateAllowedTime = new Map<string, number>();
+/** The longest the list for a claim takes to sign: the others wait for it. */
+const SIGN_TIMEOUT_MS = 60_000;
+
+/** The claims of one template being made, one after the other. */
+interface CreateQueue {
+  /** Those before the next one are made. */
+  last: Promise<void>;
+  /** How many are in it. */
+  length: number;
+  /** When the next may be sent (ms since epoch). */
+  nextAt: number;
+}
+/** By namespace and template. */
+const createQueues = new Map<string, CreateQueue>();
+
+function tooManyStarting(): Error {
+  return new Error("Too many sandboxes are starting right now. Try again in a few minutes.");
+}
 /** Claim annotation that carries the signed list of repositories the sandbox may use through the git-gateway. */
 export const GIT_SCOPE_ANNOTATION = "xyne.ai/git-scope";
 /** Labels on the claim of a sandbox made for an owner (CreateSessionOptions.owner). */
@@ -115,19 +131,42 @@ export class KataClient {
     this.signCall = options.signCall;
   }
 
-  // Each caller advances the template's marker atomically, so concurrent bursts
-  // serialize into a 10s-spaced queue instead of all racing to hit GCP at once.
-  private async claimCreateSlot(namespace: string, template: string): Promise<void> {
-    if (this.minCreateSpacingMs <= 0) return;
+  /**
+   * `prepare` and then `create` a claim, once those asked for earlier are made: a claim is sent
+   * minCreateSpacingMs after the API answered the one before.
+   */
+  private async inTurn<P, T>(namespace: string, template: string, prepare: () => Promise<P>, create: (prepared: P) => Promise<T>): Promise<T> {
+    const spacingMs = this.minCreateSpacingMs;
+    if (spacingMs <= 0) return create(await prepare());
+
     const key = `${namespace}/${template}`;
+    const queue = createQueues.get(key) ?? { last: Promise.resolve(), length: 0, nextAt: 0 };
+    createQueues.set(key, queue);
     const now = Date.now();
-    const startAt = Math.max(now, nextCreateAllowedTime.get(key) ?? 0);
-    if (startAt - now > MAX_CREATE_WAIT_MS) throw new Error("Too many sandboxes are starting right now. Try again in a few minutes.");
-    // Reserve the slot BEFORE awaiting; concurrent callers get sequential
-    // slots even if they enter this method at the same tick.
-    nextCreateAllowedTime.set(key, startAt + this.minCreateSpacingMs);
-    const waitMs = startAt - now;
-    if (waitMs > 0) await sleep(waitMs);
+    if (Math.max(0, queue.nextAt - now) + queue.length * spacingMs > MAX_CREATE_WAIT_MS) throw tooManyStarting();
+
+    const before = queue.last;
+    let done = (): void => undefined;
+    const made = new Promise<void>((resolve) => { done = resolve; });
+    // one that gives up its place leaves the others in order
+    queue.last = before.then(() => made);
+    queue.length += 1;
+    try {
+      const until = now + MAX_CREATE_WAIT_MS;
+      await within(MAX_CREATE_WAIT_MS, "The wait", before).catch(() => { throw tooManyStarting(); });
+      if (Math.max(Date.now(), queue.nextAt) > until) throw tooManyStarting();
+      // a timer may be a little early
+      while (Date.now() < queue.nextAt) await sleep(queue.nextAt - Date.now());
+      const prepared = await prepare();
+      try {
+        return await create(prepared);
+      } finally {
+        queue.nextAt = Date.now() + spacingMs;
+      }
+    } finally {
+      queue.length -= 1;
+      done();
+    }
   }
 
   async createSession(options: CreateSessionOptions = {}): Promise<Session> {
@@ -138,30 +177,63 @@ export class KataClient {
     const readyTimeoutMs = durationMs("readyTimeoutMs", options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
     const claimName = `kata-claim-${randomHex(8)}`;
 
-    await this.claimCreateSlot(namespace, template);
+    const kept = options.owner !== undefined && options.owner !== "";
 
-    // The claim's end time is worked out the same way with or without a list.
-    // A claim without a list keeps exactly the body it always had.
-    const createdAt = Date.now();
-    const endTime = new Date(createdAt + timeoutMs);
-    const shutdownTime = endTime.toISOString();
-    let annotations: Record<string, string> | undefined;
-    if (options.gitScope) {
+    const { createdAt, endTime } = await this.inTurn(namespace, template, async () => {
+      // The claim's end time is worked out the same way with or without a list.
+      // A claim without a list keeps exactly the body it always had.
+      const createdAt = Date.now();
+      const endTime = new Date(createdAt + timeoutMs);
+      if (!options.gitScope) return { createdAt, endTime };
       // ask for the signed list now, before the claim exists. if this throws,
       // we stop here and no claim is created.
-      const token = await options.gitScope({ claimName, namespace, template, endTime });
+      const token = await within(SIGN_TIMEOUT_MS, `Signing the list of SandboxClaim ${claimName}`, options.gitScope({ claimName, namespace, template, endTime }));
       // an empty answer is a failure too: never create the claim without its list
       if (typeof token !== "string" || token.length === 0) {
         throw new Error(`No git scope was returned for SandboxClaim ${claimName}; the claim was not created.`);
       }
       // the list goes on the claim as the xyne.ai/git-scope annotation, in this
       // same create call, so the claim never exists without it
-      annotations = { [GIT_SCOPE_ANNOTATION]: token };
+      return { createdAt, endTime, annotations: { [GIT_SCOPE_ANNOTATION]: token } };
+    }, async (claim) => {
+      const labels = kept
+        ? { ...options.labels?.(), [OWNER_LABEL]: options.owner!, [IDLE_LABEL]: String(idleTimeoutMs) }
+        : undefined;
+      await this.createClaim(claimName, namespace, template, claim.endTime, claim.annotations, labels);
+      return claim;
+    });
+
+    let sandboxName: string;
+    try {
+      sandboxName = await this.waitForSandboxAssignment(claimName, namespace, readyTimeoutMs);
+      await this.waitForSandboxRunning(sandboxName, namespace, readyTimeoutMs);
+    } catch (err) {
+      await this.deleteClaimQuietly(claimName, namespace, kept);
+      throw err;
     }
 
-    const labels = options.owner
-      ? { ...options.labels?.(), [OWNER_LABEL]: options.owner, [IDLE_LABEL]: String(idleTimeoutMs) }
-      : undefined;
+    return new Session({
+      sandboxId: sandboxName,
+      claimName,
+      namespace,
+      routerUrl: this.routerUrl,
+      k8sClient: this.k8sClient,
+      ...(this.signCall && { signCall: this.signCall }),
+      idleTimeoutMs,
+      ...(kept && { kept }),
+      createdAt,
+      endsAt: endTime.getTime(),
+    });
+  }
+
+  private async createClaim(
+    claimName: string,
+    namespace: string,
+    template: string,
+    endTime: Date,
+    annotations: Record<string, string> | undefined,
+    labels: Record<string, string> | undefined,
+  ): Promise<void> {
     const kept = labels !== undefined;
     if (kept) ownedClaims.add(claimName);
 
@@ -186,7 +258,7 @@ export class KataClient {
           },
           lifecycle: {
             shutdownPolicy: "Delete",
-            shutdownTime,
+            shutdownTime: endTime.toISOString(),
           },
         },
       },
@@ -198,28 +270,6 @@ export class KataClient {
         if (!kept) setTimeout(() => void this.deleteClaimQuietly(claimName, namespace, kept), LATE_CREATE_MS).unref();
       }
       throw err;
-    });
-
-    let sandboxName: string;
-    try {
-      sandboxName = await this.waitForSandboxAssignment(claimName, namespace, readyTimeoutMs);
-      await this.waitForSandboxRunning(sandboxName, namespace, readyTimeoutMs);
-    } catch (err) {
-      await this.deleteClaimQuietly(claimName, namespace, kept);
-      throw err;
-    }
-
-    return new Session({
-      sandboxId: sandboxName,
-      claimName,
-      namespace,
-      routerUrl: this.routerUrl,
-      k8sClient: this.k8sClient,
-      ...(this.signCall && { signCall: this.signCall }),
-      idleTimeoutMs,
-      ...(kept && { kept }),
-      createdAt,
-      endsAt: endTime.getTime(),
     });
   }
 
@@ -328,7 +378,7 @@ export class KataClient {
   /** The object's state; undefined when it can't be read just now. */
   private async look(group: string, plural: string, name: string, namespace: string): Promise<unknown> {
     try {
-      return await answered(`Reading ${name}`, (limit) => this.k8sClient.getNamespacedCustomObject({ group, version: VERSION, namespace, plural, name }, limit));
+      return await answered(`Reading ${plural === SANDBOX_CLAIMS_PLURAL ? "SandboxClaim" : "sandbox"} ${name}`, (limit) => this.k8sClient.getNamespacedCustomObject({ group, version: VERSION, namespace, plural, name }, limit));
     } catch (err) {
       if (isRefusal(err)) throw err;
       return undefined;

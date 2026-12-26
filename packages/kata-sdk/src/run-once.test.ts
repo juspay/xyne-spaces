@@ -96,15 +96,19 @@ it("returns a thousand files at most, and lists a thousand more", async () => {
 });
 
 it("returns what the command said when its files take too long", async () => {
+  vi.spyOn(AbortSignal, "timeout");
   vi.useFakeTimers({ toFake: ["Date"] });
   try {
     sandbox({ "/out/a": 1, "/out/b": 1, "/out/c": 1 }, { "/out/a": 1, "/out/b": 1, "/out/c": 1 }, () => Response.json({ done: true, exitCode: 0, stdout: "done" }));
     const plain = fetch;
     vi.stubGlobal("fetch", async (url: string) => {
       if (url.includes("path=%2Fout%2Fb")) {
+        expect(limits().at(-1)).toBe(80_000);
         vi.setSystemTime(Date.now() + 180_000);
         throw new DOMException("late", "TimeoutError");
       }
+      // the first takes 100 s of the three minutes
+      if (url.includes("path=%2Fout%2Fa")) vi.setSystemTime(Date.now() + 100_000);
       return plain(url);
     });
     const result = await runOnce(client(), { command: "true", outputDir: "/out" });

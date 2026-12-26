@@ -6,6 +6,7 @@ import { setRepoConfigLoader } from "./repo-config-source.js";
 import { sandboxCreate, sandboxRepoSetup, sandboxRun } from "./tools.js";
 
 const made = vi.hoisted(() => [] as KataClientOptions[]);
+const failure = vi.hoisted(() => ({ message: "" }));
 vi.mock("@xyne/kata-sdk", async (importActual) => ({
   ...(await importActual<typeof import("@xyne/kata-sdk")>()),
   KataClient: class {
@@ -14,7 +15,7 @@ vi.mock("@xyne/kata-sdk", async (importActual) => ({
     }
     findSessions = async () => [];
     createSession = async () => {
-      throw new Error("Too many sandboxes are starting right now. Try again in a few minutes.");
+      throw new Error(failure.message);
     };
     withSession = () => this.createSession();
   },
@@ -40,11 +41,21 @@ it("a template without code is made without a wait; another is spaced", async ()
   }
 });
 
-it("a writable sandbox that finds too many waiting is reported as unavailable for now", async () => {
-  setRepoConfigLoader(async () => ({
-    proj: { slug: "sandbox-proj-setup", name: "p", description: "p", repoUrl: "https://git.example.test/a/b.git", defaultBranch: "main", workDir: "/workspace/b", template: "proj-template", steps: [] },
-  }));
-  const out = await sandboxRepoSetup.execute({ write: true, branchName: "feat/x" }, context("proj-template", { sandboxRepo: "proj" }));
-  expect(out).toContain("sandbox_unavailable");
-  expect(out).toContain("Too many sandboxes are starting");
+it.each([
+  ["Too many sandboxes are starting right now. Try again in a few minutes.", true],
+  ["Timed out waiting for SandboxClaim kata-claim-1 to bind to a sandbox.", true],
+  ["Timed out waiting for sandbox box to reach Running phase.", true],
+  ["Making SandboxClaim kata-claim-1 took too long.", true],
+  ["Making SandboxClaim kata-claim-1 failed: ECONNREFUSED", true],
+  ["No git scope was returned for SandboxClaim kata-claim-1; the claim was not created.", false],
+])("a sandbox of a profile, with or without a repository, that doesn't start is unavailable for now: %s", async (message, unavailable) => {
+  failure.message = message;
+  const profile = { slug: "sandbox-proj-setup", name: "p", description: "p", repoUrl: "https://git.example.test/a/b.git", defaultBranch: "main", workDir: "/workspace/b", template: "proj-template", steps: [] };
+  const { repoUrl: _none, ...without } = profile;
+  setRepoConfigLoader(async () => ({ proj: profile, tools: without }));
+  for (const sandboxRepo of ["proj", "tools"]) {
+    const out = await sandboxRepoSetup.execute({ write: true, branchName: "feat/x" }, context("proj-template", { sandboxRepo }));
+    expect(out.includes("sandbox_unavailable")).toBe(unavailable);
+    expect(out).toContain(message);
+  }
 });

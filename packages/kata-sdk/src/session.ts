@@ -42,6 +42,10 @@ export class Session {
   private readonly exitHandler: () => void;
   private readonly kept: boolean;
   private lastMarkedAt = 0;
+  /** Calls whose answer isn't read to its end yet. */
+  private openCalls = 0;
+  /** Marks a kept sandbox as used while a call is open. */
+  private marking: ReturnType<typeof setInterval> | null = null;
   private readonly createdAt: number;
   /** The claim's shutdownTime, in ms since epoch. */
   readonly endsAt: number;
@@ -120,6 +124,7 @@ export class Session {
     this.deleting ??= deleteClaim(this.claim).then(() => {
       this.destroyed = true;
       this.clearIdleTimer();
+      this.stopMarking();
       process.off("SIGTERM", this.exitHandler);
       process.off("SIGINT", this.exitHandler);
     }).finally(() => { this.deleting = null; });
@@ -142,12 +147,37 @@ export class Session {
 
   /** A call to the sandbox. Its answer can be read up to `maxBytes`; read it to the end, or cancel it. */
   async request(pathname: string, init: RequestInit, maxBytes = MAX_ANSWER_BYTES): Promise<Response> {
-    this.resetIdleTimer();
-    this.markUsed();
-    return this.send(pathname, init, maxBytes);
+    const ended = this.callStarted();
+    try {
+      return await this.send(pathname, init, maxBytes, ended);
+    } catch (err) {
+      ended();
+      throw err;
+    }
   }
 
-  private async send(pathname: string, init: RequestInit, maxBytes: number): Promise<Response> {
+  /** The sandbox is in use until the function returned is called; its idle time counts from then. */
+  private callStarted(): () => void {
+    this.openCalls += 1;
+    this.resetIdleTimer();
+    this.markUsed();
+    if (this.kept && !this.marking) {
+      this.marking = setInterval(() => this.mark(), this.markEveryMs);
+      this.marking.unref();
+    }
+    let open = true;
+    return () => {
+      if (!open) return;
+      open = false;
+      this.openCalls -= 1;
+      if (this.openCalls > 0) return;
+      this.stopMarking();
+      this.markUsed();
+      this.resetIdleTimer();
+    };
+  }
+
+  private async send(pathname: string, init: RequestInit, maxBytes: number, ended?: () => void): Promise<Response> {
     const headers = new Headers(init.headers);
     for (const [name, value] of Object.entries(this.sandboxHeaders())) headers.set(name, value);
 
@@ -163,7 +193,7 @@ export class Session {
       throw new Error(await errorMessage(response));
     }
 
-    return limited(response, maxBytes);
+    return limited(response, maxBytes, ended);
   }
 
   async requestJson<T>(pathname: string, init: RequestInit, maxBytes = MAX_ANSWER_BYTES): Promise<T> {
@@ -180,6 +210,8 @@ export class Session {
 
   /** Not used by this process for the idle timeout. A kept sandbox goes only if no other process used it either. */
   private async idleTimeoutPassed(): Promise<void> {
+    // used until its answer is read, but never past the sandbox's own end
+    if (this.openCalls > 0 && Date.now() < this.endsAt) return this.resetIdleTimer(Math.min(this.idleTimeoutMs, this.endsAt - Date.now()));
     const firedTimer = this.idleTimer;
     if (this.kept && Date.now() < this.endsAt) {
       const leftMs = (await this.idleLeftMs()) ?? LOOK_AGAIN_MS;
@@ -211,11 +243,22 @@ export class Session {
 
   /** Note in a kept sandbox that it is in use, now and then. */
   private markUsed(): void {
-    if (!this.kept) return;
-    const now = Date.now();
-    if (now - this.lastMarkedAt < Math.min(LAST_USED_EVERY_MS, this.idleTimeoutMs / 4)) return;
-    this.lastMarkedAt = now;
+    if (this.kept && Date.now() - this.lastMarkedAt >= this.markEveryMs) this.mark();
+  }
+
+  private get markEveryMs(): number {
+    return Math.max(1000, Math.min(LAST_USED_EVERY_MS, this.idleTimeoutMs / 4));
+  }
+
+  private mark(): void {
+    if (this.destroyed || Date.now() >= this.endsAt) return;
+    this.lastMarkedAt = Date.now();
     void this.execute(`touch ${LAST_USED_FILE}`).then(drain).catch(() => { this.lastMarkedAt = 0; });
+  }
+
+  private stopMarking(): void {
+    if (this.marking) clearInterval(this.marking);
+    this.marking = null;
   }
 
   /** A command of the session's own, which doesn't count as use. */

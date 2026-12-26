@@ -134,6 +134,7 @@ export class FilesystemModule {
       const appended = await this.session.commands.run(
         `cat ${quote(partPath)} >> ${quote(absolutePath)} && rm -f -- ${quote(partPath)}`,
         60_000,
+        SMALL_ANSWER_BYTES,
       );
       if (appended.exitCode !== 0) {
         throw failure(appended, "Sandbox chunk append failed.");
@@ -141,7 +142,7 @@ export class FilesystemModule {
       bytesWritten += chunk.length;
     };
 
-    const initialized = await this.session.commands.run(`: > ${quote(absolutePath)}`, 15_000);
+    const initialized = await this.session.commands.run(`: > ${quote(absolutePath)}`, 15_000, SMALL_ANSWER_BYTES);
     if (initialized.exitCode !== 0) {
       throw failure(initialized, "Sandbox file initialization failed.");
     }
@@ -167,6 +168,7 @@ export class FilesystemModule {
       await this.session.commands.run(
         `rm -f -- ${quote(partPath)} ${quote(absolutePath)}`,
         15_000,
+        SMALL_ANSWER_BYTES,
       ).catch(() => undefined);
       throw error;
     }

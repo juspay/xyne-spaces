@@ -3300,9 +3300,16 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
 function isSandboxProvisioningFailure(result: string): boolean {
   if (!result.startsWith("Error")) return false;
   if (/timed out waiting for sandbox .* to reach running/i.test(result)) return true;
+  if (/timed out waiting for sandboxclaim .* to bind/i.test(result)) return true;
+  if (/making sandboxclaim .* took too long/i.test(result)) return true;
   // kata-sdk's queue of sandboxes to start is full
   if (/too many sandboxes are starting/i.test(result)) return true;
   return isStaleSessionError(new Error(result));
+}
+
+/** A failed result's first line. */
+function provisioningFailure(result: string): string {
+  return result.split("\n")[0]?.replace(/^Error:\s*/i, "").slice(0, 160) ?? "provisioning failed";
 }
 
 export const sandboxRepoSetup: ToolDefinition = {
@@ -3376,15 +3383,13 @@ export const sandboxRepoSetup: ToolDefinition = {
     const allowWriteInReadOnlyJob = context.meta?.["allowWriteInReadOnlyJob"] === "true";
     const profile = pinnedRepo ? repoConfigs[pinnedRepo] : undefined;
     if (profile && !profile.repoUrl && context.meta?.["forceReadOnlySandbox"] !== "true") {
-      try {
-        // the pinned repo name is the profile key the signed list is asked for
-        return await makeRepoSetupTool(profile, pinnedRepo!).execute(
-          sessionDurationMs ? { sessionDurationMs } : {},
-          context,
-        );
-      } catch (err) {
-        return sandboxErr(err);
-      }
+      // the pinned repo name is the profile key the signed list is asked for
+      const result = await makeRepoSetupTool(profile, pinnedRepo!)
+        .execute(sessionDurationMs ? { sessionDurationMs } : {}, context)
+        .catch(sandboxErr);
+      // no room for it now: the run is deferred, as for a repository's sandbox below
+      if (isSandboxProvisioningFailure(result) && isSandboxUnavailableDeferEnabled()) return formatSandboxUnavailable(provisioningFailure(result));
+      return result;
     }
     const forcedReadOnly =
       (isReadOnlyJob(context.meta?.["eventType"], context.meta?.["conversationId"]) && !allowWriteInReadOnlyJob) ||
@@ -3468,7 +3473,7 @@ export const sandboxRepoSetup: ToolDefinition = {
     // write/run/build against it. Only genuine provisioning failures trigger this
     // — bad-branch / repo-not-found errors pass through unchanged.
     if (isSandboxProvisioningFailure(result)) {
-      const firstLine = result.split("\n")[0]?.replace(/^Error:\s*/i, "").slice(0, 160) ?? "provisioning failed";
+      const firstLine = provisioningFailure(result);
       // Flag-gated (SANDBOX_UNAVAILABLE_DEFER, default ON; =false restores the
       // old behaviour): instead of silently
       // substituting a read-only session — which lets a write-needing agent

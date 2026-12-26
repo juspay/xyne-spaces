@@ -60,6 +60,8 @@ const JOB_POLL_MS = 500;
 /** What the last poll gets when the time for the command is nearly over. */
 const LAST_POLL_MS = 10_000;
 const HOUSEKEEPING_TIMEOUT_MS = 30_000;
+/** The names in an output folder: some 300,000 files. */
+const MAX_NAMES_BYTES = 32 * 1024 * 1024;
 /** Of the output files returned, and of those listed as skipped. */
 const MAX_OUTPUT_FILES = 1000;
 /** For reading them all: less than the sandbox lives after its command (LIFETIME_SLACK_MS). */
@@ -84,6 +86,7 @@ async function listFiles(session: Session, dir: string): Promise<ListedFile[]> {
   const { stdout } = await session.commands.run(
     `find ${shellQuote(dir)} -type f -printf '%T@\\t%s\\t%p\\n' 2>/dev/null || true`,
     HOUSEKEEPING_TIMEOUT_MS,
+    MAX_NAMES_BYTES,
   );
   return stdout.split("\n").flatMap((line) => {
     const [mtime, size, ...rest] = line.split("\t");
