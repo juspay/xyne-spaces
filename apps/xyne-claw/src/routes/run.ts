@@ -1,7 +1,7 @@
 import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
 import type { SealedJson } from "xyne-claw-shared";
 import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
-import { platformProviderConfig, holdDataPlaneRun, requireRun, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun } from "../data-plane.js";
+import { checkCommand, CommandRefusedError, platformProviderConfig, holdDataPlaneRun, requireRun, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun } from "../data-plane.js";
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
@@ -57,6 +57,7 @@ import { matchesDirectPick } from "../tool-resolution.js";
 import { describeFetchError } from "../run-deadline.js";
 import { SandboxUnavailableError } from "../sandbox-unavailable.js";
 import { isSafeId } from "../safe-id.js";
+import { isMessagingConversationId } from "../messaging-conversation.js";
 import { TurnParts } from "../turn-parts.js";
 import { requireClawAuthService } from "../middleware/auth.js";
 import { transientProviderCallback } from "../transient-provider-callback.js";
@@ -1182,8 +1183,27 @@ function makeSseProgressEmitter(initialRes: Response, sessionId: string): SsePro
 // resume: `buildSandboxStoreKey(userId, conversationId, agentSlug)` →
 // `<conversationId>_<agentSlug>`. S2S-only; claw-auth calls this when a user
 // types `/clear`. Idempotent — deleting a non-existent session is a no-op.
+// Typed in Spaces, the session cleared is the one the data plane answers with, from the message's
+// device signature (`signed`). A WhatsApp chat has no browser to sign it: only a conversation id of
+// that form is cleared without.
 router.post("/clear-session", requireClawAuthService, reportUndeclaredBodyKeys(clearSessionSchema, "clear-session"), validate({ body: clearSessionSchema }), async (req, res: Response) => {
-  const { userId, conversationId, agentSlug } = req.body as ClearSessionBody;
+  const { signed, ...named } = req.body as ClearSessionBody;
+  let session: { userId?: string | undefined; conversationId: string; agentSlug?: string | undefined } = named;
+  if (signed) {
+    try {
+      const checked = await checkCommand("/clear", signed);
+      session = { userId: checked.user, conversationId: checked.conversation, agentSlug: checked.agent };
+    } catch (err) {
+      const refused = err instanceof CommandRefusedError;
+      clog.warn(`[run] /clear-session: ${err instanceof Error ? err.message : String(err)}`);
+      res.status(refused ? 403 : 502).json({ success: false, error: refused ? err.reason : "command not checked" });
+      return;
+    }
+  } else if (!isMessagingConversationId(named.conversationId)) {
+    res.status(403).json({ success: false, error: "device-signature-required" });
+    return;
+  }
+  const { userId, conversationId, agentSlug } = session;
   const sessionKey = buildSandboxStoreKey(userId, conversationId, agentSlug) ?? conversationId;
   // NOT redundant with clearSessionSchema, and must not be removed: this guards
   // the DERIVED key, which is what reaches path.join and then a recursive rm in

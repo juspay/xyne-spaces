@@ -658,7 +658,7 @@ export async function cardValuesHash(values: Record<string, unknown>): Promise<s
 export type RunStart = { conversation: string; agent?: string | undefined; transitKey?: string | undefined } & (
   | { task: string; attached?: AttachedItem[] | undefined }
   | { sealedTask: string; intakeKey: string; command?: string | undefined; attached?: AttachedItem[] | undefined }
-  | { message: string; click?: CardClick | undefined }
+  | { message: string; command?: string | undefined; click?: CardClick | undefined }
 );
 
 /** An attached item as the run's request sends it; only `type`, `id` and `threadId` are signed. */
@@ -694,7 +694,7 @@ export async function runStartSignature(run: RunStart): Promise<string> {
   const attached = "message" in run ? undefined : await attachedClaim(run.attached);
   const what =
     "message" in run
-      ? { message: run.message, ...(run.click ? { card: { action: run.click.action, values: await cardValuesHash(run.click.values) } } : {}) }
+      ? { message: run.message, ...(run.command ? { command: run.command } : {}), ...(run.click ? { card: { action: run.click.action, values: await cardValuesHash(run.click.values) } } : {}) }
       : {
           ...("sealedTask" in run ? { sealedTask: await sha256HexBytes(unb64url(run.sealedTask)), intakeKey: run.intakeKey, ...(run.command ? { command: run.command } : {}) } : { task: await sha256Hex(run.task) }),
           ...(attached ? { attached } : {}),
@@ -719,10 +719,11 @@ export async function sealedRunSignature(conversationId: string, agent: string, 
 /**
  * The run answering the Spaces message `messageId` in `conversationId` (runStartSignature). Spaces
  * names the agent it went to; `agent` only when Spaces doesn't send it along (the "approve and run"
- * button on the agent's reply).
+ * button on the agent's reply). `command` is the one the message is (task-command-names.ts
+ * `messageCommand`): a control command is carried out instead of a run.
  */
-export async function messageRunSignature(conversationId: string, messageId: string, agent?: string): Promise<string> {
-  return runStartSignature({ conversation: conversationId, message: messageId, agent });
+export async function messageRunSignature(conversationId: string, messageId: string, agent?: string, command?: string): Promise<string> {
+  return runStartSignature({ conversation: conversationId, message: messageId, command, agent });
 }
 
 /**

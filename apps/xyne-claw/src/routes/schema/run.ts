@@ -187,6 +187,10 @@ export const clearSessionSchema = z.looseObject({
   conversationId: z.string().min(1),
   userId: z.string().optional(),
   agentSlug: z.string().optional(),
+  /** The message whose `/clear` this is, for the data plane to check (data-plane.ts checkCommand). */
+  signed: z
+    .object({ scopeToken: z.string().min(1), deviceSignature: z.string().min(1), message: z.string().min(1), spacesAgent: z.string().optional() })
+    .optional(),
 });
 
 export type ClearSessionBody = z.infer<typeof clearSessionSchema>;

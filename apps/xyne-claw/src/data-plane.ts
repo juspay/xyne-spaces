@@ -323,6 +323,32 @@ export class RunNotStartedError extends Error {
   }
 }
 
+/** The data plane refused a command: its reason. */
+export class CommandRefusedError extends Error {
+  constructor(readonly reason: string) {
+    super(`data plane: command refused: ${reason}`);
+  }
+}
+
+const CheckedCommand = z.object({ user: z.string().min(1), agent: z.string().min(1), conversation: z.string().min(1) });
+
+/**
+ * Who sent `command` in a Spaces message, to which agent and where, by the message's device
+ * signature (the data plane's plane/commands.rs). It answers once per message and agent.
+ */
+export async function checkCommand(
+  command: string,
+  signed: { scopeToken: string; deviceSignature: string; message: string; spacesAgent?: string | undefined },
+): Promise<z.infer<typeof CheckedCommand>> {
+  const path = "/v1/commands/check";
+  const { scopeToken, ...claims } = signed;
+  const body = JSON.stringify({ ...claims, command });
+  const headers = { ...dataPlaneHeaders(path, body, undefined), "x-claw-scope-token": scopeToken };
+  return postJson(`${SERVER.dataPlaneUrl}${path}`, headers, body, CheckedCommand, `data plane ${path}`, AbortSignal.timeout(CALL_TIMEOUT_MS), (status, err) =>
+    status === 403 ? new CommandRefusedError(err.error ?? "refused") : undefined,
+  );
+}
+
 const notStarted = (what: string) => (status: number, err: ErrorReply) => new RunNotStartedError(`${what}: ${status} ${err.error ?? ""}`.trim(), status < 500, err.code === "lease-held");
 const asNotStarted = (err: unknown) => (err instanceof RunNotStartedError ? err : new RunNotStartedError(`data plane: run not claimed: ${errorText(err)}`));
 

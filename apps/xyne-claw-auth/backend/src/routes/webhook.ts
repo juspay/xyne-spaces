@@ -46,7 +46,7 @@ import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/m
 import { type RunDispatchResult } from "../lib/dispatch-run.js";
 import { startRun, type StartRunResult } from "../lib/start-run.js";
 import { sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
-import { dataPlaneRunFor, hasPasskey, heldOwnerOfRun, runInputMarkers, sealHeld } from "../lib/data-plane.js";
+import { dataPlaneRunFor, hasPasskey, heldOwnerOfRun, runInputMarkers, sealHeld, signedCommand, type SignedCommand } from "../lib/data-plane.js";
 import { rememberRunClawUserToken, takeEventClawUserToken } from "../lib/spaces-request-auth.js";
 import { keepApprovalRetry, RUN_APPROVAL_REQUIRED, runApprovalNotice, type ApprovalRetry } from "../lib/approval-retry.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "../lib/run-attachment-store.js";
@@ -69,8 +69,9 @@ import {
   clearQueue,
   queueDepth,
   type QueuedMessage,
+  isSlotBusy,
 } from "../lib/message-queue.js";
-import { createTraceId, createLogger } from "../logger.js";
+import { createTraceId, createLogger, type Logger } from "../logger.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent, type SpacesEvent } from "../lib/spaces-delegation.js";
@@ -576,7 +577,10 @@ import {
 } from "../lib/queue-notice.js";
 import { postGoalPhase, USE_EPHEMERAL_PROGRESS } from "../lib/goal-phase.js";
 import { postGeneratedMarkdownFile } from "../lib/spaces-generated-file.js";
-import { handleWebhookCommands, type PendingGoalStart } from "../lib/webhook-commands/index.js";
+import { handleWebhookCommands, type PendingGoalStart, type WebhookCommandCtx } from "../lib/webhook-commands/index.js";
+import { CommandFailed, CommandNotApproved, CommandUsed } from "../lib/webhook-commands/context.js";
+import { handleSignedCommand } from "../lib/webhook-commands/signed.js";
+import { isControlCommand, QUEUE_MESSAGE_COMMAND } from "xyne-claw-shared/task-command-names";
 import {
   MAX_MESSAGE_CHARS,
   type OutgoingAttachment,
@@ -926,6 +930,35 @@ async function postWriteApprovalAction(args: {
 
 // ── POST /webhook/app/:appId — receive events from Xyne Spaces (verified by verifyAppEvent) ──
 
+/** How a command answers in its Spaces thread, as the agent's bot. */
+function commandReplies(agent: ResolvedAgent, thread: { channelId: string; conversationId: string }, log: Logger): Pick<WebhookCommandCtx, "reply" | "attach"> {
+  const { channelId, conversationId } = thread;
+  return {
+    reply: async (markdownText, failureLabel) => {
+      await postAgentMessage(agent.bot, { channelId, conversationId, markdownText, metadata: { contentFormat: "markdown" } }).catch((err) => {
+        log.warn(failureLabel, { error: errMsg(err) });
+      });
+    },
+    attach: async (file) => {
+      await postGeneratedMarkdownFile({
+        channelId,
+        conversationId,
+        userId: agent.spacesAppUserId,
+        bot: agent.bot,
+        filename: file.fileName,
+        markdown: file.content,
+        mimeType: file.mimeType,
+        summary: file.summary,
+      });
+    },
+  };
+}
+
+/** Carry out a control command `userId` sent `agent` in a Spaces thread (handleSignedCommand). */
+export function runSignedCommand(agent: ResolvedAgent, payload: { conversationId: string; channelId: string; userId: string }, signed: SignedCommand, log: Logger): Promise<void> {
+  return handleSignedCommand({ agent, payload, log, ...commandReplies(agent, payload, log), reconcileStoppedRuns }, signed);
+}
+
 async function handleWebhook(req: Request, res: Response, clawUserToken?: string): Promise<void> {
   const traceId = createTraceId();
   const log = createLogger("webhook", traceId);
@@ -1028,14 +1061,16 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
   const clawRunApproval = typeof rawRunApproval === "string" && payload.messageId ? rawRunApproval : undefined;
   const rawRunAgent = (payload as { clawRunAgent?: unknown }).clawRunAgent;
   const clawRunAgent = typeof rawRunAgent === "string" && rawRunAgent ? rawRunAgent : undefined;
+  // The command this message is, as its sender's device signed it. A control command starts no run.
+  const command = clawRunApproval && !runAsTwin ? signedCommand(clawRunApproval) : undefined;
   // Task commands must reach claw verbatim at byte zero, so strip only THIS
   // agent's leading mention (a generic @-strip would eat user prose) and keep
   // these messages out of the auto-goal/plan transforms below. The command
   // set lives in xyne-claw-shared (task-command-names.ts), shared with claw's
   // TASK_COMMANDS registry.
   const taskCommandText = stripLeadingAgentMention(userText, [agent.name, agent.slug]);
-  const immediateTaskCommand = IMMEDIATE_TASK_COMMAND_RE.test(taskCommandText);
-  const recordSkillCommand = RECORD_SKILL_COMMAND_RE.test(taskCommandText);
+  const immediateTaskCommand = IMMEDIATE_TASK_COMMAND_RE.test(command ?? taskCommandText);
+  const recordSkillCommand = RECORD_SKILL_COMMAND_RE.test(command ?? taskCommandText);
 
   // ── Config flags. autoGoal wraps every non-slash message as `/goal <text>`;
   //   planMode starts non-twin thread mentions in propose-plan-await-approval
@@ -1050,6 +1085,30 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     log.warn("autoGoal config lookup failed — treating as off", {
       error: errMsg(err),
     });
+  }
+  // The agent's reply that asks the sender to approve this message; its button starts it.
+  const askApproval = (message: string) =>
+    postRunRefusal({
+      refusal: RUN_APPROVAL_REQUIRED,
+      agent: { slug: agent.slug, spacesAppId: agent.spacesAppId, bot: agent.bot },
+      retry: { userId: clawSenderId, task: userText, agentSlug: agent.slug, orgId: agent.orgId, conversationId: payload.conversationId, channelId: payload.channelId, eventType, workspaceId: spacesEventWorkspaceId, message },
+      spacesUserId: payload.userId,
+    });
+  if (command && clawRunApproval && payload.messageId && isControlCommand(command)) {
+    const place = { conversationId: payload.conversationId, channelId: payload.channelId, userId: clawSenderId };
+    const signed = { command, deviceSignature: clawRunApproval, message: payload.messageId, spacesAgent: clawRunAgent };
+    await runSignedCommand(agent, place, signed, log).catch(async (err: unknown) => {
+      if (!(err instanceof CommandNotApproved || err instanceof CommandUsed || err instanceof CommandFailed)) throw err;
+      log.info(`${command} not carried out for ${agent.slug} conv=${payload.conversationId}: ${err.message}`);
+      if (err instanceof CommandNotApproved) await askApproval(signed.message);
+    });
+    return;
+  }
+  // Unsigned, the message can't start a run, nor say whether it is a command: with a run going on,
+  // its sender is asked at once and the run goes on.
+  if (!clawRunApproval && payload.messageId && eventType !== "USER_MENTIONED" && (await isSlotBusy(payload.conversationId, agent.slug))) {
+    await askApproval(payload.messageId);
+    return;
   }
   const commandAgent = agent;
   const commandOutcome = await handleWebhookCommands({
@@ -1068,36 +1127,13 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     immediateTaskCommand,
     autoGoalEnabled,
     isTwin: runAsTwin,
-    reply: async (markdownText, failureLabel) => {
-      await postAgentMessage(
-        commandAgent.bot,
-        {
-          channelId: payload.channelId,
-          conversationId: payload.conversationId,
-          markdownText,
-          metadata: { contentFormat: "markdown" },
-        }
-      ).catch((err) => {
-        log.warn(failureLabel, { error: errMsg(err) });
-      });
-    },
-    attach: async (file) => {
-      await postGeneratedMarkdownFile({
-        channelId: payload.channelId,
-        conversationId: payload.conversationId,
-        userId: commandAgent.spacesAppUserId,
-        bot: commandAgent.bot,
-        filename: file.fileName,
-        markdown: file.content,
-        mimeType: file.mimeType,
-        summary: file.summary,
-      });
-    },
+    ...commandReplies(commandAgent, payload, log),
     reconcileStoppedRuns,
   });
   if (commandOutcome.kind === "handled") return;
 
-  const { compactBeforeRun, explicitQueueOnly, taskCommand } = commandOutcome;
+  const { compactBeforeRun, taskCommand } = commandOutcome;
+  const explicitQueueOnly = commandOutcome.explicitQueueOnly || command === QUEUE_MESSAGE_COMMAND;
   const pendingGoalStart: PendingGoalStart | null = commandOutcome.pendingGoalStart;
   let task = commandOutcome.task;
 
@@ -2001,7 +2037,8 @@ async function postRunRefusal(a: {
   retry: ApprovalRetry;
   /** The sender's raw Spaces id: the button is theirs. */
   spacesUserId: string;
-  context: SessionContext;
+  /** Where the run's answer goes; none for a control command. */
+  context?: SessionContext;
 }): Promise<void> {
   const { refusal, agent, retry } = a;
   const approval = refusal === RUN_APPROVAL_REQUIRED;

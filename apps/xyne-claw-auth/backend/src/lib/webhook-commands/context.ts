@@ -2,6 +2,7 @@ import type { Logger } from "../../logger.js";
 import type { ChannelDeliveryTarget } from "../../surfaces/messaging/plugin.js";
 import type { ResolvedAgent } from "../resolved-agent.js";
 import type { ProviderOverride } from "../parseSlashCommand.js";
+import type { SignedCommand } from "../data-plane.js";
 
 export interface StopReconcileResult {
   stopped: number;
@@ -21,6 +22,8 @@ export interface WebhookCommandCtx {
   payload: WebhookCommandPayload;
   log: Logger;
   userText: string;
+  /** The command as the sender's device signed it, in Spaces (signed.ts). */
+  signed?: SignedCommand;
   taskCommandText: string;
   immediateTaskCommand: boolean;
   autoGoalEnabled: boolean;
@@ -37,6 +40,18 @@ export interface WebhookCommandCtx {
     conversationId: string,
     targetAgentSlug: string,
   ) => Promise<StopReconcileResult>;
+}
+
+/** The sender's device didn't approve the command: their browser may sign it again. */
+export class CommandNotApproved extends Error {}
+/** The message's command was carried out before (the event came twice, or its button was pressed twice). */
+export class CommandUsed extends Error {}
+/** The command couldn't be carried out just now; the thread was told. */
+export class CommandFailed extends Error {}
+
+/** The data plane's refusal of a command, by its reason. */
+export function commandRefused(reason: string): Error {
+  return reason === "command-used" ? new CommandUsed(reason) : new CommandNotApproved(reason);
 }
 
 export interface PendingGoalStart {

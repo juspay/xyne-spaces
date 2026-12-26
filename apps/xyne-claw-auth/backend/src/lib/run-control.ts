@@ -294,7 +294,10 @@ export function interruptRun(sessionId: string, userId: string): Promise<RunCont
   return controlRun("interrupt-with-reply", sessionId, userId);
 }
 
-/** Forget a conversation's runtime session (the `/clear` command). */
+/**
+ * Forget a conversation's runtime session (the `/clear` command). From Spaces with `signed`: the
+ * runtime clears only what the data plane reads from the message's device signature.
+ */
 export async function clearSession(body: Record<string, unknown>): Promise<RunControlResult> {
   const url = `${CONFIG.xyneClawUrl}/clear-session`;
   try {

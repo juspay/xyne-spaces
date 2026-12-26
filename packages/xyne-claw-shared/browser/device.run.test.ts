@@ -222,6 +222,11 @@ describe("messageRunSignature", () => {
     expect(payload).toMatchObject({ message: "msg", agent: "app-1" });
   });
 
+  it("names the command the message is, only when it is one", async () => {
+    expect(await opened(await messageRunSignature("conv", "msg", undefined, "/clear"))).toMatchObject({ message: "msg", command: "/clear" });
+    expect(await opened(await messageRunSignature("conv", "msg"))).not.toHaveProperty("command");
+  });
+
   it("names the conversation and the message, never a task", async () => {
     const payload = await opened(await messageRunSignature("09a87298-conv", "6f1d-msg"));
     expect(payload).toMatchObject({ op: "run", conversation: "09a87298-conv", message: "6f1d-msg", v: 1 });

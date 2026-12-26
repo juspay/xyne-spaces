@@ -1537,7 +1537,8 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       fastMode: effectiveFastMode,
       // /compact — every surface sends this, and dropping it here meant the
       // session was never actually compacted, only summarised.
-      ...((body as { compactBeforeRun?: unknown }).compactBeforeRun === true ? { compactBeforeRun: true } : {}),
+      // From a Spaces message, the command is the one signed beside it.
+      ...((body as { compactBeforeRun?: unknown }).compactBeforeRun === true || dataPlaneRun.taskMeta.command === "/compact" ? { compactBeforeRun: true } : {}),
       ...(resumedFromHandoff === true ? { resumedFromHandoff: true } : {}),
       ...(typeof optimizations === "string" && /^[a-z0-9_,+\-]{1,400}$/i.test(optimizations) ? { optimizations } : {}),
       // Plan/auto mode gate. This forwardBody is an explicit allowlist, so these
