@@ -24,30 +24,40 @@ export const ENDED_GRACE_MS = 60_000;
 const CACHE_MS = 30_000;
 const cache = new Map<string, { completedAt: number | null; at: number }>();
 
-/** When the session's run finished; null while it runs, or when it has no row (a failed write is only logged). */
-async function readFinishedAt(sessionId: string): Promise<number | null> {
+/** A run's row is written before it starts, so a run without one is over this long after its token was first issued. */
+export const NO_ROW_MS = 10 * 60_000;
+
+/** When the session's run finished; null while it runs, undefined when it has no row. */
+async function readFinishedAt(sessionId: string): Promise<number | null | undefined> {
   const row = await runAs(servicePrincipal("run-lookup"), () =>
     prisma.agentRun.findUnique({ where: { sessionId }, select: { status: true, completedAt: true } }));
-  return row && row.status !== "running" ? (row.completedAt?.getTime() ?? null) : null;
+  if (!row) return undefined;
+  return row.status !== "running" ? (row.completedAt?.getTime() ?? null) : null;
 }
 
-async function finishedAt(sessionId: string): Promise<number | null> {
+async function finishedAt(sessionId: string): Promise<number | null | undefined> {
   const hit = cache.get(sessionId);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.completedAt;
   const completedAt = await readFinishedAt(sessionId);
   cache.delete(sessionId);
+  // Not kept: the row may be written in a moment.
+  if (completedAt === undefined) return undefined;
   cache.set(sessionId, { completedAt, at: Date.now() });
   if (cache.size > 5000) cache.delete(cache.keys().next().value!);
   return completedAt;
 }
 
+const noRowEnded = (issuedAt: number): boolean => Date.now() - issuedAt * 1000 > NO_ROW_MS;
+
 /**
- * True once `run`'s run finished more than the grace ago. A workflow step sent again keeps its
- * session id, and its row the first attempt's finish: a token first issued after that finish is the
- * new attempt's, and still good. Throws when the database can't say.
+ * True once `run`'s run finished more than the grace ago, or has no row NO_ROW_MS after its first
+ * token. A workflow step sent again keeps its session id, and its row the first attempt's finish: a
+ * token first issued after that finish is the new attempt's, and still good. Throws when the
+ * database can't say.
  */
 export async function runEnded(run: Pick<SessionTokenPayload, "sid" | "iat" | "oiat">): Promise<boolean> {
   const completedAt = await finishedAt(run.sid);
+  if (completedAt === undefined) return noRowEnded(run.oiat ?? run.iat);
   if (completedAt === null || Date.now() - completedAt < ENDED_GRACE_MS) return false;
   return (run.oiat ?? run.iat) * 1000 <= completedAt;
 }
@@ -59,5 +69,6 @@ export async function runEnded(run: Pick<SessionTokenPayload, "sid" | "iat" | "o
  */
 export async function runFinished(sessionId: string, issuedAt: number): Promise<boolean> {
   const completedAt = await readFinishedAt(sessionId);
+  if (completedAt === undefined) return noRowEnded(issuedAt);
   return completedAt !== null && issuedAt * 1000 <= completedAt;
 }
