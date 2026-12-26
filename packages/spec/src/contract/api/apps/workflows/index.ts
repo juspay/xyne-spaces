@@ -1,5 +1,6 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableJson, unreadableString } from '../../../../core/unreadable-string.js';
 
 // ─── Xyne Apps workflows (/apps/workflows/...), bot token ─────────────────────────────────────────
 // The bot side of the workflow engine (@xyne/workflow-sdk): start a run through its API trigger,
@@ -170,6 +171,19 @@ export const workflows = route('/workflows', {
     response: z.object({ executionId: z.string() }),
   },
   /**
+   * `trigger` as the transit proxy (ingress) sends it: the bot's JSON payload, whole, as one
+   * encrypted JSON text in `input`, which the backend has split by the encryption service before
+   * the workflow engine reads it. A bot calling the backend without the proxy keeps `trigger`.
+   */
+  triggerSealed: {
+    method: 'POST',
+    path: '/v2/workflows/:workflowId/trigger/v2/sealed',
+    params: z.object({ workflowId: z.string() }),
+    body: z.object({ input: unreadableJson(workflowDefined) }),
+    response: z.object({ executionId: z.string() }),
+    sourceToDerived: { input: {} },
+  },
+  /**
    * Answer a run's wait (step `stepId`): JSON, or multipart with files. `nodePath` picks the
    * parked node when the step id has more than one; `fence` (an integer) the attempt it answers;
    * the `x-delivery-id` header makes a retry a duplicate. The answer is the outcome
@@ -184,12 +198,26 @@ export const workflows = route('/workflows', {
     body: z.unknown(),
     response: deliveryAccepted,
   },
+  /** `wait` as the transit proxy sends it: the bot's JSON answer, whole, as one encrypted JSON text in `input` (see triggerSealed). */
+  waitSealed: {
+    method: 'POST',
+    path: '/executions/:execId/waits/:stepId/sealed',
+    params: z.object({ execId: z.string(), stepId: z.string() }),
+    query: z.object({ nodePath: z.string().optional(), fence: z.string().optional() }),
+    body: z.object({ input: unreadableJson(workflowDefined) }),
+    response: deliveryAccepted,
+    sourceToDerived: { input: {} },
+  },
   /**
    * Start a conversation (`workflowId`, with the trigger's `context`), answer its open turn
    * (`conversationId`, `turnId` and `choice` / `text` / `values`), or ask for the current turn
    * (`conversationId` alone). 201 (started) or 200 with the turn, waiting up to `waitMs` (default
    * 20s) for it; with `stream: true`, server-sent events (conversationStreamEvent) until it is the
    * person's move. 400 workflowError, 409 conversationConflict.
+   *
+   * The typed answer is text, and the form's `values` and the trigger's `context` are shaped by the
+   * workflow: the transit proxy encrypts the text and seals each of the two whole, and they are
+   * split before the package reads them (workflowsV2/encryption/workflowForm.ts).
    */
   converse: {
     method: 'POST',
@@ -199,12 +227,13 @@ export const workflows = route('/workflows', {
       conversationId: z.string().nullish(),
       turnId: z.string().nullish(),
       choice: z.string().nullish(),
-      text: z.string().nullish(),
-      values: workflowDefined.nullish(),
-      context: workflowDefined.nullish(),
+      text: unreadableString().nullish(),
+      values: unreadableJson(workflowDefined).nullish(),
+      context: unreadableJson(workflowDefined).nullish(),
       waitMs: waitMs.nullish(),
       stream: z.boolean().nullish(),
     }),
+    sourceToDerived: { text: {}, values: {}, context: {} },
     response: turn,
     stream: true,
   },

@@ -243,133 +243,24 @@ describe("the clone is started by the runtime, once, after the claim", () => {
 });
 
 describe("git-read in a shared sandbox", () => {
-  const scratch = mkdtempSync(join(tmpdir(), "git-read-proof-"));
-  afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-
-  /** A real repository at <scratch>/workspace/<name>, and a router that REALLY runs git-read's commands in it. */
-  function realRepo(name: string): string {
-    const dir = join(scratch, "workspace", name);
-    rmSync(dir, { recursive: true, force: true });
-    mkdirSync(dir, { recursive: true });
-    const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { stdio: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" } });
-    git("init", "-q", "-b", "main");
-    writeFileSync(join(dir, "hello.txt"), "hello from the shared sandbox\n");
-    git("add", "hello.txt");
-    git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-q", "-m", "first");
-    return dir;
-  }
-  function runForReal() {
-    router.execute = (_sandbox, command) => {
-      if (!command.startsWith("git -C '")) return undefined;
-      // the sandbox's /workspace is this test's scratch folder
-      const local = command.replaceAll("'/workspace/", `'${scratch}/workspace/`);
-      const done = spawnSync("sh", ["-c", local], { encoding: "utf8", env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: scratch, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" } });
-      return { stdout: done.stdout ?? "", stderr: done.stderr ?? "", exit_code: done.status ?? 1 };
-    };
-  }
-
-  it("an option that makes git run a program, write a file or delete a branch is refused, and nothing is run", async () => {
-    const repoDir = realRepo("billing");
-    execFileSync("git", ["-C", repoDir, "branch", "victim"], { stdio: "pipe" });
-    const marker = join(scratch, "ran-a-program");
-    const { sandboxRepoSetup, gitRead } = await freshTools();
-    const ctx = chat();
-    expect(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, ctx)).not.toMatch(/^Error/);
-    runForReal();
-    const ran: string[] = [];
-    const real = router.execute!;
-    router.execute = (sandbox, command) => {
-      if (command.startsWith("git -C '")) ran.push(command);
-      return real(sandbox, command);
-    };
-    const refused = async (args: string[], message: RegExp) => {
-      expect(await gitRead.execute({ repo: "billing", args }, ctx)).toMatch(message);
-    };
-
-    // the security review's example: fetch from a local path, with the "program on the other end" set to a command
-    await refused(["fetch", `--upload-pack=touch ${marker}`, repoDir], /^Error: option '--upload-pack' names the program git runs for the other end/);
-    // its shortened spelling, which git reads as the same option
-    await refused(["fetch", `--upload-pa=touch ${marker}`, repoDir], /^Error: option '--upload-pa' \(read by git as --upload-pack\)/);
-    // a helper transport, and an option where a repository is expected
-    await refused(["fetch", `ext::touch ${marker}`], /names a helper transport/);
-    await refused(["fetch", "--", `--upload-pack=touch ${marker}`, repoDir], /starts with "-" where a repository or ref is expected/);
-    // grep's "open the matching files in a program", alone and inside a group of short options
-    await refused(["grep", `-Otouch ${marker}`, "hello"], /^Error: option '-O' makes git grep open the matching files in a program/);
-    await refused(["grep", `-nOtouch ${marker}`, "hello"], /^Error: option '-O' makes git grep open the matching files in a program/);
-    await refused(["grep", `--open-files-in-pager=touch ${marker}`, "hello"], /makes git open the matching files in a program/);
-    // writing a file
-    await refused(["log", `--output=${marker}`, "-1"], /^Error: option '--output' writes the result to a file/);
-    // deleting a branch through a group of short options, or a shortened long one
-    await refused(["branch", "-vD", "victim"], /^Error: option '-D' deletes, renames, copies or overwrites a branch/);
-    await refused(["branch", "--del", "victim"], /^Error: option '--del' \(read by git as --delete\) deletes a branch or tag/);
-
-    expect(ran).toEqual([]);
-    expect(existsSync(marker)).toBe(false);
-    expect(execFileSync("git", ["-C", repoDir, "branch", "--list", "victim"], { encoding: "utf8" })).toContain("victim");
-  }, 30_000);
-
-  it("ordinary read commands still work, really run", async () => {
-    realRepo("billing");
-    const { sandboxRepoSetup, gitRead } = await freshTools();
-    const ctx = chat();
-    expect(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, ctx)).not.toMatch(/^Error/);
-    runForReal();
-    const grep = JSON.parse(await gitRead.execute({ repo: "billing", args: ["grep", "-n", "-C", "1", "hello", "HEAD"] }, ctx)) as { stdout: string; exitCode: number };
-    expect(grep.exitCode).toBe(0);
-    expect(grep.stdout).toContain("hello from the shared sandbox");
-    const show = JSON.parse(await gitRead.execute({ repo: "billing", args: ["show", "HEAD:hello.txt"] }, ctx)) as { stdout: string; exitCode: number };
-    expect(show.stdout).toBe("hello from the shared sandbox\n");
-    const log = JSON.parse(await gitRead.execute({ repo: "billing", args: ["log", "--oneline", "--", "hello.txt"] }, ctx)) as { stdout: string; exitCode: number };
-    expect(log.exitCode).toBe(0);
-    expect(log.stdout).toContain("first");
-    // each of these is an ordinary read; every one must get through the filter and work in real git
-    const ordinary: string[][] = [
-      ["grep", "--count", "hello"],
-      ["grep", "-c", "hello"],
-      ["grep", "-inE", "HELLO"],
-      ["grep", "-eshared", "HEAD"],
-      ["grep", "--text", "hello"],
-      ["grep", "sandbox::none", "HEAD"], // no match (exit 1), but a search, not a transport
-      ["log", "-1", "--format=%s"],
-      ["log", "--stat", "--first-parent", "-1"],
-      ["diff", "--stat", "HEAD", "HEAD"],
-      ["diff", "--no-ext-diff", "--unified=1", "HEAD", "HEAD"],
-      ["show", "--stat", "HEAD"],
-      ["ls-tree", "-r", "HEAD"],
-      ["ls-files"],
-      ["blame", "-L", "1,1", "hello.txt"],
-      ["cat-file", "-p", "HEAD"],
-      ["branch", "-avv"],
-      ["branch", "--show-current"],
-      ["rev-parse", "--verify", "HEAD"],
-      ["rev-parse", "--git-dir"],
-      ["rev-parse", "--abbrev-ref", "HEAD"],
-      ["shortlog", "-sn", "HEAD"],
-      ["tag", "-l"],
-      ["fetch", "--depth", "1", "--filter=blob:none", join(scratch, "workspace", "billing"), "main"],
-    ];
-    for (const args of ordinary) {
-      const answer = await gitRead.execute({ repo: "billing", args }, ctx);
-      expect(answer, args.join(" ")).not.toMatch(/^Error/);
-      const result = JSON.parse(answer) as { stderr: string; exitCode: number };
-      // git ran it and did not reject an option (exit 1 from grep is "no match")
-      expect(result.stderr, args.join(" ")).not.toMatch(/unknown option|unknown switch|usage:/i);
-      expect([0, 1], args.join(" ")).toContain(result.exitCode);
-    }
-  }, 30_000);
-
-  it("the folder is the one the sandbox's own profile gives for that repository", async () => {
+  it("goes sealed, with the folder the sandbox's own profile gives for that repository", async () => {
     const { sandboxRepoSetup, gitRead } = await freshTools(profiles({ privateExtra: { auxRepos: [aux("billing", PRIV_URL, "/workspace/src/billing-service"), aux("ledger", PRIV2_URL)] } }));
     const ctx = chat();
     expect(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, ctx)).toContain("checked out at `/workspace/src/billing-service`");
-    const seen: string[] = [];
-    router.execute = (_sandbox, command) => {
-      if (!command.startsWith("git -C '")) return undefined;
-      seen.push(command);
-      return { stdout: "", stderr: "", exit_code: 0 };
+    const calls: unknown[] = [];
+    const sealed = {
+      ...ctx,
+      sealedSandboxCall: async ({ target, tool, args, timeoutMs }: { target: { readOnly: boolean; shared: boolean }; tool: string; args: unknown; timeoutMs: number }) => {
+        calls.push({ readOnly: target.readOnly, shared: target.shared, tool, args, timeoutMs });
+        return { text: "the result's marker", failed: false };
+      },
     };
-    await gitRead.execute({ repo: "billing", args: ["log", "--oneline"] }, ctx);
-    expect(seen).toEqual(["git -C '/workspace/src/billing-service' 'log' '--oneline'"]);
+    router.sent.length = 0;
+    expect(await gitRead.execute({ repo: "billing", args: "the marker" }, sealed)).toBe("the result's marker");
+    expect(calls).toEqual([{ readOnly: true, shared: true, tool: "git", args: { folder: "/workspace/src/billing-service", args: "the marker" }, timeoutMs: 60_000 }]);
+    // never as a plain command
+    expect(await gitRead.execute({ repo: "billing", args: "log" }, ctx)).toMatch(/^Error: this run can't make sealed sandbox calls/);
+    expect(router.sent).toEqual([]);
   }, 30_000);
 });
 

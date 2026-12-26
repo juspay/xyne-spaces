@@ -4,7 +4,8 @@ import { CONFIG } from "../config.js";
 function noteMac(key: string, json: string): string {
   return createHmac("sha256", CONFIG.actionSigningKey)
     .update("claw-session-note.v1.")
-    .update(JSON.stringify([key, json]))
+    .update(JSON.stringify(key))
+    .update(json)
     .digest("base64url");
 }
 

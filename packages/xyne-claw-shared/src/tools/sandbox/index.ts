@@ -17,6 +17,7 @@ export {
   makeRepoSetupTool,
   pushBranchesNote,
   getSandboxSession,
+  startIdleSandboxSweep,
   isLimitedSandbox,
   probeSession,
   buildSandboxStoreKey,

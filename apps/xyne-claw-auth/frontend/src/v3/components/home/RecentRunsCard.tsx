@@ -29,7 +29,7 @@ import {
   XIcon,
   ArrowSquareOutIcon,
 } from "@phosphor-icons/react";
-import { RUN_TEXT_HIDDEN, runTaskText, type AgentLight } from "../../../lib/types";
+import { RUN_TEXT_HIDDEN, runErrorText, runResultText, runTaskText, type AgentLight } from "../../../lib/types";
 import type { AgentRun } from "../../../lib/api";
 import { Skeleton } from "../ui/Skeleton";
 import { formatTimeAgo, getInitials } from "./homeUtils";
@@ -82,11 +82,11 @@ function replyPreviewFor(run: AgentRun): { text: string; tone: string } {
     return { text: "Cancelled", tone: "text-xyne-fg-tertiary" };
   if (run.status === "failed")
     return {
-      text: run.error ?? "Run failed",
+      text: run.error ? runErrorText(run.error) : "Run failed",
       tone: "text-xyne-error",
     };
   return {
-    text: run.result ?? "Completed (no reply recorded)",
+    text: runResultText(run.result) ?? "Completed (no reply recorded)",
     tone: "text-xyne-fg-secondary",
   };
 }
@@ -342,7 +342,7 @@ function SessionAccordionRow({
                 </div>
                 {run.result && (
                   <p className="text-[11px] text-xyne-fg-tertiary line-clamp-2 ml-[22px] leading-relaxed">
-                    {run.result}
+                    {runResultText(run.result)}
                   </p>
                 )}
               </div>

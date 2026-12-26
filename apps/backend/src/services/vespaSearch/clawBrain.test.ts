@@ -10,6 +10,7 @@ import {
   buildPagesByDocId,
   buildSourceRead,
   buildSourceSearch,
+  buildTaskSearch,
   foldersOf,
   identifierTokens,
   pageHitsOf,
@@ -26,9 +27,9 @@ const EVIL = 'x" or ownerId contains "U2\\';
 /** What the agent searches for, as the route hands it over: a sealed value, plain text without client encryption. */
 const words = (text: string) => UnreadableString.make(text);
 const DEK = `ENC:v1|k1|${'A'.repeat(44)}`;
-const pagePolicy = { source: 'brain_page', encrypted: true, dropSealed: false, workspaceId: 'W1' };
+const pagePolicy = { source: 'brain_page', encrypted: true, dropSealed: false, workspaceId: 'W1', ownerId: 'U1' };
 const answer = (...fields: Array<Record<string, unknown>>) => ({
-  root: { fields: { totalCount: fields.length }, children: fields.map((f) => ({ relevance: 0.5, fields: f })) },
+  root: { fields: { totalCount: fields.length }, children: fields.map((f) => ({ relevance: 0.5, fields: { ownerId: 'U1', workspaceId: 'W1', ...f } })) },
 });
 
 describe('brain queries', () => {
@@ -78,6 +79,16 @@ describe('brain queries', () => {
     expect(() => buildFolders({ ...P, userId: '' })).toThrow(ClawVespaError);
   });
 
+  it('exact search matches the keywords as one bound phrase, with no search by meaning', () => {
+    const pages = buildPageSearch({ keywords: words('pre-prod sync outage XYNE-1234'), exact: true }, P, 'folder-1');
+    expect(pages.yql).toContain('({grammar:"phrase"}userInput(@keywords_0)) or identifiers contains @identifiers_0');
+    expect(pages.yql).toContain('folderIds contains @folderIds_0');
+    expect(pages.yql).not.toContain('nearestNeighbor');
+    expect(pages.payload).toMatchObject({ keywords_0: 'pre-prod sync outage XYNE-1234', identifiers_0: 'xyne-1234' });
+    const sources = buildSourceSearch({ keywords: words('ERR_TIMEOUT'), exact: true }, P, null);
+    expect(sources.yql).not.toContain('nearestNeighbor');
+  });
+
   it('embeds the meaning as `query` and matches the keywords as a bound userInput', () => {
     const r = buildPageSearch({ keywords: words('XOR'), meaning: words('what XOR does in payments') }, P, null);
     expect(r.payload).toMatchObject({
@@ -100,6 +111,20 @@ describe('brain queries', () => {
     expect(r.yql).toContain('or identifiers contains @identifiers_0');
     expect(r.payload['identifiers_0']).toBe('xyne-17198');
     expect(r.payload['presentation.summary']).toBe('hit');
+  });
+
+  it('passes names, a task\'s text and an exact phrase on encrypted too, and lowercases only names it can read', () => {
+    const exact = buildPageSearch({ keywords: words(DEK), exact: true, participant: words(DEK) }, P, null);
+    expect(exact.payload).toMatchObject({ keywords_0: DEK, participants_0: DEK, identifierTerms: 'keywords_0' });
+    expect(exact.yql).toContain('({grammar:"phrase"}userInput(@keywords_0)) or identifiers contains @identifierTerms)');
+    const tasks = buildTaskSearch({ text: words(DEK), owner: words(DEK), for: words(DEK) }, P, null);
+    expect(tasks.payload).toMatchObject({ keywords_0: DEK, query: DEK, owner_0: DEK, for_0: DEK, identifierTerms: 'keywords_0,query' });
+    expect(buildTaskSearch({ owner: words(' Asha K ') }, P, null).payload).toMatchObject({ owner_0: 'asha k' });
+
+    const filtersOnly = buildPageSearch({ keywords: words(''), kind: ['decision'], participant: words(DEK) }, P, null);
+    expect(filtersOnly.yql).not.toMatch(/userInput|identifiers|nearestNeighbor/);
+    expect(filtersOnly.payload).not.toHaveProperty('query');
+    expect(filtersOnly.payload).not.toHaveProperty('identifierTerms');
   });
 
   it('passes encrypted words on as they are and leaves the identifiers to the gateway', () => {
@@ -130,15 +155,19 @@ describe('brain answers', () => {
     expect(pagesToOpen(pages, 9)).toEqual(['b', 'C', 'd', 'e']);
   });
 
-  it('keeps ciphertext twins, plain attributes, and drops other fields and other workspaces', () => {
+  it('keeps ciphertext twins, plain attributes, and drops other fields, other workspaces and other people\'s pages', () => {
     const { pages, totalCount } = pageHitsOf(
       answer(
         { docId: 'a', title: DEK, aliases: [DEK, DEK], pageType: 'thing', date: 5, folderIds: ['fd_1'], secret: 'x', ownerId: 'U1' },
         { docId: 'b', title: DEK, workspaceId: 'W2' },
+        // Someone else's Brain, and a hit that doesn't say whose it is.
+        { docId: 'c', title: DEK, ownerId: 'U2' },
+        { docId: 'd', title: DEK, ownerId: undefined },
+        { docId: 'e', title: DEK, workspaceId: undefined },
       ),
       pagePolicy,
     );
-    expect(totalCount).toBe(2);
+    expect(totalCount).toBe(5);
     expect(pages).toEqual([{ relevance: 0.5, docId: 'a', title: DEK, aliases: [DEK, DEK], pageType: 'thing', date: 5, folderIds: ['fd_1'] }]);
   });
 
@@ -164,7 +193,7 @@ describe('brain answers', () => {
       identifiers: ['xyne-1'],
       channelId: 'ch_1',
     };
-    const { pages } = pageHitsOf(answer({ docId: 'a', body: 'b', ...refs, embedText: 'e', nameKeys: ['a'], contentHash: 'h' }), plain, true);
+    const { pages } = pageHitsOf(answer({ docId: 'a', body: 'b', generated: 'g', ...refs, embedText: 'e', nameKeys: ['a'], contentHash: 'h' }), plain, true);
     expect(pages[0]).toEqual({ docId: 'a', body: 'b', ...refs });
   });
 

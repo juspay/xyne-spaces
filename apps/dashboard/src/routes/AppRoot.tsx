@@ -139,6 +139,7 @@ import { useScreenRecorder } from '../hooks/useScreenRecorder';
 import type { ScreenSource } from '../types/electron';
 import { EncryptionBootstrapProvider } from '../providers/EncryptionBootstrapProvider';
 import { EncryptionInit } from '../components/EncryptionInit';
+import { APPROVE_DEVICE_PATH } from '../services/claw/clawDevice';
 
 const HomeScreen = lazy(() => import('./HomeScreen'));
 const NotionMigration = lazy(() => import('../pages/NotionMigration'));
@@ -147,6 +148,7 @@ const TermsOfServiceScreen = lazy(() => import('./TermsOfServiceScreen/TermsOfSe
 const PrivacyPolicyScreen = lazy(() => import('./PrivacyPolicyScreen/PrivacyPolicyScreen'));
 const WorkspaceSelectionScreen = lazy(() => import('./WorkspaceSelectionScreen'));
 const SdkSsoAuthorizeScreen = lazy(() => import('./SdkSsoAuthorizeScreen'));
+const ApproveDeviceScreen = lazy(() => import('./ApproveDeviceScreen'));
 const QuestionnaireScreen = lazy(() => import('./QuestionnaireScreen/QuestionnaireScreen'));
 const IntentPlaygroundScreen = lazy(() => import('./IntentPlaygroundScreen'));
 const ChatScreen = lazy(() => import('./ChatScreen/ChatScreen'));
@@ -2239,6 +2241,10 @@ export const router = createBrowserRouter([
       {
         path: '/sdk-sso/authorize',
         element: <SdkSsoAuthorizeScreen />,
+      },
+      {
+        path: APPROVE_DEVICE_PATH,
+        element: <ApproveDeviceScreen />,
       },
       {
         path: '/workspaces',

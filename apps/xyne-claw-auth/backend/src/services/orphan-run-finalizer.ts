@@ -1,5 +1,6 @@
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
+import { runErrorClass } from "../lib/run-error-class.js";
 import { createLogger } from "../logger.js";
 import { cancelRunRecovery, handleRunCompletion } from "../queue/run-recovery-worker.js";
 
@@ -25,7 +26,7 @@ export async function finalizeOrphanedRun(
     where: { sessionId: run.sessionId, status: "running" },
     data: {
       status: "failed",
-      error,
+      error: runErrorClass(error),
       completedAt: new Date(),
       currentToolLabel: null,
     },

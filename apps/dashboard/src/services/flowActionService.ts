@@ -104,6 +104,25 @@ export function signedWriteAction(
   };
 }
 
+/** claw-auth's refusal of a run whose browser isn't approved (start-run.ts RUN_APPROVAL_REQUIRED), at the end of its message. */
+const RUN_APPROVAL_REQUIRED = /\bapproval-required$/;
+
+/**
+ * Whether the click's run was refused because Claw doesn't know this browser: it signed, but with a key
+ * that was revoked, has expired, or was approved for another account in this browser. Nothing started.
+ */
+export function isRunApprovalRefusal(response: AppActionResponse): boolean {
+  return response.type === 'error' && RUN_APPROVAL_REQUIRED.test((response.message ?? '').trim());
+}
+
+/**
+ * Whether a refused click on this card can be sent again: the Brain card's Build all can. An agent-call
+ * card marks itself handled before its run starts, so a second click would answer "Already handled".
+ */
+export function canResendRefusedRun(flowJSON: FlowDefinition): boolean {
+  return flowJSON.data?.['actionType'] === 'brain-build';
+}
+
 /** A card click that starts a Claw agent run: what the clicking browser signs for it. */
 export interface CardRun {
   /** The conversation the run starts in. */

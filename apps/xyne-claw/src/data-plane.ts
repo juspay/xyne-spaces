@@ -40,6 +40,7 @@ import { serviceAuthHeaders } from "./service-assertion.js";
 import { REF_MARKER_RE, TEXT_MARKER_RE, collectRefMarkers, collectTextMarkers, hasMarker, isTextId, refOf } from "./markers.js";
 import { artifactSignal, checkReplyFormat, isSealedJson, runPush, toolErrorClass, type ReplyFormatCheck, type ResultSectionLimits, type RunPush, type SealForClaimRequest, type ToolFacts } from "xyne-claw-shared";
 import { heldFor, type HeldCitation, type HeldDebug } from "./citations.js";
+import { slowReplyDispatcher } from "./http-dispatcher.js";
 import { internalFetch, registerInternalOrigin } from "./safe-fetch.js";
 
 const log = createLogger("data-plane");
@@ -49,6 +50,8 @@ const PROOF_TYP = "xyne-claw-run-proof+jwt";
 const PROOF_LIFETIME_SECONDS = 30;
 const CALL_TIMEOUT_MS = 10_000;
 const LONG_CALL_TIMEOUT_MS = 60_000;
+/** How often an open run renews its lease: well under the data plane's LEASE_SECONDS (120), so two can fail. */
+const KEEPALIVE_MS = 30_000;
 /** The model APIs the data plane serves (src/plane/llm.rs `Api`). */
 type DataPlaneApi = Extract<KnownApi, "anthropic-messages" | "openai-completions" | "openai-responses" | "openai-codex-responses">;
 /** Each API by the shim path pi calls. Must match the data plane's `llm` paths. */
@@ -69,6 +72,10 @@ const CREDENTIAL_REF_CLAIM = "xyne_cref";
 const MAX_REQUEST_BYTES = 64 * 1024 * 1024;
 /** Set by agent.ts on the main agent's model calls: the call's number in the run. */
 export const REPLY_STEP_HEADER = "x-claw-reply-step";
+/** Names who hears that a model call's output is still arriving (watchModelProgress). */
+export const PROGRESS_HEADER = "x-claw-progress";
+/** The data plane's word for that: it holds a text until it's complete, so a long one is otherwise silent. */
+const PROGRESS_FRAME = ": claw_progress\n\n";
 
 /** This pod's run-binding key. Only the public half leaves the process, at claim. */
 const POD_KEY = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -99,7 +106,7 @@ const TicketReply = z.object({
 
 /** Any refused call's body, read leniently. */
 const ErrorReply = z
-  .object({ error: z.string().optional().catch(undefined), providerStatus: z.number().optional().catch(undefined) })
+  .object({ error: z.string().optional().catch(undefined), code: z.string().optional().catch(undefined), providerStatus: z.number().optional().catch(undefined) })
   .catch({});
 type ErrorReply = z.infer<typeof ErrorReply>;
 
@@ -107,8 +114,15 @@ const AttachmentSchema = z.object({ fileName: z.string(), mimeType: z.string(), 
 
 /** MCP metadata the data plane sealed as JSON: carried as is, opened by claw-auth. */
 const SealedJsonSchema = z.strictObject({ sealedJson: z.string() });
-/** A pending write action: sealed, with the ids claw dedupes and routes on. */
-const SealedActionSchema = z.strictObject({ sealedJson: z.string(), tool: z.string().optional(), signature: z.string().optional() });
+/** A pending write action: sealed, with the ids claw dedupes and routes on and the approval falls back to. */
+const SealedActionSchema = z.strictObject({
+  sealedJson: z.string(),
+  tool: z.string().optional(),
+  signature: z.string().optional(),
+  userId: z.string().optional(),
+  subagentId: z.string().optional(),
+  queuedBy: z.string().optional(),
+});
 
 /**
  * An MCP call's result as the data plane returns it: references, sealed metadata and counts, no
@@ -198,8 +212,12 @@ export interface DataPlaneRun {
   holds: Set<Promise<unknown>>;
   /** Per tool name, the JSON pointers of the argument strings the data plane seals. */
   sealArgs: Map<string, string[]>;
+  /** The tools whose sealed arguments are the run's reply (submit-response): revealable as its answer text. */
+  replyArgs: Set<string>;
   /** Whether the run may push from a sandbox (sandbox/may-push); asked at most once, when it first matters. */
   push: RunPush;
+  /** Renews the lease while the run waits on something else, like a sandbox starting. */
+  keepalive?: NodeJS.Timeout;
 }
 
 const runsByHandle = new Map<string, DataPlaneRun>();
@@ -262,7 +280,7 @@ async function postJson<T>(
   signal: AbortSignal,
   refused?: (status: number, err: ErrorReply) => Error | undefined,
 ): Promise<T> {
-  const res = await internalFetch(url, { method: "POST", headers, body, signal, ...(typeof body === "string" ? {} : { duplex: "half" }) } as RequestInit);
+  const res = await internalFetch(url, { method: "POST", headers, body, signal, dispatcher: slowReplyDispatcher(), ...(typeof body === "string" ? {} : { duplex: "half" }) } as unknown as RequestInit);
   // A reply cut off on its way is no reply: read as an empty one it would pass for a call that did nothing.
   const reply: unknown = await res.json().catch((err: unknown) => {
     if (res.ok) throw new Error(`${what}: unreadable reply: ${errorText(err)}`);
@@ -298,14 +316,14 @@ async function op<T>(
   return out;
 }
 
-/** The run could not be claimed, so none of it ran here. `refused`: another pod has it, or it has ended. */
+/** The run could not be claimed, so none of it ran here. `refused`: another pod has it, or it has ended; `held`: a pod still has it, for now. */
 export class RunNotStartedError extends Error {
-  constructor(message: string, readonly refused = false) {
+  constructor(message: string, readonly refused = false, readonly held = false) {
     super(message);
   }
 }
 
-const notStarted = (what: string) => (status: number, err: ErrorReply) => new RunNotStartedError(`${what}: ${status} ${err.error ?? ""}`.trim(), status < 500);
+const notStarted = (what: string) => (status: number, err: ErrorReply) => new RunNotStartedError(`${what}: ${status} ${err.error ?? ""}`.trim(), status < 500, err.code === "lease-held");
 const asNotStarted = (err: unknown) => (err instanceof RunNotStartedError ? err : new RunNotStartedError(`data plane: run not claimed: ${errorText(err)}`));
 
 /** How long to ask again for a ticket while claw-auth fails or can't be reached, and how often. Each ticket replaces the last. */
@@ -352,9 +370,11 @@ async function claimDataPlaneRun(sessionId: string, sessionToken: string, stop?:
     cards: new Map(),
     holds: new Set(),
     sealArgs: new Map(),
+    replyArgs: new Set(),
     push: runPush(sessionId, () => op(run, "/v1/sandbox/may-push", {}, z.unknown())),
   };
   runsByHandle.set(run.handle, run);
+  run.keepalive = setInterval(() => void keepAlive(run), KEEPALIVE_MS).unref();
   log.info(`[data-plane] claimed run session=${sessionId}`);
   return run;
 }
@@ -368,11 +388,32 @@ export function sealSandboxClaim(run: DataPlaneRun, request: SealForClaimRequest
   return op(run, "/v1/sandbox/seal-for-claim", request, z.unknown());
 }
 
+/** Renew the run's lease. Any call with the run's proof does; may-push takes no input and changes nothing. */
+async function keepAlive(run: DataPlaneRun): Promise<void> {
+  await op(run, "/v1/sandbox/may-push", {}, z.unknown()).catch((err) => log.warn(`[data-plane] keepalive session=${run.sessionId}: ${errorText(err)}`));
+}
+
 /** End the run at the data plane and forget it here (best effort: it also expires). */
 async function endDataPlaneRun(run: DataPlaneRun): Promise<void> {
+  clearInterval(run.keepalive);
   runsByHandle.delete(run.handle);
   run.cards.clear();
   await op(run, "/v1/runs/end", {}, z.unknown()).catch((err) => log.warn(`[data-plane] end session=${run.sessionId}: ${errorText(err)}`));
+}
+
+/** How long a handover waits for work held on the run: this pod is shutting down. */
+const HANDOVER_HOLD_MS = 10_000;
+
+/**
+ * Give the run back, so the next pod can claim it at once; this pod can no longer act on it. When
+ * the call fails (or the data plane doesn't know it), the lease lapses by itself.
+ */
+async function releaseDataPlaneRun(run: DataPlaneRun): Promise<void> {
+  await Promise.race([Promise.allSettled([...run.holds]), new Promise((resolve) => setTimeout(resolve, HANDOVER_HOLD_MS).unref())]);
+  clearInterval(run.keepalive);
+  runsByHandle.delete(run.handle);
+  run.cards.clear();
+  await op(run, "/v1/runs/release", {}, z.unknown()).catch((err) => log.warn(`[data-plane] release session=${run.sessionId}: ${errorText(err)}`));
 }
 
 /** How long a run stays open after its task for work held on it. */
@@ -390,13 +431,15 @@ export function holdDataPlaneRun(work: Promise<unknown>): void {
   work.then(release, release);
 }
 
-/** Claim the run (until `stop`), run `fn` with it as the current run, then end it (after any held work). */
-export async function withDataPlaneRun<T>(sessionId: string, sessionToken: string, fn: () => Promise<T>, stop?: AbortSignal): Promise<T> {
+/** Claim the run (until `stop`), run `fn` with it as the current run, then end it (after any held work), or release it when `handedOver` says another pod goes on with it. */
+export async function withDataPlaneRun<T>(sessionId: string, sessionToken: string, fn: () => Promise<T>, stop?: AbortSignal, handedOver?: () => boolean): Promise<T> {
   const run = await claimDataPlaneRun(sessionId, sessionToken, stop);
   try {
     return await current.run(run, fn);
   } finally {
-    if (run.holds.size === 0) {
+    if (handedOver?.()) {
+      await releaseDataPlaneRun(run);
+    } else if (run.holds.size === 0) {
       await endDataPlaneRun(run);
     } else {
       const limit = new Promise((resolve) => setTimeout(resolve, HOLD_LIMIT_MS).unref());
@@ -409,12 +452,14 @@ export async function withDataPlaneRun<T>(sessionId: string, sessionToken: strin
  * Seal texts as references in the run's conversation (markers already in them are folded
  * in, so each new reference holds the whole text); returns their markers and facts.
  */
-export async function putTexts(run: DataPlaneRun, texts: string[], opts: { reply?: boolean } = {}): Promise<Ref[]> {
+export async function putTexts(run: DataPlaneRun, texts: string[], opts: { reply?: boolean; action?: boolean } = {}): Promise<Ref[]> {
   const out: Ref[] = [];
   // In batches of the data plane's cap: a tool's end with more texts (args, citations) is still sealed.
   for (let i = 0; i < texts.length; i += MEASURE_BATCH) {
-    // A reply item is the run's own text, revealable to claw-auth in a run with no browser key; it can't expand.
-    const body = { items: texts.slice(i, i + MEASURE_BATCH).map((text) => (opts.reply ? { text, reply: true } : { text, expand: true })) };
+    // A reply item is the run's own text, revealable to claw-auth in a run with no browser key; an
+    // action one is a queued write, revealable in any run (claw-auth runs it). Neither expands.
+    const flag = opts.reply ? { reply: true } : opts.action ? { action: true } : { expand: true };
+    const body = { items: texts.slice(i, i + MEASURE_BATCH).map((text) => ({ text, ...flag })) };
     out.push(...(await op(run, "/v1/refs/seal", body, RefsReply, { timeoutMs: LONG_CALL_TIMEOUT_MS, learn: (o) => o.items })).items);
   }
   return out;
@@ -487,8 +532,20 @@ export async function sealReplyTexts<T>(value: T, keys?: ReadonlySet<string>): P
 }
 
 /**
- * One seal per tool end: the result's open text blocks, the free-text args, the runtime's plain
- * citations and debug, and the artifact titles go in one putTexts call. Returns the history
+ * A write action the runtime queued (custom write tools), sealed as the data plane seals an MCP
+ * one (plane/tool.rs): its ids plain beside it, revealable to claw-auth for the approval and draft
+ * cards also in a browser's run.
+ */
+export async function sealPendingAction(action: Record<string, unknown>): Promise<z.infer<typeof SealedActionSchema>> {
+  const [sealed] = await putTexts(requireRun(), [JSON.stringify(action)], { action: true });
+  const ids = Object.keys(SealedActionSchema.shape).filter((k) => k !== "sealedJson" && typeof action[k] === "string");
+  return SealedActionSchema.parse({ sealedJson: sealed!.marker, ...Object.fromEntries(ids.map((k) => [k, action[k]])) });
+}
+
+/**
+ * A tool end's seals: the result's open text blocks, the free-text args, the runtime's plain
+ * debug and the artifact titles in one putTexts call; its plain citations in a reply one beside
+ * it, which claw-auth may reveal for a thread post in a run with no browser key. Returns the history
  * copy (markers, images and details as the tool gave them) for pi, and the card claw-auth
  * stores. The facts are computed on the plain result before it is sealed.
  */
@@ -517,17 +574,20 @@ export async function sealToolEnd(
   const items = [
     ...texts,
     ...leaves.map((l) => l.text),
-    ...plainCitations.map(({ c }) => JSON.stringify(c)),
     ...(plainDebug ? [JSON.stringify(plainDebug)] : []),
     ...(artifact ? [artifact.title] : []),
   ];
-  const sealed = items.length > 0 ? await putTexts(run, items) : [];
+  const citationTexts = plainCitations.map(({ c }) => JSON.stringify(c));
+  const [sealed, sealedCitations] = await Promise.all([
+    items.length > 0 ? putTexts(run, items) : [],
+    citationTexts.length > 0 ? putTexts(run, citationTexts, { reply: true }) : [],
+  ]);
   let i = 0;
   const next = () => sealed[i++]!.marker;
   const blockMarkers = texts.map(next);
   for (const leaf of leaves) leaf.set(next());
   const citations = held.citations?.slice();
-  for (const { i: at } of plainCitations) citations![at] = { sealedJson: next() };
+  plainCitations.forEach(({ i: at }, k) => { citations![at] = { sealedJson: sealedCitations[k]!.marker }; });
   const debug = plainDebug ? { sealedJson: next() } : held.debug && isSealedJson(held.debug) ? held.debug : undefined;
   if (artifact) artifact.title = next();
 
@@ -603,6 +663,18 @@ export function takeToolCard(toolCallId: string): ToolCard | undefined {
   return card;
 }
 
+/**
+ * The card of a call that has none: one pi answered itself (an unknown tool, a blocked call, an
+ * abort, or arguments that failed validation, whose error quotes them). Its result is sealed
+ * here, and the run held until it is. The promise held is the one returned, so a caller's
+ * fill-in runs before anyone waiting on the run's holds (agent.ts, before the run's result).
+ */
+export function sealCardlessEnd(tool: string, toolCallId: string, args: unknown, result: unknown, isError: boolean): Promise<ToolCard> {
+  const card = sealToolEnd(requireRun(), { name: tool }, toolCallId, args, result, isError).then((s) => s.card);
+  holdDataPlaneRun(card);
+  return card;
+}
+
 // ── The shim ────────────────────────────────────────────────────────────────
 
 let shim: Promise<number> | undefined;
@@ -658,6 +730,15 @@ function credentialFrom(req: IncomingMessage): string | undefined {
   }
 }
 
+const progressWatchers = new Map<string, () => void>();
+
+/** Call `onProgress` while the output of model calls sent with PROGRESS_HEADER `id` keeps arriving, until `stop`. */
+export function watchModelProgress(onProgress: () => void): { id: string; stop: () => void } {
+  const id = randomUUID();
+  progressWatchers.set(id, onProgress);
+  return { id, stop: () => progressWatchers.delete(id) };
+}
+
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -711,8 +792,10 @@ async function handleShim(req: IncomingMessage, res: ServerResponse): Promise<vo
   // data plane refuses them. The reply-step header becomes `reply`: stream this reply to the user.
   const headers: Record<string, string> = {};
   let step: number | undefined;
+  const progressId = String(req.headers[PROGRESS_HEADER] ?? "");
   for (const [k, v] of Object.entries(req.headers)) {
     const name = k.toLowerCase();
+    if (name === PROGRESS_HEADER) continue;
     if (name === REPLY_STEP_HEADER) {
       step = StepHeader.safeParse(v).data;
       continue;
@@ -728,6 +811,7 @@ async function handleShim(req: IncomingMessage, res: ServerResponse): Promise<vo
     headers,
     ...(step !== undefined ? { reply: { step } } : {}),
     ...(run.sealArgs.size > 0 ? { sealArgs: Object.fromEntries(run.sealArgs) } : {}),
+    ...(run.replyArgs.size > 0 ? { replyArgs: [...run.replyArgs] } : {}),
   });
   // pi gone: the data plane call (and the provider's) stops too.
   const abort = new AbortController();
@@ -759,6 +843,8 @@ async function handleShim(req: IncomingMessage, res: ServerResponse): Promise<vo
     while ((end = buf.indexOf("\n\n")) >= 0) {
       const frame = buf.slice(0, end + 2);
       buf = buf.slice(end + 2);
+      // Passed on too: a comment to pi, but its connection isn't silent (undici ends one after five minutes).
+      if (frame === PROGRESS_FRAME) progressWatchers.get(progressId)?.();
       if (frame.startsWith("event: claw_ref\n")) {
         try {
           const data = ClawRefEvent.parse(JSON.parse(frame.slice(frame.indexOf("data: ") + 6)));
@@ -836,11 +922,15 @@ export function freeTextPointers(schema: unknown, at = "", depth = 0): string[] 
   return [...out];
 }
 
-/** Have the data plane seal what the model writes in `tool`'s free-text arguments, for this run. */
-export function sealArgsFor(tool: string, schema: unknown): void {
+/**
+ * Have the data plane seal what the model writes in `tool`'s free-text arguments, for this run.
+ * `reply`: they are the run's reply, which claw-auth may reveal to post it.
+ */
+export function sealArgsFor(tool: string, schema: unknown, opts: { reply?: boolean } = {}): void {
   const run = requireRun();
   const pointers = freeTextPointers(schema).slice(0, 64);
   if (pointers.length > 0) run.sealArgs.set(tool, pointers);
+  if (pointers.length > 0 && opts.reply) run.replyArgs.add(tool);
 }
 
 // ── Classifier, facts, format ───────────────────────────────────────────────

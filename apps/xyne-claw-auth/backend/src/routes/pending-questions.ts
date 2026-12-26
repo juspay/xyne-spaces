@@ -16,7 +16,7 @@ import { requireRuntime } from "../lib/service-assertion.js";
 import { requireAgentRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
 import { ownQuestion, self } from "../acl/policies/runtime.js";
-import { principalOf, type PersonPrincipal } from "../acl/principal.js";
+import { principalOf, type PersonPrincipal, type Principal } from "../acl/principal.js";
 import type { UserQuestion } from "xyne-claw-shared";
 import { PENDING_QUESTION_PREFIX, PENDING_QUESTION_TTL, getQuestion, type StoredQuestion } from "../lib/pending-questions.js";
 
@@ -47,6 +47,7 @@ router.post("/", requireRuntime, requireAgentRun, guard({ who: ["run"], body: { 
     agentSlug: agentSlug ?? "",
     channelId: channelId ?? "",
     conversationId: conversationId ?? "",
+    sessionId: (principalOf(req) as Extract<Principal, { kind: "run" }>).sessionId,
     questions,
   };
 

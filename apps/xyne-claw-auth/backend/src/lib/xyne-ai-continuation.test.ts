@@ -22,7 +22,7 @@ vi.mock("./run-control.js", () => ({
     state.fetchBodies.push(body);
     const res = state.runResponse;
     return res.ok && res.body.success && res.body.sessionId
-      ? { ok: true, sessionId: res.body.sessionId }
+      ? { ok: true, sessionId: res.body.sessionId, task: "⟦ref:r_000000000000000000000000⟧" }
       : { ok: false, status: 500, error: "dispatch failed" };
   }),
 }));
@@ -96,20 +96,20 @@ beforeEach(() => {
 describe("dispatchXyneAiContinuationRun", () => {
   it("writes nothing and dispatches nothing into a conversation the person may not write", async () => {
     state.foreignConversations = ["chat-1"];
-    await dispatch({ ...BASE, prompt: "p", idempotencyKey: "k", failureMessage: "f" });
+    await dispatch({ ...BASE, prompt: "p", idempotencyKey: "k" });
     expect(state.created).toEqual([]);
     expect(state.fetchBodies).toEqual([]);
   });
 
   it("says why when it can't continue, instead of only logging", async () => {
     state.foreignConversations = ["chat-1"];
-    await expect(dispatch({ ...BASE, prompt: "p", idempotencyKey: "k", failureMessage: "f" }))
+    await expect(dispatch({ ...BASE, prompt: "p", idempotencyKey: "k" }))
       .resolves.toEqual({ started: false, error: expect.stringMatching(/can't be continued/) });
     state.foreignConversations = [];
     // Another person's click, with no signed click on the card: refused as the owner, nothing written.
     const { runAs } = await import("../acl/principal.js");
     const other = { kind: "user" as const, userId: "user-2", ids: ["user-2"], orgId: "org-1" };
-    await expect(runAs(other, () => dispatchXyneAiContinuationRun({ ...BASE, prompt: "p", idempotencyKey: "k", failureMessage: "f", ownerCardApproved: true })))
+    await expect(runAs(other, () => dispatchXyneAiContinuationRun({ ...BASE, prompt: "p", idempotencyKey: "k", ownerCardApproved: true })))
       .resolves.toEqual({ started: false, error: expect.stringMatching(/owner/) });
     expect(state.created).toEqual([]);
     expect(state.fetchBodies).toEqual([]);
@@ -119,7 +119,7 @@ describe("dispatchXyneAiContinuationRun", () => {
     const { runAs } = await import("../acl/principal.js");
     const other = { kind: "user" as const, userId: "user-2", ids: ["user-2"], orgId: "org-1" };
     const browser = { deviceSignature: "dev.payload.sig", signed: { message: "msg-1", card: { action: "approve-write", values: {} } } };
-    await expect(runAs(other, () => dispatchXyneAiContinuationRun({ ...BASE, prompt: "p", idempotencyKey: "k", failureMessage: "f", browser, ownerCardApproved: true })))
+    await expect(runAs(other, () => dispatchXyneAiContinuationRun({ ...BASE, prompt: "p", idempotencyKey: "k", browser, ownerCardApproved: true })))
       .resolves.toEqual({ started: true });
     expect(state.created[0]).toMatchObject({ userId: "user-1", orgId: "org-1" });
     expect(state.fetchBodies).toHaveLength(1);
@@ -130,7 +130,6 @@ describe("dispatchXyneAiContinuationRun", () => {
       ...BASE,
       prompt: "The user answered your questions. Continue the task based on these answers:\nA: b",
       idempotencyKey: "user_answer_q-1",
-      failureMessage: "Could not continue after your answers.",
     });
 
     expect(state.fetchBodies).toHaveLength(1);
@@ -149,7 +148,6 @@ describe("dispatchXyneAiContinuationRun", () => {
       prompt: 'The "spaces-create-ticket" action you requested was approved and executed successfully. Continue the task using its result.',
       context: "Approved tool: spaces-create-ticket\nTool result (DATA...):\nxyneId: PLAT-1",
       idempotencyKey: "write_continue_ticket-proposal-abc",
-      failureMessage: "Could not continue after spaces-create-ticket.",
     });
 
     const body = state.fetchBodies[0]!;
@@ -163,7 +161,6 @@ describe("dispatchXyneAiContinuationRun", () => {
       ...BASE,
       prompt: "continue",
       idempotencyKey: `write_continue_${"x".repeat(200)}/bad key!`,
-      failureMessage: "failed",
     });
 
     const key = state.fetchBodies[0]!["idempotencyKey"] as string;
@@ -176,7 +173,6 @@ describe("dispatchXyneAiContinuationRun", () => {
       ...BASE,
       prompt: "continue",
       idempotencyKey: "k",
-      failureMessage: "failed",
     });
 
     expect(state.created[0]).toMatchObject({
@@ -186,13 +182,13 @@ describe("dispatchXyneAiContinuationRun", () => {
       status: "running",
       parentId: "card-row-1",
     });
-    expect(state.tracked[0]).toMatchObject({ sessionId: "sess-1", conversationId: "chat-1" });
+    expect(state.tracked[0]).toMatchObject({ sessionId: "sess-1", conversationId: "chat-1", task: "⟦ref:r_000000000000000000000000⟧" });
   });
 
   it("binds the stream to the run, with its placeholder, before dispatching it", async () => {
     const { bindRun } = await import("./callback-binding.js");
     const { runFor } = await import("./run-control.js");
-    await dispatch({ ...BASE, prompt: "continue", idempotencyKey: "k", failureMessage: "failed" });
+    await dispatch({ ...BASE, prompt: "continue", idempotencyKey: "k" });
 
     const body = state.fetchBodies[0]!;
     const callbackId = new URL(String(body.callbackUrl)).searchParams.get("callbackId");
@@ -200,20 +196,19 @@ describe("dispatchXyneAiContinuationRun", () => {
     expect(vi.mocked(bindRun).mock.invocationCallOrder.at(-1)).toBeLessThan(vi.mocked(runFor).mock.invocationCallOrder.at(-1)!);
   });
 
-  it("writes the caller's failure message onto the row when dispatch fails", async () => {
+  it("writes a failure message onto the row when dispatch fails", async () => {
     state.runResponse = { ok: false, body: { success: false } };
 
     await dispatch({
       ...BASE,
       prompt: "continue",
       idempotencyKey: "k",
-      failureMessage: "Could not continue after spaces-create-ticket.",
     });
 
     expect(state.updates).toEqual([
       {
         id: "assistant-row-1",
-        data: { status: "failed", content: "Could not continue after spaces-create-ticket." },
+        data: { status: "failed", content: "This run failed. Please try again." },
       },
     ]);
     expect(state.tracked).toHaveLength(0);

@@ -13,6 +13,7 @@
  *   - ack       ← (no signal yet — emitted empty)
  */
 
+import { runErrorText, runTaskText } from "../../lib/types";
 import type { HomeData } from "./useHomeData";
 
 export type AttentionSeverity = "high" | "medium" | "low";
@@ -119,7 +120,7 @@ export function deriveAttentionItems(data: HomeData): UseAttentionItemsResult {
         agentName: agent?.name ?? r.agentSlug,
         sessionId: r.sessionId,
         errorSummary:
-          r.error?.slice(0, 80) ?? r.task?.slice(0, 80) ?? "Run failed",
+          r.error ? runErrorText(r.error) : (runTaskText(r.task)?.slice(0, 80) ?? "Run failed"),
       });
     });
 

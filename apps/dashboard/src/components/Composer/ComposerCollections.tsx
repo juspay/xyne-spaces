@@ -10,6 +10,7 @@ import {
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { ArrowLeft, BookOpen, Check, ChevronRight, FileText, Loader2 } from 'lucide-react';
 import { FolderDefault } from '@xyne/icons';
+import { collectionItemName } from '@xyne/shared';
 import { useQuery as useZeroQuery } from '../../hooks/useQuery';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { useSelf } from '../../hooks/useUsers';
@@ -208,9 +209,9 @@ function CollectionBrowser({
     // 'file' items carry — stored as the scope id) and a fileId (stable across
     // versions; present only on real files, so it filters out folder rows).
     const all = (folderItems ?? [])
-      .map(it => it as { id?: string; fileId?: string; name: string })
+      .map(it => ({ id: it.id, fileId: it.fileId, name: collectionItemName(it) }))
       .filter(it => it.id && it.fileId && (!q || it.name.toLowerCase().includes(q)))
-      .map(it => ({ id: it.id!, name: it.name }));
+      .map(it => ({ id: it.id, name: it.name }));
     if (!gated) return all;
     const granted = new Set(rootGrants.flatMap(g => (g.fileId ? [g.fileId] : [])));
     return all.filter(f => granted.has(f.id));

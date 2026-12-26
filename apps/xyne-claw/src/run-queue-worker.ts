@@ -18,6 +18,8 @@ import {
 import { startRunControlSubscriber } from "./run-control.js";
 import { RUN_TIMED_OUT, maxRunMs, raceRunDeadline } from "./run-deadline.js";
 import { createLogger } from "./logger.js";
+import { isDraining } from "./drain.js";
+import { redisConnectionOptions, type RedisConnectionOptions } from "./redis.js";
 import { metric } from "./metrics.js";
 import { isAllowedCallbackUrl } from "./config.js";
 import {
@@ -167,6 +169,13 @@ async function runClaimedJob(
   // Enough token for the whole run however long it was queued, plus its result's way back.
   const payload = await withRunTokens(job.data, limitMs / 1000 + 600);
   await postProgressLabel(payload, "Working on it...").catch(() => {});
+  // Checked right before the run registers (nothing awaited in between): from then on the drain hands it over.
+  if (isDraining()) {
+    await releaseOwnership(sessionId, ownerToken).catch(() => false);
+    metric.count("run_queue_drain_returned", { agent, session: sessionId });
+    await job.moveToDelayed(Date.now() + 1_000, token);
+    throw new DelayedError();
+  }
   let fencedOut = false;
   registerOwnedSession(sessionId, ownerToken, () => {
     if (fencedOut) return;
@@ -177,11 +186,17 @@ async function runClaimedJob(
     abortRunForOwnershipLoss(sessionId);
   });
   let outcome: RunOutcome;
+  let begun = false;
+  let stoppedTasks: string[] = [];
   let timedOut = false;
   try {
     const result = await raceRunDeadline(
       executeRunFromPayload(payload, {
-        onDrainRequested: async () => "reschedule",
+        onDrainRequested: async (b, stopped) => {
+          begun = b;
+          stoppedTasks = stopped;
+          return "reschedule";
+        },
         isFencedOut: () => fencedOut,
       }),
       limitMs,
@@ -210,7 +225,19 @@ async function runClaimedJob(
   if (outcome === "rescheduled") {
     metric.count("run_queue_rescheduled", { agent, session: sessionId });
     await postProgressLabel(payload, "🕒 Re-queued — will resume shortly").catch(() => {});
+    // The next pod tells the agent it was interrupted, instead of sending the task again.
+    if (begun) {
+      await job.updateData({ ...job.data, resumedFromHandoff: true, stoppedTasks }).catch((err: Error) => {
+        clog.warn(`[run-queue] resume not marked session=${sessionId}: ${err.message}`);
+      });
+    }
     await job.moveToDelayed(Date.now() + 1_000, token);
+    throw new DelayedError();
+  }
+  if (outcome === "held") {
+    metric.count("run_queue_held", { agent, session: sessionId });
+    clog.warn(`[run-queue] session=${sessionId} can't be claimed yet — trying again later`);
+    await job.moveToDelayed(Date.now() + OWNER_DEFER_MS, token);
     throw new DelayedError();
   }
   if (outcome === "failed") {
@@ -222,22 +249,9 @@ async function runClaimedJob(
 
 export const RUN_EXECUTION_QUEUE_NAME = "run-execution";
 
-export function runQueueConnectionOptions(): {
-  host: string;
-  port: number;
-  password?: string;
-  tls?: { rejectUnauthorized: boolean };
-  maxRetriesPerRequest: null;
-} | null {
-  const host = process.env["REDIS_HOST"];
-  if (!host) return null;
-  return {
-    host,
-    port: Number(process.env["REDIS_PORT"] ?? 6379),
-    ...(process.env["REDIS_PASSWORD"] ? { password: process.env["REDIS_PASSWORD"] } : {}),
-    ...(process.env["REDIS_TLS"] ? { tls: { rejectUnauthorized: false } } : {}),
-    maxRetriesPerRequest: null,
-  };
+export function runQueueConnectionOptions(): (RedisConnectionOptions & { maxRetriesPerRequest: null }) | null {
+  const connection = redisConnectionOptions();
+  return connection ? { ...connection, maxRetriesPerRequest: null } : null;
 }
 
 export function startRunQueueWorker(): Worker<InternalRunPayload> | null {

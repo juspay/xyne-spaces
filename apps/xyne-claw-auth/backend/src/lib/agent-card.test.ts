@@ -10,6 +10,7 @@ import {
   isConnectorServerType,
   isValidAgentSlug,
   parseAgentDraftEdits,
+  postableNote,
   resolveAgentCapabilities,
   specWithAppliedEdits,
   toConfigTools,
@@ -521,5 +522,13 @@ describe("narrowToKeptCapabilities", () => {
     // The card renders at most MAX_CAPABILITIES chips; "c" fell off the end, so
     // its absence from the kept list is truncation, not a decision.
     expect(narrowToKeptCapabilities(requested, ["a", "b"], ["a", "b"])).toEqual(requested);
+  });
+});
+
+describe("postableNote", () => {
+  it("puts only the platform's own wording on a card: a reviewer's note is a sealed text", () => {
+    expect(postableNote("Superseded by a newer draft from the same proposer")).toEqual({ note: "Superseded by a newer draft from the same proposer" });
+    expect(postableNote("⟦text:t_000000000000000000000001⟧")).toEqual({});
+    expect(postableNote(null)).toEqual({});
   });
 });

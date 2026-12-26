@@ -1,5 +1,6 @@
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { serviceFetch } from "../../mcp/outbound.js";
+import { hasAnyMarker } from "../../text-refs.js";
 
 export const SCHEDULE_CONFIG_SCHEMA = {
   XYNE_CLAW_AUTH_URL: {
@@ -197,13 +198,17 @@ export async function listScheduledJobs(opts: {
         ? "No scheduled jobs found for this user on this agent."
         : "No active or paused scheduled jobs found for this user on this agent.";
     }
+    // A job's name and task are sealed: they come as markers the data plane fills only in that job's own runs.
+    const sealed = jobs.some((j) => hasAnyMarker([j.label, j.task]));
     const lines = jobs.map((j) => {
       const when = j.type === "cron" && j.cronExpression ? `cron "${j.cronExpression}"` : "one-time";
       const next = j.nextRunAt ? `, next run ${j.nextRunAt}` : "";
-      const task = j.task ? ` — task: ${j.task.length > 160 ? `${j.task.slice(0, 157)}...` : j.task}` : "";
-      return `- jobId: ${j.id} | "${j.label ?? "(no label)"}" | ${j.status ?? "unknown"} | ${when}${next}${task}`;
+      const task = j.task && !hasAnyMarker(j.task) ? ` — task: ${j.task.length > 160 ? `${j.task.slice(0, 157)}...` : j.task}` : "";
+      const label = hasAnyMarker(j.label) ? "(name sealed)" : `"${j.label ?? "(no label)"}"`;
+      return `- jobId: ${j.id} | ${label} | ${j.status ?? "unknown"} | ${when}${next}${task}`;
     });
-    return `Scheduled jobs (${jobs.length}):\n${lines.join("\n")}\nUse one of these exact jobIds with action='pause' | 'resume' | 'cancel' | 'update'.`;
+    const note = sealed ? "Sealed names and tasks can't be read here: tell those jobs apart by their schedule, and ask the user which one they mean when that isn't enough (they see the names in Claw).\n" : "";
+    return `Scheduled jobs (${jobs.length}):\n${lines.join("\n")}\n${note}Use one of these exact jobIds with action='pause' | 'resume' | 'cancel' | 'update'.`;
   } catch (err) {
     return `Error: Failed to list scheduled jobs: ${err instanceof Error ? err.message : String(err)}`;
   }

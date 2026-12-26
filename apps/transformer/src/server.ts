@@ -7,18 +7,29 @@ import { timingSafeEqual, createHash } from 'node:crypto';
 import { forgetParsedGmailMessage, runComposeTemplate, runExtractors } from '@xyne/transform';
 import { EXTRACTORS, isComposeTemplateName, type ExtractorName, type ExtractorParams } from '@xyne/spec';
 import { extractFile } from '@xyne/file-extract';
+import { packExtract } from '@xyne/transform/utils/brain/answer';
+import { brainExtract, isBrainExtractProfile } from '@xyne/transform/utils/brain/extract';
+import { toText } from '@xyne/transform/utils/brain/source';
 import type { KmsSecrets } from './kmsSecrets.js';
 
 export type TransformerConfig = {
   port: number;
   /** Every request but /health must send it as `x-s2s-key`: the encryption service's TRANSFORMER_S2S_KEY. */
   s2sKey: string;
+  /**
+   * BRAIN_HASH_KEY, 32 random bytes as hex: what a Brain's page names, people and task text are hashed under for the backend.
+   * Only the transformer has it, so nobody else can hash a guess. Changing it changes every page and task id. Without it the
+   * Brain's requests fail; nothing else needs it.
+   */
+  brainHashKey?: string;
 };
 
 /** Same 10 MB cap as the encryption service's JSON bodies. */
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 /** A file sent to /extract-file: above the encryption service's 100 MB indexing limit. */
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
+/** A Brain file: an upload is at most 1 MB, a long call's transcript a few. The rest of the service waits while one is read. */
+const MAX_BRAIN_FILE_BYTES = 5 * 1024 * 1024;
 /** `x-extract-profile: text` chunks a file as plain text whatever its type (transcripts, canvases). */
 const TEXT_PROFILE = 'text';
 
@@ -31,7 +42,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, secrets: KmsSec
   }
   const s2sKey = secrets.TRANSFORMER_S2S_KEY ?? env.TRANSFORMER_S2S_KEY ?? '';
   if (!s2sKey) throw new Error('TRANSFORMER_S2S_KEY is required');
-  return { port, s2sKey };
+  const brainHashKey = secrets.BRAIN_HASH_KEY ?? env.BRAIN_HASH_KEY ?? '';
+  if (brainHashKey && !/^[0-9a-f]{64}$/i.test(brainHashKey)) throw new Error('BRAIN_HASH_KEY must be 64 hex characters');
+  return { port, s2sKey, ...(brainHashKey ? { brainHashKey } : {}) };
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -216,7 +229,22 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
     // The name travels base64-encoded (it may not be ASCII); it and the text are never logged or answered.
     const fileName = Buffer.from(String(req.headers['x-file-name'] ?? ''), 'base64').toString('utf8') || 'file';
     const mimeType = String(req.headers['x-mime-type'] ?? '');
-    const profile = req.headers['x-extract-profile'] === TEXT_PROFILE ? TEXT_PROFILE : undefined;
+    const requestedProfile = req.headers['x-extract-profile'];
+    // A Brain file (brain-thing, brain-event, brain-source, brain-task): its index data, all written text in
+    // `chunks` for the encryption service to seal, the rest checked (@xyne/transform utils/brain/answer.ts).
+    if (isBrainExtractProfile(requestedProfile)) {
+      try {
+        if (bytes.length > MAX_BRAIN_FILE_BYTES) throw new Error('the file is too large for a Brain');
+        const converted = toText(fileName, bytes);
+        if (!converted) throw new Error('not a text or Markdown file');
+        sendJson(res, 200, packExtract(requestedProfile, brainExtract(requestedProfile, fileName, converted.text)));
+      } catch (err) {
+        console.error(JSON.stringify({ level: 'warn', message: 'brain extract failed', profile: requestedProfile, error: err instanceof Error ? err.name : 'unknown', bytes: bytes.length }));
+        badRequest(res, 'the brain file could not be extracted');
+      }
+      return;
+    }
+    const profile = requestedProfile === TEXT_PROFILE ? TEXT_PROFILE : undefined;
     try {
       const result = await extractFile(bytes, 'extract-file', profile ? { fileName, mimeType, profile } : { fileName, mimeType });
       sendJson(res, 200, { ...result });

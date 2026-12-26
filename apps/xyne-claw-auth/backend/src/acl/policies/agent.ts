@@ -9,7 +9,8 @@
  *                   admin; a run of it
  *   invoke          a person: global, owned or shared, and let in by the agent's privacy list. Being an
  *                   agent admin isn't enough
- *   edit            its owner, an EDITOR or CONTRIBUTOR share, or an agent admin
+ *   edit            its owner, an EDITOR or CONTRIBUTOR share, or an agent admin; a built-in agent: an
+ *                   agent admin, its model only (lib/built-in-agents.ts)
  *   ownRun          a run of this same agent
  *   orgAgent        anyone in the agent's org (the route adds its own role check)
  *   callee          a run: its own agent, or one that agent may call for the run's person
@@ -22,6 +23,7 @@ import type { Agent, Prisma } from "@prisma/client";
 import type { Request } from "express";
 import { isAgentInvocableBy } from "xyne-claw-shared";
 import { prisma } from "../../db.js";
+import { isBuiltInAgent, mayChangeBuiltIn } from "../../lib/built-in-agents.js";
 import { resolveCallableAgentSpecForOrchestratorCall } from "../../lib/callable-agent-resolver.js";
 import { agentVisibleToUser } from "../../repositories/agentRepository.js";
 import type { Verdict } from "../guard.js";
@@ -80,8 +82,10 @@ export async function invoke(p: Principal, slug: string): Promise<Verdict<Agent>
 }
 
 /** May `p` change this agent? */
-export async function edit(p: Principal, slug: string): Promise<boolean> {
+export async function edit(p: Principal, slug: string, req?: Request): Promise<boolean> {
   if (!isPersonInOrg(p)) return false;
+  // A built-in agent is nobody's: an agent admin may set its model, and nothing else about it changes.
+  if (isBuiltInAgent(slug)) return mayChangeBuiltIn(req) && (await agentAdmin(p)) && exists(p, slug);
   if (await prisma.agent.findFirst({ where: { slug, ...editableWhere(p) }, select: { id: true } })) return true;
   // Not theirs to edit: an agent admin may edit any agent of the org.
   return (await agentAdmin(p)) && exists(p, slug);

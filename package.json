@@ -7,7 +7,7 @@
     "prepare": "husky",
     "setup": "pnpm install && pnpm run build:shared",
     "install:all": "pnpm install",
-    "build:shared": "pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/crypto --filter @xyne/shared --filter @xyne/storage --filter @xyne/icons --filter @xyne/litellm-client --filter @xyne/cache run build",
+    "build:shared": "pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/crypto --filter @xyne/shared --filter @xyne/storage --filter @xyne/icons --filter @xyne/litellm-client --filter @xyne/cache --filter @xyne/redis-iam run build",
     "doctor": "node scripts/xyne-doctor.mjs",
     "doctor:demo": "node scripts/xyne-doctor.mjs --demo",
     "doctor:test": "node --test scripts/xyne-doctor.test.mjs",
@@ -40,6 +40,7 @@
     "test:push": "./tools/xyne-automation/scripts/push-report-branch.sh",
     "test:enum": "bash scripts/validate-no-new-enums.sh",
     "test:raw-sql": "bash scripts/validate-no-raw-sql.sh",
+    "test:socket-gate": "bash scripts/validate-socket-workspace-gate.sh",
     "test:exact-versions": "node scripts/validate-exact-dependency-versions.mjs --ci",
     "check:tailwind-v4": "node scripts/check-tailwind-v4-classes.mjs"
   },

@@ -23,11 +23,12 @@ beforeEach(() => {
 });
 
 it("has what the model writes in each sandbox tool sealed", () => {
-  sealedSandboxCalls({} as never, ["sandbox-run", "sandbox-edit-file", "sandbox-deliver-files", "web-search"]);
+  sealedSandboxCalls({} as never, ["sandbox-run", "sandbox-edit-file", "sandbox-deliver-files", "git-read", "web-search"]);
   expect(m.seal.mock.calls.map(([slug, schema]) => [slug, freeTextPointers(schema)])).toEqual([
     ["sandbox-run", ["/cmd"]],
     ["sandbox-edit-file", ["/path", "/oldString", "/newString"]],
     ["sandbox-deliver-files", ["/paths/*"]],
+    ["git-read", ["/args"]],
   ]);
   expect(sealedSandboxCalls({} as never, ["web-search"])).toBeUndefined();
 });

@@ -30,6 +30,12 @@ export interface StdioMcpAdapter {
    */
   readonly readTools?: readonly string[];
   /**
+   * Writes that need no approval because they only change the caller's own private data, which no
+   * one else can see (the second brain's build tools write only into the caller's own Brain; the
+   * backend enforces that scope). Listed apart from `readTools` so they are not mislabelled as reads.
+   */
+  readonly selfScopedWrites?: readonly string[];
+  /**
    * Tool names to expose in the agent-config picker even when the `tools` table
    * has not been synced for this server yet (e.g. a bot-token server whose
    * sync only fires at user-creation time). Independent of `writeTools` — does
@@ -63,6 +69,12 @@ export interface HttpMcpAdapter {
    * known writes (pickers, the tool index); it never lets a tool through.
    */
   readonly readTools?: readonly string[];
+  /**
+   * Writes that need no approval because they only change the caller's own private data, which no
+   * one else can see (the second brain's build tools write only into the caller's own Brain; the
+   * backend enforces that scope). Listed apart from `readTools` so they are not mislabelled as reads.
+   */
+  readonly selfScopedWrites?: readonly string[];
   /** Picker-only fallback list; see StdioMcpAdapter.staticTools. */
   readonly staticTools?: readonly string[];
   readonly forwardFiles?: boolean;

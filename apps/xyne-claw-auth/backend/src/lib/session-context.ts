@@ -17,6 +17,8 @@ import type { ChannelDeliveryTarget, MessagingChannelKey } from "../surfaces/mes
 import type { RootAttachmentRef } from "./workflow-handoff.js";
 import { twinScopedKey } from "./twin-scope.js";
 import type { BotRef } from "./spaces-bot.js";
+import { runInputMarkers } from "./data-plane.js";
+import { isRefsOnly } from "xyne-claw-shared/text-refs";
 
 
 export interface SessionContext {
@@ -29,7 +31,8 @@ export interface SessionContext {
   runApproval?: string;
   /** The Spaces message `runApproval` names (a thread or DM run is bound to it), sent with it again. */
   runMessage?: string;
-  /** Spaces' signed word for which agent that message went to (lib/transit.ts RunSigned), sent with it again. */
+  /** Spaces' signed word for which agent that message went to (lib/transit.ts RunSigned), or for a run
+   *  the agent owns, its note (lib/agent-owned-run.ts); sent with it again. */
   spacesAgent?: string;
   /**
    * The RUN OWNER — the userId the AgentRun + `user` ChatMessage are persisted
@@ -231,6 +234,8 @@ export interface ActivePlanCard {
   desc?: string;
   /** Detailed markdown plan — preserved so a superseded card keeps its document. */
   document?: string;
+  /** The run whose plan texts these markers are; the data plane fills them for it until the run expires. */
+  runId?: string;
 }
 
 function planCardKey(conversationId: string, agentSlug: string): string {
@@ -294,6 +299,8 @@ export interface PlanExecMeta {
   /** The detailed markdown plan, so Turn 2's live renders keep the expanded-view
    *  document (authored once at propose time). */
   document?: string;
+  /** The run that proposed the plan: the markers above are its replies. */
+  runId?: string;
 }
 
 function planExecMetaKey(conversationId: string, agentSlug: string): string {
@@ -352,6 +359,21 @@ export async function clearPlanExecMeta(conversationId: string, agentSlug: strin
 }
 
 /**
+ * `ctx` with its `task`, `rootTask` and `context` as markers: a plain one becomes the run's own marker.
+ * Throws when one is plain and the session has no stored run to take a marker from.
+ */
+export async function withRunMarkers<T extends { task?: string | undefined; rootTask?: string | undefined; context?: string }>(sessionId: string, ctx: T): Promise<T> {
+  const plain = (t: string | undefined) => t !== undefined && !isRefsOnly(t);
+  if (![ctx.task, ctx.rootTask, ctx.context].some(plain)) return ctx;
+  const markers = await runInputMarkers(sessionId);
+  if (!markers) throw new Error(`session ${sessionId} has plain text and no stored run to take its markers from`);
+  const { task, context } = markers;
+  const marked = { ...ctx, ...(plain(ctx.task) ? { task } : {}), ...(plain(ctx.rootTask) ? { rootTask: task } : {}), ...(plain(ctx.context) && context ? { context } : {}) };
+  if (plain(marked.context)) delete marked.context;
+  return marked;
+}
+
+/**
  * Persist the session context under TWO Redis keys:
  *   1. `session:<sessionId>` — the original per-run key. Hot path; expires
  *      naturally with the run.
@@ -374,6 +396,7 @@ export async function setSession(
   options: { skipConversationIndex?: boolean } = {},
 ): Promise<void> {
   const redis = redisService.getConnection();
+  ctx = await withRunMarkers(sessionId, ctx);
   const key = `${SESSION_PREFIX}${sessionId}`;
   await redis.set(key, signNote(key, ctx), "EX", SESSION_TTL);
   if (!options.skipConversationIndex && ctx.conversationId && ctx.agentSlug) {
@@ -403,13 +426,10 @@ export async function getSessionByConv(
   return readNote<SessionContext>(key, await redis.get(key));
 }
 
-function matchesSessionOwner(ctx: SessionContext, userId: string): boolean {
-  const owner = ctx.responseMode === "approval" ? ctx.mentionedUserId : ctx.senderId;
-  return owner === userId && (ctx.targetUserId == null || ctx.targetUserId === userId);
-}
-
+/** `ctx` when the plan in it is `userId`'s own: they sent it and the run was theirs. */
 export function planContextForOwner(ctx: SessionContext | null, userId: string): SessionContext | null {
-  return ctx?.senderId === userId && matchesSessionOwner(ctx, userId) ? ctx : null;
+  if (ctx?.senderId !== userId || (ctx.targetUserId != null && ctx.targetUserId !== userId)) return null;
+  return ctx.responseMode === "approval" && ctx.mentionedUserId !== userId ? null : ctx;
 }
 
 /**

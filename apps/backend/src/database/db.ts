@@ -87,6 +87,7 @@ type DbRow<M extends Prisma.ModelName, A = object> = Prisma.Result<Extended[Key<
 export type DbAgentToolsMapping<A = object> = DbRow<'AgentToolsMapping', A>;
 // No sealed column of its own; its agentToolsMappings include is sealed.
 export type DbAgent<A = object> = DbRow<'Agent', A>;
+export type DbBrainPage<A = object> = DbRow<'BrainPage', A>;
 export type DbCall<A = object> = DbRow<'Call', A>;
 export type DbCallMessage<A = object> = DbRow<'CallMessage', A>;
 export type DbCanvas<A = object> = DbRow<'Canvas', A>;
@@ -136,7 +137,7 @@ export type DbWorkspace<A = object> = DbRow<'Workspace', A>;
 
 /** Every model with unreadable columns has its name above: a model added to UNREADABLE_PRISMA_COLUMNS without one fails here. */
 type Named = {
-  AgentToolsMapping: DbAgentToolsMapping; Call: DbCall; CallMessage: DbCallMessage; Canvas: DbCanvas; CanvasComment: DbCanvasComment; CanvasCommentThread: DbCanvasCommentThread;
+  AgentToolsMapping: DbAgentToolsMapping; BrainPage: DbBrainPage; Call: DbCall; CallMessage: DbCallMessage; Canvas: DbCanvas; CanvasComment: DbCanvasComment; CanvasCommentThread: DbCanvasCommentThread;
   Channel: DbChannel; ChannelUserStatus: DbChannelUserStatus; COE: DbCOE; Collection: DbCollection;
   Conversation: DbConversation; Dashboard: DbDashboard; DynamicDashboard: DbDynamicDashboard; Recap: DbRecap; SurfaceNudge: DbSurfaceNudge; DelayedMessage: DbDelayedMessage; DraftMessage: DbDraftMessage;
   Email: DbEmail; EmailChannelPreference: DbEmailChannelPreference; EmailDraft: DbEmailDraft; EmailSignature: DbEmailSignature; FormEntityValues: DbFormEntityValues;

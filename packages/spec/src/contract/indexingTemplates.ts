@@ -58,3 +58,14 @@ export const vespaLabeledTextTemplate = declareComposeTemplate({
   name: 'vespaLabeledText',
   inputs: z.object({ label: z.string(), value: unreadableString() }),
 });
+
+/**
+ * A Brain page's generated sections (Tracks, Logbook, Timeline …): the block the backend built from the plain fields
+ * it holds, with `{{v:N}}` where the N-th sealed value goes (another page's title or one-liner, a task's text). Each
+ * value is put in as one line with `|`, `[` and `]` replaced by spaces, so it can't break a link, a table cell or
+ * the line. The result is the block as the search index stores it, never read by the backend.
+ */
+export const brainGeneratedTemplate = declareComposeTemplate({
+  name: 'brainGenerated',
+  inputs: z.object({ block: z.string().max(400_000), values: z.array(unreadableString()).max(5_000) }),
+});

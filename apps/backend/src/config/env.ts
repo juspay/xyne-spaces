@@ -1,3 +1,4 @@
+import { createPrivateKey } from 'crypto';
 import dotenv from 'dotenv';
 import Joi from 'joi';
 
@@ -221,8 +222,9 @@ const envSchema = Joi.object({
   // The development key pair ships in LiveKit's own published sample config, so a
   // deployment that keeps it signs room tokens anyone can mint. Empty stays valid:
   // deployments without calls do not configure LiveKit at all.
-  // The pair is KMS ciphertext that the encryption service alone can open: the egress gateway does
-  // everything that needs it, and nothing here signs or calls LiveKit itself.
+  // With the egress gateway (TRANSIT_PROXY_EGRESS_URL) the pair is KMS ciphertext that the encryption
+  // service alone can open, and the gateway does everything that needs it. With no gateway and
+  // ENABLE_DB_ENCRYPTION off it is the plain pair, and the backend signs with it (sendLivekit).
   LIVEKIT_API_KEY: Joi.string().allow('').invalid('devkey').default('').messages({
     'any.invalid': 'LIVEKIT_API_KEY must not be the published development key',
   }),
@@ -283,7 +285,7 @@ const envSchema = Joi.object({
   // Segments of encrypted calls' recordings are sealed with the recording's storage key; the stitch
   // worker is its `stitch` client.
   CALL_RECORDING_SEGMENT_ENCRYPTION: Joi.boolean().default(false),
-  // The stitch worker's pinned P-256 key in the encryption service (PROXY_STITCH_CLIENT_KEYS
+  // The stitch worker's pinned P-256 key in the encryption service (`stitch` row of service_keys
   // there holds its public half): "<version>:<hex private scalar>".
   CALL_RECORDING_STITCH_CLIENT_KEY: Joi.string().allow('').default(''),
   // The encryption service's proxy lane server public keys (PROXY_TRANSIT_SERVER_KEYS there):
@@ -356,6 +358,13 @@ const envSchema = Joi.object({
   WORKFLOWS_WORKER_CONCURRENCY: Joi.number().integer().min(1).default(3),
   WORKFLOWS_LOCK_DURATION_MS: Joi.number().integer().min(60_000).default(15 * 60 * 1000),
   WORKFLOWS_BASE_URL: Joi.string().allow('').default(''),
+  // The workflow worker's pinned P-256 key in the encryption service (`workflow` row of service_keys
+  // there holds its public half): "<version>:<hex private scalar>". Its writes are sealed with it;
+  // nothing is ever opened with it. Set on the workflows and conversational flow workers.
+  WORKFLOW_TRANSIT_CLIENT_KEY: Joi.string().allow('').default(''),
+  // The encryption service's proxy lane server public keys (PROXY_TRANSIT_SERVER_KEYS there):
+  // "<version>:<base64 uncompressed P-256 point>", comma separated.
+  WORKFLOW_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
   // Code execution for workflows (CODE step, run_code): each run in a fresh Kata sandbox via
   // xyne-claw-auth → xyne-claw (XYNE_CLAW_AUTH_URL / INTERNAL_S2S_KEY). Set it on the process that
   // runs workflow steps (the workflows worker). Off: CODE steps fail closed.
@@ -575,6 +584,12 @@ const envSchema = Joi.object({
   VESPA_QUERY_URL: Joi.string().uri().default('http://127.0.0.1:8081'),
   // The second brain's Claw routes (/vespaSearch/claw/brain/*): off answers 404.
   ENABLE_BRAIN_SEARCH: Joi.boolean().default(false),
+  // Brain ingestion (brain-ingest-flow.md): Brain collections, their indexing into the brain schemas, the inbox
+  // and the Build card. Off: no Brain is created and brain files aren't indexed. Independent of ENABLE_FILE_INDEXING.
+  // In production only with client encryption: without it a person's private pages would be stored and indexed readable.
+  ENABLE_BRAIN_INGEST: Joi.boolean()
+    .default(false)
+    .when('NODE_ENV', { is: 'production', then: Joi.when('ENABLE_DB_ENCRYPTION', { is: true, otherwise: Joi.valid(false) }) }),
   // Bearer tokens of the encryption gateways behind VESPA_QUERY_URL / VESPA_FEED_URL (the gateway's auth_token secret).
   // Empty: no Authorization header, for a Vespa reached directly.
   VESPA_QUERY_TOKEN: Joi.string().min(32).allow('').default(''),
@@ -637,7 +652,17 @@ const envSchema = Joi.object({
   // Optional forward-proxy for the link-preview outbound fetch. When set, the preview
   // fetch is routed through it instead of connecting directly. Empty = direct (default).
   LINK_PREVIEW_EGRESS_PROXY_URL: Joi.string().allow('').default(''),
-  ENC_S2S_KEY: Joi.string().allow(''),
+  // This pod's own P-256 private key (PKCS#8 PEM) for its calls to the encryption service, used for
+  // nothing else. Every pod running backend code (the API and each worker) has its own pair: its public
+  // half is this pod's row in the encryption service's service_keys, which also says which service the
+  // pod is (backend, backend-02, worker-ingestion, ...). Both are required, and the key checked, when
+  // ENABLE_DB_ENCRYPTION is on (checkEncryptionSigningKey).
+  ENCRYPTION_SIGNING_PRIVATE_KEY: Joi.string().allow('').default(''),
+  // That key's id (a UUID): the `kid` of this pod's assertions, unique in service_keys. The encryption
+  // service finds the key, and so this pod's service, by it alone.
+  ENCRYPTION_SIGNING_KEY_ID: Joi.string().allow('').default(''),
+  // The encryption service's public keys for its signed calls here: JSON {"<kid>":"<SPKI PEM>"} (not secret).
+  ENCRYPTION_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   ENCRYPTION_SERVICE_URL: Joi.string().uri().default('http://localhost:3012'),
   ENCRYPTION_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1).default(5000),
   // The transit proxies (and the encryption service) are deployed. true:
@@ -653,13 +678,13 @@ const envSchema = Joi.object({
   TRANSIT_PROXY_ENABLED: Joi.boolean().default(false),
   // Sealed call transcripts: the transcription agent gets the call's transcript key (an
   // encryption-service grant for its pinned key, relayed in /session) and stores only the sealed
-  // object, never plaintext. Needs the agent's pinned transit key (PROXY_TRANSCRIPTION_CLIENT_KEYS).
+  // object, never plaintext. Needs the agent's pinned transit key (`transcription` row of service_keys).
   // Off (default): the agent writes the plaintext .jsonl as before.
   TRANSCRIPT_SEALING_ENABLED: Joi.boolean().default(false),
   // Egress transit proxy for app event webhooks. Set: external deliveries are sealed by the
   // encryption service and posted by the proxy, never by the backend. Empty = direct (default).
   TRANSIT_PROXY_EGRESS_URL: Joi.string().uri().allow('').default(''),
-  // The egress proxy's key version as pinned in the encryption service (PROXY_EGRESS_CLIENT_KEYS).
+  // The egress proxy's key version as pinned in the encryption service (`egress` row of service_keys).
   TRANSIT_PROXY_EGRESS_KEY_VERSION: Joi.number().integer().min(1).default(1),
   TRANSIT_PROXY_EGRESS_TIMEOUT_MS: Joi.number().integer().min(1).default(15000),
   // Claw calling as a user (/internal/claw/user/...). CLAW_USER_JWT_SECRET signs the token the backend
@@ -667,8 +692,8 @@ const envSchema = Joi.object({
   // clawUserTokenClaims once the encryption service opens a call's envelope. It expires after
   // CLAW_USER_JWT_TTL_SECONDS and isn't refreshed: keep that above the 6 hours claw-auth uses a run's
   // token for (its CLAW_USER_TOKEN_TTL_SECONDS); the default adds 30 minutes for the run to start. Each call's
-  // envelope (encrypted to Claw's latest pinned key in the encryption service's
-  // PROXY_CLAW_CLIENT_KEYS) carries when it was made, and is refused once older
+  // envelope (encrypted to Claw's pinned key in the encryption service's
+  // `claw` row of service_keys) carries when it was made, and is refused once older
   // than CLAW_USER_REQUEST_MAX_AGE_SECONDS: Claw and the backend run in one cluster on synced clocks.
   CLAW_USER_JWT_SECRET: Joi.string().allow('').default(''),
   CLAW_USER_JWT_TTL_SECONDS: Joi.number().integer().min(60).default(6.5 * 60 * 60),
@@ -795,6 +820,8 @@ const envSchema = Joi.object({
   REDIS_PORT: Joi.number().integer().min(1).max(65535).default(6379),
   REDIS_PASSWORD: Joi.string().allow('').default(''),
   REDIS_TLS: Joi.boolean().default(false),
+  REDIS_IAM_AUTH: Joi.boolean().default(false),
+  REDIS_TLS_CA: Joi.string().allow('').default(''),
   DATA_SOURCE_ALLOW_PRIVATE_HOSTS: Joi.boolean().default(false),
   // 'shadow' records what archive inspection would refuse without blocking it;
   // 'enforce' blocks it. Start in shadow, switch to enforce once the logs are clean.
@@ -885,7 +912,7 @@ const envSchema = Joi.object({
     .pattern(/^([1-9]\d*|(live|live-files|backfill|backfill-files)=[1-9]\d*(,(live|live-files|backfill|backfill-files)=[1-9]\d*)*)$/)
     .empty(''),
   // The Vespa encryption gateway's pinned transit key version at the encryption service (its
-  // PROXY_VESPA_GATEWAY_CLIENT_KEYS): documents carrying storage ciphertext are re-encrypted to it before they are
+  // `vespa-gateway` row of service_keys): documents carrying storage ciphertext are re-encrypted to it before they are
   // written. Unset, such a document is not written.
   VESPA_GATEWAY_TRANSIT_KEY_VERSION: Joi.number().integer().min(1).empty(''),
   // Jobs one Vespa worker runs at once; raise it on the backfill worker.
@@ -936,6 +963,32 @@ const { error, value: envVars } = envSchema.validate({ ...process.env, ...getKms
 if (error) {
   throw new Error(`Config validation error: ${error.message}`);
 }
+
+/**
+ * With ENABLE_DB_ENCRYPTION on, every pod running backend code (the API and each worker) calls the encryption
+ * service, signed with its own key under its key id: a missing key, one that is not EC P-256, or no key id
+ * stops the boot here, instead of failing every encryption call later.
+ */
+function checkEncryptionSigningKey(): void {
+  if (envVars.ENABLE_DB_ENCRYPTION !== true) return;
+  const pem = String(envVars.ENCRYPTION_SIGNING_PRIVATE_KEY ?? '').replace(/\\n/g, '\n').trim();
+  if (!pem) {
+    throw new Error('Config validation error: ENCRYPTION_SIGNING_PRIVATE_KEY is required when ENABLE_DB_ENCRYPTION is true (this pod signs its encryption service calls with it)');
+  }
+  let key: ReturnType<typeof createPrivateKey>;
+  try {
+    key = createPrivateKey(pem);
+  } catch {
+    throw new Error('Config validation error: ENCRYPTION_SIGNING_PRIVATE_KEY is not a PEM private key');
+  }
+  if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+    throw new Error('Config validation error: ENCRYPTION_SIGNING_PRIVATE_KEY must be an EC P-256 key');
+  }
+  if (!String(envVars.ENCRYPTION_SIGNING_KEY_ID ?? '').trim()) {
+    throw new Error('Config validation error: ENCRYPTION_SIGNING_KEY_ID is required when ENABLE_DB_ENCRYPTION is true (the kid of this pod\'s key in the encryption service)');
+  }
+}
+checkEncryptionSigningKey();
 
 /** SUPERPOSITION_DEFAULTS as a key -> value map; a malformed value stops the boot. */
 function parseSuperpositionDefaults(raw: string): Readonly<Record<string, unknown>> {
@@ -1248,7 +1301,7 @@ export const config = {
     apiKey: envVars.SAM_API_KEY,
   },
   livekit: {
-    // Ciphertext, only passed on (sendLivekit): not usable as a key pair.
+    // Ciphertext, only passed on, with the egress gateway; the plain pair without it (sendLivekit).
     apiKey: envVars.LIVEKIT_API_KEY,
     apiSecret: envVars.LIVEKIT_API_SECRET,
     url: envVars.LIVEKIT_URL,
@@ -1406,6 +1459,8 @@ export const config = {
     workerConcurrency: envVars.WORKFLOWS_WORKER_CONCURRENCY as number,
     lockDurationMs: envVars.WORKFLOWS_LOCK_DURATION_MS as number,
     baseUrl: (envVars.WORKFLOWS_BASE_URL || envVars.BACKEND_URL) as string,
+    transitClientKey: envVars.WORKFLOW_TRANSIT_CLIENT_KEY as string,
+    proxyServerKeys: envVars.WORKFLOW_PROXY_SERVER_KEYS as string,
     sandboxEnabled: envVars.ENABLE_WORKFLOWS_SANDBOX as boolean,
     conversationalFlow: {
       workerEnabled: envVars.ENABLE_CONVERSATIONAL_FLOW_WORKER as boolean,
@@ -1602,7 +1657,9 @@ export const config = {
     version: envVars.ASK_AI_VERSION as 'v1' | 'v2',
   },
   internal: {
-    encryptionS2sKey: envVars.ENC_S2S_KEY as string,
+    encryptionSigningPrivateKey: envVars.ENCRYPTION_SIGNING_PRIVATE_KEY as string,
+    encryptionSigningKeyId: (envVars.ENCRYPTION_SIGNING_KEY_ID as string).trim(),
+    encryptionServicePublicKeys: envVars.ENCRYPTION_SERVICE_PUBLIC_KEYS as string,
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,
     transcriptSealingEnabled: envVars.TRANSCRIPT_SEALING_ENABLED as boolean,
@@ -1708,6 +1765,8 @@ export const config = {
     port: envVars.REDIS_PORT as number,
     password: envVars.REDIS_PASSWORD as string,
     tls: envVars.REDIS_TLS as boolean,
+    iamAuth: envVars.REDIS_IAM_AUTH as boolean,
+    tlsCa: envVars.REDIS_TLS_CA as string,
   },
   dataSource: {
     allowPrivateHosts: envVars.DATA_SOURCE_ALLOW_PRIVATE_HOSTS as boolean,
@@ -1781,6 +1840,7 @@ export const config = {
     feedUrl: envVars.VESPA_FEED_URL as string,
     queryUrl: envVars.VESPA_QUERY_URL as string,
     brainSearchEnabled: envVars.ENABLE_BRAIN_SEARCH as boolean,
+    brainIngestEnabled: envVars.ENABLE_BRAIN_INGEST as boolean,
     queryToken: envVars.VESPA_QUERY_TOKEN as string,
     feedToken: envVars.VESPA_FEED_TOKEN as string,
     gatewayUrl: envVars.VESPA_GATEWAY_URL as string | undefined,

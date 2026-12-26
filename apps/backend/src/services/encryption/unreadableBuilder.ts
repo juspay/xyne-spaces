@@ -1,6 +1,6 @@
 import { isCiphertextValue } from '@xyne/shared';
 import { runComposeTemplate } from '@xyne/transform';
-import { canvasMarkdownEditTemplate, keywordMatchesTemplate, textContainsTemplate, type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
+import { canvasMarkdownEditTemplate, keywordMatchesTemplate, textContainsTemplate, type ComposeInputs, type ComposeResult, type ComposeTemplate, type TextMatchMode } from '@xyne/spec';
 import { UnreadableString, openForEncryptionService } from '@xyne/spec';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -115,7 +115,13 @@ export async function composeBatch(
       const { sealed, wrappedKey, stats } = result.container;
       return { unchanged: false, transcript: { sealed: true, object: Buffer.from(sealed, 'base64'), wrappedKey, stats } };
     }
-    return { unchanged: false, value: UnreadableString.make(result.value) };
+    // A workflow expression's number, true/false or nothing comes back readable beside its sealed
+    // text, and a list or an object in its shape (ComposeResult).
+    const plain: unknown = 'plain' in result ? result.plain : undefined;
+    const value = UnreadableString.make(result.value);
+    if (typeof plain === 'number' || typeof plain === 'boolean' || plain === null || plain === '') return { unchanged: false, value, plain };
+    if ('json' in result && result.json !== null && typeof result.json === 'object') return { unchanged: false, value, json: result.json };
+    return { unchanged: false, value };
   });
 }
 
@@ -162,15 +168,15 @@ export async function matchKeywordsSafe(
 }
 
 /**
- * Which of `needles` an UnreadableString text matches (`mode`: contains by default, equals or
- * startsWith; case-insensitive unless `caseSensitive`),
+ * Which of `needles` an UnreadableString text matches (`mode`, TEXT_MATCH_MODES: contains by
+ * default; case-insensitive unless `caseSensitive`),
  * in their order: the email automation filters' check, made without reading the text. With client
  * encryption off the `textContains` template runs here.
  */
 export async function matchTextSafe(
   text: UnreadableString,
   needles: readonly string[],
-  options: { workspaceId: string; caseSensitive?: boolean; mode?: 'contains' | 'equals' | 'startsWith' },
+  options: { workspaceId: string; caseSensitive?: boolean; mode?: TextMatchMode },
 ): Promise<string[]> {
   if (needles.length === 0) return [];
   const inputs = heldInputs(textContainsTemplate, {
@@ -178,7 +184,7 @@ export async function matchTextSafe(
     needles: [...needles],
     caseSensitive: options.caseSensitive === true,
     ...(options.mode && { mode: options.mode }),
-  }) as { text: string; needles: string[]; caseSensitive: boolean; mode?: 'contains' | 'equals' | 'startsWith' };
+  }) as { text: string; needles: string[]; caseSensitive: boolean; mode?: TextMatchMode };
   if (config.enc.enableDbEncryption) {
     return getEncryptionProvider().matchText({ entityId: options.workspaceId, entityType: WORKSPACE_ENTITY_TYPE, ...inputs });
   }

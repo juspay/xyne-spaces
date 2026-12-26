@@ -21,7 +21,7 @@ jest.mock('@/services/redisService', () => ({
   redisService: { set: jest.fn(async (k: string) => (seen.has(k) ? false : (seen.add(k), true))) },
 }));
 
-import { authenticateService, serviceAuthHeaders } from './serviceAuth';
+import { authenticateService, serviceAuthHeaders, verifyServiceAssertion } from './serviceAuth';
 import { verifyEs256, spacesPublicKey } from './jwt';
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -75,5 +75,16 @@ describe('authenticateService', () => {
       qh: createHash('sha256').update(query).digest('hex'),
     });
     expect(read('http://claw-auth:3003/claw/api/v1/internal/agents/installed')?.qh).toBeUndefined();
+  });
+
+  it('takes a call that needs a signed body only with the body its assertion signed', async () => {
+    const path = '/internal/claw/brain-build-ended';
+    const body = JSON.stringify({ userId: 'u1', workspaceId: 'w1' });
+    const bh = createHash('sha256').update(body).digest('hex');
+    const check = async (claims: Record<string, unknown>, received: string) =>
+      (await verifyServiceAssertion(assertion(claw.privateKey, 'claw-1', { htm: 'POST', htu: path, ...claims }), 'POST', path, ['xyne-claw-auth'], { body: Buffer.from(received) })).ok;
+    expect(await check({ bh }, body)).toBe(true);
+    expect(await check({ bh }, body.replace('u1', 'u2'))).toBe(false);
+    expect(await check({}, body)).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import { sealedClawCreate } from '@/services/claw/clawDevice';
 import { clawApiRequest } from '@/services/claw/clawRequest';
 import type { ScheduledJob } from '@/services/claw/clawScheduledJobsService';
 
@@ -10,11 +11,19 @@ export interface NewScheduledJob {
   label?: string;
 }
 
-export function createScheduledJob(userId: string, job: NewScheduledJob): Promise<ScheduledJob> {
+/** The task and name are sealed here, so claw-auth stores only their markers. */
+export async function createScheduledJob(
+  userId: string,
+  job: NewScheduledJob,
+): Promise<ScheduledJob> {
+  const sealed = await sealedClawCreate(job, {
+    task: ['schedule-task', {}],
+    label: ['schedule-label', {}],
+  });
   return clawApiRequest<ScheduledJob>('/scheduled-jobs', {
     method: 'POST',
     userId,
-    body: JSON.stringify({ userId, ...job }),
+    body: JSON.stringify({ userId, ...sealed }),
   });
 }
 

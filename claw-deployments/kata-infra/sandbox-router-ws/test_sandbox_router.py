@@ -149,6 +149,28 @@ def test_the_router_needs_its_own_key():
             sealed_calls.SealedCalls(bad, {})
 
 
+def test_the_router_key_may_come_from_a_file(tmp_path, monkeypatch):
+    path = tmp_path / "router.pem"
+    path.write_text(os.environ["SANDBOX_ROUTER_PRIVATE_KEY"])
+    monkeypatch.delenv("SANDBOX_ROUTER_PRIVATE_KEY")
+    monkeypatch.setenv("SANDBOX_ROUTER_PRIVATE_KEY_FILE", str(path))
+    assert router._secret("SANDBOX_ROUTER_PRIVATE_KEY") == path.read_text()
+    sealed_calls.SealedCalls(router._secret("SANDBOX_ROUTER_PRIVATE_KEY"), {})
+
+
+def test_the_key_file_wins_over_the_variable(tmp_path, monkeypatch):
+    path = tmp_path / "router.pem"
+    path.write_text("from-file")
+    monkeypatch.setenv("SANDBOX_ROUTER_PRIVATE_KEY_FILE", str(path))
+    assert router._secret("SANDBOX_ROUTER_PRIVATE_KEY") == "from-file"
+
+
+def test_a_missing_key_file_stops_the_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("SANDBOX_ROUTER_PRIVATE_KEY_FILE", str(tmp_path / "absent.pem"))
+    with pytest.raises(FileNotFoundError):
+        router._secret("SANDBOX_ROUTER_PRIVATE_KEY")
+
+
 def test_a_key_may_come_with_escaped_newlines(monkeypatch):
     monkeypatch.setenv("KEYS", json.dumps({"a": pem(KEY).replace("\n", "\\n")}))
     assert "a" in router._load_public_keys("KEYS")

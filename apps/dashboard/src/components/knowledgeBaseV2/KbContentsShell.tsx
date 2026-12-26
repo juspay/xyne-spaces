@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
+import { collectionItemName } from '@xyne/shared';
 import { CollectionTreeDataSync } from '../../components/knowledgeBase/hooks/CollectionTreeDataSync';
 import { useProjectCollections } from '../../components/knowledgeBase/hooks/useProjectCollections';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
@@ -78,7 +79,7 @@ const KbContentsShellInner: React.FC<KbContentsShellProps> = ({ children }) => {
     const map = new Map<string, KbContentsFile[]>();
     for (const f of allCollectionFiles ?? []) {
       const list = map.get(f.collectionId);
-      const entry = { id: f.id, name: f.name };
+      const entry = { id: f.id, name: collectionItemName(f) };
       if (list) list.push(entry);
       else map.set(f.collectionId, [entry]);
     }

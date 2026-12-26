@@ -19,6 +19,40 @@ import { createLogger } from "./logger.js";
 const log = createLogger("mcp");
 
 /**
+ * Brain write tools run one at a time within a session. A model may ask for several in one
+ * reply (two notes on the same person, two writes of the same page); run together, each reads
+ * the same version and both save it, leaving two copies of the file. Run in turn, the second
+ * sees the first's write and gets the usual "read it again" answer. Reads stay parallel.
+ */
+const BRAIN_WRITE_TOOLS = new Set([
+  "spaces-brain-start-build",
+  "spaces-brain-add-call",
+  "spaces-brain-write-page",
+  "spaces-brain-item-done",
+  "spaces-brain-note-person",
+  "spaces-brain-write-person",
+  "spaces-brain-note-task",
+  "spaces-brain-finish-build",
+]);
+
+/** The last brain write queued in each session. */
+const brainWriteTail = new Map<string, Promise<unknown>>();
+
+/** Run `call` after the session's earlier brain writes; any other tool runs at once. */
+async function inTurn<T>(sessionId: string, tool: string, call: () => Promise<T>): Promise<T> {
+  if (!BRAIN_WRITE_TOOLS.has(tool)) return call();
+  const before = brainWriteTail.get(sessionId) ?? Promise.resolve();
+  const mine = before.then(call, call);
+  const tail = mine.catch(() => undefined);
+  brainWriteTail.set(sessionId, tail);
+  try {
+    return await mine;
+  } finally {
+    if (brainWriteTail.get(sessionId) === tail) brainWriteTail.delete(sessionId);
+  }
+}
+
+/**
  * `spaces-fetch-attachment`'s file (the data plane takes it out of the result): decode it
  * and hand it to the same `writeAttachmentToContext` helper the webhook flow uses — so
  * xlsx/pdf get the same auto-extraction (multi-sheet markdown / unpdf), text gets utf-8
@@ -268,6 +302,9 @@ function clawUserHeaders(clawUserId: string | undefined): Record<string, string>
   return clawUserId ? { [CLAW_USER_HEADER]: clawUserId } : {};
 }
 
+/** For the model to pass on: someone else's connection no org admin granted this agent. */
+const NOT_GRANTED = "This agent isn't allowed to use this connection yet (credential-not-granted). An org admin can allow it in Claw, under Access requests.";
+
 function isCredentialRejection(status: number): boolean {
   return status === 401 || status === 403;
 }
@@ -426,7 +463,7 @@ export async function loadMcpToolsForUser(
           const subagent = subagentId ?? currentSubagentMcpId();
           let result: ToolCallResult;
           try {
-            result = await callTool(run, {
+            result = await inTurn(run.sessionId, mcpTool.name, () => callTool(run, {
               sessionToken,
               toolCallId: _toolCallId,
               call: {
@@ -441,11 +478,11 @@ export async function loadMcpToolsForUser(
               previewBytes: TOOL_RESULT_PREVIEW_BYTES,
               cite: run.autoCite === true,
               sift: currentToolCall()?.sift === true,
-            });
+            }));
           } catch (err) {
             if (err instanceof ToolCallRefused) {
               if (isCredentialRejection(err.status)) onConnectorBlocked?.(server.serverType, err.status);
-              throw new McpAuthServiceError(err.message, err.status);
+              throw new McpAuthServiceError(err.message === "credential-not-granted" ? NOT_GRANTED : err.message, err.status);
             }
             throw err;
           }

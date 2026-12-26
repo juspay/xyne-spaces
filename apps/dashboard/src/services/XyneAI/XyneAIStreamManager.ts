@@ -61,6 +61,8 @@ import type {
 import { isRefreshableAuthFailure, refreshSessionOnce } from '../clients/sessionRefresh';
 import { reactNativeBridge, NativeInboundMessageType } from '../../utils/reactNativeBridge';
 import { fetchV2ConversationMessages } from './XyneAISessionsV2Service';
+import { openClawRunText } from '../claw/clawRequest';
+import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import { getAskAIErrorInfo } from '../../utils/askAIErrorMapping';
 import {
   deriveStreamSlotKey,
@@ -2399,16 +2401,23 @@ class XyneAIStreamManager {
             | Record<string, FlowDefinition[]>
             | undefined;
           const runningFlows = partial?.msgId ? uiFlowsByMsgId?.[partial.msgId] : undefined;
-          for (const flow of runningFlows ?? []) {
-            this.processStreamEvent(
-              { type: 'ui_flow', flow },
-              botMessageId,
-              '',
-              [],
-              streamId,
-              threadId,
-            );
-          }
+          // The stored cards are sealed ({ screenId, sealedJson }): open them, then replay.
+          void openClawRunText(
+            String(data['agentSlug']),
+            String(data['conversationId']),
+            runningFlows ?? [],
+          ).then(flows => {
+            for (const flow of flows.filter(f => !hasAnyMarker(f))) {
+              this.processStreamEvent(
+                { type: 'ui_flow', flow },
+                botMessageId,
+                '',
+                [],
+                streamId,
+                threadId,
+              );
+            }
+          });
           break;
         }
         case 'delta': {

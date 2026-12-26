@@ -28,6 +28,8 @@ import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
 import { isOAuthConnector } from "./oauth-token.js";
 import { isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
+import { requireAdminPasskey } from "../lib/admin-passkey.js";
+import { connectorApprovalTarget } from "xyne-claw-shared/mcp/connector-address";
 
 const router = Router();
 
@@ -320,6 +322,10 @@ router.post("/publish-requests/:id/approve", guard({ who: ["user"], params: { id
   if (typeof reviewedAt === "string" && new Date(reviewedAt).getTime() !== server.custom.updatedAt.getTime()) {
     throw conflict("The connector changed since you opened it; review it again");
   }
+  // The admin's passkey approves where it goes; the data plane keeps that address.
+  const target = connectorApprovalTarget(server.type, String(httpTemplate["url"] ?? ""));
+  if (!target) throw badRequest("The connector's URL must start with a fixed https host");
+  await requireAdminPasskey(req, "mcp-connector-approve", target);
   const { count } = await prisma.customConnector.updateMany({
     where: { mcpServerId: server.id, status: "pending", updatedAt: server.custom.updatedAt },
     data: { status: "approved", reviewedByUserId: requesterId, reviewedAt: new Date(), reviewNote: null },

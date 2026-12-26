@@ -36,9 +36,11 @@ COPY packages/transform/package.json        packages/transform/
 COPY packages/crypto/package.json           packages/crypto/
 COPY packages/storage/package.json          packages/storage/
 COPY packages/cache/package.json            packages/cache/
+COPY packages/redis-iam/package.json        packages/redis-iam/
 COPY packages/litellm-client/package.json   packages/litellm-client/
 COPY packages/orchestrator/package.json     packages/orchestrator/
 COPY packages/file-extract/package.json     packages/file-extract/
+COPY packages/brain-core/package.json       packages/brain-core/
 COPY apps/backend/package.json              apps/backend/
 COPY apps/backend/eslint-rules/package.json apps/backend/eslint-rules/
 
@@ -55,13 +57,15 @@ COPY packages/transform     packages/transform
 COPY packages/crypto        packages/crypto
 COPY packages/storage       packages/storage
 COPY packages/cache         packages/cache
+COPY packages/redis-iam     packages/redis-iam
 COPY packages/litellm-client packages/litellm-client
 COPY packages/orchestrator  packages/orchestrator
 COPY packages/file-extract  packages/file-extract
+COPY packages/brain-core    packages/brain-core
 COPY apps/backend           apps/backend
 
 # backend consumes these from their built dist/
-RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/crypto --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/litellm-client --filter @xyne/orchestrator --filter @xyne/file-extract run build
+RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/crypto --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/redis-iam --filter @xyne/litellm-client --filter @xyne/orchestrator --filter @xyne/file-extract --filter @xyne/brain-core run build
 
 # /app is where the entrypoint and the sandbox volume mounts expect the backend
 WORKDIR /repo/apps/backend

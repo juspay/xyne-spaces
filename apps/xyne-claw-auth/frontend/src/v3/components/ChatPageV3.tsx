@@ -86,6 +86,7 @@ import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { DesignSystemSheet } from "./DesignSystemSheet";
 import { BrandReviewCard } from "./BrandReviewCard";
 import { CardErrorBoundary } from "./CardErrorBoundary";
+import { SealedText } from "./DevicesCard";
 import { DesignGallery } from "./DesignGallery";
 import { Menu, MenuItem } from "./ui/Menu";
 import { Menu as BaseMenu } from "@base-ui-components/react/menu";
@@ -1925,12 +1926,14 @@ function MessageThread({
                   }}
                 >
                   <div className="prose prose-sm max-w-none dark:prose-invert prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-pre:my-2">
-                    <CitationMarkdown
-                      content={displayContent}
-                      invocations={allConversationInvocations}
-                      selectedCitationKey={selectedCitationKey}
-                      onOpenCitation={onOpenCitation}
-                    />
+                    <SealedText value={displayContent}>
+                      <CitationMarkdown
+                        content={displayContent}
+                        invocations={allConversationInvocations}
+                        selectedCitationKey={selectedCitationKey}
+                        onOpenCitation={onOpenCitation}
+                      />
+                    </SealedText>
                   </div>
                   {isStream && (
                     <span className="ml-1 inline-block h-3 w-1 translate-y-[1px] animate-pulse bg-xyne-fg-muted" />

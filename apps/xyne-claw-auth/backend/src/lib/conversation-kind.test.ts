@@ -60,6 +60,7 @@ describe("conversationKind", () => {
     expect(conversationKind("a2a_s1")).toBe("a2a");
     expect(conversationKind("scheduled_job-1_1")).toBe("scheduled");
     expect(conversationKind("automation-0f3c")).toBe("automation");
+    expect(conversationKind("proactivity_ep1_helper")).toBe("automation");
     expect(conversationKind("agent-0f3c")).toBe("agent");
     expect(conversationKind(CHATS[2]!)).toBe("thread");
     for (const id of ["daily_brief_u1", "desk-canvas-cv1", "thread-1", "conv-1"]) expect(conversationKind(id)).toBe("other");

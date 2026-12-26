@@ -728,6 +728,8 @@ export class XyneAIControllerV2 {
           res.on('close', onClientClose);
 
           try {
+            // The signed-in user goes with the run, so Spaces mints its Claw user token and the run's Spaces
+            // tools (the brain's included) call as this person, not as the agent.
             const result = await runClawAgentStream({ headers: clientHeaders, user: reqUser }, res, runReq, {
               signal: upstreamAbort.signal,
             });

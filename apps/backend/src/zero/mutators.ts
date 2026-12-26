@@ -1,4 +1,5 @@
 import { ReadonlyJSONValue, defineMutators, ApplicationError } from '@rocicorp/zero';
+import { isBrainScope } from '@xyne/brain-core';
 import { canvasAuthService } from '@/services/canvasAuthService';
 import { resolveYSweetDocWorkspaceId } from '@/bypassAcl/ysweetServices';
 import { keyNewCanvas, writeCanvasContent, writeCanvasContentIfEmpty, writeSealedCanvasContent } from '@/utils/canvasContentWriter';
@@ -240,7 +241,7 @@ import { generateKeyBetween } from 'fractional-indexing';
 import { zql } from './queries';
 import { hasProjectAdminAccess } from './acl/core/admin-access';
 import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
-import { fileSchema } from '@/vespa/src/types';
+import { fileSchema, SubApp } from '@/vespa/src/types';
 import {
   assertFlowStepSkippable,
   onFlowPlanUpdated,
@@ -571,6 +572,88 @@ const COLLECTION_ROLE_RANK: Record<CollectionRole, number> = {
  * per-member rows — one group/channel-scoped row keeps covering every
  * current+future member.
  */
+/**
+ * Whether a Brain folder is `sources/uploads` or a folder inside it: the only place in a Brain where
+ * people may add, upload or rename folders (the rest of the layout is fixed).
+ */
+async function isInBrainUploads(tx: AnyTransaction, folderId: string): Promise<boolean> {
+  // The folder's path under the Brain root, top first.
+  const names: string[] = [];
+  let folder = await tx.run(zql.collections.where('id', folderId).one());
+  while (folder && folder.parentId) {
+    names.unshift(folder.name);
+    folder = await tx.run(zql.collections.where('id', folder.parentId).one());
+  }
+  return names[0] === 'sources' && names[1] === 'uploads';
+}
+
+/**
+ * Refuse deleting what isn't the person's own in a Brain: only files in `sources/uploads`, and folders they
+ * made inside it, may go. The Brain itself, its fixed folders and the generated pages stay: deleting the
+ * Brain would leave its pages searchable while a new, empty one is made. `folderId`: the folder the deleted
+ * file or folder is in (none for a whole collection).
+ */
+async function assertBrainDeleteAllowed(tx: AnyTransaction, scopeType: string | null | undefined, folderId: string | null | undefined): Promise<void> {
+  if (!isBrainScope(scopeType)) return;
+  if (!folderId || !(await isInBrainUploads(tx, folderId))) {
+    throw new Error('Only your own uploads can be deleted from your Brain');
+  }
+}
+
+/**
+ * Queue a file worker job for a Brain file or folder. It names its app and workspace: the worker takes only
+ * Knowledge Base jobs to the Brain's own documents and inbox (bypassAcl/workerServices.ts).
+ */
+function queueBrainJob(
+  asyncTasks: Array<() => Promise<void>>,
+  job: { docId: string; jobType: 'feed' | 'delete'; userId: string; workspaceId: string | null | undefined },
+): void {
+  asyncTasks.push(async () => {
+    try {
+      await vespaQueue.addJob({
+        schema: 'file',
+        docId: job.docId,
+        jobType: job.jobType,
+        userId: job.userId,
+        app: SubApp.COLLECTIONS,
+        ...(job.workspaceId ? { workspaceId: job.workspaceId } : {}),
+      });
+    } catch (error) {
+      logger.error(`[MUTATOR-BRAIN] Failed to queue Vespa ${job.jobType} for ${job.docId}:`, error);
+    }
+  });
+}
+
+/**
+ * Delete a folder of a Brain with everything under it. Its files leave the Brain's search and inbox, and its
+ * folders the list the agent sees (one worker job each).
+ */
+async function deleteBrainFolder(
+  tx: AnyTransaction,
+  folder: { id: string; workspaceId?: string | null },
+  args: { userId: string; timestamp: number; asyncTasks: Array<() => Promise<void>> },
+): Promise<void> {
+  const { userId, timestamp, asyncTasks } = args;
+  const { workspaceId } = folder;
+  let level = [folder.id];
+  while (level.length > 0) {
+    const next: string[] = [];
+    for (const id of level) {
+      const inside = await tx.run(zql.collections.where('parentId', id).where('deletedAt', 'IS', null));
+      const items = await tx.run(zql.collection_items.where('collectionId', id).where('deletedAt', 'IS', null));
+      await tx.mutate.collections.update({ id, deletedAt: timestamp });
+      for (const item of items) {
+        await tx.mutate.collection_items.update({ id: item.id, deletedAt: timestamp });
+        // One job covers every version of the file.
+        if (item.isLatest) queueBrainJob(asyncTasks, { docId: item.id, jobType: 'delete', userId, workspaceId });
+      }
+      queueBrainJob(asyncTasks, { docId: id, jobType: 'delete', userId, workspaceId });
+      next.push(...inside.map((child) => child.id));
+    }
+    level = next;
+  }
+}
+
 async function resolveCollectionPermissionRole(
   tx: AnyTransaction,
   collectionId: string,
@@ -15932,6 +16015,10 @@ export function createMutators(
       createCollection: defineContractMutator(
         'collection.createCollection',
         async ({ tx, args: { id, scopeType, scopeId, name, description, isPrivate, permissionId, timestamp } }) => {
+          // A Brain is created only by the backend (services/brain/brainCollection.ts), private, one per person.
+          if (isBrainScope(scopeType)) {
+            throw new Error('Your Brain is created for you; it can\'t be created as a collection');
+          }
           // Verify user is a channel participant (for CHANNEL scope)
           if (scopeType === 'CHANNEL') {
             const isParticipant = await tx.run(
@@ -15990,6 +16077,16 @@ export function createMutators(
           if (!collection) {
             throw new Error('Collection not found');
           }
+          // A Brain stays private and keeps its fixed layout (brain-ingest-flow.md, section 4).
+          // Only folders the person made inside sources/uploads may be renamed (not uploads itself).
+          const renamesOwnFolder =
+            isBrainScope(collection.scopeType) &&
+            name !== undefined &&
+            collection.name !== 'uploads' &&
+            (await isInBrainUploads(tx, id));
+          if (isBrainScope(collection.scopeType) && (isPrivate === false || (name !== undefined && !renamesOwnFolder))) {
+            throw new Error('Your Brain stays private and its folders can\'t be renamed');
+          }
 
           // OWNER is a real, multi-holder role — the creator (ownerId) is a
           // separate, permanent label, not the sole authority. Either grants
@@ -16026,6 +16123,7 @@ export function createMutators(
             ...(isPrivate !== undefined && { isPrivate }),
             updatedAt: timestamp,
           });
+          if (renamesOwnFolder) queueBrainJob(asyncTasks, { docId: id, jobType: 'feed', userId: authData.sub, workspaceId: collection.workspaceId });
           // Folders carry their own copy of isPrivate and Zero's ACL reads each row's own copy,
           // so a visibility change must reach every folder under this root or they keep syncing
           // to the whole workspace after the root goes private.
@@ -16044,11 +16142,16 @@ export function createMutators(
           if (!collection) {
             throw new Error('Collection not found');
           }
+          await assertBrainDeleteAllowed(tx, collection.scopeType, collection.parentId);
           if (collection.ownerId !== authData.sub) {
             const permissionRole = await resolveCollectionPermissionRole(tx, id, authData.sub);
             if (permissionRole !== CollectionRole.OWNER) {
               throw new Error('Collection deletion failed: only an owner can delete a collection');
             }
+          }
+          if (isBrainScope(collection.scopeType)) {
+            await deleteBrainFolder(tx, collection, { userId: authData.sub, timestamp, asyncTasks });
+            return;
           }
 
           await tx.mutate.collections.update({
@@ -16092,6 +16195,9 @@ export function createMutators(
           const parentCollection = await tx.run(zql.collections.where('id', parentId).one());
           if (!parentCollection) {
             throw new Error('Collection not found');
+          }
+          if (isBrainScope(parentCollection.scopeType) && !(await isInBrainUploads(tx, parentId))) {
+            throw new Error('Your Brain\'s folders are fixed: add files and folders to sources/uploads');
           }
 
           // Verify EDITOR+ permission against the root collection (permissions only exist on root collections)
@@ -16140,6 +16246,11 @@ export function createMutators(
           // In the new design, folders are Collection rows and files are CollectionItem rows.
           const folder = await tx.run(zql.collections.where('id', id).one());
           if (folder) {
+            await assertBrainDeleteAllowed(tx, folder.scopeType, folder.parentId);
+            if (isBrainScope(folder.scopeType)) {
+              await deleteBrainFolder(tx, folder, { userId: authData.sub, timestamp, asyncTasks });
+              return;
+            }
             // Deleting a folder: soft-delete the sub-collection and all its files
             await tx.mutate.collections.update({ id, deletedAt: timestamp });
 
@@ -16162,8 +16273,15 @@ export function createMutators(
               });
             }
           } else {
-            // Deleting a file
+            // Deleting a file. Where it really is decides, not the collection the request names.
+            const item = await tx.run(zql.collection_items.where('id', id).one());
+            const itemFolder = item ? await tx.run(zql.collections.where('id', item.collectionId).one()) : undefined;
+            await assertBrainDeleteAllowed(tx, itemFolder?.scopeType, itemFolder?.id);
             await tx.mutate.collection_items.update({ id, deletedAt: timestamp });
+            if (isBrainScope(itemFolder?.scopeType)) {
+              queueBrainJob(asyncTasks, { docId: id, jobType: 'delete', userId: authData.sub, workspaceId: itemFolder?.workspaceId });
+              return;
+            }
             asyncTasks.push(async () => {
               try {
                 await vespaQueue.addJob({
@@ -16186,6 +16304,19 @@ export function createMutators(
           if (!collection) {
             throw new Error('Collection not found');
           }
+          // In a Brain only the person's own uploads can be renamed: files and folders whose parent folder is
+          // sources/uploads or a folder inside it (never uploads itself or the fixed layout). The parent is
+          // looked up from the item, and so is whether it is in a Brain: `collectionId` is only what the client says.
+          const asFolder = await tx.run(zql.collections.where('id', id).one());
+          const asFile = asFolder ? undefined : await tx.run(zql.collection_items.where('id', id).one());
+          const parentId = asFolder ? asFolder.parentId : asFile?.collectionId;
+          const itsFolder = asFolder ?? (parentId ? await tx.run(zql.collections.where('id', parentId).one()) : undefined);
+          if (isBrainScope(collection.scopeType) || isBrainScope(itsFolder?.scopeType)) {
+            const allowed = !!parentId && (await isInBrainUploads(tx, parentId));
+            if (!allowed) {
+              throw new Error('Only your own uploads can be renamed in your Brain');
+            }
+          }
 
           // Verify EDITOR+ permission against the root collection (permissions only exist on root collections)
           const rootCollectionId = collection.rootCollectionId ?? collectionId;
@@ -16201,6 +16332,8 @@ export function createMutators(
           const folder = await tx.run(zql.collections.where('id', id).one());
           if (folder) {
             await tx.mutate.collections.update({ id, name, updatedAt: timestamp });
+            // The agent finds folders by name and path.
+            if (isBrainScope(folder.scopeType)) queueBrainJob(asyncTasks, { docId: id, jobType: 'feed', userId: authData.sub, workspaceId: folder.workspaceId });
           } else {
             await tx.mutate.collection_items.update({ id, name, updatedAt: timestamp });
           }
@@ -16212,6 +16345,9 @@ export function createMutators(
           const collection = await tx.run(zql.collections.where('id', collectionId).one());
           if (!collection) {
             throw new Error('Collection not found');
+          }
+          if (isBrainScope(collection.scopeType)) {
+            throw new Error('Your Brain is private to you and can\'t be shared');
           }
     // OWNER is a real, multi-holder role (like EDITOR/VIEWER) — the creator
     // (collection.ownerId) is a separate, permanent, never-reassigned label,

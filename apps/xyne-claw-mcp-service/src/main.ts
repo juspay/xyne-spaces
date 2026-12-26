@@ -11,6 +11,9 @@
  *                               what the pods share (shared-state.ts); needed for more than one pod.
  *                               Its user needs only `~claw-mcp:* &claw-mcp:* +set +get +publish +subscribe
  *                               +unsubscribe +ping +info +client +select`
+ *   REDIS_IAM_AUTH              "true": Valkey; log in with the pod's Google access token
+ *                               as its service account (the server's ACL policy limits it to those keys),
+ *                               over TLS checked against REDIS_TLS_CA (base64 PEM)
  *   MCP_MAX_SESSIONS            optional cap on live sessions
  *   MCP_NPM_DIR / MCP_PY_DIR    installed npm / Python MCP servers
  *   XYNE_CLAW_AUTH_URL          claw-auth, for the Spaces tools' attachment ingest relay
@@ -27,6 +30,7 @@ import { setMcpServersHost } from "xyne-claw-shared/mcp/spaces-tools/host";
 import { clawAuthUrl } from "xyne-claw-shared/tools/claw-auth-url";
 import { AssertionVerifier, callerKeysFromEnv } from "./auth.js";
 import { createMcpServiceApp } from "./app.js";
+import { finishCalls, within } from "./finish-calls.js";
 import { poolCloseAll } from "./pool.js";
 import { checkChildSandbox } from "./child-sandbox.js";
 import { childBaseEnv } from "./child-env.js";
@@ -82,13 +86,17 @@ server.requestTimeout = 0;
 server.headersTimeout = 65_000;
 server.keepAliveTimeout = 61_000;
 
+/** How long calls in progress may finish after SIGTERM, then how long the MCP servers may take to close: the pod has 60 s. */
+const SHUTDOWN_GRACE_MS = 45_000;
+const CLOSE_LIMIT_MS = 10_000;
+
 let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
-  log.info(`[mcp-service] ${signal}: closing sessions`);
-  server.close();
-  await poolCloseAll();
+  log.info(`[mcp-service] ${signal}: finishing calls, then closing sessions`);
+  await finishCalls(server, SHUTDOWN_GRACE_MS);
+  await within(poolCloseAll(), CLOSE_LIMIT_MS);
   shared.stop();
   process.exit(0);
 }

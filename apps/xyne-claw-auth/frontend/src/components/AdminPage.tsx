@@ -8,7 +8,7 @@ import {
   registerAgentInSpaces, listSpacesRegistrations, uploadAgentPicture, getAgentDetail,
   listAgentUsageStats,
   listAdminScheduledJobs, deleteScheduledJob,
-  listMcpPublishRequests, approveServerPublish, rejectServerPublish,
+  listMcpPublishRequests, rejectServerPublish,
   listWorkflowGlobalRequests, approveWorkflowGlobalRequest, rejectWorkflowGlobalRequest,
   type WorkflowGlobalRequest,
   listAdminMcpServers, getAdminMcpGlobalCreds, setAdminMcpGlobalCreds,
@@ -19,7 +19,7 @@ import {
   type AgentUsageStat, type AdminScheduledJob,
   type AdminMcpServerSummary, type AdminMcpGlobalCredsDetail,
 } from "../lib/api";
-import type { Agent, AgentLight, McpServer, CredentialField } from "../lib/types";
+import { runTaskText, type Agent, type AgentLight, type McpServer, type CredentialField } from "../lib/types";
 import { isCurrentUser } from "../lib/identity";
 
 interface Props {
@@ -147,15 +147,7 @@ export function AdminPage({ userId }: Props) {
     if (tab === "connectors") loadMcpRequests();
   }, [tab, loadMcpRequests]);
 
-  const handleApproveMcp = async (id: string) => {
-    try {
-      await approveServerPublish(id, userId, mcpRequests.find((s) => s.id === id)?.definitionUpdatedAt);
-      loadMcpRequests();
-    } catch (err) {
-      console.error("[admin] approve mcp publish error:", err);
-      alert(err instanceof Error ? err.message : "Failed to approve");
-    }
-  };
+  const handleApproveMcp = () => alert("Approve connectors in Spaces, on the AI admin page: it needs your passkey.");
 
   const handleRejectMcp = async (id: string) => {
     try {
@@ -356,7 +348,7 @@ export function AdminPage({ userId }: Props) {
   };
 
   const handleCancelScheduledJob = async (job: AdminScheduledJob) => {
-    if (!window.confirm(`Cancel scheduled job "${job.label ?? job.id}" for ${job.user?.email ?? job.userId}?`)) return;
+    if (!window.confirm(`Cancel scheduled job "${runTaskText(job.label) ?? job.id}" for ${job.user?.email ?? job.userId}?`)) return;
     try {
       await deleteScheduledJob(job.id);
       loadScheduledJobs();
@@ -708,7 +700,7 @@ export function AdminPage({ userId }: Props) {
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       <button
-                        onClick={() => handleApproveMcp(s.id)}
+                        onClick={handleApproveMcp}
                         className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-emerald-500"
                       >
                         Approve
@@ -1239,7 +1231,7 @@ export function AdminPage({ userId }: Props) {
                         </td>
                         <td className="px-3 py-2 font-mono text-xs text-zinc-400">
                           {j.type === "cron" ? (j.cronExpression ?? "—") : (j.delayMs != null ? `${Math.round(j.delayMs / 1000)}s delay` : "—")}
-                          {j.label && <div className="mt-0.5 font-sans text-zinc-500 not-italic">{j.label}</div>}
+                          {j.label && <div className="mt-0.5 font-sans text-zinc-500 not-italic">{runTaskText(j.label)}</div>}
                         </td>
                         <td className="px-3 py-2 text-xs text-zinc-500">
                           <div>next: {j.nextRunAt ? new Date(j.nextRunAt).toLocaleString() : "—"}</div>

@@ -13,6 +13,7 @@ import remarkGfm from "remark-gfm";
 import type { ToolInvocation, PendingAction, SlidePptConfig } from "../lib/api";
 import { fetchChatAttachmentSlideJson } from "../lib/api";
 import { PptViewer } from "./PptViewer";
+import { hasAnyMarker } from "../lib/transit";
 
 /**
  * Turn a raw tool id like `Xyne_Spaces__spaces-create-ticket` or
@@ -207,7 +208,7 @@ export function MessageBubble({
                           className="rounded-full border border-white/30 bg-black/15 px-2 py-0.5 text-[11px] text-white/95"
                           title={`${item.type} • ${item.id}`}
                         >
-                          {contextTypeLabel(item.type)}: {item.title}
+                          {contextTypeLabel(item.type)}: {hasAnyMarker(item.title) ? "Sealed" : item.title}
                         </span>
                       ))}
                     </div>

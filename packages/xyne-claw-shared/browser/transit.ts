@@ -201,10 +201,14 @@ const titles = new Map<string, string>();
 const opening = new Set<string>();
 const titleRef = (title: string): string | undefined => /^⟦ref:(r_[0-9a-f]{24})⟧$/.exec(title)?.[1];
 
+/** The first text of a chat started by a Spaces message: it names the message, not what it says. */
+const MESSAGE_TASK = /^Reply to message \S+ in this conversation\.$/;
+
 /** A listed chat's title as text; "" while it is a marker `openChatTitles` hasn't opened. */
 export function chatTitleText(title: string): string {
   const ref = titleRef(title);
-  return ref ? (titles.get(ref) ?? "").trim().slice(0, TITLE_CHARS) : title;
+  const text = ref ? (titles.get(ref) ?? "").trim().slice(0, TITLE_CHARS) : title;
+  return MESSAGE_TASK.test(text) ? "Conversation in Spaces" : text;
 }
 
 /**

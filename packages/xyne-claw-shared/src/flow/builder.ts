@@ -754,6 +754,258 @@ export function buildAgentCallProposalFlow(
     .build();
 }
 
+/** What a person's brain card says about waiting items: "3 calls and 2 files are waiting for your brain." */
+export function brainBuildCardText(calls: number, files: number): string {
+  const c = Math.max(0, Math.floor(calls));
+  const f = Math.max(0, Math.floor(files));
+  if (c + f === 0) return 'Your brain is up to date.';
+  const parts = [
+    ...(c ? [`${c} call${c === 1 ? '' : 's'}`] : []),
+    ...(f ? [`${f} file${f === 1 ? '' : 's'}`] : []),
+  ];
+  return `${parts.join(' and ')} ${c + f === 1 ? 'is' : 'are'} waiting for your brain.`;
+}
+
+/** One item on the card, as the Spaces backend reports it (services/brain/brainCardStatus.ts). */
+export interface BrainCardItem {
+  name: string;
+  state: 'waiting' | 'building' | 'done' | 'failed';
+  error?: string | undefined;
+}
+
+/** Everything a brain card shows (the backend sends it; every field but the counts is optional). */
+export interface BrainCardState {
+  calls: number;
+  files: number;
+  /** The batch running now, item by item. */
+  building?: BrainCardItem[] | undefined;
+  /** What the running batch is doing now ("writing pages"), when known. */
+  activity?: string | undefined;
+  /** The whole brain: sources built so far of all it was given. */
+  progress?: { done: number; total: number } | undefined;
+  /** About how long what waits will take, at the pace of the last batch (seconds). */
+  etaSeconds?: number | undefined;
+  /**
+   * A build is under way between two batches (claw-auth: the person's build run still runs, or
+   * the next batch is starting): the card says so, with Stop, instead of offering Build all.
+   */
+  continuing?: boolean | undefined;
+  /** How the last finished batch ended. */
+  lastRun?:
+    | {
+        built: number;
+        failed: BrainCardItem[];
+        stopped: boolean;
+        pagesCreated: number;
+        pagesUpdated: number;
+      }
+    | undefined;
+  /** Items given up on after 3 failed tries (not built again until the person clicks Try again), with why the last try failed; the first few. */
+  gaveUp?: { name: string; error: string }[] | undefined;
+  /** How many items were given up on in all (gaveUp lists only the first few). */
+  gaveUpCount?: number | undefined;
+}
+
+const ITEM_MARK: Record<BrainCardItem['state'], string> = { waiting: '•', building: '⏳', done: '✓', failed: '✗' };
+
+/** What the card's text format gives a meaning, as characters that look the same. */
+const LOOK_ALIKES: Record<string, string> = { '*': '∗', '~': '∼', '`': 'ˋ', '<': '‹', '>': '›' };
+const INVISIBLE = '\u200b';
+
+/**
+ * A file's name as plain text on the card, on one line. The format has no escape character, so a name like
+ * `[Click](https://…)`, `*x*` or `<userid:…>` would show as a link, bold text or a mention.
+ */
+function brainCardName(name: string): string {
+  return name
+    .replace(/[\s\p{Cc}\u202a-\u202e\u2066-\u2069]+/gu, ' ')
+    .trim()
+    .replace(/[*~`<>]/g, (c) => LOOK_ALIKES[c] ?? c)
+    .replace(/(?<![\p{L}\p{N}])_/gu, `${INVISIBLE}_`)
+    .replace(/\](?=\()|:(?=\/\/|[\w+-]+:)|&(?=#?\w+;)/g, `$&${INVISIBLE}`);
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+/** "about 2 h left", "about 25 min left", or nothing when the pace isn't known. */
+function timeLeft(seconds: number | undefined): string {
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return '';
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return minutes < 90 ? ` · about ${minutes} min left` : ` · about ${Math.round(minutes / 60)} h left`;
+}
+
+/** "23 of 263 sources built · about 9 h left", when the backend sent the totals. */
+function progressLine(state: BrainCardState): string[] {
+  const p = state.progress;
+  if (!p || p.total <= 0) return [];
+  return [`${p.done} of ${plural(p.total, 'source')} built${timeLeft(state.etaSeconds)}`];
+}
+
+/** How many given-up items the card names (the rest are counted). */
+const GAVE_UP_SHOWN = 3;
+
+/** "Couldn't build 2 items:" and the first few by name, with why: Build all skips them until Try again. */
+function gaveUpLines(state: BrainCardState): string[] {
+  const items = state.gaveUp ?? [];
+  const total = Math.max(items.length, Math.floor(state.gaveUpCount ?? 0));
+  if (total === 0) return [];
+  const shown = items.slice(0, GAVE_UP_SHOWN);
+  if (total === 1 && shown.length === 1) return [`Couldn't build 1 item: ${brainCardName(shown[0]!.name)} — ${brainCardName(shown[0]!.error)}`];
+  const lines = [`Couldn't build ${plural(total, 'item')}:`, ...shown.map((item) => `${ITEM_MARK.failed} ${brainCardName(item.name)} — ${brainCardName(item.error)}`)];
+  if (total > shown.length) lines.push(`…and ${total - shown.length} more`);
+  return lines;
+}
+
+/** What the card shows: its lines, its one button (if any), and whether it offers Stop. */
+export interface BrainCardContent {
+  lines: string[];
+  /** Build all, Retry or Continue: they start a build (the same action). */
+  button?: string;
+  /** A build is running: the card offers Stop. */
+  stop?: boolean;
+  /** Items were given up on: the card offers Try again. */
+  retry?: boolean;
+}
+
+/**
+ * The card's lines and its button. States, in order of priority: Building (with Stop), Between
+ * batches (with Stop), Stopped (Continue), Partly failed (Retry), Done / Waiting (Build all), Up to
+ * date (no button) (brain-ingest-review-guide.md R1). All but the two building states end with the
+ * items given up on, if any, and offer Try again for them.
+ */
+export function brainCardContent(state: BrainCardState): BrainCardContent {
+  const content = brainCardState(state);
+  return !content.stop && gaveUpLines(state).length > 0 ? { ...content, retry: true } : content;
+}
+
+function brainCardState(state: BrainCardState): BrainCardContent {
+  const waiting = Math.max(0, state.calls) + Math.max(0, state.files);
+
+  // Building: this batch item by item, the current step, the whole brain's progress, and Stop.
+  if (state.building && state.building.length > 0) {
+    const finished = state.building.filter((item) => item.state === 'done' || item.state === 'failed').length;
+    const step = state.activity ? ` · ${brainCardName(state.activity)}` : '';
+    return {
+      lines: [
+        `**⏳ Building your brain… ${finished} of ${state.building.length} in this batch${step}**`,
+        ...progressLine(state),
+        ...state.building.map((item) => `${ITEM_MARK[item.state]} ${brainCardName(item.name)}${item.error ? `: ${brainCardName(item.error)}` : ''}`),
+      ],
+      stop: true,
+    };
+  }
+
+  // Between batches: the build goes on (the last batch is wrapping up, or the next one is starting).
+  if (state.continuing) {
+    return {
+      lines: ['**⏳ Building your brain…**', ...progressLine(state)],
+      stop: true,
+    };
+  }
+
+  const last = state.lastRun;
+
+  // Stopped: the last batch ended without finishing.
+  if (last?.stopped) {
+    return {
+      lines: [
+        `**The last build stopped before finishing** (${plural(last.built, 'source')} built). ${brainBuildCardText(state.calls, state.files)}`,
+        ...progressLine(state),
+        ...gaveUpLines(state),
+      ],
+      ...(waiting > 0 ? { button: 'Continue' } : {}),
+    };
+  }
+
+  // Partly failed: some items of the last batch failed; they wait again.
+  if (last && last.failed.length > 0) {
+    return {
+      lines: [
+        `**${plural(last.built, 'source')} built, ${last.failed.length} failed**`,
+        ...last.failed.map((item) => `${ITEM_MARK.failed} ${brainCardName(item.name)}: ${brainCardName(item.error ?? 'failed')}`),
+        ...gaveUpLines(state),
+      ],
+      ...(waiting > 0 ? { button: 'Retry' } : {}),
+    };
+  }
+
+  // Done (with anything new that arrived since), or plain waiting / up to date.
+  const lines: string[] = [];
+  if (last && last.built > 0) {
+    lines.push(
+      `✓ Brain updated: ${plural(last.built, 'source')} → ${plural(last.pagesCreated, 'new page')}, ${last.pagesUpdated} updated.`,
+    );
+  }
+  lines.push(
+    waiting > 0 ? `**${brainBuildCardText(state.calls, state.files)}**` : brainBuildCardText(0, 0),
+    ...gaveUpLines(state),
+  );
+  return { lines, ...(waiting > 0 ? { button: 'Build all' } : {}) };
+}
+
+/** The card's Stop button action (flow-action.ts `brain-build`): stops the running build, starts nothing. */
+export const BRAIN_STOP_ACTION_ID = 'brain-stop-run';
+
+/** The card's Try again button action: the items given up on wait for the next Build all again. Starts nothing. */
+export const BRAIN_RETRY_ACTION_ID = 'brain-retry-given-up';
+
+/**
+ * A person's one brain card, in their DM with the Brain agent (claw-auth lib/brain-card.ts). It
+ * shows one state (brainCardContent). Its build button (Build all, Retry or Continue: the same action)
+ * starts the brain-builder run as the person (flow-action.ts `brain-build`); while a build runs it
+ * offers Stop instead. Try again puts the items given up on back in the queue. `signed` carries what the card's HMAC binds; without it the card has no button.
+ */
+export function buildBrainBuildFlow(
+  context: BrainCardState & {
+    signed?: {
+      ownerUserId: string;
+      workspaceId: string;
+      channelId: string;
+      conversationId: string;
+      signature: string;
+    };
+  },
+): FlowDefinition {
+  const { lines, button, stop, retry } = brainCardContent(context);
+  const text = lines.join('\n');
+  const builder = new FlowBuilder(`brain-build-${crypto.randomUUID()}`)
+    .setTitle('Brain')
+    .addText('status', text);
+  if (button && context.signed) {
+    builder.addButton(
+      'build',
+      button,
+      { type: 'submit', actionId: 'brain-build-run', successMessage: 'Starting…' },
+      { variant: 'primary' },
+    );
+  }
+  if (retry && context.signed) {
+    builder.addButton(
+      'retry',
+      'Try again',
+      { type: 'submit', actionId: BRAIN_RETRY_ACTION_ID, successMessage: 'Back in the queue' },
+      { variant: 'secondary' },
+    );
+  }
+  if (stop && context.signed) {
+    builder.addButton(
+      'stop',
+      'Stop',
+      { type: 'submit', actionId: BRAIN_STOP_ACTION_ID, successMessage: 'Stopping…' },
+      { variant: 'destructive' },
+    );
+  }
+  return builder
+    .setData({
+      actionType: 'brain-build',
+      fallbackText: lines[0]?.replace(/\*\*/g, '') ?? '',
+      ...(context.signed ?? {}),
+    })
+    .build();
+}
+
 /**
  * Agent clone approval — raised when a viewer without owner/contributor
  * rights requests a clone. DM'd to the SOURCE agent's owner with

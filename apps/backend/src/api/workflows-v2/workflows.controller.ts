@@ -18,6 +18,7 @@ import { ContractError, controller, type InvalidRequest, type Reply } from '@/fr
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { buildRouteRequest, ctxOf, packageRoute, routeFailure } from '@/workflowsV2/router';
+import { workflowForm } from '@/workflowsV2/encryption/workflowForm';
 import type { XyneCtx } from '@/workflowsV2/types';
 
 // ─── Workflow definitions and folders (/workflows-v2/...), session ────────────────────────────────
@@ -265,7 +266,7 @@ export const rejectWorkflow = controller(contracts.reject, { ...common }, async 
 
 /** POST /workflows-v2/workflows/:id/trigger: run a workflow by hand (201 `{ executionId }`). */
 export const triggerWorkflowManually = controller(contracts.trigger, common, async ({ params, body, headers, user }, reply) =>
-  answer<Out<'trigger'>>('trigger', { params, query: undefined, body, headers, user }, reply),
+  answer<Out<'trigger'>>('trigger', { params, query: undefined, body: await workflowForm(body.input, ctxOf(user).workspaceId), headers, user }, reply),
 );
 
 /** DELETE /workflows-v2/workflows/:id: delete a workflow (archived; its runs are kept). */
@@ -324,12 +325,12 @@ export const listTriggerDrafts = controller(contracts.listTriggerDrafts, { ...co
 
 /** POST /workflows-v2/workflows/:id/trigger-drafts: save the run form as a new draft (201). */
 export const createTriggerDraft = controller(contracts.createTriggerDraft, { ...common }, async ({ params, body, headers, user }, reply) =>
-  answer<Out<'createTriggerDraft'>>('createTriggerDraft', { params, query: undefined, body, headers, user }, reply),
+  answer<Out<'createTriggerDraft'>>('createTriggerDraft', { params, query: undefined, body: { ...body, data: await workflowForm(body.data, ctxOf(user).workspaceId) }, headers, user }, reply),
 );
 
 /** PUT /workflows-v2/workflows/:id/trigger-drafts/:draftId: overwrite one of the caller's drafts. */
 export const updateTriggerDraft = controller(contracts.updateTriggerDraft, { ...common }, async ({ params, body, headers, user }, reply) =>
-  answer<Out<'updateTriggerDraft'>>('updateTriggerDraft', { params, query: undefined, body, headers, user }, reply),
+  answer<Out<'updateTriggerDraft'>>('updateTriggerDraft', { params, query: undefined, body: { ...body, data: await workflowForm(body.data, ctxOf(user).workspaceId) }, headers, user }, reply),
 );
 
 /** DELETE /workflows-v2/workflows/:id/trigger-drafts/:draftId: throw one of the caller's drafts away. */

@@ -66,10 +66,10 @@ export const REPO_CONFIGS: Record<string, RepoSetupConfig> = {
     // snapshot clone); only claim a writable dev sandbox on write:true. This is
     // what removes the default golden-snapshot clones that tripped the GCP
     // op-rate limit for xyne-spaces (the hot repo).
-    // When a write sandbox IS claimed: 1 h hard lifetime cap, released after
-    // 10 min of inactivity — so few concurrent golden-snapshot clones are alive
-    // at once. Other repos keep their normal session/idle timeouts.
-    writeSessionTimeoutMs: 60 * 60 * 1000, // 1 hour max lifetime
+    // When a write sandbox IS claimed it lasts as long as any conversation's
+    // sandbox (tools.ts CONVERSATION_SANDBOX_MS), so a long run keeps it, and is
+    // released after 10 min of inactivity — so few concurrent golden-snapshot
+    // clones are alive at once.
     writeIdleTimeoutMs: 10 * 60 * 1000,    // release after 10 min inactivity
     steps: [
       // No install step — the pod's prebake already runs `npm ci` for
@@ -241,7 +241,7 @@ export function sbxGitResultMessage(requestedRepo: string, sessionId: string, fo
     "",
     "READING A SPECIFIC BRANCH (do NOT `git checkout` — this sandbox is shared & read-only; checkout would corrupt other runs):",
     "• For a PR's diff / files on its source branch, use the Bitbucket tools (get_pull_request_diff, file-at-ref) — they serve any branch live, no local checkout.",
-    "• To grep a branch locally, read it by ref (never checkout): `git-read -C /workspace/<repo> fetch --depth 1 origin <branch>` then `git-read -C /workspace/<repo> grep origin/<branch> <pattern>` / `... show origin/<branch>:<path>`.",
+    "• To grep a branch locally, read it by ref (never checkout): `git-read` with args `fetch --depth 1 origin <branch>`, then `grep -n <pattern> origin/<branch>` or `show origin/<branch>:<path>`.",
     "• The local clones default to each repo's main branch (for broad code context).",
     "",
     `sessionId: ${sessionId}`,

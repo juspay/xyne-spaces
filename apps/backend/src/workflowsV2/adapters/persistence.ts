@@ -62,7 +62,6 @@ import type { ConversationFact } from '@xyne/workflow-sdk/conversational-flow';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
 import { listAllActiveWorkflowsData } from '@/bypassAcl/appCoreServices';
-import { decrypt, encrypt } from '@/services/encryptionService';
 import {
   findActiveWorkflowsQuery,
   countWorkflowsInFolderQuery,
@@ -100,6 +99,8 @@ import {
   toWorkflowRecord,
 } from '../utils';
 import { createExecutionTx } from '@/bypassAcl/transactions/adaptersPersistence';
+import { sealRunJson } from '../encryption/storedRunJson';
+import { credentialDataToStore, storedCredentialValues } from '../encryption/sealedCredential';
 
 // ─── Adapter ─────────────────────────────────────────────────────────────────
 
@@ -709,7 +710,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     attributes: ResourceAttributes<'workflow'>;
   }): Promise<string> {
     const workspaceId = requireWorkspaceId(data.attributes, 'createExecution');
-    const row = await createExecutionTx(workspaceId, data);
+    const row = await createExecutionTx(workspaceId, { ...data, context: await sealRunJson(data.context, workspaceId) });
 
     return row.id;
   }
@@ -823,8 +824,9 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       attributes: ResourceAttributes<'workflow'>;
     },
   ): Promise<void> {
+    const workspaceId = requireWorkspaceId(data.attributes, 'persistState');
     const shared = {
-      context: data.context,
+      context: await sealRunJson(data.context, workspaceId),
       pausePath: data.pausePath ?? null,
       pauseType: data.pauseType ?? null,
       ...(data.currentStepIndex !== undefined ? { currentStepIndex: data.currentStepIndex } : {}),
@@ -833,7 +835,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       where: { workflowExecutionId: executionId },
       create: {
         workflowExecutionId: executionId,
-        workspaceId: requireWorkspaceId(data.attributes, 'persistState'),
+        workspaceId,
         ...shared,
       },
       update: shared,
@@ -859,17 +861,18 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       category?: GateCategory;
     },
   ): Promise<void> {
+    const workspaceId = requireWorkspaceId(data.attributes, 'upsertStep');
     const shared = {
       status: data.status,
       stepExecutorType: data.executorType,
-      data: data.data ?? null,
+      data: (await sealRunJson(data.data, workspaceId)) ?? null,
       ...(data.category !== undefined ? { stepSubType: data.category } : {}),
     };
     await db.workflowStep.upsert({
       where: { workflowExecutionId_stepName: { workflowExecutionId: executionId, stepName } },
       create: {
         workflowExecutionId: executionId,
-        workspaceId: requireWorkspaceId(data.attributes, 'upsertStep'),
+        workspaceId,
         stepName,
         ...shared,
       },
@@ -992,7 +995,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
         name: input.name,
         credType: input.credType,
         authType: input.authType,
-        data: encrypt(JSON.stringify(values)),
+        data: await credentialDataToStore(input.authType, values, workspaceId),
         status: CREDENTIAL_ACTIVE,
         createdAt: now,
         updatedAt: now,
@@ -1017,7 +1020,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     const row = await db.workflowCredential.update({
       where: { workspaceId_name: { workspaceId, name } },
       data: {
-        data: encrypt(JSON.stringify(validated)),
+        data: await credentialDataToStore(existing.authType as CredentialAuthType, validated, workspaceId),
         status: CREDENTIAL_ACTIVE,
         updatedAt: new Date(),
       },
@@ -1049,8 +1052,9 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
   }
 
   /**
-   * The only path that decrypts. Called by the executor to hand a step its auth, and by
-   * the credential-test route.
+   * The only path that reads the stored values. Called by the executor to hand a step its auth,
+   * and by the credential-test route. A secret field comes back as ciphertext, never opened here
+   * (encryption/sealedCredential.ts); only a row in the old form is decrypted.
    *
    * A running execution passes the workflow identity (whose `attributes` carry the
    * tenant the run acts as); the test route has no execution, so it passes trusted
@@ -1073,7 +1077,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     });
     if (!row || row.status !== CREDENTIAL_ACTIVE) return null;
 
-    const values = JSON.parse(decrypt(row.data)) as unknown;
+    const values = storedCredentialValues(row.data);
     const auth = validateCredentialAuth(row.authType as CredentialAuthType, values);
     return { name: row.name, credType: row.credType, status: row.status as CredentialStatus, ...auth };
   }

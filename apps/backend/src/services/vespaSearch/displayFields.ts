@@ -17,7 +17,7 @@ import { SubApp } from '@/vespa/src/types';
  *
  * Each loader takes the hits' own fields (docId plus the plaintext ids the summary returns, e.g. channelId, subApp)
  * and returns docId -> { field: value }, computed as the mapper computes it (file:line of the mapper in each comment).
- * Schemas with no Postgres source (memory, sam_transcript, chat_attachment, mail_attachment, sdlc_*) have no loader.
+ * Schemas with no Postgres source (memory, chat_attachment, mail_attachment, sdlc_*) have no loader.
  *
  * Sealed columns (message content, ticket description, attachment names, canvas and call titles, call AI summaries, RCA
  * summaries) come back as the UnreadableString `db` reads: they are passed on as they are (never highlighted or

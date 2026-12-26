@@ -36,14 +36,14 @@ export type ConversationKind = "direct" | "app" | "a2a" | "scheduled" | "automat
 /**
  * The kind an id's form says (acl/policies/conversation.ts; the conversation_owner migrations use
  * the same rule): `chat-` direct, `app_` app, `a2a_` a2a, `scheduled_` scheduled, `automation-`
- * automation, `agent-` agent, a Spaces thread's id thread, anything else other.
+ * automation (`proactivity_` too: an agent's unprompted run), `agent-` agent, a Spaces thread's id thread, anything else other.
  */
 export function conversationKind(id: string): ConversationKind {
   if (id.startsWith("chat-")) return "direct";
   if (id.startsWith("app_")) return "app";
   if (id.startsWith("a2a_")) return "a2a";
   if (id.startsWith("scheduled_")) return "scheduled";
-  if (id.startsWith("automation-")) return "automation";
+  if (id.startsWith("automation-") || id.startsWith("proactivity_")) return "automation";
   if (id.startsWith("agent-")) return "agent";
   return isSpacesThreadId(id) ? "thread" : "other";
 }

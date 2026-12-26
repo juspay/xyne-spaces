@@ -37,6 +37,8 @@ const SPACES_STATUS_RE = /Spaces (?:app )?API (\d{3})\b/i;
 const HTTP_STATUS_RE = /\bHTTP (\d{3})\b/;
 const NETWORK_RE =
   /Spaces (?:app )?API network error|timed? ?out|timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|fetch failed|socket hang up|unreachable/i;
+/** A 5xx named only in the text: the bot's send (`Spaces 502: …`, lib/bot-send.ts) or a connector's own error. */
+const UPSTREAM_5XX_RE = /\bSpaces 5\d\d:|\bstatus code 5\d\d\b|\b5\d\d (?:Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)\b/i;
 const CONNECTION_RE =
   /invalid_grant|unauthorized_client|token (?:has )?(?:expired|been revoked)|refresh token|no connection for user|reauth|re-auth|bad credentials|invalid (?:api key|access token|credentials)|\b401 unauthorized\b/i;
 const CONVERSATION_NOT_FOUND_RE = /conversation not found/i;
@@ -135,15 +137,27 @@ export const SPACES_USER_TOKEN_REQUIRED = {
 export const isSpacesUserTokenRequired = (err: unknown): boolean =>
   (err as { reason?: unknown } | null)?.reason === SPACES_USER_TOKEN_REQUIRED.reason;
 
+/** The data plane's 403 for someone else's connection no org admin granted the agent (plane/grants.rs). */
+const NOT_GRANTED = {
+  reason: "credential-not-granted",
+  message: "This agent isn't allowed to use this connection yet. An org admin can allow it in Claw, under Access requests.",
+};
+
 /** The bot can't post in a channel it isn't in, and can't add itself (lib/bot-send.ts). */
 export class BotNotInChannelError extends Error {
   override name = "BotNotInChannelError";
 }
 
-/** Classify a thrown / returned tool failure into a typed, user-readable error. */
+/** The service failed or didn't answer. The error can't show that nothing was written, so it never says a retry is safe. */
+const MAYBE_DONE = "The service reported a problem, but this may have gone through. Check before you try again, so it doesn't happen twice.";
+
+/** Classify a thrown / returned failure of an approved write into a typed, user-readable error. */
 export function classifyToolError(err: unknown, ctx: ClassifyToolErrorContext): FlowActionErrorResponse {
   if (isSpacesUserTokenRequired(err)) {
     return flowActionError("PERMISSION_DENIED", SPACES_USER_TOKEN_REQUIRED.message);
+  }
+  if ((err as { reason?: unknown } | null)?.reason === NOT_GRANTED.reason) {
+    return flowActionError("PERMISSION_DENIED", NOT_GRANTED.message);
   }
   if (err instanceof BotNotInChannelError) {
     return flowActionError("PERMISSION_DENIED", "The bot isn't part of that channel. Add it to the channel, then try again.");
@@ -157,10 +171,13 @@ export function classifyToolError(err: unknown, ctx: ClassifyToolErrorContext): 
     code = "NOT_FOUND";
   } else if (CONNECTION_RE.test(raw)) {
     code = "CONNECTION_REQUIRED";
-  } else if (status === 0 || NETWORK_RE.test(raw)) {
+  } else if (status === 0 || NETWORK_RE.test(raw) || UPSTREAM_5XX_RE.test(raw)) {
     code = "UPSTREAM_UNAVAILABLE";
   } else {
     code = "INTERNAL";
+  }
+  if (code === "UPSTREAM_UNAVAILABLE") {
+    return { ...flowActionError(code, MAYBE_DONE), retryable: false };
   }
   return flowActionError(code, userMessageFor(code, ctx.tool, extractUpstreamMessage(err), raw));
 }

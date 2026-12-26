@@ -15,7 +15,11 @@ const m = vi.hoisted(() => ({
   dispatched: [] as Array<Record<string, unknown>>,
   failed: [] as string[],
   jobRuns: [] as Array<Record<string, unknown>>,
+  tasks: [] as Array<Array<string | undefined>>,
+  command: undefined as string | undefined,
+  messages: [] as Array<Record<string, unknown>>,
 }));
+const marker = `⟦ref:r_${"a".repeat(24)}⟧`;
 
 vi.mock("bullmq", () => ({
   Worker: class {
@@ -48,8 +52,9 @@ vi.mock("../repositories/index.js", () => ({
       return input;
     }),
     failIfRunning: vi.fn(async (sessionId: string) => (m.failed.push(sessionId), 1)),
+    setTask: vi.fn(async (sessionId: string, task: string, command?: string) => (m.tasks.push([sessionId, task, ...(command ? [command] : [])]), 1)),
   },
-  chatMessageRepository: { create: vi.fn(async () => ({})) },
+  chatMessageRepository: { create: vi.fn(async (data: Record<string, unknown>) => (m.messages.push(data), data)) },
 }));
 vi.mock("../lib/users-jit.js", () => ({
   ensureUserExists: vi.fn(async () => true),
@@ -71,10 +76,11 @@ vi.mock("../surfaces/messaging/const.js", () => ({ WHATSAPP_REPLY_MODE: "whatsap
 vi.mock("../surfaces/messaging/dispatch.js", () => ({ notificationSurfaceInstructions: () => "" }));
 vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: vi.fn(async () => null) }));
 vi.mock("../lib/run-control.js", () => ({
-  runFor: vi.fn(async (body: Record<string, unknown>) => {
+  runFor: vi.fn(async (body: Record<string, unknown>, who: { onTask?: (marker: string, command?: string) => Promise<void> }) => {
+    await who.onTask?.(marker, m.command);
     m.order.push("dispatch");
     m.dispatched.push(body);
-    return { ok: true, sessionId: String(body["sessionId"]) };
+    return { ok: true, sessionId: String(body["sessionId"]), task: marker };
   }),
 }));
 vi.mock("../lib/start-run.js", () => ({ JOB_APPROVAL_ENDED: "job-approval-ended" }));
@@ -98,6 +104,9 @@ beforeEach(() => {
   m.dispatched = [];
   m.failed = [];
   m.jobRuns = [];
+  m.tasks = [];
+  m.messages = [];
+  m.command = undefined;
 });
 
 describe("a scheduled job's fire", () => {
@@ -107,6 +116,20 @@ describe("a scheduled job's fire", () => {
     const sessionId = m.dispatched[0]!["sessionId"];
     expect(typeof sessionId).toBe("string");
     expect(m.started).toEqual([expect.objectContaining({ sessionId, scheduledJobId: "job-1", triggerSource: "scheduled", conversationId: m.dispatched[0]!["conversationId"] })]);
+  });
+
+  it("keeps the job's text out of its rows: the run and its user message hold the run's marker", async () => {
+    await fire();
+    const sessionId = String(m.dispatched[0]!["sessionId"]);
+    expect(m.started[0]).toMatchObject({ task: "" });
+    expect(m.tasks).toEqual([[sessionId, marker]]);
+    expect(m.messages).toEqual([expect.objectContaining({ role: "user", content: marker })]);
+  });
+
+  it("keeps the command the filled task starts with on the run's row, for the result's dashboard refresh", async () => {
+    m.command = "/dashboard";
+    await fire();
+    expect(m.tasks).toEqual([[String(m.dispatched[0]!["sessionId"]), marker, "/dashboard"]]);
   });
 
   it("records the job's workspace on the run's row and starts the run in it", async () => {
@@ -121,7 +144,7 @@ describe("a scheduled job's fire", () => {
     await expect(fire()).rejects.toBeInstanceOf(UnrecoverableError);
     expect(m.dispatched).toEqual([]);
     expect(m.started).toEqual([]);
-    expect(m.jobRuns).toEqual([expect.objectContaining({ scheduledJobId: "job-1", status: "failed" })]);
+    expect(m.jobRuns).toEqual([expect.objectContaining({ scheduledJobId: "job-1", status: "failed", error: "conversation-held" })]);
   });
 
   it("does not dispatch a run whose row can't be written: the attempt fails so BullMQ retries it", async () => {

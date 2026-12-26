@@ -3,14 +3,14 @@ import { AlertTriangle } from 'lucide-react';
 import type { Message } from '../utils/XyneAITypes';
 import { cn } from '../../../../utils/classNames';
 import { ClawDeviceApproval } from '../../../ClawDeviceApproval/ClawDeviceApproval';
+import { THIS } from '../../../ClawDeviceApproval/ClawDeviceApproval.utils';
 
 /**
  * Why an assistant turn failed: title, code, message, help text and the raw
  * backend error behind a disclosure. Shared by the Ask AI sidebar and the
  * AI screen so a failed reply never ends silently after its steps. When the
  * browser isn't approved for Claw, it offers approving it and sending again
- * (`onApproveAndResend`); on a turn from history, approving it and reloading,
- * which opens the chat's sealed text.
+ * (`onApproveAndResend`); on a turn from history, approving it and reloading.
  */
 /** Approved from a turn in history: reload, which opens the chat's sealed text. */
 function reloadChat(): Promise<void> {
@@ -47,9 +47,8 @@ export function TurnErrorCard({
           )}
           {errorInfo.code === 'CLAW_DEVICE_REQUIRED' && onApproveAndResend ? (
             <ClawDeviceApproval onApproved={onApproveAndResend} />
-          ) : errorInfo.code === 'CLAW_DEVICE_REQUIRED' ||
-            errorInfo.code === 'CLAW_HISTORY_LOCKED' ? (
-            <ClawDeviceApproval label='Approve this browser' onApproved={reloadChat} />
+          ) : errorInfo.code === 'CLAW_DEVICE_REQUIRED' ? (
+            <ClawDeviceApproval label={`Approve this ${THIS}`} onApproved={reloadChat} />
           ) : errorInfo.code === 'REFRESH_REQUIRED' ? (
             <button
               type='button'

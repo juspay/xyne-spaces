@@ -33,13 +33,13 @@ import {
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
 import { frontendConfig } from "./config";
-import { parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
+import { hasAnyMarker, parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
 
 const BACKEND_URL = frontendConfig.spacesAuthBaseUrl;
 const AUTH_API_URL = frontendConfig.clawApiBaseUrl;
 
-/** Listed runs or chats with their run text (`⟦ref⟧`: task, answer, title, cards) opened for this browser. */
-const openRuns = <R extends RunTextRow>(rows: R[]): Promise<R[]> => openRows(`${AUTH_API_URL}/api/v1`, rows);
+/** Listed runs or chats with their run text (`⟦ref⟧`: task, answer, title, cards) and rating comment (`⟦text⟧`) opened for this browser. */
+const openRuns = async <R extends RunTextRow>(rows: R[]): Promise<R[]> => openRows(`${AUTH_API_URL}/api/v1`, await openStoredTexts(rows));
 
 /** `value`'s run text opened in conversation `conv` of agent `slug`; as it came without one. */
 async function openRunText<T>(slug: string, conv: string | null | undefined, value: T): Promise<T> {
@@ -204,8 +204,8 @@ export async function upsertUser(user: User): Promise<void> {
 }
 
 export function getLoginUrl(): string {
+  const redirectTo = window.location.href;
   if (import.meta.env.DEV) {
-    const redirectTo = `${window.location.origin}/claw/`;
     // Same pattern as the Spaces dashboard at localhost:5173 — navigate directly
     // to the Spaces backend on localhost:3001. Cookie lands on origin :3001;
     // subsequent fetches must also hit :3001 directly (set VITE_XYNE_BACKEND_URL=
@@ -214,7 +214,7 @@ export function getLoginUrl(): string {
     // http://localhost:5174.
     return `http://localhost:3001/api/auth/login?redirect_to=${encodeURIComponent(redirectTo)}`;
   }
-  return `${BACKEND_URL}/api/auth/login`;
+  return `${BACKEND_URL}/api/auth/login?redirect_to=${encodeURIComponent(redirectTo)}`;
 }
 
 export async function getCredentialFields(): Promise<Record<string, CredentialField[]>> {
@@ -271,18 +271,6 @@ export async function listMcpPublishRequests(userId: string): Promise<McpServer[
     { headers: { "x-user-id": userId } },
   );
   return data.data;
-}
-
-/** Approves the version the admin reviewed: `definitionUpdatedAt` from that catalog row (a later edit is a conflict). */
-export async function approveServerPublish(
-  serverId: string,
-  userId: string,
-  definitionUpdatedAt: string | undefined,
-): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/servers/publish-requests/${serverId}/approve`,
-    { method: "POST", headers: { "x-user-id": userId }, body: JSON.stringify({ definitionUpdatedAt }) },
-  );
 }
 
 export async function rejectServerPublish(serverId: string, userId: string, note?: string): Promise<void> {
@@ -865,6 +853,8 @@ export interface AgentRunDetail {
     llmTurns: number | null;
     llmRetries: number | null;
     lastRetryReason: string | null;
+    /** The error and retry detail, sealed for the run's person (opened with the rest of the run). */
+    metadata?: { errorDetail?: string; retryDetail?: string } | null;
     startedAt: string;
     completedAt: string | null;
   };
@@ -1666,7 +1656,7 @@ export async function listScheduledJobs(params: {
   const data = await request<{ success: boolean; data: ScheduledJob[] }>(
     `${AUTH_API_URL}/api/v1/scheduled-jobs?${qs.toString()}`,
   );
-  return data.data;
+  return openStoredTexts(data.data);
 }
 
 export async function deleteScheduledJob(id: string): Promise<void> {
@@ -1676,6 +1666,7 @@ export async function deleteScheduledJob(id: string): Promise<void> {
   );
 }
 
+/** A job's task, context and label are stored texts (kinds `schedule-*`): sealed here on a save, opened on a read. */
 export async function updateScheduledJob(
   id: string,
   patch: {
@@ -1693,10 +1684,16 @@ export async function updateScheduledJob(
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
+      body: JSON.stringify(
+        await withSealed(patch, {
+          task: ["schedule-task", { scheduledJobId: id }],
+          context: ["schedule-context", { scheduledJobId: id }],
+          label: ["schedule-label", { scheduledJobId: id }],
+        }),
+      ),
     },
   );
-  return data.data;
+  return openStoredTexts(data.data);
 }
 
 export interface ScheduledJobControlResult {
@@ -2269,7 +2266,7 @@ export async function listAdminScheduledJobs(
     `${AUTH_API_URL}/api/v1/admin/scheduled-jobs?${qs.toString()}`,
     { headers: { "x-user-id": userId } },
   );
-  return data.data;
+  return openStoredTexts(data.data);
 }
 
 // ── Global MCP Credentials (admin) ──────────────────────────────────
@@ -2418,10 +2415,15 @@ export async function approveCloneRequest(requestId: string, userId: string): Pr
   return data.data;
 }
 
+/** A reject's body: its note sealed here (kind `request-note`, a pending request's reviewer), or none. */
+async function rejectBody(requestId: string, note?: string): Promise<{ note?: SealedText }> {
+  return note ? { note: await sealedText("request-note", { requestId }, note) } : {};
+}
+
 export async function rejectCloneRequest(requestId: string, userId: string, note?: string): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/agents/clone-requests/${requestId}/reject`,
-    { method: "POST", headers: { "x-user-id": userId, "Content-Type": "application/json" }, body: JSON.stringify(note ? { note } : {}) },
+    { method: "POST", headers: { "x-user-id": userId, "Content-Type": "application/json" }, body: JSON.stringify(await rejectBody(requestId, note)) },
   );
 }
 
@@ -2446,7 +2448,7 @@ export async function approveRequest(requestId: string, userId: string): Promise
 export async function rejectRequest(requestId: string, userId: string, note?: string): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/agents/requests/${requestId}/reject`,
-    { method: "POST", headers: { "x-user-id": userId }, body: JSON.stringify({ note }) },
+    { method: "POST", headers: { "x-user-id": userId }, body: JSON.stringify(await rejectBody(requestId, note)) },
   );
 }
 
@@ -3447,14 +3449,26 @@ export function proofErrorText(reason: string): string {
 export const listDevices = devices.list;
 
 export type AccessRequest = { agentId: string; slug: string; name: string; grants: AgentGrant[] };
-export type AccessRequests = { orgId: string | null; orgAdmin?: boolean; requests: AccessRequest[]; names: Record<string, string> };
+/** The org's own login for `server`: granted to every agent, or to `agents` (ids). `saved`: there is one now. */
+export type SharedLogin = { server: string; saved: boolean; everyAgent: boolean; agents: string[] };
+/** The agent of a grant of the org's own login to every agent (backend lib/agent-grants.ts). */
+export const EVERY_AGENT = "*";
+export type AccessRequests = { orgId: string | null; orgAdmin?: boolean; requests: AccessRequest[]; shared: SharedLogin[]; names: Record<string, string> };
 
 /** Agents using others' connections not yet granted, for an org admin (backend agents /grant-requests). */
 export async function accessRequests(userId: string): Promise<AccessRequests> {
   const data = await request<{ success: boolean; data: AccessRequests }>(`${AUTH_API_URL}/api/v1/agents/grant-requests`, {
     headers: { "x-user-id": userId },
   });
-  return data.data;
+  const { requests, shared = [], names, ...rest } = data.data as Omit<AccessRequests, "shared"> & { shared?: SharedLogin[] };
+  // "Every agent" is only ever offered by its own button, never as an agent with a name.
+  const one = (id: string) => id !== EVERY_AGENT;
+  return {
+    ...rest,
+    requests: requests.filter((r) => one(r.agentId)),
+    shared: shared.map((s) => ({ ...s, agents: s.agents.filter(one) })),
+    names: Object.fromEntries(Object.entries(names).filter(([id]) => one(id))),
+  };
 }
 
 /** Grant (or remove) `grants` for an agent with the user's passkey: an org admin's (Touch ID). */
@@ -3494,6 +3508,7 @@ export async function approveThisBrowser(userId: string): Promise<void> {
 export async function approveScheduledJob(userId: string, agentId: string, job: ScheduledJob): Promise<void> {
   // Only the job's owner gets its task back, and only the owner approves it.
   if (job.task === null) throw new Error("Only the job's owner can approve it");
+  if (hasAnyMarker([job.task, job.context, job.label])) throw new Error("This browser can't open the job's text yet. Approve this browser first.");
   const context = job.context?.trim();
   await devices.delegate(
     currentPasskeyAccount(userId),
@@ -4532,6 +4547,7 @@ export async function exportSessionFile(conversationId: string, agentSlug: strin
       : (await openRunText(agentSlug, conversationId, text.split("\n").map((l) => (l.trim() ? (JSON.parse(l) as unknown) : l))))
           .map((l) => (typeof l === "string" ? l : JSON.stringify(l)))
           .join("\n");
+  if (hasAnyMarker(opened)) throw new Error("Some text is still sealed. Approve this browser, then export again.");
   return { name, blob: new Blob([opened], { type: res.headers.get("content-type") ?? "text/plain" }) };
 }
 
@@ -7245,8 +7261,8 @@ export function fetchMetricsJudge(scope: MetricsQueryScope, signal?: AbortSignal
 }
 
 /** Exactly one agent must be selected — the server answers 400 otherwise. */
-export function fetchMetricsSentiment(scope: MetricsQueryScope, signal?: AbortSignal): Promise<SentimentResponse> {
-  return metricsGet(scope.userId, metricsUrl("/sentiment", scope), signal);
+export async function fetchMetricsSentiment(scope: MetricsQueryScope, signal?: AbortSignal): Promise<SentimentResponse> {
+  return openStoredTexts(await metricsGet<SentimentResponse>(scope.userId, metricsUrl("/sentiment", scope), signal));
 }
 
 /** `status` goes out comma-joined (`status=failed,cancelled`). */

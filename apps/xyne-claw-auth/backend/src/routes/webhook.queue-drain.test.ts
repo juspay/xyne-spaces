@@ -15,6 +15,7 @@ const m = vi.hoisted(() => ({
   forwarded: [] as Array<{ url: string; body: Record<string, unknown> }>,
   as: [] as unknown[],
   redisDown: false,
+  waiting: [] as string[],
   dispatched: [] as Array<{ body: Record<string, unknown>; who: Record<string, unknown> }>,
   startAnswer: null as null | { ok: false; status: number; error: string },
 }));
@@ -52,7 +53,13 @@ vi.mock("../redis.js", () => ({
         return "OK";
       },
       del: async (k: string) => (m.redis.delete(k), 1),
-      eval: async () => null,
+      eval: async () => m.waiting.shift() ?? null,
+      smembers: async () => ["org-1:helper"],
+      zrange: async () => [],
+      zrem: async () => 1,
+      zcard: async () => 0,
+      llen: async () => m.waiting.length,
+      srem: async () => 1,
     }),
   },
 }));
@@ -127,6 +134,7 @@ vi.mock("../services/storageService.js", () => ({ gcsService: {} }));
 
 
 const { drainNextQueued, handleRunResult } = await import("./webhook.js");
+const { drainAgentRunQueues } = await import("../lib/agent-run-queue.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { agentRunConversationId } = await import("../lib/agent-owned-run.js");
 
@@ -138,7 +146,8 @@ const mention = (over: Record<string, unknown> = {}) => ({
 });
 const automation = (over: Record<string, unknown> = {}) => ({
   eventId: "auto-1", conversationId: THREAD, channelId: "chan", userId: "agent", agentSlug: "helper", orgId: "org-1", workspaceId: "ws-1",
-  task: "report", eventType: "automation", ts: 1, resultForwardUrl: CALLBACK, ...over,
+  task: "⟦ref:r_000000000000000000000002⟧", eventType: "automation", ts: 1, resultForwardUrl: CALLBACK,
+  runConversationId: agentRunConversationId("auto-sess"), ...over,
 });
 /** As the finishing run's callback does it: inside another person's run. */
 const drain = () =>
@@ -147,16 +156,19 @@ const drain = () =>
 beforeEach(() => {
   m.finalize.mockClear();
   m.findRun.mockReset();
-  Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], dispatched: [], as: [], startAnswer: null });
+  Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], waiting: [], dispatched: [], as: [], startAnswer: null });
+  // The started run, whose marker the session keeps as its task.
+  m.redis.set("claw:data-plane-run:sess-new", JSON.stringify({ runId: "run_1", task: { ref: "r_000000000000000000000001", facts: { chars: 1, tokens: 1, empty: false } } }));
 });
 
+const DONE = { sessionId: "s-a", status: "completed" as const, result: "done" };
 const finish = () => runAs(
   { kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" },
-  () => handleRunResult({ sessionId: "s-a", status: "completed", result: "done" }),
+  () => handleRunResult(DONE, DONE),
 );
 const session = {
   mentionedUserId: "user-a", senderName: "Alice", channelId: "room", channelName: "Room",
-  task: "go", bot: { clawAgentId: "agent" }, spacesAppId: "", spacesAppUserId: "",
+  task: "⟦ref:r_000000000000000000000003⟧", bot: { clawAgentId: "agent" }, spacesAppId: "", spacesAppUserId: "",
   agentSlug: "helper", agentOrgId: "org-1", conversationId: THREAD, senderId: "user-a", responseMode: "conversation" as const,
 };
 
@@ -228,6 +240,8 @@ describe("a mention that waited", () => {
     expect(m.dispatched[0]!.body).toMatchObject({ conversationId: THREAD, workspaceId: "ws-1" });
     expect(m.dispatched[0]!.who["browser"]).toEqual({ deviceSignature: "dev.p.s", signed: { message: "msg-1", spacesAgent: "spaces-says-helper" } });
     expect(m.released).toBe(0);
+    // Redis keeps the run's marker for the task, never a text.
+    expect((await getSession("sess-new"))?.task).toBe("⟦ref:r_000000000000000000000001⟧");
   });
 
   it("asks its sender to approve it again when the approval ran out, and starts the next one", async () => {
@@ -251,14 +265,39 @@ describe("a mention that waited", () => {
   });
 });
 
+describe("an automation that waited for the agent's other runs", () => {
+  it("tells its caller when it can't start", async () => {
+    m.startAnswer = { ok: false, status: 403, error: "refused" };
+    m.waiting = [JSON.stringify({
+      sessionId: "auto-sess", agentSlug: "helper", orgId: "org-1", enqueuedAt: 1, attempts: 0,
+      body: { sessionId: "auto-sess", runAs: "agent", task: "⟦ref:r_000000000000000000000002⟧", workspaceId: "ws-1", callbackUrl: CALLBACK, clawRunAgent: "spaces-note" },
+    })];
+    await drainAgentRunQueues();
+    await vi.waitFor(() => expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed", error: "refused" }) }]));
+  });
+});
+
 describe("an agent's own automation that waited", () => {
-  it("starts as the agent, in a conversation of its own and its workspace", async () => {
+  it("starts as the agent, in the conversation its text is sealed in and its workspace", async () => {
     m.queue = [automation()];
     await drain();
     expect(m.as).toEqual([expect.objectContaining({ kind: "run", userId: "agent", agentSlug: "helper", workspaceId: "ws-1" })]);
-    const { body } = m.dispatched[0]!;
-    expect(body["conversationId"]).toBe(agentRunConversationId(String(body["sessionId"])));
-    expect(body).toMatchObject({ workspaceId: "ws-1", eventType: "automation" });
+    expect(m.dispatched[0]!.body).toMatchObject({ conversationId: agentRunConversationId("auto-sess"), task: "⟦ref:r_000000000000000000000002⟧", workspaceId: "ws-1", eventType: "automation" });
+  });
+
+  it("starts with Spaces' note for it, kept for a retry", async () => {
+    m.queue = [automation({ spacesAgent: "spaces-note" })];
+    await drain();
+    expect(m.dispatched[0]!.who).toMatchObject({ userId: "agent", spacesAgent: "spaces-note" });
+    expect(m.dispatched[0]!.who).not.toHaveProperty("browser");
+    expect((await getSession("sess-new"))?.spacesAgent).toBe("spaces-note");
+  });
+
+  it("is told to its workflow as failed, not started in the thread, when it names no conversation of its own", async () => {
+    m.queue = [automation({ runConversationId: undefined })];
+    await drain();
+    expect(m.dispatched).toEqual([]);
+    expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed" }) }]);
   });
 
   it("tells its workflow when it can't start", async () => {

@@ -9,6 +9,7 @@ import type {
   PromptVersion,
   UpdateAgentPayload,
 } from './clawAuthAgentTypes';
+import { sealedNote } from './clawAdminService';
 import { clawApiRequest, clawRequest } from './clawRequest';
 import { parseTextMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import { clawTextActivateSignature, withSealedClawTexts } from './clawDevice';
@@ -183,7 +184,7 @@ export async function rejectCloneRequest(
   await clawApiRequest<unknown>(`/agents/clone-requests/${encodeURIComponent(requestId)}/reject`, {
     method: 'POST',
     userId,
-    body: JSON.stringify(note ? { note } : {}),
+    body: JSON.stringify(await sealedNote(requestId, note)),
   });
 }
 

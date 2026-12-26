@@ -37,7 +37,7 @@ const CLAIMS_RE = /^\/apis\/extensions\.agents\.x-k8s\.io\/v1alpha1\/namespaces\
 const SANDBOX_RE = /^\/apis\/agents\.x-k8s\.io\/v1alpha1\/namespaces\/([^/]+)\/sandboxes\/([^/?]+)/;
 
 export interface ClaimBody {
-  metadata: { name: string; namespace: string; annotations?: Record<string, string> };
+  metadata: { name: string; namespace: string; annotations?: Record<string, string>; labels?: Record<string, string> };
   spec: { sandboxTemplateRef: { name: string }; lifecycle: { shutdownPolicy: string; shutdownTime: string } };
 }
 
@@ -46,6 +46,10 @@ export interface FakeK8s {
   /** Raw bodies of SandboxClaim creates, in order. */
   claimBodies: string[];
   claims(): ClaimBody[];
+  /** When set, a list of claims is empty. */
+  hidden: boolean;
+  /** A client of this server, for KataClient's `k8sClient`. */
+  client(): unknown;
   /** Writes a kubeconfig for this server and points KUBECONFIG at it. */
   useAsKubeconfig(): void;
   /** Keep serving but let the process exit. */
@@ -55,7 +59,8 @@ export interface FakeK8s {
 
 export async function startFakeK8s(): Promise<FakeK8s> {
   const claimBodies: string[] = [];
-  const stored = new Map<string, unknown>();
+  const stored = new Map<string, ClaimBody>();
+  const fake = { hidden: false };
   const server = createServer(async (req, res) => {
     const raw = await readBody(req);
     const path = req.url ?? "";
@@ -64,10 +69,15 @@ export async function startFakeK8s(): Promise<FakeK8s> {
       res.end(JSON.stringify(body));
     };
     const claim = CLAIMS_RE.exec(path);
+    if (claim && req.method === "GET" && !claim[2]) {
+      const [label, value] = (new URL(path, "http://k8s.test").searchParams.get("labelSelector") ?? "").split("=");
+      const items = [...stored.values()].filter((body) => !fake.hidden && body.metadata.labels?.[label!] === value);
+      return send(200, { items: items.map((body) => ({ ...body, status: { sandbox: { name: `sbx-${body.metadata.name}` } } })) });
+    }
     if (claim && req.method === "POST" && !claim[2]) {
       claimBodies.push(raw);
       const body = JSON.parse(raw) as ClaimBody;
-      stored.set(body.metadata.name, body);
+      stored.set(body.metadata.name, { ...body, metadata: { ...body.metadata, creationTimestamp: new Date().toISOString() } } as ClaimBody);
       return send(201, body);
     }
     if (claim && req.method === "GET" && claim[2]) {
@@ -86,10 +96,26 @@ export async function startFakeK8s(): Promise<FakeK8s> {
     send(404, { kind: "Status", code: 404 });
   });
   const url = await listen(server);
-  return {
+  return Object.assign(fake, {
     url,
     claimBodies,
     claims: () => claimBodies.map((raw) => JSON.parse(raw) as ClaimBody),
+    client() {
+      type Call = { group: string; version: string; namespace: string; plural: string; name?: string; labelSelector?: string; body?: unknown };
+      const send = (method: string) => async ({ group, version, namespace, plural, name, labelSelector, body }: Call): Promise<unknown> => {
+        const path = `/apis/${group}/${version}/namespaces/${namespace}/${plural}${name ? `/${name}` : ""}`;
+        const query = labelSelector ? `?labelSelector=${encodeURIComponent(labelSelector)}` : "";
+        const res = await fetch(`${url}${path}${query}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+        if (!res.ok) throw Object.assign(new Error(`fake Kubernetes: ${res.status}`), { code: res.status });
+        return res.json();
+      };
+      return {
+        createNamespacedCustomObject: send("POST"),
+        getNamespacedCustomObject: send("GET"),
+        listNamespacedCustomObject: send("GET"),
+        deleteNamespacedCustomObject: send("DELETE"),
+      };
+    },
     useAsKubeconfig() {
       const dir = mkdtempSync(join(tmpdir(), "fake-kube-"));
       const file = join(dir, "config");
@@ -119,7 +145,7 @@ export async function startFakeK8s(): Promise<FakeK8s> {
       server.unref();
     },
     close: () => close(server),
-  };
+  });
 }
 
 // ── Sandbox router ───────────────────────────────────────────────────────────
@@ -159,13 +185,15 @@ export interface FakeRouter {
   execute: ((sandbox: string, command: string) => { stdout: string; stderr: string; exit_code: number } | undefined) | null;
   /** The text files in a sandbox, by path. */
   files: Record<string, string>;
+  /** While set, no sandbox answers. */
+  starting: boolean;
   close(): Promise<void>;
 }
 
 export async function startFakeRouter(): Promise<FakeRouter> {
   const jobs: RouterJob[] = [];
   const sent: SentToSandbox[] = [];
-  const router: FakeRouter = { url: "", jobs, refuseFetch: null, sharedRepoState: null, sharedRepoFailReason: "", jobStatus: null, execute: null, files: {}, sent, stdoutFor: null, close: async () => undefined };
+  const router: FakeRouter = { url: "", jobs, refuseFetch: null, sharedRepoState: null, sharedRepoFailReason: "", jobStatus: null, execute: null, files: {}, starting: false, sent, stdoutFor: null, close: async () => undefined };
   const server = createServer(async (req, res) => {
     const raw = await readBody(req);
     const path = req.url ?? "";
@@ -174,6 +202,10 @@ export async function startFakeRouter(): Promise<FakeRouter> {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     };
+    if (router.starting) {
+      res.writeHead(502);
+      return res.end("could not connect to the backend sandbox");
+    }
     if (req.method === "GET" && path === "/") return send({ ok: true });
     if (req.method === "GET" && path.startsWith("/read?")) {
       const content = router.files[new URL(req.url ?? "", "http://sandbox.test").searchParams.get("path") ?? ""];
@@ -191,6 +223,8 @@ export async function startFakeRouter(): Promise<FakeRouter> {
     }
     if (req.method === "POST" && path === "/execute") {
       const { command } = JSON.parse(raw) as { command: string };
+      // kata-sdk's own note that the sandbox is in use
+      if (command.startsWith("touch /tmp/.sandbox-last-used")) return send({ stdout: "", stderr: "", exit_code: 0 });
       sent.push({ kind: "command", sandbox, command });
       const real = router.execute?.(sandbox, command);
       if (real) return send(real);

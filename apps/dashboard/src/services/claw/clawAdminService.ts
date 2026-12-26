@@ -10,7 +10,12 @@ import {
   clawRequest,
   openClawTexts,
 } from './clawRequest';
-import { clawAdminPasskeyHeaders, clawTextActivateSignature } from './clawDevice';
+import {
+  clawAdminPasskeyHeaders,
+  clawTextActivateSignature,
+  withSealedClawTexts,
+} from './clawDevice';
+import { connectorApprovalTarget } from '../../../../../packages/xyne-claw-shared/src/mcp/connector-address';
 import type {
   AdminAccessFlags,
   AdminDateRange,
@@ -105,6 +110,15 @@ export async function resolveSkillUpdateRequest(
   );
 }
 
+/** The reject body: the reviewer's note sealed here for the request, so claw-auth stores only its marker. */
+export const sealedNote = (
+  requestId: string,
+  note: string | undefined,
+): Promise<{ note?: string }> =>
+  withSealedClawTexts<{ note?: string }>(note ? { note } : {}, {
+    note: ['request-note', { requestId }],
+  });
+
 export async function rejectAgentRequest(
   userId: string,
   requestId: string,
@@ -113,7 +127,7 @@ export async function rejectAgentRequest(
   await clawApiRequest<unknown>(`/agents/requests/${encodeURIComponent(requestId)}/reject`, {
     userId,
     method: 'POST',
-    body: JSON.stringify(note ? { note } : {}),
+    body: JSON.stringify(await sealedNote(requestId, note)),
   });
 }
 
@@ -194,15 +208,25 @@ export async function listMcpPublishRequests(userId: string): Promise<McpPublish
   return clawApiRequest<McpPublishRequest[]>('/servers/publish-requests', { userId });
 }
 
-/** Approves the version reviewed: `definitionUpdatedAt` from that row (a later edit is a conflict). */
+/**
+ * Approves the version reviewed (a later edit is a conflict) and the address it goes to, with the
+ * admin's passkey (from the click).
+ */
 export async function approveServerPublish(
   userId: string,
-  serverId: string,
-  definitionUpdatedAt: string | undefined,
+  server: McpPublishRequest,
 ): Promise<void> {
+  const target = connectorApprovalTarget(server.type, server.httpConfigTemplate?.url ?? '');
+  if (!target) throw new Error("The connector's URL must start with a fixed https host");
+  const headers = await clawAdminPasskeyHeaders('mcp-connector-approve', target);
   await clawApiRequest<unknown>(
-    `/servers/publish-requests/${encodeURIComponent(serverId)}/approve`,
-    { userId, method: 'POST', body: JSON.stringify({ definitionUpdatedAt }) },
+    `/servers/publish-requests/${encodeURIComponent(server.id)}/approve`,
+    {
+      userId,
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ definitionUpdatedAt: server.definitionUpdatedAt }),
+    },
   );
 }
 

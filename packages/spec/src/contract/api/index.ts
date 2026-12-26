@@ -88,7 +88,6 @@ import { internal } from './internal/index.js';
 import { webhooks } from './webhooks/index.js';
 import { livekit } from './livekit/index.js';
 import { automationWebhooks } from './automation-webhooks/index.js';
-import { sam } from './sam/index.js';
 import { joinRequests } from './join-requests/index.js';
 import { community } from './community/index.js';
 import { ysweet } from './ysweet/index.js';
@@ -188,7 +187,6 @@ export const api = route('', {
   webhooks,
   livekit,
   automationWebhooks,
-  sam,
   joinRequests,
   community,
   ysweet,
@@ -545,6 +543,7 @@ export const auth = defineAuth(api, {
     items: 'session',
     search: 'session',
     upload: 'session',
+    uploadToBrain: 'session',
     uploadDriveLink: 'session',
     driveImportStatus: 'session',
   },
@@ -607,7 +606,7 @@ export const auth = defineAuth(api, {
     update: 'session',
     delete: 'session',
   },
-  vespaSearch: { claw: 'app', search: 'session', intent: 'session', schema: 'session' },
+  vespaSearch: { claw: 'app', brainLink: 'session', search: 'session', intent: 'session', schema: 'session' },
   sdlc: 'session',
   canvas: {
     claw: 'app',
@@ -637,7 +636,6 @@ export const auth = defineAuth(api, {
   automationWebhooks: {
     trigger: 'public',
   },
-  sam: 'sam-service',
   // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
   joinRequests: {
     list: 'session',
@@ -666,6 +664,7 @@ export const auth = defineAuth(api, {
     analytics: 'session',
     schema: 'session',
     credentials: 'session',
+    maintenance: 'session',
     webhooks: { handshake: 'public', receive: 'public' },
   },
   clawAgents: {
@@ -674,6 +673,7 @@ export const auth = defineAuth(api, {
     user: 'claw-service',
     groups: 'claw-service',
     passkeyVouch: 'session',
+    webOrigin: 'session',
     clawUserBinding: 'claw-session',
     botNote: 'claw-session',
   },
@@ -692,9 +692,10 @@ export const auth = defineAuth(api, {
       // Checks the proxy header itself; infra lets only the proxies reach it.
       clientManifest: 'public',
     },
-    // The controllers' access checks: claw-auth's service assertion (clawService), or ENC_S2S_KEY for
-    // the transit key routes.
+    // The controllers' access checks: claw-auth's service assertion (clawService), or the encryption
+    // service's (encryptionService) for the transit key routes.
     twinReplyDraft: 'public',
+    clawCanvasKey: 'public',
     conversationAccess: 'public',
     autodraftCallback: 'public',
     deskReportCallback: 'public',
@@ -702,6 +703,8 @@ export const auth = defineAuth(api, {
     automationClawCallback: 'public',
     workflowClawCallback: 'public',
     callAiClawCallback: 'public',
+    brainBuildEnded: 'public',
+    brainRetryGivenUp: 'public',
     clawUserProfile: 'public',
     deadTransitKeyOwners: 'public',
     transitKeyOwnerInWorkspace: 'public',

@@ -16,8 +16,10 @@ import { logger } from '@/utils/logger';
 import { workflowsQueue } from '@/queues/workflowsQueue';
 import { workflowsCronQueue } from '@/queues/workflowsCronQueue';
 import { conversationalFlowQueue } from '@/queues/conversationalFlowQueue';
-import { BitbucketConnector } from '@xyne/connector-sdk/bitbucket';
-import { GitHubConnector } from '@xyne/connector-sdk/github';
+// DISABLED for now: @xyne/connector-sdk (GitHub, Bitbucket). Its steps send stored credentials out,
+// which run-data encryption does not cover yet. Re-enable by uncommenting here and below.
+// import { BitbucketConnector } from '@xyne/connector-sdk/bitbucket';
+// import { GitHubConnector } from '@xyne/connector-sdk/github';
 import { XyneSpacesConnector } from './connectors/xyne-spaces';
 import { ReleaseConnector } from './connectors/release';
 import { ClawAgentProvider } from './agents/claw-provider';
@@ -28,7 +30,15 @@ import { ClawAgentProvider } from './agents/claw-provider';
 import { RedisEventBus } from './adapters/event-bus';
 import { PrismaPersistenceAdapter } from './adapters/persistence';
 import { BullQueueAdapter } from './adapters/queue';
-import { createWorkflowSandboxAdapter } from './adapters/sandbox';
+// DISABLED for now: the code sandbox (CODE step, `run_code`). Code would receive encrypted run data
+// as ciphertext; opening it at the sandbox boundary is not built yet. Re-enable by uncommenting here and below.
+// import { createWorkflowSandboxAdapter } from './adapters/sandbox';
+import { checkRunJsonSteps, runDataEncrypted, sealStepOutputs } from './encryption/storedRunJson';
+import { sealedEvaluation } from './encryption/sealedEvaluation';
+import { SpacesApiAdapter, prepareSealedHttpRequests } from './adapters/api';
+import { prepareSealedCredentials, prepareSealedTriggerSecrets } from './encryption/sealedCredential';
+import { preparePlainInputs } from './encryption/sealedInput';
+import { SealedVariableResolver } from './encryption/embeddedSealed';
 import { BullSchedulerAdapter } from './adapters/scheduler';
 import { workflowStorage } from './adapters/storage';
 import { XyneWorkflowAuthorizer } from './authorizer';
@@ -49,14 +59,17 @@ export const eventBus = new RedisEventBus();
 
 const storage = workflowStorage;
 /** Code-execution sandbox (Kata, through xyne-claw) for the CODE step and `run_code`; undefined when not configured. */
-const sandbox = createWorkflowSandboxAdapter();
+// DISABLED for now (see the import above): with no sandbox, a CODE step fails closed.
+// const sandbox = createWorkflowSandboxAdapter();
 const services = new ServiceRegistry();
 
 const connectors = new ConnectorRegistry();
-connectors.register(new XyneSpacesConnector());
-connectors.register(new ReleaseConnector());
-connectors.register(new GitHubConnector());
-connectors.register(new BitbucketConnector({ apiBaseUrl: config.bitbucket.baseUrl }));
+/** This backend's own connectors: their steps declare which fields take sealed text (sealedInput.ts). */
+const ownConnectors = [new XyneSpacesConnector(), new ReleaseConnector()];
+for (const connector of ownConnectors) connectors.register(connector);
+// DISABLED for now (see the imports above).
+// connectors.register(new GitHubConnector());
+// connectors.register(new BitbucketConnector({ apiBaseUrl: config.bitbucket.baseUrl }));
 
 /**
  * RUN_AGENT — runs on xyne-claw. See docs/guidelines/workflows/AGENTS.md.
@@ -128,6 +141,18 @@ if (config.xyneClaw.authUrl && signServiceAssertion('xyne-claw-auth', 'POST', '/
   logger.warn('[workflows] xyne-claw not configured — RUN_AGENT will not be available');
 }
 
+// What stays plain text in a run's saved data is the manifest's workflowRun rule: the steps registered above are checked against it (storedRunJson.ts).
+checkRunJsonSteps(connectors.listSteps().map(({ step }) => step));
+// An HTTP step's request with sealed values: a header's text becomes one sealed value, and a sealed value in the address is refused.
+prepareSealedHttpRequests(connectors.listSteps().map(({ step }) => step));
+prepareSealedCredentials(connectors.listSteps().map(({ step }) => step));
+// This backend's own steps refuse sealed text in a field that takes plain values only.
+preparePlainInputs(ownConnectors.flatMap((connector) => connector.steps));
+prepareSealedTriggerSecrets(connectors.listTriggers().map(({ trigger }) => trigger));
+// A step's output is sealed when the step finishes, as a save would seal it (storedRunJson.ts).
+sealStepOutputs(connectors.listSteps().map(({ step }) => step));
+if (runDataEncrypted()) logger.info("[workflows] run data is stored encrypted, by the client manifest's workflowRun rule");
+
 const APPROVAL_POLICY = {
   default: ApprovalRequirement.NOT_REQUIRED,
   steps: {},
@@ -141,7 +166,13 @@ const executor = new WorkflowExecutor(persistence, connectors, services, {
   egressProxyUrl: config.ssrf.egressProxyUrl,
   storage,
   logger: sdkLogger,
-  ...(sandbox ? { sandbox } : {}),
+  // ...(sandbox ? { sandbox } : {}),
+  // Conditions on text this process cannot read are answered by the encryption service.
+  evaluation: sealedEvaluation,
+  // A sealed value written into the author's text is marked, so the text is joined into one sealed value where it is used.
+  variableResolver: new SealedVariableResolver(),
+  // A step's outside call that carries sealed values goes through the egress gateway; any other, as the SDK sends it.
+  api: new SpacesApiAdapter(),
 });
 
 export const workflowRuntime = new WorkflowRuntime<Record<string, unknown>, XyneCtx, XyneFilter>({
@@ -152,7 +183,7 @@ export const workflowRuntime = new WorkflowRuntime<Record<string, unknown>, Xyne
   connectors,
   executor,
   storage,
-  ...(sandbox ? { sandbox } : {}),
+  // ...(sandbox ? { sandbox } : {}),
   eventBus,
   authorizer: new XyneWorkflowAuthorizer(),
   logger: sdkLogger,

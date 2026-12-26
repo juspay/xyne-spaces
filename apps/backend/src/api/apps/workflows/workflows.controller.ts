@@ -31,6 +31,7 @@ import {
   workflowOfExecution,
   writeRouteStream,
 } from '@/workflowsV2/router';
+import { conversationTurn, workflowForm } from '@/workflowsV2/encryption/workflowForm';
 import type { XyneCtx } from '@/workflowsV2/types';
 
 // ─── Xyne Apps workflows (/apps/workflows/...), bot token ─────────────────────────────────────────
@@ -182,11 +183,46 @@ function success<T>(key: Key, response: RouteResponse, reply: Reply): T {
 
 const isSuccess = (response: RouteResponse): boolean => response.status >= 200 && response.status < 300;
 
+/** What `trigger` and its sealed twin share: the upload, the bot's permission, the workflow attached to the bot. */
+function triggerOptions<C extends typeof contracts.trigger | typeof contracts.triggerSealed>() {
+  return {
+    ...common,
+    upload: workflowUpload(KEYS.trigger, (params) => Promise.resolve(params['workflowId'])),
+    checks: { permission, workflow: attachedWorkflow<C>(KEYS.trigger, ({ params }) => Promise.resolve(params.workflowId)) },
+  };
+}
+
+/** What `wait` and its sealed twin share: the upload, the bot's permission, the workflow of the run. */
+function waitOptions<C extends typeof contracts.wait | typeof contracts.waitSealed>() {
+  return {
+    ...common,
+    upload: workflowUpload(KEYS.wait, (params) => workflowOfExecution(params['execId'])),
+    checks: { permission, workflow: attachedWorkflow<C>(KEYS.wait, ({ params }) => workflowOfExecution(params.execId)) },
+  };
+}
+
+/** A trigger's answer, plain or sealed: 201 `{ executionId }`, or the package's refusal. */
+function triggerAnswer(response: RouteResponse, reply: Reply): { executionId: string } {
+  if (!isSuccess(response)) throw refusal(KEYS.trigger, response, appsWorkflowErrorSchema);
+  return success<{ executionId: string }>(KEYS.trigger, response, reply);
+}
+
+/** A wait's answer, plain or sealed: the outcome with the status the package gives it, or the refusal. */
+function waitAnswer(response: RouteResponse, reply: Reply): z.output<typeof appsWorkflowDeliveryAcceptedSchema> {
+  if (!isSuccess(response)) {
+    // A refused outcome, or the package's own 400 (a refused file, a missing id).
+    const refused = (response.body as { kind?: unknown } | null)?.kind !== undefined;
+    throw refusal(KEYS.wait, response, refused ? appsWorkflowDeliveryRefusedSchema : appsWorkflowErrorSchema);
+  }
+  return success<z.output<typeof appsWorkflowDeliveryAcceptedSchema>>(KEYS.wait, response, reply);
+}
+
 /** A conversation's answer: its server-sent events, the turn, or the refusal (400, 403, 404, 409). */
 function conversationAnswer(key: Key, response: RouteResponse, reply: Reply): Turn | StreamAnswer {
   if (response.stream) {
     const events = response.stream;
     reply.status(response.status);
+    // writeRouteStream re-encrypts each frame for the bot's transit proxy, as a JSON answer is.
     return stream((res) => writeRouteStream(res, { ...response, stream: events }));
   }
   if (!isSuccess(response)) {
@@ -201,19 +237,9 @@ function conversationAnswer(key: Key, response: RouteResponse, reply: Reply): Tu
  */
 export const triggerWorkflow = controller(
   contracts.trigger,
-  {
-    ...common,
-    upload: workflowUpload(KEYS.trigger, (params) => Promise.resolve(params['workflowId'])),
-    checks: {
-      permission,
-      workflow: attachedWorkflow<typeof contracts.trigger>(KEYS.trigger, ({ params }) => Promise.resolve(params.workflowId)),
-    },
-  },
-  async ({ params, body, headers, files, user }, reply) => {
-    const response = await run(KEYS.trigger, routes.trigger, { params, query: undefined, body, headers, files, user });
-    if (!isSuccess(response)) throw refusal(KEYS.trigger, response, appsWorkflowErrorSchema);
-    return success<{ executionId: string }>(KEYS.trigger, response, reply);
-  },
+  triggerOptions<typeof contracts.trigger>(),
+  async ({ params, body, headers, files, user }, reply) =>
+    triggerAnswer(await run(KEYS.trigger, routes.trigger, { params, query: undefined, body, headers, files, user }), reply),
 );
 
 /**
@@ -222,22 +248,36 @@ export const triggerWorkflow = controller(
  */
 export const answerWait = controller(
   contracts.wait,
-  {
-    ...common,
-    upload: workflowUpload(KEYS.wait, (params) => workflowOfExecution(params['execId'])),
-    checks: {
-      permission,
-      workflow: attachedWorkflow<typeof contracts.wait>(KEYS.wait, ({ params }) => workflowOfExecution(params.execId)),
-    },
+  waitOptions<typeof contracts.wait>(),
+  async ({ params, query, body, headers, files, user }, reply) =>
+    waitAnswer(await run(KEYS.wait, routes.wait, { params, query, body, headers, files, user }), reply),
+);
+
+/**
+ * POST /apps/workflows/v2/workflows/:workflowId/trigger/v2/sealed: `trigger` as the transit proxy
+ * sends it, the payload one encrypted JSON text in `input`. The package route is the same; its
+ * payload is the form split by the encryption service (workflowForm.ts). 201 `{ executionId }`.
+ */
+export const triggerWorkflowSealed = controller(
+  contracts.triggerSealed,
+  // Multipart from the transit proxy: the text fields in `input`, the files as containers (clientFileEncryption).
+  triggerOptions<typeof contracts.triggerSealed>(),
+  async ({ params, body, headers, files, user }, reply) => {
+    const payload = await workflowForm(body.input, ctxOf(user).workspaceId);
+    return triggerAnswer(await run(KEYS.trigger, routes.trigger, { params, query: undefined, body: payload, headers, files, user }), reply);
   },
+);
+
+/**
+ * POST /apps/workflows/executions/:execId/waits/:stepId/sealed: `wait` as the transit proxy sends
+ * it, the answer one encrypted JSON text in `input`, split before the package reads it. The outcome, as `wait`'s.
+ */
+export const answerWaitSealed = controller(
+  contracts.waitSealed,
+  waitOptions<typeof contracts.waitSealed>(),
   async ({ params, query, body, headers, files, user }, reply) => {
-    const response = await run(KEYS.wait, routes.wait, { params, query, body, headers, files, user });
-    if (!isSuccess(response)) {
-      // A refused outcome, or the package's own 400 (a refused file, a missing id).
-      const refused = (response.body as { kind?: unknown } | null)?.kind !== undefined;
-      throw refusal(KEYS.wait, response, refused ? appsWorkflowDeliveryRefusedSchema : appsWorkflowErrorSchema);
-    }
-    return success<z.output<typeof appsWorkflowDeliveryAcceptedSchema>>(KEYS.wait, response, reply);
+    const answer = await workflowForm(body.input, ctxOf(user).workspaceId);
+    return waitAnswer(await run(KEYS.wait, routes.wait, { params, query, body: answer, headers, files, user }), reply);
   },
 );
 
@@ -259,8 +299,13 @@ export const converse = controller(
       }),
     },
   },
+  // The typed answer as stored text, the values and context split (workflowForm.ts), as the browser's turn.
   async ({ body, headers, files, user }, reply) =>
-    conversationAnswer(KEYS.converse, await run(KEYS.converse, routes.converse, { params: {}, query: undefined, body, headers, files, user }), reply),
+    conversationAnswer(
+      KEYS.converse,
+      await run(KEYS.converse, routes.converse, { params: {}, query: undefined, body: await conversationTurn(body, ctxOf(user).workspaceId), headers, files, user }),
+      reply,
+    ),
 );
 
 /** GET /apps/workflows/conversations/:id: the current turn, or server-sent events to its end with `?stream`. */
