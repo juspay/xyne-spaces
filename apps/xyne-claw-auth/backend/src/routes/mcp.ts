@@ -2,6 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { isBotSend } from "../lib/bot-send.js";
+import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { errMsg } from "../lib/errors.js";
 import { sdlcRunChannelId, withSdlcRunTools } from "../lib/sdlc-run-tools.js";
 import crypto from "node:crypto";
@@ -84,6 +85,8 @@ import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { spacesBot } from "../surfaces/spaces/client.js";
 import { spacesDbAvailable } from "../lib/spaces-db.js";
 import { guard } from "../acl/guard.js";
+import { runAs } from "../acl/principal.js";
+import { agentPrincipal, storedRunPrincipal } from "../acl/identity.js";
 import { ownSubagent } from "../acl/policies/runtime.js";
 
 const log = createLogger("mcp");
@@ -104,11 +107,12 @@ const APP_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   "spaces-send-message",
 ]);
 
-function isStrictAgentToolsEnabled(): boolean {
-  return (process.env.MCP_STRICT_AGENT_TOOLS ?? "on").toLowerCase() !== "off";
-}
-
-async function resolveSessionAgentOrgId(userId: string, spacesAppId?: string): Promise<string | undefined> {
+async function resolveSessionAgentOrgId(userId: string, spacesAppId: string | undefined, sessionId: string): Promise<string | undefined> {
+  // An agent's own run has no person to take the org from: without a Spaces app, its row names it.
+  if (!spacesAppId && isAgentRunUser(userId)) {
+    const started = await storedRunPrincipal(sessionId, { userId });
+    return started?.kind === "run" ? started.orgId : undefined;
+  }
   if (spacesAppId) {
     const agent = await prisma.agent.findUnique({ where: { spacesAppId }, select: { orgId: true } });
     return agent?.orgId;
@@ -136,9 +140,23 @@ type SessionAgentToolsContext = {
    * (see buildSubagentToolRefs). Empty when the agent uses no custom subagents.
    */
   subagentToolRefs: SubagentToolRefs[];
+  /** The agent's stored per-tool permissions, keyed `<server type>__<tool>`. */
+  toolPermissions: Record<string, unknown>;
 };
 
 async function loadSessionAgentToolsContext(
+  userId: string,
+  agentSlug: string | undefined,
+  spacesAppId: string | undefined,
+  agentOrgId: string | undefined,
+): Promise<SessionAgentToolsContext | null> {
+  const load = () => loadAgentToolsContext(agentSlug, spacesAppId, agentOrgId);
+  // An agent's own run without a Spaces app acts in no org, so its agent is read as that agent
+  // (as calleeMayWrite does, acl/policies/runtime.ts).
+  return !spacesAppId && agentSlug && agentOrgId && isAgentRunUser(userId) ? runAs(agentPrincipal(agentOrgId, agentSlug), load) : load();
+}
+
+async function loadAgentToolsContext(
   agentSlug: string | undefined,
   spacesAppId: string | undefined,
   agentOrgId: string | undefined,
@@ -163,7 +181,7 @@ async function loadSessionAgentToolsContext(
   const subagentNames = (toolsConfig?.subagents ?? []).filter(
     (name) => typeof name === "string" && name.trim().length > 0,
   );
-  if (isStrictAgentToolsEnabled() && subagentNames.length > 0) {
+  if (subagentNames.length > 0) {
     try {
       const defs = await prisma.subagentDefinition.findMany({
         where: {
@@ -191,7 +209,24 @@ async function loadSessionAgentToolsContext(
       return stored !== undefined && !isEmptyToolsSelection(stored);
     })(),
     subagentToolRefs,
+    toolPermissions: (storedConfig?.["toolPermissions"] as Record<string, unknown> | undefined) ?? {},
   };
+}
+
+/** What started a run: its session says, else its AgentRun row. */
+async function triggerOfRun(sessionId: string, runCtx: { triggerSource?: string | undefined } | null | undefined): Promise<string | undefined> {
+  if (runCtx?.triggerSource) return runCtx.triggerSource;
+  // Read as the run that owns the row: a called agent has its caller's.
+  const owner = await storedRunPrincipal(sessionId);
+  const row = owner && (await runAs(owner, () => prisma.agentRun.findUnique({ where: { sessionId }, select: { triggerSource: true } })));
+  return row?.triggerSource;
+}
+
+/** Whether the agent's stored settings deny `tool`. Spaces' own servers share their tools, so either's name counts. */
+function deniedByAgent(agent: SessionAgentToolsContext | null, serverType: string, tool: string): boolean {
+  const servers = SPACES_SERVERS.has(serverType) ? [...SPACES_SERVERS] : [serverType];
+  const names = isBotSend(serverType, tool) ? ["apps-send-message", "spaces-send-message"] : [tool];
+  return servers.some((server) => names.some((name) => agent?.toolPermissions[`${server}__${name}`] === "deny"));
 }
 
 function logGlobalServerExcludedOnce(sessionId: string, serverName: string, agentSlug: string): void {
@@ -201,43 +236,42 @@ function logGlobalServerExcludedOnce(sessionId: string, serverName: string, agen
   log.info(`[mcp/tools] global server ${serverName} excluded by agent config agent=${agentSlug}`);
 }
 
-async function isToolAllowedForSessionAgent(
-  agentSlug: string | undefined,
-  spacesAppId: string | undefined,
-  agentOrgId: string | undefined,
-  userId: string,
+/**
+ * Whether the agent's selection lets this run call `tool` on `serverType` (the type the runner
+ * listed, before the app-mode swap). A run whose agent isn't found may call nothing.
+ */
+async function toolEnabledForRun(
+  run: { sessionId: string; userId: string; agentSlug?: string | undefined; spacesAppId?: string | undefined },
+  sessionAgentTools: SessionAgentToolsContext | null,
   serverType: string,
+  tool: string,
 ): Promise<boolean> {
-  if (!agentSlug && !spacesAppId) {
-    return true;
-  }
-  const sessionAgent = spacesAppId
-    ? await prisma.agent.findUnique({ where: { spacesAppId }, select: { id: true } })
-    : agentSlug && agentOrgId
-      ? await prisma.agent.findUnique({
-          where: { orgId_slug: { orgId: agentOrgId, slug: agentSlug } },
-          select: { id: true },
-        })
-      : null;
-
-  const agentConn = await prisma.agentMcpConnection.findFirst({
-    where: {
-      ...(sessionAgent?.id ? { agentId: sessionAgent.id } : { agent: { id: "__missing_session_agent__" } }),
-      mcpServer: { type: serverType },
-    },
-    select: { id: true },
-  });
-  if (agentConn) {
-    return true;
-  }
-
-  const effective = await loadEffectiveCredentialsWithSpacesFallback(
-    userId,
-    serverType,
-    agentSlug,
-    agentOrgId,
+  if (!sessionAgentTools) return !run.agentSlug && !run.spacesAppId;
+  const config = await withSurfaceDefaultToolsConfig(sessionAgentTools.toolsConfig, run.sessionId, run.spacesAppId, run.userId);
+  if (!config) return true;
+  return (
+    isMcpToolAllowedByAgentConfig(
+      config,
+      serverType,
+      await resolveServerNameForMcpCall(serverType),
+      tool,
+      // Connector is the source of record for write tools, so the call gate's
+      // open-palette check matches what the listing already showed.
+      isWriteTool(await resolveConnectorDefinitionForUser(serverType, run.userId).catch(() => undefined), tool),
+    ) ||
+    // Under the app-mode swap the listing keeps a tool granted under app-tools' own name
+    // (enforceMcpToolsListing), so the call gate honours that grant too.
+    (serverType === "xyne-spaces" &&
+      (await backingServerType(serverType, run.userId, run.sessionId, run.spacesAppId)) === "xyne-spaces-app-tools" &&
+      isMcpToolAllowedByAgentConfig(config, "xyne-spaces-app-tools", "xyne-spaces-app-tools", tool)) ||
+    // Custom-subagent escape hatch: tools referenced by the agent's enabled
+    // subagent definitions are callable even though the agent's own config
+    // omits them — the subagent is the intended access path. Mirrors the
+    // retention in enforceMcpToolsListing; without this the listing offers
+    // tools the call gate then 403s ("MCP tool is not enabled for this
+    // agent" from inside subagent palettes).
+    !!subagentReferencingTool(sessionAgentTools.subagentToolRefs, { name: tool })
   );
-  return effective !== null;
 }
 
 async function resolveServerNameForMcpCall(serverType: string): Promise<string> {
@@ -1171,7 +1205,7 @@ async function buildMcpResolutionEntries(args: {
   // A proactivity run uses only what the agent itself was given: drop personal and
   // org-wide fallback connectors, so an unprompted answer never shows more than
   // tagging the agent would. The call route enforces the same (agent-proactivity/).
-  if (isProactivityRun(runCtx?.triggerSource)) {
+  if (isProactivityRun(await triggerOfRun(sessionId, runCtx))) {
     for (let i = entries.length - 1; i >= 0; i--) {
       if (entries[i]!.type !== "agent" && !SPACES_SERVER_TYPES.has(entries[i]!.serverType)) entries.splice(i, 1);
     }
@@ -1224,11 +1258,14 @@ async function listStoredForRun(
 
 async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId }: McpListingContext) {
   const listingStartedAt = Date.now();
-  const sessionAgentOrgId = await resolveSessionAgentOrgId(userId, spacesAppId);
-  const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, sessionAgentOrgId);
-  const strictAgentToolsConfig = isStrictAgentToolsEnabled()
-    ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, sessionId, spacesAppId, userId)
-    : undefined;
+  const sessionAgentOrgId = await resolveSessionAgentOrgId(userId, spacesAppId, sessionId);
+  const sessionAgentTools = await loadSessionAgentToolsContext(userId, agentSlug, spacesAppId, sessionAgentOrgId);
+  // A run whose agent isn't found gets no tools (toolEnabledForRun).
+  if (!sessionAgentTools && (agentSlug || spacesAppId)) {
+    log.warn(`[mcp/tools] agent not found agent=${agentSlug ?? spacesAppId} session=${sessionId}`);
+    return null;
+  }
+  const strictAgentToolsConfig = await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, sessionId, spacesAppId, userId);
 
   const { entries, automationAppSwap, runCtx } = await buildMcpResolutionEntries({
     userId,
@@ -1419,6 +1456,8 @@ router.get("/:sessionId/mcp/tools", guard({ who: ["run"] }), async (req: Request
 /** The run's MCP tool listing (GET /:sessionId/mcp/tools), as the runtime reads it. */
 export async function listSessionMcpTools(run: { userId: string; sessionId: string; agentSlug?: string | undefined; spacesAppId?: string | undefined }) {
   const { userId, agentSlug, spacesAppId } = run;
+  const listed = await listContextMcpServers({ userId, sessionId: run.sessionId, agentSlug, spacesAppId });
+  if (!listed) return { data: [] };
   const {
     data,
     entries,
@@ -1427,7 +1466,7 @@ export async function listSessionMcpTools(run: { userId: string; sessionId: stri
     sessionAgentOrgId,
     sessionAgentTools,
     strictAgentToolsConfig,
-  } = await listContextMcpServers({ userId, sessionId: run.sessionId, agentSlug, spacesAppId });
+  } = listed;
 
   // Append custom HTTP tools (bitbucket/slack/grafana) to their servers — see
   // CUSTOM_TOOL_INJECTIONS. Slack/grafana surface even when the upstream MCP
@@ -1602,11 +1641,8 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     const userId = req.session!.userId;
     const agentSlug = req.session?.agentSlug;
     const spacesAppId = req.session?.spacesAppId;
-    const sessionAgentOrgId = await resolveSessionAgentOrgId(userId, spacesAppId);
-    const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, sessionAgentOrgId);
-    const strictAgentToolsConfig = isStrictAgentToolsEnabled()
-      ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, req.params.sessionId, spacesAppId, userId)
-      : undefined;
+    const sessionAgentOrgId = await resolveSessionAgentOrgId(userId, spacesAppId, req.params.sessionId);
+    const sessionAgentTools = await loadSessionAgentToolsContext(userId, agentSlug, spacesAppId, sessionAgentOrgId);
     const { serverType: requestedServerType, tool, params, permission, subagentId, argsWithheld, needsApproval } = req.body as {
       serverType?: string;
       tool?: string;
@@ -1637,6 +1673,21 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
 
     if (!tool || typeof tool !== "string") {
       res.status(400).json({ success: false, error: "tool is required" });
+      return;
+    }
+
+    // Hard deny, by the run or the agent's stored settings. Distinct from "ask": there is no
+    // approval that unblocks it, because there is nobody to ask. Used by unattended runs where a
+    // write must be impossible rather than merely queued behind a card no human will ever click.
+    if (permission === "deny" || deniedByAgent(sessionAgentTools, serverType, tool)) {
+      log.info(`[mcp/call] denied ${serverType}/${tool} for user=${userId} (permission=deny)`);
+      res.json({
+        success: true,
+        data: {
+          content: `Blocked: this run is not permitted to call ${tool}. It is running without write access; describe what you would have done instead.`,
+          isError: true,
+        },
+      });
       return;
     }
 
@@ -1679,7 +1730,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
       res.json({ success: true, data: { content: BRAIN_READ_REFUSED, isError: true } });
       return;
     }
-    if (isProactivityRun(proactivityCtx?.triggerSource)) {
+    if (isProactivityRun(await triggerOfRun(req.params.sessionId, proactivityCtx))) {
       if (withheld) {
         needArgs("proactivity");
         return;
@@ -1719,36 +1770,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
       callParams = verdict.params;
     }
 
-    const callServerName = strictAgentToolsConfig
-      ? await resolveServerNameForMcpCall(serverType)
-      : serverType;
-
-    if (
-      strictAgentToolsConfig &&
-      !isMcpToolAllowedByAgentConfig(
-        strictAgentToolsConfig,
-        serverType,
-        callServerName,
-        tool,
-        // Connector is the source of record for write tools, so the call gate's
-        // open-palette check matches what the listing already showed.
-        isWriteTool(await resolveConnectorDefinitionForUser(serverType, userId).catch(() => undefined), tool),
-      ) &&
-      // Under the app-mode swap the listing keeps a tool granted under app-tools' own name
-      // (enforceMcpToolsListing), so the call gate honours that grant too.
-      !(
-        serverType === "xyne-spaces" &&
-        (await backingServerType(serverType, userId, req.params.sessionId, spacesAppId)) === "xyne-spaces-app-tools" &&
-        isMcpToolAllowedByAgentConfig(strictAgentToolsConfig, "xyne-spaces-app-tools", "xyne-spaces-app-tools", tool)
-      ) &&
-      // Custom-subagent escape hatch: tools referenced by the agent's enabled
-      // subagent definitions are callable even though the agent's own config
-      // omits them — the subagent is the intended access path. Mirrors the
-      // retention in enforceMcpToolsListing; without this the listing offers
-      // tools the call gate then 403s ("MCP tool is not enabled for this
-      // agent" from inside subagent palettes).
-      !subagentReferencingTool(sessionAgentTools?.subagentToolRefs ?? [], { name: tool })
-    ) {
+    if (!(await toolEnabledForRun({ sessionId: req.params.sessionId, userId, agentSlug, spacesAppId }, sessionAgentTools, serverType, tool))) {
       res.status(403).json({ success: false, error: "MCP tool is not enabled for this agent" });
       return;
     }
@@ -1877,10 +1899,10 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         .json({ success: false, error: `No connection found for user and server type: ${serverType}` });
       return;
     }
+    const callServerName = await resolveServerNameForMcpCall(requestedServerType);
     const globalGateToolsConfig =
       effective.source === "global" ? await withSdlcRunTools(sessionAgentTools?.toolsConfig, req.params.sessionId) : undefined;
     if (
-      isStrictAgentToolsEnabled() &&
       effective.source === "global" &&
       globalGateToolsConfig &&
       sessionAgentTools &&
@@ -1934,21 +1956,6 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         isWriteTool: writes,
       },
     );
-
-    // Hard deny. Distinct from "ask": there is no approval that unblocks it,
-    // because there is nobody to ask. Used by unattended runs where a write
-    // must be impossible rather than merely queued behind a card no human
-    // will ever click.
-    if (effectivePermission === "deny") {
-      log.info(`[mcp/call] denied ${serverType}/${tool} for user=${userId} (permission=deny)`);
-      res.json({
-        success: true,
-        data: {
-          content: `Blocked: this run is not permitted to call ${tool}. It is running without write access; describe what you would have done instead.`,
-        },
-      });
-      return;
-    }
 
     if (effectivePermission === "ask") {
       // The approval card shows the arguments, and the approved write runs them.
@@ -2060,7 +2067,7 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
     const userId = req.session!.userId;
     const agentSlug = req.session?.agentSlug;
     const spacesAppId = req.session?.spacesAppId;
-    const sessionAgentOrgId = await resolveSessionAgentOrgId(userId, spacesAppId);
+    const sessionAgentOrgId = await resolveSessionAgentOrgId(userId, spacesAppId, req.params.sessionId);
     const body = req.body as {
       pendingAction?: {
         serverType?: string;
@@ -2139,24 +2146,6 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
       return;
     }
 
-    // PERMISSIVE (log-only) mode — same reason as the /mcp/tools listing
-    // filter above: the agent-config matcher's tool-name matching disagrees
-    // with real configs and was denying legitimate calls platform-wide
-    // (2026-07-06). Log would-deny for matcher tuning; do not block until the
-    // matcher provably agrees with the runtime's own filter.
-    const allowedForAgent = await isToolAllowedForSessionAgent(
-      agentSlug,
-      spacesAppId,
-      sessionAgentOrgId,
-      userId,
-      serverType,
-    );
-    if (!allowedForAgent) {
-      log.warn(
-        `[mcp/call] would-deny by agent config (permissive mode): agent=${agentSlug ?? spacesAppId ?? "?"} server=${serverType} tool=${tool}`,
-      );
-    }
-
     // Custom in-claw write tools (source `custom:<serverType>` in the
     // shared registry, e.g. create-skill → serverType "skill") have no
     // connector definition or credentials — validate against the registry
@@ -2180,6 +2169,17 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
         if (sdlcChannelId) actionParams = { ...actionParams, sdlcChannelId };
       }
     } else {
+      // A re-signed action passed this check when its call was queued.
+      if (!body.pendingAction) {
+        const sessionAgentTools = await loadSessionAgentToolsContext(userId, agentSlug, spacesAppId, sessionAgentOrgId);
+        if (
+          !(await toolEnabledForRun({ sessionId: req.params.sessionId, userId, agentSlug, spacesAppId }, sessionAgentTools, serverType, tool)) ||
+          deniedByAgent(sessionAgentTools, serverType, tool)
+        ) {
+          res.status(403).json({ success: false, error: "MCP tool is not enabled for this agent" });
+          return;
+        }
+      }
       // Sign for the server that executes the action (app-tools for xyne-spaces under the
       // swap): approved-write runs it by the signed type, with that server's credentials.
       serverType = await backingServerType(serverType, userId, req.params.sessionId, spacesAppId);
@@ -2239,7 +2239,7 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
 router.get("/:sessionId/mcp/tools/search", guard({ who: ["run"] }), async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = req.session!.userId;
-    const orgId = await resolveSessionAgentOrgId(userId, req.session?.spacesAppId);
+    const orgId = await resolveSessionAgentOrgId(userId, req.session?.spacesAppId, req.params.sessionId);
 
     const query = typeof req.query["q"] === "string" ? req.query["q"].trim() : "";
     const integrations = typeof req.query["integrations"] === "string"
@@ -2268,7 +2268,7 @@ router.get("/:sessionId/mcp/tools/search", guard({ who: ["run"] }), async (req: 
     // dropped — search must not advertise what the Connect card cannot offer.
     const agentSlug = req.session?.agentSlug;
     const spacesAppId = req.session?.spacesAppId;
-    const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, orgId);
+    const sessionAgentTools = await loadSessionAgentToolsContext(userId, agentSlug, spacesAppId, orgId);
     const { entries } = await buildMcpResolutionEntries({
       userId,
       sessionId: req.params.sessionId,

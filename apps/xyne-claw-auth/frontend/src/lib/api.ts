@@ -3840,6 +3840,17 @@ export async function approveChatAction(
   return json.data?.content ?? "";
 }
 
+/** Record that the person declined, so the action isn't offered again where the chat is opened next. */
+export async function declineChatAction(slug: string, userId: string, pendingAction: PendingAction, conversationId?: string): Promise<void> {
+  const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat/approve-action`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json", "x-user-id": userId },
+    body: JSON.stringify({ pendingAction, userId, approved: false, ...(conversationId ? { conversationId } : {}) }),
+  });
+  if (!res.ok) throw new Error(`Decline failed: HTTP ${res.status}`);
+}
+
 /**
  * Delete an entire conversation (all its messages) for the caller's user.
  * Scoped server-side by user+agent+convId so it cannot touch other users'

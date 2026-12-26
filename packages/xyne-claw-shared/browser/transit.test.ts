@@ -93,6 +93,12 @@ describe("openMarkers", () => {
     expect(asked.map((a) => a.refs)).toEqual([[R1], [R2]]);
   });
 
+  it("keeps a pending action's answer stored beside its sealedJson, and nothing else beside it", async () => {
+    refPlane({ [R1]: JSON.stringify({ tool: "create", params: { a: 1 } }) });
+    const stored = [{ sealedJson: `⟦ref:${R1}⟧`, tool: "other", params: {}, resolution: "approved" }];
+    expect(await new TransitReader("/claw/api/v1/agent-chat/a/chat", {}).openMarkers("c1", stored)).toEqual([{ tool: "create", params: { a: 1 }, resolution: "approved" }]);
+  });
+
   it("openRows asks once per agent and conversation (a row's open scope first), and leaves rows without one as they came", async () => {
     const asked = refPlane({ [R1]: "task one", [R2]: "task two" });
     const rows = [

@@ -100,3 +100,11 @@ export async function recordServerTools(serverType: string, tools: readonly List
   for (const tool of doomed) removeToolFromIndexBestEffort(tool.slug);
   log.info(`[tool-sync] reconcile ${serverType}: ${liveSlugs.length} live, ${pruned.count} pruned`);
 }
+
+/** Drop a deleted connector's tools from the catalog and the search index. */
+export async function removeServerTools(serverType: string): Promise<void> {
+  const where = { source: `mcp:${serverType}` };
+  const tools = await prisma.tool.findMany({ where, select: { slug: true } });
+  await prisma.tool.deleteMany({ where });
+  for (const tool of tools) removeToolFromIndexBestEffort(tool.slug);
+}

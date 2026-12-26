@@ -57,7 +57,8 @@ vi.mock("../lib/users-jit.js", () => ({
 vi.mock("../middleware/verify-spaces-signature.js", () => ({ verifySpacesSignature: (_q: Request, _s: Response, next: NextFunction) => next() }));
 vi.mock("./mcp.js", () => ({
   verifyActionSignature: (payload: Record<string, unknown>, signature: string) => signature === `sig:${JSON.stringify(payload)}`,
-  verifyActionSignatureAny: () => false,
+  verifyActionSignatureAny: (payloads: object[], signature: string) => payloads.some((p) => signature === `sig:${JSON.stringify(p)}`),
+  writeActionPayload: ({ serverType, tool, params, userId }: Record<string, unknown>) => ({ serverType, tool, params, userId }),
 }));
 vi.mock("../services/goalRelooper.js", () => ({ normalizeGoalCondition: (c: unknown) => (typeof c === "string" && c.trim() ? c.trim() : null) }));
 const claimEventJti = vi.hoisted(() => vi.fn());
@@ -142,6 +143,33 @@ describe("the click's principal", () => {
 
   it("lets a person in an org through to the card's handler", async () => {
     expect(await click("user-b", { actionType: "none" }, "nothing")).toEqual({ status: 200, body: { type: "ack", message: "Unhandled action: nothing" } });
+  });
+});
+
+describe("a write card", async () => {
+  const { writeCardBinding } = await vi.importActual<typeof import("../lib/write-card-render.js")>("../lib/write-card-render.js");
+  const action = { serverType: "github", tool: "create_issue", params: { title: "t" }, userId: "user-b" };
+  const id = { agentSlug: "helper", spacesAppId: "", cardId: "card-1", channelId: "ch-1", conversationId: "conv-1" };
+  const sign = (payload: object) => `sig:${JSON.stringify(payload)}`;
+  const press = (over: object = {}, actionId = "decline-write") =>
+    click("user-b", { actionType: "write", ...action, params: JSON.stringify(action.params), ...id, signature: sign({ ...action, ...writeCardBinding(id) }), ...over }, actionId);
+
+  it("is taken only as it was posted: its agent, place and own id are signed", async () => {
+    // Past the signature: the claim that makes a card single-use (none is given here).
+    expect((await press()).status).toBe(409);
+    for (const over of [{ agentSlug: "other" }, { conversationId: "conv-2" }, { cardId: "card-2" }, { cardId: undefined }, { signature: sign(action) }, { signature: sign(action), agentSlug: "other", cardId: undefined }, { cardId: undefined, signature: sign({ ...action, ...writeCardBinding({ ...id, cardId: undefined }) }) }]) {
+      expect((await press(over)).body, JSON.stringify(over)).toMatchObject({ type: "error", code: "INTEGRITY_FAILED" });
+    }
+  });
+
+  it("answers every button the approval and the failed card have, and no other", async () => {
+    const { buildWriteApprovalFlow, buildWriteResultFlow } = await import("xyne-claw-shared");
+    const card = { ...action, ...id, signature: "s" };
+    const flows = [buildWriteApprovalFlow("d", card), buildWriteResultFlow({ tool: action.tool, ok: false, heading: "h", details: [], retry: card })];
+    const buttons = [...JSON.stringify(flows).matchAll(/"actionId":"([^"]+)"/g)].map((found) => found[1]!);
+    expect(new Set(buttons).size).toBe(5);
+    for (const button of buttons) expect((await press({}, button)).status, button).toBe(409);
+    expect((await press({}, "something-else")).status).toBe(400);
   });
 });
 

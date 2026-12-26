@@ -29,6 +29,7 @@ import { isOAuthConnector } from "./oauth-token.js";
 import { isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
+import { removeServerTools } from "../tool-sync.js";
 import { connectorApprovalTarget } from "xyne-claw-shared/mcp/connector-address";
 
 const router = Router();
@@ -332,6 +333,8 @@ router.post("/publish-requests/:id/reject", guard({ who: ["user"], params: { id:
 router.delete("/:id", guard({ who: ["user"], params: { id: connector.customEdit } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { requesterId, orgId } = requesterInOrg(req);
   const server = await customInOrg(req.params.id, orgId);
+  // Its tools first: if this fails, the connector is still there to delete again.
+  await removeServerTools(server.type);
   await prisma.mcpServer.delete({ where: { id: server.id } });
   // The definition as it was, so a deleted connector can be restored from the audit log.
   await writeAuditLog({
