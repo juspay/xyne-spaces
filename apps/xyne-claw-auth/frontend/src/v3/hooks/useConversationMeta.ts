@@ -20,8 +20,10 @@ interface ConversationMetaEntry {
 
 type ConversationMetaMap = Record<string, ConversationMetaEntry>;
 
+const STORAGE_PREFIX = "xyne.chat.convMeta.";
+
 function storageKey(userId: string): string {
-  return `xyne.chat.convMeta.${userId}`;
+  return `${STORAGE_PREFIX}${userId}`;
 }
 
 function safeParse(json: string | null): ConversationMetaMap {
@@ -49,6 +51,18 @@ function writeMeta(userId: string, meta: ConversationMetaMap): void {
     window.localStorage.setItem(storageKey(userId), JSON.stringify(meta));
   } catch {
     // Out of quota or storage disabled — best-effort fall through.
+  }
+}
+
+/** Remove the custom titles kept in this browser for `userId` (at log out); pins stay. */
+export function forgetCustomTitles(userId: string): void {
+  const key = storageKey(userId);
+  try {
+    const pinned = Object.entries(safeParse(window.localStorage.getItem(key))).filter(([, m]) => m.pinned);
+    if (pinned.length > 0) window.localStorage.setItem(key, JSON.stringify(Object.fromEntries(pinned.map(([id]) => [id, { pinned: true }]))));
+    else window.localStorage.removeItem(key);
+  } catch {
+    // Storage disabled: nothing was kept.
   }
 }
 

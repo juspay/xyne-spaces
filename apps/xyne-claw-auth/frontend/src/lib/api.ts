@@ -33,6 +33,7 @@ import {
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
 import { frontendConfig } from "./config";
+import { startSignIn } from "./signIn";
 import { hasAnyMarker, parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
 
 const BACKEND_URL = frontendConfig.spacesAuthBaseUrl;
@@ -209,8 +210,9 @@ export async function upsertUser(user: User): Promise<void> {
   );
 }
 
+/** The Spaces login, back to this page. From the sign-in click: it notes that this tab signs in. */
 export function getLoginUrl(): string {
-  const redirectTo = window.location.href;
+  const redirectTo = startSignIn();
   if (import.meta.env.DEV) {
     // Same pattern as the Spaces dashboard at localhost:5173 — navigate directly
     // to the Spaces backend on localhost:3001. Cookie lands on origin :3001;
