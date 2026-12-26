@@ -489,6 +489,9 @@ export type PrepareRunResult =
 /** The run's AgentRun row; a detached run's metadata also keeps its SDLC context. */
 function runRow(prepared: PreparedRun, sessionId: string): RunRowInput {
   const sdlcContext = prepared.detached ? prepared.sdlcAgentRunContext : undefined;
+  // A Digital Twin that was itself mentioned or messaged answers there; any other result of its may be
+  // a draft for its owner (webhook-acl.ts, when the session is gone). A retry keeps its first run's.
+  const twinReplies = prepared.agentSlug === "digital-twin" && (prepared.eventType === "APP_MENTIONED" || prepared.eventType === "DIRECT_MESSAGE");
   return {
     sessionId,
     userId: prepared.userId,
@@ -500,12 +503,13 @@ function runRow(prepared: PreparedRun, sessionId: string): RunRowInput {
     ...(prepared.effectiveChannelId ? { channelId: prepared.effectiveChannelId } : {}),
     ...(prepared.projectId ? { projectId: prepared.projectId } : {}),
     ...(prepared.projectName ? { projectName: prepared.projectName } : {}),
-    ...(prepared.externalResultCallback || sdlcContext || prepared.command
+    ...(prepared.externalResultCallback || sdlcContext || prepared.command || twinReplies
       ? {
           metadata: {
             ...(prepared.externalResultCallback ? { externalResultCallback: prepared.externalResultCallback } : {}),
             ...(sdlcContext ? { sdlcContext } : {}),
             ...(prepared.command ? { command: prepared.command } : {}),
+            ...(twinReplies ? { responseMode: "conversation" } : {}),
           },
         }
       : {}),

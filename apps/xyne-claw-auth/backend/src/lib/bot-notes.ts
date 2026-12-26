@@ -9,7 +9,7 @@
  *
  * Kept in Redis, as a retry, a callback or a job may run on another replica: per workspace, Spaces'
  * note and each approver's job ticket (Spaces may refuse one person's and take another's), the one
- * that lasts longest of each, as `<exp>|<note>`.
+ * that lasts longest of each, as `<exp>|<the note, by signNote>`.
  */
 
 import type { NextFunction, Request, Response } from "express";
@@ -19,6 +19,7 @@ import { createLogger } from "../logger.js";
 import { redisService } from "../redis.js";
 import { errMsg } from "./errors.js";
 import { issuerKey } from "./service-assertion.js";
+import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("bot-notes");
 
@@ -38,16 +39,17 @@ const RENEW_BEFORE_SECONDS = 12 * 60 * 60;
 
 const NoteClaims = z.object({ ws: z.string().min(1), om: z.string().optional(), exp: z.number() });
 
-const notesKey = (workspaceId: string): string => `spaces-bot-notes:${workspaceId}`;
+const notesKey = (workspaceId: string): string => `sealed:spaces-bot-notes:${workspaceId}`;
+const notePlace = (workspaceId: string, field: string): string => `${notesKey(workspaceId)}:${field}`;
 const nowSeconds = (): number => Math.floor(Date.now() / 1000);
 
-/** Sets the field unless what it holds lasts at least as long; drops ended ones. ARGV: field, exp, note, now. */
+/** Sets the field unless what it holds lasts at least as long; drops ended ones. ARGV: field, exp, note, now, an entry to replace whatever it says. */
 const KEEP_LUA = `
 local kept = redis.call('HGETALL', KEYS[1])
 for i = 1, #kept, 2 do
   local exp = tonumber(string.match(kept[i + 1], '^%d+')) or 0
   if exp <= tonumber(ARGV[4]) then redis.call('HDEL', KEYS[1], kept[i])
-  elseif kept[i] == ARGV[1] and exp >= tonumber(ARGV[2]) then return 0 end
+  elseif kept[i] == ARGV[1] and kept[i + 1] ~= ARGV[5] and exp >= tonumber(ARGV[2]) then return 0 end
 end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2] .. '|' .. ARGV[3])
 local ttl = tonumber(ARGV[2]) - tonumber(ARGV[4])
@@ -87,7 +89,10 @@ export async function keepBotNote(note: string): Promise<boolean> {
       audience: "xyne-spaces-api",
     });
     const { ws, om, exp } = NoteClaims.parse(payload);
-    await onRedis((redis) => redis.eval(KEEP_LUA, 1, notesKey(ws), kind.field(om), String(exp), note, String(nowSeconds())));
+    const field = kind.field(om);
+    const entry = (await onRedis((redis) => redis.hgetall(notesKey(ws))))[field] ?? "";
+    const unreadable = openEntry(ws, field, entry) === null ? entry : "";
+    await onRedis((redis) => redis.eval(KEEP_LUA, 1, notesKey(ws), field, String(exp), signNote(notePlace(ws, field), note), String(nowSeconds()), unreadable));
     return true;
   } catch (err) {
     log.warn(`[bot-notes] note not kept: ${errMsg(err)}`);
@@ -95,12 +100,15 @@ export async function keepBotNote(note: string): Promise<boolean> {
   }
 }
 
+const openEntry = (workspaceId: string, field: string, entry: string): string | null =>
+  readNote<string>(notePlace(workspaceId, field), entry.slice(entry.indexOf("|") + 1));
+
 /** What the workspace has that is still live: Spaces' note, then the job tickets, newest first. */
 async function keptNotes(workspaceId: string): Promise<Array<{ field: string; exp: number; note: string }>> {
   const entries = await onRedis((redis) => redis.hgetall(notesKey(workspaceId)));
   return Object.entries(entries)
-    .map(([field, entry]) => ({ field, exp: Number(entry.split("|")[0]), note: entry.slice(entry.indexOf("|") + 1) }))
-    .filter(({ exp }) => exp > nowSeconds())
+    .map(([field, entry]) => ({ field, exp: Number(entry.split("|")[0]), note: openEntry(workspaceId, field, entry) }))
+    .filter((kept): kept is { field: string; exp: number; note: string } => kept.note !== null && kept.exp > nowSeconds())
     .sort((a, b) => Number(b.field === NOTE) - Number(a.field === NOTE) || b.exp - a.exp);
 }
 

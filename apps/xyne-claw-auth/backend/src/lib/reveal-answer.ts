@@ -165,6 +165,43 @@ function shownResponses<T>(payload: T): T {
   return { ...p.data, pendingResponses: p.data.pendingResponses.map((r) => ({ ...r, message: shown(r.message) })) } as T;
 }
 
+const Unopened = z.looseObject({
+  result: z.string().optional(),
+  parts: z.array(z.unknown()).optional(),
+  pendingResponses: z.array(z.looseObject({ message: z.string() })).optional(),
+  twinDelivery: z.unknown().optional(),
+});
+
+/** Delivered to Spaces for an answer in markers whose run claw-auth no longer has: nothing can open them. */
+export const RUN_CUT_OFF = "This reply was cut off by an update. Please send your message again.";
+
+const marked = (v: unknown) => collectRefMarkers(v).length > 0;
+
+/** For Spaces: a plan or question with a part that did not open is no card to post; the person is told instead. */
+function withoutUnopenedCards<T>(payload: T): T {
+  const p = Unopened.safeParse(payload);
+  if (!p.success) return payload;
+  const cards = (["pendingPlan", "pendingQuestions"] as const).filter((k) => marked(p.data[k]));
+  if (cards.length === 0) return payload;
+  const rest = { ...p.data };
+  for (const k of cards) delete rest[k];
+  return { ...rest, result: [rest.result?.trim(), RUN_CUT_OFF].filter(Boolean).join("\n\n") } as T;
+}
+
+function withoutRun<T>(payload: T): T {
+  const p = Unopened.safeParse(payload);
+  if (!p.success) return sanitizeAnswer(payload);
+  const { twinDelivery, pendingResponses, ...rest } = p.data;
+  const cut = marked([rest.result, rest.parts]);
+  return sanitizeAnswer({
+    ...rest,
+    ...(cut ? { result: RUN_CUT_OFF, parts: [] } : {}),
+    ...(pendingResponses ? { pendingResponses: pendingResponses.map((r) => (marked(r.message) ? { ...r, message: RUN_CUT_OFF } : r)) } : {}),
+    // A draft with a part missing is no draft: the twin says nothing.
+    ...(twinDelivery !== undefined && !marked(twinDelivery) ? { twinDelivery } : {}),
+  }) as T;
+}
+
 const WithFiles = z.looseObject({ attachments: z.array(z.unknown()) });
 
 /** An answer without the files that did not open: one has no name or bytes, and would fail the upload of the rest. */
@@ -218,7 +255,9 @@ export async function revealForDelivery<T>(sessionId: string | undefined, payloa
   const revealed = await revealAnswer(sessionId, out);
   // Markers left are ones the data plane wouldn't open, if it was asked (a run of the session).
   const asked = !!sessionId && !!(await dataPlaneRunFor(sessionId));
-  return sanitizeAnswer(asked ? shownResponses(dropUnrevealed(revealed)) : revealed);
+  if (!asked) return keepFiles ? withoutRun(withoutUnopenedCards(revealed)) : sanitizeAnswer(revealed);
+  const shown = shownResponses(dropUnrevealed(revealed));
+  return sanitizeAnswer(keepFiles ? withoutUnopenedCards(shown) : shown);
 }
 
 /** A runtime post (a result): the session it names. */

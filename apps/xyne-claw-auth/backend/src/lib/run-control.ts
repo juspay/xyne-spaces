@@ -245,7 +245,7 @@ async function controlRun(action: "cancel" | "interrupt-with-reply", sessionId: 
   if (!sessionId) return { status: 400, body: { success: false, error: "sessionId is required" } };
   if (!userId.trim()) return { status: 400, body: { success: false, error: "the run's user is required" } };
   // A stopped brain build batch must not start the next one, whatever its run reports at the end.
-  await noteRunStopped(sessionId);
+  await noteRunStopped(sessionId, action);
   const url = `${CONFIG.xyneClawUrl}/run/${encodeURIComponent(sessionId)}/${action}`;
   try {
     const clawRes = await internalFetch(url, {

@@ -2255,8 +2255,6 @@ export interface AgentChatCallbackAt {
   slug: string;
   convId: string;
   callbackId?: string | undefined;
-  /** The placeholder the URL names (`assistantMessageId`). */
-  hint?: string | undefined;
   /** The Spaces workspace the request names (extractSpacesWorkspaceId). */
   workspaceId?: string | undefined;
 }
@@ -2266,7 +2264,6 @@ function chatCallbackAt(req: Request<{ slug: string; convId: string }>): AgentCh
     slug: req.params.slug,
     convId: req.params.convId,
     callbackId: req.query["callbackId"] as string | undefined,
-    hint: typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : undefined,
     workspaceId: extractSpacesWorkspaceId(req),
   };
 }
@@ -2276,9 +2273,9 @@ function chatCallbackAt(req: Request<{ slug: string; convId: string }>): AgentCh
  * conversation; else the refusal its route answers: 403, or 503 when Redis can't say.
  */
 async function ownStream(sid: string, at: AgentChatCallbackAt): Promise<BoundRun | CallbackOutcome> {
-  const { callbackId, hint } = at;
-  const bound = callbackId ? await boundRun(callbackId, sid, hint).catch(() => null) : undefined;
-  // Redis failing, or a run whose row isn't written yet: retried.
+  const { callbackId } = at;
+  const bound = callbackId ? await boundRun(callbackId).catch(() => null) : undefined;
+  // Redis failing, or no record of the stream: retried.
   if (bound === null) return { status: 503, body: { success: false, error: "try again" } };
   if (bound?.sid !== sid || bound.conversationId !== at.convId) {
     log.warn(`[agent-chat] session ${sid} is not the run of stream ${callbackId ?? "?"} in conversation ${at.convId}; refused`);

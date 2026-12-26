@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { exportSPKI, generateKeyPair, SignJWT, type CryptoKey } from "jose";
 
 const state = vi.hoisted(() => ({ keys: {} as Record<string, string>, planeKeys: {} as Record<string, string>, kept: new Map<string, Record<string, string>>(), calls: 0, redis: "up" as "up" | "down" | "stuck" }));
-vi.mock("../config.js", () => ({ CONFIG: { get spacesDelegationPublicKeys() { return state.keys; }, get clawDataPlanePublicKeys() { return state.planeKeys; } } }));
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32), get spacesDelegationPublicKeys() { return state.keys; }, get clawDataPlanePublicKeys() { return state.planeKeys; } } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../redis.js", () => {
   const answer = async <T>(run: () => T): Promise<T> => {
@@ -14,9 +14,9 @@ vi.mock("../redis.js", () => {
   const redis = {
     hgetall: (key: string) => answer(() => state.kept.get(key) ?? {}),
     // KEEP_LUA of bot-notes.ts, by what it does.
-    eval: (_script: string, _keys: number, key: string, field: string, exp: string, note: string) => answer(() => {
+    eval: (_script: string, _keys: number, key: string, field: string, exp: string, note: string, _now: string, unreadable: string) => answer(() => {
       const kept = state.kept.get(key) ?? {};
-      if (Number(kept[field]?.split("|")[0] ?? 0) >= Number(exp)) return 0;
+      if (kept[field] !== unreadable && Number(kept[field]?.split("|")[0] ?? 0) >= Number(exp)) return 0;
       state.kept.set(key, { ...kept, [field]: `${exp}|${note}` });
       return 1;
     }),
@@ -68,6 +68,22 @@ describe("bot notes", () => {
     expect(await sent("ws2")).toEqual([undefined]);
     vi.useFakeTimers({ now: Date.now() + 3601_000, toFake: ["Date"] });
     expect(await sent("ws1")).toEqual([undefined]);
+  });
+
+  it("sends only a note it kept there itself", async () => {
+    const n = await note();
+    await keepBotNote(n);
+    const [[key, fields]] = [...state.kept] as [[string, Record<string, string>]];
+    const [[field, entry]] = Object.entries(fields) as [[string, string]];
+    expect(entry).not.toContain(n);
+    state.kept.set(key.replace("ws1", "ws2"), { [field]: entry });
+    state.kept.set(key.replace("ws1", "ws3"), { [field]: `${entry.split("|")[0]}|${n}` });
+    for (const ws of ["ws2", "ws3"]) expect(await sent(ws)).toEqual([undefined]);
+    expect(await sent("ws1")).toEqual([n]);
+    // One that can't be read, however long it says it lasts, gives way.
+    state.kept.set(key, { [field]: "9999999999|x" });
+    await keepBotNote(n);
+    expect(await sent("ws1")).toEqual([n]);
   });
 
   it("keeps only a note Spaces signed", async () => {

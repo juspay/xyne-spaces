@@ -8,7 +8,7 @@ vi.mock("./data-plane.js", () => ({ revealRefs, dataPlaneRunFor, isTransitRun })
 vi.mock("./data-plane-reply.js", () => ({ takeUnfinished }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: () => {}, info: () => {}, error: () => {} }) }));
 
-const { revealAnswer, revealAnswerBody, revealForDelivery, storedAnswer, SEALED_REPLY } = await import("./reveal-answer.js");
+const { revealAnswer, revealAnswerBody, revealForDelivery, storedAnswer, SEALED_REPLY, RUN_CUT_OFF } = await import("./reveal-answer.js");
 
 const A = "r_00000000000000000000000a";
 const T = "r_00000000000000000000000b";
@@ -150,5 +150,26 @@ describe("a transit run", () => {
     expect(await revealForDelivery("s", payload)).toBe(payload);
     expect(revealRefs).not.toHaveBeenCalled();
     isTransitRun.mockResolvedValue(false as never);
+  });
+});
+
+describe("an answer whose run is gone", () => {
+  it("says it was cut off in Spaces; a browser still gets the markers it can open, and plain text passes", async () => {
+    dataPlaneRunFor.mockResolvedValue(undefined);
+    const answer = { status: "completed", result: `Here: ${m(A)}`, parts: [{ type: "text", text: m(A) }] };
+    expect(await revealForDelivery("s", answer, { keepFiles: true })).toEqual({ status: "completed", result: RUN_CUT_OFF, parts: [] });
+    const copilot = { result: "", pendingResponses: [{ responseId: "1", message: m(A) }, { responseId: "2", message: "ok" }], twinDelivery: { message: m(A) } };
+    expect(await revealForDelivery("s", copilot, { keepFiles: true })).toEqual({ result: "", pendingResponses: [{ responseId: "1", message: RUN_CUT_OFF }, { responseId: "2", message: "ok" }] });
+    const plan = { result: "", pendingPlan: { title: m(A), todos: [{ id: "1", title: m(A) }] }, pendingQuestions: [{ questionId: "q", question: m(A) }] };
+    expect(await revealForDelivery("s", plan, { keepFiles: true })).toEqual({ result: RUN_CUT_OFF });
+    // The run is there, but the data plane opened only the title.
+    dataPlaneRunFor.mockResolvedValue({ runId: "r" });
+    revealRefs.mockResolvedValue(new Map([[A, "Title"]]));
+    const half = { result: "", pendingPlan: { title: m(A), todos: [{ id: "1", title: m(T) }] } };
+    expect(await revealForDelivery("s", half, { keepFiles: true })).toEqual({ result: RUN_CUT_OFF });
+    expect(await revealForDelivery("s", { ...half, result: "See below." }, { keepFiles: true })).toEqual({ result: `See below.\n\n${RUN_CUT_OFF}` });
+    dataPlaneRunFor.mockResolvedValue(undefined);
+    expect(await revealForDelivery("s", answer)).toEqual(answer);
+    expect(await revealForDelivery("s", { result: "plain" }, { keepFiles: true })).toEqual({ result: "plain" });
   });
 });
