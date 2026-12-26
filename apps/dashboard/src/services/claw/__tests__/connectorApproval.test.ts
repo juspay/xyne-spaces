@@ -25,9 +25,12 @@ beforeEach(() => {
   mocks.headers.mockResolvedValue({ 'x-claw-admin-passkey': 'proof' });
 });
 
-it("approves a connector's address with a passkey approval for its org", async () => {
+it("approves a connector's URL and headers with a passkey approval for its org", async () => {
   await approveServerPublish('user-1', server);
-  expect(mocks.headers).toHaveBeenCalledWith('org-1', 'acme https://mcp.acme.example');
+  expect(mocks.headers).toHaveBeenCalledWith(
+    'org-1',
+    expect.stringMatching(/^acme https:\/\/mcp\.acme\.example [0-9a-f]{64}$/),
+  );
   expect(mocks.request).toHaveBeenCalledWith(
     '/servers/publish-requests/srv-1/approve',
     expect.objectContaining({ headers: { 'x-claw-admin-passkey': 'proof' } }),

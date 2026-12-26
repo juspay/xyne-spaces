@@ -398,14 +398,15 @@ export interface McpDefinitionPatch {
 
 /**
  * Submit a definition change. The connector is identified by `type`, matching
- * the server's own upsert-by-type behaviour. For a global connector this
- * creates a pending edit request instead of mutating the row.
+ * the server's own upsert-by-type behaviour. The definition is sent whole:
+ * what `patch` doesn't change goes back as it is.
  */
 export function updateMcpDefinition(
   userId: string,
   server: McpServer,
   patch: McpDefinitionPatch,
 ): Promise<McpServer> {
+  const url = patch.url !== undefined && patch.url !== server.url ? patch.url : undefined;
   return clawApiRequest<McpServer>('/servers', {
     method: 'POST',
     body: JSON.stringify({
@@ -413,7 +414,15 @@ export function updateMcpDefinition(
       transport: server.transport,
       name: patch.name,
       ...(patch.description !== undefined ? { description: patch.description } : {}),
-      ...(patch.url !== undefined ? { url: patch.url } : {}),
+      url: url ?? server.url,
+      ...(server.httpConfigTemplate
+        ? {
+            httpConfigTemplate: {
+              ...server.httpConfigTemplate,
+              ...(url !== undefined ? { url } : {}),
+            },
+          }
+        : {}),
     }),
     userId,
   });

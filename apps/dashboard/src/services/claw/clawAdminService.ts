@@ -210,15 +210,19 @@ export async function listMcpPublishRequests(userId: string): Promise<McpPublish
 }
 
 /**
- * Approves the version reviewed (a later edit is a conflict) and the address it goes to in the
- * connector's org, with the admin's passkey (from the click).
+ * Approves the version reviewed (a later edit is a conflict) and its URL and headers as shown, for
+ * the connector's org, with the admin's passkey (from the click).
  */
 export async function approveServerPublish(
   userId: string,
   server: McpPublishRequest,
 ): Promise<void> {
-  const target = connectorApprovalTarget(server.type, server.httpConfigTemplate?.url ?? '');
-  if (!target) throw new Error("The connector's URL must start with a fixed https host");
+  const target = await connectorApprovalTarget(server.type, server.httpConfigTemplate);
+  if (!target) {
+    throw new Error(
+      "The connector's URL must start with a fixed https host, and its URL and headers must be plain ASCII text",
+    );
+  }
   const headers = await clawConnectorAddressPasskeyHeaders(server.orgId, target);
   await clawApiRequest<unknown>(
     `/servers/publish-requests/${encodeURIComponent(server.id)}/approve`,

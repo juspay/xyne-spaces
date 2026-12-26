@@ -94,7 +94,9 @@ export async function executeWriteAction(
     {
       const { AGENT_TOOL_SLUGS, applyAgentToolAction } = await import("./agent-tools-apply.js");
       if (serverType === "agent-tools" && AGENT_TOOL_SLUGS.has(tool)) {
-        const outcome = await applyAgentToolAction(tool, params, userId, approval.proof?.deviceSignature ? { deviceSignature: approval.proof.deviceSignature, ...approval.claims } : undefined);
+        const outcome = await applyAgentToolAction(tool, params, userId, approval.proof && "deviceSignature" in approval.proof
+          ? { ...approval.claims, deviceSignature: approval.proof.deviceSignature }
+          : undefined);
         if (!outcome.ok) return { ok: false, content: "", error: outcome.error };
         return { ok: true, content: outcome.note ? `${outcome.message}\n\n${outcome.note}` : outcome.message };
       }

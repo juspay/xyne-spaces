@@ -500,7 +500,7 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
     adminPasskey: (user: User, action: string, target: string) => adminPasskey(api, user, vouch, action, target),
     /**
      * That header's value for approving where one of the connectors of `org`, the user's org, goes
-     * (`target`: `<serverType> <origin>`). The passkey signs `org`, the action and `target`.
+     * (`target`: connectorApprovalTarget). The passkey signs `org`, the action and `target`.
      */
     connectorAddressPasskey: async (user: User, org: string, target: string) => {
       const action = "mcp-connector-approve";
