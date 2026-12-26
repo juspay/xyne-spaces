@@ -12,11 +12,10 @@ import { memoryDb } from "../acl/memory-db.testkit.js";
 const m = vi.hoisted(() => ({ config: {} as Record<string, unknown>, locks: new Map<string, string>(), db: undefined as unknown }));
 m.config["sessionSigningKey"] = randomBytes(32);
 
-const ACTIVE = { status: "ACTIVE" };
 const db = memoryDb({
-  User: [{ id: "user-a", orgId: "org-1", org: ACTIVE }, { id: "user-b", orgId: "org-1", org: ACTIVE }],
+  User: [{ id: "user-a", orgId: "org-1" }, { id: "user-b", orgId: "org-1" }],
   Organization: [{ id: "org-1", status: "ACTIVE" }],
-  OrgMember: [],
+  OrgMember: ["user-a", "user-b"].map((userId) => ({ id: `m-${userId}`, userId, orgId: "org-1", leftAt: null })),
   Agent: [],
   AgentRun: [],
   Conversation: [],

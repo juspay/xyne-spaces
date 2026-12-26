@@ -42,20 +42,14 @@ export async function handleChainDebug(ctx: WebhookCommandCtx): Promise<void> {
       "",
       "A binding matches when `entryAgentSlug` equals the agent you @mention (the workflow's ENTRY AGENT), and its channel/user is either this one or the `*` wildcard.",
       "",
-      "Bindings that exist for this agent on other channels:",
     );
-    const elsewhere = await prisma.channelAgentChainBinding.findMany({
-      where: { entryAgentSlug },
-      include: { workflow: true },
-      take: 10,
-    });
-    if (elsewhere.length === 0) {
-      lines.push("- (none — this agent is not the entry agent of any workflow)");
-    } else {
-      for (const b of elsewhere) {
-        lines.push(`- \`${b.workflow.name}\` → channel \`${b.channelId}\`, user \`${b.userId}\``);
-      }
-    }
+    // Only a count: the Workflows page lists them to those who may see them.
+    const elsewhere = await prisma.channelAgentChainBinding.count({ where: { entryAgentSlug } });
+    lines.push(
+      elsewhere === 0
+        ? "This agent is not the entry agent of any workflow."
+        : `Other bindings for this agent (another channel or user): ${elsewhere}. The Workflows page shows the ones you may see.`,
+    );
     await ctx.reply(lines.join("\n"), REPLY_LABEL);
     return;
   }

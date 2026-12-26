@@ -2,12 +2,14 @@ import { expect, it, vi } from "vitest";
 
 /** The eval workers act as the person who started the job, in their org. */
 const { memoryDb } = await import("../acl/memory-db.testkit.js");
-const person = (n: number) => ({ id: `u${n}`, orgId: `org-${n}`, org: { status: "ACTIVE" } });
+const person = (n: number) => ({ id: `u${n}`, orgId: `org-${n}`, org: { id: `org-${n}`, status: "ACTIVE" } });
+const member = (n: number, leftAt: Date | null = null) => ({ id: `m${n}`, userId: `u${n}`, orgId: `org-${n}`, leftAt });
 const db = memoryDb({
   EvalGeneration: [{ id: "run-1", orgId: "org-1", status: "running", turnResults: [] }],
   EvalConversation: [],
   EvalJudge: [{ id: "j1", orgId: "org-1", name: "j" }],
-  User: [person(1), person(2)],
+  User: [person(1), person(2), person(3)],
+  OrgMember: [member(1), member(2), member(3, new Date())],
 });
 vi.mock("../db.js", () => ({ prisma: db.client }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
@@ -24,6 +26,19 @@ vi.mock("bullmq", () => ({
 }));
 vi.mock("../services/evalGenerationReplay.js", () => ({ replayTurn: vi.fn() }));
 vi.mock("../services/evalJudgeClient.js", () => ({ judgeEvalTurn: vi.fn(), listEvalModels: async () => ({ defaultModel: "m" }) }));
+const sweeps = vi.hoisted(() => ({ cleared: [] as string[], finalized: [] as string[] }));
+vi.mock("../lib/eval-run.js", () => {
+  const pending = [{ id: "left", userId: "u3", orgId: "org-3" }, { id: "stays", userId: "u1", orgId: "org-1" }];
+  return {
+    listPendingEvals: async () => pending.map((s) => ({ ...s, dispatches: [], deadlineAt: new Date(0).toISOString() })),
+    readEvalResults: async () => [],
+    allTerminal: () => true,
+    claimEvalFinalize: async () => true,
+    clearEvalState: async (id: string) => void sweeps.cleared.push(id),
+  };
+});
+vi.mock("../lib/webhook-commands/eval.js", () => ({ finalizeEval: async (s: { id: string }) => void sweeps.finalized.push(s.id) }));
+const { initEvalSweeper } = await import("./eval-sweeper.js");
 const { initEvalGenerationWorker } = await import("./eval-generation-worker.js");
 const { initEvalJudgeWorker } = await import("./eval-judge-worker.js");
 
@@ -47,4 +62,13 @@ it("judges a run only for its org", async () => {
   const run = workers.process["eval-judge"] as Handler;
   await expect(run(job("u2"))).rejects.toThrow("Run not found");
   await expect(run(job("u1"))).resolves.not.toThrow();
+});
+
+it("drops a pending comparison once its person is no longer in the org, and reports the others", async () => {
+  vi.useFakeTimers();
+  initEvalSweeper();
+  await vi.advanceTimersByTimeAsync(15_000);
+  vi.useRealTimers();
+  expect(sweeps.cleared).toEqual(["left", "stays"]);
+  expect(sweeps.finalized).toEqual(["stays"]);
 });

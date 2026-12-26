@@ -71,6 +71,8 @@ beforeEach(() => {
   state.seen = [];
   state.dispatched = [];
   state.tables = {
+    Organization: [{ id: "org-1", status: "ACTIVE" }],
+    OrgMember: [{ id: "m-a", userId: "user-a", orgId: "org-1", leftAt: null }],
     User: [{ id: "user-a", orgId: "org-1", name: "A" }],
     Agent: [{ id: "ag-1", slug: "helper", orgId: "org-1", config: null, spacesAppId: null, spacesAppUserId: null }],
     ScheduledJob: [{ id: "job-a", userId: "user-a", orgId: "org-1", agentSlug: "helper", task: "digest", context: null, type: "once", status: "active", runCount: 0, maxRuns: 1, replyMode: "thread", workspaceId: null }],
@@ -96,6 +98,17 @@ describe("scheduled-jobs worker", () => {
     await fire({ userId: "user-b" });
     expect(state.dispatched[0]).toMatchObject({ userId: "user-a" });
     expect(state.tables["ChatMessage"]![0]).toMatchObject({ userId: "user-a" });
+  });
+
+  it("skips a job while its owner is out of the org, and fires it again once they are back", async () => {
+    const [member] = state.tables["OrgMember"]!;
+    member!["leftAt"] = new Date();
+    await fire({ userId: "user-a" });
+    expect(state.dispatched).toEqual([]);
+    expect(state.tables["ScheduledJob"]![0]).toMatchObject({ status: "active", runCount: 0 });
+    member!["leftAt"] = null;
+    await fire({ userId: "user-a" });
+    expect(state.dispatched).toHaveLength(1);
   });
 
   it("skips a job whose row is gone", async () => {

@@ -8,7 +8,7 @@ import {
   readEvalResults,
   type EvalState,
 } from "../lib/eval-run.js";
-import { runAs } from "../acl/principal.js";
+import { isPersonInOrg, runAs } from "../acl/principal.js";
 import { userPrincipal } from "../acl/identity.js";
 import { finalizeEval } from "../lib/webhook-commands/eval.js";
 
@@ -28,6 +28,11 @@ async function sweep(): Promise<void> {
       // The arms are the asker's runs: read and report them as that person.
       const principal = await userPrincipal(state.userId, state.orgId).catch(() => null);
       if (!principal) continue;
+      // No longer in the org: nobody to report to.
+      if (!isPersonInOrg(principal)) {
+        await clearEvalState(state.id);
+        continue;
+      }
       await runAs(principal, () => sweepOne(state));
     }
   } catch (err) {

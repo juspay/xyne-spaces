@@ -11,6 +11,7 @@ vi.mock("../../lib/data-plane.js", () => ({
   heldOwnerOfRun: async (row: { orgId: string; userId: string }) => ({ orgId: row.orgId, userId: row.userId }),
   sealHeld: async (_owner: unknown, texts: string[], reason: string) => texts.map((t) => `sealed:${reason}(${t})`),
 }));
+vi.mock("../../db.js", () => ({ prisma: { user: { findUnique: async () => ({ orgId: "org1" }) } } }));
 vi.mock("./delivery.js", () => ({ enqueueOutbound }));
 vi.mock("./identity.js", () => ({ resolveIdentity: async () => null }));
 vi.mock("./cards.js", () => ({ newCardToken: () => "t", parkOptions: vi.fn() }));

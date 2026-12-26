@@ -47,6 +47,11 @@ vi.mock("../repositories/index.js", () => ({
   },
 }));
 
+vi.mock("../acl/identity.js", async (original) => ({
+  ...(await original<object>()),
+  userPrincipal: async (userId: string, orgId: string) => ({ kind: "user", userId, ids: [userId], orgId: userId === "left-user" ? undefined : orgId }),
+}));
+
 const { initRunRecoveryWorker, registerRunRecovery } = await import("./run-recovery-worker.js");
 initRunRecoveryWorker();
 
@@ -76,6 +81,17 @@ describe("a recovery retry the run start refuses", () => {
     m.started = { ok: true, sessionId: "started" };
     await m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
     expect(m.failed).toEqual([]);
+  });
+});
+
+describe("a recovery job of a person no longer in the run's org", () => {
+  it.each(["dispatch", "watchdog"])("ends the recovery on its %s, starting nothing", async (type) => {
+    const state = JSON.parse(m.redis.get("run-recovery:root-1")!);
+    state.dispatchPayload.userId = "left-user";
+    m.redis.set("run-recovery:root-1", JSON.stringify(state));
+    await m.processor!({ data: { type, rootSessionId: "root-1", sessionId: "root-1", reason: "no heartbeat" } });
+    expect(m.dispatched).toEqual([]);
+    expect(JSON.parse(m.redis.get("run-recovery:root-1")!)).toMatchObject({ status: "exhausted", retryScheduled: false });
   });
 });
 

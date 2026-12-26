@@ -39,7 +39,7 @@ import { bankIdForAgentOrg, buildRetainMission, getMemoryProvider, isDigitalTwin
 import { prisma } from "../db.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { acquireCronLeaderLock } from "../lib/cron-leader-lock.js";
-import { currentPrincipal, isPerson, runAs } from "../acl/principal.js";
+import { currentPrincipal, isPerson, isPersonInOrg, runAs } from "../acl/principal.js";
 import { agentPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { shouldReviewSession } from "./sessionHeuristic.js";
@@ -307,7 +307,7 @@ async function createBatchReviews(
 /**
  * Curating a session writes its org's review rows (PendingMemoryReview is org-only). An editor's
  * backfill already acts in that org, so it runs as them; only the nightly scheduler switches to
- * the session's own person. Never from one person to another.
+ * the session's own person, or to the agent for its own run. Never from one person to another.
  */
 export async function asSessionUser<T>(t: SessionTranscript, fn: () => Promise<T>): Promise<T> {
   const p = currentPrincipal();
@@ -316,7 +316,9 @@ export async function asSessionUser<T>(t: SessionTranscript, fn: () => Promise<T
     return fn();
   }
   if (p?.kind !== "service" || p.name !== "scheduler") throw new Error("acl: only the scheduler curates as a session's person");
-  return runAs(await userPrincipal(t.userId, t.orgId), fn);
+  const owner = t.userId === AGENT_RUN_USER ? agentPrincipal(t.orgId, t.agentSlug) : await userPrincipal(t.userId, t.orgId);
+  if (!isPersonInOrg(owner)) throw new Error(`session ${t.sessionId}'s person is not in its org`);
+  return runAs(owner, fn);
 }
 
 /**
@@ -630,6 +632,7 @@ async function ingestRecallHits(dateStr: string): Promise<void> {
     for (const group of byOwner.values()) {
       const { userId, orgId, agentSlug } = group[0]!;
       const owner = userId === AGENT_RUN_USER ? agentPrincipal(orgId, agentSlug) : await userPrincipal(userId, orgId);
+      if (!isPersonInOrg(owner)) continue; // no longer in the org: their hits are dropped
       const result = await runAs(owner, () =>
         prisma.memoryRecallHit.createMany({ data: group, skipDuplicates: true }));
       inserted += result.count;

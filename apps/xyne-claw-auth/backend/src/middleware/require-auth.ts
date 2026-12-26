@@ -13,7 +13,7 @@ import { claimDelegationJti } from "../lib/spaces-event-replay.js";
 import { keepPersonBotNote } from "../lib/spaces-agent-client.js";
 import { prisma } from "../db.js";
 import { enterAs, isPerson, principalOf, type PersonPrincipal, type Principal } from "../acl/principal.js";
-import { activeOrgOfUser, runOrg, runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
+import { activeOrgOfUser, runOrg, runPrincipal, servicePrincipal, userPrincipal, userPrincipalIn } from "../acl/identity.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { runEnded } from "../lib/run-ended.js";
 
@@ -55,7 +55,7 @@ function remember(req: Request, p: Principal): Principal {
 
 async function userPrincipalFor(req: Request, userId: string, orgId: string | undefined, extraIds: readonly (string | undefined)[]): Promise<Principal> {
   const known = remembered(req, userId);
-  if (!known) return remember(req, await userPrincipal(userId, orgId, extraIds));
+  if (!known) return remember(req, await (orgId ? userPrincipalIn(userId, orgId, extraIds) : userPrincipal(userId, undefined, extraIds)));
   const ids = [...new Set([...known.ids, ...extraIds.filter((v): v is string => !!v)])];
   return { kind: "user", userId, ids, orgId: orgId ?? known.orgId };
 }
@@ -68,7 +68,7 @@ async function userPrincipalFor(req: Request, userId: string, orgId: string | un
  */
 async function runPrincipalFor(req: Request, run: SessionTokenPayload, orgId?: string): Promise<Principal> {
   if (run.uid === AGENT_RUN_USER) return runPrincipal(run);
-  const person = remembered(req, run.uid) ?? (orgId ? ((await userPrincipal(run.uid, orgId)) as PersonPrincipal) : undefined);
+  const person = remembered(req, run.uid) ?? (orgId ? await userPrincipalIn(run.uid, orgId) : undefined);
   if (!person) return remember(req, await runPrincipal(run));
   const org = runOrg(run, orgId ?? person.orgId);
   return remember(req, { kind: "run", userId: run.uid, ids: person.ids, orgId: org, sessionId: run.sid, agentSlug: run.aslug, ...(run.ws ? { workspaceId: run.ws } : {}) });

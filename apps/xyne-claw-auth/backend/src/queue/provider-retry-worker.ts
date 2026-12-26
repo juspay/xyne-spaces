@@ -16,7 +16,7 @@
 
 import { randomUUID } from "node:crypto";
 import { Queue, Worker, type Job } from "bullmq";
-import { currentPrincipal, runAs, type Principal } from "../acl/principal.js";
+import { currentPrincipal, isPersonInOrg, runAs, type Principal } from "../acl/principal.js";
 import { agentPrincipal, userPrincipal } from "../acl/identity.js";
 import { errMsg } from "../lib/errors.js";
 import { redisService } from "../redis.js";
@@ -224,10 +224,12 @@ async function probe(job: ProviderRetryJob): Promise<"available" | "capacity" | 
   }
 }
 
-/** The retried run's own principal, for the worker (no request): the agent for its own run, else its person, in the run's org. */
+/** The retried run's own principal, for the worker (no request): the agent for its own run, else its person, in the run's org; null once they aren't in it. */
 async function retryPrincipal(r: RetryRedispatch): Promise<Principal | null> {
   if (!r.userId || !r.orgId) return null;
-  return isAgentRunUser(r.userId) ? agentPrincipal(r.orgId, r.agentSlug, `capacity-retry-${randomUUID()}`, r.workspaceId) : userPrincipal(r.userId, r.orgId);
+  if (isAgentRunUser(r.userId)) return agentPrincipal(r.orgId, r.agentSlug, `capacity-retry-${randomUUID()}`, r.workspaceId);
+  const person = await userPrincipal(r.userId, r.orgId);
+  return isPersonInOrg(person) ? person : null;
 }
 
 /** Start the original run again. Idempotency key = conversation+task so a run that

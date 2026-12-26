@@ -84,6 +84,7 @@ import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { spacesBot } from "../surfaces/spaces/client.js";
 import { spacesDbAvailable } from "../lib/spaces-db.js";
 import { guard } from "../acl/guard.js";
+import { activeOrgOfUser } from "../acl/identity.js";
 import { ownSubagent } from "../acl/policies/runtime.js";
 
 const log = createLogger("mcp");
@@ -113,8 +114,7 @@ async function resolveSessionAgentOrgId(userId: string, spacesAppId?: string): P
     const agent = await prisma.agent.findUnique({ where: { spacesAppId }, select: { orgId: true } });
     return agent?.orgId;
   }
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
-  return user?.orgId;
+  return activeOrgOfUser(userId);
 }
 
 type SessionAgentToolsContext = {
@@ -1603,6 +1603,10 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     const agentSlug = req.session?.agentSlug;
     const spacesAppId = req.session?.spacesAppId;
     const sessionAgentOrgId = await resolveSessionAgentOrgId(userId, spacesAppId);
+    if (!sessionAgentOrgId && !isAgentRunUser(userId)) {
+      res.status(403).json({ success: false, error: "The run's person is not in its org" });
+      return;
+    }
     const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, sessionAgentOrgId);
     const strictAgentToolsConfig = isStrictAgentToolsEnabled()
       ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, req.params.sessionId, spacesAppId, userId)
