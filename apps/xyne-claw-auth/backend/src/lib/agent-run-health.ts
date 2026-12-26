@@ -131,7 +131,8 @@ export function classifyInflight(idleMs: number, owned: boolean): InflightState 
   return idleMs < LOST_IDLE_MS ? "stuck" : "lost";
 }
 
-async function ownedSessions(sessionIds: string[]): Promise<Set<string>> {
+/** Which sessions a claw pod holds; all of them when Redis can't say. */
+export async function ownedSessions(sessionIds: string[]): Promise<Set<string>> {
   if (sessionIds.length === 0) return new Set();
   try {
     const redis = redisService.getConnection();
@@ -140,6 +141,13 @@ async function ownedSessions(sessionIds: string[]): Promise<Set<string>> {
   } catch {
     return new Set(sessionIds);
   }
+}
+
+/** Which of these unfinished runs are lost: no pod holds them and nothing happened on them for an hour. */
+export async function lostSessions(runs: Array<{ sessionId: string; startedAt: Date; toolInvocations: unknown }>): Promise<Set<string>> {
+  const owned = await ownedSessions(runs.map((r) => r.sessionId));
+  const now = Date.now();
+  return new Set(runs.filter((r) => classifyInflight(now - lastActivityAt(r.startedAt, r.toolInvocations), owned.has(r.sessionId)) === "lost").map((r) => r.sessionId));
 }
 
 /** `viewer`: the requester's ids (alias-aware); a run's text is shown only to its own person. */

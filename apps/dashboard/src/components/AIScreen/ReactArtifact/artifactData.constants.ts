@@ -145,16 +145,15 @@ export interface HostAgentEventMessage {
   v: number;
   type: 'agent-event';
   runKey: string;
-  kind: 'accepted' | 'delta' | 'reasoning' | 'label' | 'invocation' | 'done' | 'error';
+  kind: 'accepted' | 'delta' | 'reasoning' | 'label' | 'invocation' | 'error';
   runId?: string;
-  /** `delta` / `reasoning`: appended. `done`: the final text when present. */
+  /** `delta` / `reasoning`: appended. A finished run comes as a full `agent-state`. */
   text?: string;
   /** `label`: the tool the agent is currently running. */
   label?: string;
   /** `invocation`: one tool call. Capped and truncated before it is sent. */
   invocation?: unknown;
-  /** `done` / `error`. */
-  status?: string;
+  /** `error`. */
   error?: string;
 }
 
