@@ -9,14 +9,19 @@ const dataDir = mkdtempSync(path.join(tmpdir(), "claw-freshness-"));
 process.env["XYNE_CLAW_DATA_DIR"] = dataDir;
 
 // Object storage: reachable and empty ("missing"), or not reachable (null).
-const storage = vi.hoisted(() => ({ reachable: true }));
+const storage = vi.hoisted(() => ({ reachable: true, clearedAt: 0 as number | null, marked: true, archive: "deleted" }));
 vi.mock("../src/storage.js", async (original) => ({
   ...(await original<typeof import("../src/storage.js")>()),
   gcsSessionUpdatedAt: vi.fn(async () => (storage.reachable ? 0 : null)),
   gcsRestoreSessionToDisk: vi.fn(async () => (storage.reachable ? "missing" : null)),
+  gcsSessionClearedAt: vi.fn(async () => storage.clearedAt),
+  gcsMarkSessionCleared: vi.fn(async () => storage.marked),
+  gcsDeleteSession: vi.fn(async () => storage.archive),
+  gcsDeleteDebugRuns: vi.fn(async () => 0),
+  gcsDeleteDebugIndex: vi.fn(async () => 0),
 }));
 
-const { ensureFreshSession, SessionRestoreFailedError, sessionDir } = await import("../src/session-store.js");
+const { deleteSession, ensureFreshSession, SessionRestoreFailedError, sessionDir } = await import("../src/session-store.js");
 
 // The decisions that need a real archive (restored-stale etc.) are verified in prod via the
 // `[session-store] freshness` log line during chaos testing.
@@ -29,7 +34,33 @@ function writeSessionFile(conversationId: string, rel: string, content: string):
 
 describe("ensureFreshSession", () => {
   beforeEach(() => {
-    storage.reachable = true;
+    Object.assign(storage, { reachable: true, clearedAt: 0, marked: true, archive: "deleted" });
+  });
+
+  it("starts fresh when the session was cleared after the local copy was written, and only then", async () => {
+    const id = `conv-cleared-${Math.random().toString(36).slice(2)}`;
+    writeSessionFile(id, "session.jsonl", '{"turn":1}\n');
+    storage.clearedAt = Date.now() - 60_000;
+    expect(await ensureFreshSession(id)).toBe("local-fresh");
+    storage.clearedAt = null; // storage can't say
+    expect(await ensureFreshSession(id)).toBe("local-unverified");
+    storage.clearedAt = Date.now() + 60_000;
+    expect(await ensureFreshSession(id)).toBe("fresh-start");
+    expect(existsSync(sessionDir(id))).toBe(false);
+  });
+
+  it("deleting a session fails when its archive or the cleared mark does", async () => {
+    const id = `conv-delete-${Math.random().toString(36).slice(2)}`;
+    await expect(deleteSession(id)).resolves.toBeUndefined();
+    storage.archive = "failed";
+    await expect(deleteSession(id)).rejects.toThrow("not fully deleted");
+    Object.assign(storage, { archive: "deleted", marked: false });
+    await expect(deleteSession(id)).rejects.toThrow("not fully deleted");
+    // Without storage there is only the local copy.
+    Object.assign(storage, { archive: "disabled", marked: true });
+    writeSessionFile(id, "session.jsonl", "{}");
+    await expect(deleteSession(id)).resolves.toBeUndefined();
+    expect(existsSync(sessionDir(id))).toBe(false);
   });
 
   it("returns fresh-start when no local dir and no archive", async () => {

@@ -4,7 +4,7 @@ process.env.SERVICE_NAME ||= "xyne-claw";
 import express from "express";
 import { DATA_DIR_IS_EXPLICIT, PATHS, SERVER } from "./config.js";
 import { initStore } from "./store.js";
-import { runRouter, getActiveRunCount, getActiveSessionIds, cancelActiveRunsForDrain, describeActiveRuns, requestActiveRunHandoffs } from "./routes/run.js";
+import { runRouter, getActiveRunCount, cancelActiveRunsForDrain, describeActiveRuns, requestActiveRunHandoffs } from "./routes/run.js";
 import { curatorRouter } from "./routes/curator.js";
 import { userMemoryRouter } from "./routes/user-memory.js";
 import { usagePatternCuratorRouter } from "./routes/usage-pattern-curator.js";
@@ -21,6 +21,7 @@ import { litellmModelsRouter } from "./routes/litellm-models.js";
 import { workflowSandboxRouter } from "./routes/workflow-sandbox.js";
 import { startSessionCleanup, flushAllActiveSessions } from "./session-store.js";
 import { beginDraining, isDraining } from "./drain.js";
+import { readinessReply } from "./readiness.js";
 import { RUN_EXECUTION_QUEUE_NAME, markRunQueueDrainPaused, runQueueConcurrency, runQueueConnectionOptions, startRunQueueWorker } from "./run-queue-worker.js";
 import { startLoopWatchdog, stopLoopWatchdog } from "./loop-watchdog.js";
 import { startPressureMetrics } from "./pressure.js";
@@ -97,11 +98,8 @@ app.get("/health", (_req, res) => {
 });
 
 app.get("/healthz/ready", (_req, res) => {
-  if (isDraining()) {
-    res.status(503).json({ status: "draining", service: "xyne-claw", activeRuns: getActiveRunCount(), activeSessionIds: getActiveSessionIds() });
-    return;
-  }
-  res.json({ status: "ready", service: "xyne-claw", activeRuns: getActiveRunCount(), activeSessionIds: getActiveSessionIds() });
+  const { status, body } = readinessReply(isDraining(), getActiveRunCount());
+  res.status(status).json(body);
 });
 
 app.use(runRouter);

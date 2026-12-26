@@ -1,7 +1,7 @@
 /**
  * /record-skill recording analyzer.
  *
- * The raw upload is held in the run's ephemeral workspace, then copied by this
+ * The raw upload is held in a folder of the run in its workspace, then copied by this
  * server-owned tool into the conversation's existing writable Kata sandbox.
  * The model never chooses a host path or an ffmpeg command. It receives only a
  * chronological contact sheet and non-sensitive media metadata, after which

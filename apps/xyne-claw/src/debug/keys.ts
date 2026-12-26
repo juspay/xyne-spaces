@@ -18,6 +18,7 @@
  *
  * Guessing remains as a fallback for runs written before the index existed.
  */
+import { createHash } from "node:crypto";
 
 /** Mirrors `safeUserKeySegment` in xyne-claw-shared/tools/sandbox/tools.ts. */
 function safeUserKeySegment(userId: string): string {
@@ -30,12 +31,19 @@ export function safeRunToken(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, "-");
 }
 
+/** safeRunToken as a short name: a value it would change, or a long one, gets a hash of the whole value. */
+export function distinctRunToken(value: string): string {
+  const safe = safeRunToken(value);
+  if (safe === value && value.length <= 64) return value;
+  return `${safe.slice(0, 40)}-${createHash("sha256").update(value).digest("hex").slice(0, 16)}`;
+}
+
 /**
  * Session-dir names that are NOT sessions — the eviction/restore machinery
  * parks temporary copies alongside real ones. Matching these produced traces
  * attributed to the wrong run, or a 404 when the real dir sorted after them.
  */
-const TEMP_DIR_MARKERS = [".stale-", ".restore-", ".pvc-", ".tmp-"];
+const TEMP_DIR_MARKERS = [".stale-", ".restore-", ".pvc-", ".resealing-", ".tmp-"];
 
 export function isTempSessionDirName(name: string): boolean {
   return TEMP_DIR_MARKERS.some((m) => name.includes(m));

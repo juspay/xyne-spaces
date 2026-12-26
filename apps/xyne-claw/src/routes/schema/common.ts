@@ -33,7 +33,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import { createLogger } from "../../logger.js";
-import { isSafeId } from "../../safe-id.js";
+import { isSafeDerivedId, isSafeId } from "../../safe-id.js";
 
 const log = createLogger("route-schema");
 
@@ -53,6 +53,9 @@ const identifier = z.string().trim().min(1).max(MAX_IDENTIFIER);
  * string, so trimming would start accepting ids that are rejected today.
  */
 export const safeId = z.string().refine(isSafeId, { error: "has invalid format" });
+
+/** `safeId` for an id built from others, which can be longer. */
+export const safeDerivedId = z.string().refine(isSafeDerivedId, { error: "has invalid format" });
 
 /** `safeId` for a value the handler trimmed before checking — sessionId only. */
 export const trimmedSafeId = z.string().trim().refine(isSafeId, { error: "has invalid format" });

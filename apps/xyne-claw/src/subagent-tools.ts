@@ -1000,12 +1000,9 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         // proper pi resources (same path the parent takes in agent.ts),
         // not as inlined markdown in the system prompt. This makes skill
         // triggers + the skill-resource API available inside the child
-        // model loop. Scope by parent session + this tool call so
-        // concurrent subagent invocations don't stomp on each other.
-        childSkillScope = `${progressCtx?.parentSessionId ?? "subagent"}-${def.name}-${_toolCallId.slice(0, 8)}`;
-        const childSkillsDir = skills && skills.length > 0
-          ? await writeSessionSkills(childSkillScope, skills)
-          : null;
+        // model loop. A scope per call: concurrent subagents each have their own.
+        childSkillScope = `subagent-${crypto.randomUUID()}`;
+        const childSkillsDir = skills ? await writeSessionSkills(childSkillScope, skills) : null;
 
         // agentDir is required on v0.75 DefaultResourceLoaderOptions under
         // exactOptionalPropertyTypes. Pi defaults the SDK to ~/.pi/agent.
