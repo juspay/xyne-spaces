@@ -2,16 +2,10 @@
  * Microsoft Outlook Mail API helpers (via Microsoft Graph).
  */
 
+import { outlookIdSegment } from "./ids.js";
 import { microsoftFetch } from "./oauth.js";
 
 const BASE = "https://graph.microsoft.com/v1.0/me";
-
-/** Basic sanity check — Graph IDs are long alphanumeric+symbol strings, never empty. */
-function validateId(id: string, label: string): void {
-  if (!id || id.trim().length === 0) {
-    throw new Error(`${label} must not be empty`);
-  }
-}
 
 interface EmailAddress {
   name?: string;
@@ -135,9 +129,9 @@ export async function searchMessages(
 
 /** Read a specific Outlook message by ID. */
 export async function readMessage(token: string, messageId: string): Promise<string> {
-  validateId(messageId, "messageId");
+  const id = outlookIdSegment("messageId", messageId);
   const msg = (await microsoftFetch(
-    `${BASE}/messages/${messageId}?$select=id,subject,body,from,toRecipients,ccRecipients,receivedDateTime,isRead,hasAttachments,conversationId,webLink,importance`,
+    `${BASE}/messages/${id}?$select=id,subject,body,from,toRecipients,ccRecipients,receivedDateTime,isRead,hasAttachments,conversationId,webLink,importance`,
     token,
   )) as OutlookMessage;
 
@@ -154,7 +148,7 @@ export async function readMessage(token: string, messageId: string): Promise<str
   let attachmentInfo = "";
   if (msg.hasAttachments) {
     const attachments = (await microsoftFetch(
-      `${BASE}/messages/${messageId}/attachments?$select=id,name,contentType,size,isInline`,
+      `${BASE}/messages/${id}/attachments?$select=id,name,contentType,size,isInline`,
       token,
     )) as { value: Attachment[] };
     if (attachments.value.length > 0) {
@@ -216,7 +210,7 @@ export async function createDraft(
   // If replying, create reply draft on the original message
   if (replyToMessageId) {
     const reply = (await microsoftFetch(
-      `${BASE}/messages/${replyToMessageId}/createReply`,
+      `${BASE}/messages/${outlookIdSegment("replyToMessageId", replyToMessageId)}/createReply`,
       token,
       { method: "POST", body: JSON.stringify({ message }) },
     )) as OutlookMessage;
@@ -245,9 +239,9 @@ export async function createDraft(
 
 /** Move a message to the Deleted Items folder. */
 export async function trashMessage(token: string, messageId: string): Promise<string> {
-  validateId(messageId, "messageId");
+  const id = outlookIdSegment("messageId", messageId);
   // Graph API: move to deletedItems well-known folder
-  await microsoftFetch(`${BASE}/messages/${messageId}/move`, token, {
+  await microsoftFetch(`${BASE}/messages/${id}/move`, token, {
     method: "POST",
     body: JSON.stringify({ destinationId: "deleteditems" }),
   });

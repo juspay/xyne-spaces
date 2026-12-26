@@ -2,6 +2,7 @@
  * Microsoft Outlook Calendar API helpers (via Microsoft Graph).
  */
 
+import { outlookIdSegment } from "./ids.js";
 import { microsoftFetch } from "./oauth.js";
 
 const BASE = "https://graph.microsoft.com/v1.0/me";
@@ -109,7 +110,7 @@ export async function searchEvents(
   const startDateTime = timeMin ?? new Date().toISOString();
   const endDateTime = timeMax ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
-  const calendarPath = calendarId ? `/calendars/${calendarId}` : "";
+  const calendarPath = calendarId ? `/calendars/${outlookIdSegment("calendarId", calendarId)}` : "";
   const params = new URLSearchParams({
     startDateTime,
     endDateTime,
@@ -174,7 +175,7 @@ export async function createEvent(
     event["onlineMeetingProvider"] = "teamsForBusiness";
   }
 
-  const calendarPath = calendarId ? `/calendars/${calendarId}` : "";
+  const calendarPath = calendarId ? `/calendars/${outlookIdSegment("calendarId", calendarId)}` : "";
   const result = (await microsoftFetch(
     `${BASE}${calendarPath}/events`,
     token,
@@ -199,12 +200,10 @@ export async function deleteEvent(
   calendarId: string | undefined,
   eventId: string,
 ): Promise<string> {
-  if (!eventId || eventId.trim().length === 0) {
-    throw new Error("eventId must not be empty");
-  }
-  const calendarPath = calendarId ? `/calendars/${calendarId}` : "";
+  const id = outlookIdSegment("eventId", eventId);
+  const calendarPath = calendarId ? `/calendars/${outlookIdSegment("calendarId", calendarId)}` : "";
   await microsoftFetch(
-    `${BASE}${calendarPath}/events/${eventId}`,
+    `${BASE}${calendarPath}/events/${id}`,
     token,
     { method: "DELETE" },
   );

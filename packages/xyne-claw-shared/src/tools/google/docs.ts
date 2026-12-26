@@ -3,6 +3,7 @@
  * Requires scope: https://www.googleapis.com/auth/documents
  */
 
+import { idSegment } from "../../mcp/url-path.js";
 import { googleFetch } from "./oauth.js";
 
 const BASE = "https://docs.googleapis.com/v1";
@@ -103,7 +104,7 @@ export async function createDocument(token: string, title: string, body?: string
   })) as DocumentResponse;
 
   if (body && body.length > 0) {
-    await googleFetch(`${BASE}/documents/${encodeURIComponent(created.documentId)}:batchUpdate`, token, {
+    await googleFetch(`${BASE}/documents/${idSegment("documentId", created.documentId)}:batchUpdate`, token, {
       method: "POST",
       body: JSON.stringify({
         requests: [{ insertText: { location: { index: 1 }, text: body } }],
@@ -124,11 +125,11 @@ export async function appendToDocument(token: string, documentId: string, text: 
   if (text.length > MAX_DOCS_TEXT_CHARS) {
     throw new Error(`Append text too large. Max ${MAX_DOCS_TEXT_CHARS} characters.`);
   }
-  const doc = (await googleFetch(`${BASE}/documents/${encodeURIComponent(documentId)}`, token)) as DocumentResponse;
+  const doc = (await googleFetch(`${BASE}/documents/${idSegment("documentId", documentId)}`, token)) as DocumentResponse;
   const last = doc.body?.content ?? [];
   // endIndex of last structural element is the doc end. Insert just before it.
   const endIndex = last.length > 0 ? (last[last.length - 1]?.endIndex ?? 1) - 1 : 1;
-  await googleFetch(`${BASE}/documents/${encodeURIComponent(documentId)}:batchUpdate`, token, {
+  await googleFetch(`${BASE}/documents/${idSegment("documentId", documentId)}:batchUpdate`, token, {
     method: "POST",
     body: JSON.stringify({
       requests: [{ insertText: { location: { index: Math.max(1, endIndex) }, text } }],
@@ -189,7 +190,7 @@ export async function readDocument(token: string, documentId: string): Promise<s
   if (!documentId.trim()) throw new Error("documentId is required");
 
   const doc = (await googleFetch(
-    `${BASE}/documents/${encodeURIComponent(documentId)}`,
+    `${BASE}/documents/${idSegment("documentId", documentId)}`,
     token,
   )) as DocumentResponse;
 
@@ -249,7 +250,7 @@ export async function replaceAllText(
   if (!findText) throw new Error("findText cannot be empty");
 
   const result = (await googleFetch(
-    `${BASE}/documents/${encodeURIComponent(documentId)}:batchUpdate`,
+    `${BASE}/documents/${idSegment("documentId", documentId)}:batchUpdate`,
     token,
     {
       method: "POST",
@@ -285,7 +286,7 @@ export async function insertTextAt(
   }
 
   await googleFetch(
-    `${BASE}/documents/${encodeURIComponent(documentId)}:batchUpdate`,
+    `${BASE}/documents/${idSegment("documentId", documentId)}:batchUpdate`,
     token,
     {
       method: "POST",
@@ -312,7 +313,7 @@ export async function deleteRange(
   if (endIndex <= startIndex) throw new Error("endIndex must be > startIndex");
 
   await googleFetch(
-    `${BASE}/documents/${encodeURIComponent(documentId)}:batchUpdate`,
+    `${BASE}/documents/${idSegment("documentId", documentId)}:batchUpdate`,
     token,
     {
       method: "POST",
@@ -350,7 +351,7 @@ export async function replaceRange(
   // refers to the NEW index after the shift.
   // We need to insert at startIndex (which hasn't moved because we deleted forward).
   await googleFetch(
-    `${BASE}/documents/${encodeURIComponent(documentId)}:batchUpdate`,
+    `${BASE}/documents/${idSegment("documentId", documentId)}:batchUpdate`,
     token,
     {
       method: "POST",
@@ -401,7 +402,7 @@ export async function updateTextStyle(
   if (fields.length === 0) throw new Error("At least one style property must be specified");
 
   await googleFetch(
-    `${BASE}/documents/${encodeURIComponent(documentId)}:batchUpdate`,
+    `${BASE}/documents/${idSegment("documentId", documentId)}:batchUpdate`,
     token,
     {
       method: "POST",
@@ -458,7 +459,7 @@ export async function updateParagraphStyle(
   if (fields.length === 0) throw new Error("At least one paragraph style property must be specified");
 
   await googleFetch(
-    `${BASE}/documents/${encodeURIComponent(documentId)}:batchUpdate`,
+    `${BASE}/documents/${idSegment("documentId", documentId)}:batchUpdate`,
     token,
     {
       method: "POST",

@@ -14,6 +14,30 @@ export function safePathSegment(value: unknown): string | null {
   return encodeURIComponent(raw);
 }
 
+const MAX_ID_CHARS = 2_048;
+
+/** A name (a file's, a sheet range) as one path segment, its own spaces kept. */
+export function nameSegment(label: string, value: unknown): string {
+  const raw = typeof value === "string" ? value : "";
+  if (!raw) throw new Error(`${label} must not be empty`);
+  if (raw === "." || raw === ".." || raw.length > MAX_ID_CHARS) throw new Error(`${label}: not a valid value`);
+  return encodeURIComponent(raw);
+}
+
+/**
+ * A provider's own id (Graph, Gmail, Drive, a memory) as one path segment. Such ids may hold
+ * `=`, `+` or `/`, which pathSegment refuses; here they are encoded and arrive whole.
+ */
+export function idSegment(label: string, value: unknown): string {
+  return nameSegment(label, typeof value === "string" ? value.trim() : value);
+}
+
+/** Whether a path, before its query, has a `.` or `..` part, however URL parsing would read it. */
+export function hasDotSegment(path: string): boolean {
+  const written = (path.split(/[?#]/)[0] ?? "").replace(/[\t\r\n]/g, "");
+  return /(?:^|[\\/])(?:\.|%2e){1,2}(?=[\\/]|$)/i.test(written);
+}
+
 export function repoFilePath(label: string, value: unknown): string {
   const raw = typeof value === "string" ? value.trim() : "";
   if (!raw) throw new Error(`${label}: a relative repository path is required`);

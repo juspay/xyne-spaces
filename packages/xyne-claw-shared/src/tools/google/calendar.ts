@@ -2,6 +2,7 @@
  * Google Calendar API helpers.
  */
 
+import { idSegment } from "../../mcp/url-path.js";
 import { googleFetch } from "./oauth.js";
 import { type CitedText, inlineCitationToken, externalCitation } from "./citations.js";
 import type { Citation } from "../../types/citation.js";
@@ -181,7 +182,7 @@ export async function searchEvents(
   }
 
   const result = (await googleFetch(
-    `${BASE}/calendars/${encodeURIComponent(calendarId)}/events?${params}`,
+    `${BASE}/calendars/${idSegment("calendarId", calendarId)}/events?${params}`,
     token,
   )) as { items?: CalendarEvent[]; nextPageToken?: string };
 
@@ -216,7 +217,7 @@ export async function deleteEvent(
   eventId: string,
 ): Promise<string> {
   await googleFetch(
-    `${BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
+    `${BASE}/calendars/${idSegment("calendarId", calendarId)}/events/${idSegment("eventId", eventId)}`,
     token,
     { method: "DELETE" },
   );
@@ -261,7 +262,7 @@ export async function createEvent(
   }
 
   const result = (await googleFetch(
-    `${BASE}/calendars/${encodeURIComponent(calendarId)}/events`,
+    `${BASE}/calendars/${idSegment("calendarId", calendarId)}/events`,
     token,
     { method: "POST", body: JSON.stringify(event) },
   )) as CalendarEvent;

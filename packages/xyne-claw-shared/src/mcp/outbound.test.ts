@@ -4,7 +4,7 @@ const dns = vi.hoisted(() => ({ address: "93.184.216.34" }));
 vi.mock("node:dns/promises", () => ({ lookup: async () => [{ address: dns.address, family: 4 }] }));
 
 import { GOOGLE_HOSTS, MICROSOFT_HOSTS, providerFetch, publicFetch, runCallbackFetch, serviceFetch } from "./outbound.js";
-import { isBlockedIpAddress } from "./safe-fetch.js";
+import { configuredFetch, isBlockedIpAddress, safeFetch } from "./safe-fetch.js";
 import { generateImageTool } from "../tools/generate-image/index.js";
 
 const redirect = (location: string, status = 302) => new Response(null, { status, headers: { location } });
@@ -29,6 +29,41 @@ describe("outbound calls from shared tools", () => {
     fetchMock.mockResolvedValueOnce(redirect("http://169.254.169.254/"));
     await expect(serviceFetch("http://hindsight.local:8888", "http://hindsight.local:8888/a")).rejects.toMatchObject({ code: "not-config-origin" });
     expect(called()).toEqual(["http://hindsight.local:8888/v1/banks", "http://hindsight.local:8888/a"]);
+  });
+
+  it("configuredFetch follows a redirect only to a configured origin", async () => {
+    const origins = ["http://spaces.local:3000", "http://files.local:3000"];
+    fetchMock.mockResolvedValueOnce(redirect("http://169.254.169.254/"));
+    await expect(configuredFetch("http://spaces.local:3000/a", {}, { origins })).rejects.toMatchObject({ code: "not-config-origin" });
+    expect(called()).toEqual(["http://spaces.local:3000/a"]);
+
+    // Every hop is checked, not only the first.
+    fetchMock.mockResolvedValueOnce(redirect("http://files.local:3000/b")).mockResolvedValueOnce(redirect("http://other.local/c"));
+    await expect(configuredFetch("http://spaces.local:3000/a", {}, { origins })).rejects.toMatchObject({ code: "not-config-origin" });
+    expect(called().slice(1)).toEqual(["http://spaces.local:3000/a", "http://files.local:3000/b"]);
+
+    fetchMock.mockResolvedValueOnce(redirect("/b"));
+    await configuredFetch("http://spaces.local:3000/a", { headers: { "x-host-token": "t" } }, { origins });
+    expect(called().at(-1)).toBe("http://spaces.local:3000/b");
+    expect(new Headers(fetchMock.mock.calls.at(-1)![1]!.headers).get("x-host-token")).toBe("t");
+  });
+
+  it("configuredFetch sends only the content headers on to another configured origin", async () => {
+    fetchMock.mockResolvedValueOnce(redirect("http://files.local:3000/b", 307));
+    await configuredFetch("http://spaces.local:3000/a", {
+      method: "POST",
+      body: "{}",
+      headers: { "Content-Type": "application/json", Accept: "application/json", Authorization: "Bearer t", "x-host-token": "t" },
+    }, { origins: ["http://spaces.local:3000", "http://files.local:3000"] });
+    const headers = new Headers(fetchMock.mock.calls[1]![1]!.headers);
+    expect([...headers.keys()].sort()).toEqual(["accept", "content-type"]);
+  });
+
+  it("safeFetch keeps its other headers on a redirect to another host", async () => {
+    fetchMock.mockResolvedValueOnce(redirect("https://b.example/x"));
+    await safeFetch("https://a.example/x", { headers: { "x-trace-id": "1", Authorization: "Bearer t" } });
+    const headers = new Headers(fetchMock.mock.calls[1]![1]!.headers);
+    expect([headers.get("x-trace-id"), headers.get("authorization")]).toEqual(["1", null]);
   });
 
   it("runCallbackFetch calls claw-auth's origins only", async () => {

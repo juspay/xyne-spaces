@@ -234,7 +234,10 @@ function stripSensitiveHeaders(headers: Record<string, string>): Record<string, 
   }));
 }
 
-/** Read the body under a byte cap and hand back a detached, replayable Response. */
+function onlyContentHeaders(headers: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => ["content-type", "accept"].includes(name.toLowerCase())));
+}
+
 /** The response as it streams; the pinned connection closes when the body ends or is cancelled. */
 function streamThenClose(response: Response, agent: { close(): Promise<unknown> } | undefined): Response {
   if (!response.body || !agent) return response;
@@ -263,6 +266,7 @@ function streamThenClose(response: Response, agent: { close(): Promise<unknown> 
   return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
+/** Read the body under a byte cap and hand back a detached, replayable Response. */
 async function bufferCapped(response: Response, maxBytes: number, url: string): Promise<Response> {
   const chunks: Buffer[] = [];
   let total = 0;
@@ -295,10 +299,16 @@ async function bufferCapped(response: Response, maxBytes: number, url: string): 
  * are dropped on any origin change. `maxRedirects: 0` returns the redirect
  * response instead of following it.
  */
-export async function safeFetch(
+export function safeFetch(rawUrl: string, init: RequestInit = {}, opts: SafeFetchOptions = {}): Promise<Response> {
+  return fetchFollowing(rawUrl, init, opts);
+}
+
+/** `origins`: every hop, the first included, must be on one of them (configuredFetch). */
+async function fetchFollowing(
   rawUrl: string,
-  init: RequestInit = {},
-  opts: SafeFetchOptions = {},
+  init: RequestInit,
+  opts: SafeFetchOptions,
+  origins?: ReadonlyArray<string | undefined>,
 ): Promise<Response> {
   const maxRedirects = opts.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
   const maxBytes = opts.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
@@ -318,6 +328,9 @@ export async function safeFetch(
   let redirects = 0;
 
   for (;;) {
+    if (origins && !isOneOf(url, origins)) {
+      throw new SafeFetchError("Target is not a configured internal origin", "not-config-origin", url);
+    }
     const { url: parsed, addresses } = await assertDestination(url, opts);
     // Pin the connection to the checked address of a DNS name (no rebinding). An IP literal
     // is already that address, so the caller's own dispatcher (stream timeouts) is kept.
@@ -363,7 +376,10 @@ export async function safeFetch(
       throw new SafeFetchError("Too many redirects", "too-many-redirects", url);
     }
     const nextUrl = new URL(location, url).toString();
-    if (new URL(nextUrl).origin !== parsed.origin) headers = stripSensitiveHeaders(headers);
+    if (new URL(nextUrl).origin !== parsed.origin) {
+      // Internal services have headers of their own that name a caller, so only these two go on.
+      headers = origins ? onlyContentHeaders(headers) : stripSensitiveHeaders(headers);
+    }
     if (status === 303 || ((status === 301 || status === 302) && method === "POST")) {
       method = "GET";
       body = undefined;
@@ -378,16 +394,12 @@ export interface ConfiguredFetchOptions extends SafeFetchOptions {
 }
 
 /**
- * Fetch a service the deployment configured (Spaces, Claw, Vespa): refused unless the
- * URL's origin is one of `origins`, then private addresses are allowed.
+ * Fetch a service the deployment configured (Spaces, Claw, Vespa): private addresses are
+ * allowed, and the URL and every redirect from it must be on one of `origins`.
  */
 export async function configuredFetch(rawUrl: string, init: RequestInit, opts: ConfiguredFetchOptions): Promise<Response> {
   const { origins, ...rest } = opts;
-  const origin = toOrigin(rawUrl);
-  if (!origin || !origins.some((o) => toOrigin(o) === origin)) {
-    throw new SafeFetchError("Target is not a configured internal origin", "not-config-origin", rawUrl);
-  }
-  return safeFetch(rawUrl, init, { ...rest, allowPrivate: true });
+  return fetchFollowing(rawUrl, init, { ...rest, allowPrivate: true }, origins);
 }
 
 /** A URL a connection names: as configured when it is on `trusted` (operator env), else public only. */
@@ -397,8 +409,7 @@ export function connectionFetch(
   opts: SafeFetchOptions & { trusted?: ReadonlyArray<string | undefined> } = {},
 ): Promise<Response> {
   const { trusted = [], ...rest } = opts;
-  const origin = toOrigin(rawUrl);
-  return origin && trusted.some((o) => toOrigin(o) === origin)
+  return isOneOf(rawUrl, trusted)
     ? configuredFetch(rawUrl, init, { ...rest, origins: trusted })
     : safeFetch(rawUrl, init, rest);
 }
@@ -450,6 +461,11 @@ export function createStreamingFetch(opts: StreamingFetchOptions = {}): typeof f
     const requestInit: Record<string, unknown> = { ...init, dispatcher: agent };
     return fetch(input, requestInit as RequestInit);
   };
+}
+
+function isOneOf(url: string, origins: ReadonlyArray<string | undefined>): boolean {
+  const origin = toOrigin(url);
+  return origin !== null && origins.some((o) => toOrigin(o) === origin);
 }
 
 function toOrigin(value: string | undefined): string | null {

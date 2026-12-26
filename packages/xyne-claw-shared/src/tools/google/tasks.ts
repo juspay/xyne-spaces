@@ -2,6 +2,7 @@
  * Google Tasks API helpers.
  */
 
+import { idSegment } from "../../mcp/url-path.js";
 import { googleFetch } from "./oauth.js";
 
 interface TaskList {
@@ -99,7 +100,7 @@ export async function listTasks(
   showCompleted: boolean,
   maxResults: number,
 ): Promise<string> {
-  const url = new URL(`https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(taskListId)}/tasks`);
+  const url = new URL(`https://tasks.googleapis.com/tasks/v1/lists/${idSegment("taskListId", taskListId)}/tasks`);
   url.searchParams.set("maxResults", String(maxResults));
   url.searchParams.set("showCompleted", String(showCompleted));
   url.searchParams.set("showHidden", String(showCompleted));
@@ -161,7 +162,7 @@ export async function createTask(
   if (due) body["due"] = new Date(due).toISOString();
 
   const task = (await googleFetch(
-    `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(taskListId)}/tasks`,
+    `https://tasks.googleapis.com/tasks/v1/lists/${idSegment("taskListId", taskListId)}/tasks`,
     token,
     { method: "POST", body: JSON.stringify(body) },
   )) as Task;
@@ -181,7 +182,7 @@ export async function updateTaskStatus(
     : { status: "needsAction", completed: null };
 
   const task = (await googleFetch(
-    `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(taskListId)}/tasks/${encodeURIComponent(taskId)}`,
+    `https://tasks.googleapis.com/tasks/v1/lists/${idSegment("taskListId", taskListId)}/tasks/${idSegment("taskId", taskId)}`,
     token,
     { method: "PATCH", body: JSON.stringify(body) },
   )) as Task;
@@ -196,7 +197,7 @@ export async function deleteTask(
   taskId: string,
 ): Promise<string> {
   await googleFetch(
-    `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(taskListId)}/tasks/${encodeURIComponent(taskId)}`,
+    `https://tasks.googleapis.com/tasks/v1/lists/${idSegment("taskListId", taskListId)}/tasks/${idSegment("taskId", taskId)}`,
     token,
     { method: "DELETE" },
   );

@@ -35,6 +35,7 @@ import type {
 
 import { createLogger } from "../../logger.js";
 import { serviceFetch } from "../../mcp/outbound.js";
+import { idSegment } from "../../mcp/url-path.js";
 const log = createLogger("hindsight");
 
 export interface HindsightProviderConfig {
@@ -156,7 +157,7 @@ export class HindsightProvider implements MemoryProvider {
   }
 
   private bankPath(bankId: string, resource: string): string {
-    return `${this.baseUrl}/v1/${this.tenant}/banks/${bankId}${resource}`;
+    return `${this.baseUrl}/v1/${this.tenant}/banks/${idSegment("bankId", bankId)}${resource}`;
   }
 
   async ensureBank(bankId: string, opts: EnsureBankOpts = {}): Promise<void> {
@@ -167,7 +168,7 @@ export class HindsightProvider implements MemoryProvider {
     try {
       // NOTE: 0.6.2 answers 405 to GET /banks/:id, so the exists-probe always
       // falls through to create-or-409 — harmless, kept for newer versions.
-      const res = await serviceFetch(this.baseUrl, `${this.baseUrl}/v1/${this.tenant}/banks/${bankId}`, {
+      const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, ""), {
         method: "GET",
         headers: this.headers,
         signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.ensure),
@@ -183,7 +184,7 @@ export class HindsightProvider implements MemoryProvider {
       // the fallback a 405 skips applyBankTuning entirely and the bank runs on
       // defaults, which is how banks end up unconfigured despite a clean boot.
       const mission = opts.mission ?? `Memory bank ${bankId}`;
-      let createRes = await serviceFetch(this.baseUrl, `${this.baseUrl}/v1/${this.tenant}/banks/${bankId}`, {
+      let createRes = await serviceFetch(this.baseUrl, this.bankPath(bankId, ""), {
         method: "PUT",
         headers: this.headers,
         body: JSON.stringify({ mission }),
@@ -471,7 +472,7 @@ export class HindsightProvider implements MemoryProvider {
 
   async getMemory(bankId: string, memoryId: string): Promise<Memory | null> {
     if (!this.enabled) return null;
-    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, `/memories/${memoryId}`), {
+    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, `/memories/${idSegment("memoryId", memoryId)}`), {
       method: "GET",
       headers: this.headers,
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.list),
@@ -493,7 +494,7 @@ export class HindsightProvider implements MemoryProvider {
     // memory to state=invalidated, which soft-retires it (excluded from recall).
     // We also filter invalidated out of listMemories, so from the app's POV it
     // is gone. 404 → already gone (idempotent).
-    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, `/memories/${memoryId}`), {
+    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, `/memories/${idSegment("memoryId", memoryId)}`), {
       method: "PATCH",
       headers: this.headers,
       body: JSON.stringify({ state: "invalidated", reason: "Deleted by user" }),
@@ -666,7 +667,7 @@ export class HindsightProvider implements MemoryProvider {
     if (!this.enabled) return [];
     const res = await serviceFetch(
       this.baseUrl,
-      this.bankPath(bankId, `/memories/${encodeURIComponent(memoryId)}/history`),
+      this.bankPath(bankId, `/memories/${idSegment("memoryId", memoryId)}/history`),
       { method: "GET", headers: this.headers, signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.list) },
     );
     // A memory with no history and a memory that vanished are both "nothing to
