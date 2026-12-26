@@ -225,7 +225,7 @@ describe("readWatchdogConfig", () => {
     expect(cfg.enabled).toBe(true);
     expect(cfg.stallMs).toBe(10_000);
     expect(cfg.profileMs).toBe(8_000);
-    expect(cfg.dir).toMatch(/sessions[/\\]loop-watchdog$/);
+    expect(cfg.dir).toMatch(/sessions[/\\]\.loop-watchdog$/);
   });
 
   it("disables only on a strict '0'", () => {
@@ -239,9 +239,8 @@ describe("readWatchdogConfig", () => {
     const cfg = readWatchdogConfig({
       LOOP_WATCHDOG_STALL_MS: "30000",
       LOOP_WATCHDOG_PROFILE_MS: "2000",
-      LOOP_WATCHDOG_DIR: "/tmp/wd",
     });
-    expect(cfg).toMatchObject({ stallMs: 30_000, profileMs: 2_000, dir: "/tmp/wd" });
+    expect(cfg).toMatchObject({ stallMs: 30_000, profileMs: 2_000 });
 
     const junk = readWatchdogConfig({ LOOP_WATCHDOG_STALL_MS: "abc", LOOP_WATCHDOG_PROFILE_MS: "-5" });
     expect(junk.stallMs).toBe(10_000);

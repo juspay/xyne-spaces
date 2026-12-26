@@ -1,5 +1,5 @@
 import { test, expect, beforeAll, afterAll, vi } from "vitest";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,6 +45,26 @@ test("writeSessionSkills refuses a scope that would leave session-skills/", asyn
     expect(await writeSessionSkills(scope, [{ name: "Foo", content: "do foo" }])).toBeNull();
   }
   expect(existsSync(join(dataDir, "escape"))).toBe(false);
+});
+
+test("a skills scope is one directory under session-skills, for deleting too", async () => {
+  const { sessionSkillsDir, writeSessionSkills, deleteSessionSkills } = await import("../src/session-skills.js");
+  const session = join(dataDir, "sessions", "a");
+  await mkdir(session, { recursive: true });
+  const other = await writeSessionSkills("other", [{ name: "Foo", content: "do foo" }]);
+  for (const scope of ["", ".", "..", "s-x-/..", "s-x-/../..", "a/b", "a/../other"]) {
+    expect(sessionSkillsDir(scope)).toBeNull();
+    await deleteSessionSkills(scope);
+  }
+  expect([existsSync(other!), existsSync(session)]).toEqual([true, true]);
+});
+
+test("a called agent's id is a short folder name of its own", async () => {
+  const { distinctRunToken } = await import("../src/debug/index.js");
+  expect(distinctRunToken("toolu_01Ab-c")).toBe("toolu_01Ab-c");
+  const ids = ["call:a", "call-a", "call.a", `call|${"x".repeat(450)}`, `call|${"x".repeat(451)}`].map(distinctRunToken);
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const id of ids) expect(id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
 });
 
 test("a stored skill: SKILL.md takes its frontmatter from the row and keeps the body's marker; its files come from the data plane", async () => {

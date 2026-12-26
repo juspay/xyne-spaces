@@ -52,7 +52,6 @@ export const SPILL_MAX_LINE_CHARS = Number(process.env["XYNE_CLAW_SPILL_MAX_LINE
 
 /** Strip NUL + other C0 control chars (keep tab, newline, carriage-return). */
 export function stripControlChars(text: string): string {
-  // eslint-disable-next-line no-control-regex
   return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "");
 }
 

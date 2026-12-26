@@ -2,7 +2,7 @@ import { DelayedError, Worker, type Job } from "bullmq";
 import { toolErrorClass } from "xyne-claw-shared";
 import { executeRunFromPayload, type InternalRunPayload, type RunOutcome } from "./run-execution.js";
 import { abortRunForOwnershipLoss, getActiveRunCount, sendCallback } from "./routes/run.js";
-import { gcsDownloadResultMarker } from "./storage.js";
+import { finishedResult } from "./result-marker.js";
 import {
   claimOwnership,
   createOwnerToken,
@@ -101,7 +101,7 @@ async function notifyTerminalFailure(job: Job<InternalRunPayload> | undefined, e
   const stalled = /stalled/i.test(err.message);
   const maxAttempts = job.opts?.attempts ?? 1;
   if (!stalled && job.attemptsMade < maxAttempts) return;
-  const marker = await gcsDownloadResultMarker(idempotencyKey ?? sessionId).catch(() => null);
+  const marker = await finishedResult(idempotencyKey ?? sessionId, job.data).catch(() => null);
   if (marker) return;
   metric.count("run_queue_terminal_notified", {
     agent: agentSlug ?? "unknown",
@@ -127,7 +127,7 @@ async function notifyRunTimeout(job: Job<InternalRunPayload>, limitMs: number): 
   const { sessionId, sessionToken, callbackUrl, userId, conversationId, agentSlug, idempotencyKey } = job.data;
   if (!sessionId?.trim() || !sessionToken?.trim() || !callbackUrl) return;
   if ((await job.getState().catch(() => "unknown")) !== "active") return;
-  const marker = await gcsDownloadResultMarker(idempotencyKey ?? sessionId).catch(() => null);
+  const marker = await finishedResult(idempotencyKey ?? sessionId, job.data).catch(() => null);
   if (marker) return;
   await sendCallback(callbackUrl, sessionToken.trim(), {
     sessionId,

@@ -69,8 +69,8 @@ async function resolve(attachments: AttachmentInput[], log: (m: string) => void)
       continue;
     }
     // Loaded only when needed: the storage client wants its bucket configured.
-    const storage = a.gcsRef ? await import("../services/storageService.js") : undefined;
-    const buf = a.gcsRef && storage ? await storage.gcsService.getFileBuffer(a.gcsRef).catch(() => null) : null;
+    const store = a.gcsRef ? await import("./run-attachment-store.js") : undefined;
+    const buf = a.gcsRef && store ? await store.readRunAttachment(a.gcsRef) : null;
     if (!buf) {
       log(`attachment ${a.fileName} could not be fetched; dropped`);
       continue;
