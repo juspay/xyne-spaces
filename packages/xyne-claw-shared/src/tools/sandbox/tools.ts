@@ -858,26 +858,29 @@ export function buildSetupOrchestratorScript(config: RepoSetupConfig): string {
   lines.push("  exit 0");
   lines.push("}");
 
-  lines.push("PREBAKE_DEADLINE=$(( $(date +%s) + 2700 ))");
-  lines.push("PREBAKE_START=$(date +%s)");
-  lines.push("FATAL_GRACE=90");
-  lines.push("CRASH_GRACE=480");
-  lines.push("PREBAKE_DONE=0");
-  lines.push(`while [ "$(date +%s)" -lt "$PREBAKE_DEADLINE" ]; do`);
-  lines.push("  if [ -f /tmp/prebake-done ]; then PREBAKE_DONE=1; break; fi");
-  lines.push("  WAITED=$(( $(date +%s) - PREBAKE_START ))");
-  lines.push(`  if [ "$WAITED" -gt "$FATAL_GRACE" ] && [ "$WAITED" -le "$CRASH_GRACE" ]; then`);
-  lines.push(`    FATAL=$(grep -iE 'Config validation error|must not be the published|is required' /tmp/prebake-backend-dev.log 2>/dev/null | tail -4)`);
-  lines.push(`    if [ -n "$FATAL" ]; then fail "$FATAL"; fi`);
-  lines.push("  fi");
-  lines.push(`  if [ "$WAITED" -gt "$CRASH_GRACE" ]; then`);
-  lines.push("    if ! nc -z 127.0.0.1 3001 >/dev/null 2>&1; then");
-  lines.push(`      CRASH=$(grep -iE 'Config validation error|is required|Error:|Cannot find|is not a function|EADDRINUSE' /tmp/prebake-backend-dev.log 2>/dev/null | tail -6)`);
-  lines.push(`      if [ -n "$CRASH" ]; then fail "$CRASH"; fi`);
-  lines.push("    fi");
-  lines.push("  fi");
-  lines.push("  sleep 5");
-  lines.push("done");
+  // A template without the repository on its disk prebakes nothing, so there is nothing to wait for.
+  if (!config.skipBakedCloneWait) {
+    lines.push("PREBAKE_DEADLINE=$(( $(date +%s) + 2700 ))");
+    lines.push("PREBAKE_START=$(date +%s)");
+    lines.push("FATAL_GRACE=90");
+    lines.push("CRASH_GRACE=480");
+    lines.push("PREBAKE_DONE=0");
+    lines.push(`while [ "$(date +%s)" -lt "$PREBAKE_DEADLINE" ]; do`);
+    lines.push("  if [ -f /tmp/prebake-done ]; then PREBAKE_DONE=1; break; fi");
+    lines.push("  WAITED=$(( $(date +%s) - PREBAKE_START ))");
+    lines.push(`  if [ "$WAITED" -gt "$FATAL_GRACE" ] && [ "$WAITED" -le "$CRASH_GRACE" ]; then`);
+    lines.push(`    FATAL=$(grep -iE 'Config validation error|must not be the published|is required' /tmp/prebake-backend-dev.log 2>/dev/null | tail -4)`);
+    lines.push(`    if [ -n "$FATAL" ]; then fail "$FATAL"; fi`);
+    lines.push("  fi");
+    lines.push(`  if [ "$WAITED" -gt "$CRASH_GRACE" ]; then`);
+    lines.push("    if ! nc -z 127.0.0.1 3001 >/dev/null 2>&1; then");
+    lines.push(`      CRASH=$(grep -iE 'Config validation error|is required|Error:|Cannot find|is not a function|EADDRINUSE' /tmp/prebake-backend-dev.log 2>/dev/null | tail -6)`);
+    lines.push(`      if [ -n "$CRASH" ]; then fail "$CRASH"; fi`);
+    lines.push("    fi");
+    lines.push("  fi");
+    lines.push("  sleep 5");
+    lines.push("done");
+  }
 
   let stepIndex = 0;
   for (const step of config.steps) {
