@@ -52,6 +52,12 @@ export const PATHS = {
   agentDir: process.env["XYNE_CLAW_AGENT_DIR"] ?? "",
 } as const;
 
+/**
+ * The loop watchdog's captures, in the sessions folder because that is the mounted volume. The dot
+ * keeps it apart from sessions: no session id may hold one (safe-id.ts).
+ */
+export const LOOP_WATCHDOG_DIR_NAME = ".loop-watchdog";
+
 export function normalizeBaseUrl(value: string | undefined, fallback: string): string {
   return (value ?? "").trim().replace(/\/+$/, "") || fallback;
 }

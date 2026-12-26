@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-// Storage takes nothing: every archive fails.
+// Storage takes nothing unless a test says so: archives fail.
 vi.mock("../src/storage.js", async (original) => ({
   ...(await original<typeof import("../src/storage.js")>()),
   gcsUploadSessionFromDisk: vi.fn(async () => false),
@@ -35,6 +35,8 @@ beforeAll(async () => {
   process.env["XYNE_CLAW_DATA_DIR"] = root;
   process.env["SESSION_ARCHIVE_RETRY_ATTEMPTS"] = "1";
   process.env["SESSION_ARCHIVE_RETRY_BACKOFF_MS"] = "0";
+  // Not this machine's disk: over the mark, a sweep takes fresh sessions too.
+  process.env["SESSION_DISK_HIGH_WATER_PCT"] = "101";
   store = await import("../src/session-store.js");
 });
 
@@ -93,6 +95,39 @@ describe("cleanupSessions disposal guards", () => {
       await store.cleanupSessions();
       expect(await exists(dir)).toBe(true);
     } finally {
+      await purgeSessions();
+    }
+  });
+
+  it("keeps the loop watchdog's captures, deletes those in its former folder, and archives neither", async () => {
+    const { gcsUploadSessionFromDisk } = await import("../src/storage.js");
+    const upload = vi.mocked(gcsUploadSessionFromDisk).mockClear();
+    const capture = "2026-01-01T00-00-00-000Z-stall.report.json";
+    const captures = await makeSessionDir(".loop-watchdog", 0);
+    await writeFile(path.join(captures, capture), "{}");
+    await utimes(captures, new Date(0), new Date(0));
+    const former = await makeSessionDir("loop-watchdog", 0);
+    await rm(path.join(former, "marker.txt"));
+    await writeFile(path.join(former, capture), "{}");
+    try {
+      await store.cleanupSessions();
+      expect([await exists(path.join(captures, capture)), await exists(path.join(former, capture))]).toEqual([true, false]);
+      expect(upload).not.toHaveBeenCalled();
+
+      // A session of that name keeps its own files, and is saved without the captures.
+      await makeSessionDir("loop-watchdog", 0);
+      await writeFile(path.join(former, capture), "{}");
+      await writeFile(path.join(await makeSessionDir("loop-watchdog_agent", 0), capture), "{}");
+      upload.mockResolvedValue(true);
+      await store.archiveSessionToGcs("loop-watchdog_agent");
+      expect(upload.mock.calls.map(([id, files]) => [id, files.map((f) => f.path)])).toEqual([
+        ["loop-watchdog_agent", ["marker.txt"]],
+        ["loop-watchdog", ["marker.txt"]],
+      ]);
+      await store.cleanupSessions();
+      expect([await exists(path.join(former, "marker.txt")), await exists(path.join(former, capture))]).toEqual([true, false]);
+    } finally {
+      upload.mockResolvedValue(false);
       await purgeSessions();
     }
   });
