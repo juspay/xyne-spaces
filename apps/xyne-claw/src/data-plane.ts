@@ -237,6 +237,9 @@ export function requireRun(): DataPlaneRun {
 const b64url = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+/** A body's hash (`bh`) as the data plane reads it (plane/runs.rs body_hash). */
+const bodyHash = (body: string) => createHash("sha256").update(body).digest("base64url");
+
 function proof(runId: string, path: string, body: string): string {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: "ES256", typ: PROOF_TYP };
@@ -244,7 +247,7 @@ function proof(runId: string, path: string, body: string): string {
     run: runId,
     htm: "POST",
     htu: path,
-    bh: createHash("sha256").update(body).digest("base64url"),
+    bh: bodyHash(body),
     iat: now,
     exp: now + PROOF_LIFETIME_SECONDS,
     jti: randomUUID(),
@@ -253,11 +256,11 @@ function proof(runId: string, path: string, body: string): string {
   return `${input}.${b64url(sign("sha256", Buffer.from(input), { key: POD_KEY.privateKey, dsaEncoding: "ieee-p1363" }))}`;
 }
 
-/** The data plane's headers for a call as the runtime, for `run` when given (with its proof). */
+/** The data plane's headers for a call as the runtime: `run`'s proof names the body, else (the claim) the assertion does. */
 function dataPlaneHeaders(path: string, body: string, run: DataPlaneRun | undefined): Record<string, string> {
   return {
     "content-type": "application/json",
-    ...serviceAuthHeaders("POST", path, { aud: "xyne-claw-data-plane" }),
+    ...serviceAuthHeaders("POST", path, { aud: "xyne-claw-data-plane", ...(run ? {} : { bodyHash: bodyHash(body) }) }),
     ...(run ? { [PROOF_HEADER]: proof(run.runId, path, body) } : {}),
   };
 }

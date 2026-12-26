@@ -137,6 +137,7 @@ describe("boundChallenge", () => {
   });
 
   it("matches the data plane's for a passkey added, removed or reset, and a delegation", async () => {
+    expect(await boundChallenge("org-address", ["org-1", "mcp-connector-approve", "acme https://mcp.acme.example"], "nonce-10")).toBe("XM5QqQ1x0IBP89TqEUEcetkWR5iu_DiEluW6YkzYj3c");
     expect(await boundChallenge("add-passkey", ["ab".repeat(32)], "nonce-6")).toBe("3XZkFS1fKzT8nCVIb5FrupJOjW8FPhV6j3G8tYK4V3c");
     expect(await boundChallenge("remove-passkey", ["cred-1"], "nonce-7")).toBe("1HosrOR2wNgddpN5iuk-aH17S6m_CNr8DqRJEaOQ9NY");
     expect(await boundChallenge("passkeys-reset", ["org-1", "claw-user-2"], "nonce-8")).toBe("NBGWb9UiKvQCcXCl0eiZNO98Uc1ZbsE8eCjjfy8JKa8");

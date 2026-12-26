@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/Input';
 import Tooltip from '@/components/ui/Tooltip';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { clawErrorText } from '@/services/claw/clawRequest';
+import { clawAdminActionErrorText } from '@/services/claw/clawDevice';
 import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
 import {
   approveAgentRequest,
@@ -433,7 +434,7 @@ export function RequestsTab({
       toast.success('Connector published');
       refreshMcp();
     },
-    onError: error => toast.error(clawErrorText(error, 'Approve failed')),
+    onError: error => toast.error(clawAdminActionErrorText(error, 'Approve failed')),
   });
 
   const rejectMcp = useMutation({

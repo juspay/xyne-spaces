@@ -41,7 +41,7 @@ import { apiInstance } from '../clients/apiClient';
 import { queryClient } from '../clients/queryClient';
 import { authActor } from '../../machines/authMachine';
 import { logger, Event as LogEvent } from '../../utils/logger';
-import { CLAW_API_BASE, clawApiRequest } from './clawRequest';
+import { CLAW_API_BASE, clawApiRequest, clawErrorText } from './clawRequest';
 
 /** Spaces' vouch for the user's first passkey (asked of Spaces itself; claw-auth only carries it). */
 async function spacesVouch(challenge: string, passkey: string): Promise<string> {
@@ -509,8 +509,7 @@ export async function setClawConnectionDelegation(
 export type ClawAdminAction =
   | 'mcp-connector-on'
   | 'mcp-connector-off'
-  | 'mcp-connector-revoke'
-  | 'mcp-connector-approve';
+  | 'mcp-connector-revoke';
 
 /**
  * The `x-claw-admin-passkey` header for one admin action on one target: asks for the admin's
@@ -526,6 +525,20 @@ export async function clawAdminPasskeyHeaders(
   return { 'x-claw-admin-passkey': proof };
 }
 
+/**
+ * The same header for approving where a connector of `orgId` goes (`target`: connectorApprovalTarget):
+ * the passkey approves it for that org.
+ */
+export async function clawConnectorAddressPasskeyHeaders(
+  orgId: string,
+  target: string,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<Record<string, string>> {
+  const proof = await devices.connectorAddressPasskey(passkeyUser(user), orgId, target);
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
+  return { 'x-claw-admin-passkey': proof };
+}
+
 /* eslint-disable @typescript-eslint/naming-convention -- keyed by claw-auth's reason codes */
 const PROOF_ERROR_TEXT: Record<string, string> = {
   'device-signature-required': "Approve in Spaces from a browser you've approved.",
@@ -536,6 +549,7 @@ const PROOF_ERROR_TEXT: Record<string, string> = {
   'passkey-cancelled': 'Passkey prompt cancelled.',
   'passkeys-unsupported': 'This needs a browser with passkeys, not the desktop app.',
   'no-passkey': 'Add a passkey in Settings → Devices first.',
+  'challenge-not-bound': 'This changed since you opened it. Reload the page and review it again.',
 };
 /* eslint-enable @typescript-eslint/naming-convention */
 
@@ -545,4 +559,11 @@ const PROOF_ERROR_TEXT: Record<string, string> = {
  */
 export function clawProofErrorText(reason: unknown): string | null {
   return typeof reason === 'string' ? (PROOF_ERROR_TEXT[reason.trim()] ?? null) : null;
+}
+
+/** A passkey refusal or cancel in plain words, else the usual claw error copy. */
+export function clawAdminActionErrorText(error: unknown, fallback: string): string {
+  const reason =
+    error instanceof Error ? ('reason' in error ? String(error.reason) : error.message) : '';
+  return clawProofErrorText(reason) ?? clawErrorText(error, fallback);
 }
