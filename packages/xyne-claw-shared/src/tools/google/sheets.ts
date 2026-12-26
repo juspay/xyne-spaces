@@ -3,6 +3,7 @@
  * Requires scope: https://www.googleapis.com/auth/spreadsheets
  */
 
+import { idSegment, nameSegment } from "../../mcp/url-path.js";
 import { googleFetch } from "./oauth.js";
 
 const BASE = "https://sheets.googleapis.com/v4/spreadsheets";
@@ -70,7 +71,7 @@ export async function updateValues(
   if (!range.trim()) throw new Error("range is required");
   validateSheetValues(values);
   await googleFetch(
-    `${BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`,
+    `${BASE}/${idSegment("spreadsheetId", spreadsheetId)}/values/${nameSegment("range", range)}?valueInputOption=USER_ENTERED`,
     token,
     { method: "PUT", body: JSON.stringify({ values }) },
   );
@@ -87,7 +88,7 @@ export async function appendValues(
   if (!range.trim()) throw new Error("range is required");
   validateSheetValues(values);
   await googleFetch(
-    `${BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+    `${BASE}/${idSegment("spreadsheetId", spreadsheetId)}/values/${nameSegment("range", range)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
     token,
     { method: "POST", body: JSON.stringify({ values }) },
   );

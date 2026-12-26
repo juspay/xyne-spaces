@@ -2,6 +2,7 @@
  * Microsoft To Do Tasks API helpers (via Microsoft Graph).
  */
 
+import { idSegment } from "../../mcp/url-path.js";
 import { microsoftFetch } from "./oauth.js";
 
 const BASE = "https://graph.microsoft.com/v1.0/me/todo";
@@ -24,12 +25,6 @@ interface TodoTask {
   completedDateTime?: { dateTime: string; timeZone: string };
   createdDateTime: string;
   lastModifiedDateTime: string;
-}
-
-function validateId(id: string, name: string) {
-  if (!id || id.trim().length === 0) {
-    throw new Error(`${name} must not be empty`);
-  }
 }
 
 function formatTask(t: TodoTask): string {
@@ -70,14 +65,13 @@ export async function listTasks(
   showCompleted: boolean,
   maxResults: number,
 ): Promise<string> {
-  validateId(taskListId, "taskListId");
   let query = `$top=${maxResults}&$orderby=${encodeURIComponent("createdDateTime desc")}`;
   if (!showCompleted) {
     query += `&$filter=${encodeURIComponent("status ne 'completed'")}`;
   }
 
   const result = (await microsoftFetch(
-    `${BASE}/lists/${encodeURIComponent(taskListId)}/tasks?${query}`,
+    `${BASE}/lists/${idSegment("taskListId", taskListId)}/tasks?${query}`,
     token,
   )) as { value: TodoTask[] };
 
@@ -97,7 +91,6 @@ export async function createTask(
   dueDate?: string,
   importance?: string,
 ): Promise<string> {
-  validateId(taskListId, "taskListId");
   const body: Record<string, unknown> = { title };
   if (notes) body["body"] = { content: notes, contentType: "text" };
   if (dueDate) {
@@ -108,7 +101,7 @@ export async function createTask(
   }
 
   const task = (await microsoftFetch(
-    `${BASE}/lists/${encodeURIComponent(taskListId)}/tasks`,
+    `${BASE}/lists/${idSegment("taskListId", taskListId)}/tasks`,
     token,
     { method: "POST", body: JSON.stringify(body) },
   )) as TodoTask;
@@ -123,14 +116,12 @@ export async function updateTaskStatus(
   taskId: string,
   completed: boolean,
 ): Promise<string> {
-  validateId(taskListId, "taskListId");
-  validateId(taskId, "taskId");
   const body = completed
     ? { status: "completed" }
     : { status: "notStarted" };
 
   const task = (await microsoftFetch(
-    `${BASE}/lists/${encodeURIComponent(taskListId)}/tasks/${encodeURIComponent(taskId)}`,
+    `${BASE}/lists/${idSegment("taskListId", taskListId)}/tasks/${idSegment("taskId", taskId)}`,
     token,
     { method: "PATCH", body: JSON.stringify(body) },
   )) as TodoTask;
@@ -144,10 +135,8 @@ export async function deleteTask(
   taskListId: string,
   taskId: string,
 ): Promise<string> {
-  validateId(taskListId, "taskListId");
-  validateId(taskId, "taskId");
   await microsoftFetch(
-    `${BASE}/lists/${encodeURIComponent(taskListId)}/tasks/${encodeURIComponent(taskId)}`,
+    `${BASE}/lists/${idSegment("taskListId", taskListId)}/tasks/${idSegment("taskId", taskId)}`,
     token,
     { method: "DELETE" },
   );

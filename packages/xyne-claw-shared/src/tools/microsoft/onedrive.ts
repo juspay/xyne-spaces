@@ -4,6 +4,7 @@
 
 import { inflateRawSync } from "zlib";
 import { PDFParse } from "pdf-parse";
+import { idSegment, nameSegment } from "../../mcp/url-path.js";
 import { microsoftFetch } from "./oauth.js";
 
 import { createLogger } from "../../logger.js";
@@ -165,7 +166,7 @@ export async function searchFiles(
     // The Graph API blocks '*' in search queries, so we list the root directory instead
     url = `${BASE}/root/children?$top=${maxResults}&$select=id,name,size,webUrl,file,folder,lastModifiedDateTime,createdBy`;
   } else {
-    url = `${BASE}/root/search(q='${encodeURIComponent(query)}')?$top=${maxResults}&$select=id,name,size,webUrl,file,folder,lastModifiedDateTime,createdBy`;
+    url = `${BASE}/root/search(q='${encodeURIComponent(query.replace(/'/g, "''"))}')?$top=${maxResults}&$select=id,name,size,webUrl,file,folder,lastModifiedDateTime,createdBy`;
   }
 
   const result = (await microsoftFetch(url, token)) as SearchResponse;
@@ -187,9 +188,9 @@ export async function readFile(
 
   let itemUrl: string;
   if (ref.type === "id") {
-    itemUrl = `${BASE}/items/${encodeURIComponent(ref.value)}`;
+    itemUrl = `${BASE}/items/${idSegment("fileId", ref.value)}`;
   } else if (ref.type === "path") {
-    itemUrl = `${BASE}/root:${encodeURI(ref.value)}`;
+    itemUrl = `${BASE}/root:/${ref.value.split("/").filter(Boolean).map((name) => nameSegment("path", name)).join("/")}`;
   } else {
     // For share links, use the shares API
     const encodedUrl = Buffer.from(ref.value).toString("base64")
@@ -219,7 +220,7 @@ export async function readFile(
       log.error(`[onedrive] downloadUrl fetch failed: ${response.status}`);
     }
     // Fallback to /content endpoint
-    const response = await providerFetch(`${itemUrl}/content`, MICROSOFT_HOSTS, {
+    const response = await providerFetch(`${itemUrl}${ref.type === "path" ? ":" : ""}/content`, MICROSOFT_HOSTS, {
       headers: { Authorization: `Bearer ${token}` },
     }, { followRedirects: true });
     if (response.ok) return Buffer.from(await response.arrayBuffer());

@@ -3,6 +3,7 @@
  * Requires scope: https://www.googleapis.com/auth/presentations
  */
 
+import { idSegment } from "../../mcp/url-path.js";
 import { googleFetch } from "./oauth.js";
 
 const BASE = "https://slides.googleapis.com/v1";
@@ -61,7 +62,7 @@ export async function addSlide(
   if (title) requests.push({ insertText: { objectId: titleId, text: title } });
   if (body) requests.push({ insertText: { objectId: bodyId, text: body } });
 
-  await googleFetch(`${BASE}/presentations/${encodeURIComponent(presentationId)}:batchUpdate`, token, {
+  await googleFetch(`${BASE}/presentations/${idSegment("presentationId", presentationId)}:batchUpdate`, token, {
     method: "POST",
     body: JSON.stringify({ requests }),
   });

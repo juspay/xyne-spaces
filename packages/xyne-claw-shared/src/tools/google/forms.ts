@@ -3,6 +3,7 @@
  * Requires scope: https://www.googleapis.com/auth/forms.body
  */
 
+import { idSegment } from "../../mcp/url-path.js";
 import { googleFetch } from "./oauth.js";
 
 const BASE = "https://forms.googleapis.com/v1";
@@ -118,13 +119,13 @@ export async function createForm(
     const requests = questions.map((q, idx) => ({
       createItem: { item: buildQuestionItem(q), location: { index: idx } },
     }));
-    await googleFetch(`${BASE}/forms/${encodeURIComponent(created.formId)}:batchUpdate`, token, {
+    await googleFetch(`${BASE}/forms/${idSegment("formId", created.formId)}:batchUpdate`, token, {
       method: "POST",
       body: JSON.stringify({ requests }),
     });
   }
 
-  const full = (await googleFetch(`${BASE}/forms/${encodeURIComponent(created.formId)}`, token)) as FormResponse;
+  const full = (await googleFetch(`${BASE}/forms/${idSegment("formId", created.formId)}`, token)) as FormResponse;
   const editorUrl = `https://docs.google.com/forms/d/${created.formId}/edit`;
   return [
     `Form created: ${title}`,
@@ -146,12 +147,12 @@ export async function addQuestionsToForm(
   if (questions.length > MAX_FORM_QUESTIONS_PER_REQUEST) {
     throw new Error(`Too many questions. Max ${MAX_FORM_QUESTIONS_PER_REQUEST} per request.`);
   }
-  const existing = (await googleFetch(`${BASE}/forms/${encodeURIComponent(formId)}`, token)) as FormResponse;
+  const existing = (await googleFetch(`${BASE}/forms/${idSegment("formId", formId)}`, token)) as FormResponse;
   const startIdx = (existing.items ?? []).length;
   const requests = questions.map((q, i) => ({
     createItem: { item: buildQuestionItem(q), location: { index: startIdx + i } },
   }));
-  await googleFetch(`${BASE}/forms/${encodeURIComponent(formId)}:batchUpdate`, token, {
+  await googleFetch(`${BASE}/forms/${idSegment("formId", formId)}:batchUpdate`, token, {
     method: "POST",
     body: JSON.stringify({ requests }),
   });
@@ -220,7 +221,7 @@ function formatFormItem(it: FormItem, index: number): string {
 /** Read a form: title + description + typed questions/options + responder URL. */
 export async function getForm(token: string, formId: string): Promise<string> {
   if (!formId.trim()) throw new Error("formId is required");
-  const form = (await googleFetch(`${BASE}/forms/${encodeURIComponent(formId)}`, token)) as FormResponse;
+  const form = (await googleFetch(`${BASE}/forms/${idSegment("formId", formId)}`, token)) as FormResponse;
   const items = (form.items ?? []).map((it, i) => formatFormItem(it, i));
   const out = [
     `Form: ${form.info?.title ?? "(untitled)"}`,

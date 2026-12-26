@@ -3,6 +3,7 @@
  */
 
 import { PDFParse } from "pdf-parse";
+import { idSegment, nameSegment } from "../../mcp/url-path.js";
 import { googleFetch } from "./oauth.js";
 import { type CitedText, inlineCitationToken, externalCitation, driveFileUrl } from "./citations.js";
 import { xlsxToText } from "./office.js";
@@ -100,7 +101,7 @@ async function readSpreadsheet(
 ): Promise<{ text: string; mime: string }> {
   // 1) List tabs.
   const sheetsData = (await googleFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${fileId}?includeGridData=false`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${idSegment("fileId", fileId)}?includeGridData=false`,
     token,
   )) as { sheets?: Array<{ properties: { sheetId: number; title: string } }> };
   const allSheets = sheetsData.sheets ?? [];
@@ -136,7 +137,7 @@ async function readSpreadsheet(
     const title = sheet.properties.title;
     const a1 = opts.range && opts.range.trim() ? `'${title}'!${opts.range.trim()}` : `'${title}'`;
     const valuesData = (await googleFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${fileId}/values/${encodeURIComponent(a1)}?majorDimension=ROWS`,
+      `https://sheets.googleapis.com/v4/spreadsheets/${idSegment("fileId", fileId)}/values/${nameSegment("range", a1)}?majorDimension=ROWS`,
       token,
     )) as { values?: unknown[][] };
     let rows = coerceRows(valuesData.values ?? []);
@@ -159,7 +160,7 @@ async function readSpreadsheet(
 
 async function getFileMetadata(token: string, fileId: string): Promise<DriveFile> {
   return (await googleFetch(
-    `${BASE}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size`,
+    `${BASE}/files/${idSegment("fileId", fileId)}?fields=id,name,mimeType,size`,
     token,
   )) as DriveFile;
 }
@@ -197,7 +198,7 @@ export async function readDriveFile(
 
       // Fallback: download the raw xlsx and parse it locally.
       try {
-        const dlUrl = `${BASE}/files/${encodeURIComponent(fileId)}?alt=media`;
+        const dlUrl = `${BASE}/files/${idSegment("fileId", fileId)}?alt=media`;
         const dlResponse = await providerFetch(dlUrl, GOOGLE_HOSTS, { headers: { Authorization: `Bearer ${token}` } }, { followRedirects: true });
         if (dlResponse.ok) {
           const buffer = Buffer.from(await dlResponse.arrayBuffer());
@@ -217,9 +218,9 @@ export async function readDriveFile(
     // Docs / other exportable Workspace files
     let exportUrl: string;
     if (detectedType === "application/vnd.google-apps.document" || effectiveMime.includes("wordprocessing")) {
-      exportUrl = `https://docs.google.com/document/d/${fileId}/export?format=txt`;
+      exportUrl = `https://docs.google.com/document/d/${idSegment("fileId", fileId)}/export?format=txt`;
     } else {
-      exportUrl = `${BASE}/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(exportInfo.mime)}`;
+      exportUrl = `${BASE}/files/${idSegment("fileId", fileId)}/export?mimeType=${encodeURIComponent(exportInfo.mime)}`;
     }
 
     const response = await providerFetch(exportUrl, GOOGLE_HOSTS, {
@@ -237,7 +238,7 @@ export async function readDriveFile(
   }
 
   // Regular file — download content
-  const url = `${BASE}/files/${encodeURIComponent(fileId)}?alt=media`;
+  const url = `${BASE}/files/${idSegment("fileId", fileId)}?alt=media`;
   const response = await providerFetch(url, GOOGLE_HOSTS, {
     headers: { Authorization: `Bearer ${token}` },
   }, { followRedirects: true });
@@ -412,7 +413,7 @@ export async function shareDriveFile(
 ): Promise<string> {
   const body: Record<string, unknown> = { role, type };
   if (emailAddress) body.emailAddress = emailAddress;
-  await googleFetch(`${BASE}/files/${encodeURIComponent(fileId)}/permissions?sendNotificationEmail=false`, token, {
+  await googleFetch(`${BASE}/files/${idSegment("fileId", fileId)}/permissions?sendNotificationEmail=false`, token, {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -441,7 +442,7 @@ export async function updateDriveFileDescription(
   }
   const fileId = resolveDriveFileId(fileUrlOrId);
   const updated = (await googleFetch(
-    `${BASE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,description,webViewLink`,
+    `${BASE}/files/${idSegment("fileId", fileId)}?supportsAllDrives=true&fields=id,name,description,webViewLink`,
     token,
     { method: "PATCH", body: JSON.stringify({ description }) },
   )) as { id: string; name: string; description?: string; webViewLink?: string };
@@ -482,7 +483,7 @@ export async function listDriveFileLabels(token: string, fileUrlOrId: string): P
   const labels: DriveAppliedLabel[] = [];
   let pageToken: string | undefined;
   do {
-    const url = new URL(`${BASE}/files/${encodeURIComponent(fileId)}/listLabels`);
+    const url = new URL(`${BASE}/files/${idSegment("fileId", fileId)}/listLabels`);
     url.searchParams.set("maxResults", "100");
     if (pageToken) url.searchParams.set("pageToken", pageToken);
     const res = (await googleFetch(url.toString(), token)) as { labels?: DriveAppliedLabel[]; nextPageToken?: string };
@@ -566,7 +567,7 @@ export async function listDriveLabelDefinitions(
 /** Get one label definition with its fields and choices (Drive Labels API labels.get). */
 export async function getDriveLabelDefinition(token: string, labelId: string): Promise<string> {
   const id = labelId.trim().replace(/^labels\//, "");
-  const url = new URL(`${LABELS_BASE}/labels/${encodeURIComponent(id)}`);
+  const url = new URL(`${LABELS_BASE}/labels/${idSegment("labelId", id)}`);
   url.searchParams.set("view", "LABEL_VIEW_FULL");
   const label = (await googleFetch(url.toString(), token)) as DriveLabelDefinition;
   const desc = label.properties?.description ? `\nDescription: ${label.properties.description}` : "";
@@ -625,7 +626,7 @@ export async function modifyDriveFileLabels(
 ): Promise<string> {
   const fileId = resolveDriveFileId(fileUrlOrId);
   const body = buildLabelModifications(changes);
-  const res = (await googleFetch(`${BASE}/files/${encodeURIComponent(fileId)}/modifyLabels`, token, {
+  const res = (await googleFetch(`${BASE}/files/${idSegment("fileId", fileId)}/modifyLabels`, token, {
     method: "POST",
     body: JSON.stringify(body),
   })) as { modifiedLabels?: DriveAppliedLabel[] };

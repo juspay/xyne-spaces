@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AppTokenRouteError, appTokenPath, isAppToken, recordedHostOp, runWithSpacesRecord, SpacesApiError, spacesFetch, spacesFetchBuffer, spacesNow } from "./xyne-spaces-client.js";
+import { appFetch, appFetchBuffer, AppTokenRouteError, appTokenPath, isAppToken, recordedHostOp, runWithSpacesRecord, SpacesApiError, spacesFetch, spacesFetchBuffer, spacesNow } from "./xyne-spaces-client.js";
 import { withCallEnv } from "./call-env.js";
 import type { SpacesCall, SpacesNeeds } from "./protocol.js";
 import { callSpacesTool } from "./spaces-tools/servers.js";
@@ -76,6 +76,9 @@ describe("app tokens", () => {
     for (const path of ["/api/automations", "/api/collections/accessible?x=1", "/api/sdlc/claw/links", "/api/auth/me", "/api/users", "/api/automations/claw/agents"]) {
       await expect(spacesFetch(path, undefined, { ...base, token: APP })).rejects.toBeInstanceOf(AppTokenRouteError);
     }
+    for (const path of ["/api/apps/../users", "/api/tickets/claw/%2e%2e/%2e%2e/users"]) {
+      await expect(spacesFetch(path, undefined, { ...base, token: APP })).rejects.toThrow("Not a Spaces route");
+    }
     expect(calls).toHaveLength(0);
   });
 
@@ -84,6 +87,34 @@ describe("app tokens", () => {
     await spacesFetchBuffer("/api/attachments/att-1/download", { ...base, token: APP });
     expect(calls[0]!.url).toBe("http://spaces/api/apps/files/download/att-1");
     expect(calls[0]!.headers["Authorization"]).toBe(`Bearer ${APP}`);
+  });
+
+  it("call app routes only", async () => {
+    const calls = stubFetch();
+    const auth = { ...base, token: APP };
+    await appFetch("/chat/postMessage", { method: "POST", body: "{}" }, auth);
+    expect(calls.map((c) => c.url)).toEqual(["http://spaces/api/apps/chat/postMessage"]);
+    expect((await appFetchBuffer("/files/download/att-1", auth)).buffer.toString()).toBe('{"ok":true}');
+    expect(calls.at(-1)!.url).toBe("http://spaces/api/apps/files/download/att-1");
+    for (const path of ["/channel/../../tickets/t1", "/channel/%2e%2e/%2E%2e/tickets/t1", "/..\\tickets"]) {
+      await expect(appFetch(path, undefined, auth)).rejects.toThrow("Not a Spaces route");
+      await expect(appFetchBuffer(path, auth)).rejects.toThrow("Not a Spaces route");
+    }
+    expect(calls).toHaveLength(2);
+  });
+
+  it("send a path as written, with any credential", async () => {
+    const calls = stubFetch();
+    for (const token of [USER, APP]) {
+      const auth = { ...base, token };
+      for (const id of ["..", ".", "%2e%2E", ".\t."]) {
+        await expect(spacesFetch(`/api/tickets/${id}`, undefined, auth)).rejects.toThrow(/Not a Spaces route/);
+        await expect(spacesFetchBuffer(`/api/attachments/${id}/download`, auth)).rejects.toThrow(/Not a Spaces route/);
+      }
+    }
+    expect(calls).toEqual([]);
+    await spacesFetch("/api/tickets/claw/a..b?next=/../x", undefined, { ...base, token: USER });
+    expect(calls.map((c) => c.url)).toEqual(["http://spaces/api/tickets/claw/a..b?next=/../x"]);
   });
 
   it("do not fall back from a /claw route to its user-only twin", async () => {

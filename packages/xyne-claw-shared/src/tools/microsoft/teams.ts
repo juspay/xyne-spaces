@@ -2,6 +2,7 @@
  * Microsoft Teams API helpers (via Microsoft Graph).
  */
 
+import { idSegment } from "../../mcp/url-path.js";
 import { microsoftFetch } from "./oauth.js";
 
 const BASE = "https://graph.microsoft.com/v1.0";
@@ -40,12 +41,6 @@ function stripHtml(html: string): string {
   return html.replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
 }
 
-function validateId(id: string, name: string) {
-  if (!id || id.trim().length === 0) {
-    throw new Error(`${name} must not be empty`);
-  }
-}
-
 function formatMessage(msg: ChatMessage): string | null {
   // If it's a system event (like a call started), the body content is just "<systemEventMessage/>"
   let body = msg.body.contentType === "html" ? stripHtml(msg.body.content) : msg.body.content;
@@ -81,9 +76,8 @@ export async function listChannels(
   token: string,
   teamId: string,
 ): Promise<string> {
-  validateId(teamId, "teamId");
   const result = (await microsoftFetch(
-    `${BASE}/teams/${encodeURIComponent(teamId)}/channels?$select=id,displayName,description,membershipType`,
+    `${BASE}/teams/${idSegment("teamId", teamId)}/channels?$select=id,displayName,description,membershipType`,
     token,
   )) as { value: Channel[] };
 
@@ -107,10 +101,8 @@ export async function readChannelMessages(
   channelId: string,
   maxResults: number,
 ): Promise<string> {
-  validateId(teamId, "teamId");
-  validateId(channelId, "channelId");
   const result = (await microsoftFetch(
-    `${BASE}/teams/${encodeURIComponent(teamId)}/channels/${encodeURIComponent(channelId)}/messages?$top=${maxResults}`,
+    `${BASE}/teams/${idSegment("teamId", teamId)}/channels/${idSegment("channelId", channelId)}/messages?$top=${maxResults}`,
     token,
   )) as { value: ChatMessage[] };
 
@@ -132,10 +124,8 @@ export async function sendChannelMessage(
   channelId: string,
   content: string,
 ): Promise<string> {
-  validateId(teamId, "teamId");
-  validateId(channelId, "channelId");
   const result = (await microsoftFetch(
-    `${BASE}/teams/${encodeURIComponent(teamId)}/channels/${encodeURIComponent(channelId)}/messages`,
+    `${BASE}/teams/${idSegment("teamId", teamId)}/channels/${idSegment("channelId", channelId)}/messages`,
     token,
     {
       method: "POST",
@@ -180,9 +170,8 @@ export async function readChatMessages(
   chatId: string,
   maxResults: number,
 ): Promise<string> {
-  validateId(chatId, "chatId");
   const result = (await microsoftFetch(
-    `${BASE}/me/chats/${encodeURIComponent(chatId)}/messages?$top=${maxResults}`,
+    `${BASE}/me/chats/${idSegment("chatId", chatId)}/messages?$top=${maxResults}`,
     token,
   )) as { value: ChatMessage[] };
 
@@ -203,9 +192,8 @@ export async function sendChatMessage(
   chatId: string,
   content: string,
 ): Promise<string> {
-  validateId(chatId, "chatId");
   const result = (await microsoftFetch(
-    `${BASE}/me/chats/${encodeURIComponent(chatId)}/messages`,
+    `${BASE}/me/chats/${idSegment("chatId", chatId)}/messages`,
     token,
     {
       method: "POST",

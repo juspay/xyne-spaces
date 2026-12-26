@@ -3,6 +3,7 @@
  */
 
 import { PDFParse } from "pdf-parse";
+import { idSegment } from "../../mcp/url-path.js";
 import { googleFetch } from "./oauth.js";
 import { xlsxToText, docxToText, pptxToText } from "./office.js";
 import { type CitedText, inlineCitationToken, externalCitation, gmailUrl } from "./citations.js";
@@ -188,7 +189,7 @@ export async function searchEmails(
   let idx = 0;
   for (const msg of list.messages.slice(0, maxResults)) {
     const full = (await googleFetch(
-      `${BASE}/messages/${msg.id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date&metadataHeaders=Content-Type`,
+      `${BASE}/messages/${idSegment("messageId", msg.id)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date&metadataHeaders=Content-Type`,
       token,
     )) as GmailMessage;
 
@@ -233,7 +234,7 @@ export async function searchEmails(
 
 export async function readEmail(token: string, messageId: string): Promise<CitedText> {
   const msg = (await googleFetch(
-    `${BASE}/messages/${messageId}?format=full`,
+    `${BASE}/messages/${idSegment("messageId", messageId)}?format=full`,
     token,
   )) as GmailMessage;
 
@@ -320,7 +321,7 @@ export async function getAttachment(
   mimeType: string,
 ): Promise<{ text: string; dataUrl?: string; mime: string }> {
   const data = (await googleFetch(
-    `${BASE}/messages/${messageId}/attachments/${attachmentId}`,
+    `${BASE}/messages/${idSegment("messageId", messageId)}/attachments/${idSegment("attachmentId", attachmentId)}`,
     token,
   )) as { data: string; size: number };
 
@@ -422,8 +423,10 @@ export async function trashEmails(
   messageIds: string[],
 ): Promise<string> {
   if (messageIds.length === 0) return "No message IDs provided.";
+  // Every id is checked before the first call.
+  const ids = messageIds.map((id) => idSegment("messageId", id));
   await Promise.all(
-    messageIds.map((id) => googleFetch(`${BASE}/messages/${id}/trash`, token, { method: "POST" })),
+    ids.map((id) => googleFetch(`${BASE}/messages/${id}/trash`, token, { method: "POST" })),
   );
   return `${messageIds.length} email(s) moved to trash.`;
 }
@@ -439,7 +442,7 @@ async function modifyMessage(
   messageId: string,
   mod: LabelModification,
 ): Promise<void> {
-  await googleFetch(`${BASE}/messages/${messageId}/modify`, token, {
+  await googleFetch(`${BASE}/messages/${idSegment("messageId", messageId)}/modify`, token, {
     method: "POST",
     body: JSON.stringify(mod),
   });
@@ -509,8 +512,10 @@ export async function untrashEmails(
   messageIds: string[],
 ): Promise<string> {
   if (messageIds.length === 0) return "No message IDs provided.";
+  // Every id is checked before the first call.
+  const ids = messageIds.map((id) => idSegment("messageId", id));
   await Promise.all(
-    messageIds.map((id) => googleFetch(`${BASE}/messages/${id}/untrash`, token, { method: "POST" })),
+    ids.map((id) => googleFetch(`${BASE}/messages/${id}/untrash`, token, { method: "POST" })),
   );
   return `${messageIds.length} email(s) restored from trash.`;
 }

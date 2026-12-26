@@ -18,6 +18,7 @@ import { bodyHash } from "./protocol.js";
 import { SPACES_LANE_HEADER } from "./spaces-transit-lane.js";
 import { errMsg } from "./errors.js";
 import { configuredFetch } from "./safe-fetch.js";
+import { hasDotSegment } from "./url-path.js";
 
 /** Attachments come back whole; a cap well above Spaces' upload limit. */
 const MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024;
@@ -225,7 +226,7 @@ export function appTokenPath(path: string): string {
     }
   }
   const route = p.split("?")[0] ?? p;
-  if (!APP_ROUTE_MOUNTS.some((m) => route === m || route.startsWith(`${m}/`))) throw new AppTokenRouteError(path);
+  if (hasDotSegment(p) || !APP_ROUTE_MOUNTS.some((m) => route === m || route.startsWith(`${m}/`))) throw new AppTokenRouteError(path);
   return p;
 }
 
@@ -584,6 +585,11 @@ export function currentUserId(): string {
   return extractUserIdFromToken(callEnv("XYNE_SPACES_TOKEN") ?? "");
 }
 
+/** The path is sent as written: an id of `.` or `..` in it would name another route. */
+function checkPath(path: string): void {
+  if (hasDotSegment(path)) throw new Error("Not a Spaces route: a part of the path is `.` or `..`.");
+}
+
 export async function spacesFetch(
   path: string,
   init?: RequestInit,
@@ -591,6 +597,7 @@ export async function spacesFetch(
   /** sessionFallback false: a typed read route, which no `/claw`-less session route answers in the same shape. */
   opts: { sessionFallback?: boolean } = {},
 ): Promise<unknown> {
+  checkPath(path);
   const baseUrl = resolveBaseUrl(auth?.baseUrl);
   if (!baseUrl) {
     throw new Error("Spaces base URL is not configured. Set SPACES_BACKEND_URL (preferred) or XYNE_SPACES_URL.");
@@ -698,6 +705,7 @@ export async function spacesFetchBuffer(
   path: string,
   auth?: SpacesAuthContext,
 ): Promise<{ buffer: Buffer; contentType: string }> {
+  checkPath(path);
   const baseUrl = resolveBaseUrl(auth?.baseUrl);
   if (!baseUrl) throw new Error("Spaces base URL not configured");
   const resolved = resolveSpacesAuth(auth);
@@ -742,6 +750,7 @@ export async function appFetch(path: string, init?: RequestInit, auth?: SpacesAu
   if (!baseUrl) throw new Error("Spaces base URL is not configured.");
   if (!token) throw new Error("Spaces app token is missing for this request.");
 
+  checkPath(path);
   const url = `${baseUrl}/api/apps${path}`;
   return recordedSpacesRequest({
     method: (init?.method ?? "GET").toUpperCase(),
@@ -777,6 +786,7 @@ export async function appFetchBuffer(
   if (!baseUrl) throw new Error("Spaces base URL is not configured.");
   if (!token) throw new Error("Spaces app token is missing for this request.");
 
+  checkPath(path);
   const url = `${baseUrl}/api/apps${path}`;
   const response = await configuredFetch(url, {
     headers: { Authorization: `Bearer ${token}` },
