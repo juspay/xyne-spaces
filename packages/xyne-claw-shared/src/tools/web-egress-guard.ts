@@ -303,8 +303,13 @@ export async function checkWebEgress(input: {
   parsed?: URL | undefined;
   judge?: WebEgressJudge | undefined;
   config?: WebEgressConfig | undefined;
+  maxUrlChars?: number | undefined;
+  /** For a URL: what the patterns read in its place. Jev still reads the URL. */
+  patternsRead?: URL | undefined;
+  /** The reason to give for a finding, or null for the usual one. */
+  refusal?: ((finding: WebEgressFinding) => string | null) | undefined;
 }): Promise<string | null> {
-  const { kind } = input;
+  const { kind, maxUrlChars = MAX_URL_CHARS } = input;
   const config = input.config ?? webEgressConfig();
   const texts = input.texts.filter((t) => t.trim().length > 0);
   const parsed = kind === "url" && texts[0] ? (input.parsed ?? parseUrl(texts[0])) : null;
@@ -314,12 +319,13 @@ export async function checkWebEgress(input: {
   const toJudge: string[] = [];
   const queries: string[] = [];
   for (const text of texts) {
-    if (kind === "url" && text.length > MAX_URL_CHARS) {
+    if (kind === "url" && text.length > maxUrlChars) {
       log.warn(`BLOCK kind=url${site} rule=url-length chars=${text.length}`);
-      return `URL is ${text.length} chars (limit ${MAX_URL_CHARS}). Very long URLs are a common data-exfiltration pattern.`;
+      return `URL is ${text.length} chars (limit ${maxUrlChars}). Very long URLs are a common data-exfiltration pattern.`;
     }
     const url = kind === "url" ? (text === texts[0] ? parsed : parseUrl(text)) : null;
-    finding = url ? findSensitiveUrl(text, url, config.privateTerms) : findSensitiveText(text, kind, config.privateTerms);
+    const read = url && input.patternsRead;
+    finding = url ? findSensitiveUrl(read?.href ?? text, read ?? url, config.privateTerms) : findSensitiveText(text, kind, config.privateTerms);
     if (finding) break;
     // A bare origin carries nothing worth a model call.
     if (!url || url.pathname.length > 1 || url.search.length > 1 || url.hash.length > 1) toJudge.push(text);
@@ -336,7 +342,7 @@ export async function checkWebEgress(input: {
   if (!finding) return null;
 
   log.warn(`BLOCK kind=${kind}${site} category="${finding.category}" rule="${finding.rule}"`);
-  return refusal(kind, finding);
+  return input.refusal?.(finding) ?? refusal(kind, finding);
 }
 
 /**

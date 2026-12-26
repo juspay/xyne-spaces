@@ -90,7 +90,7 @@ async function readBodyCapped(response: Response, maxBytes: number): Promise<{ t
  * Why a URL may not be fetched, or null. For the URL the model gave and for every redirect hop:
  * a hop could carry what the first URL couldn't.
  */
-export async function refused(url: string): Promise<string | null> {
+async function refused(url: string): Promise<string | null> {
   if (!url.startsWith("http://") && !url.startsWith("https://")) {
     return "Error: URL must start with http:// or https://";
   }

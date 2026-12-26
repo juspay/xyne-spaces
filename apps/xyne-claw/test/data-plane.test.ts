@@ -197,7 +197,8 @@ describe("an address a browser tool opens", () => {
   it.each(["page-navigate", "open-url", "sandbox-pw-navigate"])("is judged at the data plane before %s opens it", async (slug) => {
     // The direct xor key is for searches, not for this.
     vi.stubEnv("XYNE_COLLEAGUE_CALL_XOR_API_KEY", "unused");
-    const url = `https://example.com/${slug}/salary`;
+    // The whole address is judged, to its end.
+    const url = `https://example.com/${slug}?from=${"1.".repeat(4_000)}&about=salary`;
     try {
       await dp.withDataPlaneRun("sess-browser", "tok", async () => {
         const { loadCustomTools } = await import("../src/custom-tools.js");

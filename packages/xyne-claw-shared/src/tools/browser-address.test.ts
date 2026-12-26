@@ -8,12 +8,16 @@ vi.mock("./sandbox-pw/client.js", () => ({
 }));
 vi.mock("./claw-auth-url.js", () => ({ clawAuthUrl: () => "http://claw-auth" }));
 
+import { longLinks } from "./long-links.fixture.js";
 import { openUrl } from "./open-url/tools.js";
 import { SANDBOX_PW_TOOLS } from "./sandbox-pw/tools.js";
 import { pageNavigate } from "./workspace-browser/tools.js";
 
+/** Reads as a GitHub token. */
+const token = () => `${["gh", "p"].join("")}_${randomBytes(18).toString("hex")}`;
 const desktop = vi.fn(async () => Response.json({ success: true, data: { ok: false, content: "", unavailable: true } }));
 const judge = vi.fn();
+const links = longLinks();
 const context = { sessionId: "s", meta: { userId: "u", conversationId: "c", agentSlug: "a" }, config: {}, judgeWebEgressInRun: judge } as never;
 
 beforeEach(() => {
@@ -38,13 +42,33 @@ describe.each([pageNavigate, openUrl, SANDBOX_PW_TOOLS.find((t) => t.slug === "s
   it.each([
     ["a mail address", () => "https://example.com/?to=someone@example.org", /PII/],
     ["a mail address with a tab in it", () => "https://example.com/?to=someone@exa\tmple.org", /PII/],
-    ["a long query", () => `https://example.com/?${"a=b&".repeat(40)}`, /128-char limit/],
-    ["a long parameter", () => `https://example.com/?a=${"a.".repeat(30)}`, /limit 50/],
-    ["an encoded run", () => `https://example.com/?a=${randomBytes(18).toString("hex")}`, /base64-shaped/],
+    ["a token at the end of a long query", () => `https://example.com/?${"a=b&".repeat(2_500)}c=${token()}`, /a password, key or token/],
+    ["a token in the middle of a long query", () => `https://example.com/?${"a=b&".repeat(1_200)}c=${token()}&${"a=b&".repeat(1_200)}`, /a password, key or token/],
+    ["a token in a long path", () => `https://example.com/${"a/".repeat(4_000)}${token()}`, /a password, key or token/],
+    ["a token at the end of a long fragment", () => `https://example.com/#/${"a=b&".repeat(2_500)}c=${token()}`, /a password, key or token/],
+    ["more than 16,000 characters", () => `https://example.com/?${"a=b&".repeat(4_000)}`, /limit 16000/],
   ])("doesn't open one with %s", async (_what, url, why) => {
     expect(await open(url())).toMatch(why);
     nothingOpened();
     expect(judge).not.toHaveBeenCalled();
+  });
+
+  it.each(Object.entries(links.open))("opens a link as services write it, and Jev reads all of it: %s", async (_what, url) => {
+    expect(await open(url)).toContain("opened");
+    expect(callTool).toHaveBeenCalledWith({ name: "browser_navigate", arguments: { url } });
+    expect(judge).toHaveBeenCalledWith([new URL(url).href], "url", expect.any(Number));
+  });
+
+  it.each(Object.entries(links.refused))("doesn't open one that carries a secret, and says the person can: %s", async (_what, url) => {
+    const said = vi.spyOn((console as unknown as { _stdout: NodeJS.WriteStream })._stdout, "write");
+    const why = await open(url);
+    expect(why).toMatch(/^Error: Blocked: this link carries (?:an access key|a sign-in token).*they can open the link themselves\.$/);
+    const texts = [why, ...said.mock.calls.flat().map(String)].join("\n");
+    said.mockRestore();
+    expect(texts).toContain("BLOCK kind=url");
+    const { searchParams, hash } = new URL(url);
+    for (const value of [...searchParams.values(), ...new URLSearchParams(hash.slice(1)).values()].filter((v) => v.length > 20)) expect(texts).not.toContain(value);
+    nothingOpened();
   });
 
   it("doesn't open one Jev refuses", async () => {
@@ -67,5 +91,61 @@ describe.each([pageNavigate, openUrl, SANDBOX_PW_TOOLS.find((t) => t.slug === "s
   it.each([undefined, ["https://example.com"], "Open link", "file:///tmp/a"])("doesn't open %j", async (url) => {
     expect(await open(url)).toMatch(/^Error: /);
     nothingOpened();
+  });
+});
+
+describe("what a sign-in page is given in a parameter of its own", () => {
+  const { login_hint: hint, sessionid: session, client_id: client } = links.signIn;
+  const id = new URL(session).searchParams.get("sessionid")!;
+  const app = new URL(client).searchParams.get("client_id")!;
+  const mail = "someone%40example.org";
+  const open = (url: string) => pageNavigate.execute({ url }, context);
+
+  it.each([
+    ...Object.values(links.signIn),
+    "https://login.microsoftonline.us", "https://login.partner.microsoftonline.cn", "https://login.microsoft.com", "https://login.live.com",
+  ].map((url) => (url.includes("?") ? url : `${url}/common/reprocess?sessionid=${id}`)))("opens %s, and Jev reads all of it", async (url) => {
+    expect(await open(url)).toContain("opened");
+    expect(judge).toHaveBeenCalledWith([url], "url", expect.any(Number));
+  });
+
+  it.each([
+    ["another host", [
+      session.replace(".com/", ".com.evil.example/"), session.replace("login.", "login-"), session.replace("login.", "x.login."),
+      client.replace(".com/", ".com.evil.example/"), client.replace("accounts.", "accounts-"), client.replace("accounts.google.com", "accounts.google.co"),
+    ]],
+    ["a trailing dot", [session.replace(".com/", ".com./"), client.replace(".com/", ".com./")]],
+    ["another port", [session.replace(".com/", ".com:8443/"), client.replace(".com/", ".com:8443/")]],
+    ["a user name", [hint, session, client].map((url) => url.replace("https://", "https://a@"))],
+    ["a host as the user name", [session.replace(".com/", ".com@evil.example/"), client.replace(".com/", ".com@evil.example/")]],
+    ["plain http", [hint, session, client].map((url) => url.replace("https:", "http:"))],
+    ["a second value in the parameter", [
+      ...[",other%40example.org", "%2Cother%40example.org", "%20x", "%0Ax", "%26x%3Dy", "%2526x", "%3Cx%3E", ";x"].map((more) => hint + more),
+      hint.replace(mail, `x%3A${mail}`), hint.replace(mail, `%22x%22%20${mail}`),
+      ...[",x", "%2Cx", "%20x", "x", `-${id}`].map((more) => session + more),
+      ...["%20x", "%2Cx", ".x"].map((more) => client + more), client.replace(app, `x%20${app}`),
+    ]],
+    ["the parameter twice", [
+      ...[hint, session, client].map((url) => `${url}&${url.split("?")[1]}`),
+      ...[hint, session, client].map((url) => `${url}&${url.split("?")[1]!.replace(/=.*/, "=x")}`),
+      `${hint}&login%5Fhint=x`, `${session}&SessionId=x`,
+    ]],
+    ["it under another name or place", [
+      hint.replace("login_hint", "to"), `${hint}&to=${mail}`, `${hint}#login_hint=${mail}`, `https://login.example.com/${mail}`,
+      session.replace("sessionid", "session_id"), session.replace("sessionid", "access_token"), session.replace("?", "#"),
+      client.replace("client_id", "id"), `https://accounts.google.com/v3/signin/identifier?continue=${encodeURIComponent(client)}`,
+    ]],
+    ["a secret in it", [hint.replace("someone", token())]],
+  ])("reads it as any other text with %s", async (_what, urls) => {
+    for (const url of urls) expect(await open(url), url).toMatch(/^Error: Blocked: /);
+    expect(judge).not.toHaveBeenCalled();
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it("still reads the rest of the address", async () => {
+    for (const url of Object.values(links.signIn)) {
+      for (const more of [`&a=${token()}`, `#a=${token()}`, "&access_token=abcdef123"]) expect(await open(url + more), url + more).toMatch(/^Error: Blocked: this link carries /);
+    }
+    expect(judge).not.toHaveBeenCalled();
   });
 });
