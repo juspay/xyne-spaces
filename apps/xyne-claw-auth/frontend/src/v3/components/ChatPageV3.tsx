@@ -3760,6 +3760,7 @@ export interface AppliedManualEdits {
 const DESIGN_INSPECTOR_EVENT = "xyne-design-node-selected";
 const DESIGN_INSPECTOR_MODE_EVENT = "xyne-design-inspector-mode";
 const DESIGN_EDIT_EVENT = "xyne-design-text-edited";
+const DESIGN_EDIT_BEGAN_EVENT = "xyne-design-text-edit-began";
 
 function serializeDesignDocument(document: Document): string {
   const doctype = document.doctype;
@@ -3962,6 +3963,7 @@ function withDesignInspector(html: string): string {
     editingOriginalText = String(element.textContent || '');
     editingOutline = element.style.outline;
     editingOutlineOffset = element.style.outlineOffset;
+    window.parent.postMessage({ type: '${DESIGN_EDIT_BEGAN_EVENT}' }, '*');
     element.setAttribute('contenteditable', 'true');
     element.style.outline = '2px dashed #7657ff';
     element.style.outlineOffset = '2px';
@@ -4371,6 +4373,20 @@ function DesignPreviewPanel({
     if (staleStatusChanged) onManualEditsChange(appliedManualEdits.edits);
   }, [appliedManualEdits, manualEdits, onManualEditsChange]);
 
+  // Select is for the version shown: a send, or another version, turns it off.
+  useEffect(() => setInspecting(false), [sending, activeVersionIndex, versions.length]);
+
+  // The preview's picks and edits count only while the person has Select on. Turning it off finishes
+  // an open text edit, so the end of one that had begun still counts, for a moment.
+  const inspectingRef = useRef(inspecting);
+  inspectingRef.current = inspecting;
+  const editOpen = useRef(false);
+  useEffect(() => {
+    if (inspecting) return;
+    const timer = window.setTimeout(() => (editOpen.current = false), 1000);
+    return () => window.clearTimeout(timer);
+  }, [inspecting]);
+
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.source !== iframeRef.current?.contentWindow) return;
@@ -4379,7 +4395,13 @@ function DesignPreviewPanel({
         setFullscreen(false);
         return;
       }
+      if (event.data?.type === DESIGN_EDIT_BEGAN_EVENT) {
+        editOpen.current = inspectingRef.current;
+        return;
+      }
       if (event.data?.type === DESIGN_EDIT_EVENT) {
+        if (!inspectingRef.current && !editOpen.current) return;
+        editOpen.current = false;
         const edit = event.data.edit as Partial<DesignManualEdit> | null | undefined;
         if (typeof edit?.selector === "string" && typeof edit.oldText === "string" && typeof edit.newText === "string") {
           onManualEditsChange((current) => [
@@ -4389,7 +4411,7 @@ function DesignPreviewPanel({
         }
         return;
       }
-      if (event.data?.type !== DESIGN_INSPECTOR_EVENT) return;
+      if (event.data?.type !== DESIGN_INSPECTOR_EVENT || !inspectingRef.current) return;
       const candidate = normalizeDesignNodeSelection(event.data.selection);
       if (candidate) onSelectionChange(candidate);
     };
@@ -5950,15 +5972,6 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
           { type: "text/html" },
         )
       : null;
-    const designCompatibilityInstruction = designSelectionSnapshot
-      ? [
-          DESIGN_STUDIO_COMPAT_INSTRUCTION,
-          `Selected node fallback — scope=${designSelectionSnapshot.scope}; selector=${designSelectionSnapshot.selector}; ` +
-            `node=${designSelectionSnapshot.tagName}; label=${designSelectionSnapshot.label}; ` +
-            `current styles=${JSON.stringify(designSelectionSnapshot.styles)}. Apply the user's request to that node. ` +
-            "For component or design-system scope, change the shared rule and all matching instances rather than adding one inline override.",
-        ].join("\n\n")
-      : DESIGN_STUDIO_COMPAT_INSTRUCTION;
     const placeholderText =
       text ||
       (hasFiles
@@ -5999,7 +6012,7 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
           attachmentIds: uploadedIds.length > 0 ? uploadedIds : undefined,
           attachedContext: contextSnapshot.length > 0 ? contextSnapshot : undefined,
           ...(mode === "design" ? { studioMode: "design" as const } : {}),
-          ...(mode === "design" ? { additionalInstructions: designCompatibilityInstruction } : {}),
+          ...(mode === "design" ? { additionalInstructions: DESIGN_STUDIO_COMPAT_INSTRUCTION } : {}),
           // A materialized manual-edit upload is the revision base; sending the prior artifact too would duplicate it.
           ...(designArtifactAttachmentId ? { designArtifactAttachmentId } : {}),
           ...(designSelectionSnapshot ? { designSelection: designSelectionSnapshot } : {}),

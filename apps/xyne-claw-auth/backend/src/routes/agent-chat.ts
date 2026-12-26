@@ -1,5 +1,6 @@
 import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
 import { isBotSend } from "../lib/bot-send.js";
+import { designSelectionSection } from "../lib/design-selection.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
@@ -1166,56 +1167,7 @@ router.post(
       return;
     }
 
-    const normalizedDesignSelection = (() => {
-      if (studioMode !== "design" || !designSelection || typeof designSelection !== "object") return null;
-      const value = designSelection as Record<string, unknown>;
-      const scope = value["scope"];
-      const selector = value["selector"];
-      const tagName = value["tagName"];
-      if (
-        (scope !== "element" && scope !== "component" && scope !== "design-system") ||
-        typeof selector !== "string" || !selector.trim() || selector.length > 600 ||
-        typeof tagName !== "string" || !tagName.trim() || tagName.length > 80
-      ) return null;
-      const strings = (input: unknown, limit: number, itemLimit: number): string[] =>
-        Array.isArray(input)
-          ? input.filter((item): item is string => typeof item === "string").slice(0, limit).map((item) => item.slice(0, itemLimit))
-          : [];
-      const styles = Object.fromEntries(
-        Object.entries(value["styles"] && typeof value["styles"] === "object" ? value["styles"] as Record<string, unknown> : {})
-          .filter((entry): entry is [string, string] => typeof entry[1] === "string")
-          .slice(0, 30)
-          .map(([key, styleValue]) => [key.slice(0, 80), styleValue.slice(0, 240)]),
-      );
-      return {
-        scope,
-        selector: selector.trim(),
-        tagName: tagName.trim(),
-        label: typeof value["label"] === "string" ? value["label"].slice(0, 240) : tagName.trim(),
-        id: typeof value["id"] === "string" ? value["id"].slice(0, 160) : undefined,
-        classes: strings(value["classes"], 16, 120),
-        text: typeof value["text"] === "string" ? value["text"].slice(0, 1200) : "",
-        ancestors: strings(value["ancestors"], 6, 600),
-        styles,
-      };
-    })();
-
-    const designSelectionInstruction = normalizedDesignSelection
-      ? [
-          "## Design Studio selection (captured by the preview inspector)",
-          `- Edit scope: ${normalizedDesignSelection.scope}`,
-          `- Stable selector: ${normalizedDesignSelection.selector}`,
-          `- Node: ${normalizedDesignSelection.tagName}`,
-          `- Label: ${normalizedDesignSelection.label}`,
-          ...(normalizedDesignSelection.id ? [`- ID: ${normalizedDesignSelection.id}`] : []),
-          ...(normalizedDesignSelection.classes.length ? [`- Classes: ${normalizedDesignSelection.classes.join(" ")}`] : []),
-          ...(normalizedDesignSelection.ancestors.length ? [`- Ancestors: ${normalizedDesignSelection.ancestors.join(" -> ")}`] : []),
-          ...(normalizedDesignSelection.text ? [`- Current text: ${normalizedDesignSelection.text}`] : []),
-          `- Computed styles: ${JSON.stringify(normalizedDesignSelection.styles)}`,
-          "Apply the user's instruction to this exact node. For component scope, update the reusable component/pattern behind it. " +
-            "For design-system scope, update shared tokens/rules and every semantically matching instance; do not merely patch one inline style.",
-        ].join("\n")
-      : "";
+    const designSelectionInstruction = studioMode === "design" ? designSelectionSection(designSelection) : "";
 
     // The agent the guard loaded: visible to the caller and its invocation whitelist admits them
     // (agent.invoke, all of the caller's ids).
