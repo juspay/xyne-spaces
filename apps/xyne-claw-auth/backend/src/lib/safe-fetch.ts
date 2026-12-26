@@ -3,6 +3,7 @@
  * service). This module adds the fetches bound to claw-auth's configured origins.
  */
 import {
+  configuredFetch,
   safeFetch,
   SafeFetchError,
   type SafeFetchOptions,
@@ -69,10 +70,7 @@ export async function internalFetch(
   init: RequestInit = {},
   opts: SafeFetchOptions = {},
 ): Promise<Response> {
-  if (!isConfigOrigin(rawUrl)) {
-    throw new SafeFetchError("Target is not a configured internal origin", "not-config-origin", rawUrl);
-  }
-  return safeFetch(rawUrl, init, { ...opts, allowPrivate: true });
+  return configuredFetch(rawUrl, init, { ...opts, origins: configOrigins() });
 }
 
 /**

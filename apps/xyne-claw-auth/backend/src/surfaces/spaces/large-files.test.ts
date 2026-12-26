@@ -1,4 +1,5 @@
 /** A file the data plane holds, on its way to Spaces: named, never opened here. */
+import JSZip from "jszip";
 import { expect, it, vi } from "vitest";
 
 const call = vi.hoisted(() => vi.fn());
@@ -73,4 +74,12 @@ it("keeps a place for the full answer beside ten files", async () => {
   const { attachments } = await prepareAgentResultForPosting("x".repeat(10_000), Array.from({ length: 10 }, (_, i) => small(i)));
   expect(attachments.length).toBeLessThanOrEqual(10);
   expect(attachments[0]!.mimeType).toBe("text/html");
+});
+
+it("puts an image the PDF can't show into the zip, with its bytes", async () => {
+  const image = { fileName: "shot.png", mimeType: "image/png", data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]).toString("base64") };
+  const { attachments } = await prepareAgentResultForPosting("Done", [image, ...Array.from({ length: 10 }, (_, i) => small(i))]);
+  expect(attachments.map((a) => a.mimeType)).toEqual(["application/zip"]);
+  const zip = await JSZip.loadAsync(Buffer.from(attachments[0]!.data, "base64"));
+  expect(await zip.file("shot.png")!.async("base64")).toBe(image.data);
 });

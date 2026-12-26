@@ -3,6 +3,7 @@ import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { internalFetch } from "./safe-fetch.js";
+import { UploadBudget } from "./run-files.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "./run-attachment-store.js";
 
 const log = createLogger("workflow-handoff");
@@ -47,17 +48,17 @@ export async function downloadRootAttachments(
   const attachments: HandoffAttachment[] = [];
   const failed: string[] = [];
   const useRefs = runAttachmentRefsEnabled();
+  const budget = new UploadBudget();
   for (const ref of refs) {
     const id = encodeURIComponent(ref.attachmentId);
     let buffer: Buffer | null = null;
     // The app token works only on the app route; the user route reads only a user's session.
     const path = `/api/apps/files/download/${id}`;
     try {
-      // stream: an attachment can pass the 10 MB buffer cap.
       const res = await internalFetch(`${CONFIG.spacesInternalUrl}${path}`, {
         headers: { Authorization: `Bearer ${opts.appToken}` },
         signal: AbortSignal.timeout(CONFIG.attachmentDownloadTimeoutMs),
-      }, { stream: true });
+      }, { maxResponseBytes: budget.room(ref.mimeType, useRefs) });
       if (res.ok) buffer = Buffer.from(await res.arrayBuffer());
       else log.warn(`[handoff] download ${ref.attachmentId} via ${path} failed: HTTP ${res.status}`);
     } catch (err) {
@@ -68,6 +69,10 @@ export async function downloadRootAttachments(
       continue;
     }
     const uploaded = useRefs ? await uploadRunAttachment(opts.scopeId, ref.attachmentId, buffer, ref.mimeType) : null;
+    if (!budget.add(ref.mimeType, buffer.length, !!uploaded)) {
+      failed.push(ref.fileName);
+      continue;
+    }
     attachments.push(
       uploaded
         ? { fileName: ref.fileName, mimeType: ref.mimeType, gcsRef: uploaded.gcsRef, sizeBytes: uploaded.sizeBytes }
@@ -107,7 +112,7 @@ export function buildHandoffContext(input: {
   }
   if (input.failedFileNames.length > 0) {
     sections.push(
-      `These files from the original request could not be downloaded for this run: ${input.failedFileNames.join(", ")}. ` +
+      `These files from the original request could not be downloaded for this run or are too large: ${input.failedFileNames.join(", ")}. ` +
         "Fetch them from the thread with spaces-messages / spaces-fetch-attachment, or tell the user they are missing.",
     );
   }

@@ -1,4 +1,6 @@
 import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
+import { UploadBudget } from "../lib/run-files.js";
+import { sendStoredFile } from "../lib/send-stored-file.js";
 import { isBotSend } from "../lib/bot-send.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
@@ -707,26 +709,7 @@ router.get("/attachments/:id/download", guard({ who: ["user"], params: { id: att
     res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(att.originalFilename)}"`);
     if (att.size) res.setHeader("Content-Length", String(att.size));
     res.setHeader("Cache-Control", "private, max-age=3600");
-    // Attachments are untrusted (agent- or user-authored). Served inline from
-    // OUR origin, an HTML file's scripts would otherwise run with the app's
-    // cookies/session — classic stored XSS. `CSP: sandbox` makes the browser
-    // treat the document as a unique origin with scripts disabled wherever
-    // it's viewed (new tab included), matching the in-page sandboxed iframe.
-    // Scoped to HTML/SVG/XML — the script-capable types; images/PDFs keep
-    // native rendering.
-    // `allow-same-origin` (WITHOUT allow-scripts) keeps the document readable
-    // for the in-page themed preview; script execution stays fully blocked.
-    if (/html|svg|xml/i.test(att.mimeType)) {
-      res.setHeader("Content-Security-Policy", "sandbox allow-same-origin");
-    }
-
-    const stream = gcsService.createReadStream(att.url);
-    stream.on("error", (err) => {
-      log.error("[agent-chat] download stream error:", err);
-      if (!res.headersSent) res.status(500).end();
-      else res.end();
-    });
-    stream.pipe(res);
+    sendStoredFile(res, att.url);
   } catch (err) {
     log.error("[agent-chat] download error:", err);
     if (!res.headersSent) res.status(500).json({ success: false, error: "Internal server error" });
@@ -770,9 +753,7 @@ router.get("/attachments/:id/thumbnail", guard({ who: ["user"], params: { id: at
 
     res.setHeader("Content-Type", "image/jpeg");
     res.setHeader("Cache-Control", "private, max-age=86400");
-    const stream = gcsService.createReadStream(att.thumbnailUrl);
-    stream.on("error", () => { if (!res.headersSent) res.status(500).end(); else res.end(); });
-    stream.pipe(res);
+    sendStoredFile(res, att.thumbnailUrl);
   } catch (err) {
     log.error("[agent-chat] thumbnail error:", err);
     if (!res.headersSent) res.status(500).json({ success: false, error: "Internal server error" });
@@ -793,13 +774,13 @@ router.get("/attachments/:id/stream", guard({ who: ["user"], params: { id: attac
     const range = req.headers["range"];
 
     if (!range) {
-      res.writeHead(200, {
+      res.set({
         "Content-Length": String(total),
         "Content-Type": att.mimeType,
         "Accept-Ranges": "bytes",
         "Cache-Control": "private, max-age=3600",
       });
-      gcsService.createReadStream(att.url).pipe(res);
+      sendStoredFile(res, att.url);
       return;
     }
 
@@ -816,13 +797,13 @@ router.get("/attachments/:id/stream", guard({ who: ["user"], params: { id: attac
       return;
     }
 
-    res.writeHead(206, {
+    res.status(206).set({
       "Content-Range": `bytes ${start}-${end}/${total}`,
       "Accept-Ranges": "bytes",
       "Content-Length": String(end - start + 1),
       "Content-Type": att.mimeType,
     });
-    gcsService.createReadStream(att.url, { start, end }).pipe(res);
+    sendStoredFile(res, att.url, { start, end });
   } catch (err) {
     log.error("[agent-chat] stream error:", err);
     if (!res.headersSent) res.status(500).json({ success: false, error: "Internal server error" });
@@ -1164,6 +1145,14 @@ router.post(
     ) {
       res.status(400).json({ success: false, error: "Invalid Design Studio artifact" });
       return;
+    }
+    if (attachmentIds?.length) {
+      const files = await chatAttachmentRepository.findManyByIdsForUser(attachmentIds, userId);
+      const budget = new UploadBudget();
+      if (!files.every((f) => budget.add(f.mimeType, f.size))) {
+        res.status(400).json({ success: false, error: "The files are too large together. Images and videos can be up to 35 MB in one message" });
+        return;
+      }
     }
 
     const normalizedDesignSelection = (() => {

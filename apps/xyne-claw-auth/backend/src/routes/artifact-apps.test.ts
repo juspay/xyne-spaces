@@ -112,6 +112,7 @@ function mockRes(): Response & { statusCode: number; body: unknown; headers: Rec
     json(payload: unknown) { this.body = payload; return this; },
     setHeader(k: string, v: string) { this.headers[k] = v; },
     destroy: vi.fn(),
+    on: vi.fn(),
     headersSent: false,
   };
   return res as unknown as Response & { statusCode: number; body: unknown; headers: Record<string, string> };

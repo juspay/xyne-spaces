@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { fileNameFor, runFiles, withinLimits } from "./run-files.js";
+import { describe, expect, it, vi } from "vitest";
+
+const getFileBuffer = vi.hoisted(() => vi.fn(async (path: string) => Buffer.from(path)));
+vi.mock("../services/storageService.js", () => ({ gcsService: { getFileBuffer } }));
+vi.mock("../config.js", () => ({ CONFIG: {} }));
+const { fileNameFor, runFiles, UploadBudget, withinLimits } = await import("./run-files.js");
 
 const b64 = (s: string) => Buffer.from(s).toString("base64");
 
@@ -20,10 +24,29 @@ describe("runFiles", () => {
     ]);
   });
 
+  it("reads a stored file only from the run attachments", async () => {
+    const stored = (gcsRef: string) => ({ fileName: "a.md", mimeType: "text/markdown", gcsRef });
+    const { files } = await runFiles([stored("run-attachments/c1/a1"), stored("chat-attachments/u2/a2")], [], () => {});
+    expect(files.map((f) => f.text)).toEqual(["run-attachments/c1/a1"]);
+    expect(getFileBuffer).toHaveBeenCalledTimes(1);
+  });
+
   it("names a file the way the data plane accepts it", () => {
     expect(fileNameFor(".context/Juspay ecomm (Q3).xlsx.md")).toBe("Juspay_ecomm__Q3_.xlsx.md");
     expect(fileNameFor("../../.hidden")).toBe("hidden");
     expect(fileNameFor("")).toBe("attached");
+  });
+});
+
+describe("UploadBudget", () => {
+  const MB = 1024 * 1024;
+  it("holds images not in storage to 35 MB, and everything to 250 MB", () => {
+    const budget = new UploadBudget();
+    expect(budget.add("image/png", 40 * MB)).toBe(false);
+    expect(budget.add("image/png", 40 * MB, true)).toBe(true);
+    expect(budget.add("image/png", 35 * MB)).toBe(true);
+    expect(budget.add("application/pdf", 175 * MB)).toBe(true);
+    expect(budget.add("application/pdf", 1)).toBe(false);
   });
 });
 
