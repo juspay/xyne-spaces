@@ -85,7 +85,7 @@ describe("browser tools over the device push channel", () => {
     const result = await callSurfaceTool({ userId: "u1", sessionId: "run-chat", toolName: "page-read", args: {} });
     expect(result).toEqual({ ok: true, content: "Title: Example" });
     expect(state.calls[0]).toMatchObject({ toolName: "page-read", deviceId: "dev-1", args: { xyneSurface: "xyne-ai", xyneRunId: "run-chat" } });
-    expect(state.published).toEqual(["claw:device-push:dev-1"]);
+    expect(state.published).toEqual(["sealed:claw:device-push:dev-1"]);
   });
 
   it("records the page and pushes open-url for a Xyne AI screen run", async () => {

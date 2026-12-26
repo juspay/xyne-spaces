@@ -61,7 +61,7 @@ export const REDIS_PREFIX = "claw:channel";
 /** `ScheduledJob.replyMode` of a job set up from a WhatsApp chat: its results
  *  are texted back to that person instead of posted into Spaces. */
 export const WHATSAPP_REPLY_MODE = "whatsapp";
-export const CONTROL_CHANNEL = `${REDIS_PREFIX}:control`;
+export const CONTROL_CHANNEL = `sealed:${REDIS_PREFIX}:control`;
 
 /** `/slug task` at the start of a message picks an agent. Not `@slug`: a
  *  leading @ is a WhatsApp mention of a person, not an agent name. */

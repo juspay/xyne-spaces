@@ -14,6 +14,12 @@ const state = vi.hoisted(() => ({
   sealed: [] as unknown[][],
   published: [] as Array<Record<string, unknown>>,
   bound: [] as unknown[],
+  /** Opens a published event as another pod does. */
+  open: (() => undefined) as (channel: string, raw: string) => unknown,
+  /** This pod's subscription. */
+  hear: (() => undefined) as (channel: string, raw: string) => void,
+  written: [] as string[],
+  runStarted: undefined as ((body: Record<string, unknown>) => void) | undefined,
 }));
 
 vi.hoisted(async () => {
@@ -28,8 +34,14 @@ vi.mock("../redis.js", () => ({
       set: async (k: string, v: string) => (state.redis.set(k, v), "OK"),
       del: async (k: string) => Number(state.redis.delete(k)),
       expire: async () => 1,
-      publish: async (_ch: string, raw: string) => (state.published.push(JSON.parse(raw)), 1),
-      duplicate: () => ({ subscribe: async () => 1, on: () => undefined }),
+      publish: async (ch: string, raw: string) => (state.published.push(state.open(ch, raw) as Record<string, unknown>), 1),
+      duplicate: () => {
+        const channels: string[] = [];
+        return {
+          subscribe: async (channel: string) => channels.push(channel),
+          on: (event: string, fn: (ch: string, raw: string) => void) => void (event === "message" && (state.hear = (ch, raw) => { if (channels.includes(ch)) fn(ch, raw); })),
+        };
+      },
     }),
   },
 }));
@@ -60,7 +72,12 @@ vi.mock("../lib/callback-binding.js", () => ({
 }));
 vi.mock("../lib/run-control.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  runFor: async (_body: unknown, opts: Run) => (state.runs.push(opts), { ok: false, error: "stop here" }),
+  runFor: async (body: Record<string, unknown>, opts: Run) => {
+    state.runs.push(opts);
+    if (!state.runStarted) return { ok: false, error: "stop here" };
+    state.runStarted(body);
+    return { ok: true, sessionId: "s1" };
+  },
 }));
 vi.mock("../db.js", async () => {
   const { memoryDb } = await import("../acl/memory-db.testkit.js");
@@ -76,6 +93,9 @@ const { runAs } = await import("../acl/principal.js");
 const { agentChatRouter, handleAgentChatCallback } = await import("./agent-chat.js");
 const { agentRepository, agentRunRepository } = await import("../repositories/index.js");
 
+const { eventReader, sealEvent } = await import("../lib/channel-events.js");
+state.open = eventReader();
+
 const A = { kind: "user" as const, userId: "user-a", ids: ["user-a"], orgId: "org-1" };
 
 function call(method: string, url: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
@@ -88,7 +108,7 @@ function call(method: string, url: string, body: Record<string, unknown> = {}): 
       on: vi.fn(),
       writeHead: vi.fn(),
       flushHeaders: vi.fn(),
-      write: () => true,
+      write: (chunk: string) => (state.written.push(chunk), true),
       status() { return this; },
       setHeader() { return this; },
       json(payload: Record<string, unknown>) { resolve(payload); return this; },
@@ -110,6 +130,8 @@ beforeEach(() => {
   state.sealed.length = 0;
   state.published.length = 0;
   state.bound.length = 0;
+  state.written.length = 0;
+  state.runStarted = undefined;
   state.sealedTitle = undefined;
   state.tables = { Conversation: [{ id: "chat-a", ownerUserId: "user-a", orgId: "org-1", kind: "direct" }] };
   vi.spyOn(agentRepository, "findBySlugVisibleTo").mockResolvedValue({ id: "ag-1", slug: "helper", orgId: "org-1", config: {} } as never);
@@ -182,5 +204,46 @@ describe("a chat run's result", () => {
     expect(finalize).toHaveBeenCalledWith("s1", expect.objectContaining({ result: marker }));
     expect(state.tables["ChatMessage"]).toEqual([expect.objectContaining({ role: "assistant", content: marker, parts: stored.parts })]);
     expect(state.published.filter((e) => e["kind"] === "result")).toEqual([expect.objectContaining({ content: marker, shown: { content: "The answer", parts: delivered.parts } })]);
+  });
+});
+
+describe("a chat's stream", () => {
+  it("takes what another pod got for it, and nothing that pod did not send", async () => {
+    const channel = "sealed:agent-chat:events";
+    const started = new Promise<Record<string, unknown>>((resolve) => (state.runStarted = resolve));
+    const answered = call("POST", "/helper/chat", { conversationId: "chat-a", sealedTask });
+    const callbackId = new URL(String((await started)["callbackUrl"])).searchParams.get("callbackId")!;
+    const progress = (toolLabel: string) => ({ kind: "progress", callbackId, events: [{ event: "progress", data: { toolLabel } }] });
+    state.hear("agent-chat:events", JSON.stringify(progress("plain")));
+    state.hear(channel, JSON.stringify(progress("plain")));
+    state.hear(channel, sealEvent("sealed:run-stream:events", progress("elsewhere")));
+    const real = sealEvent(channel, progress("Reading files"));
+    state.hear(channel, real);
+    state.hear(channel, real);
+    state.hear(channel, sealEvent(channel, { kind: "result", callbackId, conversationId: "chat-a", content: "", status: "completed", persisted: true }));
+    await answered;
+    expect(state.written.filter((w) => w.includes("toolLabel")).map((w) => /"toolLabel":"([^"]*)"/.exec(w)![1])).toEqual(["Reading files"]);
+  });
+
+  it("ends with the stored answer when it never hears of it, and keeps that", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const started = new Promise<Record<string, unknown>>((resolve) => (state.runStarted = resolve));
+      const answered = call("POST", "/helper/chat", { conversationId: "chat-a", sealedTask });
+      await started;
+      const answer = state.tables["ChatMessage"]!.find((m) => m["role"] === "assistant")!;
+      Object.assign(answer, { content: "The answer", status: "completed" });
+      const beat = setImmediate;
+      for (let i = 0; i < 4; i++) {
+        // A real timer keeps its caller's principal; a fake one runs as whoever moves the clock.
+        await runAs(A, () => vi.advanceTimersByTimeAsync(15_000));
+        await new Promise((resolve) => beat(resolve));
+      }
+      await answered;
+      expect(state.written.find((w) => w.startsWith("event: done"))).toContain('"content":"The answer"');
+      expect(state.tables["ChatMessage"]!.find((m) => m["role"] === "assistant")).toMatchObject({ content: "The answer", status: "completed" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

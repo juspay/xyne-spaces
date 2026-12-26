@@ -16,7 +16,7 @@ vi.mock("../redis.js", () => ({
       }),
       del: vi.fn(async () => 1),
       publish: vi.fn(async (channel: string, raw: string) => {
-        redis.pmessage?.("claw:device-push:*", channel, raw);
+        redis.pmessage?.("sealed:claw:device-push:*", channel, raw);
         return 1;
       }),
       duplicate: () => ({
@@ -55,6 +55,8 @@ describe("device push stream", () => {
       nextCall: async () => queue.shift() ?? null,
       touch: () => undefined,
       heartbeatMs: 15_000,
+      hasCall: async () => queue.length > 0,
+      lookMs: 3_000,
     });
 
     expect(written[0]).toContain("event: ready");
@@ -64,6 +66,11 @@ describe("device push stream", () => {
     queue.push({ id: "c2", toolName: "page-click", args: { ref: "e1" } });
     await wakeDevice("dev-1");
     await vi.waitFor(() => expect(written.some((w) => w.includes('"id":"c2"'))).toBe(true));
+
+    // One whose wake was missed is served within its shortest deadline (surface-calls.ts).
+    queue.push({ id: "missed", toolName: "app-snapshot", args: {} });
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(written.some((w) => w.includes('"id":"missed"'))).toBe(true);
 
     await vi.advanceTimersByTimeAsync(15_000);
     expect(written).toContain(":ka\n\n");

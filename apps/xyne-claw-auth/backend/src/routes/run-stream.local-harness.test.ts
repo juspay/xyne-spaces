@@ -174,14 +174,20 @@ vi.mock("./lib/branching.js", () => ({
 vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
-      publish: vi.fn(async () => 1),
+      publish: vi.fn(async (channel: string, raw: string) => bus.sent.push({ channel, raw })),
       subscribe: vi.fn(async () => 1),
       on: vi.fn(),
       get: vi.fn(async () => null),
       set: vi.fn(async () => "OK"),
       del: vi.fn(async () => 1),
       expire: vi.fn(async () => 1),
-      duplicate: () => ({ subscribe: vi.fn(async () => 1), on: vi.fn() }),
+      duplicate: () => {
+        const channels: string[] = [];
+        return {
+          subscribe: vi.fn(async (channel: string) => channels.push(channel)),
+          on: vi.fn((event: string, fn: (ch: string, raw: string) => void) => void (event === "message" && (bus.hear = (ch, raw) => { if (channels.includes(ch)) fn(ch, raw); }))),
+        };
+      },
     }),
   },
 }));
@@ -218,6 +224,9 @@ vi.mock("../lib/local-harness.js", () => ({
   })),
   localHarnessProviderLabel: vi.fn((p: string) => (p === "codex-cli" ? "Codex CLI" : p)),
 }));
+
+/** This pod's subscription to the stream events. */
+const bus = vi.hoisted(() => ({ hear: (() => undefined) as (channel: string, raw: string) => void, sent: [] as Array<{ channel: string; raw: string }> }));
 
 interface Capture {
   frames: Array<{ event: string; data: Record<string, unknown> }>;
@@ -376,6 +385,38 @@ describe("run/stream local harness", () => {
       expect(state.fetchBodies).toHaveLength(1);
       expect(state.dispatchArgs).toHaveLength(0);
     });
+  });
+
+  it("takes what another pod got for its stream, and nothing that pod did not send", async () => {
+    state.target = { provider: "codex-cli", device: { id: "device-1" } };
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { sealEvent } = await import("../lib/channel-events.js");
+    const channel = "sealed:run-stream:events";
+    const { res, capture } = makeResponse();
+    handle(runStreamRouter, makeRequest(runBody), res);
+    await vi.waitFor(() => expect(state.dispatchArgs).toHaveLength(1));
+    const streamId = capture.frames.find((f) => f.event === "meta")!.data["streamId"];
+    const progress = (toolLabel: string) => ({ kind: "progress", streamId, events: [{ event: "label", data: { toolLabel } }] });
+    bus.hear("run-stream:events", JSON.stringify(progress("plain")));
+    bus.hear(channel, JSON.stringify(progress("plain")));
+    const real = sealEvent(channel, progress("Reading files"));
+    bus.hear(channel, real);
+    bus.hear(channel, real);
+    bus.hear(channel, sealEvent(channel, { kind: "result", streamId, conversationId: "chat-conv-1", content: "The answer", status: "completed" }));
+    await capture.ended;
+    expect(capture.frames.filter((f) => f.event === "label").map((f) => f.data["toolLabel"])).toEqual(["Reading files"]);
+    expect(capture.frames.at(-1)).toMatchObject({ event: "done", data: { status: "completed" } });
+  });
+
+  it("sends on what it got for a stream another pod holds", async () => {
+    const { handleRunStreamProgress } = await import("./run-stream.js");
+    const { eventReader } = await import("../lib/channel-events.js");
+    bus.sent.length = 0;
+    const out = await handleRunStreamProgress("harness-session", "stream-elsewhere", { textDelta: "Hello" });
+    await out.after?.();
+    expect(bus.sent.map(({ channel, raw }) => [channel, eventReader()(channel, raw)])).toEqual([
+      ["sealed:run-stream:events", { kind: "progress", streamId: "stream-elsewhere", events: [{ event: "delta", data: { content: "Hello" } }] }],
+    ]);
   });
 
   it("dispatches to the harness with the forward body as server fallback", async () => {

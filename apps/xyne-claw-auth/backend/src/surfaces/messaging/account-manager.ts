@@ -36,7 +36,7 @@ import {
   type ClosedInfo,
   type StopReason,
 } from "./plugin.js";
-import { listRunnableAccounts, authStateFor, updateAccountConfig } from "./store.js";
+import { listRunnableAccounts, authStateFor, getAccount, toChannelAccount, updateAccountConfig } from "./store.js";
 import { readNote, signNote } from "../../lib/session-note.js";
 
 const log = createLogger("channel-accounts");
@@ -136,6 +136,9 @@ class AccountManager {
   private async onControl(message: ControlMessage): Promise<void> {
     if (this.stopped) return;
     if (message.op === "logout" && this.runtimes.has(message.accountId)) {
+      // Logged in again since: it keeps its link.
+      const row = await getAccount(message.accountId).catch(() => null);
+      if (row && toChannelAccount(row).config.desiredState === "running") return;
       await this.stopRuntime(message.accountId, "logout");
       return;
     }

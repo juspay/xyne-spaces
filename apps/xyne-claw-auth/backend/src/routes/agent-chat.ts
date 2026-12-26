@@ -107,6 +107,8 @@ import { requestSpacesAuth } from "../lib/spaces-session.js";
 import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { cancelRunSession } from "../lib/experiment.js";
 import { redisService } from "../redis.js";
+import { eventReader, sealEvent } from "../lib/channel-events.js";
+import { finishTurn, watchTurns, whenStored } from "../lib/stored-turn.js";
 import { subscribeLive, publishLiveEvent, type LiveEvent } from "../lib/live-conversation-bus.js";
 import { pushDelta, pushToolPart, endDeltaCoalescer, liveUserIdForSession } from "../lib/live-delta-coalescer.js";
 import { resolveSdlcRepositoryForUser } from "../lib/sdlc-repository-context.js";
@@ -359,7 +361,7 @@ interface PersistedAttachment {
    Redis being down degrades to liveness loss only — the message is
    still persisted and shows on the next /messages fetch.
    ───────────────────────────────────────────────────────────────────── */
-const CHAT_EVENTS_CHANNEL = "agent-chat:events";
+const CHAT_EVENTS_CHANNEL = "sealed:agent-chat:events";
 
 type ChatBusEvent =
   | { kind: "progress"; callbackId: string; events: Array<{ event: string; data: unknown }> }
@@ -390,13 +392,14 @@ function ensureChatEventsSubscriber(): void {
 function openChatEventsSubscriber(): void {
   _chatSubscriberReady = true;
   const sub = redisService.getConnection().duplicate();
+  const readEvent = eventReader();
   sub.subscribe(CHAT_EVENTS_CHANNEL).catch((err) => {
     _chatSubscriberReady = false;
     log.error("[agent-chat] events subscribe failed (cross-pod SSE forwarding off):", err instanceof Error ? err.message : err);
   });
   sub.on("message", (_ch: string, raw: string) => {
-    let msg: ChatBusEvent;
-    try { msg = JSON.parse(raw) as ChatBusEvent; } catch { return; }
+    const msg = readEvent<ChatBusEvent>(CHAT_EVENTS_CHANNEL, raw);
+    if (!msg) return;
     const stream = pendingStreams.get(msg.callbackId);
     if (!stream) return; // stream lives on another pod (or already resolved)
     if (msg.kind === "progress") {
@@ -429,7 +432,7 @@ function openChatEventsSubscriber(): void {
 function publishChatEvent(event: ChatBusEvent): void {
   ensureChatEventsSubscriber();
   redisService.getConnection()
-    .publish(CHAT_EVENTS_CHANNEL, JSON.stringify(event))
+    .publish(CHAT_EVENTS_CHANNEL, sealEvent(CHAT_EVENTS_CHANNEL, event))
     .catch((err) => log.warn("[agent-chat] events publish failed:", err instanceof Error ? err.message : err));
 }
 
@@ -1600,6 +1603,10 @@ router.post(
         ...(createdUserMessageId ? { userMessageId: createdUserMessageId } : {}),
         ...(assistantParentId ? { assistantParentId } : {}),
       });
+      whenStored({ messageId: assistantMsg.id, sessionId: runSessionId }, () => pendingStreams.has(callbackId), (turn) => {
+        pendingStreams.delete(callbackId);
+        resolve({ ...turn, persisted: true });
+      });
 
       // Safety-net timeout for the SSE wait. Real runs usually finish in < 2 min,
       // but heavy agents (deep subagent chains, slow tools) can take longer —
@@ -2080,7 +2087,7 @@ router.post(
     });
 
     // Wait for result
-    const result = await resultPromise;
+    const waited = await resultPromise;
 
     // Durability now lives in the /callback handler (pod-independent persist
     // with a cross-pod idempotency guard). This path only writes a row for
@@ -2088,10 +2095,8 @@ router.post(
     // timeout and dispatch failures — where `persisted` is unset. With
     // branching, the assistant row is pre-created, so we UPDATE rather than
     // create in the fallback to keep the assistant id stable.
+    const result: typeof waited = waited.persisted ? waited : await finishTurn({ messageId: assistantMsg.id, sessionId: runSessionId }, waited);
     const persistedAttachments: PersistedAttachment[] = result.persistedAttachments ?? [];
-    if (!result.persisted) {
-      await chatMessageRepository.update(assistantMsg.id, { content: result.content, status: result.status });
-    }
 
     // Send final result and close. pendingActions flow through so the chat UI
     // can render Approve/Decline buttons per write-tool that needs sign-off.
@@ -3416,6 +3421,13 @@ router.get("/:slug/chat/:convId/live", guard(READ_CHAT), async (req: Request<{ s
   const liveUserAliases = getRequesterAliases(req);
   const allow = (evtUserId: string) => liveUserAliases.includes(evtUserId);
 
+  // A turn whose `done` this pod missed: the viewer is told once it is stored.
+  const turns = watchTurns({ conversationId: convId, agentSlug: slug, userIds: liveUserAliases }, (agentSlug, status) => {
+    if (res.writableEnded || res.destroyed) return;
+    res.write(`event: done\ndata: ${JSON.stringify({ type: "done", conversationId: convId, agentSlug, userId, status, ts: Date.now() })}\n\n`);
+  });
+  res.on("close", turns.stop);
+
   // 1) Snapshot from Postgres so a mid-run joiner sees tool calls already made.
   try {
     const messages = conversationScope
@@ -3480,6 +3492,8 @@ router.get("/:slug/chat/:convId/live", guard(READ_CHAT), async (req: Request<{ s
     // mid-run joiner gets the answer from the next live `delta` on. Its `partial`
     // below still goes, empty: clients read it as "a turn is running".
     const runningMsg = visible.find((m) => m.role === "assistant" && m.status === "running");
+    for (const m of visible) if (m.role === "assistant" && m.status === "running") turns.running(m.agentSlug);
+    for (const r of agentRuns) if (r.status === "running" && !r.completedAt && (conversationScope || r.agentSlug === slug)) turns.running(r.agentSlug);
 
     // The caller's OWN in-flight run, so a reattached tab can Stop it
     // (XYNE-66347). Prefer the run linked to the streaming placeholder, else
@@ -3516,10 +3530,13 @@ router.get("/:slug/chat/:convId/live", guard(READ_CHAT), async (req: Request<{ s
     log.warn("[agent-chat] live snapshot failed:", errMsg(err));
   }
 
+  if (res.destroyed) return; // left during the snapshot
+
   // 2) Subscribe to live deltas (cross-pod via Redis). Buffer-free: write as they arrive.
   const unsub = subscribeLive(convId, (evt: LiveEvent) => {
     if (!conversationScope && evt.agentSlug && evt.agentSlug !== slug) return; // scope to this agent
     if (!allow(evt.userId)) return;
+    turns.heard(evt);
     try {
       res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
     } catch {

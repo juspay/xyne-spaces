@@ -55,12 +55,14 @@ vi.mock("../lib/spaces-session-server-types.js", () => ({ SPACES_SESSION_CREDENT
 vi.mock("../surfaces/spaces/user-auth.js", () => ({ resolveAgentSpacesAuth: vi.fn(async () => null) }));
 vi.mock("../db.js", () => ({ prisma: {} }));
 vi.mock("../crypto.js", () => ({ decrypt: (v: string) => v }));
-vi.mock("../config.js", () => ({ CONFIG: {} }));
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
+const sent = vi.hoisted(() => [] as Array<{ channel: string; raw: string }>);
+vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ publish: async (channel: string, raw: string) => sent.push({ channel, raw }) }) } }));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-const { listToolsForUser, clearToolListCache, evictSessionLocal, callTool, restartMcpServers } = await import("./runner.js");
+const { listToolsForUser, clearToolListCache, evictSession, evictSessionLocal, callTool, restartMcpServers } = await import("./runner.js");
 
 let run = 0;
 const user = (name: string) => `${name}-${run}`;
@@ -124,6 +126,14 @@ describe("listToolsForUser shared tool-list cache", () => {
     await listToolsForUser(user("u1"), "bitbucket", "Bitbucket", { token: "a" });
     await listToolsForUser(user("u1"), "bitbucket", "Bitbucket", { token: "b" });
     expect(state.listCalls).toBe(1);
+  });
+
+  it("drops a user's list here and tells the other pods to", async () => {
+    const { eventReader } = await import("../lib/channel-events.js");
+    await listToolsForUser(user("u1"), "bitbucket", "Bitbucket", {});
+    sent.length = 0;
+    await evictSession(user("u1"), "bitbucket", "helper");
+    expect(sent.map(({ channel, raw }) => [channel, eventReader()(channel, raw)])).toEqual([["sealed:claw:mcp:evict", { userId: user("u1"), serverType: "bitbucket", agentSlug: "helper" }]]);
   });
 
   it("keeps a per-user listing with no expiry", async () => {
