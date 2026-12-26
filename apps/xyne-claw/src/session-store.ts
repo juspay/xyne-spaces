@@ -18,10 +18,11 @@ import { cp, mkdir, readdir, rename, stat, statfs, rm, writeFile } from "node:fs
 import path from "node:path";
 import { existsSync, renameSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { PATHS } from "./config.js";
+import { LOOP_WATCHDOG_DIR_NAME, PATHS } from "./config.js";
 import { gcsRestoreSessionToDisk, gcsUploadSessionFromDisk, gcsDeleteSession, gcsDeleteDebugRuns, gcsDeleteDebugIndex, gcsSessionUpdatedAt, gcsUploadDebugObject, gcsUploadDebugRunWithRetries, gcsPutDebugIndex, gcsDirectConfigured, gcsListSessionObjects, putInPlace, type SessionDiskFile } from "./storage.js";
 import { indexObjectName, listRunDirs, packRun, packedRunObjectName, readRun, runFileNameFor, toV1Snapshot, type RunHeader } from "./debug/index.js";
 import { metric } from "./metrics.js";
+import { isCaptureFileName } from "./loop-watchdog.js";
 
 import { createLogger } from "./logger.js";
 import { branchSealedSession, currentTranscript, hasSealedSession, readSealedLines, SEALED_SESSION_EXT } from "./sealed-session.js";
@@ -276,7 +277,7 @@ function candidateIndexConvIds(storeKey: string): string[] {
 const ARCHIVE_EXCLUDED_DIR = "debug/runs";
 
 /**
- * Walk a session dir and list every regular file (path + size, NO contents).
+ * Walk a session dir and list every regular file (path + size, NO contents), the loop watchdog's captures aside.
  * The upload streams from these, so file contents are never all in memory.
  */
 async function listSessionFiles(dir: string): Promise<SessionDiskFile[]> {
@@ -289,7 +290,7 @@ async function listSessionFiles(dir: string): Promise<SessionDiskFile[]> {
       if (e.isDirectory()) {
         if (rel === ARCHIVE_EXCLUDED_DIR) continue;
         await walk(abs, rel);
-      } else if (e.isFile()) {
+      } else if (e.isFile() && !isCaptureFileName(e.name)) {
         const s = await stat(abs);
         out.push({ path: rel, absPath: abs, sizeBytes: s.size, mtimeMs: s.mtimeMs });
       }
@@ -996,6 +997,7 @@ export async function cleanupSessions(): Promise<void> {
   if (!existsSync(root)) return;
 
   try {
+    await removeFormerCaptures();
     const entries = await readdir(root);
     const now = Date.now();
     let cleaned = 0;
@@ -1027,7 +1029,19 @@ export async function cleanupSessions(): Promise<void> {
   await evictForDiskPressure().catch(() => {});
 }
 
-type DisposeOutcome = "skipped-active" | "removed-stale" | "archived" | "archive-failed";
+type DisposeOutcome = "not-a-session" | "skipped-active" | "removed-stale" | "archived" | "archive-failed";
+
+/** Delete the captures the loop watchdog left in its former folder, whose name a session may have too. */
+async function removeFormerCaptures(): Promise<void> {
+  const name = "loop-watchdog";
+  if (isActiveSessionOrBareSpillDir(name)) return;
+  const dir = path.join(sessionsRoot(), name);
+  for (const file of (await readdir(dir).catch(() => [] as string[])).filter(isCaptureFileName)) {
+    await rm(path.join(dir, file), { force: true }).catch((err: unknown) => {
+      log.warn(`[session-store] Could not delete the former capture ${file}:`, err instanceof Error ? err.message : String(err));
+    });
+  }
+}
 
 /**
  * The single disposal action both sweeps share. Selection policy (TTL vs
@@ -1037,6 +1051,7 @@ type DisposeOutcome = "skipped-active" | "removed-stale" | "archived" | "archive
  * archive over a newer copy (another pod's: this one ran the session earlier).
  */
 async function disposeSessionDir(name: string): Promise<DisposeOutcome> {
+  if (name === LOOP_WATCHDOG_DIR_NAME) return "not-a-session";
   if (isActiveSessionOrBareSpillDir(name)) return "skipped-active";
   const dir = path.join(sessionsRoot(), name);
   if (name.includes(".stale-")) {
