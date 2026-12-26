@@ -179,17 +179,18 @@ describe("service assertions", () => {
   });
 
   it("checks a signed body against the bytes the app's own parsers received", async () => {
+    const path = "/claw/api/v1/signed";
     const app = express();
     installParsers(app);
-    app.post("/signed", requireService("xyne-spaces"), (req, res) => void res.json({ signed: signedBody(req) }));
+    app.post(path, requireService("xyne-spaces"), (req, res) => void res.json({ signed: signedBody(req) }));
     const server = app.listen(0, "127.0.0.1");
     try {
       await new Promise((ready) => server.once("listening", ready));
       const body = '{ "name": "Zoë \u{1F600}" }';
       const bh = createHash("sha256").update(body).digest("hex");
       const send = async (sent: string) => {
-        const token = forge(spaces.privateKey, { iss: "xyne-spaces", htu: "/signed", bh }, { kid: "spaces-1" });
-        const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/signed`, { method: "POST", headers: { "content-type": "application/json", "x-service-assertion": token }, body: sent });
+        const token = forge(spaces.privateKey, { iss: "xyne-spaces", htu: path, bh }, { kid: "spaces-1" });
+        const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, { method: "POST", headers: { "content-type": "application/json", "x-service-assertion": token }, body: sent });
         return [res.status, res.ok ? await res.json() : null];
       };
       expect(await send(body)).toEqual([200, { signed: true }]);
