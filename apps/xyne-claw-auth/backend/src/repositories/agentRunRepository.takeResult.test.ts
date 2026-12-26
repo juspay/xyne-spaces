@@ -62,6 +62,14 @@ describe("agentRunRepository.takeResult", () => {
     expect([await take("completed"), await take("failed")]).toEqual([false, false]);
   });
 
+  it("takes the result of a run that was started again under its session", async () => {
+    row({ status: "failed", resultStatus: "failed", resultTakenAt: new Date() });
+    expect(await take("failed")).toBe(false);
+    expect(await agentRunRepository.reopen("s1")).toBe(true);
+    expect(await agentRunRepository.reopen("s1")).toBe(false);
+    expect([await take("failed"), await take("failed")]).toEqual([true, false]);
+  });
+
   it("ends only a run that is still running", async () => {
     await agentRunRepository.endIfRunning("s1", "completed", "hi");
     await agentRunRepository.endIfRunning("s1", "cancelled");

@@ -87,6 +87,7 @@ import {
   touchRunRecovery,
   handleRunCompletion,
   classifyRunRecoveryCallback,
+  isReplacedRun,
   hasActiveRunRecovery,
   cancelRunRecovery,
   getRecoveryContextForSession,
@@ -3527,7 +3528,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     if (USE_EPHEMERAL_PROGRESS) await clearSpacesAgentProgress(sessionId, ctx);
     // A stopped run has ended; a superseded one is ended with its recovery.
     // That attempt's successor has the turn.
-    if (superseded) skipQueueDrain = runContinues = true;
+    if (superseded || (await isReplacedRun(sessionId).catch(() => false))) skipQueueDrain = runContinues = true;
     else await agentRunRepository.endIfRunning(sessionId, payload.status === "completed" ? "completed" : "cancelled", stored.result).catch(() => 0);
     return;
   }
@@ -3575,6 +3576,10 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       toolsUsed: payload.toolsUsed ?? [],
       ...clawMetricsFields(stored),
       ...(payload.fastMode !== undefined ? { fastMode: payload.fastMode === true } : {}),
+    }).catch(async (err: unknown) => {
+      // Left "running" its answer would be posted again (services/unfinished-runs.ts).
+      clog.warn(`[webhook/result] finalize failed session=${sessionId}: ${errMsg(err)}`);
+      await agentRunRepository.endIfRunning(sessionId, status, stored.result);
     }).catch(() => {});
   }
 

@@ -25,7 +25,7 @@ import { createLogger } from "../logger.js";
 import { isRunInQueue } from "../queue/run-execution-queue.js";
 import { hasActiveRunRecovery } from "../queue/run-recovery-worker.js";
 import { redisService } from "../redis.js";
-import { agentRunRepository } from "../repositories/index.js";
+import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { RETAKE_RESULT_MS } from "../repositories/agentRunRepository.js";
 
 const log = createLogger("unfinished-runs");
@@ -99,7 +99,11 @@ async function settle(row: Row, now: number): Promise<void> {
   if (saved ? now - Date.parse(saved.completedAt ?? "") < OWN_DELIVERY_MS : now - (await lastSeen(row)) < LOST_IDLE_MS) return;
 
   const end = async (why: string) => {
-    await asOwner(row, () => (saved ? agentRunRepository.endIfRunning(row.sessionId, "completed", saved.result) : agentRunRepository.failIfRunning(row.sessionId, LOST_RUN_ERROR)));
+    const messageId = new URL(row.callbackUrl ?? "http://none.invalid").searchParams.get("assistantMessageId");
+    await asOwner(row, async () => {
+      if (messageId) await chatMessageRepository.finishRunning(messageId, saved?.result ? { content: saved.result, status: "completed" } : { content: PLATFORM_TEXT.unfinished, status: "failed" });
+      await (saved ? agentRunRepository.endIfRunning(row.sessionId, "completed", saved.result) : agentRunRepository.failIfRunning(row.sessionId, LOST_RUN_ERROR));
+    });
     log.info(`[unfinished-runs] session=${row.sessionId} ${saved ? "finished" : "was lost"}: ended (${why})`);
   };
   // Its callback ends the row once it is done. When it was given it often enough and never did, the row is ended here.

@@ -54,7 +54,8 @@ export async function requestInterruptWithReply(sessionId: string, userId: strin
     if (!ok) {
       log.warn(`[msg-queue] interrupt-with-reply rejected session=${sessionId} by=${userId} status=${res.status} body=${JSON.stringify(res.body).slice(0, 200)}`);
     }
-    return ok;
+    // Still waiting for a runtime pod, there is nothing to interrupt.
+    return ok && (res.body as { status?: string } | undefined)?.status !== "not_running";
   } catch (err) {
     log.warn("Failed to request interrupt-with-reply", { error: errMsg(err) });
     return false;

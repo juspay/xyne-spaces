@@ -104,7 +104,8 @@ vi.mock("../db.js", () => ({
 vi.mock("../repositories/index.js", () => ({
   chatMessageRepository: {
     create: vi.fn(async () => ({ id: "msg-1" })),
-    update: vi.fn(async (_id: string, data: Record<string, unknown>) => {
+    update: vi.fn(async (id: string, data: Record<string, unknown>, opts?: { keepCompleted?: boolean }) => {
+      if (id === "answered" && opts?.keepCompleted) throw new Error("no such row");
       state.messageUpdates.push(data);
       return { id: "assistant-1" };
     }),

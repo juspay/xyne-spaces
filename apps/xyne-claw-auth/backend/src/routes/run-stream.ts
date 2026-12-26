@@ -396,15 +396,16 @@ export async function persistRunStreamResult(args: {
     log.warn(`[run-stream] empty completed result for session=${args.sessionId ?? "?"} — recorded as failed`);
   }
   // A failure that is slower than the run's completed answer doesn't replace it.
-  if (args.assistantMessageId && args.status !== "completed" && (await chatMessageRepository.isCompleted(args.assistantMessageId).catch(() => false))) return null;
+  const keepCompleted = args.status !== "completed";
   // Branching: prefer updating the placeholder (keeps id stable across the
   // stream lifecycle). Fall back to CREATE when no placeholder id was
   // provided (callers that pre-date branching) or when the placeholder row
   // was swept between dispatch and finalize.
   const assistantMsg = args.assistantMessageId
     ? await chatMessageRepository
-        .update(args.assistantMessageId, { content: args.content, status: args.status, ...(args.pendingActions?.length ? { pendingActions: args.pendingActions } : {}), ...runProviderField })
+        .update(args.assistantMessageId, { content: args.content, status: args.status, ...(args.pendingActions?.length ? { pendingActions: args.pendingActions } : {}), ...runProviderField }, { keepCompleted })
         .catch(async (err: unknown) => {
+          if (keepCompleted && (await chatMessageRepository.isCompleted(args.assistantMessageId!))) return null;
           log.warn(
             `[run-stream] placeholder update failed (${errMsg(err)}); creating fresh row`,
           );
@@ -435,6 +436,7 @@ export async function persistRunStreamResult(args: {
           .catch(() => ({}))),
       });
 
+  if (!assistantMsg) return null;
   const persistedAttachments: PersistedAttachment[] = [];
   if (args.attachments?.length) {
     const now = new Date();

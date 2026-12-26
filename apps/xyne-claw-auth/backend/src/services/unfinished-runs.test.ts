@@ -22,6 +22,7 @@ const m = vi.hoisted(() => ({
   status: 200,
   failed: [] as string[],
   ended: [] as unknown[],
+  messages: [] as unknown[],
   readAs: [] as unknown[],
 }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
@@ -54,7 +55,7 @@ vi.mock("../lib/agent-run-health.js", () => ({
 vi.mock("../queue/run-execution-queue.js", () => ({ isRunInQueue: async (id: string) => m.waiting.has(id) }));
 vi.mock("../queue/run-recovery-worker.js", () => ({ hasActiveRunRecovery: async (id: string) => (m.duringHeldCheck?.(), m.recovering.has(id)) }));
 vi.mock("../repositories/agentRunRepository.js", () => ({ RETAKE_RESULT_MS: 600_000 }));
-vi.mock("../repositories/index.js", () => ({ agentRunRepository: { failIfRunning: async (id: string) => void m.failed.push(id), endIfRunning: async (...args: unknown[]) => void m.ended.push(args) } }));
+vi.mock("../repositories/index.js", () => ({ agentRunRepository: { failIfRunning: async (id: string) => void m.failed.push(id), endIfRunning: async (...args: unknown[]) => void m.ended.push(args) }, chatMessageRepository: { finishRunning: async (...args: unknown[]) => void m.messages.push(args) } }));
 vi.mock("./storageService.js", () => ({
   gcsService: {
     has: async (path: string) => {
@@ -81,7 +82,7 @@ const save = (over: Record<string, unknown> = {}) => m.saved.set("claw-results/s
 const sweep = () => sweepUnfinishedRuns(NOW);
 
 beforeEach(() => {
-  m.runs.length = m.device.length = m.posts.length = m.failed.length = m.ended.length = m.readAs.length = 0;
+  m.runs.length = m.device.length = m.posts.length = m.failed.length = m.ended.length = m.messages.length = m.readAs.length = 0;
   for (const set of [m.owned, m.waiting, m.recovering, m.saved, m.now, m.redis]) set.clear();
   m.status = 200;
   m.storageDown = false;
@@ -169,6 +170,17 @@ describe("a run whose result never came", () => {
     m.duringHeldCheck = () => void save({ completedAt: minutesAgo(0).toISOString() });
     await sweep();
     expect(m.posts).toEqual([]);
+    m.duringHeldCheck = undefined;
+    await sweepUnfinishedRuns(NOW + 6 * 60_000);
+    expect(m.posts).toEqual([expect.objectContaining({ body: expect.objectContaining({ status: "completed" }) })]);
+  });
+
+  it.each([["its answer", true], ["word that it didn't finish", false]])("leaves %s in its chat when its callback refuses it", async (_name, finished) => {
+    run({ callbackUrl: `${OWN}?assistantMessageId=msg-1` });
+    if (finished) save();
+    m.status = 403;
+    await sweep();
+    expect(m.messages).toEqual([["msg-1", finished ? { content: "⟦ref:r_a⟧", status: "completed" } : { content: PLATFORM_TEXT.unfinished, status: "failed" }]]);
   });
 
   it("ends when its hand-over from a device stopped an hour ago", async () => {

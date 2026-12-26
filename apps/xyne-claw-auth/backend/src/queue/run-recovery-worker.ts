@@ -990,7 +990,14 @@ async function purgeAllRecoveryState(): Promise<void> {
   }
 }
 
-async function rearmRunningRecoveries(): Promise<void> {
+/** Stops watching a run that went silent long ago: its last attempt (`sessionId`) is told or delivered as any other unfinished run (services/unfinished-runs.ts). */
+async function letGo(state: RunRecoveryState, sessionId: string): Promise<void> {
+  await endRows(state, "replaced by a later attempt", sessionId);
+  await redisService.getConnection().del(stateKey(state.rootSessionId));
+  await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
+}
+
+export async function rearmRunningRecoveries(): Promise<void> {
   const conn = redisService.getConnection();
   const pattern = `${RECOVERY_PREFIX}*`;
   let cursor = "0";
@@ -1009,12 +1016,13 @@ async function rearmRunningRecoveries(): Promise<void> {
         const age = Date.now() - state.lastHeartbeatAt;
         // Strongest guard: if the run actually FINISHED (result marker in GCS)
         // but its completion callback was lost, never re-dispatch it: its result
-        // is delivered (deliverFinished), or, when that is long ago, it is only
-        // marked completed. This is the direct fix for the boot re-arm
+        // is delivered: here (deliverFinished), or, when that is long ago, by
+        // the sweep of unfinished runs. This is the direct fix for the boot re-arm
         // resurrecting completed runs (2026-06-11).
-        if (await finishedRun(state)) {
+        const finished = await finishedRun(state);
+        if (finished) {
           if (age > MAX_REARM_AGE_MS) {
-            await markCompleted(state);
+            await letGo(state, finished.sessionId ?? state.activeSessionId);
             expired++;
           } else {
             await scheduleDispatch(state, state.lastError ?? "no heartbeat before timeout", 1_000);
@@ -1024,14 +1032,10 @@ async function rearmRunningRecoveries(): Promise<void> {
         }
         // Guard against resurrecting a state that's been `running` far too long
         // (its completion ack was lost). Re-dispatching it re-runs a finished
-        // task. Mark it exhausted so it can never re-fire on this or any future
+        // task. Without its state it can never re-fire on this or any future
         // restart.
         if (age > MAX_REARM_AGE_MS) {
-          state.status = "exhausted";
-          state.retryScheduled = false;
-          state.lastError = `stale on startup re-arm (heartbeat ${Math.round(age / 60000)}m old) — not resurrected`;
-          await saveState(state);
-          await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
+          await letGo(state, state.activeSessionId);
           expired++;
           continue;
         }

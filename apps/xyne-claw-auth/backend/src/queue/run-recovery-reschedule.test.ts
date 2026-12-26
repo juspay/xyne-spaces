@@ -41,7 +41,8 @@ vi.mock("../redis.js", () => ({
     getConnection: () => ({
       get: async (k: string) => m.redis.get(k) ?? null,
       set: async (k: string, v: string) => (m.redis.set(k, v), "OK"),
-      scan: async () => ["0", []],
+      del: async (k: string) => (m.redis.delete(k) ? 1 : 0),
+      scan: async () => ["0", [...m.redis.keys()].filter((k) => k === "run-recovery:root-1")],
     }),
   },
 }));
@@ -77,7 +78,7 @@ vi.mock("../lib/run-control.js", () => ({
 }));
 vi.mock("../repositories/index.js", () => ({ agentRunRepository: { startRetry: async () => true, setTask: async () => undefined, failIfRunning: async (id: string) => (m.failedIds.push(id), ++m.failedRows), findBySessionId: async (id: string) => ({ sessionId: id, userId: "user-a", agentSlug: "helper", conversationId: "chat-1", status: saved.row }) } }));
 
-const { cancelRunRecovery, classifyRunRecoveryCallback, handleRunCompletion, initRunRecoveryWorker, isReplacedRun, touchRunRecovery } = await import("./run-recovery-worker.js");
+const { cancelRunRecovery, classifyRunRecoveryCallback, handleRunCompletion, initRunRecoveryWorker, isReplacedRun, rearmRunningRecoveries, touchRunRecovery } = await import("./run-recovery-worker.js");
 initRunRecoveryWorker();
 
 const WATCHDOG = "recovery-watchdog-root-1-root-1";
@@ -425,5 +426,20 @@ describe("a finished run whose result never came", () => {
       expect(await classifyRunRecoveryCallback(sessionId)).toBe("stale");
       expect(await isReplacedRun(sessionId)).toBe(true);
     }
+  });
+});
+
+describe("a run that recovery watched before a long outage", () => {
+  it.each([["finished", true], ["was lost", false]])("is left to the sweep of unfinished runs when it %s", async (_name, finished) => {
+    keep({ activeSessionId: "retry-1", sessionHistory: ["root-1", "retry-1"], lastHeartbeatAt: Date.now() - 2 * 60 * 60_000 });
+    m.redis.set("run-recovery-session:retry-1", "root-1");
+    expect(await classifyRunRecoveryCallback("retry-1")).toBe("active_continuation");
+    if (finished) saved.marker = { sessionId: "retry-1", completedAt: new Date(0).toISOString(), result: "hi" };
+    await rearmRunningRecoveries();
+    expect(await classifyRunRecoveryCallback("retry-1")).toBe("untracked");
+    expect(await isReplacedRun("retry-1")).toBe(false);
+    // Only its last attempt is told or delivered.
+    expect(m.failedIds).toEqual(["root-1"]);
+    expect(m.starts).toBe(0);
   });
 });

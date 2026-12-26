@@ -288,8 +288,8 @@ internalRouter.post("/delegated-run/finish", requireAgentRunOrEnded, guard({ who
       return;
     }
     const status = body.status;
-    // Closed already: a copy adds nothing, only an answer after a failure does.
-    if (run.status === "completed" || (run.status !== "running" && status !== "completed")) {
+    // Of two copies one closes it.
+    if (!(await agentRunRepository.takeResult(body.sessionId, status).catch(() => true))) {
       res.json({ success: true });
       return;
     }

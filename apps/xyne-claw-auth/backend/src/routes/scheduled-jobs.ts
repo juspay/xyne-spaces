@@ -1278,6 +1278,9 @@ export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "s
   return { status: 200, body: { success: true }, after: () => deliverScheduledJobResult(id, stored, payload) };
 }
 
+const completedJobRun = (jobId: string, sessionId: string) =>
+  prisma.scheduledJobRun.findFirst({ where: { scheduledJobId: jobId, sessionId, status: "completed" }, select: { id: true } });
+
 async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultPayload, payload: ScheduledJobResultPayload): Promise<void> {
   // A slow run that recovery replaced: the other one's result and cards are the job's. Before its rows
   // are written: recovery delivers this run's saved result if the other one brings none.
@@ -1291,10 +1294,7 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
     return;
   }
   // A failure that is slower than the run's completed result doesn't replace it.
-  if (
-    payload.sessionId && payload.status !== "completed" &&
-    (await prisma.scheduledJobRun.findFirst({ where: { scheduledJobId: id, sessionId: payload.sessionId, status: "completed" }, select: { id: true } }))
-  ) return;
+  if (payload.sessionId && payload.status !== "completed" && (await completedJobRun(id, payload.sessionId))) return;
   let resultChatMessageId: string | null = null;
   let resultCommand: string | undefined;
   const errorClass = payload.error ? runErrorClass(payload.error) : null;
@@ -1337,7 +1337,7 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
   try {
     if (payload.sessionId) {
       const updated = await prisma.scheduledJobRun.updateMany({
-        where: { scheduledJobId: id, sessionId: payload.sessionId },
+        where: { scheduledJobId: id, sessionId: payload.sessionId, ...(payload.status === "completed" ? {} : { status: { not: "completed" } }) },
         data: {
           status: payload.status ?? "unknown",
           result: stored.result ?? null,
@@ -1346,6 +1346,8 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
         },
       });
       if (updated.count === 0) {
+        // The run's completed result came meanwhile: this slower failure is not told either.
+        if (payload.status !== "completed" && (await completedJobRun(id, payload.sessionId))) return;
         await prisma.scheduledJobRun.create({
           data: {
             scheduledJobId: id,

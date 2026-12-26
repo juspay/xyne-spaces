@@ -678,6 +678,13 @@ export const agentRunRepository = {
   setDelivery: async (sessionId: string, delivery: RunDelivery): Promise<number> =>
     (await prisma.agentRun.updateMany({ where: { sessionId }, data: delivery })).count,
 
+  /** A session started again (a start that could not be queued, a step sent twice) is a run like a new one: true when there was one to reopen. */
+  reopen: async (sessionId: string): Promise<boolean> =>
+    (await prisma.agentRun.updateMany({
+      where: { sessionId, status: { not: "running" } },
+      data: { status: "running", startedAt: new Date(), completedAt: null, result: null, error: null, resultTakenAt: null, resultStatus: null },
+    })).count > 0,
+
   /** End a run that is still "running" though its result was handled. */
   endIfRunning: async (sessionId: string, status: "completed" | "failed" | "cancelled", result?: string): Promise<number> =>
     (await prisma.agentRun.updateMany({

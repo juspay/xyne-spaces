@@ -487,13 +487,13 @@ async function persistAssistantResult(args: {
     ...(args.turn ? { parts: args.turn.parts, ...(args.turn.reasoning ? { reasoning: args.turn.reasoning } : {}) } : {}),
   };
   // A failure that is slower than the run's completed answer doesn't replace it.
-  if (args.assistantMessageId && args.status !== "completed" && (await chatMessageRepository.isCompleted(args.assistantMessageId).catch(() => false))) return null;
+  const keepCompleted = args.status !== "completed";
   const assistantMsg = args.assistantMessageId
     ? await chatMessageRepository.update(args.assistantMessageId, {
         content: args.content,
         status: args.status,
         ...runProviderField,
-      }).catch(() => null)
+      }, { keepCompleted }).catch(() => null)
     : await chatMessageRepository.create({
         conversationId: args.conversationId,
         agentSlug: args.agentSlug,
@@ -504,6 +504,7 @@ async function persistAssistantResult(args: {
         orgId: args.orgId,
         ...runProviderField,
       });
+  if (!assistantMsg && keepCompleted && args.assistantMessageId && (await chatMessageRepository.isCompleted(args.assistantMessageId))) return null;
   // If the placeholder was already swept (rare race) or update threw, fall
   // back to creating a fresh row so the assistant text isn't lost.
   const finalAssistantMsg = assistantMsg ?? await chatMessageRepository.create({

@@ -79,10 +79,12 @@ export const chatMessageRepository = {
   update: (
     id: string,
     data: { content?: string; status?: string; reasoning?: string | null; parentId?: string | null; pendingActions?: unknown; runProvider?: string | null; parts?: AssistantPart[] | null },
+    /** Throws when it holds a finished answer already. */
+    opts: { keepCompleted?: boolean } = {},
   ) => {
     const { pendingActions, parts, ...rest } = data;
     return prisma.chatMessage.update({
-      where: { id },
+      where: { id, ...(opts.keepCompleted ? { status: { not: "completed" } } : {}) },
       data: {
         ...rest,
         ...(pendingActions !== undefined
