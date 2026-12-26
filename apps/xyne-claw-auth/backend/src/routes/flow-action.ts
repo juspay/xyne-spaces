@@ -964,6 +964,12 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         return;
       }
 
+      if (!cardId) {
+        log.error("[flow-action] write card without an id");
+        res.json(flowActionError("INTEGRITY_FAILED") satisfies AppActionResponse);
+        return;
+      }
+
       const params = JSON.parse(paramsStr) as Record<string, unknown>;
 
       // Verify the complete card identity before any approve/decline side
@@ -975,7 +981,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       };
       const automationActionPayload = { ...actionPayload, automation: true };
       const isAutomationCard = verifyActionSignatureAny([automationActionPayload], signature);
-      if (!cardId || !(isAutomationCard || verifyActionSignatureAny([actionPayload], signature))) {
+      if (!isAutomationCard && !verifyActionSignatureAny([actionPayload], signature)) {
         log.error("[flow-action] HMAC verification failed");
         res.json(flowActionError("INTEGRITY_FAILED") satisfies AppActionResponse);
         return;
