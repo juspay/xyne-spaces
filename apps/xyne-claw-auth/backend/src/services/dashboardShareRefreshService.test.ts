@@ -48,7 +48,6 @@ describe("scheduled dashboard share refresh", () => {
       conversationId: "original-thread",
       attachmentId: "dashboard-v2",
       title: "reliability",
-      expiresAt: null,
     });
     expect(result).toMatchObject({ reason: "refreshed", share: { id: "share-1", linkChanged: false } });
   });

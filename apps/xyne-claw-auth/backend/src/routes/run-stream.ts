@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { errMsg } from "../lib/errors.js";
+import { errKind, errMsg } from "../lib/errors.js";
 import { randomUUID } from "node:crypto";
 import { CONFIG } from "../config.js";
 import type { FlowDefinition } from "xyne-claw-shared";
@@ -513,7 +513,7 @@ export async function persistRunStreamResult(args: {
           ...(reactArtifact ? { metadata: { reactArtifact } } : {}),
         });
       } catch (attErr) {
-        log.error(`[run-stream] Failed to persist attachment ${att.fileName}:`, errMsg(attErr));
+        log.error(`[run-stream] Failed to persist attachment ${args.attachments.indexOf(att)} of message ${assistantMsg.id}:`, errKind(attErr));
       }
     }
   }
@@ -1224,7 +1224,7 @@ publicRouter.post(
           persistedUserAttachmentIds.push(row.id);
           harnessAttachments.push({ id: row.id, fileName: att.fileName, mimeType: att.mimeType });
         } catch (attErr) {
-          log.warn(`[run-stream] Failed to persist user attachment ${att.fileName}:`, errMsg(attErr));
+          log.warn(`[run-stream] Failed to persist user attachment ${incomingAttachments.indexOf(att)} conv=${convId}:`, errKind(attErr));
         }
       }
 
@@ -1325,8 +1325,8 @@ publicRouter.post(
             });
           } catch (fetchErr) {
             log.warn(
-              `[run-stream] Failed to rehydrate prior attachment ${row.originalFilename} (${row.id}):`,
-              errMsg(fetchErr),
+              `[run-stream] Failed to rehydrate prior attachment ${row.id}:`,
+              errKind(fetchErr),
             );
           }
         }

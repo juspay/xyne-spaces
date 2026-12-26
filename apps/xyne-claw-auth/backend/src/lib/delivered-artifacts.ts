@@ -125,7 +125,6 @@ export async function recordDeliveredArtifacts(
       conversationId,
       attachmentId: html.id,
       title,
-      expiresAt: null,
     });
     const link = designShareUrl(share.sharePath);
     await ingestDeliveredArtifact(

@@ -372,6 +372,11 @@ export async function orgSandboxProfiles(orgId: string): Promise<z.infer<typeof 
   return (await call("/v1/orgs/sandbox-profiles", { org: orgId }, SandboxProfiles, {}, PROFILES_TIMEOUT_MS)).profiles;
 }
 
+/** Take back the address approved for an org's connector (its type, as mcp-connector-approve names it). Fine when there is none. */
+export async function forgetConnectorAddress(org: string, server: string): Promise<void> {
+  await call("/v1/connectors/forget-address", { org, server }, z.object({ ok: z.literal(true) }));
+}
+
 const PasskeyList = z.object({ passkeys: z.array(z.unknown()) });
 
 /** Whether the user has a passkey at the data plane; undefined when that can't be told. */
@@ -700,12 +705,14 @@ export async function claimTicketFor(
 
 /**
  * Stop the session's data-plane run (the user pressed Stop): it ends, and its model streams and
- * tool calls in flight there are cut, whatever the runtime does. Best effort; false when there
- * is no run or the data plane didn't answer.
+ * tool calls in flight there are cut, whatever the runtime does. With `owners`, only a run whose
+ * token names one of them. Best effort; false when there is no such run or the data plane didn't
+ * answer.
  */
-export async function cancelDataPlaneRun(sessionId: string): Promise<boolean> {
-  const runId = await dataPlaneRunFor(sessionId).catch(() => null);
-  if (!runId) return false;
+export async function cancelDataPlaneRun(sessionId: string, owners?: readonly string[]): Promise<boolean> {
+  const run = await storedRun(sessionId).catch(() => undefined);
+  if (!run || (owners && !(run.token && owners.includes(run.token.userId)))) return false;
+  const { runId } = run;
   try {
     await call("/v1/runs/cancel", { runId }, z.unknown());
     return true;

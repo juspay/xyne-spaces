@@ -43,7 +43,6 @@ export async function refreshScheduledDashboardShare(params: {
     conversationId: params.conversationId,
     attachmentId: html.id,
     title: html.originalFilename.replace(/\.html?$/i, ""),
-    expiresAt: null,
   });
   return { persistedAttachments, share, reason: "refreshed" };
 }

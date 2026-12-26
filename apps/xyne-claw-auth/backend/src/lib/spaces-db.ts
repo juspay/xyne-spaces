@@ -237,47 +237,6 @@ export async function getWorkspaceIdForUser(
     if (identity?.surfaceWorkspaceId) {
       return identity.surfaceWorkspaceId;
     }
-
-    // Backward compatibility for legacy Claw users that predate
-    // UserSurfaceIdentity. This is deliberately allowed only when the org has
-    // exactly one Spaces workspace; choosing from two or more would attach a
-    // request to the wrong membership.
-    const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
-    if (!user?.orgId) return null;
-    const connected = await prisma.connectedSurface.findMany({
-      where: { surfaceId: "spaces", orgId: user.orgId, surfaceTenantId: { not: "" } },
-      select: { surfaceTenantId: true },
-      take: 2,
-    });
-    if (connected.length === 1) {
-      log.warn(
-        `[spaces-db] workspace-lookup userId=${userId} caller=${caller} used legacy single-workspace connected-surface fallback`,
-      );
-      return connected[0]!.surfaceTenantId;
-    }
-    if (connected.length > 1) {
-      log.warn(
-        `[spaces-db] workspace-lookup userId=${userId} caller=${caller} result=ambiguous-connected-surfaces orgId=${user.orgId}`,
-      );
-      return null;
-    }
-
-    const links = await prisma.surfaceTenantLink.findMany({
-      where: { surfaceType: "spaces", orgId: user.orgId },
-      select: { surfaceTenantId: true },
-      take: 2,
-    });
-    if (links.length === 1) {
-      log.warn(
-        `[spaces-db] workspace-lookup userId=${userId} caller=${caller} used deprecated single-workspace surface-tenant-link fallback`,
-      );
-      return links[0]!.surfaceTenantId;
-    }
-    if (links.length > 1) {
-      log.warn(
-        `[spaces-db] workspace-lookup userId=${userId} caller=${caller} result=ambiguous-legacy-surface-tenant-links orgId=${user.orgId}`,
-      );
-    }
     return null;
   } catch (err) {
     const elapsed = Date.now() - started;

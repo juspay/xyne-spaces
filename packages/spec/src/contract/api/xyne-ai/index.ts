@@ -470,7 +470,7 @@ export const xyneAi = route('/xyne-ai', {
   designSharePublish: {
     method: 'POST',
     path: '/v2/design-shares',
-    body: z.object({ attachmentId: anyField, conversationId: anyField, title: anyField }),
+    body: z.object({ attachmentId: anyField, conversationId: anyField, title: anyField, expiresInDays: anyField }),
     response: known({ success: z.boolean(), data: designShare }),
   },
   designShare: {

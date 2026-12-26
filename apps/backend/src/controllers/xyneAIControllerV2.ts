@@ -322,6 +322,7 @@ const designShareBodySchema = z.object({
   attachmentId: z.string().trim().min(1).max(200),
   conversationId: z.string().trim().min(1).max(300),
   title: z.string().trim().max(160).optional(),
+  expiresInDays: z.union([z.literal(1), z.literal(7), z.literal(30), z.literal(90)]).optional(),
 });
 
 function clawStatusFor(error: unknown): number {
@@ -1437,7 +1438,7 @@ export class XyneAIControllerV2 {
     }
     const parsed = designShareBodySchema.safeParse(input.body ?? {});
     if (!parsed.success) {
-      throw new ContractError(400, { success: false, error: 'attachmentId and conversationId are required' });
+      throw new ContractError(400, { success: false, error: 'Invalid design share request' });
     }
     try {
       return await publishClawDesignShare({ headers: input.headers, userId }, parsed.data);

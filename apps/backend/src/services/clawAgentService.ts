@@ -1949,6 +1949,8 @@ export interface ClawDesignShareInput {
   attachmentId: string;
   conversationId: string;
   title?: string;
+  /** Left out: a live link keeps its end date, a new one gets claw-auth's default. */
+  expiresInDays?: 1 | 7 | 30 | 90;
 }
 
 export async function publishClawDesignShare(
@@ -1958,7 +1960,7 @@ export async function publishClawDesignShare(
   return clawProjectRequest(
     req,
     DESIGN_SHARES_PATH,
-    { method: 'POST', body: { ...input, expiresInDays: null } },
+    { method: 'POST', body: { ...input } },
     'Failed to publish design'
   );
 }

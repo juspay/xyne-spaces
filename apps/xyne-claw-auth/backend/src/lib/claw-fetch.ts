@@ -31,7 +31,8 @@ export function collectErrorCodes(err: unknown): string[] {
   return codes;
 }
 
-function isConnectionRefusedClassError(err: unknown): boolean {
+/** The request never reached the runtime. */
+export function isConnectionRefusedClassError(err: unknown): boolean {
   const codes = collectErrorCodes(err);
   return codes.includes("ECONNREFUSED") || codes.includes("EAI_AGAIN");
 }
