@@ -4,6 +4,7 @@ import { useRuntimeTestKey } from "./runtime-test-key.js";
 
 useRuntimeTestKey();
 process.env["REDIS_HOST"] = "127.0.0.1";
+process.env["RUN_QUEUE_AUTOMATION_CONCURRENCY"] = "1";
 
 type Hooks = { onDrainRequested: (begun: boolean, stoppedTasks: string[]) => Promise<string> };
 const m = vi.hoisted(() => ({
@@ -45,10 +46,10 @@ const { RunNotStartedError } = await import("../src/data-plane.js");
 startRunQueueWorker();
 
 /** Runs the job; how long it was put back for (undefined when it wasn't), and its data after. */
-async function runJob() {
+async function runJob(extra: Record<string, unknown> = {}) {
   const job = {
     id: "s1", timestamp: Date.now(), attemptsMade: 0,
-    data: { sessionId: "s1", sessionToken: "tok", callbackUrl: "http://claw.invalid/result", task: "t" } as Record<string, unknown>,
+    data: { sessionId: "s1", sessionToken: "tok", callbackUrl: "http://claw.invalid/result", task: "t", ...extra } as Record<string, unknown>,
     updateData: vi.fn(async (data: Record<string, unknown>) => void (job.data = data)),
     moveToDelayed: vi.fn(async (_at: number) => {}),
   };
@@ -101,6 +102,25 @@ describe("a run put back in the queue", () => {
     m.processTask.mockRejectedValueOnce(new RunNotStartedError("409", true));
     expect((await runJob()).delay).toBeUndefined();
     expect(m.sendCallback).not.toHaveBeenCalled();
+  });
+
+  it("waits 5 to 10 seconds when it is an automation over the cap; a person's run starts", async () => {
+    let finish!: () => void;
+    m.processTask.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+    const first = runJob({ eventType: "automation" });
+    await vi.waitFor(() => expect(m.processTask).toHaveBeenCalledTimes(1));
+
+    const { delay } = await runJob({ eventType: "automation" });
+    expect(delay).toBeGreaterThanOrEqual(5);
+    expect(delay).toBeLessThanOrEqual(10);
+    expect(m.processTask).toHaveBeenCalledTimes(1);
+    expect((await runJob()).delay).toBeUndefined();
+    expect(m.processTask).toHaveBeenCalledTimes(2);
+
+    finish();
+    await first;
+    expect((await runJob({ eventType: "automation" })).delay).toBeUndefined();
+    expect(m.processTask).toHaveBeenCalledTimes(3);
   });
 
   it("is tried again when this pod drains before it could claim it", async () => {

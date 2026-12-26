@@ -29,6 +29,7 @@ import {
   isAutomationPayload,
   releaseAutomationSlot,
   tryAcquireAutomationSlot,
+  runQueueConcurrency,
 } from "./automation-cap.js";
 import {
   PRESSURE_CHECK_INTERVAL_MS,
@@ -46,13 +47,7 @@ const PRESSURE_BACKOFF_BASE_MS = 2_000;
 const PRESSURE_BACKOFF_MAX_MS = 30_000;
 const PRESSURE_BACKOFF_MAX_EXPONENT = 4;
 const OWNER_DEFER_MS = 15_000;
-const DEFAULT_RUN_QUEUE_CONCURRENCY = 40;
 const SLOT_METRIC_INTERVAL_MS = 15_000;
-
-export function runQueueConcurrency(): number {
-  const parsed = Math.floor(Number(process.env["RUN_QUEUE_CONCURRENCY"]));
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_RUN_QUEUE_CONCURRENCY;
-}
 
 let drainPaused = false;
 
@@ -302,7 +297,9 @@ export function startRunQueueWorker(): Worker<InternalRunPayload> | null {
       if (automation) {
         if (!tryAcquireAutomationSlot()) {
           metric.count("run_queue_automation_deferred", { agent, session: sessionId, active: activeAutomationRuns() });
-          await job.moveToDelayed(Date.now() + automationDeferMs(), token);
+          const deferMs = automationDeferMs();
+          clog.info(`[run-queue] ${activeAutomationRuns()} automations running (cap ${automationConcurrencyLimit()}), trying session=${sessionId} again in ${deferMs}ms`);
+          await job.moveToDelayed(Date.now() + deferMs, token);
           throw new DelayedError();
         }
         metric.observe("run_queue_automation_wait_ms", Math.max(0, Date.now() - job.timestamp), { agent, active: activeAutomationRuns() });
