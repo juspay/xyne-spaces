@@ -4,7 +4,9 @@ import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeRaw from 'rehype-raw';
 import { MermaidBlock } from '../Markdown/MermaidBlock';
-import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
+import rehypeSanitize from 'rehype-sanitize';
+import { AnswerImage } from '../Markdown/AnswerImage';
+import { markdownSchema } from '../Markdown/sanitizeSchema';
 import rehypeSlug from 'rehype-slug';
 import type { Components } from 'react-markdown';
 import { BaseViewerProps } from './utils';
@@ -18,10 +20,10 @@ import { brainHeader, brainLinkTarget, linkifyBrainMarkdown } from './brainMarkd
 // `href` restricted to http(s)/mailto) and additionally preserves the
 // `checked` attribute so GFM task-list checkboxes still render their state.
 const markdownSanitizeSchema = {
-  ...defaultSchema,
+  ...markdownSchema,
   attributes: {
-    ...defaultSchema.attributes,
-    input: [...(defaultSchema.attributes?.['input'] ?? []), 'checked'],
+    ...markdownSchema.attributes,
+    input: [...(markdownSchema.attributes?.['input'] ?? []), 'checked'],
   },
 };
 
@@ -264,7 +266,7 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
         noOutside ? (
           <span>[image: {alt}]</span>
         ) : (
-          <img src={src} alt={alt} className='max-w-full h-auto rounded my-4' />
+          <AnswerImage src={src} alt={alt} className='max-w-full h-auto rounded my-4' />
         ),
       table: ({ children }) => (
         <div className='overflow-x-auto mb-4'>

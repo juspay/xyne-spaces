@@ -51,6 +51,7 @@ export const databricksAdapter: StdioMcpAdapter = {
       // transitive `mcp[cli]>=1.2.0` dep) — pin it too.
       args: ["--with", "mcp<2", "databricks-mcp-server==0.4.4"],
       env,
+      connectsTo: [/^https?:\/\//i.test(host) ? host : `https://${host}`],
     };
   },
 };

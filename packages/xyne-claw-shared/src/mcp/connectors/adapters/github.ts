@@ -56,6 +56,7 @@ export const githubAdapter: StdioMcpAdapter = {
 
     return {
       cmd: "github-mcp-server",
+      connectsTo: [],
       args: ["stdio"],
       env: { GITHUB_PERSONAL_ACCESS_TOKEN: token },
     };

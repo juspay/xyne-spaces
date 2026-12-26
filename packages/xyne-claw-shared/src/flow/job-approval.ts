@@ -10,9 +10,12 @@ export const JOB_CONTEXT_ID = "job-context";
 /** The card's part that holds both. The dashboard draws the job it signs itself, in place of this. */
 export const JOB_CARD_ID = "job";
 
-/** `text` with characters that don't show (control, format, tag characters) written out as `\u{...}`, so nothing in it is invisible. */
+/** A letter or emoji with the emoji style or joiner that belongs to it, or (captured) a character that doesn't show. */
+const HIDDEN = /(?!\p{Default_Ignorable_Code_Point})[\p{L}\p{M}\p{Emoji}]\ufe0f?\u200d?|([^\P{C}\n\t]|[\p{Default_Ignorable_Code_Point}\u2800])/gu;
+
+/** `text` with characters that don't show (control, format, tag characters, fillers) written out as `\u{...}`, so nothing in it is invisible. */
 export function visibleText(text: string): string {
-  return text.replace(/[^\P{C}\n\t\u200d]|[\u{e0100}-\u{e01ef}]/gu, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
+  return text.replace(HIDDEN, (match, hidden?: string) => (hidden ? `\\u{${hidden.codePointAt(0)!.toString(16)}}` : match));
 }
 
 export interface JobOnCard {

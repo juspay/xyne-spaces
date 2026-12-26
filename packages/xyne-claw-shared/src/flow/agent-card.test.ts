@@ -129,7 +129,7 @@ describe("agentIdentity — the reuse hinge", () => {
     // Display cap only — the full prompt is persisted server-side and is what
     // actually gets created.
     expect(result.systemPrompt!.length).toBeLessThan(long.length);
-    expect(result.systemPrompt).toContain("truncated for display");
+    expect(result.systemPrompt).toMatch(/…\(\d+ more characters not shown\)$/);
   });
 
   it("drops capabilities with empty ids/labels and preserves kind", () => {
@@ -201,6 +201,19 @@ describe("buildAgentUpdateApprovalFlow", () => {
     );
 
     expect(flow.data?.["subagentId"]).toBe("sub-a");
+  });
+
+  it("shows every tool and the whole text of a change", () => {
+    const added = Array.from({ length: 90 }, (_, i) => `tool-${i}`);
+    const after = "word ".repeat(400).trim();
+    const flow = buildAgentUpdateApprovalFlow(
+      { agent: agentIdentity({ name: "A", slug: "a" }), changes: [{ field: "tools", label: "Tools", added }, { field: "description", label: "Description", after }] },
+      action,
+    );
+    expect((flow.components[0]!.props as { changes: unknown[] }).changes).toEqual([
+      { field: "tools", label: "Tools", added },
+      { field: "description", label: "Description", after },
+    ]);
   });
 
   it("keeps a long summary whole", () => {

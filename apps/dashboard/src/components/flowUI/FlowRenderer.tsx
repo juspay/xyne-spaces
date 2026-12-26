@@ -581,6 +581,9 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
     last?.type === 'button' ||
     (last?.type === 'row' && (last.children ?? []).some(child => child.type === 'button'));
 
+  // A card that acts for the person: the agent's app tools can't see or use it (appControlTools.ts).
+  const personOnly = typeof validatedFlow.data?.['actionType'] === 'string' ? true : undefined;
+
   const title = (
     <>
       {validatedFlow.title && (
@@ -606,7 +609,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
   if (compact) {
     return (
       <FlowContext.Provider value={contextValue}>
-        <div className='flow-ui-compact flex flex-col max-h-[70vh]'>
+        <div className='flow-ui-compact flex flex-col max-h-[70vh]' data-person-only={personOnly}>
           <div ref={bodyRef} className='flex-1 min-h-0 overflow-y-auto flex flex-col gap-3'>
             {title}
             {(isActionBar ? components.slice(0, -1) : components).map(renderComponent)}
@@ -629,7 +632,10 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
 
   return (
     <FlowContext.Provider value={contextValue}>
-      <div className='flow-ui-container max-w-2xl w-full flex flex-col gap-4'>
+      <div
+        className='flow-ui-container max-w-2xl w-full flex flex-col gap-4'
+        data-person-only={personOnly}
+      >
         {title}
         {components.map(renderComponent)}
       </div>

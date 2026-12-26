@@ -7,6 +7,7 @@ import {
   getStoredPendingActionResolution,
   subscribeToPendingActionResolutions,
 } from '../../../../services/XyneAI/XyneAIPendingActionStore';
+import { visibleText } from '../../../../../../../packages/xyne-claw-shared/src/flow/job-approval';
 
 interface PendingActionBlockProps {
   actions: PendingAction[];
@@ -129,7 +130,8 @@ function PendingActionItem({
   }
 
   return (
-    <div className='py-2'>
+    // data-person-only: the agent's app tools can't see or use it (appControlTools.ts).
+    <div data-person-only className='py-2'>
       {/* Header */}
       <div className='flex items-center gap-2 mb-2'>
         <Shield size={12} className='text-yellow-500' />
@@ -141,7 +143,7 @@ function PendingActionItem({
 
       {/* Params preview */}
       <pre className='mb-2 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-muted px-2 py-1.5 font-mono text-[10px] text-muted-foreground'>
-        {JSON.stringify(action.params, null, 2)}
+        {visibleText(JSON.stringify(action.params, null, 2) ?? '')}
       </pre>
 
       {/* Error message */}

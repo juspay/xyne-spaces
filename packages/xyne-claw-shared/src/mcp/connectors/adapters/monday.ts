@@ -45,6 +45,7 @@ export const mondayAdapter: StdioMcpAdapter = {
   buildCommand(credentials) {
     return {
       cmd: "npx",
+      connectsTo: [],
       args: [
         "-y",
         "@mondaydotcomorg/monday-api-mcp@3.3.1",

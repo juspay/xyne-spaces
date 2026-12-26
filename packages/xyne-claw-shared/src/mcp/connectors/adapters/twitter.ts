@@ -25,6 +25,7 @@ export const twitterAdapter: StdioMcpAdapter = {
 
     return {
       cmd: BUILTIN_SERVER_CMD,
+      connectsTo: [],
       args: ["twitter-server"],
       env: {
         API_KEY: apiKey,

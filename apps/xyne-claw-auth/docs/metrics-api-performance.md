@@ -189,7 +189,7 @@ All routes live under `/claw/api/v1/metrics`, mounted as `requireAuth`, `metrics
 
 - **Purpose**: palette state per agent (`scoped`, `open-palette`, `unscoped`), granted/used/unused counts, unused grants with their server. Observed tools = each stats row's `toolNames`: the run's `toolsUsed` merged with the tools its recorded calls named. Neither list alone is complete (some finalize paths omitted `toolsUsed`; about 6% of `toolsUsed` entries have no recorded call), and a used tool must never be reported unused.
 - **Called by**: Coverage tab (P1); agent tool `view=coverage`.
-- **SQL**: (1) observed: `GROUP BY agentSlug, orgId` with `array_agg(DISTINCT t)` over `LEFT JOIN LATERAL unnest(toolNames)` on `agent_run_stats`; (2) `agent.findMany(OR pairs)`; (3) `grantServers`: `tool.findMany` for the exact slugs and `__<name>` suffixes, an exact slug first, then slug order; (4) grant matching in TypeScript (`findUnusedGrants`).
+- **SQL**: (1) observed: `GROUP BY agentSlug, orgId` with `array_agg(DISTINCT t)` over `LEFT JOIN LATERAL unnest(toolNames)` on `agent_run_stats`; (2) `agent.findMany(OR pairs)`; (3) `withServers`: `tool.findMany` for the exact slugs and `__<name>` suffixes, an exact slug first, then slug order, and each org's connector types; (4) grant matching in TypeScript (`findUnusedGrants`).
 - **Columns**: `agent_run_stats` `toolNames` (`text[]`, inline) and window columns; `agents`; `tools` (`slug`, `source`). It does not read `agent_runs`.
 - **Plan**: 30d ws Seq Scan of `agent_run_stats` (81 MB on the bench) + HashAggregate; 30d xyne Index Scan `agent_run_stats_orgId_agentSlug_completedAt_idx`, 32 ms; servers under 1 ms.
 - **Time**: Θ(R) stats rows (Θ(N) with the seq scan) + Θ(R × \|toolNames\|) + O(A·G) matching + O(U_g × \|tools\|). **Space**: DB O(A × distinct tools); response O(A + unused grants).
@@ -426,7 +426,7 @@ The partial covering index `agent_runs_metrics_window_idx` (`INCLUDE` plus `WHER
 | `/llm-calls` (calls and runs statements) | 8 s | off | 64 MB (capped at 128) |
 | exact citations | 15 s | off | default |
 | `/sessions` | 3 s, `force_custom_plan` | off | default |
-| `grantServers`, the backfill | none (plain Prisma) | server default | default |
+| `withServers`, the backfill | none (plain Prisma) | server default | default |
 
 A timeout surfaces as HTTP 500 with Postgres 57014 and is remembered for 15 s per cache key. `work_mem` is per sort or hash node per process; one cold `/llm-calls` can reserve on the order of 2 × 3 × 64 MB in the worst case.
 

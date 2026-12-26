@@ -23,7 +23,7 @@ vi.mock("../db.js", () => ({
     },
   },
 }));
-vi.mock("./tools.js", () => ({ hiddenToolSources: vi.fn(async (orgId: string) => new Set(m.hiddenFor[orgId] ?? [])) }));
+vi.mock("../lib/connector-visibility.js", () => ({ visibleToolsWhere: vi.fn(async (orgId: string) => ({ source: { notIn: m.hiddenFor[orgId] ?? [] } })) }));
 vi.mock("../middleware/agent-acl.js", () => ({ isOrgAdmin: vi.fn(async () => true), isAgentAdmin: vi.fn(async () => true) }));
 vi.mock("../services/tool-index/index.js", () => ({
   listTools: vi.fn(), searchTools: vi.fn(), toolIndexBankConfig: vi.fn(async () => ({})), toolIndexBankId: () => "bank",

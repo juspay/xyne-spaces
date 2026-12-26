@@ -6,7 +6,11 @@ import XyneAISidebar from '@/components/Chat/XyneAISidebar/XyneAISidebar';
 import { XyneAIStar } from '@/components/icons/xyne-ai';
 import type { PendingAction } from '@/components/Chat/XyneAISidebar/utils/XyneAITypes';
 import { FlowDraftScopeContext, type FlowDraftScope } from '@/components/flowUI/FlowContext';
-import { EDITS_STATE_KEY } from '@/components/flowUI/nodes/agent/useDraftAgentEditor';
+import {
+  asTyped,
+  editedTextError,
+  EDITS_STATE_KEY,
+} from '@/components/flowUI/nodes/agent/useDraftAgentEditor';
 import { useClawAvailableTools } from '@/hooks/useClawAvailableTools';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 import { effectiveSlug, type WizardState } from '../../../../ClawAgentsScreen/create/wizardState';
@@ -31,7 +35,9 @@ function patchContextFor(tool: string, saved: WizardState | null): DraftPatchCon
   };
 }
 
-function agentCardParams(flow: FlowDefinition): Record<string, unknown> | null {
+type DraftedParams = Record<string, unknown> & { description?: string; systemPrompt?: string };
+
+function agentCardParams(flow: FlowDefinition): DraftedParams | null {
   const props = flow.components.find(component => component.type === 'agent')?.props as
     | AgentDraftProps
     | undefined;
@@ -46,11 +52,11 @@ function agentCardParams(flow: FlowDefinition): Record<string, unknown> | null {
   const tools = selected.length > 0 ? selected : (agent.capabilities ?? []).map(c => c.id);
 
   return {
-    name: agent.name,
+    name: asTyped(agent.name),
     slug: agent.slug,
-    ...(agent.description ? { description: agent.description } : {}),
+    ...(agent.description ? { description: asTyped(agent.description) } : {}),
     ...(agent.color ? { color: agent.color } : {}),
-    ...(agent.systemPrompt ? { systemPrompt: agent.systemPrompt } : {}),
+    ...(agent.systemPrompt ? { systemPrompt: asTyped(agent.systemPrompt) } : {}),
     tools,
   };
 }
@@ -222,14 +228,22 @@ export function AgentDraftBuilderPanel({
         if (params) applyProposal(params, patchContextFor(tool, savedStateRef.current));
       },
       valuesForSubmit: (flow: FlowDefinition, actionId: string): Record<string, unknown> | null => {
-        if (actionId !== AGENT_CARD_APPROVE || agentCardParams(flow) === null) return null;
+        const drafted = actionId === AGENT_CARD_APPROVE ? agentCardParams(flow) : null;
+        if (drafted === null) return null;
         const draft = draftRef.current;
+        const description = draft.description.trim();
+        const systemPrompt = draft.systemPrompt.trim();
+        const error =
+          editedTextError('description', drafted.description ?? '', description) ??
+          editedTextError('systemPrompt', drafted.systemPrompt ?? '', systemPrompt);
+        if (error) throw new Error(error);
         return {
           [EDITS_STATE_KEY]: {
             name: draft.name.trim(),
             slug: effectiveSlug(draft),
-            description: draft.description.trim(),
-            systemPrompt: draft.systemPrompt.trim(),
+            // Unchanged texts stay as drafted: the card may show a long one only in part.
+            ...(description === (drafted.description ?? '') ? {} : { description }),
+            ...(systemPrompt === (drafted.systemPrompt ?? '') ? {} : { systemPrompt }),
             toolSelection: {
               subagents: draft.tools.subagents,
               direct: draft.tools.direct,

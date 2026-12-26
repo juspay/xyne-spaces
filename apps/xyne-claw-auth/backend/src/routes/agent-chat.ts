@@ -704,6 +704,7 @@ router.get("/attachments/:id/download", guard({ who: ["user"], params: { id: att
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
     res.setHeader("Content-Type", att.mimeType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(att.originalFilename)}"`);
     if (att.size) res.setHeader("Content-Length", String(att.size));
     res.setHeader("Cache-Control", "private, max-age=3600");
@@ -789,6 +790,9 @@ router.get("/attachments/:id/stream", guard({ who: ["user"], params: { id: attac
     const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
+    // Markup is shown without the app's origin, as in /download.
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (/html|svg|xml/i.test(att.mimeType)) res.setHeader("Content-Security-Policy", "sandbox");
     const total = att.size;
     const range = req.headers["range"];
 

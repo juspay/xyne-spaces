@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, memo, type ReactElement } from 'react';
-import mermaid from 'mermaid';
 import {
   Code2,
   Image as ImageIcon,
@@ -36,30 +35,6 @@ function useIsDarkTheme(): boolean {
   }, []);
   return isDark;
 }
-
-// Initialize Mermaid once.
-// securityLevel MUST NOT be 'loose': under 'loose' mermaid skips its internal
-// DOMPurify pass entirely, so raw HTML in diagram labels (e.g. `A["<img src=x
-// onerror=...>"]`) survives into the rendered SVG and executes when injected via
-// dangerouslySetInnerHTML — an XSS sink, because `chart` comes from chat/AI
-// messages. 'antiscript' keeps HTML labels working but makes mermaid sanitize the
-// SVG (stripping <script>, on* handlers and javascript: URLs). The output is also
-// re-sanitized at the injection sink in MermaidBlock.utils.ts (defense-in-depth +
-// to clean any SVG cached under the previous 'loose' setting).
-mermaid.initialize({
-  startOnLoad: false,
-  theme: 'default',
-  securityLevel: 'antiscript',
-  fontFamily: 'Inter, sans-serif',
-  // On a parse/render failure mermaid.render() (called with no container) appends a
-  // temporary <div id="d{id}"> holding its "Syntax error in text" bomb SVG to
-  // document.body and then throws WITHOUT removing that div — so every failed diagram
-  // leaks a floating bomb into the DOM (very visible in the Electron desktop shell).
-  // suppressErrorRendering makes mermaid skip drawing the bomb and clean up the temp
-  // node before throwing, so the error is handled solely by our own catch handler in
-  // MermaidBlock.utils.ts (which shows an inline red error box instead).
-  suppressErrorRendering: true,
-});
 
 /**
  * Renders Mermaid diagrams from markdown code blocks
@@ -267,7 +242,7 @@ const MermaidBlockComponent = ({
           <>
             <div
               ref={elementRef}
-              className='mermaid-diagram flex justify-center rounded-lg border border-border bg-background p-4 transition-colors hover:bg-muted/30 cursor-pointer'
+              className='mermaid-diagram [contain:content] flex justify-center rounded-lg border border-border bg-background p-4 transition-colors hover:bg-muted/30 cursor-pointer'
               /* eslint-disable-next-line react/no-danger, @typescript-eslint/naming-convention */
               dangerouslySetInnerHTML={{ __html: svg }}
               onClick={previewOnClick ? () => setShowPreview(true) : undefined}
@@ -323,7 +298,7 @@ const MermaidBlockComponent = ({
           </button>
 
           {/* Preview Content */}
-          <div className='h-full w-full flex items-center justify-center p-4 overflow-auto rounded-lg'>
+          <div className='[contain:content] h-full w-full flex items-center justify-center p-4 overflow-auto rounded-lg'>
             <div
               className='mermaid-diagram m-10 flex h-[85vh] w-[90vw] justify-center rounded-lg bg-background'
               style={{ maxWidth: '90vw', maxHeight: '85vh' }}

@@ -555,7 +555,7 @@ export function AgentPeopleTabV2({
                   name={request.requesterName || request.requesterEmail || request.requesterId}
                   detail={request.requesterEmail ?? 'Requested a copy of this agent'}
                   trailing={
-                    <>
+                    <span data-person-only className='contents'>
                       <button
                         type='button'
                         onClick={() => cloneRequests.approve.mutate(request)}
@@ -580,7 +580,7 @@ export function AgentPeopleTabV2({
                       >
                         <MultipleCrossCancelDefault className='size-4' aria-hidden />
                       </button>
-                    </>
+                    </span>
                   }
                 />
               ))

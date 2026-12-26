@@ -19,6 +19,7 @@ export const redditAdapter: StdioMcpAdapter = {
     const userAgent = (credentials["userAgent"] as string | undefined) ?? "";
     return {
       cmd: BUILTIN_SERVER_CMD,
+      connectsTo: [],
       args: ["reddit-server"],
       env: {
         ...(userAgent ? { REDDIT_USER_AGENT: userAgent } : {}),

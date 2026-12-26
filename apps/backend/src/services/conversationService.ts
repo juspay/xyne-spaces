@@ -1,4 +1,4 @@
-import { sanitizeMessageContent } from '@/utils/contentUtils';
+import { sanitizeMarkdownContent } from '@/utils/contentUtils';
 /**
  * Conversation Service
  * Extracted common logic for creating conversations and messages
@@ -570,7 +570,7 @@ export class ConversationService {
               workspaceId: channel.workspaceId,
               senderId: userId,
               content: (resolvedMessageMetadata as { contentFormat?: string } | null | undefined)?.contentFormat === 'markdown'
-                ? sanitizeMessageContent(messageContent)
+                ? sanitizeMarkdownContent(messageContent)
                 : messageContent,
               msgType: resolvedMsgType,
               hasAttachment: processedFiles.length > 0,

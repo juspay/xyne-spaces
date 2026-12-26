@@ -104,6 +104,7 @@ export const WidgetPreview: React.FC<WidgetPreviewProps> = ({
 
   return (
     <PreviewSplitDialog
+      personOnly
       open={open}
       onClose={close}
       idPrefix={idPrefix}

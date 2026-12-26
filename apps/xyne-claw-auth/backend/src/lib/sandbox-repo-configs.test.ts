@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { RepoConfigMap } from "xyne-claw-shared";
+import { DEFAULT_REPO_CONFIGS, type RepoConfigMap } from "xyne-claw-shared";
 import {
+  builtInsFor,
   parseRepoSetupConfig,
   parseRepoSetupConfigForSave,
   parseStoredRepoSetupConfig,
@@ -303,5 +304,17 @@ describe("the template rule at save, and where its record comes from", () => {
 
   it("an invalid stored row adds nothing and breaks nothing", () => {
     expect(templateDiskRecordFromRows(ORG, [row("junk", { not: "a profile" })], {})).toEqual({});
+  });
+});
+
+describe("builtInsFor: which of the code's profiles an org has", () => {
+  const withRepos = Object.entries(DEFAULT_REPO_CONFIGS).filter(([, p]) => p.repoUrl || p.auxRepos?.length).map(([key]) => key);
+
+  it("the ones that list repos are for the configured orgs; the others for every org", () => {
+    expect(withRepos.length).toBeGreaterThan(0);
+    expect(builtInsFor("org-a", ["org-a"])).toEqual(DEFAULT_REPO_CONFIGS);
+    for (const [orgId, orgs] of [["org-b", ["org-a"]], ["org-a", []], [null, ["org-a"]]] as const) {
+      expect(Object.keys(builtInsFor(orgId, orgs)).sort()).toEqual(Object.keys(DEFAULT_REPO_CONFIGS).filter((key) => !withRepos.includes(key)).sort());
+    }
   });
 });

@@ -57,7 +57,7 @@ function ReviewButtons({
   onDecide: (action: ReviewAction) => void;
 }): ReactElement {
   return (
-    <div className='flex shrink-0 items-center gap-1'>
+    <div data-person-only className='flex shrink-0 items-center gap-1'>
       <Button
         variant='ghost'
         size='sm'
@@ -134,7 +134,10 @@ function AutoApproveRow({
   };
 
   return (
-    <div className='flex items-center gap-3 rounded-xl border border-border px-3 py-2.5'>
+    <div
+      data-person-only
+      className='flex items-center gap-3 rounded-xl border border-border px-3 py-2.5'
+    >
       <Switch
         checked={auto}
         disabled={saving}
@@ -297,7 +300,7 @@ export function PendingView({
           title='Candidates'
           actions={
             canEdit && (
-              <div className='flex items-center gap-1'>
+              <div data-person-only className='flex items-center gap-1'>
                 {(['approve', 'reject'] as const).map(action => (
                   <Button
                     key={action}

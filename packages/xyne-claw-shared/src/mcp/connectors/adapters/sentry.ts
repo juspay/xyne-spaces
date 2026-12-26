@@ -43,6 +43,7 @@ export const sentryAdapter: StdioMcpAdapter = {
     );
     return {
       cmd: "npx",
+      connectsTo: [],
       args: ["-y", "@sentry/mcp-server@0.36.0", `--access-token=${token}`],
       env: {},
     };

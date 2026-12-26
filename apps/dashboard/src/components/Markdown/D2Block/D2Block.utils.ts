@@ -1,15 +1,6 @@
-import type { D2, RenderOptions } from '@terrastruct/d2';
 import { logger, Event as LogEvent } from '../../../utils/logger';
 import { sanitizeD2Svg } from './D2Block.sanitize';
-
-let d2Promise: Promise<D2> | null = null;
-
-async function getD2(): Promise<D2> {
-  if (!d2Promise) {
-    d2Promise = import('@terrastruct/d2').then(mod => new mod.D2());
-  }
-  return d2Promise;
-}
+import { drawD2 } from './d2Frame';
 
 let d2Queue: Promise<unknown> = Promise.resolve();
 
@@ -45,8 +36,12 @@ export function isLikelyCompleteD2(source: string): boolean {
 }
 
 export function makeSvgResponsive(svg: string): string {
-  let out = svg.replace(/<rect\b[^>]*\bfill-N7\b[^>]*\sstroke-width="0"[^>]*>(?:<\/rect>)?/g, '');
-  out = out.replace(/<svg\b([^>]*)>/, (_full, attrs: string) => {
+  // The background: a tag is matched whole and then looked into, so a long one stays quick.
+  let out = svg.replace(/<rect\b[^<>]*>(?:<\/rect>)?/g, tag => {
+    const at = tag.search(/\bfill-N7\b/);
+    return at >= 0 && /\sstroke-width="0"/.test(tag.slice(at)) ? '' : tag;
+  });
+  out = out.replace(/<svg\b([^<>]*)>/, (_full, attrs: string) => {
     const cleaned = attrs
       .replace(/\s(width|height)="[^"]*"/g, '')
       .replace(/\sstyle="[^"]*"/g, '')
@@ -65,24 +60,6 @@ interface RenderD2Params {
   onSuccess: (svg: string) => void;
   onError: (error: string) => void;
   onLoading: (isLoading: boolean) => void;
-}
-
-const RENDER_TIMEOUT_MS = 15000;
-
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
-    promise.then(
-      v => {
-        clearTimeout(timer);
-        resolve(v);
-      },
-      e => {
-        clearTimeout(timer);
-        reject(e instanceof Error ? e : new Error(String(e)));
-      },
-    );
-  });
 }
 
 export async function renderD2Diagram({
@@ -105,34 +82,11 @@ export async function renderD2Diagram({
   onLoading(true);
   try {
     const svg = await runExclusive(async () => {
-      const d2 = await getD2();
-      const result = await withTimeout(
-        d2.compile({
-          fs: { index: source },
-          options: { layout: 'dagre', pad: 20 },
-        }),
-        RENDER_TIMEOUT_MS,
-        'D2 compile',
-      );
-      const renderOptions: RenderOptions = {
-        ...result.renderOptions,
+      const rendered = await drawD2({
+        source,
         themeID: isDark ? D2_THEME_DARK : D2_THEME_LIGHT,
-        noXMLTag: true,
-      };
-      const boardCount =
-        (result.diagram.steps?.length ?? 0) + (result.diagram.scenarios?.length ?? 0);
-      if (boardCount > 0) {
-        renderOptions.target = '*';
-        renderOptions.animateInterval = D2_ANIMATE_INTERVAL_MS;
-      }
-      const rendered = await withTimeout(
-        d2.render(result.diagram, renderOptions),
-        RENDER_TIMEOUT_MS,
-        'D2 render',
-      );
-      if (typeof rendered !== 'string') {
-        throw new Error('D2 render returned a non-string result');
-      }
+        animateInterval: D2_ANIMATE_INTERVAL_MS,
+      });
       // Sanitize before the SVG is cached or reaches dangerouslySetInnerHTML.
       return sanitizeD2Svg(makeSvgResponsive(rendered));
     });

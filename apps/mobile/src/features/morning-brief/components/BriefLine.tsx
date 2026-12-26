@@ -1,3 +1,4 @@
+import { imagesAsLinks } from '@/src/utils/markdownImages';
 import { memo, useMemo, type ReactElement } from 'react';
 import { View } from 'react-native';
 import { EnrichedMarkdownText } from 'react-native-enriched-markdown';
@@ -46,7 +47,7 @@ export const BriefLine = memo(function BriefLine({
     <View>
       {prepared.markdown !== null && (
         <EnrichedMarkdownText
-          markdown={prepared.markdown}
+          markdown={imagesAsLinks(prepared.markdown)}
           markdownStyle={context.markdownStyle}
           md4cFlags={COMPOSER_MD4C_FLAGS}
           onLinkPress={event => handlers.onLinkPress(event.url)}

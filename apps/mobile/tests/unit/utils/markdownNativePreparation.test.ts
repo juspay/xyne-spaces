@@ -29,6 +29,30 @@ describe('prepareChatMarkdownForMd4c — bare URL linkification', () => {
   });
 });
 
+describe('prepareChatMarkdownForMd4c — images', () => {
+  it('shows an image as a link and keeps cached emojis', () => {
+    assert.equal(
+      prepareChatMarkdownForMd4c('![x](https://y.com/a.png)'),
+      '!\u200b[x](https://y.com/a.png)',
+    );
+    assert.equal(
+      prepareChatMarkdownForMd4c('see !https://y.com/a.png'),
+      'see !\u200b[https://y.com/a.png](https://y.com/a.png)',
+    );
+    assert.equal(
+      prepareChatMarkdownForMd4c('![:[:](file://x)](https://y.com/a.png)').startsWith('!\u200b['),
+      true,
+    );
+    assert.equal(
+      prepareChatMarkdownForMd4c('![:x](file://y\\)').startsWith('!\u200b['),
+      true,
+    );
+    for (const emoji of ['![:rocket](file:///c/r.gif)', '![:rocket:](file:///c/r.gif)']) {
+      assert.equal(prepareChatMarkdownForMd4c(emoji), emoji);
+    }
+  });
+});
+
 describe('prepareChatMarkdownForMd4c — hard breaks', () => {
   it('promotes a lone newline to a CommonMark hard break', () => {
     assert.equal(prepareChatMarkdownForMd4c('a\nb'), 'a  \nb');

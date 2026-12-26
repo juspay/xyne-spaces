@@ -148,7 +148,7 @@ export function AgentCallGraphTabV2({ agent }: { agent: Agent }): ReactElement {
                 reason={grant.requestReason}
                 badge={<DelegationStatusBadge status={grant.status} />}
                 actions={
-                  <>
+                  <span data-person-only className='contents'>
                     <Tooltip content='Approve request' side='top'>
                       <Button
                         type='button'
@@ -180,7 +180,7 @@ export function AgentCallGraphTabV2({ agent }: { agent: Agent }): ReactElement {
                         <MultipleCrossCancelCircle className='size-4' />
                       </Button>
                     </Tooltip>
-                  </>
+                  </span>
                 }
               />
             ))

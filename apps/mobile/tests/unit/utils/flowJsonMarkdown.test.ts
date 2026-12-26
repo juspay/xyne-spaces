@@ -17,6 +17,24 @@ const toFlowHtml = (flow: Record<string, unknown>): string =>
   `<div data-flow-json="${JSON.stringify(flow).replaceAll('"', '&quot;')}">Flow JSON</div>`;
 
 describe('FlowJSON mobile normalization', () => {
+  it('reads the card from its own attribute only', () => {
+    const flow = {
+      version: '2.0',
+      screenId: 's',
+      components: [{ type: 'text', props: { content: 'x' } }],
+    };
+    const json = JSON.stringify(flow).replaceAll('"', '&quot;');
+
+    assert.equal(
+      isFlowJsonHtml(`<div class="a b" hidden data-flow-json="${json}" id="c">x</div>`),
+      true,
+    );
+    assert.equal(isFlowJsonHtml(`<div title="a data-flow-json='${json}'">x</div>`), false);
+    assert.equal(isFlowJsonHtml(`<p title="<div data-flow-json='${json}'>">x</p>`), false);
+    assert.equal(isFlowJsonHtml(`<p title="<div data-flow-json='${json}'>x</p>`), false);
+    assert.equal(isFlowJsonHtml(`1 < 2 <3 <DIV\n  data-flow-json='${json}'\n/>`), true);
+  });
+
   it('keeps ordered items at one level when Flow text contains incidental indentation', () => {
     const markdown = flowComponentsToMarkdown([
       {
@@ -78,11 +96,18 @@ describe('FlowJSON mobile normalization', () => {
     assert.match(markdown, /\[#server-side-dotp\]\(xyne:\/\/channel\/channel-1\)/);
     assert.match(markdown, /⚠️/);
     assert.match(markdown, /\[link\]\(https:\/\/example\.com\)/);
-    assert.match(markdown, /```\n@Raghunandhan V\n```/);
+    assert.match(markdown, /```\n<userid:user-1>\n```/);
     assert.match(markdown, /\| Name \| Value \|/);
     assert.match(markdown, /Acknowledge/);
     assert.doesNotMatch(markdown, /Button:/);
     assert.match(markdown, /---/);
+  });
+
+  it('keeps emoji markers in a code block as text', () => {
+    const markdown = flowComponentsToMarkdown([
+      { type: 'text', props: { content: 'xemoji: ![:a:] file:///emojis/', codeBlock: true } },
+    ]);
+    assert.doesNotMatch(markdown, /xemoji:|!\[:|file:\/\//);
   });
 
   it('recognizes every embedded FlowJSON wrapper', () => {

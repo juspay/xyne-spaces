@@ -234,7 +234,7 @@ export const appFlowMessageTemplate = declareComposeTemplate({
 
 /**
  * A Xyne Apps message's content from markdown (`markdownText`, or `text` with contentFormat
- * markdown): the markdown, sanitized for storage (sanitizeMessageContent), then trimmed and its
+ * markdown): the markdown, sanitized for storage (sanitizeMarkdownContent), then trimmed and its
  * custom emojis inlined, as conversationService does for plaintext; here so the encryption
  * service can build it from text it holds encrypted.
  */

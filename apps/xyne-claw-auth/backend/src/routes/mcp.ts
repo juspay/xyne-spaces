@@ -2252,7 +2252,7 @@ router.get("/:sessionId/mcp/tools/search", guard({ who: ["run"] }), async (req: 
     const opts = {
       ...(integrations.length ? { integrations } : {}),
       ...(maxRisk ? { maxRisk } : {}),
-      ...(orgId ? { orgId } : {}),
+      orgId: orgId ?? null,
       limit,
     };
 

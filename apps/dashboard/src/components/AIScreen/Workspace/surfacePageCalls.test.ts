@@ -29,7 +29,7 @@ vi.mock('./workspaceBrowserTools', () => ({
     targets.listeners.add(listener);
     return () => targets.listeners.delete(listener);
   },
-  executePageTool: vi.fn((tool: string, _args: unknown, target?: unknown) => {
+  executePageTool: vi.fn((tool: string, _args: unknown, _runId: string, target?: unknown) => {
     targets.executed.push({ tool, target: target === undefined ? 'workspace' : target });
     return Promise.resolve({ ok: true, content: `ran ${tool}` });
   }),

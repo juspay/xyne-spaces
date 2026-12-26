@@ -49,6 +49,7 @@ export const jenkinsAdapter: StdioMcpAdapter = {
     const baseUrl = String(credentials["baseUrl"] ?? "").replace(/\/+$/, "");
     return {
       cmd: BUILTIN_SERVER_CMD,
+      connectsTo: [],
       args: ["jenkins-server"],
       env: {
         JENKINS_BASE_URL: baseUrl,

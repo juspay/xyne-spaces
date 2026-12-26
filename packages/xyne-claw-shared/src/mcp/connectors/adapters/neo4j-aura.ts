@@ -24,6 +24,7 @@ export const neo4jAuraAdapter: StdioMcpAdapter = {
   buildCommand(credentials) {
     return {
       cmd: "uvx",
+      connectsTo: [],
       args: ["mcp-neo4j-aura-manager==0.4.8"],
       env: {
         NEO4J_AURA_CLIENT_ID: credentials["clientId"] as string,

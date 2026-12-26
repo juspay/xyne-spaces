@@ -161,16 +161,18 @@ const DigitalTwinSettingsTab = (): ReactElement => {
           }
           divided={auto}
           trailing={
-            <Switch
-              checked={auto}
-              onCheckedChange={setAuto}
-              aria-label='Auto-approve high-confidence memories'
-            />
+            <span data-person-only className='contents'>
+              <Switch
+                checked={auto}
+                onCheckedChange={setAuto}
+                aria-label='Auto-approve high-confidence memories'
+              />
+            </span>
           }
         />
         <div className='flex flex-col gap-4 p-4 empty:hidden'>
           {auto && (
-            <div className='rounded-lg border border-border bg-muted/40 p-4'>
+            <div data-person-only className='rounded-lg border border-border bg-muted/40 p-4'>
               <div className='mb-3 flex items-center justify-between gap-3 text-xs'>
                 <span className='text-muted-foreground'>Auto-approve at or above</span>
                 <span className='tabular-nums text-foreground'>{score.toFixed(2)}</span>
@@ -277,7 +279,12 @@ const DigitalTwinSettingsTab = (): ReactElement => {
 
       <div className='flex items-center justify-end gap-3 pt-1'>
         {!dirty && <span className='text-xs text-muted-foreground'>No unsaved changes</span>}
-        <Button onClick={save} loading={updateMutation.isPending} disabled={!dirty}>
+        <Button
+          data-person-only
+          onClick={save}
+          loading={updateMutation.isPending}
+          disabled={!dirty}
+        >
           Save changes
         </Button>
       </div>

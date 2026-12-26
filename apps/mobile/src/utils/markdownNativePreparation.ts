@@ -1,3 +1,4 @@
+import { imagesAsLinks } from './markdownImages';
 import { getMarkdownTableLineIndexes } from './markdownTable';
 
 const FENCE_OPEN_LINE_PATTERN = /^[ \t]{0,3}(`{3,}|~{3,})[^\n]*$/;
@@ -205,6 +206,11 @@ const endsWithFencedCodeBlock = (segments: Array<{ text: string; fenced: boolean
  * single newlines outside fenced code blocks to CommonMark hard breaks.
  */
 export function prepareChatMarkdownForMd4c(markdown: string): string {
+  // Last, so an address made into a link here doesn't become an image.
+  return imagesAsLinks(prepareLinksAndBreaks(markdown));
+}
+
+function prepareLinksAndBreaks(markdown: string): string {
   const normalizedMarkdown = markdown.replace(/\r\n?/g, '\n');
   if (
     !normalizedMarkdown.includes('\n') &&

@@ -44,6 +44,7 @@ export const klaviyoAdapter: StdioMcpAdapter = {
   buildCommand(credentials) {
     return {
       cmd: "uvx",
+      connectsTo: [],
       args: ["klaviyo-mcp-server==0.4.2"],
       env: { PRIVATE_API_KEY: credentials["apiKey"] as string },
     };

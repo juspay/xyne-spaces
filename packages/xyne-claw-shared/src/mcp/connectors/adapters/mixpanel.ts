@@ -52,6 +52,7 @@ export const mixpanelAdapter: StdioMcpAdapter = {
     const projectId = credentials["projectId"] as string;
     return {
       cmd: "npx",
+      connectsTo: [],
       args: ["-y", "@mercuryml/mcp-mixpanel@1.0.9"],
       env: {
         SERVICE_ACCOUNT_USER_NAME: username,

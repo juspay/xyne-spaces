@@ -43,6 +43,7 @@ export const hubspotAdapter: StdioMcpAdapter = {
       credentials["hubspotPersonalAccessToken"]) as string;
     return {
       cmd: "npx",
+      connectsTo: [],
       args: ["-y", "@hubspot/mcp-server@0.4.0"],
       env: {
         PRIVATE_APP_ACCESS_TOKEN: token,

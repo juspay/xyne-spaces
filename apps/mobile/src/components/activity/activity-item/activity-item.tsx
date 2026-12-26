@@ -1,3 +1,4 @@
+import { imagesAsLinks } from '@/src/utils/markdownImages';
 import React, { useMemo } from 'react';
 import { Text, View, Pressable, Linking } from 'react-native';
 import { formatDistanceToNowStrict, format, isToday } from 'date-fns';
@@ -414,7 +415,7 @@ const ActivityItem = ({ activity }: ActivityItemProps) => {
                 </Text>
               ) : (
                 <EnrichedMarkdownText
-                  markdown={truncateMarkdown(markdown, 2)}
+                  markdown={imagesAsLinks(truncateMarkdown(markdown, 2))}
                   markdownStyle={activityItemMarkdownStyle({ isUnread, theme: markdownTheme })}
                   containerStyle={{ maxWidth: '100%' }}
                   md4cFlags={{ underline: true, latexMath: false }}

@@ -305,8 +305,9 @@ async function sendItem(
       // fallback is not a degraded path: the numbered menu it produces is
       // matched back to the same parked options (cards.ts).
       const limits = caps.interactive;
-      // The body is the one card field shown as formatted text.
-      const card = { ...item.card, body: outboundText(plugin, item.card.body) };
+      // The body is the one card field shown as formatted text. An exact one is already in the messenger's dialect.
+      const exact = item.card.kind === "buttons" && item.card.exact === true;
+      const card = { ...item.card, body: exact ? item.card.body : outboundText(plugin, item.card.body) };
       if (plugin.sendInteractive && limits) {
         const ref = await plugin.sendInteractive(handle, item.chatId, fitCard(card, limits), {
           ...(item.quoted ? { quoted: item.quoted } : {}),

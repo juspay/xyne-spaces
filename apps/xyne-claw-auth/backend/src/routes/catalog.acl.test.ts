@@ -70,11 +70,17 @@ vi.mock("../db.js", () => ({
       upsert: fn.connectionUpsert,
     },
     mcpServer: {
-      findMany: vi.fn(async () => state.servers),
+      findMany: vi.fn(async ({ where }: { where?: { custom?: { orgId: string } } } = {}) =>
+        state.servers.filter((s) => !where?.custom || (s["custom"] as { orgId?: string } | null)?.orgId === where.custom.orgId)),
       // lib/catalog-prune.ts: the connector's custom org.
       findUnique: vi.fn(async ({ where }: { where: { type: string } }) => state.servers.find((s) => s["type"] === where.type) ?? null),
     },
-    tool: { findMany: vi.fn(async () => state.tools) },
+    tool: {
+      findMany: vi.fn(async ({ where }: { where?: { AND?: Array<{ OR: Array<{ source?: { in: string[] } }> }> } } = {}) => {
+        const visible = where?.AND?.[0]?.OR[1]?.source?.in;
+        return state.tools.filter((t) => !visible || !String(t["source"]).startsWith("mcp:") || visible.includes(String(t["source"])));
+      }),
+    },
     sharedProviderCredential: { findFirst: vi.fn(async ({ where }: { where: { id: string; orgId: string } }) => (where.id === "cred-1" && where.orgId === "org-1" ? { id: "cred-1" } : null)) },
     agent: { findFirst: vi.fn(async ({ where }: { where: { id: string; orgId: string } }) => (where.id === "agent-1" && where.orgId === "org-1" ? { id: "agent-1" } : null)) },
     agentProviderCredentials: { findUnique: fn.agentCredFindUnique },
@@ -185,7 +191,7 @@ beforeEach(() => {
     { id: "srv-github", type: "github", enabled: true, custom: null },
     { id: "srv-acme", type: "acme-crm", enabled: true, custom: { orgId: "org-1", status: "approved" } },
   ];
-  state.tools = [{ slug: "gh-1", name: "list_issues", source: "mcp:github" }, { slug: "acme-1", name: "find_deal", source: "mcp:acme-crm" }];
+  state.tools = [{ slug: "gh-1", name: "list_issues", source: "mcp:github" }, { slug: "acme-1", name: "find_deal", source: "mcp:acme-crm" }, { slug: "gone-1", name: "find_lead", source: "mcp:deleted-crm" }];
 });
 
 describe("subagents", () => {
@@ -289,7 +295,7 @@ describe("admin provider-credential adopt", () => {
 });
 
 describe("tools", () => {
-  it("leaves another org's custom connector tools out of the catalog", async () => {
+  it("lists the tools of built-in connectors and of the org's own custom ones", async () => {
     const theirs = await call(toolsRouter, C, "GET", "/");
     expect((theirs.body["data"] as Row[]).map((t) => t["source"])).toEqual(["mcp:github"]);
     const ours = await call(toolsRouter, B, "GET", "/");

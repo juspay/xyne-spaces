@@ -37,6 +37,7 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
   const [showPreview, setShowPreview] = useState<boolean>(false);
   const renderTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const lastRenderedRef = useRef<string>('');
+  const wantedRef = useRef<string>('');
 
   useEffect(() => {
     if (renderTimeoutRef.current) {
@@ -44,19 +45,27 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
     }
 
     const renderKey = `${isDark ? 'd' : 'l'}:${source}`;
+    wantedRef.current = renderKey;
     if (!isLikelyCompleteD2(source) || lastRenderedRef.current === renderKey) {
       return;
     }
+
+    // A slow drawing can arrive after the one that is wanted now.
+    const isLate = (): boolean =>
+      wantedRef.current !== renderKey && lastRenderedRef.current === wantedRef.current;
 
     renderTimeoutRef.current = setTimeout(() => {
       void renderD2Diagram({
         source,
         isDark,
         onSuccess: renderedSvg => {
+          if (isLate()) return;
           setSvg(renderedSvg);
           lastRenderedRef.current = renderKey;
         },
-        onError: setError,
+        onError: message => {
+          if (!isLate()) setError(message);
+        },
         onLoading: setIsRendering,
       });
     }, 300);
@@ -163,7 +172,7 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
         {viewMode === 'diagram' ? (
           <div
             ref={elementRef}
-            className='d2-diagram flex cursor-zoom-in items-center justify-center p-4'
+            className='d2-diagram [contain:content] flex cursor-zoom-in items-center justify-center p-4'
             /* eslint-disable-next-line react/no-danger, @typescript-eslint/naming-convention */
             dangerouslySetInnerHTML={{ __html: svg }}
             onClick={() => setShowPreview(true)}
@@ -210,7 +219,7 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
           >
             <X className='h-5 w-5 text-muted-foreground' />
           </button>
-          <div className='h-full w-full flex items-center justify-center p-4 overflow-auto rounded-lg'>
+          <div className='[contain:content] h-full w-full flex items-center justify-center p-4 overflow-auto rounded-lg'>
             <div
               className='d2-diagram flex items-center justify-center w-[90vw] h-[85vh] bg-background rounded-lg m-10'
               style={

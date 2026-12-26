@@ -38,6 +38,7 @@ export const microsoftAdapter: StdioMcpAdapter = {
     const token = credentials["accessToken"] as string;
     return {
       cmd: BUILTIN_SERVER_CMD,
+      connectsTo: [],
       args: ["microsoft-server"],
       env: {
         MICROSOFT_ACCESS_TOKEN: token,

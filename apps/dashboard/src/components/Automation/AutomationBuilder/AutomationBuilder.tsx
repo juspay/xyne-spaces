@@ -1091,7 +1091,7 @@ export function AutomationBuilder({
               savedId &&
               savedStatus === AutomationStatusValues.PENDING_APPROVAL &&
               automation?.createdById !== me?.id ? (
-                <>
+                <span data-person-only className='contents'>
                   <Button
                     variant='outline'
                     onClick={() => {
@@ -1117,7 +1117,7 @@ export function AutomationBuilder({
                     <Check className='size-4' />
                     Approve
                   </Button>
-                </>
+                </span>
               ) : null}
             </>
           )}

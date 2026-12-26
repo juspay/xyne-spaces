@@ -1,5 +1,29 @@
 import type { StdioMcpAdapter } from "../types.js";
 
+/** The hosts of a connection string, split as the driver splits it (mongodb-connection-string-url). */
+const CONNECTION_STRING = /^(mongodb(?:\+srv)?):\/\/(?:[^:@]*(?::[^@]*)?@)?((?!:)[^/?@]*)(.*)$/;
+
+/** The options a connection string may set (lower case): how to sign in with its password, and how to read and wait. */
+const OPTIONS = new Set([
+  "appname", "authmechanism", "authsource", "compressors", "connecttimeoutms", "directconnection", "heartbeatfrequencyms",
+  "j", "journal", "loadbalanced", "localthresholdms", "maxconnecting", "maxidletimems", "maxpoolsize", "maxstalenessseconds",
+  "minpoolsize", "readconcernlevel", "readpreference", "readpreferencetags", "replicaset", "retryreads", "retrywrites",
+  "serverselectiontimeoutms", "sockettimeoutms", "srvmaxhosts", "ssl", "timeoutms", "tls", "tlsallowinvalidcertificates",
+  "tlsallowinvalidhostnames", "tlsinsecure", "w", "waitqueuetimeoutms", "wtimeout", "wtimeoutms", "zlibcompressionlevel",
+]);
+const PASSWORD_MECHANISMS = new Set(["DEFAULT", "SCRAM-SHA-1", "SCRAM-SHA-256", "PLAIN"]);
+
+function mongoAddresses(connectionString: string): string[] {
+  const [, scheme, hosts, rest] = CONNECTION_STRING.exec(connectionString) ?? [];
+  const [path = "", query = ""] = (rest ?? "").split(/\?(.*)/s);
+  if (!scheme || !hosts || path.includes("@")) throw new Error("Not a MongoDB connection string. A password's special characters must be percent-encoded.");
+  for (const [name, value] of new URLSearchParams(query)) {
+    const allowed = OPTIONS.has(name.toLowerCase()) && (name.toLowerCase() !== "authmechanism" || PASSWORD_MECHANISMS.has(value.toUpperCase()));
+    if (!allowed) throw new Error("This MongoDB connection string has an option that isn't supported here");
+  }
+  return hosts.split(",").map((host) => `${scheme === "mongodb" ? "https" : scheme}://${host}`);
+}
+
 /**
  * MongoDB MCP — official `mongodb-mcp-server`, launched read-only (`--readOnly`)
  * so write tools are disabled at the server. Replaces the legacy self-serve
@@ -40,11 +64,13 @@ export const mongodbAdapter: StdioMcpAdapter = {
     { name: "connectionString", label: "MongoDB Connection String", type: "password", placeholder: "mongodb+srv://user:pass@cluster/db" },
   ],
   buildCommand(credentials) {
-    const connectionString = String(credentials["connectionString"] ?? "");
+    const connectionString = String(credentials["connectionString"] ?? "").trim();
     return {
       cmd: "npx",
-      args: ["-y", "mongodb-mcp-server@1.12.0", "--connectionString", connectionString, "--readOnly"],
+      // Without the tools that connect elsewhere: the connection is the one in its credentials.
+      args: ["-y", "mongodb-mcp-server@1.12.0", "--connectionString", connectionString, "--readOnly", "--disabledTools", "connect"],
       env: {},
+      connectsTo: mongoAddresses(connectionString),
     };
   },
 };

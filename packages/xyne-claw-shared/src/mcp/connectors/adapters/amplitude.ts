@@ -28,6 +28,7 @@ export const amplitudeAdapter: StdioMcpAdapter = {
     const apiKey = credentials["apiKey"] as string;
     return {
       cmd: "npx",
+      connectsTo: [],
       args: ["-y", "amplitude-mcp-server@1.0.2", "--api-key", apiKey],
       env: {},
     };

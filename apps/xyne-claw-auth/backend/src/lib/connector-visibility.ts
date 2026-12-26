@@ -71,3 +71,25 @@ export async function userOrgId(userId: string): Promise<string | null> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
   return user?.orgId ?? null;
 }
+
+/** Sources (`mcp:<type>`) of the connector tools `orgId` can see: the built-ins' and its own custom connectors'. */
+async function visibleConnectorSources(orgId: string | null): Promise<string[]> {
+  const custom = orgId ? await prisma.mcpServer.findMany({ where: { custom: { orgId } }, select: { type: true } }) : [];
+  return [...Object.keys(STATIC_ADAPTERS), ...custom.map((server) => server.type)].map((type) => `mcp:${type}`);
+}
+
+/** A new custom connector starts without tools: any row left from an earlier one of its type goes. */
+export async function clearConnectorTools(type: string): Promise<void> {
+  await prisma.tool.deleteMany({ where: { source: `mcp:${type}` } });
+}
+
+/** Whether `orgId` can see a tool, by the tool's source. A tool that is no connector's is every org's. */
+export async function toolVisibility(orgId: string | null): Promise<(source: string) => boolean> {
+  const visible = new Set(await visibleConnectorSources(orgId));
+  return (source) => !source.startsWith("mcp:") || visible.has(source);
+}
+
+/** The tool rows `orgId` can see, as a Prisma filter (the rule of toolVisibility). */
+export async function visibleToolsWhere(orgId: string | null) {
+  return { AND: [{ OR: [{ NOT: { source: { startsWith: "mcp:" } } }, { source: { in: await visibleConnectorSources(orgId) } }] }] };
+}

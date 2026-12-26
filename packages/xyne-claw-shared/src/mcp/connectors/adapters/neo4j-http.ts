@@ -62,6 +62,7 @@ export const neo4jHttpAdapter: StdioMcpAdapter = {
     const readOnly = String(credentials["readOnly"] ?? "true").trim().toLowerCase() !== "false";
     return {
       cmd: BUILTIN_SERVER_CMD,
+      connectsTo: [],
       args: ["neo4j-http-server"],
       env: {
         NEO4J_HTTP_URL: url,

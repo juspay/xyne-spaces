@@ -48,6 +48,6 @@ export const clickhouseAdapter: StdioMcpAdapter = {
     if (user) env["CLICKHOUSE_USER"] = user;
     if (password) env["CLICKHOUSE_PASSWORD"] = password;
 
-    return { cmd: "uvx", args: ["mcp-clickhouse==0.4.0"], env };
+    return { cmd: "uvx", args: ["mcp-clickhouse==0.4.0"], env, connectsTo: host ? [`https://${host}`] : [] };
   },
 };

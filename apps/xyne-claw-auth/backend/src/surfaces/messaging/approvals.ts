@@ -23,6 +23,7 @@ import { enqueueOutbound } from "./delivery.js";
 import { chatMessageRepository } from "../../repositories/index.js";
 import { resolveIdentity } from "./identity.js";
 import { getSpacesPostTarget, looksLikeMemberIdList, type SpacesPostTarget } from "../../lib/spaces-post-target.js";
+import { visibleText } from "xyne-claw-shared";
 import { mentionShorthandToText } from "xyne-claw-shared/mcp/mention-transform";
 import { resolveAgentSpacesAuth, agentSpacesAuthContext } from "../spaces/user-auth.js";
 import type { ChannelAccount, ChannelDeliveryTarget, InteractiveCard } from "./plugin.js";
@@ -46,7 +47,32 @@ function paramText(value: unknown): string {
   if (Array.isArray(value) && value.every((v) => typeof v === "string" || typeof v === "number" || typeof v === "boolean")) {
     return value.map(String).join(", ");
   }
-  return "";
+  return value === null || value === undefined ? "" : JSON.stringify(value);
+}
+
+/** The start of `value`, and how much more there is. */
+function cut(value: string, max: number): string {
+  return value.length <= max ? value : `${clamp(value, max)} (${value.length - max} more characters)`;
+}
+
+/** A person's or agent's own words, with a note when the card has only their start. */
+function words(text: string, max: number): string {
+  return text.length <= max ? text : `${clamp(text, max)}\n(shortened for this card: ${text.length - max} more characters are not shown)`;
+}
+
+/** The arguments of a call, one per line, then how many didn't fit. */
+function argumentLines(params: Record<string, unknown>, skip: readonly string[] = [], max = 600): string {
+  const all = Object.entries(params).filter(([key, value]) => value !== undefined && !skip.includes(key));
+  const lines: string[] = [];
+  let used = 0;
+  for (const [key, value] of all) {
+    const line = `${key}: ${cut(paramText(value) || "(empty)", 120)}`;
+    if (lines.length > 0 && used + line.length > max) break;
+    lines.push(line);
+    used += line.length + 1;
+  }
+  if (lines.length < all.length) lines.push(`…and ${all.length - lines.length} more not shown`);
+  return lines.join("\n");
 }
 
 const THREAD_PREVIEW_CHARS = 160;
@@ -82,16 +108,41 @@ function describeFieldMap(value: unknown): string {
     .map(([key, raw]) => [key, paramText(raw)] as const)
     .filter(([, text]) => text !== "");
   if (entries.length === 0) return "";
-  // Capped at 12 like the Spaces card (lib/write-card-render.ts) so the same
-  // write does not show a different number of fields on the two surfaces.
-  const shown = entries.slice(0, 12).map(([key, text]) => `${key}: ${clamp(text, 120)}`);
+  const shown = entries.slice(0, 12).map(([key, text]) => `${key}: ${cut(text, 120)}`);
   if (entries.length > 12) shown.push(`…and ${entries.length - 12} more`);
   return shown.join("\n");
 }
 
-export function htmlToCardText(html: string): string {
-  let current = html;
+/** Formatting tags, which a card has no use for. Any other `<…>` is shown. */
+const FORMATTING_TAG = /<\/?(?:b|blockquote|br|code|del|div|em|font|h[1-6]|hr|i|li|ol|p|pre|s|span|strike|strong|sub|sup|table|tbody|td|tfoot|th|thead|tr|u|ul)(?:\s[^<>]*)?\/?>/gi;
+
+/** What a tag holds when it carries data or an @name. */
+const NAMING = /data-|@/i;
+
+/** A link: its tag and its words. */
+const LINK = /(<a\s[^<>]*>)([\s\S]{0,2000}?)<\/a>/gi;
+
+const HREF = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
+
+/** The address in a link's tag, or null when the tag doesn't give exactly one plainly. */
+function linkAddress(tag: string): string | null {
+  if (tag.match(/href/gi)?.length !== 1) return null;
+  const quoted = HREF.exec(tag);
+  return quoted ? (quoted[1] ?? quoted[2] ?? "").trim() : null;
+}
+
+/** `html` as a card shows it: its words, with every link's address (a link whose address isn't plain stays as written).
+ *  `keepNamingTags`: a tag that carries data or an @name, besides a link's address, stays too. */
+export function htmlToCardText(html: string, keepNamingTags = true): string {
+  let current = html.replace(LINK, (match, tag: string, text: string) => {
+    const address = linkAddress(tag);
+    if (address === null) return match;
+    if (keepNamingTags && NAMING.test(tag.replace(HREF, ""))) return match;
+    return !address || text.trim() === address ? text : `${text} (${address})`;
+  });
   let previous: string;
+  // Markup nested deeper than this stays as written.
+  let passes = 0;
   do {
     previous = current;
     current = current
@@ -99,42 +150,40 @@ export function htmlToCardText(html: string): string {
       .replace(/<\/(p|div|li)>/gi, "\n")
       .replace(/<(b|strong)>([\s\S]*?)<\/\1>/gi, "*$2*")
       .replace(/<(i|em)>([\s\S]*?)<\/\1>/gi, "_$2_")
-      .replace(/<[^>]+>/g, "")
+      .replace(FORMATTING_TAG, (tag) => (keepNamingTags && NAMING.test(tag) ? tag : ""))
+      .replace(/<\/a>/gi, "")
       .replace(/&nbsp;/g, " ")
       .replace(/&lt;/g, "‹")
       .replace(/&gt;/g, "›")
       .replace(/&quot;/g, '"')
       .replace(/&#39;/g, "'")
-      .replace(/&amp;/g, "&")
+      .replace(/&(?:amp;)+/g, "&")
       .replace(/[ \t]+/g, " ")
       .replace(/\n\s*\n+/g, "\n")
       .trim();
-  } while (current !== previous);
+  } while (current !== previous && ++passes < 50);
   return current;
 }
 
 function describePostTarget(params: Record<string, unknown>, target: SpacesPostTarget | null): string {
   const dm = target?.directMessage;
   const dmWith = dm?.with.length ? ` with *${dm.with.join(", ")}*` : "";
+  const id = (key: string): string => ` (${key} ${str(params[key])})`;
   const channel = !dm && target?.channelName && !looksLikeMemberIdList(target.channelName) ? `*#${target.channelName}*` : "";
   if (str(params["conversationId"])) {
     const thread = target?.thread;
-    const preview = thread ? clamp(cardText(thread.html).replace(/\n+/g, " "), THREAD_PREVIEW_CHARS) : "";
+    const preview = thread ? clamp(mentionShorthandToText(htmlToCardText(thread.html, false)).replace(/\n+/g, " "), THREAD_PREVIEW_CHARS) : "";
     const inChannel = dm ? ` in your direct message${dmWith}` : channel ? ` in ${channel}` : "";
     const by = thread?.author ? ` by *${thread.author}*` : "";
     return preview
       ? `Reply as you in the thread${inChannel} started${by}:\n> ${preview}\n\nYour reply`
-      : `Reply as you in an existing thread${inChannel}`;
+      : `Reply as you in an existing thread${inChannel}${id("conversationId")}`;
   }
   if (str(params["channelId"])) {
-    if (dm) return `Send this message as you in a direct message${dmWith ? dmWith.replace(" with ", " to ") : ""}`;
-    return `Send this message as you to ${channel || "a Spaces channel"}`;
+    if (dm) return `Send this message as you in a direct message${dmWith ? dmWith.replace(" with ", " to ") : id("channelId")}`;
+    return `Send this message as you to ${channel || `a Spaces channel${id("channelId")}`}`;
   }
   return "Send this message as you to Xyne Spaces";
-}
-
-function cardText(html: string): string {
-  return mentionShorthandToText(htmlToCardText(html));
 }
 
 /**
@@ -144,19 +193,30 @@ function cardText(html: string): string {
  * *bold* to work with.
  */
 export function describeWriteAction(tool: string, params: Record<string, unknown>, postTarget: SpacesPostTarget | null = null): string {
+  // Written out before anything is shortened, so the limits and counts are of what is shown.
+  const shown = JSON.parse(JSON.stringify(params), (_key, value: unknown) =>
+    typeof value === "string" ? visibleText(value.replace(/\r\n/g, "\n")) : value) as Record<string, unknown>;
+  const body = visibleText(writeActionText(tool, shown, postTarget).replace(/\r\n/g, "\n"));
+  if (body.length <= CARD_BODY_CHARS) return body;
+  const room = CARD_BODY_CHARS - 60;
+  return `${body.slice(0, room)}…\n(at least ${body.length - room} more characters are not shown)`;
+}
+
+function writeActionText(tool: string, params: Record<string, unknown>, postTarget: SpacesPostTarget | null): string {
   switch (tool) {
     case "user-send-message": {
-      const content = clamp(cardText(str(params["content"])), MAX_DETAIL_CHARS);
+      const content = words(htmlToCardText(str(params["content"])), MAX_DETAIL_CHARS);
       return `${describePostTarget(params, postTarget)}:\n\n"${content}"`;
     }
     case "spaces-create-ticket": {
-      const title = str(params["title"]) || "(untitled)";
-      const desc = clamp(str(params["description"]), 300);
+      const title = cut(str(params["title"]) || "(untitled)", 200);
+      const desc = words(str(params["description"]), 300);
       // Custom fields are the whole point of some desks (a MID, a merchant
       // name), and they are invisible in the title — so a card that hides
       // them asks the person to approve a value they cannot see.
       const fields = describeFieldMap(params["dynamicFields"]);
-      return `Create the ticket *${title}*${desc ? `\n\n${desc}` : ""}${fields ? `\n\n${fields}` : ""}`;
+      const rest = argumentLines(params, ["title", "description", "dynamicFields"], 250);
+      return [`Create the ticket *${title}*`, desc, fields, rest].filter(Boolean).join("\n\n");
     }
     case "spaces-create-bulk-tickets": {
       const tickets = Array.isArray(params["tickets"]) ? params["tickets"] : [];
@@ -169,11 +229,13 @@ export function describeWriteAction(tool: string, params: Record<string, unknown
           // actually applies rather than implying both are written.
           const own = ticket["dynamicFields"];
           const fields = own === undefined || own === null ? shared : describeFieldMap(own);
-          return `${i + 1}. ${str(ticket["title"]) || "(untitled)"}${fields ? ` — ${fields.replace(/\n/g, ", ")}` : ""}`;
+          const others = Object.keys(ticket).filter((key) => key !== "title" && key !== "dynamicFields");
+          return `${i + 1}. ${cut(str(ticket["title"]) || "(untitled)", 120)}${fields ? ` — ${fields.replace(/\n/g, ", ")}` : ""}${others.length > 0 ? ` (also sets ${clamp(others.join(", "), 120)})` : ""}`;
         })
         .join("\n");
       const more = tickets.length > 5 ? `\n…and ${tickets.length - 5} more` : "";
-      return `Create ${tickets.length} ticket(s):\n${names}${more}`;
+      const rest = argumentLines(params, ["tickets", "defaultDynamicFields"], 250);
+      return `Create ${tickets.length} ticket(s):${rest ? `\n${rest}` : ""}\n${names}${more}`;
     }
     case "spaces-send-ticket-email": {
       // An email leaves the building. Recipients and the actual words are the
@@ -181,34 +243,35 @@ export function describeWriteAction(tool: string, params: Record<string, unknown
       const to = recipientList(params["to"], 200) || "(nobody)";
       const cc = recipientList(params["cc"], 120);
       const bcc = recipientList(params["bcc"], 120);
-      const subject = clamp(str(params["subject"]).replace(/\s+/g, " ").trim(), 150);
-      const fullBody = cardText(str(params["body"]));
+      const subject = cut(str(params["subject"]).replace(/\s+/g, " ").trim(), 150);
+      // Sent as plain text, so shown as written: a tag in it reaches the customer as text.
+      const fullBody = str(params["body"]);
       const lines = [`Email *${to}*${cc ? `, cc ${cc}` : ""}${bcc ? `, bcc ${bcc}` : ""} from this ticket`];
       if (subject) lines.push(`Subject: ${subject}`);
+      const rest = argumentLines(params, ["to", "cc", "bcc", "subject", "body"], 150);
+      if (rest) lines.push(rest);
       const head = lines.join("\n");
-      const cutNote = "\n(shortened for this card — the full message is sent)";
+      const cutNote = (left: number): string => `\n(shortened for this card: ${left} more characters are sent)`;
       // The message takes whatever the recipients and subject left, so the
       // card never passes the cap and loses its own "shortened" note.
-      const room = CARD_BODY_CHARS - head.length - cutNote.length - '\n\n""…'.length;
+      const room = CARD_BODY_CHARS - head.length - cutNote(fullBody.length).length - '\n\n""…'.length;
       const limit = Math.min(MAX_DETAIL_CHARS, room);
       const content = clamp(fullBody, limit);
-      return `${head}\n\n"${content}"${fullBody.length > limit ? cutNote : ""}`;
+      return `${head}\n\n"${content}"${fullBody.length > limit ? cutNote(fullBody.length - limit) : ""}`;
     }
     case "spaces-update-ticket": {
       const fields = describeFieldMap(params["customFields"]);
-      return `Update ticket ${str(params["ticketId"]) || "(unknown)"}${fields ? `\n\n${fields}` : ""}`;
+      const changes = argumentLines(params, ["ticketId", "customFields"], fields ? 300 : 600);
+      return [`Update ticket ${str(params["ticketId"]) || "(unknown)"}`, fields, changes].filter(Boolean).join("\n\n");
     }
-    case "spaces-schedule-call":
-      return `Schedule a call: ${clamp(str(params["title"]) || "(untitled)", 200)}`;
+    case "spaces-schedule-call": {
+      const rest = argumentLines(params, ["title"]);
+      return `Schedule a call: ${cut(str(params["title"]) || "(untitled)", 200)}${rest ? `\n\n${rest}` : ""}`;
+    }
     default: {
       // Unknown write tools still have to be describable — never show a card
       // whose body is only a tool name the person has no way to judge.
-      const shown = Object.entries(params)
-        .map(([k, v]) => [k, paramText(v)] as const)
-        .filter(([, v]) => v !== "")
-        .slice(0, 6)
-        .map(([k, v]) => `${k}: ${clamp(v, 120)}`)
-        .join("\n");
+      const shown = argumentLines(params);
       return `Run *${tool}*${shown ? `\n\n${shown}` : ""}`;
     }
   }
@@ -237,8 +300,9 @@ function parseSignedAction(raw: unknown): SignedWriteAction | null {
   };
 }
 
-async function lookupPostTarget(
-  action: SignedWriteAction,
+/** Where a message goes, by name, as the person sees it. */
+export async function lookupPostTarget(
+  action: Pick<SignedWriteAction, "userId" | "params">,
   agent: { clawAgentId?: string | undefined; workspaceId?: string | undefined },
 ): Promise<SpacesPostTarget | null> {
   // The run's agent acting for the user; no agent / no permission → no
@@ -303,6 +367,7 @@ export async function enqueueApprovalCards(input: {
       kind: "buttons",
       header: "Approval needed",
       body: describeWriteAction(action.tool, action.params, postTarget),
+      exact: true,
       footer: "Nothing happens until you choose.",
       buttons: [
         { id: approveToken, title: "Approve" },

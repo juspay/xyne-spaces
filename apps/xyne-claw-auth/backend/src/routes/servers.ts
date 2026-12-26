@@ -26,8 +26,9 @@ import * as org from "../acl/policies/org.js";
 import * as connector from "../acl/policies/connector.js";
 import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
 import { isOAuthConnector } from "./oauth-token.js";
-import { isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
+import { clearConnectorTools, isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
+import { removeToolFromIndexBestEffort } from "../services/tool-index/index.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { connectorApprovalTarget } from "xyne-claw-shared/mcp/connector-address";
 
@@ -187,6 +188,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
 
   const existing = await prisma.mcpServer.findUnique({ where: { type: serverType }, include: { custom: true } });
   if (!existing) {
+    await clearConnectorTools(serverType);
     const server = await prisma.mcpServer
       .create({
         data: { ...registry, type: serverType, custom: { create: { ...sent, ...review, org: { connect: { id: orgId } }, ownerUserId: requesterId } } },
@@ -332,7 +334,14 @@ router.post("/publish-requests/:id/reject", guard({ who: ["user"], params: { id:
 router.delete("/:id", guard({ who: ["user"], params: { id: connector.customEdit } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { requesterId, orgId } = requesterInOrg(req);
   const server = await customInOrg(req.params.id, orgId);
-  await prisma.mcpServer.delete({ where: { id: server.id } });
+  // Its tools leave the shared catalog with it.
+  const source = `mcp:${server.type}`;
+  const tools = await prisma.tool.findMany({ where: { source }, select: { slug: true } });
+  await prisma.$transaction([
+    prisma.tool.deleteMany({ where: { source } }),
+    prisma.mcpServer.delete({ where: { id: server.id } }),
+  ]);
+  for (const { slug } of tools) removeToolFromIndexBestEffort(slug);
   // The definition as it was, so a deleted connector can be restored from the audit log.
   await writeAuditLog({
     actorUserId: requesterId,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { withoutCssAddresses } from '../diagramSvg';
 import { D2_SAFE_URI_REGEXP } from './D2Block.sanitize';
 
 // DOMPurify strips whitespace/control chars before testing ALLOWED_URI_REGEXP, so the
@@ -32,5 +33,16 @@ describe('D2_SAFE_URI_REGEXP (XYNE-65425)', () => {
     'web+app2:payload',
   ])('rejects %s', uri => {
     expect(D2_SAFE_URI_REGEXP.test(uri)).toBe(false);
+  });
+});
+
+describe('diagrams are drawn without loading files', () => {
+  it('keeps embedded fonts and references, and drops other CSS addresses', () => {
+    const kept = `src: url("data:font/woff;base64,AA"); mask: url(#m); fill: url('#g')`;
+    expect(withoutCssAddresses(kept)).toBe(kept);
+    const dropped = withoutCssAddresses(
+      'a: url(https://a.example/x); b: u\\rl("//a.example"); @im@importport "x"',
+    );
+    expect(dropped).not.toMatch(/url|@import/);
   });
 });

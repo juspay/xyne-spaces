@@ -4,12 +4,33 @@ import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { getDefaultOrgId } from "./users-jit.js";
+import { visibleToolsWhere } from "./connector-visibility.js";
+import { builtInsFor } from "./sandbox-repo-configs.js";
 import { copyStoredText } from "./data-plane.js";
 import { agentRepository } from "../repositories/index.js";
 
 const log = createLogger("provision-org-agents");
 
 const DEFAULT_AGENT_SLUGS = ["ask-ai", "xyne-spaces-architect", "call-intelligence"] as const;
+
+/**
+ * The config an agent starts with in `orgId`: its source's, without what that org doesn't have: a sandbox
+ * profile that isn't built in for it, and the connectors `types` with their `toolNames` (picked as `<type>`, `<type>__<tool>` or `<tool>`).
+ */
+function configFor(orgId: string, config: Prisma.JsonValue, types: readonly string[], toolNames: ReadonlySet<string>): Prisma.InputJsonValue {
+  const copy = { ...((config ?? {}) as Record<string, unknown>) };
+  if (typeof copy["sandboxRepo"] === "string" && !Object.hasOwn(builtInsFor(orgId), copy["sandboxRepo"])) delete copy["sandboxRepo"];
+  if (!CONFIG.codeProfileOrgs.includes(orgId)) delete copy["sbxGitRepos"];
+  const tools = copy["tools"];
+  if (!tools || typeof tools !== "object" || types.length === 0) return copy as Prisma.InputJsonValue;
+  const kept = Object.entries(tools).map(([kind, picks]) => [
+    kind,
+    Array.isArray(picks)
+      ? picks.filter((pick) => !toolNames.has(String(pick)) && !types.some((type) => pick === type || String(pick).startsWith(`${type}__`)))
+      : picks,
+  ]);
+  return { ...copy, tools: Object.fromEntries(kept) } as Prisma.InputJsonValue;
+}
 
 /**
  * Idempotent: copies `ask-ai`, `xyne-spaces-architect` and `call-intelligence`
@@ -39,6 +60,14 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
   const defaultOrgId = await getDefaultOrgId();
   if (!defaultOrgId || defaultOrgId === orgId) return;
 
+  const visibleTools = await visibleToolsWhere(orgId);
+  const customTypes = (await prisma.mcpServer.findMany({ where: { custom: { orgId: defaultOrgId } }, select: { type: true } })).map((server) => server.type);
+  const customTools = await prisma.tool.findMany({ where: { source: { in: customTypes.map((type) => `mcp:${type}`) } }, select: { name: true } });
+  const customToolNames = new Set(customTools.map((tool) => tool.name));
+  // A tool of the same name that the new org has keeps its pick.
+  for (const tool of await prisma.tool.findMany({ where: { AND: [visibleTools, { name: { in: [...customToolNames] } }] }, select: { name: true } })) {
+    customToolNames.delete(tool.name);
+  }
   for (const slug of toProvision) {
     const source = await prisma.agent.findFirst({
       where: { slug, orgId: defaultOrgId, scope: "global" },
@@ -47,7 +76,7 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
           where: { skill: { scope: "global" } },
           include: { skill: true },
         },
-        tools: true,
+        tools: { where: { tool: visibleTools } },
       },
     });
 
@@ -67,7 +96,7 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
         systemPrompt: "",
         scope: source.scope,
         color: source.color,
-        config: (source.config ?? {}) as Prisma.InputJsonValue,
+        config: configFor(orgId, source.config, customTypes, customToolNames),
         delegationTier: source.delegationTier,
         kbScope: source.kbScope,
         enabled: source.enabled,

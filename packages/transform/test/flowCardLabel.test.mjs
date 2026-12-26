@@ -8,6 +8,7 @@ import {
   flowFallbackLabel,
   flowVisibleText,
 } from '../dist/utils/flowCardLabel.js';
+import { sanitizeMarkdownContent, sanitizeMessageContent } from '../dist/utils/sanitize.js';
 
 const card = (type, props, extra = {}) => ({
   version: '2.0',
@@ -200,4 +201,14 @@ test('a flow message keeps text that looks like HTML entities', async () => {
   const attribute = /data-flow-json="([^"]*)"/.exec(html)[1];
   assert.ok(!/&(?!quot;)/.test(attribute));
   assert.equal(JSON.parse(attribute.replace(/&quot;/g, '"')).components[0].props.content, content);
+});
+
+test('a card is kept in message content and is plain text in markdown', () => {
+  const message = asMessage(card('text', { content: 'x' }));
+  assert.equal(sanitizeMessageContent(message), message);
+  assert.equal(sanitizeMarkdownContent(message), '<div>Flow JSON</div>');
+  const nested = sanitizeMarkdownContent(`<span title="<div data-flow-json='x'>">data-flow-json</span>`);
+  assert.match(nested, /^<span title="[^"]*data-flow&#45;json='x'[^"]*">data-flow-json<\/span>$/);
+  const code = 'Use `data-flow-json="x"` in text';
+  assert.equal(sanitizeMarkdownContent(code), code);
 });

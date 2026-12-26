@@ -118,7 +118,8 @@ export interface CardListSection {
  * is why every variant must be answerable in words alone.
  */
 export type InteractiveCard =
-  | { kind: "buttons"; body: string; header?: string; footer?: string; buttons: CardButton[] }
+  /** `exact`: the body quotes what will be done, so nothing is taken out of it. */
+  | { kind: "buttons"; body: string; exact?: boolean; header?: string; footer?: string; buttons: CardButton[] }
   | { kind: "list"; body: string; header?: string; footer?: string; button: string; sections: CardListSection[] }
   | { kind: "cta"; body: string; header?: string; footer?: string; label: string; url: string };
 

@@ -5,6 +5,7 @@
  * bottom-of-card citation list must produce identical links.
  */
 import { isDeskChannelType } from '@xyne/shared';
+import { isOwnImageSrc } from '../../../Markdown/AnswerImage';
 import type { ClawCitation, ToolInvocation } from './XyneAITypes';
 
 /**
@@ -137,7 +138,7 @@ export function registerClawIcons(icons: Record<string, string> | undefined): vo
 }
 
 /**
- * Resolve the brand-icon URI for a citation chip. Prefers an inline `iconUrl`
+ * Resolve the brand-icon URI for a citation chip. Prefers an inline `iconUrl` of ours
  * when present (legacy rows + the live streaming path still carry it), then
  * falls back to the de-duplicated registry keyed by `iconKey`. Returns
  * undefined when neither resolves — the chip then renders without an icon.
@@ -146,7 +147,7 @@ export function resolveCitationIconUrl(
   citation: ClawCitation | null | undefined,
 ): string | undefined {
   if (!citation) return undefined;
-  if (citation.iconUrl) return citation.iconUrl;
+  if (isOwnImageSrc(citation.iconUrl)) return citation.iconUrl;
   if (citation.iconKey) return clawIconRegistry.get(citation.iconKey);
   return undefined;
 }

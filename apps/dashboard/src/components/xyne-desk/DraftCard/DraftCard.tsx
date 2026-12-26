@@ -26,7 +26,8 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
 import rehypeRaw from 'rehype-raw';
-import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
+import rehypeSanitize from 'rehype-sanitize';
+import { markdownSchema } from '../../Markdown/sanitizeSchema';
 import { RefineInput } from '../RefineInput/RefineInput';
 import type { DeskDraftTrackingSnapshot } from '../../../hooks/useDeskAIDraft';
 import { aiMarkdownProseClassName } from '../../../utils/markdownStyles';
@@ -43,10 +44,10 @@ import { AnswerImage } from '../../Markdown/AnswerImage';
 // and restricts href/src to safe protocols) and re-allows `checked` so GFM task-list
 // checkboxes still render their state.
 const draftSanitizeSchema = {
-  ...defaultSchema,
+  ...markdownSchema,
   attributes: {
-    ...defaultSchema.attributes,
-    input: [...(defaultSchema.attributes?.['input'] ?? []), 'checked'],
+    ...markdownSchema.attributes,
+    input: [...(markdownSchema.attributes?.['input'] ?? []), 'checked'],
   },
 };
 

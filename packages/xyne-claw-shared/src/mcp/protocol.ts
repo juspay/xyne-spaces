@@ -35,6 +35,11 @@ export type LaunchSpec =
       env: Record<string, string>;
       /** name → content; written 0600 per session, `{{file:<name>}}` → its path. */
       files?: Record<string, string>;
+      /**
+       * Every address the server is told to connect to that comes from the credentials, as a URL.
+       * The MCP service checks them as it checks an http launch's (launch-policy.ts).
+       */
+      connectsTo?: string[];
     };
 
 export interface SessionTarget {

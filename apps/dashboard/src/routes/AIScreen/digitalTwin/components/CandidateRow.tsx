@@ -119,7 +119,10 @@ export const CandidateRow = ({
   };
 
   return (
-    <li className='flex w-full items-center gap-3 border-b border-border px-1 py-4'>
+    <li
+      data-person-only
+      className='flex w-full items-center gap-3 border-b border-border px-1 py-4'
+    >
       <Tooltip side='top' content={subsystemLabel(candidate.subsystem)}>
         <span className='flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground'>
           {SubsystemIcon && <SubsystemIcon className='size-4' aria-hidden />}
