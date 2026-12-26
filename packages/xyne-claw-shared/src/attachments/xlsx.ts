@@ -63,7 +63,6 @@ export async function xlsxBufferToMarkdown(buf: Buffer, fileName: string): Promi
     // exceljs's `Buffer` typedef predates @types/node's generic
     // Buffer<ArrayBufferLike> in TS 5.7. Both shapes work at runtime; cast
     // through unknown to satisfy the older signature.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await wb.xlsx.load(buf as unknown as any);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

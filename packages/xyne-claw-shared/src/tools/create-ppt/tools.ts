@@ -379,7 +379,6 @@ async function renderPptBuffer(pptConfig: {
   // map doesn't expose subpaths.
   const { createRequire } = await import("node:module");
   const requireCjs = createRequire(import.meta.url);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-var-requires
   const PptxGenJS = requireCjs("pptxgenjs") as any;
   const pptx = new PptxGenJS();
   const title = pptConfig.title ?? "Presentation";
@@ -434,7 +433,6 @@ async function renderPptBuffer(pptConfig: {
                   options: sanitizeOptions(r["options"] ?? {}, "text"),
                 }))
               : String(rawText ?? obj["value"] ?? "");
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (slide as any).addText(content, opts);
             break;
           }
@@ -447,7 +445,6 @@ async function renderPptBuffer(pptConfig: {
                 (type === "rect" || type === "rectangle" ? "RECTANGLE" : "RECTANGLE"),
             ).toUpperCase();
             const shapeVal = pptxShapes[rawKey] ?? pptxShapes["RECTANGLE"];
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (slide as any).addShape(shapeVal, opts);
             break;
           }
@@ -455,7 +452,6 @@ async function renderPptBuffer(pptConfig: {
             const imgOpts: Record<string, unknown> = { ...opts };
             if (!imgOpts["path"] && !imgOpts["data"] && obj["src"]) imgOpts["path"] = obj["src"];
             if (!imgOpts["path"] && !imgOpts["data"] && obj["url"]) imgOpts["path"] = obj["url"];
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (slide as any).addImage(imgOpts);
             break;
           }
@@ -474,7 +470,6 @@ async function renderPptBuffer(pptConfig: {
                 values: series["values"] ?? series["data"] ?? [],
               };
             });
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (slide as any).addChart(chartVal, chartData, opts);
             break;
           }
@@ -499,12 +494,10 @@ async function renderPptBuffer(pptConfig: {
                   )
                 : [],
             );
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (slide as any).addTable(normRows, opts);
             break;
           }
           case "notes":
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (slide as any).addNotes(String(obj["text"] ?? obj["notes"] ?? ""));
             break;
           default:
