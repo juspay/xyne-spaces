@@ -33,6 +33,7 @@ import { CardClick, INTAKE_KEY_CHANGED, TASK_SEAL_REFUSED, TransitKey, type RunC
 import { createLogger } from "../logger.js";
 import type { RunFile } from "./run-files.js";
 import { errMsg } from "./errors.js";
+import type { PasskeyProof } from "./passkey-proof.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { ENCRYPTION_SCOPE_TOKEN_HEADER, MAX_RUN_CREDENTIALS, runEncryptionScopeToken, runScopeOwner } from "./encryption-scope-token.js";
 import type { ProviderConfig } from "./agent-provider-config.js";
@@ -1167,9 +1168,9 @@ export async function finishCredentialGrant(
   return call("/v1/credentials/grant/finish", { credential: credentialClaim(credential), kind, flow: input.flow, ...(input.code ? { code: input.code } : {}), deviceSignature: input.deviceSignature }, Reply, scoped(actor, [credential], ["encrypt"]));
 }
 
-/** A key copied to a shared row the acting person owns, on their signature (op "share"). */
-export async function copyCredential(actor: ConnectionActor, from: CredentialScope, to: CredentialScope, deviceSignature: string): Promise<SealedCredential> {
-  return call("/v1/credentials/copy", { from: credentialClaim(from), to: credentialClaim(to), deviceSignature }, Sealed, scoped(actor, [from, to], ["encrypt", "decrypt"]));
+/** A key copied to a shared row the acting person owns, on their passkey's approval (purpose "share"). */
+export async function copyCredential(actor: ConnectionActor, from: CredentialScope, to: CredentialScope, approval: PasskeyProof): Promise<SealedCredential> {
+  return call("/v1/credentials/copy", { from: credentialClaim(from), to: credentialClaim(to), approval }, Sealed, scoped(actor, [from, to], ["encrypt", "decrypt"]));
 }
 
 // ── Stored agent texts (the data plane's plane/texts.rs) ─────────────────────────────────────

@@ -54,7 +54,7 @@ function CredentialsForm({
   });
 
   const save = useMutation({
-    mutationFn: () => setMcpGlobalCredentials(userId, server.type, values),
+    mutationFn: () => setMcpGlobalCredentials(userId, server, values),
     onSuccess: () => {
       toast.success('Global credentials saved');
       onSaved();

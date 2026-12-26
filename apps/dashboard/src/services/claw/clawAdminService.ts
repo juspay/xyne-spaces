@@ -13,7 +13,9 @@ import {
 import {
   clawAdminPasskeyHeaders,
   clawTextActivateSignature,
+  credentialPlace,
   withSealedClawTexts,
+  type ConnectorRef,
 } from './clawDevice';
 import { connectorApprovalTarget } from '../../../../../packages/xyne-claw-shared/src/mcp/connector-address';
 import type {
@@ -304,11 +306,12 @@ export async function getMcpGlobalCredentials(
 
 export async function setMcpGlobalCredentials(
   userId: string,
-  type: string,
+  server: ConnectorRef,
   credentials: Record<string, string>,
 ): Promise<void> {
-  const path = `/admin/mcp-servers/${encodeURIComponent(type)}/global-credentials`;
-  const box = await connectorCredentialsBody(`${path}/intake`, userId, credentials);
+  const path = `/admin/mcp-servers/${encodeURIComponent(server.type)}/global-credentials`;
+  const place = credentialPlace.orgConnector(server);
+  const box = await connectorCredentialsBody(`${path}/intake`, userId, place, credentials);
   await clawApiRequest<unknown>(path, { userId, method: 'PUT', body: JSON.stringify(box) });
 }
 

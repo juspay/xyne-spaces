@@ -466,7 +466,7 @@ export function AgentDetailRightColumn({
             />
           )}
           {activeTab === "mcp" && (
-            <AgentMcpTabV3 agentSlug={agent.slug} userId={userId} canEdit={permissions.canEdit} />
+            <AgentMcpTabV3 agent={agent} userId={userId} canEdit={permissions.canEdit} />
           )}
           {activeTab === "model" &&
             (permissions.role === "owner" ? (

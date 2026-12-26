@@ -12,6 +12,7 @@
 import { z } from "zod";
 import { credentialIntakeKey, DataPlaneError, finishCredentialGrant, obtainCredential, startCredentialGrant, TypedKeyBox, type ConnectionActor, type SealedCredential } from "./data-plane.js";
 import { restoreKey, snapshotKey } from "./model-credential-rows.js";
+import { PasskeyProof } from "./passkey-proof.js";
 import type { CredentialScope } from "./provider-credential-scope.js";
 import { modelServedBy, verifyStoredCredential, type ProviderVerification } from "./provider-credential-verify.js";
 import { credentialKind } from "./providers.js";
@@ -131,9 +132,8 @@ export function dataPlaneStatus(err: unknown): number {
   return err instanceof DataPlaneError && err.status >= 400 && err.status < 500 ? err.status : 502;
 }
 
-/** What the browser signs to copy a key to a shared row (op "share", plane/devices.rs). */
-export interface ShareSigning {
-  op: "share";
+/** What the person's passkey approves to copy a key to a shared row (purpose "share", plane/devices.rs). */
+export interface KeyShare {
   from: string;
   fromAgent?: string;
   to: string;
@@ -141,7 +141,7 @@ export interface ShareSigning {
 
 /**
  * Copy a person's or an agent's key to a shared row the acting person owns, in two steps: without
- * a signature the shared row is made (no key yet) and the browser gets what to sign; with it the
+ * an approval the shared row is made (no key yet) and the browser gets what to approve; with it the
  * data plane copies the key there (credentials/copy). claw-auth never opens it.
  *   create  makes the shared row when `sharedId` is not given (its owner must be the actor)
  */
@@ -149,9 +149,10 @@ export async function copyToShared(input: {
   actor: ConnectionActor;
   from: CredentialScope;
   sharedId?: string | undefined;
-  deviceSignature?: string | undefined;
+  /** The person's passkey approving the copy, as their browser sent it. */
+  approval?: unknown;
   create: () => Promise<{ id: string; orgId: string; ownerUserId: string }>;
-}): Promise<{ status: "sign"; sharedId: string; sign: ShareSigning } | { status: "copied"; sharedId: string }> {
+}): Promise<{ status: "approve"; sharedId: string; share: KeyShare } | { status: "copied"; sharedId: string }> {
   const { sharedProviderCredentialRepository } = await import("../repositories/index.js");
   const { sharedCredentialScope } = await import("./provider-credential-scope.js");
   const { copyCredential } = await import("./data-plane.js");
@@ -159,9 +160,10 @@ export async function copyToShared(input: {
   const row = input.sharedId ? await sharedProviderCredentialRepository.findById(input.sharedId) : await input.create();
   if (!row || row.orgId !== input.from.org || row.ownerUserId !== input.actor.userId) throw new DataPlaneError(403, "shared credential not yours to fill", "shared-not-owned");
   const to = sharedCredentialScope(row);
-  const sign: ShareSigning = { op: "share", from: input.from.path, ...(input.from.agent ? { fromAgent: input.from.agent } : {}), to: to.path };
-  if (!input.deviceSignature) return { status: "sign", sharedId: row.id, sign };
-  const sealed = await copyCredential(input.actor, input.from, to, input.deviceSignature);
+  const share: KeyShare = { from: input.from.path, ...(input.from.agent ? { fromAgent: input.from.agent } : {}), to: to.path };
+  const approval = PasskeyProof.safeParse(input.approval).data;
+  if (!approval) return { status: "approve", sharedId: row.id, share };
+  const sealed = await copyCredential(input.actor, input.from, to, approval);
   if (!(await writeSealed(to, sealed))) throw new DataPlaneError(404, "shared credential row missing", "shared-missing");
   return { status: "copied", sharedId: row.id };
 }

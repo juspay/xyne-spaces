@@ -7,18 +7,21 @@ import axios from 'axios';
 import {
   aimAtRow,
   cardRunSignature,
+  checkPlace,
   connectionSignatureHeaders,
+  credentialPlace,
   credentialSignature,
   sealConnectorFields,
   sealText,
   sealTypedKey,
   type IntakeBox,
-  shareSignature,
   textActivateSignature,
   textSignature,
   type NewTextRow,
   type TextIntake,
+  type ConnectorRef,
   type CredentialIntake,
+  type CredentialPlace,
   currentDevice,
   deviceClient,
   forgetDevice,
@@ -342,41 +345,42 @@ export async function clawConnectionHeaders(
 }
 
 /**
- * A model key the user typed, for claw-auth to relay: encrypted here to the data plane's intake key
- * (`intake`, from claw-auth's intake endpoint) and the box signed by this device. Approves this
+ * A model key the user typed for `place`, for claw-auth to relay: encrypted here to the data plane's
+ * intake key (`intake`, from claw-auth's intake endpoint, must name `place`) and the box signed by this device. Approves this
  * browser first from the same click when it has to. The key itself never leaves the browser.
  */
 export async function clawTypedKeyBox(
   intake: CredentialIntake,
+  place: CredentialPlace,
   typed: { value: string; baseUrl?: string | undefined },
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<IntakeBox & { deviceSignature: string }> {
-  return signedBox(intake, await sealTypedKey(intake, typed), user);
+  return signedBox(place, await sealTypedKey(intake, place, typed), user);
 }
 
 /** The same for the fields a user typed for a connector (`intake` from its intake endpoint). */
 export async function clawConnectorBox(
   intake: CredentialIntake,
+  place: CredentialPlace,
   fields: Record<string, string>,
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<IntakeBox & { deviceSignature: string }> {
-  return signedBox(intake, await sealConnectorFields(intake, fields), user);
+  return signedBox(place, await sealConnectorFields(intake, place, fields), user);
 }
 
 async function signedBox(
-  intake: CredentialIntake,
+  place: CredentialPlace,
   box: IntakeBox,
   user: ClawPasskeyUser,
 ): Promise<IntakeBox & { deviceSignature: string }> {
   // Asks whether this browser is still approved (it can be revoked elsewhere) before signing.
   const failed = await approveClawDevice(user);
   if (failed) throw new ClawDeviceSigningError(failed);
-  const { path, kind, agent } = intake;
-  const deviceSignature = await credentialSignature({ path, kind, agent, box: box.sealed });
+  const deviceSignature = await credentialSignature({ ...place, box: box.sealed });
   return { ...box, deviceSignature };
 }
 
-export type { CredentialIntake };
+export { credentialPlace, type ConnectorRef, type CredentialIntake, type CredentialPlace };
 
 /** A save's text field as this browser sends it: sealed for the data plane, signed by this device. */
 export interface SealedClawText {
@@ -448,24 +452,31 @@ export function clawTextActivateSignature(
   return signWithClawDevice(() => textActivateSignature(id, Number(version), action), user);
 }
 
-/** What to sign to finish connecting an account, as claw-auth's start reply names it. */
-export type ClawConnectSigning = { path: string; kind: string; agent?: string };
+/** An account connection as claw-auth's start reply names it: its flow, and the credential it fills. */
+export type ClawConnectStart = {
+  flow?: string;
+  sign?: { path: string; kind: string; agent?: string };
+};
+
+/** An account being connected: its flow and the credential it fills, kept between start and finish. */
+export type ClawConnect = { flow: string; place: CredentialPlace };
+
+/** The connection `reply` started, which must be for `place`; undefined when it names no flow. */
+export function clawConnect(
+  reply: ClawConnectStart,
+  place: CredentialPlace,
+): ClawConnect | undefined {
+  if (!reply.flow || !reply.sign) return undefined;
+  checkPlace(reply.sign, place);
+  return { flow: reply.flow, place };
+}
 
 /** The device signature that finishes connecting an account: the flow id, for that credential. */
 export function clawConnectSignature(
-  sign: ClawConnectSigning,
-  flow: string,
+  { flow, place }: ClawConnect,
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
-  return signWithClawDevice(() => credentialSignature({ ...sign, flow }), user);
-}
-
-/** The device signature that copies a model key to a shared row, as claw-auth's reply names both. */
-export function clawShareSignature(
-  sign: { op: 'share'; from: string; fromAgent?: string; to: string },
-  user: ClawPasskeyUser = signedInPasskeyUser(),
-): Promise<string> {
-  return signWithClawDevice(() => shareSignature(sign), user);
+  return signWithClawDevice(() => credentialSignature({ ...place, flow }), user);
 }
 
 /** The device signature that forks `conversationId` into another of this user's conversations

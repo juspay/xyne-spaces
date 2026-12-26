@@ -86,7 +86,7 @@ const Challenge = z.object({ challenge: z.string(), nonce: z.string().optional()
  */
 type BoundPurpose =
   | "approve" | "admin" | "org-admin" | "agent-grant" | "llm-endpoint"
-  | "add-passkey" | "remove-passkey" | "passkeys-reset" | "revoke" | "delegate" | "delegate-connection";
+  | "add-passkey" | "remove-passkey" | "passkeys-reset" | "revoke" | "delegate" | "delegate-connection" | "share";
 
 export async function boundChallenge(purpose: BoundPurpose, approved: string[], nonce: string): Promise<string> {
   const text = ["claw-webauthn/v1", purpose, ...approved, nonce].join("\n");
@@ -395,7 +395,7 @@ function revokeTarget(ending: Revoke): string {
   return "all";
 }
 
-type PasskeyProof = { challenge: string; assertion: { id: string; clientDataJSON: string; authenticatorData: string; signature: string } };
+export type PasskeyProof = { challenge: string; assertion: { id: string; clientDataJSON: string; authenticatorData: string; signature: string } };
 
 /**
  * The user's passkey approving, for `purpose`, a challenge asked for with `body` that must bind
@@ -614,6 +614,16 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
       await delegateWith("delegate-connection", user, { server, feature, until: nowSeconds() + DELEGATION_SECONDS });
     },
     connectionDelegations: () => api("connection-delegations", {}, ConnectionDelegationList),
+    /**
+     * Copy the model key at `from` to the shared key claw-auth made for it (`step`), approved with
+     * the user's passkey: the proof goes back with the share request, and the data plane copies
+     * nothing without it. Rejects with CredentialPlaceError when `step` names another key.
+     */
+    approveShare: async (user: User, from: CredentialPlace, step: ShareStep): Promise<PasskeyProof> => {
+      const share: KeyShare = { from: from.path, ...(from.agent ? { fromAgent: from.agent } : {}), to: `creds/shared/${step.sharedId}` };
+      if (canonicalJson(share) !== canonicalJson(step.share)) throw new CredentialPlaceError();
+      return passkeyProof(api, user, vouch, "share", { share }, [await sha256Hex(canonicalJson(share))]);
+    },
   };
 }
 
@@ -845,19 +855,54 @@ export async function connectionSignatureHeaders(c: Parameters<typeof connection
 // ── Model keys and connector credentials: never sent to claw-auth in plain text ─────────────────────────
 // A key the person types is encrypted here to the data plane's intake key and the box signed by
 // this device (op "credential"); claw-auth relays the box, the data plane opens and seals it
-// (plane/credentials.rs obtain). Connecting an account signs its flow id the same way, and copying
-// a key to a shared row signs both rows (op "share").
+// (plane/credentials.rs obtain). Connecting an account signs its flow id the same way. Where a
+// credential goes is worked out here from the screen (`credentialPlace`), and claw-auth's answer
+// must name the same place. Copying a key to a shared row takes the passkey (deviceClient approveShare).
 
 /** Where a typed key goes, as claw-auth's intake endpoint names it. */
 export type CredentialIntake = { keyId: string; publicKey: string; org: string; user: string; agent?: string | undefined; path: string; kind: string };
 
-/** The box the data plane opens: an ephemeral P-256 key and the key sealed for its owner, path and kind. */
-export async function sealTypedKey(intake: CredentialIntake, typed: { value: string; baseUrl?: string | undefined }): Promise<IntakeBox> {
+/** Where the credential on screen is kept: its path and kind, which agent or subagent it is for, and who owns it when that isn't the person. */
+export type CredentialPlace = { path: string; kind: string; agent?: string; owner?: "agent" | "subagent" | "org" };
+
+/** A connector as the screen lists it. */
+export type ConnectorRef = { id: string; type: string };
+
+const keyKind = (provider: string, authType?: string | null) => (authType === "oauth_token" ? `${provider}-oauth` : provider);
+
+/** The place of each credential a person can save (claw-auth's provider-credential-scope.ts and mcp-credential-vault.ts). */
+export const credentialPlace = {
+  userKey: (provider: string, authType?: string | null): CredentialPlace => ({ path: `creds/user/${provider}`, kind: keyKind(provider, authType) }),
+  agentKey: (agentId: string, provider: string, authType?: string | null): CredentialPlace => ({ path: `creds/agent/${provider}`, kind: keyKind(provider, authType), agent: agentId, owner: "agent" }),
+  userConnector: (server: ConnectorRef): CredentialPlace => ({ path: `creds/mcp/user/${server.id}`, kind: `mcp:${server.type}` }),
+  agentConnector: (agentId: string, server: ConnectorRef, slug: string): CredentialPlace => ({ path: `creds/mcp/agent/${server.id}/${slug}`, kind: `mcp:${server.type}`, agent: agentId, owner: "agent" }),
+  subagentConnector: (subagentId: string, server: ConnectorRef, slug: string): CredentialPlace => ({ path: `creds/mcp/subagent/${server.id}/${slug}`, kind: `mcp:${server.type}`, agent: subagentId, owner: "subagent" }),
+  orgConnector: (server: ConnectorRef): CredentialPlace => ({ path: `creds/mcp/global/${server.id}`, kind: `mcp:${server.type}`, owner: "org" }),
+};
+
+/** claw-auth's answer names another credential than the one on screen; `message` is ready to show. */
+export class CredentialPlaceError extends Error {
+  constructor() {
+    super("Claw's answer doesn't match the credential on this screen, so nothing was saved. Reload the page and try again.");
+    this.name = "CredentialPlaceError";
+  }
+}
+
+/** Rejects with CredentialPlaceError unless `named`, claw-auth's answer, is the credential on screen. */
+export function checkPlace(named: { path: string; kind: string; agent?: string | undefined; user?: string | undefined }, place: CredentialPlace): void {
+  const same = named.path === place.path && named.kind === place.kind && (named.agent || undefined) === place.agent;
+  if (!same || (place.owner && named.user !== undefined && named.user !== place.owner)) throw new CredentialPlaceError();
+}
+
+/** The box the data plane opens: an ephemeral P-256 key and the key sealed for its owner, path and kind, which must be `place`'s. */
+export async function sealTypedKey(intake: CredentialIntake, place: CredentialPlace, typed: { value: string; baseUrl?: string | undefined }): Promise<IntakeBox> {
+  checkPlace(intake, place);
   return sealForIntake(intake, { value: typed.value, ...(typed.baseUrl ? { baseUrl: typed.baseUrl } : {}) });
 }
 
 /** The same box for a connector's typed fields (plane/connect.rs obtain): kind `mcp:<serverType>`. */
-export async function sealConnectorFields(intake: CredentialIntake, fields: Record<string, string>): Promise<IntakeBox> {
+export async function sealConnectorFields(intake: CredentialIntake, place: CredentialPlace, fields: Record<string, string>): Promise<IntakeBox> {
+  checkPlace(intake, place);
   return sealForIntake(intake, { fields });
 }
 
@@ -1007,10 +1052,10 @@ export async function forkSignature(conversationId: string): Promise<string> {
   return deviceSignature({ op: "refs-copy", from: conversationId });
 }
 
-/** This device's signature copying one model key to a shared row (op "share"). */
-export async function shareSignature(s: { op: "share"; from: string; fromAgent?: string | undefined; to: string }): Promise<string> {
-  return deviceSignature({ op: "share", from: s.from, ...(s.fromAgent ? { fromAgent: s.fromAgent } : {}), to: s.to });
-}
+/** Copying one model key to a shared one, as the passkey approves it (the data plane's `share_hash`). */
+export type KeyShare = { from: string; fromAgent?: string; to: string };
+/** claw-auth's answer to a share that copies a key: the shared key it made, and what to approve. */
+export type ShareStep = { needsApproval: true; sharedId: string; share: KeyShare };
 
 // ── Agent texts: prompts, skills, instructions (plane/texts.rs) ───────────────
 // Typed here, sealed to the data plane's intake key under its own HKDF info and AAD (so a text box

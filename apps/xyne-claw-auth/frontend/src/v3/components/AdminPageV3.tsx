@@ -554,7 +554,7 @@ export function AdminPageV3({ userId }: Props) {
     setGlobalMcpSaving(server.type);
     setGlobalMcpFormErrors((prev) => ({ ...prev, [server.type]: "" }));
     try {
-      await setAdminMcpGlobalCreds(userId, server.type, credentials);
+      await setAdminMcpGlobalCreds(userId, server, credentials);
       handleCloseForm(server.type);
       showSnackbar({ variant: "success", title: `${server.name} credentials saved`, description: "Agents can use them once an org admin allows it in Access requests." });
       loadGlobalMcpServers();

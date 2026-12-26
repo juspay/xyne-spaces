@@ -483,10 +483,11 @@ export function MCPPageV3({ userId }: Props) {
         return;
       }
       try {
-        await createConnection(userId, { mcpServerId, credentials });
+        if (!server) throw new Error("This connector isn't available any more. Reload the page.");
+        await createConnection(userId, { server, credentials });
         setShowAddDialog(false);
         reload();
-        showSnackbar({ variant: "success", title: `${server?.name ?? "Connector"} connected` });
+        showSnackbar({ variant: "success", title: `${server.name} connected` });
       } catch (err) {
         showSnackbar({ variant: "error", title: "Connection failed", description: err instanceof Error ? err.message : undefined });
       }

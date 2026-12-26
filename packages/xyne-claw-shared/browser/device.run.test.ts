@@ -17,7 +17,7 @@ vi.mock("./util", async (importOriginal) => ({
   }),
 }));
 
-const { cardRunSignature, cardValuesHash, DELEGATION_SECONDS, deviceClient, boundChallenge, canonicalJson, forgetTaskIntake, messageRunSignature, prepareChatTurn, runSignature, runSignatureHeaders, sealedRunSignatureHeaders, sha256Hex } =
+const { cardRunSignature, cardValuesHash, credentialPlace, CredentialPlaceError, DELEGATION_SECONDS, deviceClient, boundChallenge, canonicalJson, forgetTaskIntake, messageRunSignature, prepareChatTurn, runSignature, runSignatureHeaders, sealedRunSignatureHeaders, sha256Hex } =
   await import("./device");
 
 let publicKey: CryptoKey;
@@ -276,7 +276,7 @@ describe("deviceClient: what needs a passkey", () => {
     const purpose = body["purpose"] as string;
     if (purpose === "register") return [200, { challenge: "cmVnaXN0ZXI" }];
     if (!passkeys.length) return [409, "no-passkey"];
-    const bound = body["passkey"] ?? (body["target"] ? undefined : await sha256Hex(canonicalJson(body["delegation"])));
+    const bound = body["passkey"] ?? (body["target"] ? undefined : await sha256Hex(canonicalJson(body["delegation"] ?? body["share"])));
     const approved = bound ? [bound as string] : purpose === "revoke" ? [body["target"] as string] : ["org-1", ...(purpose === "org-admin" ? [body["action"] as string] : []), body["target"] as string];
     return [200, { challenge: await boundChallenge(purpose as "add-passkey", approved, "n"), nonce: "n", credentialIds: passkeys }];
   };
@@ -325,6 +325,31 @@ describe("deviceClient: what needs a passkey", () => {
   it("a connection, which ends too", async () => {
     await client().delegateConnection(user, { server: "github", feature: "app-connectors" });
     expect(sent("delegate-connection")[0]).toMatchObject({ delegation: { server: "github", feature: "app-connectors", until: expect.any(Number) }, challenge: signed[0] });
+  });
+
+  it("sharing a key: the one on screen, to the shared key made for it", async () => {
+    const from = credentialPlace.agentKey("agent-5", "claude");
+    const share = { from: "creds/agent/claude", fromAgent: "agent-5", to: "creds/shared/sh-1" };
+    const approval = await client().approveShare(user, from, { needsApproval: true, sharedId: "sh-1", share });
+    expect(sent("challenge")).toEqual([{ purpose: "share", share }]);
+    expect(signed).toEqual([await boundChallenge("share", [await sha256Hex(canonicalJson(share))], "n")]);
+    expect(approval).toMatchObject({ challenge: signed[0], assertion: { id: "b2xk" } });
+  });
+
+  it("asks for no passkey when the reply to a share names another key", async () => {
+    const from = credentialPlace.agentKey("agent-5", "claude");
+    const share = { from: "creds/agent/claude", fromAgent: "agent-5", to: "creds/shared/sh-1" };
+    for (const other of [{ ...share, from: "creds/user/claude" }, { ...share, fromAgent: "agent-6" }, { ...share, to: "creds/shared/sh-2" }]) {
+      await expect(client().approveShare(user, from, { needsApproval: true, sharedId: "sh-1", share: other })).rejects.toThrow(CredentialPlaceError);
+    }
+    expect(calls).toEqual([]);
+    expect(signed).toEqual([]);
+  });
+
+  it("says so when this browser can't use a passkey to share a key", async () => {
+    vi.stubGlobal("PublicKeyCredential", undefined);
+    const share = { from: "creds/user/claude", to: "creds/shared/sh-1" };
+    await expect(client().approveShare(user, credentialPlace.userKey("claude"), { needsApproval: true, sharedId: "sh-1", share })).rejects.toMatchObject({ reason: "passkeys-unsupported" });
   });
 
   it("another passkey, by the hash of its attestation, skipping those the user has", async () => {

@@ -2,7 +2,9 @@ import { z } from "zod";
 import { currentPasskeyAccount } from "./identity";
 import { checkCitations, checkedAnswers, LiveDeltaChunks, openRows, openStoredTexts, TransitAnswer, TransitReader, transitHeaders, type RunTextRow } from "./transit";
 import {
+  checkPlace,
   connectionSignatureHeaders,
+  credentialPlace,
   credentialSignature,
   deviceClient,
   forgetTaskIntake,
@@ -13,7 +15,6 @@ import {
   sealText,
   sealTypedKey,
   type IntakeBox,
-  shareSignature,
   textSignature,
   textActivateSignature,
   aimAtRow,
@@ -21,7 +22,10 @@ import {
   type NewTextRow,
   type TextIntake,
   type AgentGrant,
+  type ConnectorRef,
   type CredentialIntake,
+  type CredentialPlace,
+  type ShareStep,
   spacesVouch,
   toolSignature,
   type ConnectionDelegation,
@@ -305,12 +309,12 @@ export async function listConnections(userId: string): Promise<UserConnection[]>
  */
 export async function createConnection(
   userId: string,
-  payload: { mcpServerId: string; credentials: Record<string, string> },
+  payload: { server: ConnectorRef; credentials: Record<string, string> },
 ): Promise<UserConnection> {
   const url = `${AUTH_API_URL}/api/v1/users/${userId}/connections`;
-  const { mcpServerId, credentials } = payload;
-  const box = await connectorCredentialsBody(`${url}/intake?mcpServerId=${encodeURIComponent(mcpServerId)}`, userId, credentials);
-  const data = await request<{ success: boolean; data: UserConnection }>(url, { method: "POST", body: JSON.stringify({ mcpServerId, ...box }) });
+  const { server, credentials } = payload;
+  const box = await connectorCredentialsBody(`${url}/intake?mcpServerId=${encodeURIComponent(server.id)}`, userId, credentialPlace.userConnector(server), credentials);
+  const data = await request<{ success: boolean; data: UserConnection }>(url, { method: "POST", body: JSON.stringify({ mcpServerId: server.id, ...box }) });
   void syncConnectionTools(userId, data.data.id, data.data.mcpServer.type);
   return data.data;
 }
@@ -982,14 +986,17 @@ export interface AgentProviderCredentialStatus {
   updatedAt: string;
 }
 
+/** An agent as the screen shows it: its id says where its credentials are kept. */
+type AgentRef = { id: string; slug: string };
+
 /** Promote this agent's credential to an org-level shared credential and bind
  *  the given agents to it (re-call with more agentIds to extend). */
 export async function shareAgentProviderCredential(
-  slug: string,
+  agent: AgentRef,
   provider: string,
   payload: { name?: string; agentIds: string[] },
 ): Promise<{ sharedCredentialId: string; results: Array<{ agentId: string; slug?: string; ok: boolean; error?: string }> }> {
-  return signedShare(`${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/provider-credentials/${encodeURIComponent(provider)}/share`, {}, payload);
+  return approvedShare(`${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/provider-credentials/${encodeURIComponent(provider)}/share`, {}, credentialPlace.agentKey(agent.id, provider), payload);
 }
 
 export async function listAgentProviderCredentials(
@@ -1002,7 +1009,7 @@ export async function listAgentProviderCredentials(
 }
 
 export async function setAgentProviderCredential(
-  slug: string,
+  agent: AgentRef,
   payload: {
     provider: string;
     // Optional when the credential already exists (e.g. updating the model
@@ -1015,9 +1022,9 @@ export async function setAgentProviderCredential(
   },
 ): Promise<void> {
   const { apiKey, ...rest } = payload;
-  const base = `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/provider-credentials`;
+  const base = `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/provider-credentials`;
   const key = apiKey
-    ? await typedKeyBox(`${base}/${encodeURIComponent(payload.provider)}/intake${payload.authType ? `?authType=${payload.authType}` : ""}`, {}, apiKey, payload.baseUrl)
+    ? await typedKeyBox(`${base}/${encodeURIComponent(payload.provider)}/intake${payload.authType ? `?authType=${payload.authType}` : ""}`, {}, credentialPlace.agentKey(agent.id, payload.provider, payload.authType), apiKey, payload.baseUrl)
     : undefined;
   await request<{ success: boolean }>(base, { method: "POST", body: JSON.stringify({ ...rest, ...(key ? { key } : {}) }) });
 }
@@ -1037,13 +1044,13 @@ export async function deleteAgentProviderCredential(
 // `agentProviderCredentials` instead of `userProviderCredentials`. Gated by
 // owner/admin via the backend's `requireAgentOwnerOrAdmin` middleware.
 export async function startAgentCodexOauth(
-  slug: string,
+  agent: AgentRef,
 ): Promise<{ url: string; state: string; expiresIn: number }> {
   const data = await request<{ success: boolean; data: { url: string; state: string; expiresIn: number; flow?: string; sign?: ConnectSigning } }>(
-    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/provider-credentials/codex/oauth/start`,
+    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/provider-credentials/codex/oauth/start`,
     { method: "POST", body: JSON.stringify({}) },
   );
-  rememberConnect(data.data.state, data.data);
+  rememberConnect(data.data.state, data.data, credentialPlace.agentKey(agent.id, "codex", "oauth_token"));
   return data.data;
 }
 
@@ -1061,13 +1068,13 @@ export async function exchangeAgentCodexOauth(
 // Agent-scoped Anthropic (Claude) OAuth — captures the {access_token,
 // refresh_token, expires_at} bundle so the token can be auto-refreshed.
 export async function startAgentClaudeOauth(
-  slug: string,
+  agent: AgentRef,
 ): Promise<{ url: string; state: string; expiresIn: number }> {
   const data = await request<{ success: boolean; data: { url: string; state: string; expiresIn: number; flow?: string; sign?: ConnectSigning } }>(
-    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/provider-credentials/claude/oauth/start`,
+    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/provider-credentials/claude/oauth/start`,
     { method: "POST", body: JSON.stringify({}) },
   );
-  rememberConnect(data.data.state, data.data);
+  rememberConnect(data.data.state, data.data, credentialPlace.agentKey(agent.id, "claude", "oauth_token"));
   return data.data;
 }
 
@@ -1519,27 +1526,6 @@ export interface GitHubDeviceCode {
   interval: number;
 }
 
-export async function initiateGitHubLogin(slug: string, userId: string): Promise<GitHubDeviceCode> {
-  const data = await request<{ success: boolean; data: GitHubDeviceCode & { flow?: string; sign?: ConnectSigning } }>(
-    `${AUTH_API_URL}/api/v1/agents/${slug}/user-config/${userId}/github-login`,
-    { method: "POST" },
-  );
-  rememberConnect(`copilot:${slug}:${userId}`, data.data);
-  return data.data;
-}
-
-/** Each poll is signed by this device (silently once it is approved). */
-export async function pollGitHubLogin(slug: string, userId: string): Promise<{ status: string }> {
-  const data = await request<{ success: boolean; data?: { status: string }; error?: string }>(
-    `${AUTH_API_URL}/api/v1/agents/${slug}/user-config/${userId}/github-poll`,
-    { method: "POST", body: JSON.stringify(await connectProof(`copilot:${slug}:${userId}`, userId)) },
-  );
-  if (!data.success) {
-    throw new Error(data.error ?? "Authorization failed");
-  }
-  return data.data!;
-}
-
 /** Models the saved Claude key serves (a typed key is never sent; save it first). */
 export async function listClaudeModels(slug: string, userId: string): Promise<ClaudeModelInfo[]> {
   const data = await request<{ success: boolean; data: ClaudeModelInfo[] }>(
@@ -1605,7 +1591,7 @@ export function hasMicrosoftConnection(connections: UserConnection[]): boolean {
 export async function connectWithApiKey(userId: string, serverType: string, apiKey: string): Promise<void> {
   const server = (await listServers(userId)).find((s) => s.type === serverType);
   if (!server) throw new Error("This connector isn't available.");
-  await createConnection(userId, { mcpServerId: server.id, credentials: { apiKey } });
+  await createConnection(userId, { server, credentials: { apiKey } });
 }
 
 /**
@@ -2326,11 +2312,11 @@ export async function getAdminMcpGlobalCreds(userId: string, type: string): Prom
 
 export async function setAdminMcpGlobalCreds(
   userId: string,
-  type: string,
+  server: ConnectorRef,
   credentials: Record<string, unknown>,
 ): Promise<void> {
-  const url = `${AUTH_API_URL}/api/v1/admin/mcp-servers/${encodeURIComponent(type)}/global-credentials`;
-  const box = await connectorCredentialsBody(`${url}/intake`, userId, credentials);
+  const url = `${AUTH_API_URL}/api/v1/admin/mcp-servers/${encodeURIComponent(server.type)}/global-credentials`;
+  const box = await connectorCredentialsBody(`${url}/intake`, userId, credentialPlace.orgConnector(server), credentials);
   await request<{ success: boolean }>(url, { method: "PUT", headers: { "x-user-id": userId }, body: JSON.stringify(box) });
 }
 
@@ -2608,29 +2594,30 @@ export async function listAgentMcpConnections(slug: string, requesterId: string)
 }
 
 export async function upsertAgentMcpConnection(
-  slug: string,
+  agent: AgentRef,
   requesterId: string,
-  mcpServerType: string,
+  server: ConnectorRef,
   credentials: Record<string, unknown>,
   instance?: { slug?: string; displayName?: string },
 ): Promise<AgentMcpConnectionMeta> {
-  const url = `${AUTH_API_URL}/api/v1/agents/${slug}/mcp/connections`;
-  const query = new URLSearchParams({ mcpServerType, slug: instance?.slug ?? "default" });
-  const box = await connectorCredentialsBody(`${url}/intake?${query.toString()}`, requesterId, credentials);
+  const url = `${AUTH_API_URL}/api/v1/agents/${agent.slug}/mcp/connections`;
+  const instanceSlug = instance?.slug ?? "default";
+  const query = new URLSearchParams({ mcpServerType: server.type, slug: instanceSlug });
+  const box = await connectorCredentialsBody(`${url}/intake?${query.toString()}`, requesterId, credentialPlace.agentConnector(agent.id, server, instanceSlug), credentials);
   const data = await request<{ success: boolean; data: AgentMcpConnectionMeta }>(
     url,
     {
       method: "POST",
       headers: { "x-user-id": requesterId, "Content-Type": "application/json" },
       body: JSON.stringify({
-        mcpServerType,
+        mcpServerType: server.type,
         ...box,
         ...(instance?.slug ? { slug: instance.slug } : {}),
         ...(instance?.displayName ? { displayName: instance.displayName } : {}),
       }),
     },
   );
-  void syncAgentMcpConnectionTools(slug, requesterId, data.data.mcpServerType, data.data.slug);
+  void syncAgentMcpConnectionTools(agent.slug, requesterId, data.data.mcpServerType, data.data.slug);
   return data.data;
 }
 
@@ -2700,22 +2687,23 @@ export async function listSubagentMcpConnections(
 }
 
 export async function upsertSubagentMcpConnection(
-  name: string,
+  subagent: { id: string; name: string },
   requesterId: string,
-  mcpServerType: string,
+  server: ConnectorRef,
   credentials: Record<string, string>,
   opts?: { slug?: string; displayName?: string; nonOverridable?: boolean },
 ): Promise<SubagentMcpConnectionMeta> {
-  const url = `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(name)}/mcp/connections`;
-  const query = new URLSearchParams({ mcpServerType, slug: opts?.slug ?? "default" });
-  const box = await connectorCredentialsBody(`${url}/intake?${query.toString()}`, requesterId, credentials);
+  const url = `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(subagent.name)}/mcp/connections`;
+  const instanceSlug = opts?.slug ?? "default";
+  const query = new URLSearchParams({ mcpServerType: server.type, slug: instanceSlug });
+  const box = await connectorCredentialsBody(`${url}/intake?${query.toString()}`, requesterId, credentialPlace.subagentConnector(subagent.id, server, instanceSlug), credentials);
   const data = await request<{ success: boolean; data: SubagentMcpConnectionMeta }>(
     url,
     {
       method: "POST",
       headers: { "x-user-id": requesterId, "Content-Type": "application/json" },
       body: JSON.stringify({
-        mcpServerType,
+        mcpServerType: server.type,
         ...box,
         ...(opts?.slug ? { slug: opts.slug } : {}),
         ...(opts?.displayName ? { displayName: opts.displayName } : {}),
@@ -3328,66 +3316,72 @@ async function sealedCreate<P extends object>(payload: P, fields: Partial<Record
 }
 
 /**
- * A model key the user typed, for claw-auth to relay: encrypted here to the data plane's intake key
- * (`intakeUrl` names it and the row) and the box signed by this device. The key never leaves the
+ * A model key the user typed for `place`, for claw-auth to relay: encrypted here to the data plane's
+ * intake key (`intakeUrl` names it and must name `place`) and the box signed by this device. The key never leaves the
  * browser in plain text.
  */
-async function typedKeyBox(intakeUrl: string, headers: Record<string, string>, value: string, baseUrl: string | undefined, userId = "") {
+async function typedKeyBox(intakeUrl: string, headers: Record<string, string>, place: CredentialPlace, value: string, baseUrl: string | undefined, userId = "") {
   const intake = await request<{ success: boolean; data: CredentialIntake }>(intakeUrl, { headers });
-  return signedBox(intake.data, await sealTypedKey(intake.data, { value, ...(baseUrl ? { baseUrl } : {}) }), userId);
+  return signedBox(place, await sealTypedKey(intake.data, place, { value, ...(baseUrl ? { baseUrl } : {}) }), userId);
 }
 
 const UNAPPROVED: Record<string, string> = {
   ...PASSKEY_SETUP_FAILURES,
-  "passkey-cancelled": "The passkey prompt was closed. Try again to approve this browser.",
-  "passkeys-unsupported": "This browser can't use passkeys. Use Chrome, Safari or Edge.",
+  "passkey-cancelled": "The passkey prompt was closed, so nothing was saved. Try again.",
+  "passkeys-unsupported": "This needs your passkey, which this browser can't use. Open this page in Chrome, Safari or Edge.",
   "sign-in-again": "Sign in to Spaces again to set up your passkey, then try again.",
 };
 
-async function signedBox(intake: CredentialIntake, box: IntakeBox, userId: string) {
+/** Rethrows why the passkey didn't approve, in words. */
+function inWords(err: unknown): never {
+  throw err instanceof HttpError && UNAPPROVED[err.reason] ? new Error(UNAPPROVED[err.reason]) : err;
+}
+
+async function signedBox(place: CredentialPlace, box: IntakeBox, userId: string) {
   // Asks whether this browser is still approved (it can be revoked elsewhere) before signing.
-  await devices.ensure(currentPasskeyAccount(userId), { recheck: true }).catch((err: unknown) => {
-    throw err instanceof HttpError && UNAPPROVED[err.reason] ? new Error(UNAPPROVED[err.reason]) : err;
-  });
-  const deviceSignature = await credentialSignature({ path: intake.path, kind: intake.kind, agent: intake.agent, box: box.sealed });
+  await devices.ensure(currentPasskeyAccount(userId), { recheck: true }).catch(inWords);
+  const deviceSignature = await credentialSignature({ ...place, box: box.sealed });
   return { ...box, deviceSignature };
 }
 
 /**
- * What a save sends for a connector's typed fields: `{ box }`, encrypted here for the data plane
+ * What a save to `place` sends for a connector's typed fields: `{ box }`, encrypted here for the data plane
  * and signed by this device; `{}` when nothing was typed. claw-auth never sees the values.
  */
-async function connectorCredentialsBody(intakeUrl: string, userId: string, credentials: Record<string, unknown>) {
+async function connectorCredentialsBody(intakeUrl: string, userId: string, place: CredentialPlace, credentials: Record<string, unknown>) {
   const typed = Object.fromEntries(Object.entries(credentials).flatMap(([k, v]) => (typeof v === "string" && v.trim() !== "" ? [[k, v]] : [])));
   if (Object.keys(typed).length === 0) return {};
   const intake = await request<{ success: boolean; data: CredentialIntake }>(intakeUrl, { headers: { "x-user-id": userId } });
-  return { box: await signedBox(intake.data, await sealConnectorFields(intake.data, typed), userId) };
+  return { box: await signedBox(place, await sealConnectorFields(intake.data, place, typed), userId) };
 }
 
-/** What to sign to finish connecting an account, kept between start and finish (by flow, or per device flow). */
+/** The account being connected and its flow, kept between start and finish (by flow, or per device flow). */
 type ConnectSigning = { path: string; kind: string; agent?: string };
-const pendingConnects = new Map<string, { flow: string; sign: ConnectSigning }>();
+const pendingConnects = new Map<string, { flow: string; place: CredentialPlace }>();
 
-function rememberConnect(key: string, reply: { flow?: string; sign?: ConnectSigning }): void {
-  if (reply.flow && reply.sign) pendingConnects.set(key, { flow: reply.flow, sign: reply.sign });
+/** The start reply must name `place`, the account the person is connecting. */
+function rememberConnect(key: string, reply: { flow?: string; sign?: ConnectSigning }, place: CredentialPlace): void {
+  if (!reply.flow || !reply.sign) return;
+  checkPlace(reply.sign, place);
+  pendingConnects.set(key, { flow: reply.flow, place });
 }
 
 async function connectProof(key: string, userId = ""): Promise<{ flow: string; deviceSignature: string }> {
   const pending = pendingConnects.get(key);
   if (!pending) throw new Error("Sign-in expired — start again");
-  const deviceSignature = await signApproved(() => credentialSignature({ ...pending.sign, flow: pending.flow }), userId);
+  const deviceSignature = await signApproved(() => credentialSignature({ ...pending.place, flow: pending.flow }), userId);
   return { flow: pending.flow, deviceSignature };
 }
 
-type ShareReply<T> = T | { needsSignature: true; sharedId: string; sign: { op: "share"; from: string; fromAgent?: string; to: string } };
-
-/** A two-step share: the first call makes the shared row and says what to sign; the second copies the key on that signature. */
-async function signedShare<T>(url: string, headers: Record<string, string>, payload: object, userId = ""): Promise<T> {
-  const first = await request<{ success: boolean; data: ShareReply<T> }>(url, { method: "POST", headers, body: JSON.stringify(payload) });
-  const step = first.data as ShareReply<T>;
-  if (!(typeof step === "object" && step !== null && "needsSignature" in step)) return step as T;
-  const deviceSignature = await signApproved(() => shareSignature(step.sign), userId);
-  const second = await request<{ success: boolean; data: T }>(url, { method: "POST", headers, body: JSON.stringify({ ...payload, sharedId: step.sharedId, deviceSignature }) });
+/**
+ * A two-step share of the key at `from`: the first call makes the shared row, the second copies the
+ * key there on the person's passkey. A key shared before only gets more agents, in the first call.
+ */
+async function approvedShare<T extends object>(url: string, headers: Record<string, string>, from: CredentialPlace, payload: object, userId = ""): Promise<T> {
+  const { data: step } = await request<{ success: boolean; data: T | ShareStep }>(url, { method: "POST", headers, body: JSON.stringify(payload) });
+  if (!("needsApproval" in step)) return step;
+  const approval = await devices.approveShare(currentPasskeyAccount(userId), from, step).catch(inWords);
+  const second = await request<{ success: boolean; data: T }>(url, { method: "POST", headers, body: JSON.stringify({ ...payload, sharedId: step.sharedId, approval }) });
   return second.data;
 }
 
@@ -4349,6 +4343,8 @@ export interface ProviderCredential {
   authType?: "api_key" | "oauth_token" | null;
   reasoningEffort?: "low" | "medium" | "high" | null;
   hasApiKey: boolean;
+  /** The shared key this one is, once shared with agents. */
+  sharedCredentialName?: string;
 }
 
 export async function listProviderCredentials(userId: string): Promise<ProviderCredential[]> {
@@ -4367,7 +4363,7 @@ export async function upsertProviderCredential(
   const { apiKey, ...rest } = payload;
   const base = `${AUTH_API_URL}/api/v1/settings/provider-credentials/${encodeURIComponent(provider)}`;
   const key = apiKey
-    ? await typedKeyBox(`${base}/intake${payload.authType ? `?authType=${payload.authType}` : ""}`, { "x-user-id": userId }, apiKey, payload.baseUrl, userId)
+    ? await typedKeyBox(`${base}/intake${payload.authType ? `?authType=${payload.authType}` : ""}`, { "x-user-id": userId }, credentialPlace.userKey(provider, payload.authType), apiKey, payload.baseUrl, userId)
     : undefined;
   const data = await request<{ success: boolean; data: ProviderCredential }>(
     base,
@@ -4384,7 +4380,7 @@ export async function shareMyProviderCredential(
   provider: string,
   payload: { name?: string; agentIds: string[] },
 ): Promise<{ sharedCredentialId: string; results: Array<{ agentId: string; ok: boolean; error?: string }> }> {
-  return signedShare(`${AUTH_API_URL}/api/v1/settings/provider-credentials/${encodeURIComponent(provider)}/share`, { "x-user-id": userId }, payload, userId);
+  return approvedShare(`${AUTH_API_URL}/api/v1/settings/provider-credentials/${encodeURIComponent(provider)}/share`, { "x-user-id": userId }, credentialPlace.userKey(provider), payload, userId);
 }
 
 export async function listLitellmModelsForUser(userId: string): Promise<Array<{ id: string; name: string }>> {
@@ -4407,7 +4403,7 @@ export async function initiateCopilotGitHubLogin(userId: string): Promise<GitHub
     `${AUTH_API_URL}/api/v1/settings/copilot/github-login`,
     { method: "POST", headers: { "x-user-id": userId } },
   );
-  rememberConnect(`copilot:${userId}`, data.data);
+  rememberConnect(`copilot:${userId}`, data.data, credentialPlace.userKey("copilot", "oauth_token"));
   return data.data;
 }
 
@@ -4442,7 +4438,7 @@ export async function startCodexOauth(userId: string): Promise<{ url: string; st
     `${AUTH_API_URL}/api/v1/settings/codex/oauth/start`,
     { method: "POST", headers: { "x-user-id": userId } },
   );
-  rememberConnect(data.data.state, data.data);
+  rememberConnect(data.data.state, data.data, credentialPlace.userKey("codex", "oauth_token"));
   return data.data;
 }
 

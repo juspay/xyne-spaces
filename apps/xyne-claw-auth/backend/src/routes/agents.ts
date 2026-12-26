@@ -4045,7 +4045,7 @@ router.post(
         res.status(400).json({ success: false, error: `provider must be one of: ${[...ALLOWED_PROVIDERS].join(", ")}` });
         return;
       }
-      const { name, agentIds, platform, sharedId: pendingSharedId, deviceSignature } = req.body as { name?: string; agentIds?: string[]; platform?: boolean; sharedId?: string; deviceSignature?: string };
+      const { name, agentIds, platform, sharedId: pendingSharedId, approval } = req.body as { name?: string; agentIds?: string[]; platform?: boolean; sharedId?: string; approval?: unknown };
       const targetAgentIds = Array.isArray(agentIds)
         ? agentIds.filter((a): a is string => typeof a === "string" && !!a.trim() && a !== agent.id)
         : [];
@@ -4075,14 +4075,14 @@ router.post(
           res.status(400).json({ success: false, error: `Agent's ${provider} credential has no key material — reconnect it first` });
           return;
         }
-        // The data plane copies the agent's key to a new shared row, on the requester's device
-        // signature (op "share"); claw-auth never opens it. First call: the row is made and the
-        // browser gets what to sign; the second (with sharedId and the signature) copies.
+        // The data plane copies the agent's key to a new shared row, on the requester's
+        // passkey's approval; claw-auth never opens it. First call: the row is made and the
+        // browser gets what to approve; the second (with sharedId and the approval) copies.
         const copied = await copyToShared({
           actor: { orgId: agent.orgId, userId: requesterId },
           from: agentCredentialScope(agent.orgId, agent.id, provider),
           sharedId: pendingSharedId,
-          deviceSignature,
+          approval,
           create: () => sharedProviderCredentialRepository.create({
             orgId: agent.orgId,
             provider,
@@ -4094,8 +4094,8 @@ router.post(
             ownerUserId: requesterId,
           }),
         });
-        if (copied.status === "sign") {
-          res.json({ success: true, data: { needsSignature: true, sharedId: copied.sharedId, sign: copied.sign } });
+        if (copied.status === "approve") {
+          res.json({ success: true, data: { needsApproval: true, sharedId: copied.sharedId, share: copied.share } });
           return;
         }
         sharedId = copied.sharedId;

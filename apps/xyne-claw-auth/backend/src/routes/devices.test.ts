@@ -135,6 +135,7 @@ describe("devices router callers", () => {
       ["passkeys-reset", { target: "claw-user-2", ...proof }],
       ["delegate", { delegation, ...proof }],
       ["challenge", { purpose: "delegate", delegation }],
+      ["challenge", { purpose: "share", share: { from: "creds/agent/claude", fromAgent: "agent-5", to: "creds/shared/sh-1" } }],
       ["challenge", { purpose: "add-passkey", passkey: "ab".repeat(32) }],
       ["challenge", { purpose: "passkeys-reset", target: "claw-user-2" }],
     ];

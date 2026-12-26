@@ -9,27 +9,21 @@
  * admin-confirm) and uses the challenge once; claw-auth only relays it.
  */
 import type { Request } from "express";
-import { z } from "zod";
 import { DataPlaneError, deviceCall } from "./data-plane.js";
 import { HttpError } from "./http.js";
+import { PasskeyProof } from "./passkey-proof.js";
 import { verifiedUser } from "../middleware/require-auth.js";
 
 export const ADMIN_PASSKEY_HEADER = "x-claw-admin-passkey";
-
-const b64 = z.base64url();
-const Proof = z.object({
-  challenge: b64,
-  assertion: z.object({ id: b64, clientDataJSON: b64, authenticatorData: b64, signature: b64 }),
-});
 
 /** Throws 403 unless the request carries the admin's passkey approval of `action` on `target`. */
 export async function requireAdminPasskey(req: Request, action: string, target: string): Promise<void> {
   const user = verifiedUser(req);
   if (!user || user.via !== "session") throw new HttpError(403, "browser-session-required");
   const raw = req.headers[ADMIN_PASSKEY_HEADER];
-  let proof: z.output<typeof Proof> | undefined;
+  let proof: PasskeyProof | undefined;
   try {
-    proof = typeof raw === "string" ? Proof.parse(JSON.parse(Buffer.from(raw, "base64url").toString("utf8"))) : undefined;
+    proof = typeof raw === "string" ? PasskeyProof.parse(JSON.parse(Buffer.from(raw, "base64url").toString("utf8"))) : undefined;
   } catch {
     proof = undefined;
   }
