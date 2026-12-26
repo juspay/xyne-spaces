@@ -737,7 +737,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
         updateAgent(agent.slug, {
           name: draftName.trim(),
           description: draftDescription.trim(),
-          systemPrompt: prompt,
+          ...(prompt !== (agent.systemPrompt ?? agent.description ?? "") ? { systemPrompt: prompt } : {}),
           config: nextConfig,
           skills: draftSkillIds,
           // In USER scope, knowledgeBase[] is ignored server-side AND the

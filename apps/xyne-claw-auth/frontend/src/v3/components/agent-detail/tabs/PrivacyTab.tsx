@@ -80,21 +80,16 @@ export function PrivacyTab({ agent, userId, canEdit, onAgentUpdated }: Props) {
     };
   }, [query, userId]);
 
-  // Persist the given next state as config.privacy. "everyone" clears the key.
+  // Persist the given next state as config.privacy; the rest of the config stays as stored.
   const persist = useCallback(
     async (nextMode: Mode, nextWhitelist: string[]) => {
       setSaving(true);
-      const nextConfig: Record<string, unknown> = { ...agent.config };
-      if (nextMode === "whitelist") {
-        nextConfig["privacy"] = {
-          mode: "whitelist",
-          whitelist: Array.from(new Set(nextWhitelist)),
-        };
-      } else {
-        delete nextConfig["privacy"];
-      }
+      const nextConfig: Record<string, unknown> = {
+        ...agent.config,
+        privacy: nextMode === "whitelist" ? { mode: "whitelist", whitelist: Array.from(new Set(nextWhitelist)) } : { mode: "everyone" },
+      };
       try {
-        const updated = await updateAgent(agent.slug, { config: nextConfig });
+        const updated = await updateAgent(agent.slug, { config: nextConfig, configPart: "privacy" });
         // Keep the parent's agent (and thus agent.config) in sync so this
         // panel doesn't revert on remount and the header Save preserves privacy.
         onAgentUpdated?.(updated);

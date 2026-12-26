@@ -3,6 +3,7 @@ import {
   parseAgentPrivacy,
   isAgentInvocableBy,
   normalizeAgentPrivacy,
+  withAgentPrivacy,
 } from "./agent-privacy.js";
 
 describe("parseAgentPrivacy", () => {
@@ -59,6 +60,29 @@ describe("isAgentInvocableBy", () => {
   it("fails OPEN (everyone) on a malformed privacy block rather than locking the agent", () => {
     expect(isAgentInvocableBy({ privacy: "whitelist" }, "anyone")).toBe(true);
     expect(isAgentInvocableBy({ privacy: { mode: "wat" } as unknown }, "anyone")).toBe(true);
+  });
+});
+
+describe("withAgentPrivacy", () => {
+  const stored = { model: "a", privacy: { mode: "whitelist", whitelist: ["u1"] } };
+
+  it("keeps the stored list when a save leaves it out or sends something else", () => {
+    expect(withAgentPrivacy({ model: "b" }, stored)).toEqual({ model: "b", privacy: stored.privacy });
+    expect(withAgentPrivacy({ model: "b", privacy: "junk" }, stored)).toEqual({ model: "b", privacy: stored.privacy });
+  });
+
+  it("sets a sent list, and opens the agent only for a sent everyone", () => {
+    expect(withAgentPrivacy({ privacy: { mode: "whitelist", whitelist: ["u2", "u2"] } }, stored)).toEqual({ privacy: { mode: "whitelist", whitelist: ["u2"] } });
+    expect(withAgentPrivacy({ model: "b", privacy: { mode: "everyone" } }, stored)).toEqual({ model: "b" });
+    expect(withAgentPrivacy({ model: "b" }, null)).toEqual({ model: "b" });
+  });
+
+  it("a save about one half leaves the other as stored", () => {
+    const sent = { model: "b", privacy: { mode: "whitelist", whitelist: ["u2"] } };
+    expect(withAgentPrivacy(sent, stored, "privacy")).toEqual({ model: "a", privacy: sent.privacy });
+    expect(withAgentPrivacy({ privacy: { mode: "everyone" } }, stored, "privacy")).toEqual({ model: "a" });
+    expect(withAgentPrivacy(sent, stored, "rest")).toEqual({ model: "b", privacy: stored.privacy });
+    expect(withAgentPrivacy(sent, null, "rest")).toEqual({ model: "b" });
   });
 });
 

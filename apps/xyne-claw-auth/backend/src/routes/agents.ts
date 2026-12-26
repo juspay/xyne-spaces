@@ -23,7 +23,7 @@ import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { agentRepository, agentShareRepository, agentRequestRepository, userRepository, userAgentConfigRepository, userProviderCredentialsRepository, agentProviderCredentialsRepository, sharedProviderCredentialRepository, skillRepository, designSystemRepository } from "../repositories/index.js";
 import { validateSubagentInput, ValidationError as SubagentValidationError } from "../lib/subagent-resolver.js";
-import { parseToolsConfig, getSubagentDefinition, buildCloneApprovalFlow, isAgentInvocableBy, normalizeAgentPrivacy, parseAgentPrivacy, OPTIMIZATION_GROUPS, OPTIMIZATION_TIER_DEFAULTS, optimizationCatalog } from "xyne-claw-shared";
+import { parseToolsConfig, getSubagentDefinition, buildCloneApprovalFlow, isAgentInvocableBy, parseAgentPrivacy, withAgentPrivacy, OPTIMIZATION_GROUPS, OPTIMIZATION_TIER_DEFAULTS, optimizationCatalog } from "xyne-claw-shared";
 import { draftSpecFromCreateAgentParams, createAgentQueueError, createAgentNotGranted } from "../lib/agent-draft-card.js";
 import { isBuiltInAgent } from "../lib/built-in-agents.js";
 import { builtInAgentConfig } from "../lib/provision-org-agents.js";
@@ -893,7 +893,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       }
     }
 
-    const { slug: nextSlug, name, description, systemPrompt, promptNote, enabled, color, modelId, config, skills, knowledgeBase, kbScope, delegationTier } = req.body as {
+    const { slug: nextSlug, name, description, systemPrompt, promptNote, enabled, color, modelId, config: sentConfig, configPart, skills, knowledgeBase, kbScope, delegationTier } = req.body as {
       slug?: string;
       name?: string;
       description?: string;
@@ -903,6 +903,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       color?: string;
       modelId?: string;
       config?: Record<string, unknown>;
+      configPart?: unknown; // "privacy" or "rest": the half of `config` this save is about (withAgentPrivacy)
       skills?: string[]; // skill IDs to attach
       knowledgeBase?: Array<{ collectionId: string; fileId?: string | null }>;
       kbScope?: string;
@@ -916,15 +917,9 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     // OFF) a silent no-op, so disabled toggles snap back on. Any future
     // partial-PUT caller must spread the full existing config first.
 
-    // Canonicalize the invocation-privacy block so a malformed/junk value can
-    // never be stored (which could silently lock or unlock the agent). A junk
-    // `privacy` is dropped → default "everyone"; a valid one is deduped/cleaned.
-    // See isAgentInvocableBy — enforced at every dispatch chokepoint.
-    if (config && "privacy" in config) {
-      const normalizedPrivacy = normalizeAgentPrivacy(config["privacy"]);
-      if (normalizedPrivacy) config["privacy"] = normalizedPrivacy;
-      else delete config["privacy"];
-    }
+    // Who may invoke the agent (enforced by isAgentInvocableBy at every dispatch) is the one key a
+    // save must name to change: left out, the stored one stays; `{ mode: "everyone" }` opens it.
+    const config = sentConfig && withAgentPrivacy(sentConfig, existing.config, configPart);
 
     // A built-in agent takes its model settings only; the rest is the code's (lib/built-in-agents.ts).
     if (isBuiltInAgent(existing.slug)) {
@@ -1002,8 +997,6 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
         res.status(400).json({ success: false, error: proactivityCheck.error });
         return;
       }
-      logAgentConfigWriteDiff(existing.slug, requesterId ?? undefined, existing.config, config);
-      data.config = config as Prisma.InputJsonValue;
     }
 
     // If skills provided, replace all attached skills with new set
@@ -1069,6 +1062,20 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       }
     }
 
+    // Written over the settings as they are now: another tab may have saved since they were read above.
+    if (sentConfig) {
+      const now = await agentRepository.findById(existing.id);
+      const next = withAgentPrivacy(sentConfig, now?.config, configPart);
+      const { count } = await prisma.agent.updateMany({
+        where: { id: existing.id, ...(now ? { updatedAt: now.updatedAt } : {}) },
+        data: { config: next as Prisma.InputJsonValue },
+      });
+      if (count === 0) {
+        res.status(409).json({ success: false, error: "The agent's settings changed while saving. Try again." });
+        return;
+      }
+      logAgentConfigWriteDiff(existing.slug, requesterId ?? undefined, now?.config, next);
+    }
     const agent = await agentRepository.update(req.params.slug, existing.orgId, data);
 
     // Refresh the routing index so discovery reflects this edit. Best-effort:

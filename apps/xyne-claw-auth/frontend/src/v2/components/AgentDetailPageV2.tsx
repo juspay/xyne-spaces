@@ -309,7 +309,7 @@ function AgentConfigEditor({ agent, userId, onSave }: { agent: Agent; userId: st
       if (activeInj.length) cfg.promptInjections = activeInj; else delete cfg.promptInjections;
       const activeSaSk = Object.fromEntries(Object.entries(saSkills).filter(([, ids]) => ids.length > 0));
       if (Object.keys(activeSaSk).length) cfg.subagentSkills = activeSaSk; else delete cfg.subagentSkills;
-      await updateAgent(agent.slug, { systemPrompt: prompt, skills: skillIds, config: cfg });
+      await updateAgent(agent.slug, { ...(prompt !== (agent.systemPrompt ?? "") ? { systemPrompt: prompt } : {}), skills: skillIds, config: cfg });
       setSaved(true); onSave(); setTimeout(() => setSaved(false), 3000);
     } finally { setSaving(false); }
   };

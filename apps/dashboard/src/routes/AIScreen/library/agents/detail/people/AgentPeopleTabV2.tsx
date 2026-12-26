@@ -203,15 +203,15 @@ export function AgentPeopleTabV2({
     }
   };
 
-  // null clears config.privacy (back to "everyone"). Optimistic, rolled back on failure.
+  // null opens it to everyone; the rest of the config stays as stored. Optimistic, rolled back on failure.
   const savePrivacy = async (next: string[] | null): Promise<boolean> => {
     if (savingPrivacy) return false;
     setSavingPrivacy(true);
-    const { privacy: _drop, ...rest } = agent.config;
-    const config = next ? { ...rest, privacy: { mode: 'whitelist', whitelist: next } } : rest;
+    const privacy = next ? { mode: 'whitelist', whitelist: next } : { mode: 'everyone' };
+    const config = { ...agent.config, privacy };
     queryClient.setQueryData(clawAgentDetailKey(agent.slug), { ...agent, config });
     try {
-      const updated = await updateClawAgent(agent.slug, { config });
+      const updated = await updateClawAgent(agent.slug, { config, configPart: 'privacy' });
       queryClient.setQueryData(clawAgentDetailKey(agent.slug), updated);
       return true;
     } catch (err) {

@@ -906,11 +906,12 @@ export async function revokeDelegationRequest(slug: string, grantId: string): Pr
   return data.data;
 }
 
+/** A save with `config` keeps who may use the agent as stored; the privacy screen's `configPart: "privacy"` changes only that. */
 export async function updateAgent(
   slug: string,
-  payload: { slug?: string; enabled?: boolean; name?: string; description?: string; systemPrompt?: string; promptNote?: string; color?: string; modelId?: string; config?: Record<string, unknown>; skills?: string[]; knowledgeBase?: Array<{ collectionId: string; fileId?: string | null }>; kbScope?: "COLLECTIONS" | "USER" },
+  payload: { slug?: string; enabled?: boolean; name?: string; description?: string; systemPrompt?: string; promptNote?: string; color?: string; modelId?: string; config?: Record<string, unknown>; configPart?: "privacy"; skills?: string[]; knowledgeBase?: Array<{ collectionId: string; fileId?: string | null }>; kbScope?: "COLLECTIONS" | "USER" },
 ): Promise<Agent> {
-  const body = await withSealed(payload, { systemPrompt: ["agent-prompt", { agentSlug: slug }] });
+  const body = await withSealed({ configPart: "rest", ...payload }, { systemPrompt: ["agent-prompt", { agentSlug: slug }] });
   const data = await request<{ success: boolean; data: Agent }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}`,
     { method: "PUT", body: JSON.stringify(body) },
