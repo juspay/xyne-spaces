@@ -1,35 +1,44 @@
 import { randomBytes } from "node:crypto";
 import { CustomObjectsApi, KubeConfig } from "@kubernetes/client-node";
+import { deleteClaim, deleteClaimLater, GROUP, logNotDeleted, ownedClaims, SANDBOX_CLAIMS_PLURAL, VERSION } from "./claims.js";
 import { DEFAULT_IDLE_TIMEOUT_MS, Session } from "./session.js";
 import type { CreateSessionOptions, ExecResult, FoundSession, KataClientOptions, SandboxCallSigner, SessionConstructorOptions } from "./types.js";
 
-const GROUP = "extensions.agents.x-k8s.io";
 const SANDBOXES_GROUP = "agents.x-k8s.io";
-const VERSION = "v1alpha1";
-const SANDBOX_CLAIMS_PLURAL = "sandboxclaims";
 const SANDBOXES_PLURAL = "sandboxes";
 const DEFAULT_NAMESPACE = "xyne-apps";
 const DEFAULT_TEMPLATE = "kata-workspace-template";
 const DEFAULT_SESSION_TIMEOUT_MS = 60 * 60 * 1000;
 const DEFAULT_READY_TIMEOUT_MS = 120 * 1000;
+/** The longest a sandbox lives, used or not, and so the longest idle timeout. */
+export const MAX_SESSION_MS = 24 * 60 * 60 * 1000;
 const ONE_SHOT_COMMAND_TIMEOUT_MS = 60 * 1000;
 /** Past the ready wait and the command, so the claim's shutdownTime never cuts a one-shot short. */
 export const LIFETIME_SLACK_MS = 5 * 60 * 1000;
-// Minimum spacing between SandboxClaim creations on one client instance.
+// Minimum spacing between SandboxClaim creations of one template, by all clients of this process.
 // SandboxClaims CoW-clone off the template's source VolumeSnapshot; GCP
 // throttles per-source-snapshot CreateVolume ops, so bursts trip a
 // self-sustaining retry loop. 10s spacing keeps callers under the budget.
 const DEFAULT_MIN_CREATE_SPACING_MS = 10_000;
+/** The longest one waits for that: a longer queue is made closer together. */
+export const MAX_CREATE_WAIT_MS = 2 * 60 * 1000;
+/** Wall-clock time (ms since epoch) at which the next claim may be made, by namespace and template. */
+const nextCreateAllowedTime = new Map<string, number>();
 /** Claim annotation that carries the signed list of repositories the sandbox may use through the git-gateway. */
 export const GIT_SCOPE_ANNOTATION = "xyne.ai/git-scope";
 /** Labels on the claim of a sandbox made for an owner (CreateSessionOptions.owner). */
 const OWNER_LABEL = "xyne.ai/sandbox-owner";
 const IDLE_LABEL = "xyne.ai/sandbox-idle-ms";
-/** Claims with an owner this process made or found: findSessions gives only others. */
-const ownedClaims = new Set<string>();
 
 function sleep(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
+}
+
+/** A time a caller asked for, at most MAX_SESSION_MS. */
+function sessionMs(name: string, value: number): number {
+  const ms = Number(value);
+  if (!(ms > 0)) throw new Error(`${name} must be a positive number of milliseconds.`);
+  return Math.min(ms, MAX_SESSION_MS);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -89,11 +98,6 @@ export class KataClient {
   private readonly k8sClient: CustomObjectsApi;
   private readonly signCall: SandboxCallSigner | undefined;
   private readonly minCreateSpacingMs: number;
-  // Wall-clock time (ms since epoch) at which the NEXT createSession call
-  // is allowed to actually issue its CreateNamespacedCustomObject. Each
-  // caller advances the marker atomically so concurrent bursts serialize
-  // into a 10s-spaced queue instead of all racing to hit GCP at once.
-  private nextCreateAllowedTime = Date.now();
 
   constructor(options: KataClientOptions) {
     this.routerUrl = options.routerUrl.replace(/\/$/, "");
@@ -105,13 +109,16 @@ export class KataClient {
     this.signCall = options.signCall;
   }
 
-  private async claimCreateSlot(): Promise<void> {
+  // Each caller advances the template's marker atomically, so concurrent bursts
+  // serialize into a 10s-spaced queue instead of all racing to hit GCP at once.
+  private async claimCreateSlot(namespace: string, template: string): Promise<void> {
     if (this.minCreateSpacingMs <= 0) return;
+    const key = `${namespace}/${template}`;
     const now = Date.now();
-    const startAt = Math.max(now, this.nextCreateAllowedTime);
+    const startAt = Math.min(Math.max(now, nextCreateAllowedTime.get(key) ?? 0), now + MAX_CREATE_WAIT_MS);
     // Reserve the slot BEFORE awaiting; concurrent callers get sequential
     // slots even if they enter this method at the same tick.
-    this.nextCreateAllowedTime = startAt + this.minCreateSpacingMs;
+    nextCreateAllowedTime.set(key, startAt + this.minCreateSpacingMs);
     const waitMs = startAt - now;
     if (waitMs > 0) await sleep(waitMs);
   }
@@ -119,11 +126,12 @@ export class KataClient {
   async createSession(options: CreateSessionOptions = {}): Promise<Session> {
     const namespace = options.namespace ?? this.namespace;
     const template = options.template ?? this.template;
-    const timeoutMs = options.timeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS;
+    const timeoutMs = sessionMs("timeoutMs", options.timeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS);
+    const idleTimeoutMs = sessionMs("idleTimeoutMs", options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS);
     const readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
     const claimName = `kata-claim-${randomHex(8)}`;
 
-    await this.claimCreateSlot();
+    await this.claimCreateSlot(namespace, template);
 
     // The claim's end time is worked out the same way with or without a list.
     // A claim without a list keeps exactly the body it always had.
@@ -145,7 +153,7 @@ export class KataClient {
     }
 
     const labels = options.owner
-      ? { ...options.labels?.(), [OWNER_LABEL]: options.owner, [IDLE_LABEL]: String(options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS) }
+      ? { ...options.labels?.(), [OWNER_LABEL]: options.owner, [IDLE_LABEL]: String(idleTimeoutMs) }
       : undefined;
     if (labels) ownedClaims.add(claimName);
 
@@ -174,6 +182,12 @@ export class KataClient {
           },
         },
       },
+    }).catch((err: unknown) => {
+      const code = Number((err as { code?: unknown } | null)?.code);
+      // refused: there is no claim. After any other failure there may be one.
+      if (code >= 400 && code < 500) ownedClaims.delete(claimName);
+      else void this.deleteClaimQuietly(claimName, namespace, { until: endTime.getTime(), kept: labels !== undefined });
+      throw err;
     });
 
     let sandboxName: string;
@@ -181,7 +195,7 @@ export class KataClient {
       sandboxName = await this.waitForSandboxAssignment(claimName, namespace, readyTimeoutMs);
       await this.waitForSandboxRunning(sandboxName, namespace, readyTimeoutMs);
     } catch (err) {
-      await this.deleteClaimQuietly(claimName, namespace);
+      await this.deleteClaimQuietly(claimName, namespace, { until: endTime.getTime(), kept: labels !== undefined });
       throw err;
     }
 
@@ -192,7 +206,7 @@ export class KataClient {
       routerUrl: this.routerUrl,
       k8sClient: this.k8sClient,
       ...(this.signCall && { signCall: this.signCall }),
-      ...(options.idleTimeoutMs !== undefined && { idleTimeoutMs: options.idleTimeoutMs }),
+      idleTimeoutMs,
       ...(options.owner && { kept: true }),
       createdAt,
       endsAt: endTime.getTime(),
@@ -216,7 +230,7 @@ export class KataClient {
       const createdAt = Date.parse(getNestedString(claim, ["metadata", "creationTimestamp"]) ?? "");
       const endsAt = Date.parse(getNestedString(claim, ["spec", "lifecycle", "shutdownTime"]) ?? "");
       const labels = (claim as { metadata?: { labels?: Record<string, string> } }).metadata?.labels ?? {};
-      const idleTimeoutMs = Number(labels[IDLE_LABEL]);
+      const idleTimeoutMs = Math.min(Number(labels[IDLE_LABEL]), MAX_SESSION_MS);
       if (!claimName || !sandboxId || !createdAt || !(endsAt > Date.now()) || !(idleTimeoutMs > 0)) return [];
       if (ownedClaims.has(claimName) || getNestedString(claim, ["metadata", "deletionTimestamp"])) return [];
       if (owner !== undefined && labels[OWNER_LABEL] !== owner) return [];
@@ -253,7 +267,8 @@ export class KataClient {
 
   /**
    * Delete the sandboxes with an owner that no process has used for their idle timeout, such as
-   * those of a process that stopped. One whose last use can't be read now is left for the next time.
+   * those of a process that stopped. One whose last use can't be read now, or that can't be deleted
+   * now, is left for the next time.
    */
   async removeIdleSessions(): Promise<string[]> {
     const removed: string[] = [];
@@ -262,8 +277,13 @@ export class KataClient {
       const leftMs = await session.idleLeftMs();
       // taken up by this process while that was asked: its own timer looks after it
       if (leftMs === undefined || leftMs > 0 || ownedClaims.has(claimName)) continue;
-      await session.destroy();
-      removed.push(claimName);
+      try {
+        // once: another process may take it up before the next time
+        await deleteClaim({ k8sClient: this.k8sClient, namespace: session.namespace, name: claimName });
+        removed.push(claimName);
+      } catch (err) {
+        logNotDeleted({ namespace: session.namespace, name: claimName }, err);
+      }
     }
     return removed;
   }
@@ -284,22 +304,18 @@ export class KataClient {
       await session.waitUntilReady(readyTimeoutMs);
       return await use(session);
     } finally {
-      await session.destroy();
+      // one that can't be deleted now is tried again later: `use` has its result
+      await session.destroy().catch(() => undefined);
     }
   }
 
-  private async deleteClaimQuietly(claimName: string, namespace: string): Promise<void> {
+  private async deleteClaimQuietly(name: string, namespace: string, retry: { until: number; kept: boolean }): Promise<void> {
+    const claim = { k8sClient: this.k8sClient, namespace, name };
     try {
-      await this.k8sClient.deleteNamespacedCustomObject({
-        group: GROUP,
-        version: VERSION,
-        namespace,
-        plural: SANDBOX_CLAIMS_PLURAL,
-        name: claimName,
-      });
+      await deleteClaim(claim);
     } catch (err) {
-      if ((err as { code?: number }).code === 404) return;
-      console.error(`Failed to delete orphaned SandboxClaim ${claimName} in ${namespace} after provisioning error:`, err);
+      logNotDeleted(claim, err);
+      deleteClaimLater(claim, retry);
     }
   }
 

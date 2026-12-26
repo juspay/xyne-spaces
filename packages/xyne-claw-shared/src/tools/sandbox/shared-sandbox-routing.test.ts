@@ -13,6 +13,8 @@ import type { ToolExecutionContext } from "../types.js";
 import type { RepoSetupConfig } from "./tools.js";
 import { startFakeK8s, startFakeRouter, fakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
 
+vi.mock("@xyne/kata-sdk", async (importActual) => (await import("./__tests__/unspaced-sdk.js")).unspacedSdk(await importActual()));
+
 const ANNOTATION = "xyne.ai/git-scope";
 // made-up hosts and names
 const PRIV_URL = "ssh://git@ssh.git.example.test/pay/billing.git";

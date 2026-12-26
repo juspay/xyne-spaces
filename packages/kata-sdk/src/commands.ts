@@ -1,3 +1,4 @@
+import { SMALL_ANSWER_BYTES } from "./answers.js";
 import type { Session } from "./session.js";
 import type { ExecResult, JobStatus } from "./types.js";
 
@@ -76,7 +77,7 @@ export class CommandsModule {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ command: cmd }),
-    });
+    }, SMALL_ANSWER_BYTES);
 
     if (typeof response.jobId !== "string") {
       throw new Error("Invalid response from detached execute: missing jobId.");
@@ -85,9 +86,11 @@ export class CommandsModule {
     return response.jobId;
   }
 
-  async pollJob(jobId: string): Promise<JobStatus> {
+  /** A job's state and output; within `timeoutMs`, else as any call. */
+  async pollJob(jobId: string, timeoutMs?: number): Promise<JobStatus> {
     const response = await this.session.requestJson<JobResponse>(`/jobs/${jobId}`, {
       method: "GET",
+      ...(timeoutMs !== undefined && { signal: AbortSignal.timeout(timeoutMs) }),
     });
 
     return {

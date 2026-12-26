@@ -2,7 +2,7 @@
  * Who uses which of a thread's sandboxes, end to end through the real tools (fakes as in
  * git-scope-sandbox.test.ts): one that can push goes to runs that may push, the rest get a fetch-only one.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
 import { REPO_CONFIGS } from "./repo-configs.js";
@@ -21,6 +21,8 @@ import {
   type RepoSetupConfig,
 } from "./tools.js";
 import { startFakeK8s, startFakeRouter, fakeSigner, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
+
+vi.mock("@xyne/kata-sdk", async (importActual) => (await import("./__tests__/unspaced-sdk.js")).unspacedSdk(await importActual()));
 
 const base: RepoSetupConfig = {
   slug: "sandbox-app-setup", name: "app", description: "app", repoUrl: "ssh://git@example.test/acme/app.git",

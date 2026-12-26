@@ -1,3 +1,4 @@
+import { AnswerTooLargeError } from "./answers.js";
 import { LIFETIME_SLACK_MS, type KataClient } from "./client.js";
 import type { Session } from "./session.js";
 
@@ -56,6 +57,8 @@ const DEFAULT_MAX_OUTPUT_TOTAL_BYTES = 40 * 1024 * 1024;
 /** Past the command's own timeout: the `timeout -k` kill grace plus the final poll. */
 const KILL_GRACE_MS = 15_000;
 const JOB_POLL_MS = 500;
+/** What the last poll gets when the time for the command is nearly over. */
+const LAST_POLL_MS = 10_000;
 const HOUSEKEEPING_TIMEOUT_MS = 30_000;
 
 function sleep(ms: number): Promise<void> {
@@ -128,7 +131,11 @@ export async function runOnce(client: KataClient, options: RunOnceOptions): Prom
     const deadline = startedAt + timeoutMs + KILL_GRACE_MS;
     let run: Pick<RunOnceResult, "stdout" | "stderr" | "exitCode" | "timedOut"> | undefined;
     while (!run && Date.now() < deadline) {
-      const job = await session.commands.pollJob(jobId);
+      const job = await session.commands.pollJob(jobId, Math.max(deadline - Date.now(), LAST_POLL_MS)).catch((err: unknown) => {
+        if ((err as { name?: string }).name === "TimeoutError") return undefined;
+        throw err;
+      });
+      if (!job) break;
       if (job.done) {
         const exitCode = job.exitCode ?? -1;
         // GNU timeout: 124 on TERM, 137 when -k had to SIGKILL.
@@ -154,7 +161,15 @@ export async function runOnce(client: KataClient, options: RunOnceOptions): Prom
           skippedOutputFiles.push({ path: f.path, size: f.size });
           continue;
         }
-        const content = await session.files.read(f.path);
+        // It may be larger than it was listed as.
+        const content = await session.files.read(f.path, Math.min(maxFile, maxTotal - total)).catch((err: unknown) => {
+          if (err instanceof AnswerTooLargeError) return undefined;
+          throw err;
+        });
+        if (!content) {
+          skippedOutputFiles.push({ path: f.path, size: f.size });
+          continue;
+        }
         total += content.byteLength;
         outputFiles.push({ path: f.path, size: content.byteLength, content });
       }

@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
+import { AnswerTooLargeError, drain, fileAnswerBytes, MAX_FILE_BYTES, SMALL_ANSWER_BYTES } from "./answers.js";
 import type { Session } from "./session.js";
 import type { FileEntry } from "./types.js";
 
@@ -52,11 +53,11 @@ export class FilesystemModule {
     const isBuffer = Buffer.isBuffer(content);
     const encoded = isBuffer ? content.toString("base64") : Buffer.from(content, "utf8").toString("base64");
 
-    await this.session.request("/write", {
+    await drain(await this.session.request("/write", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: absolutePath, content: encoded, encoding: "base64" }),
-    });
+    }, SMALL_ANSWER_BYTES));
   }
 
   /**
@@ -165,14 +166,18 @@ export class FilesystemModule {
     }
   }
 
-  async read(path: string): Promise<Buffer> {
+  /** A whole file, of at most `maxBytes`: a larger one fails as an AnswerTooLargeError. */
+  async read(path: string, maxBytes = MAX_FILE_BYTES): Promise<Buffer> {
     const targetPath = requirePath(path);
     const absolutePath = targetPath.startsWith("/") ? targetPath : `/${targetPath}`;
     const response = await this.session.requestJson<{ content: string; encoding: string }>(
       `/read?path=${encodeURIComponent(absolutePath)}`,
       { method: "GET" },
+      fileAnswerBytes(maxBytes),
     );
-    return Buffer.from(response.content, "base64");
+    const content = Buffer.from(response.content, "base64");
+    if (content.byteLength > maxBytes) throw new AnswerTooLargeError("The file", maxBytes);
+    return content;
   }
 
   async list(path: string): Promise<FileEntry[]> {
@@ -194,7 +199,7 @@ export class FilesystemModule {
     const suffix = targetPath === "." ? "" : `/${encodePath(targetPath)}`;
     const response = await this.session.requestJson<ExistsResponse>(`/exists${suffix}`, {
       method: "GET",
-    });
+    }, SMALL_ANSWER_BYTES);
 
     return response.exists === true;
   }

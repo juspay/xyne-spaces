@@ -48,7 +48,7 @@ async function newProcess() {
       ...sdk,
       KataClient: class extends sdk.KataClient {
         constructor(options: KataClientOptions) {
-          super({ ...options, k8sClient });
+          super({ ...options, k8sClient, minCreateSpacingMs: 0 });
         }
       },
     };

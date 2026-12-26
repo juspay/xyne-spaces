@@ -1,14 +1,15 @@
 import type { CustomObjectsApi } from "@kubernetes/client-node";
+import { drain, errorMessage, limited, MAX_ANSWER_BYTES, SMALL_ANSWER_BYTES } from "./answers.js";
+import { deleteClaim, deleteClaimLater, logNotDeleted, type Claim } from "./claims.js";
 import { CommandsModule } from "./commands.js";
 import { FilesystemModule } from "./filesystem.js";
 import type { SandboxCallSigner, SessionConstructorOptions } from "./types.js";
 
-const SANDBOX_CLAIMS_GROUP = "extensions.agents.x-k8s.io";
-const SANDBOX_CLAIMS_VERSION = "v1alpha1";
-const SANDBOX_CLAIMS_PLURAL = "sandboxclaims";
 const SANDBOX_PORT = 8888;
 /** One call: the router checks the signature when the call starts, however long it then runs. */
 const CALL_LIFETIME_SECONDS = 60;
+/** For a call that sets no limit of its own: longer than the router waits for a sandbox. */
+const REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
 export const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 /** In a kept sandbox: touched while it is used, by whichever process uses it. */
 const LAST_USED_FILE = "/tmp/.sandbox-last-used";
@@ -33,6 +34,7 @@ export class Session {
   private readonly k8sClient: CustomObjectsApi;
   private readonly signCall: SandboxCallSigner | undefined;
   private destroyed = false;
+  private deleting: Promise<void> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly idleTimeoutMs: number;
   private readonly exitHandler: () => void;
@@ -53,7 +55,7 @@ export class Session {
     this.commands = new CommandsModule(this);
     this.files = new FilesystemModule(this);
 
-    this.exitHandler = () => { void this.destroy(); };
+    this.exitHandler = () => { this.destroy().catch(() => undefined); };
     this.kept = options.kept === true;
     this.createdAt = options.createdAt ?? Date.now();
     this.endsAt = options.endsAt ?? Infinity;
@@ -82,10 +84,9 @@ export class Session {
 
     while (Date.now() < deadline) {
       try {
-        const response = await this.request("/", { method: "GET", signal: AbortSignal.timeout(10_000) });
-        if (response.ok) {
-          return;
-        }
+        const response = await this.request("/", { method: "GET", signal: AbortSignal.timeout(10_000) }, SMALL_ANSWER_BYTES);
+        await drain(response);
+        return;
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err);
       }
@@ -96,33 +97,36 @@ export class Session {
     throw new Error(`Timed out waiting for sandbox ${this.id} to become ready.${lastError && ` Last error: ${lastError}`}`);
   }
 
+  /**
+   * Delete the sandbox. When that fails it throws, and the deletion is tried again in the background
+   * (deleteClaimLater); calling this again tries it at once.
+   */
   async destroy(): Promise<void> {
-    if (this.destroyed) {
-      return;
-    }
-
-    this.destroyed = true;
-    this.clearIdleTimer();
-    process.off("SIGTERM", this.exitHandler);
-    process.off("SIGINT", this.exitHandler);
-    process.off("uncaughtException", this.exitHandler);
-    process.off("unhandledRejection", this.exitHandler);
-
-    // Idempotent delete: the claim may already be gone (idle/shutdown timer,
-    // a concurrent destroy, or operator cleanup). A 404 here is success, not
-    // an error — and this call often runs un-awaited from timers, so a thrown
-    // 404 surfaces as an unhandledRejection in the host process.
     try {
-      await this.k8sClient.deleteNamespacedCustomObject({
-        group: SANDBOX_CLAIMS_GROUP,
-        version: SANDBOX_CLAIMS_VERSION,
-        namespace: this.namespace,
-        plural: SANDBOX_CLAIMS_PLURAL,
-        name: this.claimName,
-      });
+      await this.remove();
     } catch (err) {
-      if ((err as { code?: number }).code !== 404) throw err;
+      logNotDeleted(this.claim, err);
+      deleteClaimLater(this.claim, { until: this.endsAt, kept: this.kept });
+      throw err;
     }
+  }
+
+  private get claim(): Claim {
+    return { k8sClient: this.k8sClient, namespace: this.namespace, name: this.claimName };
+  }
+
+  /** Delete the claim, unless it was. Until it is, the idle timer and the exit handler stay. */
+  private remove(): Promise<void> {
+    if (this.destroyed) return Promise.resolve();
+    // Idempotent delete: the claim may already be gone (idle/shutdown timer,
+    // a concurrent destroy, or operator cleanup), which counts as deleted.
+    this.deleting ??= deleteClaim(this.claim).then(() => {
+      this.destroyed = true;
+      this.clearIdleTimer();
+      process.off("SIGTERM", this.exitHandler);
+      process.off("SIGINT", this.exitHandler);
+    }).finally(() => { this.deleting = null; });
+    return this.deleting;
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
@@ -139,38 +143,40 @@ export class Session {
     };
   }
 
-  async request(pathname: string, init: RequestInit): Promise<Response> {
+  /** A call to the sandbox. Its answer can be read up to `maxBytes`; read it to the end, or cancel it. */
+  async request(pathname: string, init: RequestInit, maxBytes = MAX_ANSWER_BYTES): Promise<Response> {
     this.resetIdleTimer();
     this.markUsed();
-    return this.send(pathname, init);
+    return this.send(pathname, init, maxBytes);
   }
 
-  private async send(pathname: string, init: RequestInit): Promise<Response> {
+  private async send(pathname: string, init: RequestInit, maxBytes: number): Promise<Response> {
     const headers = new Headers(init.headers);
     for (const [name, value] of Object.entries(this.sandboxHeaders())) headers.set(name, value);
 
     const response = await fetch(`${this.routerUrl}${pathname}`, {
       ...init,
       headers,
+      signal: init.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       // A call goes to its own sandbox and nowhere else.
       redirect: "error",
     });
 
     if (!response.ok) {
-      const message = await this.readErrorMessage(response);
-      throw new Error(message);
+      throw new Error(await errorMessage(response));
     }
 
-    return response;
+    return limited(response, maxBytes);
   }
 
-  async requestJson<T>(pathname: string, init: RequestInit): Promise<T> {
-    const response = await this.request(pathname, init);
+  async requestJson<T>(pathname: string, init: RequestInit, maxBytes = MAX_ANSWER_BYTES): Promise<T> {
+    const response = await this.request(pathname, init, maxBytes);
     return (await response.json()) as T;
   }
 
   private resetIdleTimer(delayMs = this.idleTimeoutMs): void {
     this.clearIdleTimer();
+    if (this.destroyed) return;
     this.idleTimer = setTimeout(() => { void this.idleTimeoutPassed(); }, delayMs);
     this.idleTimer.unref();
   }
@@ -184,7 +190,9 @@ export class Session {
       if (this.idleTimer !== firedTimer) return;
       if (leftMs > 0) return this.resetIdleTimer(leftMs);
     }
-    await this.destroy();
+    // another process may take up a kept one before the next try: it is asked again then
+    if (this.kept) await this.remove().catch(() => this.resetIdleTimer(LOOK_AGAIN_MS));
+    else await this.destroy().catch(() => undefined);
   }
 
   /** How long until a kept sandbox has been unused, by any process, for its idle timeout; undefined when that can't be read now. */
@@ -205,7 +213,7 @@ export class Session {
     const now = Date.now();
     if (now - this.lastMarkedAt < Math.min(LAST_USED_EVERY_MS, this.idleTimeoutMs / 4)) return;
     this.lastMarkedAt = now;
-    void this.execute(`touch ${LAST_USED_FILE}`).catch(() => { this.lastMarkedAt = 0; });
+    void this.execute(`touch ${LAST_USED_FILE}`).then(drain).catch(() => { this.lastMarkedAt = 0; });
   }
 
   /** A command of the session's own, which doesn't count as use. */
@@ -215,7 +223,7 @@ export class Session {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ command }),
       signal: AbortSignal.timeout(10_000),
-    });
+    }, SMALL_ANSWER_BYTES);
   }
 
   private clearIdleTimer(): void {
@@ -224,29 +232,4 @@ export class Session {
       this.idleTimer = null;
     }
   }
-
-  private async readErrorMessage(response: Response): Promise<string> {
-    const text = await response.text();
-
-    try {
-      const payload = JSON.parse(text) as unknown;
-      if (isRecord(payload)) {
-        const message = payload["message"];
-        if (typeof message === "string" && message.length > 0) {
-          return message;
-        }
-      }
-    } catch {
-    }
-
-    if (text.length > 0) {
-      return text;
-    }
-
-    return `Sandbox router request failed with status ${response.status}.`;
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }

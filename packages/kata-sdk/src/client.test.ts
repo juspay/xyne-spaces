@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import type { CustomObjectsApi } from "@kubernetes/client-node";
+import { ownedClaims } from "./claims.js";
 import { KataClient } from "./client.js";
 
 type CreateArgs = [{ body: { metadata: { name: string } } }];
@@ -121,5 +122,128 @@ it("removes other processes' sandboxes that nobody used for their idle timeout, 
     await Promise.all(mine.map(({ session }) => session.destroy()));
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+/** What a claim whose sandbox is ready at once needs of the Kubernetes API. */
+const ready = {
+  getNamespacedCustomObject: async ({ plural }: { plural: string }) =>
+    plural === "sandboxclaims" ? { status: { sandbox: { name: "box" } } } : { status: { conditions: [{ type: "Ready", status: "True" }] } },
+};
+const failure = (code: number) => Object.assign(new Error("no"), { code });
+
+it("spaces the claims of one template over all clients of the process, and waits two minutes at most", async () => {
+  vi.useFakeTimers();
+  try {
+    const madeAt: number[] = [];
+    const start = Date.now();
+    const create = (template: string) => {
+      const k8sClient = {
+        ...ready,
+        createNamespacedCustomObject: async () => void madeAt.push(Date.now() - start),
+        deleteNamespacedCustomObject: async () => ({}),
+      } as unknown as CustomObjectsApi;
+      return new KataClient({ routerUrl: "http://router.test", namespace: "spaced", template, k8sClient }).createSession();
+    };
+    const sessions = [...Array.from({ length: 15 }, () => create("a")), create("b")];
+    await vi.advanceTimersByTimeAsync(300_000);
+    const s = (n: number) => n * 1000;
+    expect(madeAt.sort((a, b) => a - b)).toEqual([0, 0, s(10), s(20), s(30), s(40), s(50), s(60), s(70), s(80), s(90), s(100), s(110), s(120), s(120), s(120)]);
+    await Promise.all(sessions.map(async (session) => (await session).destroy()));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("a sandbox lives a day at most, and its idle timeout is no longer", async () => {
+  const { client, createNamespacedCustomObject } = makeClient(ready);
+  const days = 24 * 60 * 60_000;
+  const session = await client.createSession({ timeoutMs: 30 * days, idleTimeoutMs: 30 * days, owner: "o" });
+  const [{ body }] = createNamespacedCustomObject.mock.calls[0] as [{ body: { metadata: { labels: Record<string, string> }; spec: { lifecycle: { shutdownTime: string } } } }];
+  expect(Date.parse(body.spec.lifecycle.shutdownTime)).toBeLessThanOrEqual(Date.now() + days);
+  expect(body.metadata.labels["xyne.ai/sandbox-idle-ms"]).toBe(String(days));
+  await session.destroy();
+});
+
+it("makes no sandbox for a time that isn't one", async () => {
+  const { client, createNamespacedCustomObject } = makeClient(ready);
+  for (const ms of [NaN, 0, -1]) {
+    await expect(client.createSession({ timeoutMs: ms })).rejects.toThrow("timeoutMs must be a positive number");
+    await expect(client.createSession({ idleTimeoutMs: ms })).rejects.toThrow("idleTimeoutMs must be a positive number");
+  }
+  expect(createNamespacedCustomObject).not.toHaveBeenCalled();
+});
+
+it("deletes a claim whose create got no answer, and none that was refused", async () => {
+  const lost = makeClient({ createNamespacedCustomObject: vi.fn().mockRejectedValue(new Error("socket closed")) });
+  await expect(lost.client.createSession()).rejects.toThrow("socket closed");
+  expect(lost.deleteNamespacedCustomObject).toHaveBeenCalledTimes(1);
+  const refused = makeClient({ createNamespacedCustomObject: vi.fn().mockRejectedValue(failure(403)) });
+  await expect(refused.client.createSession()).rejects.toThrow("no");
+  expect(refused.deleteNamespacedCustomObject).not.toHaveBeenCalled();
+});
+
+it("deletes the claim of a sandbox that didn't start again when that fails", async () => {
+  vi.useFakeTimers();
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    const deleteNamespacedCustomObject = vi.fn().mockRejectedValueOnce(failure(500)).mockResolvedValue({});
+    const { client } = makeClient({ deleteNamespacedCustomObject });
+    await expect(client.createSession({ readyTimeoutMs: 0 })).rejects.toThrow("Timed out waiting for SandboxClaim");
+    expect(deleteNamespacedCustomObject).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(deleteNamespacedCustomObject).toHaveBeenCalledTimes(2);
+  } finally {
+    logged.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it("a one-shot's result isn't lost when its sandbox can't be deleted at once", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  vi.stubGlobal("fetch", async () => Response.json({}));
+  try {
+    const { client } = makeClient({ ...ready, deleteNamespacedCustomObject: vi.fn().mockRejectedValueOnce(failure(500)).mockResolvedValue({}) });
+    expect(await client.withSession({}, async () => "done")).toBe("done");
+  } finally {
+    logged.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("goes on with the other unused sandboxes when one can't be deleted, and takes that one the next time", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
+  const items = ["stuck", "other"].map((name) => ({
+    metadata: { name, creationTimestamp: hourAgo, labels: { "xyne.ai/sandbox-owner": "o", "xyne.ai/sandbox-idle-ms": "600000" } },
+    spec: { lifecycle: { shutdownTime: new Date(Date.now() + 3_600_000).toISOString() } },
+    status: { sandbox: { name } },
+  }));
+  const { client } = makeClient({
+    listNamespacedCustomObject: async () => ({ items }),
+    deleteNamespacedCustomObject: vi.fn().mockRejectedValueOnce(failure(500)).mockResolvedValue({}),
+  });
+  vi.stubGlobal("fetch", async () => Response.json({ stdout: "3600\n" }));
+  try {
+    expect(await client.removeIdleSessions()).toEqual(["other"]);
+    expect(await client.removeIdleSessions()).toContain("stuck");
+  } finally {
+    logged.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("forgets a claim a while after it was deleted", async () => {
+  vi.useFakeTimers();
+  try {
+    const { client } = makeClient(ready);
+    const session = await client.createSession({ owner: "o" });
+    expect(ownedClaims.has(session.claimName)).toBe(true);
+    await session.destroy();
+    expect(ownedClaims.has(session.claimName)).toBe(true);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(ownedClaims.has(session.claimName)).toBe(false);
+  } finally {
+    vi.useRealTimers();
   }
 });

@@ -8,11 +8,13 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { startFakeK8s, type FakeK8s } from "./__tests__/fakes.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
 import { sandboxCreate, sandboxEditFile, sandboxReadFile, sandboxRun, sandboxWriteFile } from "./tools.js";
+
+vi.mock("@xyne/kata-sdk", async (importActual) => (await import("./__tests__/unspaced-sdk.js")).unspacedSdk(await importActual()));
 
 const root = mkdtempSync(path.join(tmpdir(), "parity-"));
 process.env["WORKSPACE_ROOT"] = root;
