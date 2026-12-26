@@ -238,7 +238,7 @@ Tool guide:
 - grafana-query-logs: Query Victoria Logs via LogsQL. Key containers: xyne-backend, xyne-spaces-zero, xyne-logging-bridge.
 - grafana-list-metrics: Discover available VictoriaMetrics metric names. Call before building PromQL queries.
 - grafana-query-metrics: Execute PromQL queries. For histograms use histogram_quantile().
-- grafana-query-database: Read-only SQL against Xyne Spaces PostgreSQL. SELECT only.
+- grafana-query-database: SQL against Xyne Spaces PostgreSQL. One SELECT, reads only.
 
 Return structured findings with error counts, metric values, patterns, and time ranges.`,
     paramName: "question",

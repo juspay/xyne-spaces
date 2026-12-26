@@ -28,6 +28,7 @@ import type { Citation } from "xyne-claw-shared";
 import { prefixChunk } from "./grafana.js";
 import { pathSegment } from "xyne-claw-shared/mcp/url-path";
 import { safeFetch } from "xyne-claw-shared/mcp/safe-fetch";
+import { errorStart } from "./error-start.js";
 
 const GITHUB_API = "https://api.github.com";
 const GITHUB_GRAPHQL = `${GITHUB_API}/graphql`;
@@ -139,7 +140,7 @@ export class GhClient {
   }
 
   private mapError(res: Response, body: string, opts: GhRequestOptions): string {
-    const snippet = body.slice(0, 300);
+    const snippet = errorStart(body, [this.token]);
     if (res.status === 401) {
       return `${this.tool}: GitHub rejected the connected token (401) — the PAT is invalid, revoked or expired. Re-connect GitHub with a fresh token.`;
     }
