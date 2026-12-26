@@ -72,41 +72,28 @@ WORKDIR /repo
 RUN rm -rf node_modules packages/*/node_modules apps/xyne-claw/node_modules \
     && CI=true pnpm install --frozen-lockfile --prod --ignore-scripts --filter xyne-claw... \
     && find apps packages -path '*/node_modules' -prune -o -type f -name '*.test.ts' -exec rm {} + \
-    && rm -rf apps/xyne-claw/scripts packages/*/test packages/*/eslint* .npmrc patches pnpm-lock.yaml pnpm-workspace.yaml
+    && rm -rf apps/xyne-claw/scripts packages/*/test packages/*/eslint* .npmrc patches pnpm-lock.yaml pnpm-workspace.yaml \
+    && mkdir -p /out/repos /out/home/claw /out/repo/apps/xyne-claw/data
 
-# Production image
-FROM base AS runner
+# Production image: Node, the service and nothing else (no shell, no package manager).
+FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:985b7a195968208e02e7af9713e0941b395b71a0cc861f218991076a73a28533 AS runner
 WORKDIR /repo/apps/xyne-claw
-
-RUN groupadd --system --gid 1001 nodejs && \
-    useradd --system --uid 1001 --gid nodejs --create-home claw && \
-    rm -rf /usr/local/lib/node_modules /opt/yarn-* \
-      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 # Owned by root: the service only reads it, and writes under data/ and /repos.
 COPY --from=runtime-tree /repo /repo
+COPY --from=runtime-tree --chown=1001:1001 /out/ /
 
-RUN mkdir -p data /repos && chown claw:nodejs data /repos
-
-COPY --chmod=0755 apps/xyne-claw/infra/kata/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-
-# Non-root by default (uid 1001, the uid prod's securityContext also sets). A pod
-# that still forces runAsUser 0 gets dropped to `claw` by the entrypoint.
-USER claw
+# The uid prod's securityContext also sets. `node` is on the PATH for deployments that name it.
+USER 1001:1001
+ENV NODE_ENV=production \
+    HOME=/home/claw \
+    PATH=/nodejs/bin \
+    XYNE_REPO_WORKSPACE=/repos
 
 EXPOSE 3002
 
-ENV NODE_ENV=production
-ENV XYNE_REPO_WORKSPACE=/repos
-
 # Every module loads in this image, as its own user: without settings, the service asks for them and
 # exits with status 1.
-RUN status=0; \
-    timeout --kill-after=10 120 docker-entrypoint.sh node --import tsx/esm src/main.ts > /tmp/load.log 2>&1 || status=$?; \
-    if [ "$status" != 1 ] || ! grep -q "Refusing to boot" /tmp/load.log; then \
-      cat /tmp/load.log; echo "start check: exit status $status"; exit 1; \
-    fi; \
-    rm -rf /tmp/load.log /tmp/tsx-*
+RUN ["node", "-e", "const r = require('child_process').spawnSync('node', ['--import', 'tsx/esm', 'src/main.ts'], { encoding: 'utf8', timeout: 120000 }); const out = r.stdout + r.stderr; if (r.status !== 1 || !out.includes('Refusing to boot')) { console.error(out, 'start check: exit status', r.status, r.signal); process.exit(1); } const fs = require('fs'); for (const f of fs.readdirSync('/tmp')) fs.rmSync('/tmp/' + f, { recursive: true, force: true });"]
 
-ENTRYPOINT ["docker-entrypoint.sh"]
-CMD ["node", "--import", "tsx/esm", "src/main.ts"]
+CMD ["--import", "tsx/esm", "src/main.ts"]

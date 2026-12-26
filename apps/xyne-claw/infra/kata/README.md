@@ -60,4 +60,3 @@ The xyne-claw deployment needs:
 | `01-rbac.yaml` | RBAC for kata-deploy service account |
 | `02-kata-deploy.yaml` | DaemonSet that installs Kata+Firecracker on nodes |
 | `03-node-warmer.yaml` | Temporary pod to force autoscaler to bring up a node |
-| `docker-entrypoint.sh` | Entrypoint that starts dockerd before xyne-claw app |
