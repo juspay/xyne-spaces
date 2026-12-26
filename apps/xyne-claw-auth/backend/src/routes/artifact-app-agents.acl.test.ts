@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const TASK_MARKER = `⟦ref:r_${"a".repeat(24)}⟧`;
-const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, dispatched: [] as unknown[][], answer: { ok: false, status: 503, error: "Could not start the run" } as Record<string, unknown>, intakeDown: false, starts: {} as Record<string, number>, bound: [] as string[] }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, dispatched: [] as unknown[][], answer: { ok: false, status: 503, error: "Could not start the run" } as Record<string, unknown>, intakeDown: false, starts: {} as Record<string, number>, bound: [] as string[], redis: new Map<string, string>(), live: [] as Array<Record<string, unknown>>, meanwhile: null as (() => void) | null }));
 
 vi.hoisted(async () => {
   const { randomBytes: bytes } = await import("node:crypto");
@@ -24,13 +24,18 @@ vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({
   incr: async (key: string) => (state.starts[key] = (state.starts[key] ?? 0) + 1),
   decr: async (key: string) => (state.starts[key] = (state.starts[key] ?? 0) - 1),
   expire: async () => 1,
+  // Read while a list is settled, between its rows and what is written back.
+  mget: async (...keys: string[]) => (state.meanwhile?.(), keys.map((k) => state.redis.get(k) ?? null)),
+  set: async (key: string, value: string) => (state.redis.has(key) ? null : (state.redis.set(key, value), "OK")),
+  eval: async (_script: string, _n: number, key: string, holder: string) => (state.redis.get(key) === holder && state.redis.delete(key) ? 1 : 0),
 }) } }));
+vi.mock("../lib/live-conversation-bus.js", async (importOriginal) => ({ ...(await importOriginal<object>()), publishLiveEvent: (_conv: string, e: Record<string, unknown>) => void state.live.push(e) }));
 // The run itself doesn't start here: the claim comes before it.
 vi.mock("../lib/run-control.js", () => ({
   runFor: vi.fn(async (...args: [unknown, { onTask?: (marker: string) => Promise<void> }]) => {
     state.dispatched.push(args);
     if (state.answer["ok"]) await args[1].onTask?.(TASK_MARKER);
-    return state.answer;
+    return { sessionId: (args[0] as { sessionId: string }).sessionId, ...state.answer };
   }),
   cancelRun: vi.fn(),
 }));
@@ -65,6 +70,7 @@ vi.mock("../db.js", async () => {
 
 const { runAs } = await import("../acl/principal.js");
 type Principal = import("../acl/principal.js").Principal;
+const { cancelRun, runFor } = await import("../lib/run-control.js");
 const { artifactAppAgentsRouter } = await import("./artifact-app-agents.js");
 
 const stranger: Principal = { kind: "user", userId: "user-c", ids: ["user-c"], orgId: "org-1" };
@@ -110,6 +116,9 @@ beforeEach(() => {
   state.intakeDown = false;
   state.starts = {};
   state.bound = [];
+  state.redis.clear();
+  state.live = [];
+  state.meanwhile = null;
   state.tables = {
     ArtifactApp: [{ id: "app-1", ownerUserId: "user-a", workspaceId: "ws-1", orgId: "org-1", isArchived: false, visibility: "workspace", publishedVersionId: null }],
     ArtifactAppVersion: [],
@@ -180,20 +189,24 @@ describe("POST /artifact-app-agents/runs", () => {
       state.answer = answer;
       expect(state.tables["ArtifactAppAgentRun"]).toHaveLength(0);
       expect(state.tables["ChatMessage"]).toHaveLength(0);
+      expect(state.tables["AgentRun"]).toHaveLength(0);
       expect(state.bound).toHaveLength(0);
       expect(slotsTaken()).toBe(0);
       expect(await call(A, "POST", "/runs", start)).toMatchObject({ status, body: { error: expect.stringContaining(text) } });
     }
     expect(state.tables["ChatMessage"]!.filter((m) => m["status"] === "running")).toHaveLength(0);
     expect(state.tables["ArtifactAppAgentRun"]).toMatchObject([{ status: "failed" }]);
+    expect(state.tables["AgentRun"]).toMatchObject([{ status: "failed" }]);
     expect(slotsTaken()).toBe(1);
+    // A tab that follows the start is told each time.
+    expect(state.live).toHaveLength(answers.length);
+    expect(state.live).toContainEqual(expect.objectContaining({ type: "done", conversationId: appConversation("user-a"), userId: "user-a" }));
   });
 
   it("gives a slot back to the hour it was taken from", async () => {
     vi.useFakeTimers({ now: new Date("2026-01-01T10:59:59Z"), toFake: ["Date"] });
     try {
       state.answer = { ok: false, status: 403, error: "approval-required" };
-      const { runFor } = await import("../lib/run-control.js");
       vi.mocked(runFor).mockImplementationOnce(async () => (vi.setSystemTime(new Date("2026-01-01T11:00:05Z")), state.answer as never));
       expect(await run(A)).toBe(403);
       state.answer = { ok: false, status: 503, error: "down" };
@@ -213,7 +226,7 @@ describe("POST /artifact-app-agents/runs", () => {
       { ...row, id: "stopped", sessionId: "s-stopped", status: "cancelled" },
       { ...row, id: "just-sent", sessionId: null, status: "pending", runKey: "new", createdAt: new Date() },
     );
-    const agentRun = { userId: "user-a", orgId: "org-1", agentSlug: "helper", status: "running", result: null, metadata: null };
+    const agentRun = { userId: "user-a", orgId: "org-1", agentSlug: "helper", status: "running", result: null, metadata: null, startedAt: old };
     state.tables["AgentRun"]!.push({ ...agentRun, id: "r1", sessionId: "s-lost" }, { ...agentRun, id: "r2", sessionId: "s-stopped" });
     const listed = (await call(A, "GET", "/runs", { query: { appId: "app-1" } })).body["runs"] as Array<{ id: string; status: string; error: string | null }>;
     expect(Object.fromEntries(listed.map((r) => [r.id, [r.status, r.error]]))).toEqual({
@@ -223,6 +236,85 @@ describe("POST /artifact-app-agents/runs", () => {
       "just-sent": ["pending", null],
     });
     expect(state.tables["ArtifactAppAgentRun"]!.map((r) => r["status"])).toEqual(["failed", "failed", "cancelled", "pending"]);
+  });
+});
+
+describe("settling an app's run", () => {
+  const HOUR = 3600_000;
+  const row = (id: string, ageMs: number, more: Record<string, unknown> = {}) => ({ id, userId: "user-a", orgId: "org-1", appId: "app-1", sessionId: `s-${id}`, conversationId: appConversation("user-a", id), agentSlug: "helper", runKey: id, prompt: "", status: "running", error: null, createdAt: new Date(Date.now() - ageMs), ...more });
+  const record = (id: string, ageMs: number, more: Record<string, unknown> = {}) => ({ id: `r-${id}`, sessionId: `s-${id}`, userId: "user-a", orgId: "org-1", agentSlug: "helper", status: "running", result: null, error: null, metadata: null, startedAt: new Date(Date.now() - ageMs), ...more });
+  const listed = async () => Object.fromEntries(((await call(A, "GET", "/runs", { query: { appId: "app-1" } })).body["runs"] as Array<Record<string, unknown>>).map((r) => [r["id"], [r["status"], r["error"], r["output"]]]));
+
+  it("goes by whether the run is alive, not by its age", async () => {
+    state.tables["ArtifactAppAgentRun"]!.push(row("held", 2.5 * HOUR), row("queued", 0.5 * HOUR), row("lost", 2 * HOUR), row("unrecorded", 0.5 * HOUR), row("late", 3 * HOUR, { status: "failed", error: "lost" }));
+    state.tables["AgentRun"]!.push(record("held", 2.5 * HOUR), record("queued", 0.5 * HOUR), record("lost", 2 * HOUR), record("late", 3 * HOUR, { status: "completed", result: TASK_MARKER }));
+    state.redis.set("claw:run-owner:s-held", "pod-1:x");
+    expect(await listed()).toEqual({
+      held: ["running", null, null],
+      queued: ["running", null, null],
+      lost: ["failed", "lost", null],
+      unrecorded: ["failed", "lost", null],
+      late: ["completed", null, TASK_MARKER],
+    });
+    expect((await call(A, "POST", "/runs", { ...start, body: { ...start.body, key: "held" } })).status).toBe(409);
+  });
+
+  it("gives the result that came while it was settling, and leaves a row written meanwhile", async () => {
+    state.tables["ArtifactAppAgentRun"]!.push(row("answered", 2 * HOUR), row("sent", HOUR, { sessionId: null, status: "pending" }));
+    state.tables["AgentRun"]!.push(record("answered", 2 * HOUR), record("sent", 0));
+    state.meanwhile = () => {
+      const write = (table: string, id: string, data: Record<string, unknown>) => (state.tables[table] = state.tables[table]!.map((r) => (r["id"] === id ? { ...r, ...data } : r)));
+      write("AgentRun", "r-answered", { status: "completed", result: TASK_MARKER });
+      write("ArtifactAppAgentRun", "sent", { sessionId: "s-sent", status: "running" });
+    };
+    expect(await listed()).toEqual({ answered: ["completed", null, TASK_MARKER], sent: ["running", null, null] });
+    expect(state.tables["ArtifactAppAgentRun"]![1]).toMatchObject({ status: "running", error: null });
+  });
+
+  it("keeps a run cancelled when a second cancel is refused", async () => {
+    state.tables["ArtifactAppAgentRun"]!.push(row("c", 1000));
+    state.tables["AgentRun"]!.push(record("c", 1000));
+    let refuse: (r: never) => void = () => undefined;
+    vi.mocked(cancelRun).mockReturnValueOnce(new Promise((resolve) => (refuse = resolve))).mockResolvedValueOnce({ status: 200, body: {} });
+    const second = call(A, "POST", "/runs/c/cancel");
+    await vi.waitFor(() => expect(cancelRun).toHaveBeenCalled());
+    // What the first call read stays as it was then.
+    state.tables["ArtifactAppAgentRun"] = state.tables["ArtifactAppAgentRun"]!.map((r) => ({ ...r }));
+    expect((await call(A, "POST", "/runs/c/cancel")).status).toBe(200);
+    refuse({ status: 404, body: {} } as never);
+    expect((await second).status).toBe(502);
+    expect(state.tables["ArtifactAppAgentRun"]).toMatchObject([{ status: "cancelled" }]);
+  });
+});
+
+describe("starting an app's run", () => {
+  it("takes no slot for a start over the limit", async () => {
+    state.answer = { ok: false, status: 403, error: "approval-required" };
+    const hour = Math.floor(Date.now() / 3600_000);
+    const keys = [hour, hour + 1].map((h) => `artifact-app-agents:rate:user-a:${h}`);
+    for (const k of keys) state.starts[k] = 30;
+    expect(await run(A)).toBe(429);
+    expect(keys.map((k) => state.starts[k])).toEqual([30, 30]);
+  });
+
+  it("starts one of two at the same moment, and the other finds its row", async () => {
+    let accept: (r: never) => void = () => undefined;
+    vi.mocked(runFor).mockReturnValueOnce(new Promise((resolve) => (accept = resolve)));
+    const both = [run(A), run(A)];
+    expect(await Promise.race(both)).toBe(409);
+    expect(state.tables["ArtifactAppAgentRun"]).toHaveLength(1);
+    accept({ ok: true, sessionId: "sess-1", task: TASK_MARKER } as never);
+    expect((await Promise.all(both)).sort()).toEqual([202, 409]);
+  });
+
+  it("has the run's record before the run starts, so an early result is kept", async () => {
+    vi.mocked(runFor).mockImplementationOnce((async (payload: { sessionId: string }) => {
+      const record = state.tables["AgentRun"]!.find((r) => r["sessionId"] === payload.sessionId)!;
+      Object.assign(record, { status: "completed", result: TASK_MARKER });
+      return { ok: true, sessionId: payload.sessionId, task: TASK_MARKER };
+    }) as never);
+    expect(await run(A)).toBe(202);
+    expect((await call(A, "GET", "/runs", { query: { appId: "app-1" } })).body["runs"]).toMatchObject([{ status: "completed", output: TASK_MARKER }]);
   });
 });
 
@@ -264,11 +356,11 @@ describe("GET /artifact-app-agents/runs", () => {
 
   it("gives each viewer of a published app their own runs only", async () => {
     Object.assign(state.tables["ArtifactApp"]![0]!, { visibility: "WORKSPACE" });
-    state.answer = { ok: true, status: 200, sessionId: "sess-2", task: TASK_MARKER };
+    state.answer = { ok: true, status: 200, task: TASK_MARKER };
     const B: Principal = { kind: "user", userId: "user-b", ids: ["user-b"], orgId: "org-1" };
     expect(await run(B)).toBe(202);
     const answer = `⟦ref:r_${"c".repeat(24)}⟧`;
-    Object.assign(state.tables["AgentRun"]!.find((r) => r["sessionId"] === "sess-2")!, { status: "completed", result: answer });
+    Object.assign(state.tables["AgentRun"]!.find((r) => r["userId"] === "user-b")!, { status: "completed", result: answer });
     const mine = state.tables["ArtifactAppAgentRun"]!.find((r) => r["userId"] === "user-b")!["id"] as string;
 
     for (const [viewer, own, other, output] of [[A, "aar-1", mine, ANSWER_MARKER], [B, mine, "aar-1", answer]] as const) {

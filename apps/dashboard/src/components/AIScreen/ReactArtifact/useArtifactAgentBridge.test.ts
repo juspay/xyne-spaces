@@ -218,7 +218,8 @@ describe('useArtifactAgentBridge', () => {
     needs = [];
     say(ask);
     await started();
-    expect(needs).toMatchObject([{ kind: 'send' }]);
+    // It stays up, for the other key, once this one is accepted.
+    expect(needs).toMatchObject([{ kind: 'send' }, { kind: 'send' }]);
     await needs.at(-1)!.go();
     expect(service.startArtifactAppAgentRun.mock.calls.map(([sent]) => sent as object)).toEqual([
       { appId: 'app-1', key: 'k', prompt: 'summarise' },
@@ -363,7 +364,7 @@ describe('useArtifactAgentBridge', () => {
     say(ask);
     say({ type: 'agent-cancel', runKey: 'k' });
     await vi.waitFor(() => expect(shown()).toMatchObject({ status: 'cancelled', error: null }));
-    expect(needs).toEqual([null]);
+    expect(needs.filter(Boolean)).toEqual([]);
     expect(events('error')).toEqual([]);
   });
 
@@ -392,6 +393,98 @@ describe('useArtifactAgentBridge', () => {
     service.listArtifactAppAgentRuns.mockResolvedValue({ runs: [RUN] });
     say({ ...ask, runKey: 'i' });
     await vi.waitFor(() => expect(events('error')).toMatchObject([{ error: busy.message }]));
+  });
+
+  it('keeps a stop for a run that is still starting in another tab, also when the app closed', async () => {
+    const refused = (status: number): Error => Object.assign(new Error('no'), { status });
+    const starting = { ...RUN, id: 'other-tab', status: 'pending', sessionId: null };
+    service.startArtifactAppAgentRun.mockRejectedValue(refused(409));
+    service.listArtifactAppAgentRuns.mockResolvedValue({ runs: [starting] });
+    service.openArtifactAppAgentRun.mockResolvedValue({
+      run: { ...starting, output: null, error: null },
+    });
+    vi.useFakeTimers();
+    try {
+      for (const [runKey, leave] of [
+        ['open', (): void => undefined],
+        ['closed', (): void => effect.cleanup!()],
+      ] as const) {
+        service.cancelArtifactAppAgentRun.mockReset().mockRejectedValueOnce(refused(409));
+        service.cancelArtifactAppAgentRun.mockResolvedValue({ status: 'cancelled' });
+        service.getArtifactAppAgentRun.mockResolvedValue({ run: starting });
+        say({ ...ask, runKey });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(shown(runKey)).toMatchObject({ status: 'running', runId: 'other-tab' });
+        say({ type: 'agent-cancel', runKey });
+        await vi.advanceTimersByTimeAsync(0);
+        leave();
+        await vi.advanceTimersByTimeAsync(4_000);
+        expect(service.cancelArtifactAppAgentRun).toHaveBeenCalledTimes(1);
+        service.getArtifactAppAgentRun.mockResolvedValue({
+          run: { ...starting, status: 'running', sessionId: 's-1' },
+        });
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(service.cancelArtifactAppAgentRun).toHaveBeenCalledTimes(2);
+        service.getArtifactAppAgentRun.mockResolvedValue({
+          run: { ...starting, status: 'cancelled', sessionId: 's-1' },
+        });
+        await vi.advanceTimersByTimeAsync(20_000);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says a followed run did not start when its row is gone', async () => {
+    say(ask);
+    await started();
+    for (const status of [404, 403]) {
+      service.getArtifactAppAgentRun.mockRejectedValue(Object.assign(new Error('no'), { status }));
+      vi.useFakeTimers();
+      try {
+        stream().onEvent('snapshot', {});
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(shown()).toMatchObject({
+          status: 'failed',
+          error: 'This run did not start. Try again.',
+        });
+        expect(needs.at(-1)).toBeNull();
+        say(ask);
+        await vi.advanceTimersByTimeAsync(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it('keeps the card while the app asks again, and sends the newer prompt once approved', async () => {
+    service.startArtifactAppAgentRun.mockRejectedValue(unapproved);
+    say(ask);
+    await vi.waitFor(() => expect(needs.at(-1)).toMatchObject({ kind: 'send' }));
+    needs = [];
+    say({ ...ask, prompt: 'newer' });
+    await vi.waitFor(() => expect(events('error')).toHaveLength(2));
+    expect(needs).toMatchObject([
+      { kind: 'send', round: 0 },
+      { kind: 'send', round: 0 },
+    ]);
+
+    // Approved while a third one is on its way, signed before that.
+    const answer = deferred<void>();
+    service.startArtifactAppAgentRun
+      .mockReset()
+      .mockImplementationOnce(() => answer.promise.then(() => Promise.reject(unapproved)))
+      .mockResolvedValue({ run: RUN });
+    say({ ...ask, prompt: 'third' });
+    await needs.at(-1)!.go();
+    answer.resolve();
+    await started();
+    expect(
+      service.startArtifactAppAgentRun.mock.calls.map(
+        ([sent]) => (sent as { prompt: string }).prompt,
+      ),
+    ).toEqual(['third', 'third']);
+    expect(needs.at(-1)).toBeNull();
   });
 
   it('leaves the next run alone when an old poll comes back', async () => {

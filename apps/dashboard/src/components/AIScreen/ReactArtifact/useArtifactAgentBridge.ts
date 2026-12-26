@@ -139,7 +139,7 @@ export function useArtifactAgentBridge({
       watcher: AbortController | null;
       /** The turn whose row is being polled: one loop per turn. */
       polling: number | null;
-      /** Stop was asked while the run was starting: it is cancelled once accepted. */
+      /** Stop was asked before the run could be cancelled: it is as soon as it can. */
       stop: boolean;
       /** What waits for the viewer, and does it (again). */
       need: { kind: NeedKind; go: () => Promise<void> } | null;
@@ -305,8 +305,23 @@ export function useArtifactAgentBridge({
       if (!runId || state.polling === turn) return;
       state.polling = turn;
       const outcome = await pollRunUntilSettled({
-        status: async (): Promise<string> => (await getArtifactAppAgentRun(runId)).run.status,
-        watching: () => isFollowing(state, turn),
+        status: async () => {
+          try {
+            const { run } = await getArtifactAppAgentRun(runId);
+            const stop = state.stop && state.turn === turn;
+            if (!stop || !run.sessionId || !isActive(run.status)) return run.status;
+            state.stop = false;
+            return (await cancelArtifactAppAgentRun(runId)).status;
+          } catch (err) {
+            // Its start was refused, so its row is gone: finalize says so.
+            if (isGone(err)) return 'gone';
+            throw err;
+          }
+        },
+        // A stop still to be done goes on when the app closes or the tab is hidden.
+        watching: () =>
+          isFollowing(state, turn) || (cancelled && state.stop && state.turn === turn),
+        hidden: () => !state.stop && typeof document !== 'undefined' && document.hidden,
       });
       if (state.polling === turn) state.polling = null;
       // The key may have moved on during the last read.
@@ -403,6 +418,7 @@ export function useArtifactAgentBridge({
       } catch (err) {
         if (!isCurrent(state, turn)) return;
         if (err instanceof RunMismatchError) lose(err.message, null);
+        else if (isGone(err)) lose('This run did not start. Try again.', null);
         else lost();
       }
       postState(key);
@@ -454,7 +470,11 @@ export function useArtifactAgentBridge({
       const turn = (state.turn += 1);
       state.run = { ...IDLE_RUN, status: 'starting' };
       state.stop = false;
-      setNeed(state, null);
+      // A card that waits to send stays while this is tried, now for this prompt: an approval may
+      // be under way on it.
+      const send = { kind: 'send', go: () => startRun(key, prompt, agentSlug) } as const;
+      setNeed(state, state.need?.kind === 'send' ? send : null);
+      const before = round;
 
       try {
         const { run } = await startArtifactAppAgentRun({
@@ -470,6 +490,7 @@ export function useArtifactAgentBridge({
         state.conversationId = run.conversationId;
         state.agentSlug = run.agentSlug;
         state.run = { ...IDLE_RUN, runId: run.id, status: 'running' };
+        setNeed(state, null);
         postEvent(key, { kind: 'accepted', runId: run.id });
         watch(key);
         if (state.stop) await cancelRun(key);
@@ -486,13 +507,19 @@ export function useArtifactAgentBridge({
         }
         if (state.stop) {
           state.run = { ...IDLE_RUN, status: 'cancelled' };
+          setNeed(state, null);
           postState(key);
           return;
         }
         const refused = needsApproval(err);
+        if (refused && round !== before) {
+          // Approved while this was on its way.
+          state.run = IDLE_RUN;
+          return startRun(key, prompt, agentSlug);
+        }
         const error = refused ? needText('send') : describeError(err);
         state.run = { ...IDLE_RUN, status: 'failed', error };
-        if (refused) setNeed(state, { kind: 'send', go: () => startRun(key, prompt, agentSlug) });
+        if (refused) setNeed(state, send);
         postEvent(key, { kind: 'error', error });
       }
     }
@@ -506,9 +533,16 @@ export function useArtifactAgentBridge({
         return;
       }
       if (!runId || !isActive(status)) return;
+      state.stop = false;
       try {
         await cancelArtifactAppAgentRun(runId);
-      } catch {
+      } catch (err) {
+        if ((err as { status?: number } | null)?.status === 409 && state.turn === turn) {
+          // Another tab's run that is still starting: cancelled by the poll once it has.
+          state.stop = true;
+          void pollUntilSettled(key, turn);
+          return;
+        }
         /* fall through — finalize reads the row and reports what really happened */
       }
       if (isFollowing(state, turn)) void finalize(key);
@@ -552,6 +586,12 @@ export function useArtifactAgentBridge({
  */
 function needsApproval(err: unknown): boolean {
   return err instanceof HttpError || (err instanceof Error && err.message === 'approval-required');
+}
+
+/** The run's row is no longer there for this viewer. */
+function isGone(err: unknown): boolean {
+  const status = (err as { status?: number } | null)?.status;
+  return status === 403 || status === 404;
 }
 
 /**

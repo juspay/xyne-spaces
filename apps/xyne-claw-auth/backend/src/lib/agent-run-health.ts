@@ -142,6 +142,13 @@ async function ownedSessions(sessionIds: string[]): Promise<Set<string>> {
   }
 }
 
+/** Which of these unfinished runs are lost: no pod holds them and nothing happened on them for an hour. */
+export async function lostSessions(runs: Array<{ sessionId: string; startedAt: Date; toolInvocations: unknown }>): Promise<Set<string>> {
+  const owned = await ownedSessions(runs.map((r) => r.sessionId));
+  const now = Date.now();
+  return new Set(runs.filter((r) => classifyInflight(now - lastActivityAt(r.startedAt, r.toolInvocations), owned.has(r.sessionId)) === "lost").map((r) => r.sessionId));
+}
+
 /** `viewer`: the requester's ids (alias-aware); a run's text is shown only to its own person. */
 export async function loadInflight(agentSlug: string, orgId: string, sessionIds?: string[], viewer: ReadonlySet<string> = new Set()): Promise<InflightRun[]> {
   const rows = await prisma.agentRun.findMany({

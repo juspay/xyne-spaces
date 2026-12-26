@@ -478,7 +478,7 @@ export interface XyneAgentResult {
  *   <Button disabled={status === 'running'} onClick={() => run('Summarise these tickets')}>
  */
 export function useXyneAgent(options?: { key?: string; agent?: string }): XyneAgentResult {
-  const key = options?.key ?? 'default';
+  const key = options?.key?.trim() || 'default';
   const preferredAgent = options?.agent;
 
   const state = useSyncExternalStore(

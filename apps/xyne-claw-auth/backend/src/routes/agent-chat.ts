@@ -2584,7 +2584,7 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
   let persisted: { messageId: string; persistedAttachments: PersistedAttachment[] } | null = null;
   if (userId && callbackOrgId) {
     try {
-      const agent = await agentRepository.findBySlugVisibleTo(slug, callbackOrgId, userId);
+      const agent = await conversationAgent(slug, callbackOrgId, userId, convId);
       if (!agent) {
         log.warn(`[agent-chat/result] agent org-scoped miss slug=${slug} orgId=${callbackOrgId ?? "none"} userId=${userId ?? "none"} sessionId=${convId}`);
         throw new Error("Agent not found"); // caught below: the SSE pod falls back
@@ -2927,6 +2927,16 @@ const OpenBody = z.object({
 });
 
 /**
+ * The agent of `userId`'s own conversation. An app's run may be with any agent of the org for an
+ * agent admin (routes/artifact-app-agents.ts listReachableAgents): the same rule holds after it.
+ */
+async function conversationAgent(slug: string, orgId: string | undefined, userId: string, convId: string) {
+  const agent = await agentRepository.findBySlugVisibleTo(slug, orgId, userId);
+  if (agent || conversationKind(convId) !== "app" || !(await isAgentAdmin(userId, orgId))) return agent;
+  return agentRepository.findBySlug(slug, orgId);
+}
+
+/**
  * References of the requester's conversation with `slug`, opened at the data plane and sealed to `key`,
  * with the user's device signature over them. Null for a conversation they have no messages in,
  * unless the agent owns it (its editors may open it: the route's guard checked the edit right).
@@ -2942,12 +2952,7 @@ async function openConversation(
   const person = personInOrg(req);
   const agentOwned = !mine && !!person && (await conversation.agentOwned(person.orgId, slug, baseConversationId(convId) ?? convId));
   // Once per request: a list's chats share the agent and the user.
-  let agent = mine || agentOwned ? await memoized(`openAgent:${slug}`, () => agentRepository.findBySlugVisibleTo(slug, getOrgId(req), userId)) : null;
-  // An app's run may be with any agent of the org for an agent admin (routes/artifact-app-agents.ts
-  // listReachableAgents): its person opens it by the same rule.
-  if (!agent && mine && conversationKind(convId) === "app" && (await isAgentAdmin(userId, getOrgId(req)))) {
-    agent = await agentRepository.findBySlug(slug, getOrgId(req));
-  }
+  const agent = mine || agentOwned ? await memoized(`openAgent:${conversationKind(convId)}:${slug}`, () => conversationAgent(slug, getOrgId(req), userId, convId)) : null;
   if (!agent?.orgId) return null;
   // The owner the conversation's runs sealed under (lib/start-run.ts resolves the user the same way).
   const clawUserId = await memoized(`openUser:${userId}`, () => resolveCanonicalUserIdOrSelf(userId));
