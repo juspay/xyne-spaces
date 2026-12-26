@@ -2,6 +2,7 @@ import { CONFIG } from "../../config.js";
 import { prisma } from "../../db.js";
 import { createLogger } from "../../logger.js";
 import { errMsg } from "../../lib/errors.js";
+import { publicError } from "../../lib/http.js";
 import { getFile, upsertFile } from "../agentMemoryFiles.js";
 import type { TextActor, TextSource } from "../../lib/data-plane.js";
 import { parseTextMarker } from "xyne-claw-shared/text-refs";
@@ -539,7 +540,7 @@ export function startUsagePatternSynthesis(
     })
     .catch((e) => {
       log.warn(`[usage-patterns] synthesis failed for ${agentSlug}: ${errMsg(e)}`);
-      jobs.set(key, { status: "error", startedAt, finishedAt: new Date().toISOString(), error: errMsg(e) });
+      jobs.set(key, { status: "error", startedAt, finishedAt: new Date().toISOString(), error: publicError(e, "Synthesis failed") });
     });
 
   return job;

@@ -4,7 +4,7 @@ import { DataPlaneError } from "../lib/data-plane.js";
 import { copyToShared, credentialIntake, dataPlaneStatus, finishConnect, IntakeQuery, SaveCredentialBody, saveBodyError, saveTypedKey, startConnect } from "../lib/model-credential-flows.js";
 import { z } from "zod";
 import crypto from "node:crypto";
-import { asyncHandler, ok, badRequest, forbidden, notFound, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, forbidden, notFound, HttpError, publicError } from "../lib/http.js";
 import {
   userProviderCredentialsRepository,
   sharedProviderCredentialRepository,
@@ -403,7 +403,7 @@ router.get("/claude/models", guard({ who: ["user"], check: org.member }), asyncH
     const models = await fetchAnthropicModels({ orgId: cred.vaultScope.org, userId }, cred);
     ok(res, models);
   } catch (err) {
-    throw badRequest(err instanceof Error ? err.message : "Failed to fetch Claude models");
+    throw badRequest(publicError(err, "Failed to fetch Claude models"));
   }
 }));
 
@@ -481,7 +481,8 @@ router.post("/provider-credentials/litellm/models", guard({ who: ["user"], check
     const models = (await listStoredModels({ orgId: cred.vaultScope.org, userId }, "litellm", cred)).sort((a, b) => a.name.localeCompare(b.name));
     ok(res, models);
   } catch (err) {
-    throw new HttpError(502, err instanceof Error ? err.message : "Failed to fetch LiteLLM models");
+    log.error("[settings] listing LiteLLM models failed:", err);
+    throw new HttpError(502, publicError(err, "Failed to fetch LiteLLM models"));
   }
 }));
 

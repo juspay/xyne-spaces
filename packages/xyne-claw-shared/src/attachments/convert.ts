@@ -180,9 +180,9 @@ export async function convertAttachments(
     }));
   for (const a of unsupportedImages) {
     if (baseMime(a.mimeType) === "image/svg+xml" || /\.svg$/i.test(a.fileName)) {
-      log(`Attachment ${a.fileName} (${a.mimeType}) not a model-supported image — surfaced as text (SVG markup).`);
+      log(`Attachment (${a.mimeType}) not a model-supported image — surfaced as text (SVG markup).`);
     } else {
-      log(`Attachment ${a.fileName} (${a.mimeType}) is an unsupported image type — dropped (providers accept only jpeg/png/gif/webp).`);
+      log(`Attachment (${a.mimeType}) is an unsupported image type — dropped (providers accept only jpeg/png/gif/webp).`);
     }
   }
 
@@ -252,7 +252,7 @@ export async function convertAttachments(
     const { files: entries, manifest } = await zipBufferToContextFiles(decode(a), a.fileName);
     const extractedCount = manifest.filter((m) => m.status === "extracted").length;
     const skippedCount = manifest.length - extractedCount;
-    log(`Zip ingest: ${a.fileName} → extracted=${extractedCount} skipped=${skippedCount}`);
+    log(`Zip ingest: extracted=${extractedCount} skipped=${skippedCount}`);
     for (const e of entries) {
       zipDerived.push({ path: `${a.fileName}/${e.path}`, content: e.content });
     }

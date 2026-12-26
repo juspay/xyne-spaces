@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { pausedFor, refusalStatus } from "../lib/http.js";
+import { pausedFor, publicError, refusalStatus } from "../lib/http.js";
 import { TEXT_AGENT } from "../lib/data-plane.js";
 import { TextInput, textSource } from "./texts.js";
 import { getOrgId, getRequesterId,  } from "../middleware/agent-acl.js";
@@ -58,7 +58,7 @@ function requireOrg(req: Request, res: Response): string | null {
 function fail(res: Response, err: unknown, what: string): void {
   log.warn(`[agent-index] ${what} failed: ${errMsg(err)}`);
   // A refusal (seal-in-browser, the data plane's 4xx) keeps its status.
-  res.status(refusalStatus(err) ?? 500).json({ success: false, error: errMsg(err) });
+  res.status(refusalStatus(err) ?? 500).json({ success: false, error: publicError(err) });
 }
 
 /** Coverage, staleness and the bank's resolved configuration. */

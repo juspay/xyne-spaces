@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { errMsg } from "../lib/errors.js";
+import { errKind, errMsg } from "../lib/errors.js";
 import { randomUUID } from "crypto";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -569,8 +569,8 @@ router.post(
               });
             } catch (attErr) {
               log.error(
-                `[sessions] ${id}: failed to persist attachment ${att.fileName}:`,
-                errMsg(attErr),
+                `[sessions] ${id}: failed to persist attachment ${attachments.indexOf(att)}:`,
+                errKind(attErr),
               );
             }
           }

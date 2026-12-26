@@ -13,3 +13,13 @@ BEGIN
   END IF;
 END
 $$;
+
+-- One pending skill_update proposal per (skill, proposer).
+CREATE UNIQUE INDEX IF NOT EXISTS "agent_requests_pending_skill_update_uniq"
+  ON "agent_requests" ("skillId", "requesterId")
+  WHERE "requestType" = 'skill_update' AND "status" = 'pending';
+
+-- One default agent per messaging account.
+CREATE UNIQUE INDEX IF NOT EXISTS "surface_agents_one_default_per_channel_account"
+  ON "surface_agents" ("surfaceId", "surfaceTenantId")
+  WHERE "surfaceTenantId" LIKE 'acct\_%';

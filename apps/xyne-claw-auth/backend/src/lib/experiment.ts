@@ -1,5 +1,6 @@
 import type { ExperimentFinding, ExperimentReview, ExperimentRun } from "@prisma/client";
 import { errMsg } from "./errors.js";
+import { HttpError } from "./http.js";
 import { CONFIG } from "../config.js";
 import { experimentRepository, agentRepository } from "../repositories/index.js";
 import { setSession, type SessionContext } from "./session-context.js";
@@ -141,7 +142,9 @@ export async function cancelRunSession(sessionId: string, userId: string): Promi
   const cancelled = await cancelRun(sessionId, userId);
   if (cancelled.status >= 400) {
     const error = cancelled.body["error"];
-    throw new Error(typeof error === "string" ? error : `Cancel failed: HTTP ${cancelled.status}`);
+    const message = typeof error === "string" ? error : `Cancel failed: HTTP ${cancelled.status}`;
+    // A refusal's text is the person's to read; a failure's is for the log.
+    throw cancelled.status < 500 ? new HttpError(cancelled.status, message) : new Error(message);
   }
 }
 

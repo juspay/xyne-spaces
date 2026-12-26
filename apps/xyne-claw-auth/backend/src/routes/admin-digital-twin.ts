@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { writeAuditLog } from "../lib/audit.js";
 import { errMsg } from "../lib/errors.js";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
@@ -48,6 +49,18 @@ function sendControlError(res: Response, error: unknown): void {
     error: errMsg(error),
   });
   res.status(500).json({ success: false, error: "Internal server error" });
+}
+
+/** One audit row for an admin's change to a person's twin. */
+async function audit(req: Request, targetId: string, action: "enable" | "disable" | "backfill", backfill?: AdminBackfillWindowInput | null): Promise<void> {
+  const actorUserId = getRequesterId(req);
+  await writeAuditLog({
+    ...(actorUserId ? { actorUserId } : {}),
+    eventType: "AGENT_CONFIG_UPDATED",
+    targetId,
+    description: `Org admin action on a person's Digital Twin: ${action}`,
+    metadata: { kind: "digitalTwin", action, ...(backfill ? { from: new Date(backfill.from).toISOString(), to: backfill.to ? new Date(backfill.to).toISOString() : null } : {}) },
+  });
 }
 
 function parseBackfill(raw: unknown, required: boolean): AdminBackfillWindowInput | null | undefined {
@@ -169,6 +182,7 @@ router.post("/users/:userId/enable", guard({ who: ["user"], params: { userId: tw
     const result = await adminEnableDigitalTwin({
       userId,
       ...(backfill !== undefined ? { backfill } : {}),
+      onSaved: () => audit(req, userId, "enable", backfill),
     });
     log.info("Org admin enabled Digital Twin for user", {
       actorUserId: getRequesterId(req),
@@ -185,6 +199,7 @@ router.post("/users/:userId/disable", guard({ who: ["user"], params: { userId: t
   try {
     const userId = await userInOrg(req);
     const result = await adminDisableDigitalTwin(userId);
+    await audit(req, userId, "disable");
     log.info("Org admin disabled Digital Twin for user", {
       actorUserId: getRequesterId(req),
       targetUserId: userId,
@@ -200,7 +215,7 @@ router.post("/users/:userId/backfill", guard({ who: ["user"], params: { userId: 
   try {
     const userId = await userInOrg(req);
     const backfill = parseBackfill((req.body as { backfill?: unknown } | undefined)?.backfill, true)!;
-    const result = await adminStartDigitalTwinBackfill({ userId, backfill });
+    const result = await adminStartDigitalTwinBackfill({ userId, backfill, onSaved: () => audit(req, userId, "backfill", backfill) });
     log.info("Org admin started Digital Twin backfill for user", {
       actorUserId: getRequesterId(req),
       targetUserId: userId,

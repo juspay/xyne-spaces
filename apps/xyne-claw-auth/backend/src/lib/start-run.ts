@@ -209,7 +209,7 @@ function normalizeRecordingRefs(value: unknown): RunRecordingRef[] | null {
     const fileName = typeof row["fileName"] === "string" ? row["fileName"].trim() : "";
     const mimeType = typeof row["mimeType"] === "string" ? row["mimeType"].trim().toLowerCase() : "";
     const fileSize = Number(row["fileSize"]);
-    const reject = (why: string) => log.warn(`[recordings] skipping ref ${attachmentId || "<no-id>"} (${fileName || "<no-name>"}): ${why}`);
+    const reject = (why: string) => log.warn(`[recordings] skipping ref ${attachmentId || "<no-id>"}: ${why}`);
     if (!attachmentId || !/^[A-Za-z0-9_-]{8,160}$/.test(attachmentId)) { reject("bad attachmentId"); continue; }
     if (!fileName || fileName.length > 255 || /[/\\]/.test(fileName)) { reject("bad fileName"); continue; }
     if (!mimeType.startsWith("video/")) { reject(`non-video mimeType "${mimeType}"`); continue; }

@@ -19,7 +19,7 @@ import {
   type ChainWorkflowDefinition,
 } from "../lib/chain-workflow.js";
 
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, HttpError, publicError } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
@@ -645,8 +645,7 @@ router.put("/bindings/upsert", async (req: Request, res: Response) => {
     res.json({ success: true, data: Array.isArray(channelIds) ? rows : rows[0] });
   } catch (err) {
     log.error("[chain-workflows] upsert binding error:", err);
-    const msg = errMsg(err);
-    res.status(500).json({ success: false, error: msg });
+    res.status(500).json({ success: false, error: publicError(err, "Could not save the binding") });
   }
 });
 

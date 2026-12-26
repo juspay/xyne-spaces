@@ -16,6 +16,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { MAX_INBOUND_BYTES, TYPING_MAX_MS } from "../messaging/const.js";
 import { createLogger } from "../../logger.js";
 import { errMsg } from "../../lib/errors.js";
+import { HttpError } from "../../lib/http.js";
 import { providerFetch } from "../../lib/safe-fetch.js";
 import type { ChannelPlugin, InboundAttachment, InteractiveCard, OutboundFile, AuthStateStore } from "../messaging/plugin.js";
 import { formatForWhatsApp, WHATSAPP_RESULT_SECTIONS } from "../whatsapp-shared/format.js";
@@ -129,7 +130,7 @@ async function uploadMedia(handle: CloudHandle, file: OutboundFile): Promise<str
 
 async function requiredSecret(store: AuthStateStore, key: string, label: string): Promise<string> {
   const value = await store.get(key, "");
-  if (!value) throw new Error(`${label} is not configured for this account`);
+  if (!value) throw new HttpError(409, `${label} is not configured for this account`);
   return value;
 }
 

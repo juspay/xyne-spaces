@@ -24,6 +24,7 @@ import { runAs } from "../acl/principal.js";
 import { userPrincipal } from "../acl/identity.js";
 
 import { createLogger } from "../logger.js";
+import { errKind } from "../lib/errors.js";
 const log = createLogger("search-eval-run-worker");
 
 const QUEUE_NAME = "search-eval-run";
@@ -152,27 +153,9 @@ async function runJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRunProg
         ...(rankProfileInputs ? { rankProfileInputs } : {}),
       });
 
-      // Human-readable dump of the exact request + generated YQL for this query,
-      // so every case (permission mode × type × date filter) can be eyeballed
-      // and confirmed directly from the log rather than inferred from hit/miss.
+      // The query and its generated YQL are on the row (`debug`), not in the log.
       const debugPayloads = extractDebugPayloads(resp);
-      const yqlBlock = debugPayloads.length > 0
-        ? debugPayloads.map((p) => `  [${p.stage}]\n${p.yql.split("\n").map((l) => `    ${l}`).join("\n")}`).join("\n")
-        : "  (no YQL captured)";
-      log.info(
-        [
-          "",
-          "═══════════════════════════════════════════════════════════",
-          `[search-eval-run] query: "${row.query}"`,
-          `  queryId:        ${row.id}`,
-          `  permissionMode: ${permissionMode}`,
-          `  type:           ${typeParam ?? "(all types)"}`,
-          `  before:         ${beforeParam ?? "(none)"}`,
-          "  YQL:",
-          yqlBlock,
-          "═══════════════════════════════════════════════════════════",
-        ].join("\n"),
-      );
+      log.info(`[search-eval-run] query ${row.id}: permissionMode=${permissionMode} type=${typeParam ?? "all"} before=${beforeParam ?? "none"} stages=${debugPayloads.map((p) => p.stage).join(",") || "none"}`);
 
       const results = extractResults(resp).slice(0, DEBUG_FETCH_LIMIT);
 
@@ -209,7 +192,7 @@ async function runJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRunProg
       });
       outcomes.push({ hit: hitRank !== null, rank: hitRank });
     } catch (err) {
-      log.error(`[search-eval-run] query ${row.id} failed:`, err instanceof Error ? err.message : err);
+      log.error(`[search-eval-run] query ${row.id} failed: ${errKind(err)}`);
       await searchEvalRepository.upsertResult({ runId, queryId: row.id, hit: false, rank: null, topResults: [] });
       outcomes.push({ hit: false, rank: null });
     }
