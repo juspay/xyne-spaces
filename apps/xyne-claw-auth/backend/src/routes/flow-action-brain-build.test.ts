@@ -36,6 +36,27 @@ describe("flow-action brain-build", () => {
     expect(branch).toContain("browser: cardRun");
   });
 
+  it("keeps the session before the run starts, without its text, and in full once it has", () => {
+    const start = branch.indexOf("runFor(dispatchPayload");
+    const before = branch.indexOf('setSession(runSessionId, { ...sessionContext, task: "" })');
+    expect(before).toBeGreaterThan(-1);
+    expect(before).toBeLessThan(start);
+    expect(branch.indexOf("setSession(run.sessionId, sessionContext).catch(")).toBeGreaterThan(start);
+  });
+
+  it("gives the slot and the build record back when anything before or in the start throws", () => {
+    const start = branch.indexOf("const start = async () => {");
+    const caught = branch.indexOf("await start().catch(");
+    expect(start).toBeGreaterThan(-1);
+    for (const step of ["markBrainBuildStarting(runSessionId)", "rememberBrainBuildRun(brainConversationId", 'task: "" })', "runFor(dispatchPayload"]) {
+      expect(branch.indexOf(step)).toBeGreaterThan(start);
+      expect(branch.indexOf(step)).toBeLessThan(caught);
+    }
+    const failed = branch.slice(caught);
+    expect(failed.indexOf("drainNextQueued(brainConversationId, brainAgent.slug, slotToken)")).toBeGreaterThan(-1);
+    expect(failed.indexOf("forgetUnstartedBrainBuild(")).toBeLessThan(failed.indexOf("keepBrainBuildApproval("));
+  });
+
   it("starts only the brain-builder agent the click came to, in the card's own conversation", () => {
     expect(branch).toContain("findAgentForFlow(BRAIN_BUILDER_AGENT_SLUG, clickAppId, clickOrg())");
     expect(branch).toContain("brainAgent.slug !== BRAIN_BUILDER_AGENT_SLUG");

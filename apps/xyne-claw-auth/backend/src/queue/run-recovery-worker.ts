@@ -1,5 +1,6 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { Queue, Worker, type Job } from "bullmq";
+import { DelayedError, Queue, Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
 import { OWN_RUN_NOTE_REFUSED } from "../lib/approval-retry.js";
 import { CONFIG } from "../config.js";
@@ -14,7 +15,8 @@ import type { BotRef } from "../lib/spaces-bot.js";
 import type { SpacesHistoryRequest } from "../lib/data-plane.js";
 import { withRunMarkers } from "../lib/session-context.js";
 import type { CardClick } from "../lib/transit.js";
-import { runFor } from "../lib/run-control.js";
+import { cancelRun, runFor } from "../lib/run-control.js";
+import { isOwnUrl, postRunCallback } from "../lib/internal-service-auth.js";
 import { brainBuildRunEnded } from "../lib/brain-card.js";
 import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
@@ -152,12 +154,16 @@ interface RunRecoveryState {
   rootSessionId: string;
   activeSessionId: string;
   status: "running" | "completed" | "exhausted";
+  /** How often its saved result was offered to its callback (deliverFinished). */
+  deliveries?: number;
   retriesUsed: number;
   maxRetries: number;
   timeoutMs: number;
   retryBackoffMs: number;
   lastHeartbeatAt: number;
   retryScheduled: boolean;
+  /** The scheduled retry is for a silent run: it is dropped when the run reports again before it starts. */
+  retryForSilence?: boolean;
   lastError: string | null;
   /** Count of session_locked deferrals (see deferLockContentionRetry). */
   lockDeferrals?: number;
@@ -170,28 +176,38 @@ interface RunRecoveryState {
 
 type RunRecoveryJobData =
   | { type: "watchdog"; rootSessionId: string; sessionId: string }
-  | { type: "dispatch"; rootSessionId: string; reason: string };
+  /** `retriesUsed`: the run's count when this retry was scheduled; higher when the job comes, it was handled before. */
+  | { type: "dispatch"; rootSessionId: string; reason: string; retriesUsed?: number };
 
 let queue: Queue<RunRecoveryJobData> | undefined;
 let worker: Worker<RunRecoveryJobData> | undefined;
 
+/** A finished run's result, as the runtime saved it: its text (stored form) and tools, without cards or files. */
+interface FinishedRun {
+  sessionId?: string;
+  completedAt?: string;
+  result?: string;
+  toolsUsed?: string[];
+}
+
 /**
- * Has this run already produced a terminal result? xyne-claw writes a result
+ * The saved result of this run, when it already finished. xyne-claw writes a result
  * marker to GCS (claw-results/<idempotencyKey>.json) the moment a run finishes,
  * BEFORE the result callback — which a deploy/SIGTERM can drop. The marker is
  * the deploy-survivable source of truth for "this finished". If present, a
- * (re-)dispatch would re-run already-completed, side-effecting work — so we
- * skip it (the 2026-06-11 "completed sessions re-ran on restart" incident).
- * Returns false on missing/unreadable marker (safe → allow the retry).
+ * (re-)dispatch would re-run already-completed, side-effecting work — so
+ * deliverFinished gives its result instead (the 2026-06-11 "completed sessions
+ * re-ran on restart" incident).
+ * Null on missing/unreadable marker (safe → allow the retry).
  */
-async function runAlreadyCompleted(idempotencyKey: string): Promise<boolean> {
+async function finishedRun(state: RunRecoveryState): Promise<FinishedRun | null> {
   try {
     const { gcsService } = await import("../services/storageService.js");
-    const buf = await gcsService.getFileBuffer(`claw-results/${idempotencyKey}.json`);
-    const marker = JSON.parse(buf.toString("utf8")) as { status?: string };
-    return marker.status === "completed";
+    const buf = await gcsService.getFileBuffer(`claw-results/${recoveryIdempotencyKey(state)}.json`);
+    const marker = JSON.parse(buf.toString("utf8")) as FinishedRun & { status?: string };
+    return marker.status === "completed" ? marker : null;
   } catch {
-    return false; // 404 / unreadable → treat as not-completed → allow retry
+    return null; // 404 / unreadable → treat as not-completed → allow retry
   }
 }
 
@@ -295,7 +311,7 @@ const INTERACTIVE_LOCK_RETRY_DELAY_MS = Number(process.env["INTERACTIVE_LOCK_RET
 const MAX_LOCK_DEFERRALS = 10;
 
 /** Re-schedule a lock-contended run's dispatch after a delay, WITHOUT
- *  consuming a retry attempt. dispatchRetry's runAlreadyCompleted check exits
+ *  consuming a retry attempt. dispatchRetry's finishedRun check exits
  *  the loop as soon as the lock-holding original finishes and writes its
  *  marker. Returns false when the deferral cap is hit (caller exhausts). */
 async function deferLockContentionRetry(
@@ -305,16 +321,17 @@ async function deferLockContentionRetry(
   state.lockDeferrals = (state.lockDeferrals ?? 0) + 1;
   if (state.lockDeferrals > MAX_LOCK_DEFERRALS) return false;
   state.retryScheduled = true;
-  state.lastHeartbeatAt = Date.now();
+  // A silent run's own reports decide whether it is retried (dispatchRetry).
+  if (!state.retryForSilence) state.lastHeartbeatAt = Date.now();
   await saveState(state);
-  await scheduleDispatch(state.rootSessionId, "session_locked — waiting for lock holder", delayMs);
+  await scheduleDispatch(state, "session_locked — waiting for lock holder", delayMs);
   log.info(`[run-recovery] lock contention deferred root=${state.rootSessionId} deferral=${state.lockDeferrals}/${MAX_LOCK_DEFERRALS} retryInMs=${delayMs}`);
   return true;
 }
 
 /** Re-schedule a run that could not get a write sandbox, WITHOUT consuming a
  *  retry attempt — same idempotency guarantee as deferLockContentionRetry
- *  (dispatchRetry's runAlreadyCompleted marker prevents a double run if the
+ *  (dispatchRetry's finishedRun marker prevents a double run if the
  *  original later completes). Returns false when the deferral cap is hit so the
  *  caller can exhaust with a clear message. */
 /** Tell the thread ONCE that the run is parked waiting for sandbox capacity.
@@ -349,7 +366,7 @@ async function deferSandboxRetry(
   state.retryScheduled = true;
   state.lastHeartbeatAt = Date.now();
   await saveState(state);
-  await scheduleDispatch(state.rootSessionId, "sandbox_unavailable — waiting for write capacity", delayMs);
+  await scheduleDispatch(state, "sandbox_unavailable — waiting for write capacity", delayMs);
   if (state.sandboxDeferrals === 1) {
     await notifySandboxDeferred(state).catch((err) => {
       log.warn(`[run-recovery] sandbox-deferred notice failed root=${state.rootSessionId}: ${errMsg(err)}`);
@@ -459,7 +476,7 @@ export async function hasActiveRunRecovery(sessionId: string): Promise<boolean> 
  *
  * Without this, `/stop` aborts the in-flight run but recovery keeps watching it:
  * the aborted run stops heart-beating, the watchdog fires "no heartbeat before
- * timeout", `runAlreadyCompleted` finds no "completed" marker (there is none —
+ * timeout", `finishedRun` finds no "completed" marker (there is none —
  * it was cancelled, not finished), so recovery RETRIES it. The retry re-dispatches
  * minutes later as a fresh session and posts anyway — silently defeating `/stop`.
  *
@@ -495,13 +512,31 @@ export async function cancelRunRecovery(sessionId: string): Promise<boolean> {
   return true;
 }
 
+interface RunningJob {
+  /** Unset once the job is done: work it started may go on, and schedules like any other. */
+  jobId: string | undefined;
+  /** The job scheduled itself: what it runs with next, and when. */
+  again?: { data: RunRecoveryJobData; delayMs: number };
+}
+/** The recovery job this code runs in. */
+const runningJob = new AsyncLocalStorage<RunningJob>();
+
+/**
+ * Schedule a recovery job. BullMQ ignores an add whose id is taken, and a running job's still is: one
+ * that schedules itself is put back to wait once it is done (processRecoveryJob).
+ */
+async function scheduleJob(jobId: string, data: RunRecoveryJobData, delayMs: number): Promise<void> {
+  const running = runningJob.getStore();
+  if (running && running.jobId === jobId) {
+    running.again = { data, delayMs };
+    return;
+  }
+  await getQueue().add(data.type, data, { delay: delayMs, jobId });
+}
+
 async function scheduleWatchdog(rootSessionId: string, sessionId: string, delayMs: number): Promise<void> {
   if (delayMs <= 0) delayMs = 1_000;
-  await getQueue().add(
-    "watchdog",
-    { type: "watchdog", rootSessionId, sessionId },
-    { delay: delayMs, jobId: watchdogJobId(rootSessionId, sessionId) },
-  );
+  await scheduleJob(watchdogJobId(rootSessionId, sessionId), { type: "watchdog", rootSessionId, sessionId }, delayMs);
 }
 
 async function removeWatchdog(rootSessionId: string, sessionId: string): Promise<void> {
@@ -509,12 +544,8 @@ async function removeWatchdog(rootSessionId: string, sessionId: string): Promise
   if (job) await job.remove();
 }
 
-async function scheduleDispatch(rootSessionId: string, reason: string, delayMs: number): Promise<void> {
-  await getQueue().add(
-    "dispatch",
-    { type: "dispatch", rootSessionId, reason: runErrorClass(reason) },
-    { delay: Math.max(0, delayMs), jobId: dispatchJobId(rootSessionId) },
-  );
+async function scheduleDispatch({ rootSessionId, retriesUsed }: RunRecoveryState, reason: string, delayMs: number): Promise<void> {
+  await scheduleJob(dispatchJobId(rootSessionId), { type: "dispatch", rootSessionId, reason: runErrorClass(reason), retriesUsed }, Math.max(0, delayMs));
 }
 
 async function notifyExhausted(state: RunRecoveryState): Promise<void> {
@@ -550,12 +581,21 @@ async function notifyExhausted(state: RunRecoveryState): Promise<void> {
   });
 }
 
+/** The rows of its attempts that still say running, once no result is awaited (an experiment reads its own to see whether it goes on). */
+async function endRows(state: RunRecoveryState, reason: string, except?: string): Promise<void> {
+  for (const sessionId of new Set([...state.sessionHistory, state.activeSessionId])) {
+    if (sessionId === except) continue;
+    await agentRunRepository.failIfRunning(sessionId, reason).catch(() => 0);
+  }
+}
+
 async function markExhausted(state: RunRecoveryState, reason: string): Promise<void> {
   state.status = "exhausted";
   state.lastError = reason;
   state.retryScheduled = false;
   await saveState(state);
   await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
+  await endRows(state, reason);
 
   // Recovery gave up, so no result will come: a Brain build run ends here (R17), and Spaces stops
   // the batch it left unfinished (brain-card.ts checks it is the conversation's current build run).
@@ -578,20 +618,162 @@ async function markExhausted(state: RunRecoveryState, reason: string): Promise<v
   });
 }
 
-async function dispatchRetry(rootSessionId: string, reason: string): Promise<void> {
+/** Whether the recovery still runs: a stop or the run's end may have come while this job waited for something. */
+async function stillRunning(rootSessionId: string): Promise<boolean> {
+  return (await loadState(rootSessionId))?.status === "running";
+}
+
+/** Silent when its retry was scheduled, but it has reported since, or waits in the run queue: it is alive, and only watched. */
+async function reportsAgain(state: RunRecoveryState): Promise<boolean> {
+  if (!state.retryForSilence) return false;
+  const age = Date.now() - state.lastHeartbeatAt;
+  const waiting = await isRunWaitingInQueue(state.activeSessionId).catch(() => false);
+  if (age >= state.timeoutMs && !waiting) return false;
+  await saveState({ ...state, retryScheduled: false, retryForSilence: false, lastError: null, ...(waiting ? { lastHeartbeatAt: Date.now() } : {}) });
+  await scheduleWatchdog(state.rootSessionId, state.activeSessionId, waiting ? state.timeoutMs : state.timeoutMs - age);
+  log.info(`[run-recovery] root=${state.rootSessionId} session=${state.activeSessionId} is alive — not retrying`);
+  return true;
+}
+
+/** As stillRunning, after a start that failed: `state` also takes over what the run reported meanwhile. */
+async function stillToRetry(state: RunRecoveryState): Promise<boolean> {
+  const latest = await loadState(state.rootSessionId);
+  if (latest?.status !== "running" || (await reportsAgain(latest))) return false;
+  state.lastHeartbeatAt = latest.lastHeartbeatAt;
+  state.retryForSilence = latest.retryForSilence ?? false;
+  return true;
+}
+
+/** What has to be written once a retry runs. Tried a few times: failing here must not start another one. */
+async function recordStarted(write: () => Promise<void>): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await write();
+    } catch (err) {
+      if (attempt === 5) {
+        log.error(`[run-recovery] a started retry could not be recorded: ${errMsg(err)}`);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, attempt * 200));
+    }
+  }
+}
+
+/** The runtime offers a result again for 5 minutes: its own copy comes first, as only that has the cards and files. */
+const OWN_DELIVERY_MS = 6 * 60_000;
+const MAX_DELIVERIES = 5;
+/** Between two offers, times the offers made: a data plane that is down for some minutes is waited out. */
+const DELIVERY_BACKOFF_MS = 2 * 60_000;
+
+async function markCompleted(state: RunRecoveryState): Promise<void> {
+  state.status = "completed";
+  state.retryScheduled = false;
+  await saveState(state);
+  await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
+}
+
+/**
+ * A finished run whose result never came: it is delivered from its marker, as the attempt that
+ * finished (only that run's text can be opened) and through its own callback, which settles the
+ * recovery. Nothing is run again.
+ */
+async function deliverFinished(state: RunRecoveryState, finished: FinishedRun, reason: string): Promise<void> {
+  const { rootSessionId } = state;
+  const sessionId = finished.sessionId ?? "";
+  // By its map entry, not the history: a pod can end between a retry's start and its record there.
+  const ours = !!sessionId && (await getRecoveryRootSessionId(sessionId)) === rootSessionId;
+  const row = ours ? await agentRunRepository.findBySessionId(sessionId) : null;
+  if (!(await stillRunning(rootSessionId))) return;
+  if (!row || (row.status !== "running" && row.status !== "failed")) {
+    await markCompleted(state);
+    log.info(`[run-recovery] root=${rootSessionId} already completed (result marker present) — skipping retry`);
+    return;
+  }
+
+  // What only the run's own callback had: a Digital Twin's draft, and the files or cards a run answers
+  // with instead of text. A retried run without text is no result to its callback (webhook.ts empty_result).
+  const twin = state.sessionContext.responseMode === "approval";
+  const { callbackUrl } = state.dispatchPayload;
+  const url = callbackUrl && isOwnUrl(callbackUrl) ? callbackUrl : `${CONFIG.internalUrl}/claw/api/v1/webhook/result`;
+  const retried = state.retriesUsed > 0 || state.sessionHistory.length > 1;
+  const noText = !finished.result?.trim() && retried && url.endsWith("/webhook/result");
+  const age = Date.now() - Date.parse(finished.completedAt ?? "");
+  if (age < OWN_DELIVERY_MS) {
+    state.retryScheduled = true;
+    await saveState(state);
+    await scheduleDispatch(state, reason, OWN_DELIVERY_MS - age);
+    return;
+  }
+
+  state.deliveries = (state.deliveries ?? 0) + 1;
+  if (twin || noText || state.deliveries > MAX_DELIVERIES) {
+    await markExhausted(state, "result could not be delivered");
+    return;
+  }
+  const replaced = state.activeSessionId;
+  state.activeSessionId = sessionId;
+  state.retryScheduled = false;
+  state.lastHeartbeatAt = Date.now();
+  await saveState(state);
+  if (replaced !== sessionId) {
+    await cancelRun(replaced, state.dispatchPayload.userId).catch(() => undefined);
+    await agentRunRepository.failIfRunning(replaced, reason).catch(() => 0);
+  }
+
+  const answer = await postRunCallback(
+    { sessionId, userId: row.userId, agentSlug: row.agentSlug },
+    url,
+    {
+      sessionId,
+      userId: row.userId,
+      conversationId: row.conversationId,
+      agentSlug: row.agentSlug,
+      status: "completed",
+      result: finished.result ?? "",
+      toolsUsed: finished.toolsUsed ?? [],
+    },
+    { timeoutMs: 60_000 },
+  ).catch((err: unknown) => ({ ok: false, status: errMsg(err) }));
+  if (answer.ok) {
+    // The callback settles the recovery once it is done; the watchdog comes back when it did not.
+    await scheduleWatchdog(rootSessionId, sessionId, state.timeoutMs);
+    log.info(`[run-recovery] root=${rootSessionId} finished, its result was delivered from the marker session=${sessionId}`);
+    return;
+  }
+  log.warn(`[run-recovery] root=${rootSessionId} saved result not delivered: ${answer.status}`);
+  // Stopped meanwhile: it stays stopped.
+  if (!(await stillRunning(rootSessionId))) return;
+  // Nobody takes it any more (its scheduled job was deleted).
+  if (answer.status === 403 || answer.status === 404) {
+    await markCompleted(state);
+    await endRows(state, reason);
+    return;
+  }
+  state.retryScheduled = true;
+  await saveState(state);
+  await scheduleDispatch(state, reason, DELIVERY_BACKOFF_MS * state.deliveries);
+}
+
+async function dispatchRetry(rootSessionId: string, reason: string, scheduledAt?: number): Promise<void> {
   const state = await loadState(rootSessionId);
   if (!state || state.status !== "running") return;
 
   // Idempotency: the run may have actually FINISHED and just lost its
-  // completion callback. Don't re-dispatch finished work — mark completed.
-  if (await runAlreadyCompleted(recoveryIdempotencyKey(state))) {
-    state.status = "completed";
-    state.retryScheduled = false;
-    await saveState(state);
-    await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
-    log.info(`[run-recovery] root=${rootSessionId} already completed (result marker present) — skipping retry`);
+  // completion callback. Don't re-dispatch finished work — deliver its result.
+  const finished = await finishedRun(state);
+  if (finished) {
+    await deliverFinished(state, finished, reason);
     return;
   }
+
+  const latest = await loadState(rootSessionId);
+  if (latest?.status !== "running") return;
+  // This job was handled before and came again (its pod went away): what it did stands, and the watchdog sees to the rest.
+  if (scheduledAt !== undefined && latest.retriesUsed > scheduledAt) {
+    await scheduleWatchdog(rootSessionId, latest.activeSessionId, latest.lastHeartbeatAt + latest.timeoutMs - Date.now());
+    return;
+  }
+  if (await reportsAgain(latest)) return;
 
   if (state.retriesUsed >= state.maxRetries) {
     await markExhausted(state, reason);
@@ -599,12 +781,16 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
   }
 
   state.retryScheduled = false;
+  state.lastHeartbeatAt = latest.lastHeartbeatAt;
+  // Kept until a start succeeds or the run ends: a run that reports again stops the next attempt as well.
+  state.retryForSilence = latest.retryForSilence ?? false;
   state.retriesUsed += 1;
   state.lastError = reason;
   await saveState(state);
 
   // The retry's row once written: a start that is refused leaves it failed, not running.
   let retryRow: string | undefined;
+  let newSessionId: string;
   const failRetryRow = (error: string) =>
     retryRow ? agentRunRepository.failIfRunning(retryRow, error).catch(() => 0) : 0;
   try {
@@ -642,6 +828,7 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
     if (!started.ok) {
       const err = started.error;
       await failRetryRow(err);
+      if (!(await stillToRetry(state))) return;
       if (isSessionLockedFailure(err)) {
         state.retriesUsed = Math.max(0, state.retriesUsed - 1);
         state.lastError = err;
@@ -655,7 +842,7 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
           // Scheduled run colliding with its own still-running original, OR an
           // approval-mode twin tag (the FIFO's redispatch is conversation-mode
           // only and would drop/miscontextualize it): defer a full-payload
-          // re-dispatch. runAlreadyCompleted exits the loop once the holder
+          // re-dispatch. finishedRun exits the loop once the holder
           // finishes.
           if (await deferLockContentionRetry(state, isInteractiveApproval ? INTERACTIVE_LOCK_RETRY_DELAY_MS : LOCK_CONTENTION_RETRY_DELAY_MS)) return;
           await markExhausted(state, "session_locked (lock never released)");
@@ -678,22 +865,15 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
       state.retryScheduled = true;
       state.lastError = `retry dispatch failed: ${err}`;
       await saveState(state);
-      await scheduleDispatch(state.rootSessionId, state.lastError, state.retryBackoffMs * state.retriesUsed);
+      await scheduleDispatch(state, state.lastError, state.retryBackoffMs * state.retriesUsed);
       return;
     }
 
-    const newSessionId = started.sessionId;
-    state.activeSessionId = newSessionId;
-    state.lastHeartbeatAt = Date.now();
-    state.sessionHistory.push(newSessionId);
-    state.retryScheduled = false;
-    await saveState(state);
-    await scheduleWatchdog(state.rootSessionId, newSessionId, state.timeoutMs);
-
-    log.info(`[run-recovery] Retry dispatched root=${state.rootSessionId} attempt=${state.retriesUsed}/${state.maxRetries} newSession=${newSessionId}`);
+    newSessionId = started.sessionId;
   } catch (err) {
     const errorMsg = errMsg(err);
     await failRetryRow(errorMsg);
+    if (!(await stillToRetry(state))) return;
     if (state.retriesUsed >= state.maxRetries) {
       await markExhausted(state, `retry dispatch exception: ${errorMsg}`);
       return;
@@ -701,11 +881,29 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
     state.retryScheduled = true;
     state.lastError = `retry dispatch exception: ${errorMsg}`;
     await saveState(state);
-    await scheduleDispatch(state.rootSessionId, state.lastError, state.retryBackoffMs * state.retriesUsed);
+    await scheduleDispatch(state, state.lastError, state.retryBackoffMs * state.retriesUsed);
+    return;
   }
-}
 
-const QUEUED_RECHECK_MS = 60_000;
+  let ended = false;
+  await recordStarted(async () => {
+    ended = !(await stillRunning(rootSessionId));
+    if (ended) return;
+    state.activeSessionId = newSessionId;
+    state.lastHeartbeatAt = Date.now();
+    if (!state.sessionHistory.includes(newSessionId)) state.sessionHistory.push(newSessionId);
+    state.retryScheduled = false;
+    state.retryForSilence = false;
+    await saveState(state);
+  });
+  if (ended) {
+    await cancelRun(newSessionId, state.dispatchPayload.userId);
+    log.info(`[run-recovery] root=${rootSessionId} ended while its retry started — retry ${newSessionId} cancelled`);
+    return;
+  }
+  await recordStarted(() => scheduleWatchdog(rootSessionId, newSessionId, state.timeoutMs));
+  log.info(`[run-recovery] Retry dispatched root=${rootSessionId} attempt=${state.retriesUsed}/${state.maxRetries} newSession=${newSessionId}`);
+}
 
 /** A recovery job acts as its run: the run's person in its org, or the agent for its own run. */
 async function recoveryPrincipal(state: RunRecoveryState): Promise<Principal | null> {
@@ -714,18 +912,23 @@ async function recoveryPrincipal(state: RunRecoveryState): Promise<Principal | n
   return isAgentRunUser(userId) ? agentPrincipal(orgId, agentSlug, state.activeSessionId) : userPrincipal(userId, orgId);
 }
 
-async function processRecoveryJob(job: Job<RunRecoveryJobData>): Promise<void> {
+async function processRecoveryJob(job: Job<RunRecoveryJobData>, token?: string): Promise<void> {
   const state = await loadState(job.data.rootSessionId);
   const principal = state ? await recoveryPrincipal(state) : null;
-  if (!principal) return processRecoveryJobAs(job);
-  return runAs(principal, () => processRecoveryJobAs(job));
+  const running: RunningJob = { jobId: job.id };
+  await runningJob.run(running, () => (principal ? runAs(principal, () => processRecoveryJobAs(job)) : processRecoveryJobAs(job)));
+  running.jobId = undefined;
+  if (!running.again) return;
+  await job.updateData(running.again.data);
+  await job.moveToDelayed(Date.now() + running.again.delayMs, token);
+  throw new DelayedError();
 }
 
 async function processRecoveryJobAs(job: Job<RunRecoveryJobData>): Promise<void> {
   const data = job.data;
 
   if (data.type === "dispatch") {
-    await dispatchRetry(data.rootSessionId, data.reason);
+    await dispatchRetry(data.rootSessionId, data.reason, data.retriesUsed);
     return;
   }
 
@@ -742,21 +945,30 @@ async function processRecoveryJobAs(job: Job<RunRecoveryJobData>): Promise<void>
 
   if (await isRunWaitingInQueue(state.activeSessionId).catch(() => false)) {
     log.info(`[run-recovery] root=${state.rootSessionId} session=${state.activeSessionId} is still waiting in the run queue — not retrying`);
-    await scheduleWatchdog(state.rootSessionId, state.activeSessionId, QUEUED_RECHECK_MS);
+    // Its silence counts from when it leaves the queue.
+    await touchRunRecovery(state.activeSessionId);
+    await scheduleWatchdog(state.rootSessionId, state.activeSessionId, state.timeoutMs);
     return;
   }
 
-  if (state.retriesUsed >= state.maxRetries) {
+  if (state.retriesUsed >= state.maxRetries && !(await finishedRun(state))) {
     await markExhausted(state, "no heartbeat before timeout");
     return;
   }
 
-  if (state.retryScheduled) return;
+  if (!(await stillRunning(state.rootSessionId))) return;
+
+  if (state.retryScheduled) {
+    // Ignored when the retry is there; put back when it was lost (a restart between the two writes).
+    await scheduleDispatch(state, state.lastError ?? "no heartbeat before timeout", state.retryBackoffMs);
+    return;
+  }
 
   state.retryScheduled = true;
+  state.retryForSilence = true;
   state.lastError = "no heartbeat before timeout";
   await saveState(state);
-  await scheduleDispatch(state.rootSessionId, "no heartbeat before timeout", state.retryBackoffMs * (state.retriesUsed + 1));
+  await scheduleDispatch(state, "no heartbeat before timeout", state.retryBackoffMs * (state.retriesUsed + 1));
 }
 
 /**
@@ -824,23 +1036,26 @@ async function rearmRunningRecoveries(): Promise<void> {
         const state = await loadState(rootSessionId);
         if (!state || state.status !== "running") continue;
         running++;
+        const age = Date.now() - state.lastHeartbeatAt;
         // Strongest guard: if the run actually FINISHED (result marker in GCS)
-        // but its completion callback was lost, mark it completed — never
-        // re-arm/re-dispatch finished work. This is the direct fix for the
-        // boot re-arm resurrecting completed runs (2026-06-11).
-        if (await runAlreadyCompleted(recoveryIdempotencyKey(state))) {
-          state.status = "completed";
-          state.retryScheduled = false;
-          await saveState(state);
-          await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
-          expired++;
+        // but its completion callback was lost, never re-dispatch it: its result
+        // is delivered (deliverFinished), or, when that is long ago, it is only
+        // marked completed. This is the direct fix for the boot re-arm
+        // resurrecting completed runs (2026-06-11).
+        if (await finishedRun(state)) {
+          if (age > MAX_REARM_AGE_MS) {
+            await markCompleted(state);
+            expired++;
+          } else {
+            await scheduleDispatch(state, state.lastError ?? "no heartbeat before timeout", 1_000);
+            rearmed++;
+          }
           continue;
         }
         // Guard against resurrecting a state that's been `running` far too long
         // (its completion ack was lost). Re-dispatching it re-runs a finished
         // task. Mark it exhausted so it can never re-fire on this or any future
         // restart.
-        const age = Date.now() - state.lastHeartbeatAt;
         if (age > MAX_REARM_AGE_MS) {
           state.status = "exhausted";
           state.retryScheduled = false;
@@ -954,6 +1169,13 @@ export async function touchRunRecovery(sessionId: string): Promise<void> {
 
 export type RunRecoveryCallbackDisposition = "untracked" | "active_initial" | "active_continuation" | "stale";
 
+/** Another attempt's result is this run's, or was; when recovery gave up there is no other, and a late one still counts. */
+export async function isReplacedRun(sessionId: string): Promise<boolean> {
+  const rootSessionId = await getRecoveryRootSessionId(sessionId);
+  const state = rootSessionId ? await loadState(rootSessionId) : null;
+  return !!state && state.status !== "exhausted" && (state.status === "completed" || state.activeSessionId !== sessionId);
+}
+
 /** Classify callback ownership without mutating recovery state. */
 export async function classifyRunRecoveryCallback(sessionId: string): Promise<RunRecoveryCallbackDisposition> {
   const rootSessionId = await getRecoveryRootSessionId(sessionId);
@@ -997,8 +1219,12 @@ export async function handleRunCompletion(sessionId: string, status: "completed"
     state.lastHeartbeatAt = Date.now();
     await saveState(state);
     await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
+    await endRows(state, "replaced by a retry", sessionId);
     return { retried: false, exhausted: false, rootSessionId, retriesUsed: state.retriesUsed, maxRetries: state.maxRetries };
   }
+
+  // The run has ended: the retry is for that now.
+  state.retryForSilence = false;
 
   if (state.status !== "running") {
     return { retried: false, exhausted: state.status === "exhausted", rootSessionId, retriesUsed: state.retriesUsed, maxRetries: state.maxRetries };
@@ -1084,7 +1310,7 @@ export async function handleRunCompletion(sessionId: string, status: "completed"
   if (!state.retryScheduled) {
     state.retryScheduled = true;
     await saveState(state);
-    await scheduleDispatch(state.rootSessionId, error ?? "run failed", state.retryBackoffMs * (state.retriesUsed + 1));
+    await scheduleDispatch(state, error ?? "run failed", state.retryBackoffMs * (state.retriesUsed + 1));
   } else {
     await saveState(state);
   }
