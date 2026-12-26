@@ -19,7 +19,10 @@ const service = vi.hoisted(() => ({
   openArtifactAppAgentRun: vi.fn(),
   cancelArtifactAppAgentRun: vi.fn(),
 }));
-vi.mock('../../../services/claw/artifactAppAgentsService', () => service);
+vi.mock('../../../services/claw/artifactAppAgentsService', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  ...service,
+}));
 type Live = { onEvent: (name: string, data: Record<string, unknown>) => void };
 const live = vi.hoisted(() => ({ consume: vi.fn() }));
 vi.mock('../../../services/XyneAI/liveConversationStream', () => ({
@@ -27,11 +30,13 @@ vi.mock('../../../services/XyneAI/liveConversationStream', () => ({
 }));
 
 const { useArtifactAgentBridge } = await import('./useArtifactAgentBridge');
+const { RunMismatchError } = await import('../../../services/claw/artifactAppAgentsService');
 
 const RUN = { id: 'run-1', conversationId: 'app_x', agentSlug: 'helper', status: 'completed' };
 let posted: Array<Record<string, unknown>>;
 let needs: Array<ArtifactApprovalNeed | null>;
 let say: (message: Record<string, unknown>) => void;
+let approvalRef: { current: ((need: ArtifactApprovalNeed | null) => void) | null };
 
 beforeEach(() => {
   posted = [];
@@ -52,9 +57,9 @@ beforeEach(() => {
   service.listArtifactAppAgents.mockResolvedValue({ agents: [], declared: [] });
   service.openArtifactAppAgentRun.mockResolvedValue({
     run: { ...RUN, output: 'The answer', error: null },
-    sealed: false,
   });
   live.consume.mockReturnValue(new Promise(() => undefined));
+  approvalRef = { current: need => void needs.push(need) };
   // eslint-disable-next-line react-hooks/rules-of-hooks -- `react` is the stub above
   useArtifactAgentBridge({
     appId: 'app-1',
@@ -62,7 +67,7 @@ beforeEach(() => {
     previewRef: {
       current: { getClient: () => ({ iframe: { contentWindow: app } }) },
     } as unknown as MutableRefObject<PreviewClientRef | null>,
-    approvalRef: { current: need => void needs.push(need) },
+    approvalRef,
   });
 });
 afterEach(() => {
@@ -72,13 +77,29 @@ afterEach(() => {
 
 const events = (kind: string): Array<Record<string, unknown>> =>
   posted.filter(m => m['type'] === 'agent-event' && m['kind'] === kind);
+/** The run as the app last got it whole. */
+const shown = (runKey = 'k'): unknown =>
+  posted.filter(m => m['type'] === 'agent-state' && m['runKey'] === runKey).at(-1)?.['run'];
 const ask = { type: 'agent-run', runKey: 'k', prompt: 'summarise' };
+const attach = { type: 'agent-attach', runKey: 'k' };
+const unapproved = new HttpError(403, 'device-not-approved');
+/** The live stream the bridge opened last. */
+const stream = (): Live => live.consume.mock.calls.at(-1)![0] as Live;
+const started = (n = 1): Promise<void> =>
+  vi.waitFor(() => expect(events('accepted')).toHaveLength(n));
+const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 20));
+
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>(done => (resolve = done));
+  return { promise, resolve };
+}
 
 describe('useArtifactAgentBridge', () => {
   it('streams the opened chunks to the app, then the answer opened for this browser', async () => {
     say(ask);
-    await vi.waitFor(() => expect(live.consume).toHaveBeenCalled());
-    const { onEvent } = live.consume.mock.calls[0]![0] as Live;
+    await started();
+    const { onEvent } = stream();
     onEvent('delta', {
       chunks: [
         { type: 'reasoning', delta: 'hm' },
@@ -88,30 +109,129 @@ describe('useArtifactAgentBridge', () => {
     });
     expect(events('delta')).toMatchObject([{ text: 'The ans' }]);
     expect(events('reasoning')).toMatchObject([{ text: 'hm' }]);
+    onEvent('snapshot', { partial: { content: '' } });
+    expect(shown()).toMatchObject({ status: 'running', output: 'The ans', reasoning: 'hm' });
     onEvent('done', {});
-    await vi.waitFor(() => expect(events('done')).toMatchObject([{ text: 'The answer' }]));
-    expect(service.openArtifactAppAgentRun).toHaveBeenCalledWith(RUN);
+    await vi.waitFor(() =>
+      expect(shown()).toMatchObject({ status: 'completed', output: 'The answer', error: null }),
+    );
+    expect(service.openArtifactAppAgentRun).toHaveBeenCalledWith({ appId: 'app-1', key: 'k' }, RUN);
+  });
+
+  it('gives an empty answer as empty, whatever streamed in before it', async () => {
+    service.openArtifactAppAgentRun.mockResolvedValue({ run: { ...RUN, output: '', error: null } });
+    say(ask);
+    await started();
+    stream().onEvent('delta', { chunks: [{ type: 'text', delta: 'The ans' }] });
+    stream().onEvent('done', {});
+    await vi.waitFor(() => expect(shown()).toMatchObject({ status: 'completed', output: '' }));
+  });
+
+  it('never gives streamed text as an answer it cannot open; opens it once approved', async () => {
+    service.openArtifactAppAgentRun.mockResolvedValueOnce({
+      run: { ...RUN, output: null, error: null },
+      sealed: 'unapproved',
+    });
+    say(ask);
+    await started();
+    stream().onEvent('delta', { chunks: [{ type: 'text', delta: 'The ans' }] });
+    stream().onEvent('done', {});
+    await vi.waitFor(() => expect(needs.at(-1)).toMatchObject({ kind: 'unapproved' }));
+    expect(shown()).toMatchObject({
+      status: 'failed',
+      output: '',
+      error: expect.stringContaining('needs your approval') as string,
+    });
+    await needs.at(-1)!.go();
+    expect(shown()).toMatchObject({ status: 'completed', output: 'The answer', error: null });
+    expect(needs.at(-1)).toBeNull();
+  });
+
+  it('offers to try again, not to approve, when the answer or its row cannot be loaded', async () => {
+    say(ask);
+    await started();
+    service.openArtifactAppAgentRun.mockResolvedValueOnce({
+      run: { ...RUN, output: null, error: null },
+      sealed: 'unavailable',
+    });
+    stream().onEvent('done', {});
+    await vi.waitFor(() => expect(needs.at(-1)).toMatchObject({ kind: 'unavailable' }));
+    service.getArtifactAppAgentRun.mockRejectedValueOnce(new Error('offline'));
+    await needs.at(-1)!.go();
+    expect(needs.at(-1)).toMatchObject({ kind: 'unavailable' });
+    expect(shown()).toMatchObject({ status: 'failed', output: '' });
+    await needs.at(-1)!.go();
+    expect(shown()).toMatchObject({ status: 'completed', output: 'The answer' });
   });
 
   it('asks the host to approve this browser when it cannot sign, then sends the same prompt', async () => {
-    for (const refusal of [
-      new HttpError(403, 'device-not-approved'),
-      new Error('approval-required'),
-    ]) {
+    for (const refusal of [unapproved, new Error('approval-required')]) {
       needs = [];
       service.startArtifactAppAgentRun.mockReset().mockRejectedValueOnce(refusal);
       service.startArtifactAppAgentRun.mockResolvedValue({ run: RUN });
       say(ask);
       await vi.waitFor(() => expect(needs.at(-1)).toMatchObject({ kind: 'send' }));
       expect(events('error').at(-1)!['error']).toContain('needs your approval');
-      const need = needs.at(-1) as Extract<ArtifactApprovalNeed, { kind: 'send' }>;
-      await need.send();
+      await needs.at(-1)!.go();
       expect(needs.at(-1)).toBeNull();
       expect(service.startArtifactAppAgentRun).toHaveBeenCalledTimes(2);
       const [first, second] = service.startArtifactAppAgentRun.mock.calls;
       expect(second).toEqual(first);
       expect(events('accepted').at(-1)).toMatchObject({ runId: 'run-1' });
+      stream().onEvent('done', {});
+      await vi.waitFor(() => expect(shown()).toMatchObject({ status: 'completed' }));
     }
+  });
+
+  it('sends nothing when the approval ends after the app closed or the card was dismissed', async () => {
+    service.startArtifactAppAgentRun.mockRejectedValue(unapproved);
+    for (const leave of [(): void => needs.at(-1)!.dismiss(), (): void => effect.cleanup!()]) {
+      service.startArtifactAppAgentRun.mockClear();
+      say(ask);
+      await vi.waitFor(() => expect(needs.at(-1)).toMatchObject({ kind: 'send' }));
+      const { go } = needs.at(-1)!;
+      leave();
+      expect(needs.at(-1)).toBeNull();
+      await go();
+      expect(service.startArtifactAppAgentRun).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('keeps what waits for each key, a send first, and sends them all once approved', async () => {
+    service.startArtifactAppAgentRun.mockRejectedValue(unapproved);
+    say(ask);
+    say({ ...ask, runKey: 'j', prompt: 'other' });
+    await vi.waitFor(() => expect(events('error')).toHaveLength(2));
+    service.listArtifactAppAgentRuns.mockResolvedValue({ runs: [RUN] });
+    service.openArtifactAppAgentRun.mockResolvedValue({
+      run: { ...RUN, output: null, error: null },
+      sealed: 'unapproved',
+    });
+    say({ ...attach, runKey: 'old' });
+    // The key that waits to send isn't given its older run.
+    say(attach);
+    await settle();
+    expect(shown()).toMatchObject({ status: 'failed', runId: null });
+    expect(needs.at(-1)).toMatchObject({ kind: 'send' });
+
+    service.startArtifactAppAgentRun.mockClear().mockResolvedValue({ run: RUN });
+    needs = [];
+    say(ask);
+    await started();
+    expect(needs).toMatchObject([{ kind: 'send' }]);
+    await needs.at(-1)!.go();
+    expect(service.startArtifactAppAgentRun.mock.calls.map(([sent]) => sent as object)).toEqual([
+      { appId: 'app-1', key: 'k', prompt: 'summarise' },
+      { appId: 'app-1', key: 'j', prompt: 'other' },
+    ]);
+  });
+
+  it('tells an app without a card where to approve', async () => {
+    approvalRef.current = null;
+    service.startArtifactAppAgentRun.mockRejectedValue(unapproved);
+    say(ask);
+    await vi.waitFor(() => expect(events('error')).toHaveLength(1));
+    expect(events('error')[0]!['error']).toContain('Open Ask AI to approve it.');
   });
 
   it('shows any other failure to the app only', async () => {
@@ -123,33 +243,135 @@ describe('useArtifactAgentBridge', () => {
     expect(needs).toEqual([null]);
   });
 
-  it('restores a finished run on attach, and says when this browser cannot open its answer', async () => {
-    service.listArtifactAppAgentRuns.mockResolvedValue({ runs: [RUN] });
-    say({ type: 'agent-attach', runKey: 'k' });
-    await vi.waitFor(() => expect(posted).toMatchObject([{ run: { output: 'The answer' } }]));
-    expect(needs).toEqual([]);
-    service.openArtifactAppAgentRun.mockResolvedValue({
-      run: { ...RUN, output: null, error: null },
-      sealed: true,
-    });
-    say({ type: 'agent-attach', runKey: 'other' });
-    await vi.waitFor(() => expect(needs).toEqual([{ kind: 'read' }]));
+  it('starts one run per key at a time, and a second click leaves the first as it is', async () => {
+    const accepted = deferred<unknown>();
+    service.startArtifactAppAgentRun.mockReturnValue(accepted.promise);
+    say(ask);
+    say(ask);
+    expect(shown()).toMatchObject({ status: 'starting' });
+    accepted.resolve({ run: RUN });
+    await started();
+    say(ask);
+    expect(shown()).toMatchObject({ status: 'running', runId: 'run-1' });
+    expect(service.startArtifactAppAgentRun).toHaveBeenCalledTimes(1);
+    expect(events('error')).toEqual([]);
   });
 
-  it('keeps a run started while an older answer was still being opened', async () => {
-    let opened: (value: unknown) => void = () => undefined;
-    service.openArtifactAppAgentRun.mockReturnValue(new Promise(resolve => (opened = resolve)));
-    service.listArtifactAppAgentRuns.mockResolvedValue({ runs: [{ ...RUN, id: 'old' }] });
-    say({ type: 'agent-attach', runKey: 'k' });
-    await vi.waitFor(() => expect(service.openArtifactAppAgentRun).toHaveBeenCalled());
+  it('restores a finished run on attach', async () => {
+    service.listArtifactAppAgentRuns.mockResolvedValue({ runs: [RUN] });
+    say(attach);
+    await vi.waitFor(() => expect(shown()).toMatchObject({ output: 'The answer' }));
+    expect(live.consume).not.toHaveBeenCalled();
+  });
+
+  it('keeps a run started at any step of an attach', async () => {
+    const old = { ...RUN, id: 'old' };
+    const steps = {
+      listArtifactAppAgents: { agents: [], declared: [] },
+      listArtifactAppAgentRuns: { runs: [old] },
+      openArtifactAppAgentRun: { run: { ...old, output: 'Old answer', error: null } },
+    };
+    service.listArtifactAppAgentRuns.mockResolvedValue({ runs: [old] });
+    let n = 0;
+    for (const [step, value] of Object.entries(steps)) {
+      const runKey = `k${(n += 1)}`;
+      const waiting = deferred<unknown>();
+      const mock = service[step as keyof typeof steps];
+      mock.mockClear().mockReturnValueOnce(waiting.promise);
+      say({ ...attach, runKey });
+      await vi.waitFor(() => expect(mock).toHaveBeenCalled());
+      say({ ...ask, runKey });
+      await started(n);
+      waiting.resolve(value);
+      await settle();
+      expect(shown(runKey)).toMatchObject({ runId: 'run-1', status: 'running', output: '' });
+    }
+  });
+
+  it('does not show an earlier answer in the run started after it', async () => {
     say(ask);
-    await vi.waitFor(() => expect(events('accepted')).toHaveLength(1));
-    opened({ run: { ...RUN, id: 'old', output: 'Old answer' }, sealed: false });
+    await started();
+    const first = stream();
+    const opening = deferred<unknown>();
+    service.openArtifactAppAgentRun.mockReturnValueOnce(opening.promise);
+    first.onEvent('done', {});
+    await vi.waitFor(() => expect(service.openArtifactAppAgentRun).toHaveBeenCalled());
+    // The answer is opened by another attach first; then the next run starts.
+    service.openArtifactAppAgentRun.mockResolvedValue({
+      run: { ...RUN, output: 'The answer', error: null },
+    });
+    first.onEvent('done', {});
+    await vi.waitFor(() => expect(shown()).toMatchObject({ status: 'completed' }));
+    service.startArtifactAppAgentRun.mockResolvedValue({ run: { ...RUN, id: 'run-2' } });
+    say(ask);
+    first.onEvent('delta', { chunks: [{ type: 'text', delta: 'late' }] });
+    first.onEvent('done', {});
+    opening.resolve({ run: { ...RUN, output: 'The answer', error: null } });
+    await started(2);
+    await settle();
+    expect(events('delta')).toEqual([]);
+    say(attach);
     await vi.waitFor(() =>
-      expect(posted.at(-1)).toMatchObject({
-        type: 'agent-state',
-        run: { runId: 'run-1', status: 'running', output: '' },
-      }),
+      expect(shown()).toMatchObject({ runId: 'run-2', status: 'running', output: '' }),
     );
+  });
+
+  it('cancels a run stopped while it was starting, also when the app closed meanwhile', async () => {
+    service.cancelArtifactAppAgentRun.mockResolvedValue({ status: 'cancelled' });
+    for (const leave of [(): void => undefined, (): void => effect.cleanup!()]) {
+      service.cancelArtifactAppAgentRun.mockClear();
+      const accepted = deferred<unknown>();
+      service.startArtifactAppAgentRun.mockReturnValueOnce(accepted.promise);
+      say(ask);
+      say({ type: 'agent-cancel', runKey: 'k' });
+      leave();
+      expect(service.cancelArtifactAppAgentRun).not.toHaveBeenCalled();
+      accepted.resolve({ run: { ...RUN, id: 'run-3' } });
+      await vi.waitFor(() =>
+        expect(service.cancelArtifactAppAgentRun.mock.calls).toEqual([['run-3']]),
+      );
+      await settle();
+    }
+  });
+
+  it('finishes a run that ended before the live stream was joined', async () => {
+    say(ask);
+    await started();
+    vi.useFakeTimers();
+    try {
+      stream().onEvent('snapshot', {});
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(shown()).toMatchObject({ status: 'completed', output: 'The answer' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps waiting when the stream ends while the row still says running', async () => {
+    service.getArtifactAppAgentRun.mockResolvedValueOnce({ run: { ...RUN, status: 'running' } });
+    say(ask);
+    await started();
+    vi.useFakeTimers();
+    try {
+      stream().onEvent('done', {});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(shown()).toMatchObject({ status: 'running' });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(shown()).toMatchObject({ status: 'completed', output: 'The answer' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says why when the listed run isn't this app's, and shows none of it", async () => {
+    service.listArtifactAppAgentRuns.mockResolvedValue({ runs: [RUN] });
+    service.openArtifactAppAgentRun.mockRejectedValue(new RunMismatchError());
+    say(attach);
+    await vi.waitFor(() =>
+      expect(events('error')).toMatchObject([
+        { error: expect.stringContaining("doesn't match this app") as string },
+      ]),
+    );
+    expect(live.consume).not.toHaveBeenCalled();
   });
 });

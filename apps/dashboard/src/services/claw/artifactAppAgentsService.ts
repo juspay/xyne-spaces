@@ -21,8 +21,9 @@ import {
   prepareChatTurn,
   type TaskIntake,
 } from '../../../../../packages/xyne-claw-shared/browser/device';
+import { HttpError } from '../../../../../packages/xyne-claw-shared/browser/util';
 import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
-import { CLAW_API_BASE, clawRequest, openClawRunText } from './clawRequest';
+import { CLAW_API_BASE, clawRequest, openClawRunTextOrThrow } from './clawRequest';
 
 const BASE = '/api/v1/artifact-app-agents';
 
@@ -67,6 +68,32 @@ export interface ArtifactAppRef {
   attachmentId?: string | undefined;
 }
 
+/** claw-auth named a run that isn't this app's: nothing is signed for it, and none of it is opened. */
+export class RunMismatchError extends Error {
+  constructor() {
+    super("This agent run doesn't match this app, so it was stopped here. Reload and try again.");
+    this.name = 'RunMismatchError';
+  }
+}
+
+/**
+ * Checks the conversation claw-auth names is this app's thread `key` (its artifact-app-agents.ts
+ * conversationIdFor: `app_<app>_<viewer hash>_<key>`), and the agent the one asked for, if any.
+ */
+function checkRun(
+  target: ArtifactAppRef & { key?: string | undefined; agentSlug?: string | undefined },
+  named: { conversationId: string; agentSlug: string },
+): void {
+  const start = `app_${target.appId ?? target.attachmentId}_`;
+  const end = `_${target.key ?? 'default'}`;
+  const { conversationId, agentSlug } = named;
+  const ours =
+    conversationId.startsWith(start) &&
+    conversationId.endsWith(end) &&
+    /^[0-9a-f]{12}$/.test(conversationId.slice(start.length, -end.length));
+  if (!ours || (target.agentSlug && target.agentSlug !== agentSlug)) throw new RunMismatchError();
+}
+
 function refQuery(ref: ArtifactAppRef): string {
   const params = new URLSearchParams();
   if (ref.appId) params.set('appId', ref.appId);
@@ -96,7 +123,7 @@ const MAX_PROMPT_CHARS = 8000;
  * the agent keeps its context across turns. Only one run per key may be in
  * flight; a second returns 409.
  *
- * The app's id, the thread's key and the agent are sent in the open, with the prompt's command
+ * Without `agentSlug`, claw-auth picks the agent. The app's id, the thread's key and the agent are sent in the open, with the prompt's command
  * (`/design`) if it has one. Rejects with the device client's HttpError when this browser isn't
  * approved for Claw: nothing of the prompt was sent then.
  */
@@ -120,6 +147,7 @@ export async function startArtifactAppAgentRun(
   const run = await clawRequest<{ conversationId: string; agentSlug: string; intake: TaskIntake }>(
     `${BASE}/intake?${target.toString()}`,
   );
+  checkRun(input, run);
   const transit = await transitHeaders();
   const transitKey = transit['x-claw-transit-key'];
   if (!transitKey) throw new Error("This browser can't use encryption, which agent runs need.");
@@ -131,7 +159,7 @@ export async function startArtifactAppAgentRun(
     transitKey,
     intake: run.intake,
   });
-  return clawRequest(`${BASE}/runs`, {
+  const started = await clawRequest<{ run: ArtifactAppAgentRun }>(`${BASE}/runs`, {
     method: 'POST',
     headers: { ...transit, ...turn.headers },
     body: JSON.stringify({
@@ -142,6 +170,8 @@ export async function startArtifactAppAgentRun(
       ...(turn.command ? { command: turn.command } : {}),
     }),
   });
+  checkRun({ ...ref, key, agentSlug: run.agentSlug }, started.run);
+  return started;
 }
 
 /**
@@ -162,22 +192,36 @@ export async function getArtifactAppAgentRun(runId: string): Promise<{ run: Arti
 }
 
 /**
- * A run as the app gets it: its answer and tool calls opened for this browser, the answer's
- * citations checked. `sealed` when this browser couldn't open the answer (`output` is null then).
+ * Why an answer stays sealed here: this browser needs approving, claw couldn't be reached (try
+ * again), or the text can't be opened in this browser at all.
+ */
+export type SealedBecause = 'unapproved' | 'unavailable' | 'unopenable';
+
+/**
+ * A run of `app`'s thread as the app gets it: its answer and tool calls opened for this browser,
+ * the answer's citations checked. `sealed` says why the answer couldn't be opened (`output` is
+ * null then).
  */
 export async function openArtifactAppAgentRun(
+  app: ArtifactAppRef & { key: string },
   listed: ArtifactAppAgentRun,
-): Promise<{ run: ArtifactAppAgentRun; sealed: boolean }> {
-  const run = await openClawRunText(listed.agentSlug, listed.conversationId, listed);
-  if (run.output === null) return { run, sealed: false };
-  if (hasAnyMarker(run.output)) return { run: { ...run, output: null }, sealed: true };
+): Promise<{ run: ArtifactAppAgentRun; sealed?: SealedBecause }> {
+  checkRun(app, listed);
+  let run = listed;
+  let sealed: SealedBecause = 'unopenable';
+  try {
+    run = await openClawRunTextOrThrow(listed.agentSlug, listed.conversationId, listed);
+  } catch (err) {
+    // No approved device here, or Claw refused the one there is.
+    const refused = err instanceof HttpError && err.status === 403;
+    sealed = refused ? 'unapproved' : 'unavailable';
+  }
+  if (run.output === null) return { run };
+  if (hasAnyMarker(run.output)) return { run: { ...run, output: null }, sealed };
   const cards = Array.isArray(run.toolInvocations)
     ? (run.toolInvocations as Array<{ result?: unknown }>)
     : [];
-  return {
-    run: { ...run, output: checkCitations(run.output, cards, run.citationTokens) },
-    sealed: false,
-  };
+  return { run: { ...run, output: checkCitations(run.output, cards, run.citationTokens) } };
 }
 
 export async function cancelArtifactAppAgentRun(runId: string): Promise<{ status: string }> {

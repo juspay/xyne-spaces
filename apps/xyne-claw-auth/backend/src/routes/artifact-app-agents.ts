@@ -142,6 +142,15 @@ async function overQuota(userId: string): Promise<boolean> {
   }
 }
 
+/** Gives the slot back for a start refused before any run: approving the browser and sending again costs one. */
+async function returnQuota(userId: string): Promise<void> {
+  try {
+    await redisService.getConnection().decr(`artifact-app-agents:rate:${userId}`);
+  } catch (err) {
+    log.warn(`rate limit not returned for ${userId}: ${errMsg(err)}`);
+  }
+}
+
 interface AppContext {
   /** Identifies the app in the conversation id and in run attribution. */
   ownerKey: string;
@@ -472,18 +481,21 @@ artifactAppAgentsRouter.post("/runs", guard({ who: ["user"], check: org.member }
     });
   } catch (err) {
     const errorClass = runErrorClass(errMsg(err));
-    await prisma.artifactAppAgentRun
-      .update({ where: { id: row.id }, data: { status: "failed", error: errorClass } })
-      .catch(() => undefined);
     log.error(`dispatch failed appRun=${row.id}: ${errorClass}`);
-    // Refusals the browser acts on: approve it, or send again (a changed intake key, a box not verified).
+    // Refusals the browser acts on: approve it, or send again (a changed intake key, a box not
+    // verified). No run was started, so no row is kept for the app to restore.
     if (err instanceof RunRefused) {
       const message = err.message === RUN_APPROVAL_REQUIRED ? RUN_APPROVAL_REQUIRED : sealedTurnMessage(err.message);
       if (message) {
+        await prisma.artifactAppAgentRun.delete({ where: { id: row.id } }).catch(() => undefined);
+        await returnQuota(requesterId);
         res.status(err.status).json({ success: false, error: message });
         return;
       }
     }
+    await prisma.artifactAppAgentRun
+      .update({ where: { id: row.id }, data: { status: "failed", error: errorClass } })
+      .catch(() => undefined);
     res.status(502).json({ success: false, error: "Could not start the agent." });
   }
 });

@@ -179,7 +179,7 @@ describe("prepareChatTurn", () => {
     expect(commands).not.toHaveBeenCalled();
   });
 
-  it("with the intake given, asks nothing, always seals, and signs for the conversation and agent named", async () => {
+  it("with the intake given, asks nothing, seals, and signs for the conversation and agent named", async () => {
     const fetch = intakeFetch(200);
     const intake = { keyId: "k1", publicKey: intakeKey, org: "o", user: "u", agent: "a" };
     const { headers, sealedTask } = await prepareChatTurn({ clawApiBase: "https://claw.test", slug: "helper", conversationId: "app_x", text: "summarise", transitKey: "key.abc", intake, fetch });

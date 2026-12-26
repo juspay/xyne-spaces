@@ -5,10 +5,12 @@ import {
   listArtifactAppAgentRuns,
   listArtifactAppAgents,
   openArtifactAppAgentRun,
+  RunMismatchError,
   startArtifactAppAgentRun,
   type ArtifactAppAgent,
   type ArtifactAppAgentRun,
   type ArtifactAppRef,
+  type SealedBecause,
 } from '../../../services/claw/artifactAppAgentsService';
 import { consumeConversationLiveStream } from '../../../services/XyneAI/liveConversationStream';
 import { LiveDeltaChunks } from '../../../../../../packages/xyne-claw-shared/browser/transit';
@@ -33,16 +35,47 @@ interface AgentBridgeArgs {
   /** Feature flag only. Authorization is the server's, per the caller's ACLs. */
   canInvokeAgents: boolean;
   previewRef: MutableRefObject<PreviewClientRef | null>;
-  /** Shows, or with null takes away, the host's step for approving this browser (ArtifactApproval).
-   *  A ref, so it never re-renders the sandbox. */
+  /** Shows, or with null takes away, the host's card for what this browser couldn't sign or open
+   *  (ArtifactApproval). A ref, so it never re-renders the sandbox. Null where no card can show. */
   approvalRef: MutableRefObject<((need: ArtifactApprovalNeed | null) => void) | null>;
 }
 
-/**
- * What this browser needs an approval for: a run it couldn't sign (`send` starts it again), or a
- * finished answer it couldn't open.
- */
-export type ArtifactApprovalNeed = { kind: 'send'; send: () => Promise<void> } | { kind: 'read' };
+/** Why a key waits for the viewer: a run this browser couldn't sign, or an answer it couldn't open. */
+type NeedKind = 'send' | SealedBecause;
+
+/** What the card shows, for every key that waits; the first of NEED_ORDER any of them has. */
+export interface ArtifactApprovalNeed {
+  kind: NeedKind;
+  /** Once approved (or to try again): sends and opens everything that waits by then. */
+  go: () => Promise<void>;
+  dismiss: () => void;
+}
+
+const NEED_ORDER: readonly NeedKind[] = ['send', 'unapproved', 'unavailable', 'unopenable'];
+
+/** What the app is told in place of an answer this browser couldn't open. */
+const SEALED_TEXT: Record<SealedBecause, string> = {
+  unapproved: 'The agent has answered, but this device needs your approval to open the answer.',
+  unavailable:
+    'The agent has answered, but the answer could not be loaded. Reopen the app to try again.',
+  unopenable: 'The agent has answered, but the answer cannot be opened on this device.',
+};
+const SEND_TEXT = 'Claw needs your approval on this device before it can run.';
+/** Added where the host shows no card (an overlay). */
+const APPROVE_ELSEWHERE = ' Open Ask AI to approve it.';
+
+type RunView = HostAgentStateMessage['run'];
+const IDLE_RUN: RunView = {
+  runId: null,
+  status: 'idle',
+  output: '',
+  reasoning: '',
+  invocations: [],
+  label: null,
+  error: null,
+};
+const isActive = (status: string): boolean =>
+  status === 'starting' || status === 'pending' || status === 'running';
 
 /** Live-stream event names carrying assistant text, per conversation-bus LiveEvent. */
 type LiveKind = 'snapshot' | 'delta' | 'reasoning' | 'invocation' | 'label' | 'done';
@@ -91,21 +124,21 @@ export function useArtifactAgentBridge({
 
     /** Per run key. A key is one conversation thread. */
     interface KeyState {
-      /** Counts the runs started here, so an older run's late answer doesn't replace a newer run. */
-      started: number;
-      runId: string | null;
+      /**
+       * Moves on when a run is started or a row is adopted. Whatever began before (a watch, a poll,
+       * a read, an open) finds another turn when it comes back, and changes nothing.
+       */
+      turn: number;
+      /** What the app sees. `starting` only while a start is under way. */
+      run: RunView;
       conversationId: string | null;
       agentSlug: string | null;
-      status: HostAgentStateMessage['run']['status'];
-      output: string;
-      reasoning: string;
-      invocations: unknown[];
-      label: string | null;
-      error: string | null;
       /** Aborts the watcher, never the run. */
       watcher: AbortController | null;
-      /** True once the watcher should stop; read by the stream helper. */
-      watchClosed: boolean;
+      /** Stop was asked while the run was starting: it is cancelled once accepted. */
+      stop: boolean;
+      /** What waits for the viewer, and does it (again). */
+      need: { kind: NeedKind; go: () => Promise<void> } | null;
     }
 
     const keys = new Map<string, KeyState>();
@@ -116,23 +149,42 @@ export function useArtifactAgentBridge({
       let state = keys.get(key);
       if (!state) {
         state = {
-          started: 0,
-          runId: null,
+          turn: 0,
+          run: IDLE_RUN,
           conversationId: null,
           agentSlug: null,
-          status: 'idle',
-          output: '',
-          reasoning: '',
-          invocations: [],
-          label: null,
-          error: null,
           watcher: null,
-          watchClosed: true,
+          stop: false,
+          need: null,
         };
         keys.set(key, state);
       }
       return state;
     }
+
+    const isCurrent = (state: KeyState, turn: number): boolean => !cancelled && state.turn === turn;
+    const isFollowing = (state: KeyState, turn: number): boolean =>
+      isCurrent(state, turn) && isActive(state.run.status);
+
+    function setNeed(state: KeyState, need: KeyState['need']): void {
+      state.need = need;
+      const waiting = [...keys.values()].flatMap(k => (k.need ? [k.need.kind] : []));
+      const kind = NEED_ORDER.find(k => waiting.includes(k));
+      approvalRef.current?.(kind ? { kind, go: doWaiting, dismiss: dropWaiting } : null);
+    }
+
+    /** What waits now, not when the card was shown: a dismissed or replaced one is not done. */
+    async function doWaiting(): Promise<void> {
+      await Promise.all([...keys.values()].flatMap(state => (state.need ? [state.need.go()] : [])));
+    }
+
+    function dropWaiting(): void {
+      keys.forEach(state => (state.need = null));
+      approvalRef.current?.(null);
+    }
+
+    const needText = (text: string): string =>
+      approvalRef.current ? text : `${text}${APPROVE_ELSEWHERE}`;
 
     const appWindow = (): Window | null =>
       previewRef.current?.getClient()?.iframe?.contentWindow ?? null;
@@ -148,7 +200,6 @@ export function useArtifactAgentBridge({
     }
 
     function postState(key: string): void {
-      const state = stateFor(key);
       postToApp({
         source: 'xyne-artifact-host',
         v: ARTIFACT_DATA_PROTOCOL_VERSION,
@@ -156,15 +207,7 @@ export function useArtifactAgentBridge({
         runKey: key,
         available: true,
         agents,
-        run: {
-          runId: state.runId,
-          status: state.status,
-          output: state.output,
-          reasoning: state.reasoning,
-          invocations: state.invocations,
-          label: state.label,
-          error: state.error,
-        },
+        run: stateFor(key).run,
       });
     }
 
@@ -183,27 +226,32 @@ export function useArtifactAgentBridge({
 
     /**
      * Adopt a run row into key state, its answer opened for this browser. Used on attach and
-     * after a run finishes. False when the app went away, or a run was started in this key since
-     * `started` was read.
+     * after a run finishes. False when the key moved on since `turn`.
      */
-    async function adopt(
-      state: KeyState,
-      listed: ArtifactAppAgentRun,
-      started: number,
-    ): Promise<boolean> {
-      const { run, sealed } = await openArtifactAppAgentRun(listed);
-      if (cancelled || state.started !== started) return false;
-      if (sealed && !state.output) approvalRef.current?.({ kind: 'read' });
-      state.runId = run.id;
+    async function adopt(key: string, listed: ArtifactAppAgentRun, turn: number): Promise<boolean> {
+      const state = stateFor(key);
+      const { run, sealed } = await openArtifactAppAgentRun({ ...ref, key }, listed);
+      if (!isCurrent(state, turn)) return false;
+      state.turn += 1;
       state.conversationId = run.conversationId;
       state.agentSlug = run.agentSlug;
-      state.status = run.status === 'pending' ? 'starting' : run.status;
-      state.output = run.output ?? '';
-      state.error = run.error;
-      state.label = run.currentToolLabel;
-      state.invocations = capInvocations(
-        Array.isArray(run.toolInvocations) ? (run.toolInvocations as unknown[]) : [],
-      );
+      state.run = {
+        runId: run.id,
+        status: sealed ? 'failed' : run.status === 'pending' ? 'running' : run.status,
+        // Never what streamed in: that can miss a window, and its citations aren't checked.
+        output: run.output ?? '',
+        reasoning: state.run.runId === run.id ? state.run.reasoning : '',
+        invocations: capInvocations(
+          Array.isArray(run.toolInvocations) ? (run.toolInvocations as unknown[]) : [],
+        ),
+        label: run.currentToolLabel,
+        error: sealed
+          ? sealed === 'unapproved'
+            ? needText(SEALED_TEXT[sealed])
+            : SEALED_TEXT[sealed]
+          : run.error,
+      };
+      setNeed(state, sealed ? { kind: sealed, go: () => finalize(key) } : null);
       return true;
     }
 
@@ -219,70 +267,53 @@ export function useArtifactAgentBridge({
       if (!state.conversationId || !state.agentSlug) return;
       state.watcher?.abort();
 
+      const { turn } = state;
       const controller = new AbortController();
       state.watcher = controller;
-      state.watchClosed = false;
 
       void consumeConversationLiveStream({
         conversationId: state.conversationId,
         agentSlug: state.agentSlug,
         signal: controller.signal,
-        isClosed: () => state.watchClosed || cancelled,
+        isClosed: () => controller.signal.aborted || !isFollowing(state, turn),
         onEvent: (name, data) => {
-          if (cancelled) return;
-          handleLiveEvent(key, name as LiveKind, data);
+          if (isFollowing(state, turn)) handleLiveEvent(key, name as LiveKind, data);
         },
-      }).then(end => {
-        if (cancelled || state.watchClosed || state.watcher !== controller) return;
-        // No live stream for this viewer: the run may still be going, so wait
-        // for its row to settle rather than report a half-written answer.
-        if (end === 'unavailable') {
-          void pollUntilSettled(key, controller);
-          return;
-        }
-        // The stream ended without a terminal event (transport died, retries
-        // exhausted). Never leave the app spinning — reconcile against the row,
-        // which the callback has by now written whatever actually happened to.
-        void finalize(key);
+      }).then(() => {
+        // No live stream for this viewer, or it ended without a terminal event: the run may still
+        // be going, so wait for its row to settle rather than report a half-written answer.
+        if (!controller.signal.aborted) void pollUntilSettled(key, turn);
       });
     }
 
     /**
-     * Poll the run's row until it leaves pending/running, then finalize. Stops
-     * when the app goes away or another watch takes over the key; gives up into
-     * finalize after the run-recovery horizon so the app never spins forever.
+     * Poll the run's row until it leaves pending/running, then finalize. Stops when the key moves
+     * on; gives up into finalize after the run-recovery horizon so the app never spins forever.
      */
-    async function pollUntilSettled(key: string, controller: AbortController): Promise<void> {
+    async function pollUntilSettled(key: string, turn: number): Promise<void> {
       const state = stateFor(key);
-      const runId = state.runId;
-      if (!runId) {
-        void finalize(key);
-        return;
-      }
-      const watching = (): boolean =>
-        !cancelled && state.watcher === controller && !state.watchClosed && state.runId === runId;
+      const { runId } = state.run;
+      if (!runId) return;
       const outcome = await pollRunUntilSettled({
-        status: async () => (await getArtifactAppAgentRun(runId)).run.status,
-        watching,
+        status: async (): Promise<string> => (await getArtifactAppAgentRun(runId)).run.status,
+        watching: () => isFollowing(state, turn),
       });
-      if (outcome !== 'stopped') void finalize(key);
+      if (outcome !== 'stopped') void finalize(key, outcome === 'gave-up');
     }
 
     function handleLiveEvent(key: string, name: LiveKind, data: Record<string, unknown>): void {
       const state = stateFor(key);
 
       if (name === 'snapshot') {
-        const partial = data['partial'] as { content?: string; reasoning?: string } | undefined;
-        if (partial) {
-          // Sent again on every reconnect, without text: what already streamed in stays.
-          state.output = partial.content || state.output;
-          state.reasoning = partial.reasoning || state.reasoning;
-        }
+        // Sent on every reconnect, without text: what already streamed in stays. `partial` is there
+        // while a turn is going; without it the run finished before this watch, and no `done` follows.
+        if (!data['partial']) void pollUntilSettled(key, state.turn);
         const inProgress = Array.isArray(data['inProgress'])
           ? (data['inProgress'] as unknown[])
           : [];
-        if (inProgress.length) state.invocations = capInvocations(inProgress);
-        state.status = 'running';
+        if (inProgress.length) {
+          state.run = { ...state.run, invocations: capInvocations(inProgress) };
+        }
         postState(key);
         return;
       }
@@ -295,11 +326,11 @@ export function useArtifactAgentBridge({
         const text = joined('text');
         const reasoning = joined('reasoning');
         if (text) {
-          state.output += text;
+          state.run = { ...state.run, output: state.run.output + text };
           postEvent(key, { kind: 'delta', text });
         }
         if (reasoning) {
-          state.reasoning += reasoning;
+          state.run = { ...state.run, reasoning: state.run.reasoning + reasoning };
           postEvent(key, { kind: 'reasoning', text: reasoning });
         }
         return;
@@ -307,24 +338,21 @@ export function useArtifactAgentBridge({
 
       if (name === 'label') {
         const label = typeof data['toolLabel'] === 'string' ? data['toolLabel'] : null;
-        state.label = label;
+        state.run = { ...state.run, label };
         postEvent(key, { kind: 'label', ...(label ? { label } : {}) });
         return;
       }
 
       if (name === 'invocation') {
-        if (state.invocations.length >= MAX_AGENT_INVOCATIONS) return;
+        if (state.run.invocations.length >= MAX_AGENT_INVOCATIONS) return;
         const one = capInvocations([data['toolInvocation']]);
         if (one.length === 0) return;
-        state.invocations = [...state.invocations, one[0]];
+        state.run = { ...state.run, invocations: [...state.run.invocations, one[0]] };
         postEvent(key, { kind: 'invocation', invocation: one[0] });
         return;
       }
 
-      if (name === 'done') {
-        state.watchClosed = true;
-        void finalize(key);
-      }
+      if (name === 'done') void finalize(key);
     }
 
     /**
@@ -334,36 +362,47 @@ export function useArtifactAgentBridge({
      * missing a window if the stream reconnected — so the answer always comes
      * from the run row, never from what we happened to receive.
      */
-    async function finalize(key: string): Promise<void> {
+    async function finalize(key: string, gaveUp = false): Promise<void> {
       const state = stateFor(key);
-      state.watchClosed = true;
-      if (!state.runId) return;
-      const { started } = state;
+      state.watcher?.abort();
+      const { turn } = state;
+      const { runId } = state.run;
+      if (!runId) return;
       try {
-        const { run } = await getArtifactAppAgentRun(state.runId);
-        if (cancelled) return;
-        const streamed = state.output;
-        if (!(await adopt(state, run, started))) return;
-        state.output = state.output || streamed;
-        postEvent(key, {
-          kind: 'done',
-          status: run.status,
-          text: state.output,
-          ...(run.error ? { error: run.error } : {}),
-        });
-        // Followed by full state, so invocations and labels settle too.
-        postState(key);
-      } catch {
-        if (cancelled) return;
-        postEvent(key, {
-          kind: 'error',
-          error: 'Lost track of this run. Reopen the app to check on it.',
-        });
+        const { run } = await getArtifactAppAgentRun(runId);
+        if (!isCurrent(state, turn)) return;
+        if (isActive(run.status) && !gaveUp) {
+          state.run = { ...state.run, status: 'running', error: null };
+          setNeed(state, null);
+          void pollUntilSettled(key, turn);
+        } else if (isActive(run.status)) {
+          throw new Error('still running');
+        } else if (!(await adopt(key, run, turn))) {
+          return;
+        }
+      } catch (err) {
+        if (!isCurrent(state, turn)) return;
+        const mismatch = err instanceof RunMismatchError;
+        state.run = {
+          ...state.run,
+          status: 'failed',
+          output: '',
+          error: mismatch
+            ? err.message
+            : 'Lost track of this run. Try again, or reopen the app to check on it.',
+        };
+        setNeed(state, mismatch ? null : { kind: 'unavailable', go: () => finalize(key) });
       }
+      postState(key);
     }
 
     /** Resolve everything the app needs for a key and hand it over. */
     async function attach(key: string): Promise<void> {
+      const state = stateFor(key);
+      const { turn } = state;
+      // Every component using the key attaches: only one that finds it at rest reads the list.
+      const atRest = (): boolean =>
+        isCurrent(state, turn) && !isActive(state.run.status) && state.need?.kind !== 'send';
       try {
         if (!agentsLoaded) {
           const listed = await listArtifactAppAgents(ref);
@@ -371,40 +410,35 @@ export function useArtifactAgentBridge({
           agents = listed.agents;
           agentsLoaded = true;
         }
-
-        const state = stateFor(key);
-        const { started } = state;
-        const { runs } = await listArtifactAppAgentRuns(ref, key);
-        if (cancelled) return;
-
-        const latest = runs[0];
-        if (latest) {
-          const adopted = await adopt(state, latest, started);
-          if (cancelled) return;
-          postState(key);
-          if (!adopted) return;
-          // Only follow a run that is still going. A finished one is complete
-          // in the row we just read.
-          if (latest.status === 'pending' || latest.status === 'running') watch(key);
-          return;
+        if (atRest()) {
+          const { runs } = await listArtifactAppAgentRuns(ref, key);
+          const latest = runs[0];
+          // Only follow a run that is still going. A finished one is complete in the row.
+          if (latest && atRest() && (await adopt(key, latest, turn)) && isActive(latest.status)) {
+            watch(key);
+          }
         }
-        postState(key);
-      } catch {
-        if (cancelled) return;
-        postEvent(key, { kind: 'error', error: 'Could not load agent runs for this app.' });
+        if (!cancelled) postState(key);
+      } catch (err) {
+        if (!atRest()) return;
+        const error =
+          err instanceof RunMismatchError ? err.message : 'Could not load agent runs for this app.';
+        postEvent(key, { kind: 'error', error });
       }
     }
 
     async function startRun(key: string, prompt: string, agentSlug?: string): Promise<void> {
       const state = stateFor(key);
-      state.started += 1;
-      state.status = 'starting';
-      state.output = '';
-      state.reasoning = '';
-      state.invocations = [];
-      state.label = null;
-      state.error = null;
-      approvalRef.current?.(null);
+      if (cancelled) return;
+      if (isActive(state.run.status)) {
+        // One run per key: the app gets back the one it has.
+        postState(key);
+        return;
+      }
+      state.turn += 1;
+      state.run = { ...IDLE_RUN, status: 'starting' };
+      state.stop = false;
+      setNeed(state, null);
 
       try {
         const { run } = await startArtifactAppAgentRun({
@@ -413,37 +447,46 @@ export function useArtifactAgentBridge({
           key,
           ...(agentSlug ? { agentSlug } : {}),
         });
-        if (cancelled) return;
-
-        state.runId = run.id;
+        if (cancelled) {
+          if (state.stop) await cancelArtifactAppAgentRun(run.id).catch(() => undefined);
+          return;
+        }
         state.conversationId = run.conversationId;
         state.agentSlug = run.agentSlug;
-        state.status = 'running';
+        state.run = { ...IDLE_RUN, runId: run.id, status: 'running' };
         postEvent(key, { kind: 'accepted', runId: run.id });
         watch(key);
+        if (state.stop) await cancelRun(key);
       } catch (err) {
         if (cancelled) return;
-        state.status = 'failed';
-        state.error = describeError(err);
-        if (needsApproval(err)) {
-          approvalRef.current?.({ kind: 'send', send: () => startRun(key, prompt, agentSlug) });
+        if (state.stop) {
+          state.run = { ...IDLE_RUN, status: 'cancelled' };
+          postState(key);
+          return;
         }
-        postEvent(key, { kind: 'error', error: state.error });
+        const refused = needsApproval(err);
+        const error = refused ? needText(SEND_TEXT) : describeError(err);
+        state.run = { ...IDLE_RUN, status: 'failed', error };
+        if (refused) setNeed(state, { kind: 'send', go: () => startRun(key, prompt, agentSlug) });
+        postEvent(key, { kind: 'error', error });
       }
     }
 
     async function cancelRun(key: string): Promise<void> {
       const state = stateFor(key);
-      if (!state.runId) return;
+      const { turn } = state;
+      const { runId, status } = state.run;
+      if (status === 'starting') {
+        state.stop = true;
+        return;
+      }
+      if (!runId || !isActive(status)) return;
       try {
-        await cancelArtifactAppAgentRun(state.runId);
+        await cancelArtifactAppAgentRun(runId);
       } catch {
         /* fall through — finalize reads the row and reports what really happened */
       }
-      if (cancelled) return;
-      state.watchClosed = true;
-      state.watcher?.abort();
-      void finalize(key);
+      if (isFollowing(state, turn)) void finalize(key);
     }
 
     const onMessage = (event: MessageEvent): void => {
@@ -472,10 +515,8 @@ export function useArtifactAgentBridge({
       window.removeEventListener('message', onMessage);
       // Stop WATCHING every key. The runs themselves keep going server-side —
       // that is the entire point, and aborting them here would break it.
-      keys.forEach(state => {
-        state.watchClosed = true;
-        state.watcher?.abort();
-      });
+      keys.forEach(state => state.watcher?.abort());
+      dropWaiting();
     };
   }, [appId, attachmentId, canInvokeAgents, previewRef, approvalRef]);
 }
@@ -509,15 +550,7 @@ function attachUnavailableListener(
       runKey: runKey ?? 'default',
       available: false,
       agents: [],
-      run: {
-        runId: null,
-        status: 'idle',
-        output: '',
-        reasoning: '',
-        invocations: [],
-        label: null,
-        error: null,
-      },
+      run: IDLE_RUN,
     };
     try {
       target.postMessage(message, '*');
@@ -540,7 +573,7 @@ function capInvocations(invocations: unknown[]): unknown[] {
     .filter(isRenderableInvocation)
     .slice(0, MAX_AGENT_INVOCATIONS)
     .map(invocation => {
-      // Sealed arguments, results and citations are markers the app can't open: it gets the call without them.
+      // Opened for this browser before they come here; one that couldn't be is null, never a marker.
       const record = Object.fromEntries(
         Object.entries(invocation as Record<string, unknown>).map(([k, v]) => [
           k,
@@ -577,7 +610,6 @@ function isRenderableInvocation(invocation: unknown): boolean {
 }
 
 function describeError(err: unknown): string {
-  if (needsApproval(err)) return 'Claw needs your approval on this device before it can run.';
   const status = (err as { status?: number } | null)?.status;
   if (status === 401 || status === 403) {
     return err instanceof Error ? err.message : 'You do not have access to run this agent.';

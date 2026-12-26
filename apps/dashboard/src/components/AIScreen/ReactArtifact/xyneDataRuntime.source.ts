@@ -422,20 +422,6 @@ function applyAgentMessage(message: Record<string, unknown>): void {
     return;
   }
 
-  if (kind === 'done') {
-    const status = message['status'];
-    setAgentState(key, {
-      ...current,
-      status: status === 'cancelled' ? 'cancelled' : status === 'failed' ? 'failed' : 'completed',
-      // `done` carries the canonical answer; prefer it over accumulated deltas,
-      // which can be missing a window if the stream reconnected mid-run.
-      output: text || current.output,
-      label: null,
-      error: typeof message['error'] === 'string' ? message['error'] : current.error,
-    });
-    return;
-  }
-
   if (kind === 'error') {
     setAgentState(key, {
       ...current,

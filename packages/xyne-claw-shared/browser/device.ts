@@ -943,7 +943,7 @@ export function isSealedText(s: unknown): boolean {
  * is signed and sent as typed only when it is blank, or the turn runs on the user's own device: a local folder is attached, or
  * claw-auth says so (`plainOnly`; `localProvider` is the local model picked for this turn).
  * Otherwise a turn that can't be sealed rejects. With `intake` (the caller already has the key, as
- * an artifact app's run does) nothing is asked and the turn is always sealed.
+ * an artifact app's run does) claw-auth isn't asked for one.
  */
 export async function prepareChatTurn(input: {
   clawApiBase: string;
@@ -960,7 +960,7 @@ export async function prepareChatTurn(input: {
   const { slug, conversationId, text, transitKey, attached, localProvider } = input;
   const plain = async () => ({ headers: await runSignatureHeaders(conversationId, slug, text, transitKey, attached) });
   // Without an approved device, signing rejects and nothing is sent.
-  if (!input.intake && (!text.trim() || attached?.some((item) => item.type === "local-folder") || !(await stored()))) return plain();
+  if (!text.trim() || attached?.some((item) => item.type === "local-folder") || !(await stored())) return plain();
   const query = new URLSearchParams({ conversation: conversationId, ...(localProvider ? { localProvider } : {}) });
   const intake = input.intake ?? await taskIntake(`${input.clawApiBase}/api/v1/agent-chat/${encodeURIComponent(slug)}/task-intake?${query}`, input.fetch ?? fetch);
   if (!intake) return plain();

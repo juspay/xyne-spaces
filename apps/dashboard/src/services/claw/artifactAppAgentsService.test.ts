@@ -19,10 +19,11 @@ vi.mock('../../../../../packages/xyne-claw-shared/browser/util', async importOri
   }),
 }));
 
-const { startArtifactAppAgentRun, openArtifactAppAgentRun } =
+const { startArtifactAppAgentRun, openArtifactAppAgentRun, RunMismatchError } =
   await import('./artifactAppAgentsService');
 
-const CONVERSATION = 'app_app-1_abc_triage';
+const CONVERSATION = 'app_app-1_0123456789ab_triage';
+const APP = { appId: 'app-1', key: 'triage' };
 const PROMPT = 'Summarise the salary tickets';
 const DEVICE_SLOT = 'xyne-claw-device';
 
@@ -52,6 +53,9 @@ interface Call {
   body: Record<string, unknown>;
 }
 let calls: Call[];
+/** The conversation and agent claw-auth names, and its answer to `…/open` when it isn't the texts. */
+let named: { conversationId: string; agentSlug: string };
+let openFailure: number | undefined;
 /** What `POST …/open` finds, by reference id. */
 let texts: Record<string, string>;
 
@@ -68,12 +72,12 @@ async function claw(url: string, init: RequestInit = {}): Promise<Response> {
   calls.push(call);
   if (url.includes('/intake?')) {
     return json({
-      conversationId: CONVERSATION,
-      agentSlug: 'helper',
+      ...named,
       intake: { keyId: 'k1', publicKey: b64url(intakePoint), org: 'o', user: 'u', agent: 'a' },
     });
   }
   if (url.endsWith('/open')) {
+    if (openFailure) return new Response('{"error":"no"}', { status: openFailure });
     const { refs, key } = call.body as { refs: string[]; key: { publicKey: string } };
     const { epk, key: aes } = await sealingKey(unb64url(key.publicKey), 'claw-open/v1');
     const items: Record<string, string> = {};
@@ -85,11 +89,13 @@ async function claw(url: string, init: RequestInit = {}): Promise<Response> {
     }
     return json({ data: { epk: b64url(epk), items } });
   }
-  return json({ run: { id: 'run-1' } });
+  return json({ run: { id: 'run-1', ...named } });
 }
 
 beforeEach(() => {
   calls = [];
+  named = { conversationId: CONVERSATION, agentSlug: 'helper' };
+  openFailure = undefined;
   texts = {};
   slots.set(DEVICE_SLOT, device);
   vi.stubGlobal('fetch', vi.fn(claw));
@@ -102,7 +108,7 @@ const signed = (headers: Record<string, string>): Record<string, unknown> =>
 
 describe('startArtifactAppAgentRun', () => {
   it('sends the prompt only as a box the data plane opens, signed for its conversation and agent', async () => {
-    await startArtifactAppAgentRun({ appId: 'app-1', key: 'triage', prompt: `  ${PROMPT}\n` });
+    await startArtifactAppAgentRun({ ...APP, prompt: `  ${PROMPT}\n` });
 
     const [intake, start] = calls;
     expect(intake!.url).toContain('/artifact-app-agents/intake?appId=app-1&key=triage');
@@ -127,7 +133,7 @@ describe('startArtifactAppAgentRun', () => {
   });
 
   it('sends the command of a prompt that has one in the open, and signs it', async () => {
-    await startArtifactAppAgentRun({ appId: 'app-1', prompt: '/design a salary poster' });
+    await startArtifactAppAgentRun({ ...APP, prompt: '/design a salary poster' });
     expect(calls[1]!.body['command']).toBe('/design');
     expect(signed(calls[1]!.headers)['command']).toBe('/design');
     expect(JSON.stringify(calls)).not.toContain('salary');
@@ -135,18 +141,33 @@ describe('startArtifactAppAgentRun', () => {
 
   it('starts nothing in a browser without an approved device', async () => {
     slots.delete(DEVICE_SLOT);
-    await expect(
-      startArtifactAppAgentRun({ appId: 'app-1', prompt: PROMPT }),
-    ).rejects.toMatchObject({ reason: 'device-not-approved' });
+    await expect(startArtifactAppAgentRun({ ...APP, prompt: PROMPT })).rejects.toMatchObject({
+      reason: 'device-not-approved',
+    });
     expect(calls.some(c => c.method === 'POST')).toBe(false);
     expect(JSON.stringify(calls)).not.toContain('salary');
   });
 
+  it("signs and sends nothing for another app's, another key's or another agent's run", async () => {
+    const wrong = [
+      { ...named, conversationId: 'app_app-2_0123456789ab_triage' },
+      { ...named, conversationId: 'app_app-1_0123456789ab_other' },
+      { ...named, conversationId: 'app_app-1_0123456789ab_x_triage' },
+      { ...named, conversationId: 'c-1' },
+      { ...named, agentSlug: 'other' },
+    ];
+    for (named of wrong) {
+      calls = [];
+      await expect(
+        startArtifactAppAgentRun({ ...APP, agentSlug: 'helper', prompt: PROMPT }),
+      ).rejects.toBeInstanceOf(RunMismatchError);
+      expect(calls.map(c => c.method)).toEqual(['GET']);
+    }
+  });
+
   it('refuses an empty prompt and one over the limit before asking anything', async () => {
     for (const prompt of ['  ', 'x'.repeat(8001)]) {
-      await expect(startArtifactAppAgentRun({ appId: 'app-1', prompt })).rejects.toThrow(
-        /prompt is/,
-      );
+      await expect(startArtifactAppAgentRun({ ...APP, prompt })).rejects.toThrow(/prompt is/);
     }
     expect(calls).toHaveLength(0);
   });
@@ -166,8 +187,7 @@ describe('openArtifactAppAgentRun', () => {
 
   it("opens the answer and tool calls with this browser's key", async () => {
     texts = { [ref(1)]: 'Three tickets are open.', [ref(2)]: 'tickets' };
-    expect(await openArtifactAppAgentRun(listed)).toMatchObject({
-      sealed: false,
+    expect(await openArtifactAppAgentRun(APP, listed)).toMatchObject({
       run: {
         output: 'Three tickets are open.',
         toolInvocations: [{ toolName: 'search', args: 'tickets' }],
@@ -176,17 +196,32 @@ describe('openArtifactAppAgentRun', () => {
     expect(calls[0]!.url).toContain(`/agent-chat/helper/chat/${CONVERSATION}/open`);
   });
 
-  it('gives no output, and says so, for an answer this browser cannot open', async () => {
+  it('gives no output, and says why, for an answer it cannot open', async () => {
+    const opened = async (): Promise<unknown> => openArtifactAppAgentRun(APP, listed);
+    expect(await opened()).toMatchObject({ sealed: 'unopenable', run: { output: null } });
+    for (const [status, sealed] of [
+      [403, 'unapproved'],
+      [503, 'unavailable'],
+    ] as const) {
+      openFailure = status;
+      expect(await opened()).toMatchObject({ sealed, run: { output: null } });
+    }
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
+    expect(await opened()).toMatchObject({ sealed: 'unavailable', run: { output: null } });
     slots.delete(DEVICE_SLOT);
-    expect(await openArtifactAppAgentRun(listed)).toMatchObject({
-      sealed: true,
-      run: { output: null },
-    });
+    expect(await opened()).toMatchObject({ sealed: 'unapproved', run: { output: null } });
+  });
+
+  it("opens nothing of a run that isn't this app's thread", async () => {
+    await expect(openArtifactAppAgentRun({ ...APP, key: 'other' }, listed)).rejects.toBeInstanceOf(
+      RunMismatchError,
+    );
+    expect(calls).toHaveLength(0);
   });
 
   it('leaves a run without an answer as it is', async () => {
     const running = { ...listed, output: null, toolInvocations: null };
-    expect(await openArtifactAppAgentRun(running)).toEqual({ sealed: false, run: running });
+    expect(await openArtifactAppAgentRun(APP, running)).toEqual({ run: running });
     expect(calls).toHaveLength(0);
   });
 });

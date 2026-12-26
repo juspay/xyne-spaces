@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const TASK_MARKER = `⟦ref:r_${"a".repeat(24)}⟧`;
-const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, dispatched: [] as unknown[][], answer: { ok: false, status: 503, error: "Could not start the run" } as Record<string, unknown>, intakeDown: false }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, dispatched: [] as unknown[][], answer: { ok: false, status: 503, error: "Could not start the run" } as Record<string, unknown>, intakeDown: false, starts: 0 }));
 
 vi.hoisted(async () => {
   const { randomBytes: bytes } = await import("node:crypto");
@@ -19,7 +19,7 @@ vi.mock("../logger.js", async (importOriginal) => ({ ...(await importOriginal<ob
 vi.mock("../middleware/agent-acl.js", async (importOriginal) => ({ ...(await importOriginal<object>()), isAgentAdmin: vi.fn(async () => false) }));
 // Agent visibility is the resolver's (its relation filters are beyond the testkit).
 vi.mock("../lib/callable-agent-resolver.js", () => ({ visibleAgentWhereForRunningUser: () => ({ scope: "global" }) }));
-vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ incr: async () => 1, expire: async () => 1 }) } }));
+vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ incr: async () => ++state.starts, decr: async () => --state.starts, expire: async () => 1 }) } }));
 // The run itself doesn't start here: the claim comes before it.
 vi.mock("../lib/run-control.js", () => ({
   runFor: vi.fn(async (...args: [unknown, { onTask?: (marker: string) => Promise<void> }]) => {
@@ -33,6 +33,7 @@ vi.mock("../lib/callback-binding.js", () => ({ bindRun: async () => undefined })
 vi.mock("../lib/fast-mode.js", () => ({ resolveFastMode: async () => false }));
 vi.mock("../lib/agent-provider-config.js", () => ({ resolveAgentProviderConfigs: async () => ({ providerConfigs: {}, providerOrder: [], parent: undefined }) }));
 vi.mock("../lib/users-jit.js", async (importOriginal) => ({ ...(await importOriginal<object>()), resolveCanonicalUserIdOrSelf: async (id: string) => `canonical-${id}` }));
+const revealRefs = vi.hoisted(() => vi.fn());
 vi.mock("../lib/data-plane.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../lib/data-plane.js")>();
   return {
@@ -41,8 +42,8 @@ vi.mock("../lib/data-plane.js", async (importOriginal) => {
       if (state.intakeDown) throw new real.DataPlaneError(503, "down");
       return { keyId: "k1", publicKey: "intake-public-key" };
     },
-    // The answer is for the viewer's browser: a route that asks to open it fails the test.
-    revealRefs: async () => { throw new Error("opened outside the browser"); },
+    // The answer is for the viewer's browser: no route here asks to open it.
+    revealRefs,
   };
 });
 vi.mock("../db.js", async () => {
@@ -58,6 +59,7 @@ const { runAs } = await import("../acl/principal.js");
 type Principal = import("../acl/principal.js").Principal;
 const { artifactAppAgentsRouter } = await import("./artifact-app-agents.js");
 
+const stranger: Principal = { kind: "user", userId: "user-c", ids: ["user-c"], orgId: "org-1" };
 const A: Principal = { kind: "user", userId: "user-a", ids: ["user-a"], orgId: "org-1" };
 /** The conversation id artifact-app-agents.ts gives (app, person, key). */
 const appConversation = (userId: string, key = "default") => `app_app-1_${createHash("sha256").update(userId).digest("hex").slice(0, 12)}_${key}`;
@@ -97,6 +99,7 @@ beforeEach(() => {
   state.dispatched = [];
   state.answer = { ok: false, status: 503, error: "Could not start the run" };
   state.intakeDown = false;
+  state.starts = 0;
   state.tables = {
     ArtifactApp: [{ id: "app-1", ownerUserId: "user-a", workspaceId: "ws-1", orgId: "org-1", isArchived: false, visibility: "workspace", publishedVersionId: null }],
     ArtifactAppVersion: [],
@@ -162,12 +165,16 @@ describe("POST /artifact-app-agents/runs", () => {
       [{ ok: false, status: 403, error: "task-seal-refused" }, 403, "could not be verified"],
       [{ ok: false, status: 503, error: "internal detail" }, 502, "Could not start the agent."],
     ];
+    // Refused before a run: no row is left to restore, and the hourly allowance isn't used.
     for (const [answer, status, text] of answers) {
       state.answer = answer;
+      expect(state.tables["ArtifactAppAgentRun"]).toHaveLength(0);
+      expect(state.starts).toBe(0);
       expect(await call(A, "POST", "/runs", start)).toMatchObject({ status, body: { error: expect.stringContaining(text) } });
     }
     expect(state.tables["ChatMessage"]!.filter((m) => m["status"] === "running")).toHaveLength(0);
-    expect(state.tables["ArtifactAppAgentRun"]!.every((r) => r["status"] === "failed")).toBe(true);
+    expect(state.tables["ArtifactAppAgentRun"]).toMatchObject([{ status: "failed" }]);
+    expect(state.starts).toBe(1);
   });
 });
 
@@ -183,18 +190,34 @@ describe("GET /artifact-app-agents/intake", () => {
   });
 
   it("refuses an app the caller can't open and an agent they can't reach, and says when there is no key", async () => {
-    const stranger: Principal = { kind: "user", userId: "user-c", ids: ["user-c"], orgId: "org-1" };
-    expect((await call(stranger, "GET", "/intake", { query: { appId: "app-1" } })).status).toBeGreaterThanOrEqual(403);
+    expect((await call(stranger, "GET", "/intake", { query: { appId: "app-1" } })).status).toBe(403);
+    expect(await run(stranger)).toBe(403);
     expect((await call(A, "GET", "/intake", { query: { appId: "app-1", agentSlug: "other" } })).status).toBe(403);
+    expect(await run(A, { body: { ...start.body, agentSlug: "other" } })).toBe(403);
+    expect(state.dispatched).toHaveLength(0);
     state.intakeDown = true;
     expect((await call(A, "GET", "/intake", { query: { appId: "app-1" } })).status).toBe(503);
   });
 });
 
-describe("GET /artifact-app-agents/runs/:id", () => {
+describe("GET /artifact-app-agents/runs", () => {
+  const ANSWER_MARKER = `⟦ref:r_${"b".repeat(24)}⟧`;
+  beforeEach(() => {
+    state.tables["ArtifactAppAgentRun"]!.push({ id: "aar-1", userId: "user-a", orgId: "org-1", appId: "app-1", sessionId: "sess-1", conversationId: appConversation("user-a"), agentSlug: "helper", runKey: "default", prompt: TASK_MARKER, status: "running", error: null, createdAt: new Date() });
+    state.tables["AgentRun"]!.push({ id: "ar-1", sessionId: "sess-1", userId: "user-a", orgId: "org-1", agentSlug: "helper", conversationId: appConversation("user-a"), status: "completed", result: ANSWER_MARKER, metadata: { citationTokens: ["t1"] } });
+  });
+
   it("answers with the markers as stored and the citation tokens, for the viewer's browser to open", async () => {
-    state.tables["ArtifactAppAgentRun"]!.push({ id: "aar-1", userId: "user-a", orgId: "org-1", appId: "app-1", sessionId: "sess-1", conversationId: "c-1", agentSlug: "helper", runKey: "default", prompt: TASK_MARKER, status: "running", error: null, createdAt: new Date() });
-    state.tables["AgentRun"]!.push({ id: "ar-1", sessionId: "sess-1", userId: "user-a", orgId: "org-1", agentSlug: "helper", conversationId: "c-1", status: "completed", result: "⟦ref:r_out⟧", metadata: { citationTokens: ["t1"] } });
-    expect((await call(A, "GET", "/runs/aar-1")).body["run"]).toMatchObject({ prompt: "", output: "⟦ref:r_out⟧", status: "completed", citationTokens: ["t1"] });
+    const run = { prompt: "", output: ANSWER_MARKER, status: "completed", citationTokens: ["t1"] };
+    expect((await call(A, "GET", "/runs/aar-1")).body["run"]).toMatchObject(run);
+    expect((await call(A, "GET", "/runs", { query: { appId: "app-1" } })).body["runs"]).toMatchObject([run]);
+    expect(revealRefs).not.toHaveBeenCalled();
+  });
+
+  it("gives each viewer of an app their own runs only", async () => {
+    expect((await call(stranger, "GET", "/runs", { query: { appId: "app-1", key: "default" } })).body).toEqual({ success: true, runs: [] });
+    expect((await call(stranger, "GET", "/runs/aar-1")).status).toBe(404);
+    expect((await call(stranger, "POST", "/runs/aar-1/cancel")).status).toBe(404);
+    expect(state.tables["ArtifactAppAgentRun"]).toMatchObject([{ status: "running" }]);
   });
 });

@@ -73,12 +73,15 @@ export function openClawRunText<T>(
   value: T,
 ): Promise<T> {
   if (!conv) return Promise.resolve(value);
+  return openClawRunTextOrThrow(slug, conv, value).catch(() => value);
+}
+
+/** The same, rejecting when claw can't be asked: HttpError when it or the device client refuses. */
+export function openClawRunTextOrThrow<T>(slug: string, conv: string, value: T): Promise<T> {
   return new TransitReader(
     `${CLAW_API_BASE}/api/v1/agent-chat/${encodeURIComponent(slug)}/chat`,
     {},
-  )
-    .openMarkers(conv, value)
-    .catch(() => value);
+  ).openMarkers(conv, value);
 }
 
 export async function clawRequest<T>(
