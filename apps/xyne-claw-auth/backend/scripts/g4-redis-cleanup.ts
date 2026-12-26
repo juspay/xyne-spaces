@@ -12,6 +12,8 @@
  * Usage:
  *   npx tsx --env-file=.env scripts/g4-redis-cleanup.ts --dry-run [--canary <text>]
  *   npx tsx --env-file=.env scripts/g4-redis-cleanup.ts
+ * In a pod: node --import tsx/esm scripts/g4-redis-cleanup.ts, with the same options, behind the boot
+ * script that gives the service its keys, if the deployment has one.
  * `--dry-run` counts what a run would change (exit 1 if anything) and, with `--canary`, scans
  * every key for the text and counts the keys that hold it by prefix, never printing a value.
  */

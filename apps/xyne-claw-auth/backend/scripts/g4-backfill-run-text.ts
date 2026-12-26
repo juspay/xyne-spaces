@@ -15,6 +15,8 @@
  * Usage:
  *   npx tsx --env-file=.env scripts/g4-backfill-run-text.ts --dry-run
  *   npx tsx --env-file=.env scripts/g4-backfill-run-text.ts [--batch 100] [--resume <table>]
+ * In a pod: node --import tsx/esm scripts/g4-backfill-run-text.ts, with the same options, behind the boot
+ * script that gives the service its keys, if the deployment has one.
  */
 
 import { Prisma } from "@prisma/client";
