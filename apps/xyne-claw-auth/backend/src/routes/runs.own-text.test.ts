@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../db.js", () => ({ prisma: {} }));
 
-const { agentOwnedRunAgent, ownTextOnly } = await import("./runs.js");
+const { agentOwnedRunAgent, ownTextOnly, ratingComment } = await import("./runs.js");
 
 const row = (userId: string, agentSlug: string) => ({ userId, agentSlug, task: "secret", sessionId: `${userId}-${agentSlug}` });
 
@@ -19,5 +19,17 @@ describe("by-agent run text (ownTextOnly)", () => {
     expect(ownTextOnly([row("agent", "other")], ["agent"], own)[0]?.task).toBeNull();
     expect(ownTextOnly([row("agent", "other")], ["agent"], agentOwnedRunAgent({ ...p, agentSlug: undefined }))[0]?.task).toBeNull();
     expect(agentOwnedRunAgent({ ...p, userId: "a", ids: ["a"] })).toBeUndefined();
+  });
+});
+
+describe("a rating's comment (ratingComment)", () => {
+  const sent = (body: Record<string, unknown>) => ratingComment({ body, headers: { "x-user-id": "u1" } } as never);
+
+  it("none is null, a text is taken, and anything else is told apart from none", () => {
+    expect(sent({})).toBeNull();
+    expect(sent({ comment: null })).toBeNull();
+    expect(sent({ comment: "good" })).toBe("good");
+    expect(sent({ comment: { box: "not a box" } })).toBeUndefined();
+    expect(sent({ comment: 5 })).toBeUndefined();
   });
 });

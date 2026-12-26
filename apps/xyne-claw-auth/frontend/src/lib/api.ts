@@ -34,6 +34,7 @@ import {
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
 import { frontendConfig } from "./config";
+import { namesTarget } from "./intake";
 import { jobText } from "./jobApproval";
 import { providerLink } from "./links";
 import { startSignIn } from "./signIn";
@@ -3306,6 +3307,7 @@ async function sealedText(kind: string, target: Record<string, unknown>, text: s
     body: JSON.stringify({ kind, for: target, ...(newRow ? { create: true } : {}) }),
   });
   const intake = newRow ? aimAtRow(named, newRow) : named;
+  if (!namesTarget(intake, kind, target)) throw new Error("The server named another text than the one you edited. Reload and try again.");
   const box = await sealText(intake, text);
   const deviceSignature = await signApproved(() => textSignature({ kind: intake.kind, slot: intake.slot, box: box.sealed, base: intake.base, activate: true }));
   return { box, deviceSignature, ...(intake.base ? { base: intake.base } : {}) };
@@ -4585,7 +4587,7 @@ export async function rateRun(userId: string, sessionId: string, rating: "up" | 
     {
       method: "POST",
       headers: { "x-user-id": userId },
-      body: JSON.stringify({ rating, ...(comment ? { comment } : {}) }),
+      body: JSON.stringify({ rating, ...(comment?.trim() ? { comment: await sealedText("rating-comment", { runSessionId: sessionId }, comment) } : {}) }),
     },
   );
 }

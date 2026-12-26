@@ -17,6 +17,7 @@ import {
   TEXT_KINDS,
   TextBox,
   credentialIntakeKey,
+  heldOwnerOfRun,
   openTextsForBrowser,
   textTarget,
   textVersions,
@@ -27,7 +28,7 @@ import {
 } from "../lib/data-plane.js";
 import { getAgentEditAccess, getOrgId, getRequesterId, isAgentAdmin } from "../middleware/agent-acl.js";
 import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
-import { agentRepository, agentRequestRepository, skillRepository, subagentDefinitionRepository } from "../repositories/index.js";
+import { agentRepository, agentRequestRepository, agentRunRepository, skillRepository, subagentDefinitionRepository } from "../repositories/index.js";
 import { normalizeSkillRelativePath } from "../repositories/skillRepository.js";
 import { MEMORY_FILE_NAME_RE } from "../services/agentMemoryFiles.js";
 import { guard } from "../acl/guard.js";
@@ -63,7 +64,7 @@ export function textSource(req: Request, input: TextInput, mobile = false): { so
 const Id = z.string().min(1).max(128);
 const IntakeBody = z
   .object({
-    kind: z.enum(TEXT_KINDS).exclude(["draft", "rating-comment"]),
+    kind: z.enum(TEXT_KINDS).exclude(["draft"]),
     for: z
       .object({
         agentSlug: Id.optional(),
@@ -78,6 +79,8 @@ const IntakeBody = z
         loopCommandId: Id.optional(),
         /** request-note: the pending request the note decides. */
         requestId: Id.optional(),
+        /** rating-comment: the run it rates, by session id. */
+        runSessionId: Id.optional(),
         /** schedule-*: the job (with `create`, the row id its first text was given: all three texts of a new job share it). */
         scheduledJobId: Id.optional(),
       })
@@ -179,6 +182,13 @@ async function resolveIntake(body: IntakeBody, orgId: string, userId: string, al
       const source = request.requestType === "clone" && request.agentId ? await agentRepository.findById(request.agentId) : null;
       if (!aliases.includes(source?.ownerUserId ?? "") && !(await isAgentAdmin(userId, orgId))) throw forbidden("Only an agent admin, or the owner of a clone request's source agent, can decide it");
       return { target: textTarget(kind, { orgId, requestId: request.id }), current: request.reviewNote };
+    }
+    case "rating-comment": {
+      const run = await agentRunRepository.findBySessionId(need(f.runSessionId, "runSessionId", kind));
+      if (!run || run.orgId !== orgId || !aliases.includes(run.userId)) throw notFound("Run not found");
+      const { agentId } = await heldOwnerOfRun(run);
+      if (!agentId) throw notFound("Agent not found");
+      return { target: textTarget(kind, { orgId, agentId, userId: run.userId, runId: run.id }), current: run.ratingComment };
     }
     case "schedule-task":
     case "schedule-context":

@@ -1,12 +1,13 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { RUN_TEXT_HIDDEN, runErrorText, runResultText, runTaskText } from "../lib/types";
 import { useNavigate } from "react-router-dom";
-import { listRuns, pollChatMessages, rateRun, exportSessionUrl, type AgentRun, type ChatMsg } from "../lib/api";
+import { listRuns, pollChatMessages, exportSessionUrl, type AgentRun, type ChatMsg } from "../lib/api";
 
 // In dev, VITE_XYNE_BACKEND_URL may be empty; in prod the dashboard is served off the same origin as this app.
 // Fall back to the current origin so the "Open thread" button always has a target.
 const SPACES_APP_URL = import.meta.env.VITE_XYNE_BACKEND_URL || (typeof window !== "undefined" ? window.location.origin : "");
 import { MessageBubble } from "./MessageBubble";
+import { MessageRatingButtons } from "./MessageRatingButtons";
 import { ToolInvocationList } from "./ToolInvocationList";
 
 interface Props {
@@ -1027,7 +1028,7 @@ function RunMetaFooter({ run, onOpenDetail, userId, onRated }: { run: AgentRun; 
             {toolCount} tool call{toolCount === 1 ? "" : "s"}
           </button>
         )}
-        {canRate && <RatingButtons run={run} userId={userId!} onRated={onRated} />}
+        {canRate && <MessageRatingButtons userId={userId!} sessionId={run.sessionId} rating={run.rating} ratingComment={run.ratingComment} onRated={onRated} />}
         <button onClick={onOpenDetail} className="ml-auto text-xs text-zinc-500 underline decoration-dotted hover:text-zinc-300">
           details
         </button>
@@ -1036,66 +1037,6 @@ function RunMetaFooter({ run, onOpenDetail, userId, onRated }: { run: AgentRun; 
     </div>
   );
 }
-
-function RatingButtons({ run, userId, onRated }: { run: AgentRun; userId: string; onRated?: () => void }) {
-  const [saving, setSaving] = useState<string | null>(null);
-  const [showComment, setShowComment] = useState(false);
-  const [comment, setComment] = useState(run.ratingComment ?? "");
-
-  const submit = async (rating: "up" | "down", commentArg?: string) => {
-    setSaving(rating);
-    try {
-      await rateRun(userId, run.sessionId, rating, commentArg);
-      onRated?.();
-    } catch (err) {
-      console.warn("[rating] failed", err);
-    } finally {
-      setSaving(null);
-    }
-  };
-
-  const isUp = run.rating === "up";
-  const isDown = run.rating === "down";
-
-  return (
-    <span className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-      <button
-        onClick={() => submit("up")}
-        disabled={saving !== null}
-        title="This run went well"
-        className={`rounded px-1.5 py-0.5 text-xs transition ${isUp ? "bg-green-950 text-green-400" : "text-zinc-500 hover:bg-zinc-800 hover:text-green-400"}`}
-      >
-        👍
-      </button>
-      <button
-        onClick={() => { setShowComment(true); if (!isDown) submit("down"); }}
-        disabled={saving !== null}
-        title="Something went wrong"
-        className={`rounded px-1.5 py-0.5 text-xs transition ${isDown ? "bg-red-950 text-red-400" : "text-zinc-500 hover:bg-zinc-800 hover:text-red-400"}`}
-      >
-        👎
-      </button>
-      {showComment && isDown && (
-        <span className="ml-1 inline-flex items-center gap-1">
-          <input
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            placeholder="what went wrong?"
-            className="w-44 rounded border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-xs text-zinc-200 placeholder-zinc-600 focus:border-zinc-500 focus:outline-none"
-          />
-          <button
-            onClick={() => { submit("down", comment); setShowComment(false); }}
-            disabled={saving !== null}
-            className="rounded bg-zinc-800 px-2 py-0.5 text-xs text-zinc-200 hover:bg-zinc-700"
-          >
-            save
-          </button>
-        </span>
-      )}
-    </span>
-  );
-}
-
 
 function RunDetailDrawer({ run, onClose }: { run: AgentRun; onClose: () => void }) {
   // For runs that originated from a Spaces thread we link back to the source

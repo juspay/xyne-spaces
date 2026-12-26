@@ -9,7 +9,7 @@ import { createLogger } from "../logger.js";
 import { userIdFilter } from "./userIdFilter.js";
 import { rawScope } from "../acl/raw-scope.js";
 import { currentPrincipal, runAs, type Principal } from "../acl/principal.js";
-import { deleteNamedTexts, heldOwnerOfRun, sealHeld, storeText } from "../lib/data-plane.js";
+import { deleteNamedTexts, heldOwnerOfRun, sealHeld, storeText, type TextSource } from "../lib/data-plane.js";
 import { RUN_ERROR_CLASSES, runErrorClass } from "../lib/run-error-class.js";
 
 const log = createLogger("agent-run");
@@ -514,12 +514,16 @@ export function settleRunStatsWrites(): Promise<void> {
   return Promise.all([...inflightRunStats]).then(() => undefined);
 }
 
+/** What a rating says: the box the rater's browser sealed (with the version it edits), or a surface's text. */
+export type RatingComment = string | { source: TextSource; base?: number } | null | undefined;
+
 /** A rating comment as a stored text (G4) its rater and the agent's editors open; null for none, and a cleared one goes. */
-async function storedRatingComment(where: Prisma.AgentRunWhereInput, comment: string | null | undefined): Promise<string | null> {
+async function storedRatingComment(where: Prisma.AgentRunWhereInput, comment: RatingComment): Promise<string | null> {
   const run = await prisma.agentRun.findFirst({ where, select: { id: true, orgId: true, userId: true, agentSlug: true, ratingComment: true } });
   if (!run) return null;
   const actor = { orgId: run.orgId, userId: run.userId };
-  if (!comment?.trim()) {
+  const text = typeof comment === "string" ? (comment.trim() ? { source: { plain: comment, reason: "rating" } as const } : null) : comment;
+  if (!text) {
     // The thumb is saved even when the plane can't delete the old comment now.
     await deleteNamedTexts(actor, [run.ratingComment]).catch((err: unknown) =>
       log.warn(`[agent-run] old rating comment not deleted run=${run.id}: ${err instanceof Error ? err.message : String(err)}`),
@@ -528,7 +532,7 @@ async function storedRatingComment(where: Prisma.AgentRunWhereInput, comment: st
   }
   const { agentId } = await heldOwnerOfRun(run);
   if (!agentId) return null;
-  return (await storeText(actor, "rating-comment", { ...actor, agentId, runId: run.id }, { plain: comment, reason: "rating" })).marker;
+  return (await storeText(actor, "rating-comment", { ...actor, agentId, runId: run.id }, text.source, "base" in text ? { base: text.base } : {})).marker;
 }
 
 /**
@@ -876,7 +880,7 @@ export const agentRunRepository = {
     return outcome.updated;
   },
 
-  rate: async (sessionId: string, userIds: string | string[], rating: "up" | "down", comment?: string | null) => {
+  rate: async (sessionId: string, userIds: string | string[], rating: "up" | "down", comment?: RatingComment) => {
     const where = { sessionId, ...userIdFilter(userIds) };
     return prisma.agentRun.updateMany({ where, data: { rating, ratingComment: await storedRatingComment(where, comment), ratedAt: new Date() } });
   },
@@ -890,7 +894,7 @@ export const agentRunRepository = {
     chatMessageId: string,
     userIds: string | string[],
     rating: "up" | "down",
-    comment?: string | null,
+    comment?: RatingComment,
   ) => {
     const where = { chatMessageId, ...userIdFilter(userIds) };
     return prisma.agentRun.updateMany({ where, data: { rating, ratingComment: await storedRatingComment(where, comment), ratedAt: new Date() } });
