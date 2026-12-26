@@ -71,6 +71,7 @@ import {
   type QueuedMessage,
 } from "../lib/message-queue.js";
 import { createTraceId, createLogger } from "../logger.js";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent, type SpacesEvent } from "../lib/spaces-delegation.js";
@@ -3312,24 +3313,36 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       }
     }
 
-    const resolved = await resolveResultContext(sessionId).catch(async (error) => {
+    // Without a context, the run's own row names the queue to drain below.
+    const queueFromRow = async (where: Prisma.AgentRunWhereUniqueInput) => {
       const run = await prisma.agentRun.findUnique({
-        where: { sessionId },
+        where,
         select: { conversationId: true, agentSlug: true, userId: true },
       }).catch(() => null);
       resultConversationId = run?.conversationId ?? "";
       resultAgentSlug = run?.agentSlug ?? "";
       if (resultAgentSlug === "digital-twin") resultUserScope = run?.userId ?? "";
+    };
+    const resolved = await resolveResultContext(sessionId).catch(async (error) => {
+      await queueFromRow({ sessionId });
       throw error;
     });
+    if (resolved) {
+      resultConversationId = resolved.conversationId ?? "";
+      resultAgentSlug = resolved.agentSlug ?? "";
+      // Twin runs are drained per-owner (mentionedUserId = the twin owner). Only
+      // digital-twin uses a user-scoped queue; everything else stays unscoped.
+      resultUserScope = resolved.agentSlug === "digital-twin" ? (resolved.mentionedUserId ?? "") : "";
+      dedupReleaseConversationId = resolved.conversationId ?? "";
+      dedupReleaseAgentSlug = resolved.agentSlug ?? "";
+    } else {
+      // A twin run without its context delivers nothing, but its queue goes on.
+      const p = currentPrincipal();
+      if (p?.kind === "run" && p.sessionId === sessionId && p.orgId) {
+        await queueFromRow({ sessionId, agentSlug: "digital-twin", orgId: p.orgId, userId: { in: [...p.ids] } });
+      }
+    }
     const ctx = await ensureSessionContextOrg(resolved, sessionId);
-    resultConversationId = ctx?.conversationId ?? "";
-    resultAgentSlug = ctx?.agentSlug ?? "";
-    // Twin runs are drained per-owner (mentionedUserId = the twin owner). Only
-    // digital-twin uses a user-scoped queue; everything else stays unscoped.
-    resultUserScope = ctx?.agentSlug === "digital-twin" ? (ctx?.mentionedUserId ?? "") : "";
-    dedupReleaseConversationId = ctx?.conversationId ?? "";
-    dedupReleaseAgentSlug = ctx?.agentSlug ?? "";
 
   // ── Digital Twin mention flow (approval) ───────────────────────────────────
   // The run delivered a STRUCTURED proposal via the mandatory twin_deliver tool.

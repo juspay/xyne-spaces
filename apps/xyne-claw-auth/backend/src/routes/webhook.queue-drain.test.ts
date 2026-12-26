@@ -214,6 +214,30 @@ it("drains the run queue on a Redis read error", async () => {
   }
 });
 
+it("drains the run queue when the agent's org can't be looked up", async () => {
+  const { agentOrgId: _org, ...withoutOrg } = session;
+  await setSession("s-a", { ...withoutOrg, agentId: "ag-1" });
+  const { prisma } = await import("../db.js");
+  vi.mocked(prisma.agent.findUnique).mockRejectedValueOnce(new Error("db down"));
+  m.queue = [mention()];
+  await expect(finish()).rejects.toThrow("db down");
+  expect(m.dispatched).toHaveLength(1);
+});
+
+it("delivers nothing for a twin run without its context, and drains its owner's queue", async () => {
+  const { dequeueMessage } = await import("../lib/message-queue.js");
+  m.findRun.mockResolvedValue({ ...row, agentSlug: "digital-twin" });
+  m.queue = [mention()];
+  await finish();
+  expect(m.findRun).toHaveBeenLastCalledWith(expect.objectContaining({
+    where: { sessionId: "s-a", agentSlug: "digital-twin", orgId: "org-1", userId: { in: ["user-a"] } },
+  }));
+  expect(dequeueMessage).toHaveBeenLastCalledWith(THREAD, "digital-twin", "user-a");
+  expect(m.dispatched).toHaveLength(1);
+  expect(m.posted).toEqual([]);
+  expect(m.forwarded).toEqual([]);
+});
+
 it("settles and drains a matching result", async () => {
   await setSession("s-a", session);
   m.queue = [mention()];

@@ -328,18 +328,16 @@ const normalizeEmojiShortcodes = (text: string, options: FlowTextNormalizationOp
   });
 
 const normalizeOutsideCode = (text: string, normalize: (value: string) => string): string => {
-  let fenceLength = 0;
+  let fence = '';
   return text.replace(/[^\r\n]+/g, line => {
     const trimmed = line.trim();
-    const fence = trimmed.match(/^`{3,}/)?.[0];
-    if (fenceLength) {
-      if (fence === trimmed && fence.length >= fenceLength) fenceLength = 0;
-      return line;
-    }
     if (fence) {
-      if (fence.length !== 3 || !/^```(.+)```$/.test(trimmed)) fenceLength = fence.length;
+      if (trimmed.startsWith(fence) && /^(`+|~+)$/.test(trimmed)) fence = '';
       return line;
     }
+    const opening = trimmed.match(/^(`{3,})[^`]*$|^(~{3,})/);
+    fence = opening?.[1] ?? opening?.[2] ?? '';
+    if (fence) return line;
 
     const parts = line.split(/(`+)/);
     let start = 0;

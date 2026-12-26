@@ -113,6 +113,15 @@ describe('FlowJSON mobile normalization', () => {
     assert.equal(normalizeFlowTextToMarkdown('<@u> `<@u>`', { mentionLinks: false }), '@u `<@u>`');
   });
 
+  it('knows tilde fences, and a line of inline code with text after it', () => {
+    const fenced = ['~~~ts', ':alert:', '```', '~~', ':alert:', '~~~~'].join('\n');
+    assert.equal(normalizeFlowTextToMarkdown(fenced + '\n:alert:'), fenced + '\n⚠️');
+    assert.equal(
+      normalizeFlowTextToMarkdown('```:alert:``` :alert:\n:alert:'),
+      '```:alert:``` ⚠️\n⚠️',
+    );
+  });
+
   it('recognizes every embedded FlowJSON wrapper', () => {
     const first = { version: '2.0', screenId: 'one', components: [] };
     const second = { version: '2.0', screenId: 'two', components: [] };
