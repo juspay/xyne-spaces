@@ -1,9 +1,14 @@
 # syntax=docker/dockerfile:1.4
-FROM node:22.24.0-slim
+# Pinned by digest; bump the tag and the digest together.
+FROM node:22.24.0-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 
 ARG user=nixuser
 ARG group=xyne
 ARG NIX_VERSION=2.18.9
+ARG NIX_INSTALL_SHA256=5e8874969d14f768f39e2a09e8e88a7ff8ec22bdc40f127e7f57f4845ffabaf1
+# nixpkgs-unstable, 2026-12-26.
+ARG NIXPKGS_REV=c6886d43ba48ee635b6fdd0959ce725b4d72efd2
+ARG NIXPKGS_NAR_HASH=sha256-3JbMOm22c9+edqJPdHHyrNy2zn7h1H2W5NJuYBT8C/M=
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -15,7 +20,6 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \
-      sudo \
       git \
       openssh-client \
       chromium \
@@ -26,6 +30,7 @@ RUN apt-get update \
       python3-pil \
       locales \
       xz-utils \
+      unzip \
  && sed -i '/^# en_US.UTF-8 UTF-8/s/^# //' /etc/locale.gen \
  && locale-gen \
  && rm -rf /var/lib/apt/lists/*
@@ -39,14 +44,14 @@ RUN userdel --remove node 2>/dev/null || true \
  && chown ${user}:${group} /nix \
  && mkdir -p /home/${user}/.ssh \
  && chown -R ${user}:${group} /home/${user} \
- && chmod 700 /home/${user}/.ssh \
- && echo "${user} ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/${user}
+ && chmod 700 /home/${user}/.ssh
 
 USER ${user}
 ENV HOME=/home/${user}
 WORKDIR /home/${user}
 
 RUN curl -fL https://releases.nixos.org/nix/nix-${NIX_VERSION}/install -o /tmp/nix.install.sh \
+ && echo "${NIX_INSTALL_SHA256}  /tmp/nix.install.sh" | sha256sum -c - \
  && bash /tmp/nix.install.sh --no-daemon \
  && rm /tmp/nix.install.sh
 
@@ -66,33 +71,64 @@ fallback = true
 EOF
 
 RUN . /home/${user}/.nix-profile/etc/profile.d/nix.sh \
- && nix profile install --impure nixpkgs#just
+ && nix profile install --impure "github:NixOS/nixpkgs/${NIXPKGS_REV}?narHash=${NIXPKGS_NAR_HASH}#just"
 
 USER root
-RUN mkdir -p /app && chown -R ${user}:${group} /app \
- && mkdir -p /home/${user}/workspace \
+RUN mkdir -p /home/${user}/workspace \
  && chown -R ${user}:${group} /home/${user}/workspace \
  && ln -sfn /home/${user}/workspace /workspace
 
-USER ${user}
+# The workspace server. Owned by root: nothing in the sandbox changes it.
 WORKDIR /app
-COPY --chown=${user}:${group} package*.json tsconfig.json /app/
-RUN npm ci --no-audit --no-fund
-COPY --chown=${user}:${group} src /app/src
+COPY package*.json tsconfig.json /app/
+RUN npm ci --ignore-scripts --no-audit --no-fund --cache /tmp/root-npm-cache \
+ && rm -rf /tmp/root-npm-cache
+COPY src /app/src
 
+# Playwright and the Playwright MCP server from node-tools/package-lock.json, linked where a global
+# install puts them.
 USER root
 ENV NODE_PATH=/usr/local/lib/node_modules
 ENV PLAYWRIGHT_BROWSERS_PATH=/usr/local/lib/playwright-browsers
-RUN mkdir -p ${PLAYWRIGHT_BROWSERS_PATH} \
- && npm install -g --cache /tmp/root-npm-cache playwright \
- && npm install -g --cache /tmp/root-npm-cache @playwright/mcp@0.0.86 \
- && npx --yes --cache /tmp/root-npm-cache playwright install chromium-headless-shell \
+COPY node-tools/package.json node-tools/package-lock.json /opt/node-tools/
+RUN cd /opt/node-tools \
+ && npm ci --ignore-scripts --no-audit --no-fund --cache /tmp/root-npm-cache \
  && rm -rf /tmp/root-npm-cache \
- && chown -R ${user}:${group} ${PLAYWRIGHT_BROWSERS_PATH} /home/${user}/.npm /home/${user}/.cache 2>/dev/null || true
+ && mkdir -p ${NODE_PATH}/@playwright ${PLAYWRIGHT_BROWSERS_PATH} \
+ && ln -s /opt/node-tools/node_modules/playwright ${NODE_PATH}/playwright \
+ && ln -s /opt/node-tools/node_modules/@playwright/mcp ${NODE_PATH}/@playwright/mcp \
+ && ln -s /opt/node-tools/node_modules/.bin/playwright /usr/local/bin/playwright \
+ && ln -s /opt/node-tools/node_modules/.bin/playwright-mcp /usr/local/bin/playwright-mcp
+
+# The browser and ffmpeg this Playwright version asks for (playwright-core/browsers.json below
+# it), checked by hash; the dry run then fails the build if Playwright looks for others. The file in .links names this
+# Playwright as their user, as its own install does: `playwright install` of another version then leaves them in place.
+ARG TARGETARCH
+RUN fetch() { \
+      curl -fsSL "$1" -o /tmp/browser.zip \
+      && echo "$2  /tmp/browser.zip" | sha256sum -c - \
+      && mkdir -p "${PLAYWRIGHT_BROWSERS_PATH}/$3" \
+      && unzip -q /tmp/browser.zip -d "${PLAYWRIGHT_BROWSERS_PATH}/$3" \
+      && touch "${PLAYWRIGHT_BROWSERS_PATH}/$3/INSTALLATION_COMPLETE" \
+      && rm /tmp/browser.zip; } \
+ && cdn=https://cdn.playwright.dev \
+ && case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+      amd64) fetch "$cdn/builds/cft/161.0.8219.4/linux64/chrome-headless-shell-linux64.zip" 5a72bbd73f9031eaca95a604d8e0c2a88286bf35109f2036928ca28c0152a430 chromium_headless_shell-1260 \
+        && fetch "$cdn/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux.zip" ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679 ffmpeg-1013 ;; \
+      arm64) fetch "$cdn/builds/cft/161.0.8219.4/linux-arm64/chrome-headless-shell-linux-arm64.zip" 92677b97e77ff53aea4b4711b03521179adb880d199b90ba0b838e17273ec5e9 chromium_headless_shell-1260 \
+        && fetch "$cdn/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux-arm64.zip" 457360e803a7d8d5f8f7f5ecf562b2d338f6b4f7f86339d0c31938a451e8878b ffmpeg-1013 ;; \
+      *) exit 1 ;; \
+    esac \
+ && playwright install --dry-run chromium-headless-shell | sed -n 's/^ *Install location: *//p' > /tmp/wanted \
+ && test -s /tmp/wanted && while read -r dir; do test -f "$dir/INSTALLATION_COMPLETE" || exit 1; done < /tmp/wanted \
+ && rm /tmp/wanted \
+ && core=/opt/node-tools/node_modules/playwright/node_modules/playwright-core && test -f "$core/browsers.json" \
+ && mkdir -p "${PLAYWRIGHT_BROWSERS_PATH}/.links" \
+ && printf %s "$core" > "${PLAYWRIGHT_BROWSERS_PATH}/.links/$(printf %s "$core" | sha1sum | cut -d' ' -f1)" \
+ && chown -R ${user}:${group} ${PLAYWRIGHT_BROWSERS_PATH}
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh \
- && rm /etc/sudoers.d/${user}
+RUN chmod +x /usr/local/bin/entrypoint.sh
 
 RUN cat > /home/${user}/.bashrc <<'EOF'
 export PATH="/home/nixuser/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"

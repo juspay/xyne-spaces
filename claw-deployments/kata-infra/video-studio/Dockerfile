@@ -3,17 +3,17 @@
 # and adds every animation engine the create-video-explainer tool can drive so
 # that ALL scene kinds render in ONE sandbox with no internet at runtime.
 #
-# The base image (agent-workspace) already ships ffmpeg + ffprobe and chromium,
-# which cover the 5 static scene kinds (title, diagram, code, diff, bullets).
-# This image adds the two animated kinds:
+# The base image (../agent-workspace) ships chromium. With ffmpeg + ffprobe, added here, it
+# covers the 5 static scene kinds (title, diagram, code, diff, bullets).
+# This image also adds the two animated kinds:
 #   - manim  -> Manim Community (Cairo renderer), 1080p/30fps Python scenes.
 #   - d2     -> offline D2 -> SVG (d2) -> PNG (rsvg-convert) -> ffmpeg reveal.
 #
 # Runtime is egress-free (NetworkPolicy egress:[], no SA token, non-root, caps
 # dropped -- see the template YAML). Narration TTS is fetched by the claw pod and
 # injected into the box as an MP3 file, so the S2S key never enters the sandbox
-# and the box needs no network. All package installs below happen at BUILD time
-# (in CI, which has network); nothing is fetched at run time.
+# and the box needs no network. All package installs below happen at BUILD time;
+# nothing is fetched at run time.
 ARG AGENT_WORKSPACE_IMAGE=agent-workspace:local
 FROM ${AGENT_WORKSPACE_IMAGE}
 
@@ -27,7 +27,7 @@ USER root
 # Same toolchain xyne-lens uses. LaTeX is enabled by default because Manim's
 # MathTex/Tex helpers need it; set VIDEO_STUDIO_WITH_TEX=0 for a text-only image.
 ARG VIDEO_STUDIO_WITH_TEX=1
-ARG MANIM_VERSION=0.20.1
+COPY manim-requirements.txt /tmp/manim-requirements.txt
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
        python3 python3-dev python3-pip \
@@ -40,7 +40,8 @@ RUN apt-get update \
          texlive-latex-base texlive-latex-recommended texlive-latex-extra \
          texlive-fonts-recommended dvisvgm ghostscript; \
      fi \
-  && python3 -m pip install --no-cache-dir --break-system-packages "manim==${MANIM_VERSION}" \
+  && python3 -m pip install --no-cache-dir --break-system-packages --require-hashes -r /tmp/manim-requirements.txt \
+  && rm /tmp/manim-requirements.txt \
   && apt-get clean \
   && rm -rf /var/lib/apt/lists/*
 
@@ -65,9 +66,11 @@ RUN set -eux; \
     rm -rf /tmp/d2.tar.gz "/tmp/d2-v${D2_VERSION}"; \
     d2 --version
 
-# Smoke-check every engine is on PATH at build time so a broken image fails CI,
+# Smoke-check every engine is on PATH at build time so a broken image fails the build,
 # not a user's render.
 RUN command -v ffmpeg && command -v ffprobe && command -v manim \
   && command -v d2 && command -v rsvg-convert
 
 USER 1000:1000
+# Manim and its libraries load as the user the box runs as.
+RUN manim --version
