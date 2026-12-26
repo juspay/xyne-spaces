@@ -84,7 +84,7 @@ sandboxProfilesInternalRouter.get(
     const orgId = userId ? (await spacesUserOrg(userId, workspaceId))?.orgId ?? null : await activeWorkspaceOrg(workspaceId, req);
     const rows = new Map((orgId ? await sandboxRepoConfigRepository.list(orgId) : []).map((row) => [row.key, row]));
     const profiles: SandboxProfileRow[] = [];
-    for (const [key, builtIn] of Object.entries(builtInsFor(orgId))) {
+    for (const [key, builtIn] of Object.entries(await builtInsFor(orgId))) {
       // only a row with no workspace owner overrides a built-in; a workspace's own row under that key is ignored
       const stored = rows.get(key);
       const row = stored && !stored.workspaceId ? stored : undefined;
@@ -145,7 +145,7 @@ sandboxProfilesInternalRouter.get(
 /** The org's row for a workspace's own profile, or 404: a key from another workspace or org must look missing. */
 async function ownedRow(orgId: string, key: string, workspaceId: string) {
   const row = await sandboxRepoConfigRepository.find(orgId, key);
-  const has = isBuiltIn(key) ? Object.hasOwn(builtInsFor(orgId), key) : row?.workspaceId === workspaceId;
+  const has = isBuiltIn(key) ? Object.hasOwn(await builtInsFor(orgId), key) : row?.workspaceId === workspaceId;
   if (!has) {
     throw notFound(`no sandbox profile "${key}"`, "sandbox_profile_not_found");
   }
@@ -177,7 +177,7 @@ sandboxProfilesInternalRouter.put(
     }
     // An org's edit of a built-in is stored with no workspace owner, but it never puts a template on
     // record: what a disk holds is the code's, so the save is checked as a workspace's own (ownerless false).
-    const parsed = parseRepoSetupConfigForSave(body["config"], key, await templateDiskRecord(orgId, key), false);
+    const parsed = parseRepoSetupConfigForSave(body["config"], key, await templateDiskRecord(orgId, key), false, await builtInsFor(orgId));
     if (!parsed.ok) throw badRequest(`invalid config — ${parsed.error}`, "invalid_config");
     const config = parsed.config as unknown as Prisma.InputJsonValue;
 

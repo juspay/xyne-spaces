@@ -285,6 +285,8 @@ export function useArtifactAgentBridge({
         if (inProgress.length) state.invocations = capInvocations(inProgress);
         state.status = 'running';
         postState(key);
+        // Neither the reply being written nor the caller's own run: it may have finished already.
+        if (!partial && !data['runSessionId']) void settleIfFinished(key);
         return;
       }
 
@@ -328,6 +330,22 @@ export function useArtifactAgentBridge({
       }
     }
 
+    /** Finalize a watched run whose row has ended: its `done` went out before this stream listened. */
+    async function settleIfFinished(key: string): Promise<void> {
+      const state = stateFor(key);
+      const { runId, watcher } = state;
+      if (!runId) return;
+      const status = await getArtifactAppAgentRun(runId).then(
+        ({ run }) => run.status,
+        () => 'running', // unread: the stream goes on
+      );
+      if (cancelled || state.watchClosed || state.watcher !== watcher || state.runId !== runId)
+        return;
+      if (status === 'pending' || status === 'running') return;
+      void finalize(key);
+      watcher?.abort();
+    }
+
     /**
      * Read the durable row and send the app the canonical outcome.
      *
@@ -365,6 +383,9 @@ export function useArtifactAgentBridge({
 
     /** Resolve everything the app needs for a key and hand it over. */
     async function attach(key: string): Promise<void> {
+      const state = stateFor(key);
+      // Read before any wait, so a run started meanwhile is not replaced by an older row.
+      const { started } = state;
       try {
         if (!agentsLoaded) {
           const listed = await listArtifactAppAgents(ref);
@@ -373,8 +394,6 @@ export function useArtifactAgentBridge({
           agentsLoaded = true;
         }
 
-        const state = stateFor(key);
-        const { started } = state;
         const { runs } = await listArtifactAppAgentRuns(ref, key);
         if (cancelled) return;
 

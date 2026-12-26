@@ -136,6 +136,46 @@ describe('useArtifactAgentBridge', () => {
     await vi.waitFor(() => expect(needs).toEqual([{ kind: 'read' }]));
   });
 
+  it('settles a run that ended before the stream listened, from its row', async () => {
+    say(ask);
+    await vi.waitFor(() => expect(live.consume).toHaveBeenCalled());
+    const { onEvent } = live.consume.mock.calls[0]![0] as Live;
+    onEvent('snapshot', { partial: { msgId: 'm', content: '' } });
+    onEvent('snapshot', { runSessionId: 'session' });
+    expect(service.getArtifactAppAgentRun).not.toHaveBeenCalled();
+
+    service.getArtifactAppAgentRun.mockResolvedValue({ run: { ...RUN, status: 'running' } });
+    onEvent('snapshot', { inProgress: [] });
+    await vi.waitFor(() => expect(service.getArtifactAppAgentRun).toHaveBeenCalledTimes(1));
+    await new Promise(resolve => setTimeout(resolve));
+    expect(events('done')).toEqual([]);
+
+    service.getArtifactAppAgentRun.mockResolvedValue({ run: RUN });
+    onEvent('snapshot', { inProgress: [] });
+    await vi.waitFor(() => expect(events('done')).toMatchObject([{ text: 'The answer' }]));
+    expect(posted.at(-1)).toMatchObject({ run: { status: 'completed', output: 'The answer' } });
+  });
+
+  it('keeps a run started while the agents were still being listed', async () => {
+    let listed: (value: unknown) => void = () => undefined;
+    service.listArtifactAppAgents.mockReturnValue(new Promise(resolve => (listed = resolve)));
+    service.listArtifactAppAgentRuns.mockResolvedValue({ runs: [{ ...RUN, id: 'old' }] });
+    say({ type: 'agent-attach', runKey: 'k' });
+    say(ask);
+    await vi.waitFor(() => expect(events('accepted')).toHaveLength(1));
+    service.openArtifactAppAgentRun.mockResolvedValue({
+      run: { ...RUN, id: 'old', output: 'Old answer', error: null },
+      sealed: false,
+    });
+    listed({ agents: [], declared: [] });
+    await vi.waitFor(() =>
+      expect(posted.at(-1)).toMatchObject({
+        type: 'agent-state',
+        run: { runId: 'run-1', status: 'running', output: '' },
+      }),
+    );
+  });
+
   it('keeps a run started while an older answer was still being opened', async () => {
     let opened: (value: unknown) => void = () => undefined;
     service.openArtifactAppAgentRun.mockReturnValue(new Promise(resolve => (opened = resolve)));

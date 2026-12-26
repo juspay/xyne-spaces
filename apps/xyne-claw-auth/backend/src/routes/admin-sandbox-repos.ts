@@ -45,8 +45,7 @@ adminSandboxReposRouter.get(
   "/",
   asyncHandler(async (req, res) => {
     const orgId = sessionOrgId(req);
-    const [rows, effective] = await Promise.all([sandboxRepoConfigRepository.list(orgId), loadEffectiveRepoConfigs(orgId)]);
-    const builtIns = builtInsFor(orgId);
+    const [rows, effective, builtIns] = await Promise.all([sandboxRepoConfigRepository.list(orgId), loadEffectiveRepoConfigs(orgId), builtInsFor(orgId)]);
     const keys = new Set([...Object.keys(builtIns), ...rows.map((row) => row.key)]);
     const data = [...keys].sort().map((key) => {
       const row = rows.find((r) => r.key === key);
@@ -78,11 +77,12 @@ adminSandboxReposRouter.put(
     const workspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
     const orgId = sessionOrgId(req);
     const builtIn = Object.hasOwn(DEFAULT_REPO_CONFIGS, key);
-    if (builtIn && !Object.hasOwn(builtInsFor(orgId), key)) throw notFound(`no sandbox profile "${key}"`);
+    const builtIns = await builtInsFor(orgId);
+    if (builtIn && !Object.hasOwn(builtIns, key)) throw notFound(`no sandbox profile "${key}"`);
     const previous = await sandboxRepoConfigRepository.find(orgId, key);
     // a stored row with no workspace owner; an org's edit of a built-in never puts a template on record
     const ownerless = !builtIn && (previous ? !previous.workspaceId : !workspaceId);
-    const parsed = parseRepoSetupConfigForSave(body.config, key, await templateDiskRecord(orgId, key), ownerless);
+    const parsed = parseRepoSetupConfigForSave(body.config, key, await templateDiskRecord(orgId, key), ownerless, builtIns);
     if (!parsed.ok) throw badRequest(`invalid config — ${parsed.error}`);
     // a shared read-only sandbox's key is only ever a built-in, never a workspace's own profile
     if (!builtIn && isSharedSandboxProfileKey(key)) {
@@ -159,6 +159,6 @@ adminSandboxReposRouter.delete(
     const requesterId = getRequesterId(req) ?? null;
     log.info(`[admin-sandbox-repos] ${requesterId ?? "unknown"} deleted stored config "${key}"`);
     auditRepoConfig(requesterId, key, "deleted", { config: removed.config, enabled: removed.enabled }, null);
-    ok(res, { key, revertedToDefault: Object.hasOwn(builtInsFor(orgId), key) });
+    ok(res, { key, revertedToDefault: Object.hasOwn(await builtInsFor(orgId), key) });
   }),
 );

@@ -266,12 +266,13 @@ describe("deviceClient: what needs a passkey", () => {
   const reply = async (op: string, body: Record<string, unknown>): Promise<[number, unknown]> => {
     if (op === "list") return [200, { passkeys: passkeys.map((id) => ({ id, name: "", createdAt: 1 })), devices: [], delegations: [] }];
     if (op === "register") return [200, register];
+    if (op === "sandbox-repos-change") return [200, { profiles: [] }];
     if (op !== "challenge") return [200, {}];
     const purpose = body["purpose"] as string;
     if (purpose === "register") return [200, { challenge: "cmVnaXN0ZXI" }];
     if (!passkeys.length) return [409, "no-passkey"];
     const bound = body["passkey"] ?? (body["target"] ? undefined : await sha256Hex(canonicalJson(body["delegation"])));
-    const approved = bound ? [bound as string] : purpose === "revoke" ? [body["target"] as string] : ["org-1", body["target"] as string];
+    const approved = bound ? [bound as string] : purpose === "revoke" ? [body["target"] as string] : ["org-1", ...(purpose === "org-admin" ? [body["action"] as string] : []), body["target"] as string];
     return [200, { challenge: await boundChallenge(purpose as "add-passkey", approved, "n"), nonce: "n", credentialIds: passkeys }];
   };
   beforeEach(() => {
@@ -335,6 +336,19 @@ describe("deviceClient: what needs a passkey", () => {
     expect(sent("revoke")[0]).toMatchObject({ passkeyId: "b2xk", challenge: await boundChallenge("remove-passkey", ["b2xk"], "n") });
     await client().resetPasskeys(user, "org-1", "claw-user-2");
     expect(sent("passkeys-reset")[0]).toMatchObject({ target: "claw-user-2", challenge: await boundChallenge("passkeys-reset", ["org-1", "claw-user-2"], "n") });
+  });
+
+  it("a sandbox profile, with its template and every repo; and its removal", async () => {
+    const target = "app app-template github.com/acme/a github.com/acme/b";
+    await client().addSandboxRepos(user, "org-1", { profile: "app", template: "app-template", repos: ["github.com/acme/b", "github.com/acme/a", "github.com/acme/b"] });
+    expect(sent("challenge")[0]).toEqual({ purpose: "org-admin", action: "sandbox-repo-add", target });
+    expect(sent("sandbox-repos-change")[0]).toMatchObject({ action: "sandbox-repo-add", target, challenge: signed[0] });
+    await client().removeSandboxRepos(user, "org-1", "app");
+    expect(sent("sandbox-repos-change")[1]).toMatchObject({ action: "sandbox-repo-remove", target: "app", challenge: signed[1] });
+    expect(signed).toEqual([
+      await boundChallenge("org-admin", ["org-1", "sandbox-repo-add", target], "n"),
+      await boundChallenge("org-admin", ["org-1", "sandbox-repo-remove", "app"], "n"),
+    ]);
   });
 
   it("each revoke names the one thing it ends", async () => {

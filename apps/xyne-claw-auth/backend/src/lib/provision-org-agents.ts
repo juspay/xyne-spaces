@@ -13,9 +13,9 @@ const log = createLogger("provision-org-agents");
 const DEFAULT_AGENT_SLUGS = ["ask-ai", "xyne-spaces-architect", "call-intelligence"] as const;
 
 /** The config an agent starts with in `orgId`: its source's, without a sandbox profile that isn't built in for that org. */
-function configFor(orgId: string, config: Prisma.JsonValue): Prisma.InputJsonValue {
+async function configFor(orgId: string, config: Prisma.JsonValue): Promise<Prisma.InputJsonValue> {
   const { sandboxRepo, ...rest } = (config ?? {}) as Record<string, unknown>;
-  const kept = typeof sandboxRepo !== "string" || Object.hasOwn(builtInsFor(orgId), sandboxRepo);
+  const kept = typeof sandboxRepo !== "string" || Object.hasOwn(await builtInsFor(orgId), sandboxRepo);
   return (kept && sandboxRepo !== undefined ? { ...rest, sandboxRepo } : rest) as Prisma.InputJsonValue;
 }
 
@@ -75,7 +75,7 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
         systemPrompt: "",
         scope: source.scope,
         color: source.color,
-        config: configFor(orgId, source.config),
+        config: await configFor(orgId, source.config),
         delegationTier: source.delegationTier,
         kbScope: source.kbScope,
         enabled: source.enabled,

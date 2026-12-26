@@ -466,12 +466,6 @@ export const CONFIG = {
   ).replace(/\/+$/, ""),
   /** API key for Research Agent */
   researchAgentApiKey: process.env["RESEARCH_AGENT_API_KEY"] ?? "",
-  /**
-   * Claw org ids (comma-separated) whose runs get the built-in sandbox profiles that list repos
-   * (lib/sandbox-repo-configs.ts builtInsFor). Unset: none. The vault, which signs a sandbox's git
-   * list, has the same setting and refuses every other org.
-   */
-  codeProfileOrgs: (process.env["CLAW_CODE_PROFILE_ORGS"] ?? "").split(",").map((org) => org.trim()).filter(Boolean),
 } as const;
 
 // Prod safety gate: the claw-auth → session-MCP relay and the run callbacks
