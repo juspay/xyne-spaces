@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -140,6 +140,76 @@ describe("sealed transcripts", () => {
     await transcript.flush();
     const sealed = (await readdir(dir)).find((n) => n.endsWith(".jsonl.enc"))!;
     expect(await readFile(join(dir, sealed), "utf8")).not.toContain("ACME");
+  });
+});
+
+describe("a line's left part", () => {
+  /** Change the left part of line `n` of a conversation's transcript. */
+  async function change(n: number, fields: Record<string, unknown>): Promise<string> {
+    const path = await conversation();
+    const lines = (await readFile(path, "utf8")).trim().split("\n");
+    const tab = lines[n]!.indexOf("\t");
+    lines[n] = JSON.stringify({ ...(JSON.parse(lines[n]!.slice(0, tab)) as object), ...fields }) + lines[n]!.slice(tab);
+    await writeFile(path, lines.join("\n") + "\n");
+    return path;
+  }
+
+  it.each([
+    ["role", { r: "user" }],
+    ["type", { t: "custom" }],
+    ["parent", { p: "elsewhere" }],
+    ["parent (null)", { p: null }],
+    ["parent (left out)", { p: undefined }],
+  ])("must have its entry's %s, or the transcript doesn't open and stays as it is", async (_name, fields) => {
+    const path = await change(4, fields);
+    const before = await readFile(path, "utf8");
+    await expect(openSealedSession(dir, dir, true, "run-1")).rejects.toThrow("doesn't match its entry");
+    expect(await readFile(path, "utf8")).toBe(before);
+    expect(await readdir(dir)).toHaveLength(1);
+  });
+
+  it("must have its entry's id", async () => {
+    const path = await conversation();
+    const lines = (await readFile(path, "utf8")).trim().split("\n");
+    const tab = lines[4]!.indexOf("\t");
+    const sealed = JSON.parse(Buffer.from(lines[4]!.slice(tab + 1).slice(5), "base64url").toString()) as { d: string };
+    const entry = JSON.parse(Buffer.from(sealed.d, "base64").toString()) as object;
+    sealed.d = Buffer.from(JSON.stringify({ ...entry, id: "another" })).toString("base64");
+    lines[4] = `${lines[4]!.slice(0, tab)}\txce1.${b64(sealed)}`;
+    await writeFile(path, lines.join("\n") + "\n");
+    await expect(openSealedSession(dir, dir, true, "run-1")).rejects.toThrow("doesn't match its entry");
+  });
+
+  it("is never missing for the header: no new session starts in the file", async () => {
+    const path = await conversation();
+    const rest = (await readFile(path, "utf8")).split("\n").slice(1).join("\n");
+    await writeFile(path, rest);
+    await expect(openSealedSession(dir, dir, true, "run-1")).rejects.toThrow("no session header");
+    expect(await readFile(path, "utf8")).toBe(rest);
+  });
+
+  it("changed to a label is still copied to a branch, which then doesn't open", async () => {
+    await change(2, { t: "label" });
+    const target = join(dir, "branch");
+    await branchSealedSession(dir, target, "lastUser");
+    await expect(openSealedSession(target, target, true, "run-1")).rejects.toThrow("doesn't match its entry");
+  });
+
+  it.each(["lastUser", "beforeLastUser"] as const)("must have its parent in the file to branch at %s", async (mode) => {
+    await change(2, { t: "session" });
+    await expect(branchSealedSession(dir, join(dir, "branch"), mode)).rejects.toThrow("is missing");
+  });
+
+  it("is checked for the previous reply too", async () => {
+    await change(3, { r: "assistant" });
+    const path = join(dir, (await readdir(dir))[0]!);
+    await writeFile(path, (await readFile(path, "utf8")).trim().split("\n").slice(0, 4).join("\n") + "\n");
+    await expect(readPreviousAgentReplySealed(dir, "run-1")).rejects.toThrow("doesn't match its entry");
+  });
+
+  it("may list other references than this version finds", async () => {
+    await change(4, { f: ["r_other"] });
+    expect(texts((await openSealedSession(dir, dir, true, "run-1")).sessionManager)).toHaveLength(4);
   });
 });
 
