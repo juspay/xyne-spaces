@@ -7,7 +7,9 @@ const spaces = vi.hoisted(() => ({ answer: { stopped: false, waiting: 5, lastBat
 const ended = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const runs = vi.hoisted(() => [] as Array<{ body: Record<string, unknown>; who: Record<string, unknown> }>);
 const tokens = vi.hoisted(() => new Map<string, string>());
-const sessions = vi.hoisted(() => [] as string[]);
+/** Each session stored: its id, its text, and whether its run had started. */
+const sessions = vi.hoisted(() => [] as Array<{ id: string; task: string | undefined; started: boolean }>);
+const sessionStore = vi.hoisted(() => ({ down: false }));
 /** What each card draw showed, and what happens while a run is being started. */
 const drawn = vi.hoisted(() => [] as string[]);
 const hooks = vi.hoisted(() => ({ duringStart: undefined as undefined | (() => Promise<void>), startError: undefined as string | undefined, beforeDraw: undefined as undefined | (() => void) }));
@@ -81,8 +83,12 @@ vi.mock("./run-control.js", () => ({
 }));
 
 vi.mock("../routes/webhook.js", () => ({
-  setSession: async (sessionId: string) => {
-    sessions.push(sessionId);
+  // As session-context.ts setSession: a text needs its run's marker, which exists once the run started.
+  setSession: async (sessionId: string, ctx: { task?: string }) => {
+    const started = runs.some((r) => r.body["sessionId"] === sessionId);
+    if (ctx.task && !started) throw new Error("plain text and no stored run");
+    if (started && sessionStore.down) throw new Error("redis down");
+    sessions.push({ id: sessionId, task: ctx.task, started });
   },
   reconcileStoppedRuns: async () => {
     reconcile.calls++;
@@ -133,6 +139,7 @@ describe("brainBuildRunEnded", () => {
     ended.length = 0;
     runs.length = 0;
     sessions.length = 0;
+    sessionStore.down = false;
     watchdogs.length = 0;
     drawn.length = 0;
     hooks.duringStart = undefined;
@@ -164,7 +171,10 @@ describe("brainBuildRunEnded", () => {
     // It acts with the click's token, is the conversation's build run now, and has a watchdog without retries.
     expect(tokens.get(next)).toBe("claw-user-token");
     expect(current()).toMatchObject({ sessionId: next, batch: 2 });
-    expect(sessions).toEqual([next]);
+    expect(sessions).toEqual([
+      { id: next, task: "", started: false },
+      { id: next, task: "Build my brain (batch 2)", started: true },
+    ]);
     expect(watchdogs).toHaveLength(1);
     expect(watchdogs[0]).toMatchObject({ rootSessionId: next, maxRetries: 0 });
   });
@@ -324,6 +334,13 @@ describe("brainBuildRunEnded", () => {
     store.delete(`brain-card:build-run:${conv}`);
     expect(await endDeadBrainBuild(conv, { spacesUserId: "su-1", workspaceId: "ws-1" })).toBe("none");
     expect(ended).toEqual([expect.objectContaining({ userId: "su-1", workspaceId: "ws-1", stoppedByPerson: true })]);
+  });
+
+  it("a batch that started goes on when its session could not be stored again", async () => {
+    sessionStore.down = true;
+    expect(await brainBuildRunEnded(conv, ["run-1"], { completed: true })).toBe(true);
+    expect(current()).toMatchObject({ batch: 2 });
+    expect(watchdogs).toHaveLength(1);
   });
 
   it("a next batch that does not start leaves no record", async () => {
