@@ -7,6 +7,12 @@ import {
   getStoredPendingActionResolution,
   subscribeToPendingActionResolutions,
 } from '../../../../services/XyneAI/XyneAIPendingActionStore';
+import { useUser } from '../../../../hooks/useUsers';
+import { useChannel } from '../../../../hooks/useChannels';
+import { useChannelDisplayName } from '../../../../hooks/useChannelDisplayName';
+import { useAuthContextValues } from '../../../../hooks/useAuth';
+import { getUserDisplayName } from '../../../../utils/userDisplayName';
+import { isDMChannel } from '../../ChatDirectory/ChatDirectory.utils';
 
 interface PendingActionBlockProps {
   actions: PendingAction[];
@@ -33,6 +39,38 @@ export function PendingActionBlock({
           onApproveAndContinue={onApproveAndContinue}
         />
       ))}
+    </div>
+  );
+}
+
+/** The agent's own send: its parameters hold only ids. */
+const BOT_SEND_TOOLS = ['apps-send-message', 'spaces-send-message'];
+
+/** Who the agent's own message reaches: the first target that is set, as claw-auth sends it (lib/bot-send.ts botSendTarget). */
+function BotSendRecipient({ params }: { params: PendingAction['params'] }): ReactElement {
+  const id = (key: string): string => {
+    const value = params[key];
+    return typeof value === 'string' ? value.trim() : '';
+  };
+  const inThread = !id('targetUserId') && !id('targetChannelId') && !!id('conversationId');
+  const channelId = id('targetUserId') || inThread ? '' : id('targetChannelId') || id('channelId');
+  const { userID } = useAuthContextValues();
+  const channel = useChannel(channelId);
+  // Spaces takes a person's id as a channel too: the bot's DM with them.
+  const person = useUser(id('targetUserId') || channelId);
+  const isPerson = !!id('targetUserId') || (!channel && !!person);
+  const { displayName } = useChannelDisplayName(channel, userID);
+  const isDm = !!channel && isDMChannel(channel.scopeType);
+  const channelName = channel ? `${isDm ? '' : '#'}${displayName}` : "a channel you can't see";
+  const personName = person
+    ? `${getUserDisplayName(person)} (${person.email})`
+    : "a person who isn't in this workspace";
+  return (
+    <div className='mb-2 text-[11px] text-muted-foreground' data-testid='bot-send-recipient'>
+      To:{' '}
+      <span className='text-foreground'>
+        {isPerson ? personName : inThread ? 'another thread' : channelName}
+      </span>
     </div>
   );
 }
@@ -138,6 +176,8 @@ function PendingActionItem({
           <span className='text-foreground'>{humanizeToolName(action.tool)}</span>
         </span>
       </div>
+
+      {BOT_SEND_TOOLS.includes(action.tool) && <BotSendRecipient params={action.params} />}
 
       {/* Params preview */}
       <pre className='mb-2 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-muted px-2 py-1.5 font-mono text-[10px] text-muted-foreground'>

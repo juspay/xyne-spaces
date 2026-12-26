@@ -17,6 +17,7 @@ import type { RootAttachmentRef } from "./workflow-handoff.js";
 import { twinScopedKey } from "./twin-scope.js";
 import type { BotRef } from "./spaces-bot.js";
 import { runInputMarkers } from "./data-plane.js";
+import { isAgentRunUser } from "./agent-owned-run.js";
 import { isRefsOnly } from "xyne-claw-shared/text-refs";
 
 
@@ -450,6 +451,24 @@ export async function resolveSessionContext(
     if (ctx && sessionId) await setSession(sessionId, ctx);
   }
   return ctx;
+}
+
+/**
+ * The Spaces thread of a run whose conversation is its own: the automation's, or its scheduled job's.
+ * Its answer and its approval cards go there. None for any other run, or when it can't be read.
+ */
+export async function ownRunThread(sessionId: string, userId: string): Promise<{ thread?: string }> {
+  try {
+    const ctx = isAgentRunUser(userId) ? await resolveSessionContext(sessionId) : null;
+    if (ctx?.conversationId) return { thread: ctx.conversationId };
+    const run = await prisma.agentRun.findUnique({ where: { sessionId }, select: { scheduledJobId: true } });
+    const job = run?.scheduledJobId
+      ? await prisma.scheduledJob.findUnique({ where: { id: run.scheduledJobId }, select: { conversationId: true } })
+      : null;
+    return job?.conversationId ? { thread: job.conversationId } : {};
+  } catch {
+    return {};
+  }
 }
 
 export async function ensureSessionContextOrg(ctx: SessionContext | null, sessionId?: string): Promise<SessionContext | null> {

@@ -114,9 +114,11 @@ describe("an approval card for a tool with no card of its own", () => {
     expect(text).toContain('"nested": true');
   });
 
-  it("fences a value longer than any backtick run inside it", () => {
-    const text = formatActionDescription("x.tool", { code: "a ``` b" });
-    expect(text).toContain("````\na ``` b\n````");
+  it("shows a value with a code fence in it whole, in one block", () => {
+    const text = formatActionDescription("x.tool", { code: "a\n``` b\n```\nc" });
+    // The dashboard ends a block at any line that starts with three backticks.
+    expect(text.match(/^```/gm)).toHaveLength(2);
+    expect(text.replace(/\u200b/g, "")).toContain("```\na\n``` b\n```\nc\n```");
   });
 
   it("shows a short value as code, so it can't render as a link or image", () => {

@@ -8,7 +8,8 @@ import type { StdioMcpAdapter } from "../types.js";
  * Auto-connected for every user via autoConfigureSpaces in users.ts — the app token is
  * sourced from the default agent's spacesAppToken and stored per-user at connect time.
  *
- * No user approval needed for `readTools`: the bot acts autonomously in Spaces. A pull request is
+ * No user approval needed for `readTools`: the bot acts autonomously in Spaces, but its send asks when
+ * it leaves the run's own chat (the data plane's personal_use.rs). A pull request is
  * opened outside Spaces, so it is not listed there and needs approval.
  */
 export const xyneSpacesAppToolsAdapter: StdioMcpAdapter = {
@@ -69,8 +70,8 @@ export const xyneSpacesAppToolsAdapter: StdioMcpAdapter = {
   writeTools: [],
   // Surfaces the bot tool in the agent-config picker without requiring a
   // per-user tool-sync. See routes/tools.ts:185-196 — the picker unions
-  // adapter writeTools + staticTools. NOT a HITL gate; this tool stays
-  // autonomous (the whole point of the app-tools server).
+  // adapter writeTools + staticTools. NOT a HITL gate: when it asks is the
+  // data plane's (above).
   staticTools: ["apps-send-message"],
   credentialFields: [],
   buildCommand(credentials) {

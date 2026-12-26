@@ -1,8 +1,9 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
-import { isBotSend } from "../lib/bot-send.js";
+import { botSendPerson, botSendRecipient, isBotSend } from "../lib/bot-send.js";
 import { errMsg } from "../lib/errors.js";
+import { ownRunThread } from "../lib/session-context.js";
 import { sdlcRunChannelId, withSdlcRunTools } from "../lib/sdlc-run-tools.js";
 import crypto from "node:crypto";
 import { prisma } from "../db.js";
@@ -1964,10 +1965,13 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
       }
       // Validators see only credentials claw-auth issues (Spaces); a person's stored
       // connection stays sealed: nothing here opens it.
-      const validationError = await validateWriteAction(serverType, tool, callParams, {
-        ...validatorCredentials(serverType, effective.credentials),
-        userId,
-      });
+      const sendBot = { clawAgentId: sessionAgentTools?.id, workspaceId: effective.credentials["workspaceId"] as string | undefined };
+      const validationError = isBotSend(serverType, tool) && !(await botSendRecipient(callParams, sendBot, userId))
+        ? "nobody found to send it to. Use the id of a person, channel or thread this agent can see in Spaces"
+        : await validateWriteAction(serverType, tool, callParams, {
+            ...validatorCredentials(serverType, effective.credentials),
+            userId,
+          });
       if (validationError) {
         log.info(`[mcp/call] validator rejected ${serverType}/${tool}: ${validationError}`);
         res.json({ success: true, data: { content: `Cannot ${tool}: ${validationError}` } });
@@ -2032,7 +2036,11 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
       status: "dispatched",
     });
 
-    res.json({ success: true, data: { dispatch } });
+    // The bot's send needs no card to the run's own thread or its person (claw-encryption personal_use.rs).
+    const own = isBotSend(serverType, tool)
+      ? { ...(await botSendPerson(userId, effective.credentials["workspaceId"])), ...(await ownRunThread(req.params.sessionId, userId)) }
+      : {};
+    res.json({ success: true, data: { dispatch, ...own } });
   } catch (err) {
     const msg = errMsg(err);
     // serverType/tool are block-scoped to the try above; re-read from the body
