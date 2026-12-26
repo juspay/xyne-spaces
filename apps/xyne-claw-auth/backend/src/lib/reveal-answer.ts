@@ -185,7 +185,7 @@ function withoutUnopenedCards<T>(payload: T): T {
   if (cards.length === 0) return payload;
   const rest = { ...p.data };
   for (const k of cards) delete rest[k];
-  return { ...rest, result: rest.result?.trim() ? rest.result : RUN_CUT_OFF } as T;
+  return { ...rest, result: [rest.result?.trim(), RUN_CUT_OFF].filter(Boolean).join("\n\n") } as T;
 }
 
 function withoutRun<T>(payload: T): T {

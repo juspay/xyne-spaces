@@ -20,7 +20,12 @@ export async function noteRunStopped(sessionId: string, how: "cancel" | "interru
   if (!sessionId) return;
   let timer: NodeJS.Timeout | undefined;
   try {
-    const noted = redisService.getConnection().set(stoppedKey(sessionId), how === "cancel" ? CANCELLED : "1", "EX", STOPPED_TTL_SECONDS).catch(() => undefined);
+    const redis = redisService.getConnection();
+    // An interrupt that comes after a cancel leaves it a cancel.
+    const noted = (how === "cancel"
+      ? redis.set(stoppedKey(sessionId), CANCELLED, "EX", STOPPED_TTL_SECONDS)
+      : redis.set(stoppedKey(sessionId), "1", "EX", STOPPED_TTL_SECONDS, "NX")
+    ).catch(() => undefined);
     await Promise.race([noted, new Promise((resolve) => { timer = setTimeout(resolve, NOTE_WAIT_MS); })]);
   } catch {
     // No Redis connection: the stop itself still goes ahead.

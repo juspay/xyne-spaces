@@ -167,6 +167,7 @@ describe("an answer whose run is gone", () => {
     revealRefs.mockResolvedValue(new Map([[A, "Title"]]));
     const half = { result: "", pendingPlan: { title: m(A), todos: [{ id: "1", title: m(T) }] } };
     expect(await revealForDelivery("s", half, { keepFiles: true })).toEqual({ result: RUN_CUT_OFF });
+    expect(await revealForDelivery("s", { ...half, result: "See below." }, { keepFiles: true })).toEqual({ result: `See below.\n\n${RUN_CUT_OFF}` });
     dataPlaneRunFor.mockResolvedValue(undefined);
     expect(await revealForDelivery("s", answer)).toEqual(answer);
     expect(await revealForDelivery("s", { result: "plain" }, { keepFiles: true })).toEqual({ result: "plain" });
