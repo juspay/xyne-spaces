@@ -5,6 +5,8 @@ import { setRepoConfigLoader } from "./repo-config-source.js";
 import { sandboxCreate, sandboxDeliverFiles, sandboxEditFile, sandboxPollJob, sandboxReadFile, sandboxRun, sandboxRunDetached, sandboxWriteFile } from "./tools.js";
 import { startFakeK8s, startFakeRouter, type FakeK8s, type FakeRouter } from "./__tests__/fakes.js";
 
+vi.mock("@xyne/kata-sdk", async (importActual) => (await import("./__tests__/unspaced-sdk.js")).unspacedSdk(await importActual()));
+
 const marker = (n: number) => `⟦ref:r_${String(n).padStart(24, "0")}⟧`;
 const seal = vi.fn<SealedSandboxCall>();
 let k8s: FakeK8s;

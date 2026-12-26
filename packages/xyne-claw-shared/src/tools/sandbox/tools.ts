@@ -1084,13 +1084,16 @@ function makeClient(context: Pick<ToolExecutionContext, "config" | "signSandboxC
   const { config, signSandboxCall } = context;
   const routerUrl = config["KATA_ROUTER_URL"];
   if (!routerUrl) throw new Error("KATA_ROUTER_URL is required");
+  // Precedence: explicit override (e.g. a UI-pinned repo's template) >
+  // agent-config KATA_TEMPLATE > the previous default. Browser/repo sandboxes
+  // come through the pin (templateOverride).
+  const template = templateOverride || config["KATA_TEMPLATE"] || "kata-workspace-template";
   return new KataClient({
     routerUrl,
     namespace: config["KATA_NAMESPACE"] || "xyne-apps",
-    // Precedence: explicit override (e.g. a UI-pinned repo's template) >
-    // agent-config KATA_TEMPLATE > the previous default. Browser/repo sandboxes
-    // come through the pin (templateOverride).
-    template: templateOverride || config["KATA_TEMPLATE"] || "kata-workspace-template",
+    template,
+    // a template without code clones no snapshot, so its sandboxes needn't be spaced
+    ...(isNoCodeTemplate(template) ? { minCreateSpacingMs: 0 } : {}),
     ...(signSandboxCall ? { signCall: signSandboxCall } : {}),
   });
 }
@@ -1209,11 +1212,11 @@ export const sandboxCreate: ToolDefinition = {
     properties: {
       timeoutMs: {
         type: "number",
-        description: "Session lifetime in milliseconds before auto-destruction (default and shortest: 12600000 = 3.5 hours; an unused sandbox goes sooner, see idleTimeoutMs)",
+        description: "Session lifetime in milliseconds before auto-destruction (default and shortest: 12600000 = 3.5 hours; at most 24 hours; an unused sandbox goes sooner, see idleTimeoutMs)",
       },
       idleTimeoutMs: {
         type: "number",
-        description: "Idle timeout in milliseconds — session auto-destroys after this much inactivity (default: 600000 = 10 min)",
+        description: "Idle timeout in milliseconds — session auto-destroys after this much inactivity (default: 600000 = 10 min, at most 24 hours)",
       },
       template: {
         type: "string",
@@ -2430,7 +2433,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
     },
     sessionDurationMs: {
       type: "number",
-      description: "Session lifetime in milliseconds (default and shortest: 12600000 = 3.5 hours; an unused sandbox goes sooner)",
+      description: "Session lifetime in milliseconds (default and shortest: 12600000 = 3.5 hours; at most 24 hours; an unused sandbox goes sooner)",
     },
   };
   if (config.auxRepos?.length) {
@@ -3297,7 +3300,16 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
 function isSandboxProvisioningFailure(result: string): boolean {
   if (!result.startsWith("Error")) return false;
   if (/timed out waiting for sandbox .* to reach running/i.test(result)) return true;
+  if (/timed out waiting for sandboxclaim .* to bind/i.test(result)) return true;
+  if (/making sandboxclaim .* took too long/i.test(result)) return true;
+  // kata-sdk's queue of sandboxes to start is full
+  if (/too many sandboxes are starting/i.test(result)) return true;
   return isStaleSessionError(new Error(result));
+}
+
+/** A failed result's first line. */
+function provisioningFailure(result: string): string {
+  return result.split("\n")[0]?.replace(/^Error:\s*/i, "").slice(0, 160) ?? "provisioning failed";
 }
 
 export const sandboxRepoSetup: ToolDefinition = {
@@ -3329,7 +3341,7 @@ export const sandboxRepoSetup: ToolDefinition = {
       },
       sessionDurationMs: {
         type: "number",
-        description: "Write-sandbox lifetime in ms (default and shortest: 12600000 = 3.5 hours; an unused one goes sooner).",
+        description: "Write-sandbox lifetime in ms (default and shortest: 12600000 = 3.5 hours; at most 24 hours; an unused one goes sooner).",
       },
     },
     required: [],
@@ -3371,15 +3383,13 @@ export const sandboxRepoSetup: ToolDefinition = {
     const allowWriteInReadOnlyJob = context.meta?.["allowWriteInReadOnlyJob"] === "true";
     const profile = pinnedRepo ? repoConfigs[pinnedRepo] : undefined;
     if (profile && !profile.repoUrl && context.meta?.["forceReadOnlySandbox"] !== "true") {
-      try {
-        // the pinned repo name is the profile key the signed list is asked for
-        return await makeRepoSetupTool(profile, pinnedRepo!).execute(
-          sessionDurationMs ? { sessionDurationMs } : {},
-          context,
-        );
-      } catch (err) {
-        return sandboxErr(err);
-      }
+      // the pinned repo name is the profile key the signed list is asked for
+      const result = await makeRepoSetupTool(profile, pinnedRepo!)
+        .execute(sessionDurationMs ? { sessionDurationMs } : {}, context)
+        .catch(sandboxErr);
+      // no room for it now: the run is deferred, as for a repository's sandbox below
+      if (isSandboxProvisioningFailure(result) && isSandboxUnavailableDeferEnabled()) return formatSandboxUnavailable(provisioningFailure(result));
+      return result;
     }
     const forcedReadOnly =
       (isReadOnlyJob(context.meta?.["eventType"], context.meta?.["conversationId"]) && !allowWriteInReadOnlyJob) ||
@@ -3463,7 +3473,7 @@ export const sandboxRepoSetup: ToolDefinition = {
     // write/run/build against it. Only genuine provisioning failures trigger this
     // — bad-branch / repo-not-found errors pass through unchanged.
     if (isSandboxProvisioningFailure(result)) {
-      const firstLine = result.split("\n")[0]?.replace(/^Error:\s*/i, "").slice(0, 160) ?? "provisioning failed";
+      const firstLine = provisioningFailure(result);
       // Flag-gated (SANDBOX_UNAVAILABLE_DEFER, default ON; =false restores the
       // old behaviour): instead of silently
       // substituting a read-only session — which lets a write-needing agent

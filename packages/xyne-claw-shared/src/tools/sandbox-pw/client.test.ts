@@ -31,7 +31,10 @@ const sandbox = (services: unknown) => {
   mocks.session = {
     id: "box-1",
     sandboxHeaders: (port: number) => ({ "X-Sandbox-Port": String(port), "X-Sandbox-Token": `t${++calls}` }),
-    request: async () => Response.json(services),
+    requestJson: async (path: string, _init: RequestInit, maxBytes: number) => {
+      expect([path, maxBytes]).toEqual(["/services", 1024 * 1024]);
+      return services;
+    },
   };
 };
 const get = () => getSandboxPwClient("key", "http://router:8080", {});
@@ -59,5 +62,9 @@ it("says what to do when the sandbox has no browser server, or not yet", async (
   expect(await get()).toMatchObject({ ok: false, error: expect.stringContaining("Destroy it and set it up again") });
   sandbox({ playwrightMcp: { up: false, port: null } });
   expect(await get()).toMatchObject({ ok: false, error: expect.stringContaining("retry in ~10s") });
+  for (const service of [{ up: "false", port: 8931 }, { up: true }, ...[0, -1, 80.5, 65_536, "8931"].map((port) => ({ up: true, port }))]) {
+    sandbox({ playwrightMcp: service });
+    expect(await get()).toMatchObject({ ok: false, error: expect.stringContaining("retry in ~10s") });
+  }
   expect(mocks.connects).toBe(0);
 });
