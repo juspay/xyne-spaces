@@ -1,13 +1,14 @@
 import { EventEmitter } from "node:events";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
+import { eventReader, sealEvent } from "./channel-events.js";
 import { errMsg } from "./errors.js";
 import { boundToCaller, inRootContext } from "./root-context.js";
 import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("device-push");
 
-const CHANNEL_PREFIX = "claw:device-push:";
+const CHANNEL_PREFIX = "sealed:claw:device-push:";
 const CAPABILITY_PREFIX = "sealed:claw:device-capabilities:";
 export const DEVICE_CAPABILITY_TTL_SECONDS = 45;
 
@@ -30,6 +31,7 @@ function ensureSubscriber(): void {
 
 function openSubscriber(): void {
   subscriberReady = true;
+  const readEvent = eventReader();
   const sub = redisService.getConnection().duplicate();
   sub
     .psubscribe(`${CHANNEL_PREFIX}*`)
@@ -39,7 +41,7 @@ function openSubscriber(): void {
       log.error(`[device-push] psubscribe failed: ${errMsg(err)}`);
     });
   sub.on("pmessage", (_pattern: string, channel: string, raw: string) => {
-    local.emit(channel.slice(CHANNEL_PREFIX.length), raw);
+    if (readEvent(channel, raw)) local.emit(channel.slice(CHANNEL_PREFIX.length));
   });
   sub.on("error", (err: Error) => log.error(`[device-push] subscriber error: ${err.message}`));
 }
@@ -65,7 +67,7 @@ export async function deviceCapabilities(deviceId: string): Promise<Set<DeviceCa
 export async function wakeDevice(deviceId: string): Promise<number> {
   return redisService
     .getConnection()
-    .publish(channelFor(deviceId), "wake")
+    .publish(channelFor(deviceId), sealEvent(channelFor(deviceId), "wake"))
     .catch((err) => {
       log.warn(`[device-push] publish failed device=${deviceId}: ${errMsg(err)}`);
       return 0;
@@ -87,6 +89,9 @@ export interface DeviceStreamDeps {
   nextCall: () => Promise<unknown | null>;
   touch: () => void;
   heartbeatMs: number;
+  /** Whether a call waits, cheaply: a wake can be missed, and a call's deadline (surface-calls.ts) is short. */
+  hasCall: () => Promise<boolean>;
+  lookMs: number;
 }
 
 export async function serveDeviceStream(deps: DeviceStreamDeps): Promise<() => void> {
@@ -124,12 +129,21 @@ export async function serveDeviceStream(deps: DeviceStreamDeps): Promise<() => v
     deps.write(":ka\n\n");
     void markDeviceConnected(deps.deviceId, deps.capabilities);
     deps.touch();
-    void drain();
   }, deps.heartbeatMs);
+  let looking = false;
+  const lookTimer = setInterval(() => {
+    if (closed || draining || looking) return;
+    looking = true;
+    deps
+      .hasCall()
+      .then((yes) => { if (yes) void drain(); }, () => undefined)
+      .finally(() => (looking = false));
+  }, deps.lookMs);
 
   return () => {
     closed = true;
     clearInterval(heartbeat);
+    clearInterval(lookTimer);
     unsubscribe();
   };
 }

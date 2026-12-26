@@ -10,6 +10,7 @@ import { SPACES_SESSION_CREDENTIAL_SERVER_TYPES } from "../lib/spaces-session-se
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
+import { sealEvent } from "../lib/channel-events.js";
 import { createLogger } from "../logger.js";
 import { recordKnownMcpTools } from "../lib/mcp-tool-name-index.js";
 import { recordServerTools } from "../tool-sync.js";
@@ -654,7 +655,7 @@ async function buildDispatch(
   };
 }
 
-export const MCP_EVICT_CHANNEL = "claw:mcp:evict";
+export const MCP_EVICT_CHANNEL = "sealed:claw:mcp:evict";
 
 export async function evictSession(userId: string, serverType: string, agentSlug?: string): Promise<void> {
   try {
@@ -662,7 +663,7 @@ export async function evictSession(userId: string, serverType: string, agentSlug
   } finally {
     await redisService
       .getConnection()
-      .publish(MCP_EVICT_CHANNEL, JSON.stringify({ userId, serverType, ...(agentSlug ? { agentSlug } : {}) }))
+      .publish(MCP_EVICT_CHANNEL, sealEvent(MCP_EVICT_CHANNEL, { userId, serverType, ...(agentSlug ? { agentSlug } : {}) }))
       .then(() => {}, () => {});
   }
 }
