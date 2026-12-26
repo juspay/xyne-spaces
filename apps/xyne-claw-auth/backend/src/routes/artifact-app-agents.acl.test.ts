@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const TASK_MARKER = `⟦ref:r_${"a".repeat(24)}⟧`;
-const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, dispatched: [] as unknown[][], answer: { ok: false, status: 503, error: "Could not start the run" } as Record<string, unknown>, intakeDown: false, starts: {} as Record<string, number>, bound: [] as string[], redis: new Map<string, string>(), live: [] as Array<Record<string, unknown>>, meanwhile: null as (() => void) | null }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, dispatched: [] as unknown[][], answer: { ok: false, status: 503, error: "Could not start the run" } as Record<string, unknown>, intakeDown: false, starts: {} as Record<string, number>, bound: [] as string[], redis: new Map<string, string>(), live: [] as Array<Record<string, unknown>>, meanwhile: null as (() => void) | null, bindDown: false }));
 
 vi.hoisted(async () => {
   const { randomBytes: bytes } = await import("node:crypto");
@@ -40,7 +40,10 @@ vi.mock("../lib/run-control.js", () => ({
   cancelRun: vi.fn(),
 }));
 vi.mock("../lib/callback-binding.js", () => ({
-  bindRun: async (id: string) => void state.bound.push(id),
+  bindRun: async (id: string) => {
+    if (state.bindDown) throw new Error("redis down");
+    state.bound.push(id);
+  },
   unbindRun: async (id: string) => void (state.bound = state.bound.filter((b) => b !== id)),
 }));
 vi.mock("../lib/fast-mode.js", () => ({ resolveFastMode: async () => false }));
@@ -119,6 +122,7 @@ beforeEach(() => {
   state.redis.clear();
   state.live = [];
   state.meanwhile = null;
+  state.bindDown = false;
   state.tables = {
     ArtifactApp: [{ id: "app-1", ownerUserId: "user-a", workspaceId: "ws-1", orgId: "org-1", isArchived: false, visibility: "workspace", publishedVersionId: null }],
     ArtifactAppVersion: [],
@@ -305,6 +309,54 @@ describe("starting an app's run", () => {
     expect(state.tables["ArtifactAppAgentRun"]).toHaveLength(1);
     accept({ ok: true, sessionId: "sess-1", task: TASK_MARKER } as never);
     expect((await Promise.all(both)).sort()).toEqual([202, 409]);
+  });
+
+  it("says busy, and starts nothing, when another start holds the thread all the while", async () => {
+    state.redis.set(`artifact-app-agents:starting:${appConversation("user-a")}`, "another");
+    vi.useFakeTimers();
+    try {
+      const sent = call(A, "POST", "/runs", start);
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(await sent).toMatchObject({ status: 409, body: { code: "run_in_progress" } });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(state.dispatched).toHaveLength(0);
+    expect(slotsTaken()).toBe(0);
+  });
+
+  it("closes the turn and says so when the run can't be bound", async () => {
+    state.bindDown = true;
+    expect(await run(A)).toBe(502);
+    expect(state.dispatched).toHaveLength(0);
+    expect(state.tables["ChatMessage"]!.filter((m) => m["status"] === "running")).toHaveLength(0);
+    expect(state.tables["ArtifactAppAgentRun"]).toMatchObject([{ status: "failed" }]);
+    expect(state.live).toMatchObject([{ type: "done" }]);
+  });
+
+  it("names the run on its row before it starts, and keeps a started run whose row can't be written after", async () => {
+    vi.mocked(runFor).mockImplementationOnce((async (payload: { sessionId: string }) => {
+      const row = state.tables["ArtifactAppAgentRun"]![0]!;
+      expect(row).toMatchObject({ sessionId: payload.sessionId, status: "pending" });
+      // Not stopped before claw has it.
+      expect((await call(A, "POST", `/runs/${String(row["id"])}/cancel`)).status).toBe(409);
+      Object.defineProperty(row, "status", { get: () => "pending", set: () => { throw new Error("db down"); }, enumerable: true });
+      return { ok: true, sessionId: payload.sessionId, task: TASK_MARKER };
+    }) as never);
+    expect(await run(A)).toBe(202);
+    expect((await call(A, "GET", "/runs", { query: { appId: "app-1" } })).body["runs"]).toMatchObject([{ status: "pending" }]);
+    expect(state.live).toEqual([]);
+  });
+
+  it("frees a thread whose dispatch died, but not one a pod runs", async () => {
+    for (const id of ["died", "held"]) {
+      const at = new Date(Date.now() - 5 * 60_000);
+      state.tables["ArtifactAppAgentRun"]!.push({ id, userId: "user-a", orgId: "org-1", appId: "app-1", sessionId: `s-${id}`, conversationId: appConversation("user-a", id), agentSlug: "helper", runKey: id, prompt: "", status: "pending", error: null, createdAt: at });
+      state.tables["AgentRun"]!.push({ id: `r-${id}`, sessionId: `s-${id}`, userId: "user-a", orgId: "org-1", agentSlug: "helper", status: "running", result: null, error: null, metadata: null, startedAt: at });
+    }
+    state.redis.set("claw:run-owner:s-held", "pod-1:x");
+    const listed = (await call(A, "GET", "/runs", { query: { appId: "app-1" } })).body["runs"] as Array<Record<string, unknown>>;
+    expect(Object.fromEntries(listed.map((r) => [r["id"], [r["status"], r["error"]]]))).toEqual({ died: ["failed", "not-started"], held: ["pending", null] });
   });
 
   it("has the run's record before the run starts, so an early result is kept", async () => {

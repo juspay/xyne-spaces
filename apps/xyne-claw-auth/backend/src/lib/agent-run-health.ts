@@ -131,7 +131,8 @@ export function classifyInflight(idleMs: number, owned: boolean): InflightState 
   return idleMs < LOST_IDLE_MS ? "stuck" : "lost";
 }
 
-async function ownedSessions(sessionIds: string[]): Promise<Set<string>> {
+/** Which sessions a claw pod holds; all of them when Redis can't say. */
+export async function ownedSessions(sessionIds: string[]): Promise<Set<string>> {
   if (sessionIds.length === 0) return new Set();
   try {
     const redis = redisService.getConnection();

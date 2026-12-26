@@ -79,6 +79,9 @@ const IDLE_RUN: RunView = {
 const isActive = (status: string): boolean =>
   status === 'starting' || status === 'pending' || status === 'running';
 
+/** How often a followed run's row is read while its live stream is up. */
+const CHECK_ROW_MS = 60_000;
+
 /** Live-stream event names carrying assistant text, per conversation-bus LiveEvent. */
 type LiveKind = 'snapshot' | 'delta' | 'reasoning' | 'invocation' | 'label' | 'done';
 
@@ -279,6 +282,9 @@ export function useArtifactAgentBridge({
       const { turn } = state;
       const controller = new AbortController();
       state.watcher = controller;
+      // The stream can miss the run's end, so its row is read now and then too.
+      const check = setInterval(() => void checkRow(key, turn), CHECK_ROW_MS);
+      controller.signal.addEventListener('abort', () => clearInterval(check));
 
       void consumeConversationLiveStream({
         conversationId: state.conversationId,
@@ -289,10 +295,23 @@ export function useArtifactAgentBridge({
           if (isFollowing(state, turn)) handleLiveEvent(key, name as LiveKind, data);
         },
       }).then(() => {
+        clearInterval(check);
         // No live stream for this viewer, or it ended without a terminal event: the run may still
         // be going, so wait for its row to settle rather than report a half-written answer.
         if (!controller.signal.aborted) void pollUntilSettled(key, turn);
       });
+    }
+
+    /** Finalize a run whose row has settled; anything else is left to the stream. */
+    async function checkRow(key: string, turn: number): Promise<void> {
+      const state = stateFor(key);
+      const { runId } = state.run;
+      if (!runId || state.polling === turn || isHidden()) return;
+      const status = await getArtifactAppAgentRun(runId).then(
+        ({ run }) => run.status,
+        (err: unknown) => (isGone(err) ? 'gone' : null),
+      );
+      if (status && !isActive(status) && isFollowing(state, turn)) void finalize(key);
     }
 
     /**
@@ -308,10 +327,12 @@ export function useArtifactAgentBridge({
         status: async () => {
           try {
             const { run } = await getArtifactAppAgentRun(runId);
-            const stop = state.stop && state.turn === turn;
-            if (!stop || !run.sessionId || !isActive(run.status)) return run.status;
-            state.stop = false;
-            return (await cancelArtifactAppAgentRun(runId)).status;
+            if (!state.stop || state.turn !== turn || !isActive(run.status)) return run.status;
+            const stopped = await cancelArtifactAppAgentRun(runId).catch(() => null);
+            // Not yet: asked again on the next tick.
+            if (!stopped) return run.status;
+            if (state.turn === turn) state.stop = false;
+            return stopped.status;
           } catch (err) {
             // Its start was refused, so its row is gone: finalize says so.
             if (isGone(err)) return 'gone';
@@ -321,7 +342,7 @@ export function useArtifactAgentBridge({
         // A stop still to be done goes on when the app closes or the tab is hidden.
         watching: () =>
           isFollowing(state, turn) || (cancelled && state.stop && state.turn === turn),
-        hidden: () => !state.stop && typeof document !== 'undefined' && document.hidden,
+        hidden: () => !state.stop && isHidden(),
       });
       if (state.polling === turn) state.polling = null;
       // The key may have moved on during the last read.
@@ -412,8 +433,9 @@ export function useArtifactAgentBridge({
         } else if (gaveUp) {
           lost();
         } else {
+          // That end was an earlier run's: this one goes on.
           state.run = { ...state.run, status: 'running', error: null };
-          void pollUntilSettled(key, turn);
+          watch(key);
         }
       } catch (err) {
         if (!isCurrent(state, turn)) return;
@@ -483,13 +505,13 @@ export function useArtifactAgentBridge({
           key,
           ...(agentSlug ? { agentSlug } : {}),
         });
-        if (cancelled) {
-          if (state.stop) await cancelArtifactAppAgentRun(run.id).catch(() => undefined);
-          return;
-        }
         state.conversationId = run.conversationId;
         state.agentSlug = run.agentSlug;
         state.run = { ...IDLE_RUN, runId: run.id, status: 'running' };
+        if (cancelled) {
+          if (state.stop) await cancelRun(key);
+          return;
+        }
         setNeed(state, null);
         postEvent(key, { kind: 'accepted', runId: run.id });
         watch(key);
@@ -519,7 +541,8 @@ export function useArtifactAgentBridge({
         }
         const error = refused ? needText('send') : describeError(err);
         state.run = { ...IDLE_RUN, status: 'failed', error };
-        if (refused) setNeed(state, send);
+        // Any other failure may have come after the run was accepted: its prompt isn't sent again.
+        setNeed(state, refused ? send : null);
         postEvent(key, { kind: 'error', error });
       }
     }
@@ -533,18 +556,16 @@ export function useArtifactAgentBridge({
         return;
       }
       if (!runId || !isActive(status)) return;
-      state.stop = false;
-      try {
-        await cancelArtifactAppAgentRun(runId);
-      } catch (err) {
-        if ((err as { status?: number } | null)?.status === 409 && state.turn === turn) {
-          // Another tab's run that is still starting: cancelled by the poll once it has.
-          state.stop = true;
-          void pollUntilSettled(key, turn);
-          return;
-        }
-        /* fall through — finalize reads the row and reports what really happened */
+      state.stop = true;
+      const stopped = await cancelArtifactAppAgentRun(runId).catch(() => null);
+      if (state.turn !== turn) return;
+      if (!stopped) {
+        // Another tab's run that is still starting, or a failure: the poll asks again until it is
+        // stopped or over.
+        void pollUntilSettled(key, turn);
+        return;
       }
+      state.stop = false;
       if (isFollowing(state, turn)) void finalize(key);
     }
 
@@ -587,6 +608,8 @@ export function useArtifactAgentBridge({
 function needsApproval(err: unknown): boolean {
   return err instanceof HttpError || (err instanceof Error && err.message === 'approval-required');
 }
+
+const isHidden = (): boolean => typeof document !== 'undefined' && document.hidden;
 
 /** The run's row is no longer there for this viewer. */
 function isGone(err: unknown): boolean {

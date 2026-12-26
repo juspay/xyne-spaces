@@ -50,7 +50,7 @@ import { resolveFastMode } from "../lib/fast-mode.js";
 import { agentRunRepository, chatMessageRepository, chatAttachmentRepository } from "../repositories/index.js";
 import { bindRun, unbindRun } from "../lib/callback-binding.js";
 import { discardChatRun, failChatRun, mintChatSessionId, recordRunTask } from "../lib/chat-run-record.js";
-import { lostSessions } from "../lib/agent-run-health.js";
+import { lostSessions, ownedSessions } from "../lib/agent-run-health.js";
 import { publishLiveEvent } from "../lib/live-conversation-bus.js";
 import { citationTokensOf, DataPlaneError } from "../lib/data-plane.js";
 import { RUN_APPROVAL_REQUIRED } from "../lib/approval-retry.js";
@@ -85,7 +85,7 @@ const RATE_WINDOW_SECONDS = 3600;
  *  session lock. */
 const ACTIVE_STATUSES = ["pending", "running"];
 
-/** How long a run may sit with no session id before we call the dispatch dead. */
+/** How long a run may sit "pending" before we call the dispatch dead. */
 const STALE_DISPATCH_MS = 2 * 60 * 1000;
 
 /**
@@ -151,14 +151,15 @@ async function takeQuota(userId: string): Promise<{ over: boolean; giveBack: () 
   }
 }
 
-/** One start at a time per thread, across pods, so a second one sees the first one's row. */
-async function withStartLock<T>(conversationId: string, fn: () => Promise<T>): Promise<T> {
+/** One start at a time per thread, across pods, so a second one sees the first one's row; `busy` when the first doesn't end. */
+async function withStartLock<T>(conversationId: string, fn: () => Promise<T>, busy: () => T): Promise<T> {
   const redis = redisService.getConnection();
   const key = `artifact-app-agents:starting:${conversationId}`;
   const holder = randomUUID();
   const until = Date.now() + START_LOCK_MS;
   try {
-    while ((await redis.set(key, holder, "PX", START_LOCK_MS, "NX")) !== "OK" && Date.now() < until) {
+    while ((await redis.set(key, holder, "PX", START_LOCK_MS, "NX")) !== "OK") {
+      if (Date.now() >= until) return busy();
       await new Promise((resolve) => setTimeout(resolve, START_LOCK_POLL_MS));
     }
   } catch (err) {
@@ -435,19 +436,20 @@ artifactAppAgentsRouter.post("/runs", guard({ who: ["user"], check: org.member }
   }
   const { ctx, agent, runKey, conversationId } = resolved;
 
+  // Actionable, because the alternative is a dead end: the caller can always
+  // cancel the in-flight run and start again.
+  const busy = (): null => {
+    res.status(409).json({
+      success: false,
+      error: "This app is already running an agent. Wait for it to finish, or cancel it and try again.",
+      code: "run_in_progress",
+    });
+    return null;
+  };
   const claimed = await withStartLock(conversationId, async () => {
     // One in-flight run per key. Checked before the quota is spent so a user
     // hammering a busy key does not burn their hourly allowance on refusals.
-    if (await hasActiveRun(conversationId, requesterId)) {
-      // Actionable, because the alternative is a dead end: the caller can always
-      // cancel the in-flight run and start again.
-      res.status(409).json({
-        success: false,
-        error: "This app is already running an agent. Wait for it to finish, or cancel it and try again.",
-        code: "run_in_progress",
-      });
-      return null;
-    }
+    if (await hasActiveRun(conversationId, requesterId)) return busy();
 
     const quota = await takeQuota(requesterId);
     if (quota.over) {
@@ -478,7 +480,7 @@ artifactAppAgentsRouter.post("/runs", guard({ who: ["user"], check: org.member }
       },
     });
     return { quota, row };
-  });
+  }, busy);
   if (!claimed) return;
   const { quota, row } = claimed;
 
@@ -509,15 +511,22 @@ artifactAppAgentsRouter.post("/runs", guard({ who: ["user"], check: org.member }
   } catch (err) {
     const errorClass = runErrorClass(errMsg(err));
     log.error(`dispatch failed appRun=${row.id}: ${errorClass}`);
+    const refused = err instanceof StartRefused;
     // dispatchRun left nothing of a refused start.
-    if (err instanceof StartRefused) {
+    if (!refused) {
+      await prisma.artifactAppAgentRun
+        .update({ where: { id: row.id }, data: { status: "failed", error: errorClass } })
+        .catch(() => undefined);
+    }
+    // No callback comes: tell a tab that follows this start, so it reads what became of it.
+    if (CONFIG.liveToolCallsEnabled) {
+      publishLiveEvent(conversationId, { type: "done", conversationId, agentSlug: agent.slug, userId: requesterId, status: "failed", ts: Date.now() });
+    }
+    if (refused) {
       await quota.giveBack();
       res.status(err.status).json({ success: false, error: err.message });
       return;
     }
-    await prisma.artifactAppAgentRun
-      .update({ where: { id: row.id }, data: { status: "failed", error: errorClass } })
-      .catch(() => undefined);
     res.status(502).json({ success: false, error: "Could not start the agent." });
   }
 });
@@ -569,7 +578,7 @@ interface Settled {
  */
 function together(row: AppRunRow, run: RunRecord | undefined): Settled {
   if (run && !isActive(run.status)) return { row, run, status: run.status, error: run.error };
-  return { row, run, status: isActive(row.status) ? (run?.status ?? row.status) : row.status, error: row.error };
+  return { row, run, status: row.status, error: row.error };
 }
 
 /** Each row's status now, written back when it settled. */
@@ -577,11 +586,15 @@ async function settleAll(rows: AppRunRow[]): Promise<Settled[]> {
   const sessionIds = rows.flatMap((r) => (r.sessionId ? [r.sessionId] : []));
   const runs = sessionIds.length ? await recordOf(sessionIds) : [];
   const bySession = new Map(runs.map((r) => [r.sessionId, r]));
-  const unfinished = rows.flatMap((r) => {
-    const run = r.sessionId && isActive(r.status) ? bySession.get(r.sessionId) : undefined;
-    return run && isActive(run.status) ? [run] : [];
+  const unfinished = (status: string) => rows.flatMap((r) => {
+    const run = r.sessionId && r.status === status ? bySession.get(r.sessionId) : undefined;
+    return run && isActive(run.status) ? [{ ...run, ageMs: Date.now() - r.createdAt.getTime() }] : [];
   });
-  const lost = unfinished.length ? await lostSessions(unfinished) : new Set<string>();
+  const lost = await lostSessions(unfinished("running"));
+  // Still "pending" past the dispatch: lost unless a pod holds the run (only our row wasn't written).
+  const undispatched = unfinished("pending").filter((r) => r.ageMs > STALE_DISPATCH_MS).map((r) => r.sessionId);
+  const held = await ownedSessions(undispatched);
+  for (const id of undispatched) if (!held.has(id)) lost.add(id);
   return Promise.all(rows.map((row) => settle(together(row, row.sessionId ? bySession.get(row.sessionId) : undefined), lost)));
 }
 
@@ -598,11 +611,11 @@ async function settle(now: Settled, lost: Set<string>): Promise<Settled> {
     return now;
   }
   const ageMs = Date.now() - row.createdAt.getTime();
-  // No session id: dispatch died between our insert and claw accepting it. With one, the run is
-  // lost, or was never recorded. Either way the callback is not coming, so free the key.
-  const gone = run ? lost.has(run.sessionId) : ageMs > (row.sessionId ? UNRECORDED_RUN_MS : STALE_DISPATCH_MS);
+  // The run is lost, its dispatch died, or it was never recorded. Either way the callback is not
+  // coming, so free the key.
+  const gone = run ? lost.has(run.sessionId) : ageMs > (row.status === "running" ? UNRECORDED_RUN_MS : STALE_DISPATCH_MS);
   if (!gone) return now;
-  const error = runErrorClass(row.sessionId ? "The agent run stopped responding." : "Dispatch did not complete.");
+  const error = runErrorClass(row.status === "running" ? "The agent run stopped responding." : "Dispatch did not complete.");
   const { count } = await write({ status: "failed", error });
   if (count > 0) log.warn(`released stuck app run ${row.id} (session=${row.sessionId ?? "none"}, age=${Math.round(ageMs / 1000)}s)`);
   // The result may have come meanwhile: read both again before saying it failed.
@@ -681,7 +694,7 @@ async function dispatchRun(input: {
 
   // The run's session, chosen here so its stream is bound before it starts (lib/callback-binding.ts).
   const sessionId = mintChatSessionId();
-  await bindRun(callbackId, { sid: sessionId, userId: input.userId, orgId: input.agentRow.orgId, conversationId: input.conversationId, agentSlug: input.agentSlug, assistantMessageId: assistantMsg.id });
+  const binding = { sid: sessionId, userId: input.userId, orgId: input.agentRow.orgId, conversationId: input.conversationId, agentSlug: input.agentSlug, assistantMessageId: assistantMsg.id };
   const dispatchPayload = {
     sessionId,
     userId: input.userId,
@@ -713,8 +726,10 @@ async function dispatchRun(input: {
     fastMode: fastModeEnabled,
   };
 
-  // The run's record goes first, as a chat turn's does: its result may come before the dispatch returns.
+  // What finds the run and its record go first, as a chat turn's do: its result may come before the dispatch returns.
   const start = async () => {
+    await bindRun(callbackId, binding);
+    await prisma.artifactAppAgentRun.update({ where: { id: input.row.id }, data: { sessionId } });
     await agentRunRepository.start({
       sessionId,
       userId: input.userId,
@@ -759,18 +774,14 @@ async function dispatchRun(input: {
       ]);
       for (const u of undone) if (u.status === "rejected") log.warn(`refused start not cleaned up appRun=${input.row.id}: ${errMsg(u.reason)}`);
     }
-    // No callback comes: tell a tab that follows this start, so it reads what became of it.
-    if (CONFIG.liveToolCallsEnabled) {
-      publishLiveEvent(input.conversationId, { type: "done", conversationId: input.conversationId, agentSlug: input.agentSlug, userId: input.userId, status: "failed", ts: Date.now() });
-    }
     if (refusal) throw new StartRefused(body.status, refusal);
     throw new Error(body.error || `HTTP ${body.status}`);
   }
 
-  await prisma.artifactAppAgentRun.update({
-    where: { id: input.row.id },
-    data: { sessionId: body.sessionId, status: "running" },
-  });
+  // The run goes on whether or not this is written: its row already names it.
+  await prisma.artifactAppAgentRun
+    .update({ where: { id: input.row.id }, data: { sessionId: body.sessionId, status: "running" } })
+    .catch((err: unknown) => log.warn(`app run ${input.row.id} not marked running: ${errMsg(err)}`));
 
   return { sessionId: body.sessionId };
 }
@@ -906,7 +917,8 @@ artifactAppAgentsRouter.post("/runs/:id/cancel", guard({ who: ["user"], params: 
     res.status(404).json({ success: false, error: "Run not found" });
     return;
   }
-  if (!row.sessionId) {
+  // Until claw accepted the run there is nothing to stop; a row "pending" for longer wasn't written then.
+  if (!row.sessionId || (row.status === "pending" && Date.now() - row.createdAt.getTime() < STALE_DISPATCH_MS)) {
     res.status(409).json({ success: false, error: "This run has not started yet." });
     return;
   }

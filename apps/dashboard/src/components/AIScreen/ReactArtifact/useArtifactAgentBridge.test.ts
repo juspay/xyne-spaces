@@ -265,7 +265,7 @@ describe('useArtifactAgentBridge', () => {
     await vi.waitFor(() =>
       expect(events('error')).toMatchObject([{ error: 'Could not start the agent.' }]),
     );
-    expect(needs).toEqual([null]);
+    expect(needs.filter(Boolean)).toEqual([]);
   });
 
   it('starts one run per key at a time, and a second click leaves the first as it is', async () => {
@@ -418,13 +418,13 @@ describe('useArtifactAgentBridge', () => {
         say({ type: 'agent-cancel', runKey });
         await vi.advanceTimersByTimeAsync(0);
         leave();
-        await vi.advanceTimersByTimeAsync(4_000);
-        expect(service.cancelArtifactAppAgentRun).toHaveBeenCalledTimes(1);
-        service.getArtifactAppAgentRun.mockResolvedValue({
-          run: { ...starting, status: 'running', sessionId: 's-1' },
-        });
+        // Asked again while it still starts, then while claw can't be reached.
+        service.cancelArtifactAppAgentRun.mockRejectedValueOnce(refused(409));
+        service.cancelArtifactAppAgentRun.mockRejectedValueOnce(refused(502));
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(service.cancelArtifactAppAgentRun).toHaveBeenCalledTimes(3);
         await vi.advanceTimersByTimeAsync(20_000);
-        expect(service.cancelArtifactAppAgentRun).toHaveBeenCalledTimes(2);
+        expect(service.cancelArtifactAppAgentRun).toHaveBeenCalledTimes(4);
         service.getArtifactAppAgentRun.mockResolvedValue({
           run: { ...starting, status: 'cancelled', sessionId: 's-1' },
         });
@@ -468,6 +468,14 @@ describe('useArtifactAgentBridge', () => {
       { kind: 'send', round: 0 },
       { kind: 'send', round: 0 },
     ]);
+
+    // One that fails otherwise isn't kept: it may have been accepted.
+    service.startArtifactAppAgentRun.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    say({ ...ask, prompt: 'unsure' });
+    await vi.waitFor(() => expect(events('error')).toHaveLength(3));
+    expect(needs.at(-1)).toBeNull();
+    say({ ...ask, prompt: 'newer' });
+    await vi.waitFor(() => expect(events('error')).toHaveLength(4));
 
     // Approved while a third one is on its way, signed before that.
     const answer = deferred<void>();
@@ -554,7 +562,26 @@ describe('useArtifactAgentBridge', () => {
     }
   });
 
-  it('keeps waiting when the stream ends while the row still says running', async () => {
+  it('finalizes a run whose end the live stream missed, however long it took', async () => {
+    vi.useFakeTimers();
+    try {
+      service.getArtifactAppAgentRun.mockResolvedValue({ run: { ...RUN, status: 'running' } });
+      say(ask);
+      await vi.advanceTimersByTimeAsync(40 * 60_000);
+      expect(service.getArtifactAppAgentRun).toHaveBeenCalledTimes(40);
+      expect(events('error')).toEqual([]);
+      service.getArtifactAppAgentRun.mockResolvedValue({ run: RUN });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(shown()).toMatchObject({ status: 'completed', output: 'The answer' });
+      service.getArtifactAppAgentRun.mockClear();
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(service.getArtifactAppAgentRun).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('follows the stream again when an end comes while the row still says running', async () => {
     service.getArtifactAppAgentRun.mockResolvedValueOnce({ run: { ...RUN, status: 'running' } });
     say(ask);
     await started();
@@ -563,7 +590,9 @@ describe('useArtifactAgentBridge', () => {
       stream().onEvent('done', {});
       await vi.advanceTimersByTimeAsync(0);
       expect(shown()).toMatchObject({ status: 'running' });
-      await vi.advanceTimersByTimeAsync(2_000);
+      expect(live.consume).toHaveBeenCalledTimes(2);
+      stream().onEvent('done', {});
+      await vi.advanceTimersByTimeAsync(0);
       expect(shown()).toMatchObject({ status: 'completed', output: 'The answer' });
     } finally {
       vi.useRealTimers();
