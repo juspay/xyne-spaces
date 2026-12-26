@@ -4,6 +4,9 @@ import { createLogger } from "../../logger.js";
 import { runCallbackFetch, serviceFetch } from "../../mcp/outbound.js";
 const log = createLogger("tools");
 
+/** What a Research Agent session is told about the run: its id, to find it in our logs. */
+const sessionMetadata = (context: ToolExecutionContext) => ({ runId: context.sessionId });
+
 /**
  * Push a tool invocation to the progress endpoint for streaming to frontend.
  * Mirrors the pushInvocation function in xyne-claw/src/agent.ts
@@ -388,7 +391,7 @@ export const queryCodebase: ToolDefinition = {
         const sessionBody: Record<string, any> = {
           title: "Xyne Doctor Research Query",
           session_type: "api_session",
-          metadata: context.meta
+          metadata: sessionMetadata(context)
         };
         
         if (productId) {
@@ -712,13 +715,10 @@ Review Guidelines:
         // Step 1: Create a session
         const sessionUrl = `${apiUrl}/api/chat/sessions`;
         const sessionHeaders = getResearchAgentHeaders(apiKey);
-        // `unknown` (not `string`) because `metadata` carries the context.meta
-        // object (Record<string,string> | undefined), not a string. The string
-        // fields below (product_id / repository_id) remain valid assignments.
         const sessionBody: Record<string, unknown> = {
           title: `PR Review: ${sourceBranch} → ${destinationBranch}`,
           session_type: "api_session",
-          metadata: context.meta,
+          metadata: sessionMetadata(context),
         };
 
         if (productId) {

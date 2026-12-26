@@ -9,8 +9,8 @@ vi.mock("./util", async (importOriginal) => ({
   keySlot: (name: string) => ({ get: async () => held.get(name), put: async (v: unknown) => void held.set(name, v), clear: async () => void held.delete(name) }),
 }));
 
-const { openTexts, openTextMarkers, openRows, TransitReader } = await import("./transit");
-const { sha256Hex } = await import("./device");
+const { openTexts, openTextMarkers, openRows, transitHeaders, TransitReader } = await import("./transit");
+const { forgetDevice, sha256Hex } = await import("./device");
 
 const A = `t_${"a".repeat(24)}`;
 const B = `t_${"b".repeat(24)}`;
@@ -103,4 +103,57 @@ describe("openMarkers", () => {
     expect((await openRows("/claw/api/v1", rows)).map((r) => r.task)).toEqual(["task one", `⟦ref:${R2}⟧`, "task two"]);
     expect(asked).toEqual([{ url: "/claw/api/v1/agent-chat/a/chat/c1/open", refs: [R1, R2] }]);
   });
+});
+
+it("keeps its key until the device is forgotten, then makes a new one", async () => {
+  const first = await transitHeaders();
+  expect(await transitHeaders()).toEqual(first);
+  const device = held.get("xyne-claw-device");
+  await forgetDevice();
+  expect(held.has("xyne-claw-transit")).toBe(false);
+  expect(await transitHeaders()).not.toEqual(first);
+  held.set("xyne-claw-device", device);
+});
+
+it("doesn't store a key that was being made when the device was forgotten", async () => {
+  const device = held.get("xyne-claw-device");
+  held.delete("xyne-claw-transit");
+  const making = transitHeaders();
+  await forgetDevice();
+  const made = await making;
+  expect(held.has("xyne-claw-transit")).toBe(false);
+  expect(await transitHeaders()).not.toEqual(made);
+  held.set("xyne-claw-device", device);
+});
+
+it("reads a stream to its end when the key it is encrypted to is dropped", async () => {
+  const device = held.get("xyne-claw-device");
+  const [keyId, point] = (await transitHeaders())["x-claw-transit-key"]!.split(".") as [string, string];
+  await forgetDevice();
+  const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
+  const raw = crypto.getRandomValues(new Uint8Array(32));
+  vi.stubGlobal("fetch", async (url: string) => {
+    expect(url).toBe("/chat/stream-keys/run1");
+    const { epk, key } = await sealingKey(unb64url(point), "claw-stream/v1");
+    const mine = { keyId, epk: base64(epk), box: base64(await aesSeal(key, "claw-stream/v1|run1", raw)) };
+    return Response.json({ data: { streamKeys: [{ ...mine, keyId: "another" }, mine] } });
+  });
+  const runKey = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);
+  const body = base64(await aesSeal(runKey, "run1|p1|text|1.0", enc.encode("hello")));
+  expect(await new TransitReader("/chat", {}).text(`ENC:s1|run1|1.0|${body}`, "p1", "text")).toBe("hello");
+  held.set("xyne-claw-device", device);
+});
+
+it("takes turns with other tabs and workers over the key", async () => {
+  const request = vi.fn(async (_name: string, work: () => Promise<unknown>) => work());
+  vi.stubGlobal("navigator", { locks: { request } });
+  expect(await transitHeaders()).toHaveProperty("x-claw-transit-key");
+  expect(request).toHaveBeenCalledWith("xyne-claw-transit", expect.any(Function));
+});
+
+it("uses the key another tab or worker stored", async () => {
+  await transitHeaders();
+  const stored = held.get("xyne-claw-transit") as { id: string };
+  held.set("xyne-claw-transit", { ...stored, id: "another" });
+  expect((await transitHeaders())["x-claw-transit-key"]).toMatch(/^another\./);
 });

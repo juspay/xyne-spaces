@@ -36,6 +36,7 @@ import { canonicalJson } from "../src/mcp/canonical-json";
 import { isTextMarker } from "../src/text-refs";
 import { b64url, CryptoKeySchema, enc, fetchData, HttpError, keySlot, randomB64url, unb64url } from "./util";
 import { promptForCode } from "./code-dialog";
+import { forgetTransitKey } from "./transit-key";
 import { aesSeal, sealingKey } from "./sealed-box";
 import { chatCommand } from "../src/task-command-names";
 
@@ -160,9 +161,9 @@ export async function currentDevice(): Promise<{ id: string; expiresAt: number }
   return d ? { id: d.id, expiresAt: d.expiresAt } : undefined;
 }
 
-/** Forget this browser's device (after a revoke or logout). */
+/** Forget this browser's device and transit key (after a revoke or logout). */
 export async function forgetDevice(): Promise<void> {
-  await Promise.all([slot, pendingSlot].map((s) => s.clear().catch(() => undefined)));
+  await Promise.all([slot.clear(), pendingSlot.clear(), forgetTransitKey()].map((cleared) => cleared.catch(() => undefined)));
 }
 
 function label(): string {
@@ -320,6 +321,9 @@ async function approveElsewhere(api: DeviceApi): Promise<PendingDevice | null> {
     const list = await Promise.race([api("list", {}, DeviceList).catch(() => null), sleep(LIST_TIMEOUT_MS)]);
     const device = list?.devices.find((d) => d.id === id);
     if (device) {
+      const before = await stored();
+      // Its last device was ended elsewhere: the transit key goes with it.
+      if (before && !list!.devices.some((d) => d.id === before.id)) await forgetTransitKey().catch(() => undefined);
       await slot.put({ id, privateKey, expiresAt: device.expiresAt });
       await pendingSlot.clear().catch(() => undefined);
     }
