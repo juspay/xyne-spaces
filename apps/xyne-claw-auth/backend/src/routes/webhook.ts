@@ -3326,6 +3326,10 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     resultUserScope = ctx?.agentSlug === "digital-twin" ? (ctx?.mentionedUserId ?? "") : "";
     dedupReleaseConversationId = ctx?.conversationId ?? "";
     dedupReleaseAgentSlug = ctx?.agentSlug ?? "";
+    if (isProactivityRun(ctx?.triggerSource)) {
+      // An unprompted draft never takes the thread's slot: a prompted run there keeps it, and its queue.
+      resultConversationId = resultAgentSlug = dedupReleaseConversationId = dedupReleaseAgentSlug = "";
+    }
 
   // ── Digital Twin mention flow (approval) ───────────────────────────────────
   // The run delivered a STRUCTURED proposal via the mandatory twin_deliver tool.
@@ -3466,7 +3470,8 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   // that JUST ran is turnCount + 1. Gated on non-empty result so it never
   // resurrects an empty turn past the empty-result handling further down, and
   // applied before finalize/persist/post so it shows everywhere consistently.
-  if (payload.status === "completed" && resultWithCitations.trim() && ctx?.conversationId) {
+  const unprompted = isProactivityRun(ctx?.triggerSource);
+  if (payload.status === "completed" && resultWithCitations.trim() && ctx?.conversationId && !unprompted) {
     const goal = await activeGoalRepository
       .findActiveByConversation(ctx.conversationId)
       .catch(() => null);
@@ -3555,7 +3560,8 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     }
   }
 
-  const isSessionLockedFailure = payload.status === "failed" && payload.error === "session_locked";
+  // An unprompted draft isn't queued in the thread: it fails, and its caller is told below.
+  const isSessionLockedFailure = payload.status === "failed" && payload.error === "session_locked" && !unprompted;
   if (isSessionLockedFailure) {
     // Lock contention is NOT a crash: no user-facing failure, no recovery
     // retries burned. handleRunCompletion (run-recovery) enqueues the run into
@@ -3859,7 +3865,8 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   // re-queues (handoff, broken-SSE retry, session_locked, recovery retry) has
   // already returned above. Settle the plan card here, so it covers a failed or
   // cancelled run too — those are exactly the ones that die mid-step.
-  await reconcileStalePlanTodos(
+  // An unprompted draft shows no plan: the thread's card is a prompted run's.
+  if (!unprompted) await reconcileStalePlanTodos(
     sessionId,
     ctx?.conversationId ?? payload.conversationId ?? null,
     ctx?.agentSlug ?? payload.agentSlug ?? null,
@@ -3883,7 +3890,8 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       // forwarding, so an over-capacity model self-heals overnight instead of
       // the user finding it undone hours later. The retry is a fresh dispatch
       // carrying the same resultForwardUrl, so its eventual success forwards on.
-      await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
+      // Not an unprompted draft: the retry would be an ordinary automation run.
+      if (!unprompted) await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
       await forwardResult(ctx.resultForwardUrl, { sessionId, status: "failed", ...(payload.error ? { error: payload.error } : {}) }, "");
       return;
     }
@@ -6520,13 +6528,14 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
     : null;
   const conversationId = own?.conversationId ?? null;
   const agentSlug = own?.agentSlug ?? null;
-
+  const unprompted = isProactivityRun(own && "triggerSource" in own ? own.triggerSource : null);
 
   // Keep the mid-run message-queue slot alive: a progress callback proves this
   // conversation's run is still active, so refresh the busy TTL. This is what
   // prevents a long run from TTL-expiring its slot and letting a second message
   // acquire concurrently (and a late finalizer from releasing the wrong slot).
-  if (conversationId && agentSlug) {
+  // An unprompted draft holds no slot, so it refreshes none.
+  if (conversationId && agentSlug && !unprompted) {
     // A twin's busy marker is PER-USER, so a plain refreshSlot(conv, agent) would
     // PEXPIRE the wrong (unscoped) key and let the real per-user marker TTL-expire
     // → a queued same-owner tag could then SET NX its way in as a second
@@ -6551,7 +6560,7 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
   // An answer nobody tagged the agent for stays a draft until the Spaces backend posts
   // it, if at all. Its tool calls are kept for the trace; nothing else it does on the way
   // (cards, plan, live preview, progress) shows in the thread.
-  if (isProactivityRun((await getSession(sessionId).catch(() => null))?.triggerSource)) {
+  if (unprompted) {
     await touchRunRecovery(sessionId).catch(() => {});
     if (toolInvocation) {
       agentRunRepository.appendToolInvocation(sessionId, toolInvocation).catch((e) => {

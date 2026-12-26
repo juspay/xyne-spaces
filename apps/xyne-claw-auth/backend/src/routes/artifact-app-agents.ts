@@ -44,7 +44,8 @@ import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
 import { resolveFastMode } from "../lib/fast-mode.js";
 import { agentRunRepository, chatMessageRepository, chatAttachmentRepository } from "../repositories/index.js";
 import { bindRun } from "../lib/callback-binding.js";
-import { mintChatSessionId } from "../lib/chat-run-record.js";
+import { failChatRun, mintChatSessionId } from "../lib/chat-run-record.js";
+import { PLATFORM_TEXT } from "../lib/transit.js";
 import { revealForDelivery } from "../lib/reveal-answer.js";
 import { citationTokensOf } from "../lib/data-plane.js";
 import { guard } from "../acl/guard.js";
@@ -562,6 +563,21 @@ async function dispatchRun(input: {
   const body = await runFor(dispatchPayload, {
     userId: input.userId,
     onTask: async (marker) => {
+      // The run's row, before it is dispatched. No row, no run.
+      await agentRunRepository.start({
+        sessionId,
+        userId: input.userId,
+        agentSlug: input.agentSlug,
+        orgId: input.agentRow.orgId,
+        triggerSource: "app",
+        task: marker,
+        conversationId: input.conversationId,
+        // Attribution: what makes a run traceable back to the app that issued it
+        // from the Agent Control Center.
+        metadata: { artifactAppId: input.artifactAppId, runKey: input.runKey, appRunId: input.row.id },
+        workspaceId: input.workspaceId,
+        fastMode: fastModeEnabled,
+      });
       await Promise.all([
         chatMessageRepository.update(userMsg.id, { content: marker, status: "completed" }),
         prisma.artifactAppAgentRun.update({ where: { id: input.row.id }, data: { prompt: marker } }),
@@ -569,6 +585,8 @@ async function dispatchRun(input: {
     },
   });
   if (!body.ok) {
+    await failChatRun(sessionId, body.error);
+    await chatMessageRepository.update(assistantMsg.id, { status: "failed", content: PLATFORM_TEXT.runFailed }).catch(() => {});
     throw new Error(body.error || `HTTP ${body.status}`);
   }
 
@@ -576,23 +594,6 @@ async function dispatchRun(input: {
     where: { id: input.row.id },
     data: { sessionId: body.sessionId, status: "running" },
   });
-
-  await agentRunRepository
-    .start({
-      sessionId: body.sessionId,
-      userId: input.userId,
-      agentSlug: input.agentSlug,
-      orgId: input.agentRow.orgId,
-      triggerSource: "app",
-      task: body.task,
-      conversationId: input.conversationId,
-      // Attribution: what makes a run traceable back to the app that issued it
-      // from the Agent Control Center.
-      metadata: { artifactAppId: input.artifactAppId, runKey: input.runKey, appRunId: input.row.id },
-      workspaceId: input.workspaceId,
-      fastMode: fastModeEnabled,
-    })
-    .catch((e) => log.warn(`AgentRun.start failed: ${e instanceof Error ? e.message : String(e)}`));
 
   return { sessionId: body.sessionId };
 }

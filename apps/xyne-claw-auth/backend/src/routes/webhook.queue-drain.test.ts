@@ -77,7 +77,7 @@ vi.mock("../repositories/index.js", () => ({
   userRepository: {},
   userAgentConfigRepository: {},
   agentShareRepository: {},
-  agentRunRepository: {},
+  agentRunRepository: { finalize: vi.fn(async () => undefined) },
   chatMessageRepository: {},
   agentChainWorkflowRepository: {},
   activeGoalRepository: {},
@@ -104,6 +104,8 @@ vi.mock("../lib/message-queue.js", async (importOriginal) => ({
   dequeueMessage: vi.fn(async () => m.queue.shift() ?? null),
   releaseSlot: vi.fn(async () => void m.released++),
   refreshSlot: vi.fn(async () => undefined),
+  enqueueMessage: vi.fn(async () => ({ enqueued: true, deduped: false, full: false, position: 1 })),
+  attachSlotSession: vi.fn(async () => undefined),
   queueDepth: vi.fn(async () => m.queue.length),
 }));
 vi.mock("../lib/queue-notice.js", async (importOriginal) => ({
@@ -129,7 +131,8 @@ vi.mock("./tools.js", () => ({ buildAvailableToolsCatalog: vi.fn(() => ({})) }))
 vi.mock("../services/storageService.js", () => ({ gcsService: {} }));
 
 
-const { drainNextQueued } = await import("./webhook.js");
+const { drainNextQueued, handleRunProgress, handleRunResult } = await import("./webhook.js");
+const { attachSlotSession, enqueueMessage, refreshSlot } = await import("../lib/message-queue.js");
 const { drainAgentRunQueues } = await import("../lib/agent-run-queue.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { agentRunConversationId } = await import("../lib/agent-owned-run.js");
@@ -229,5 +232,56 @@ describe("an agent's own automation that waited", () => {
     await drain();
     expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed", error: expect.stringContaining("no capacity") }) }]);
     expect(m.released).toBe(1);
+  });
+});
+
+describe("a run in a thread where a message waits", () => {
+  const session = (triggerSource: string) =>
+    m.redis.set("session:sess-r", JSON.stringify({
+      mentionedUserId: "bot-1", senderId: "user-a", senderName: "", channelId: "chan", channelName: "", conversationId: THREAD, task: "go",
+      agentId: "ag-1", agentOrgId: "org-1", agentSlug: "helper", responseMode: "conversation", triggerSource, ...(triggerSource === "proactivity" ? { resultForwardUrl: CALLBACK } : {}), spacesAppId: "app-1", spacesAppUserId: "bot-1",
+    }));
+  const end = (over: Record<string, unknown> = {}) => {
+    const result = { sessionId: "sess-r", status: "completed", result: "", ...over } as never;
+    // Only the finalizer is checked here; delivering the answer is not set up.
+    return handleRunResult(result, result).catch(() => undefined);
+  };
+  beforeEach(() => {
+    vi.mocked(refreshSlot).mockClear();
+    vi.mocked(attachSlotSession).mockClear();
+    vi.mocked(enqueueMessage).mockClear();
+    m.forwarded = [];
+    m.queue = [mention()];
+  });
+
+  it("starts the waiting message when a prompted run ends", async () => {
+    session("spaces");
+    await end();
+    expect(m.queue).toEqual([]);
+    expect(m.dispatched).toHaveLength(1);
+  });
+
+  it("leaves the thread's queue and slot to the prompted run when an unprompted draft ends", async () => {
+    session("proactivity");
+    await end();
+    m.forwarded = [];
+    session("proactivity");
+    await end({ status: "failed", error: "session_locked" });
+    expect(enqueueMessage).not.toHaveBeenCalled();
+    expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed", error: "session_locked" }) }]);
+    expect(m.queue).toHaveLength(1);
+    expect(m.dispatched).toEqual([]);
+    expect(m.released).toBe(0);
+  });
+
+  it("keeps the thread's slot alive for a prompted run's progress only", async () => {
+    session("proactivity");
+    await handleRunProgress({ sessionId: "sess-r" });
+    expect(refreshSlot).not.toHaveBeenCalled();
+    expect(attachSlotSession).not.toHaveBeenCalled();
+    session("spaces");
+    await handleRunProgress({ sessionId: "sess-r" }).catch(() => undefined);
+    expect(refreshSlot).toHaveBeenCalledWith(THREAD, "helper");
+    expect(attachSlotSession).toHaveBeenCalledWith(THREAD, "helper", "sess-r");
   });
 });

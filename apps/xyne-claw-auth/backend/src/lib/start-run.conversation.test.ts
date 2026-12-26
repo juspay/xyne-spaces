@@ -1,8 +1,8 @@
 /** A run's token names the conversation its session is kept under: the session locks are checked against it. */
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const SIGNED = "stop here: the token is all this test is about";
-const m = vi.hoisted(() => ({ mint: vi.fn(), prepareDataPlaneRun: vi.fn(), cancel: vi.fn(), dispatch: vi.fn() }));
+const m = vi.hoisted(() => ({ mint: vi.fn(), prepareDataPlaneRun: vi.fn(), cancel: vi.fn(), dispatch: vi.fn(), startRow: vi.fn(), failRow: vi.fn(async () => 1), message: vi.fn() }));
 vi.mock("./session-tokens.js", () => ({ mintSessionToken: m.mint }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../config.js", () => ({ CONFIG: { internalUrl: "http://auth.local", defaultAgentSlug: "assistant" } }));
@@ -13,7 +13,11 @@ vi.mock("../db.js", () => {
   return { prisma: { user: table(user), agent: table(agent) } };
 });
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
-vi.mock("../repositories/index.js", () => ({ userAgentInstructionRepository: { getEnabledText: async () => null } }));
+vi.mock("../repositories/index.js", () => ({
+  userAgentInstructionRepository: { getEnabledText: async () => null },
+  agentRunRepository: { start: m.startRow, failIfRunning: m.failRow },
+  chatMessageRepository: { create: m.message },
+}));
 vi.mock("./users-jit.js", () => ({ resolveClawUserIdForSpacesIdentity: async (id: string) => id, resolveCanonicalUserIdOrSelf: async (id: string) => id, spacesUserIdForClawUser: async () => null }));
 vi.mock("./project-context.js", () => ({ resolveProjectInstructions: async () => null }));
 vi.mock("./sdlc-repository-context.js", () => ({ resolveSdlcHubContextForUser: async () => undefined, loadHubRunContext: vi.fn() }));
@@ -105,4 +109,52 @@ it("ends an agent's own run that couldn't be queued, so its retry can start", as
   expect(m.cancel).toHaveBeenCalledExactlyOnceWith("sess-1");
   await start("u1");
   expect(m.cancel).toHaveBeenCalledOnce();
+});
+
+describe("a run's row", () => {
+  const start = (body: Record<string, unknown> = {}) => startRun({
+    body: { userId: "u1", task: "hi", agentSlug: "helper", providerConfigs: {}, ...body }, isInternalRun: true, wantsSse: false,
+  } as never);
+  beforeEach(() => {
+    for (const fn of [m.dispatch, m.startRow, m.failRow, m.message]) fn.mockReset();
+    m.mint.mockReset().mockReturnValue("token");
+    m.prepareDataPlaneRun.mockResolvedValue({ runId: "run-1", task: { ref: "r_1", marker: `⟦ref:r_${"a".repeat(24)}⟧` }, taskMeta: {}, platformCredentialRef: "p", classifierCredentialRef: "c" });
+    m.dispatch.mockImplementation(async (b: { sessionId: string }) => ({ success: true, sessionId: b.sessionId, status: 202 }));
+  });
+
+  it("is written before the run is dispatched, also with no conversation or for a detached run", async () => {
+    for (const body of [{}, { conversationId: "chat-1" }, { detached: true }]) {
+      m.startRow.mockClear();
+      m.dispatch.mockClear();
+      const started = await start(body);
+      if (!started.ok) throw new Error(started.error);
+      expect(m.startRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: started.sessionId, userId: "u1", orgId: "org-1" }));
+      expect(m.startRow.mock.invocationCallOrder[0]!).toBeLessThan(m.dispatch.mock.invocationCallOrder[0]!);
+    }
+    // Only the attached chat turn's message is written here.
+    expect(m.message).toHaveBeenCalledOnce();
+  });
+
+  it("is needed for the run to start", async () => {
+    m.startRow.mockRejectedValue(new Error("db down"));
+    expect(await start({ conversationId: "chat-1" })).toMatchObject({ ok: false, status: 503 });
+    expect(m.dispatch).not.toHaveBeenCalled();
+    expect(m.message).not.toHaveBeenCalled();
+  });
+
+  it("is closed when the run can't be dispatched", async () => {
+    m.dispatch.mockRejectedValueOnce(new Error("redis down"));
+    expect(await start({ sessionId: "sess-9" })).toMatchObject({ ok: false, status: 502 });
+    m.dispatch.mockResolvedValueOnce({ success: false, status: 500, error: "no" });
+    expect(await start({ sessionId: "sess-10" })).toMatchObject({ ok: false, status: 500 });
+    expect(m.failRow.mock.calls.map((c: unknown[]) => c[0])).toEqual(["sess-9", "sess-10"]);
+  });
+
+  it("is left to a caller that writes its own", async () => {
+    expect(await start({ __persistedByCaller: true })).toMatchObject({ ok: true });
+    m.dispatch.mockRejectedValueOnce(new Error("redis down"));
+    expect(await start({ __persistedByCaller: true })).toMatchObject({ ok: false });
+    expect(m.startRow).not.toHaveBeenCalled();
+    expect(m.failRow).not.toHaveBeenCalled();
+  });
 });
