@@ -31,6 +31,7 @@ const fn = vi.hoisted(() => ({
   connectionUpsert: vi.fn(async () => ({ id: "conn-new", mcpServer: {} })),
   agentCredFindUnique: vi.fn(async () => null),
   recordServerTools: vi.fn(async () => undefined),
+  serverUpdate: vi.fn(async ({ data }: { data: Row }) => ({ ...state.servers[0], name: data["name"] })),
 }));
 
 const find = (rows: () => Row[]) => async ({ where }: { where: Row }) =>
@@ -71,6 +72,8 @@ vi.mock("../db.js", () => ({
     },
     mcpServer: {
       findMany: vi.fn(async () => state.servers),
+      create: vi.fn(async ({ data }: { data: Row & { custom: { create: Row } } }) => ({ id: "srv-new", ...data, custom: { ...data.custom.create, updatedAt: new Date(0) } })),
+      update: fn.serverUpdate,
       // lib/catalog-prune.ts: the connector's custom org.
       findUnique: vi.fn(async ({ where }: { where: { type: string } }) => state.servers.find((s) => s["type"] === where.type) ?? null),
     },
@@ -137,7 +140,7 @@ const { usersRouter } = await import("./users.js");
 const { connectionsRouter } = await import("./connections.js");
 const { adminRouter } = await import("./admin.js");
 const { toolsRouter } = await import("./tools.js");
-const { serversRouter } = await import("./servers.js");
+const { serversRouter, validateConnectorConfig } = await import("./servers.js");
 
 const person = (userId: string, orgId: string | undefined): Principal => ({ kind: "user", userId, ids: [userId], orgId });
 const A = person("user-a", "org-1");
@@ -268,6 +271,42 @@ describe("connections", () => {
     const types = (got: Call) => (got.body as { data: Array<{ type: string }> }).data.map((s) => s.type);
     expect(types(await call(serversRouter, A, "GET", "/"))).toEqual(["github"]);
     expect(types(await call(adminRouter, ADMIN, "GET", "/mcp-servers"))).toEqual(["github"]);
+  });
+
+  it("logs a connector's config without the values typed into it", async () => {
+    const audited = await import("../lib/audit.js");
+    state.servers = [];
+    const body = { name: "Acme", type: "acme-new", url: "https://acme.example/mcp", httpConfigTemplate: { url: "https://acme.example/hooks/typed-path?region=eu&id={{account}}", headers: { "X-Env": "prod", Authorization: "Bearer {{apiKey}}" } } };
+    expect((await call(serversRouter, A, "POST", "/", { body })).status).toBe(201);
+    const { metadata } = vi.mocked(audited.writeAuditLog).mock.lastCall![0] as { metadata: Row };
+    expect(metadata["httpConfigTemplate"]).toEqual({ url: "https://acme.example?region&id", headers: { "X-Env": "•••", Authorization: "{{apiKey}}" } });
+  });
+
+  it("takes a credential header or URL parameter only as a {{field}}", () => {
+    const check = (http: { url?: string; headers?: Record<string, string> }) => validateConnectorConfig({ transport: "http", httpConfigTemplate: { url: "https://acme.example/mcp", ...http } });
+    for (const name of ["Authorization", "Cookie", "X-Api-Key", "x-acme-token", "Client-Secret", "X-Auth", "x-authorization", "X-Signature", "Ocp-Apim-Subscription-Key"]) {
+      expect(check({ headers: { [name]: "typed" } }), name).toMatch(/credential field/);
+      expect(check({ headers: { [name]: "Bearer {{field}}" } }), name).toBeNull();
+    }
+    expect(check({ url: "https://acme.example/mcp?api_key=typed" })).toMatch(/credential field/);
+    expect(check({ url: "https://acme.example/mcp?api_key={{key}}&region=eu", headers: { Accept: "text/event-stream", "X-Auth-Type": "oauth", "Idempotency-Key": "a", sort_key: "b", project_key: "c" } })).toBeNull();
+    for (const value of ["Basic {{b64:login}}", "{{key}}", "session={{cookie}}; {{more}}"]) expect(check({ headers: { Authorization: value } }), value).toBeNull();
+    for (const value of ["Bearer typed1{{field}}", "typed1 {{field}}", "{{field}}typed"]) expect(check({ headers: { Authorization: value } }), value).toMatch(/credential field/);
+    for (const name of ["code", "sig", "pat", "key"]) expect(check({ url: `https://acme.example/mcp?${name}=typed` }), name).toMatch(/credential field/);
+    expect(check({ url: "https://user:typed@acme.example/mcp" })).toMatch(/login out of the URL/);
+  });
+
+  it("an edit that leaves a connector's HTTP config as saved is taken; a changed config must use fields", async () => {
+    const http = { url: "https://acme.example/mcp", headers: { Authorization: "typed" } };
+    state.servers = [{ id: "srv-old", type: "acme-old", name: "Acme", url: http.url, enabled: true, custom: { orgId: "org-1", ownerUserId: "user-a", status: "approved", httpConfigTemplate: http, credentialForm: null, updatedAt: new Date(0) } }];
+    const edit = (body: Row) => call(serversRouter, A, "POST", "/", { body: { name: "Renamed", type: "acme-old", url: http.url, ...body } });
+    expect((await edit({})).status).toBe(201);
+    expect((await edit({ httpConfigTemplate: { headers: http.headers, url: http.url } })).status).toBe(201);
+    expect(fn.serverUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ name: "Renamed", custom: { update: expect.objectContaining({ httpConfigTemplate: http, status: "pending" }) } }) }));
+    fn.serverUpdate.mockClear();
+    expect((await edit({ httpConfigTemplate: { ...http, headers: { Authorization: "typed2" } } })).status).toBe(400);
+    expect((await edit({ url: "https://other.example/mcp" })).status).toBe(400);
+    expect(fn.serverUpdate).not.toHaveBeenCalled();
   });
 
   it("refuses another person's connection routes", async () => {
