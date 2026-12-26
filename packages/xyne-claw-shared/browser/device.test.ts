@@ -17,6 +17,8 @@ import {
   textActivateSignature,
   textAad,
   textCopySignature,
+  textDeleteSignature,
+  removedFileTexts,
   textEditSignature,
   textOpenSignature,
   textSignature,
@@ -231,39 +233,41 @@ describe("agent texts", () => {
 
   it("signs the box's SHA-256, never the text", async () => {
     const box = await sealText(intake, canary);
-    const signed = await textSignature({ kind: intake.kind, slot: intake.slot, box: box.sealed, base: 3, activate: true });
+    const signed = await textSignature({ org: intake.org, kind: intake.kind, slot: intake.slot, box: box.sealed, base: 3, activate: true });
     const p = await payload(signed);
     const sealed = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", unb64url(box.sealed))), (b) => b.toString(16).padStart(2, "0")).join("");
-    expect(p).toMatchObject({ op: "text", kind: "agent-prompt", slot: "agents/cm1/prompt", sealed, base: 3, activate: true, v: 1 });
+    expect(p).toMatchObject({ op: "text", org: intake.org, kind: "agent-prompt", slot: "agents/cm1/prompt", sealed, base: 3, activate: true, v: 1 });
     expect(signed).not.toContain(canary);
     expect(Buffer.from(signed.split(".")[1]!, "base64url").toString()).not.toContain(canary);
-    expect(await payload(await textSignature({ kind: "skill-body", slot: "skills/s1/body", box: box.sealed, activate: false }))).not.toHaveProperty("base");
+    expect(await payload(await textSignature({ org: undefined, kind: "skill-body", slot: "skills/s1/body", box: box.sealed, activate: false }))).not.toHaveProperty("base");
+    expect(removedFileTexts([{ relativePath: "a.md", textId: "t_a" }, { relativePath: "b.md", textId: "t_b" }, { relativePath: "c.md" }], [{ relativePath: "./a.md" }])).toEqual(["t_b"]);
   });
 
   it.each([
-    ["text-open", () => textOpenSignature("k1.pt", ["t_a", "t_b@2"]), async () => ({ transitKey: "k1.pt", texts: await sha256Hex("t_a\nt_b@2") })],
-    ["text-activate", () => textActivateSignature("t_a", 4, "activate"), async () => ({ id: "t_a", version: 4, action: "activate" })],
-    ["text-activate", () => textActivateSignature("t_a", 5, "reject"), async () => ({ id: "t_a", version: 5, action: "reject" })],
-    ["text-copy", () => textCopySignature("t_a@2", "agents/cm2/prompt"), async () => ({ from: "t_a@2", toSlot: "agents/cm2/prompt" })],
-    ["text-edit", () => textEditSignature("t_a", 3, [{ oldText: "a", newText: "b" }]), async () => ({ id: "t_a", base: 3, edits: await sha256Hex('[{"newText":"b","oldText":"a"}]') })],
+    ["text-open", () => textOpenSignature("o1", "k1.pt", ["t_a", "t_b@2"]), async () => ({ org: "o1", transitKey: "k1.pt", texts: await sha256Hex("t_a\nt_b@2") })],
+    ["text-activate", () => textActivateSignature("o1", "t_a", 4, "activate"), async () => ({ org: "o1", id: "t_a", version: 4, action: "activate" })],
+    ["text-activate", () => textActivateSignature("o1", "t_a", 5, "reject"), async () => ({ id: "t_a", version: 5, action: "reject" })],
+    ["text-copy", () => textCopySignature("o1", "t_a@2", "agents/cm2/prompt"), async () => ({ org: "o1", from: "t_a@2", toSlot: "agents/cm2/prompt" })],
+    ["text-delete", () => textDeleteSignature("o1", ["t_b", "t_a"]), async () => ({ org: "o1", texts: await sha256Hex("t_a\nt_b") })],
+    ["text-edit", () => textEditSignature("o1", "t_a", 3, [{ oldText: "a", newText: "b" }]), async () => ({ org: "o1", id: "t_a", base: 3, edits: await sha256Hex('[{"newText":"b","oldText":"a"}]') })],
   ])("%s claims", async (op, sign, claims) => {
     expect(await payload(await sign())).toMatchObject({ op, ...(await claims()), v: 1 });
   });
 
   it("binds the open order and the edits, and carries no edit text", async () => {
-    const [ab, ba] = await Promise.all([textOpenSignature("k", ["t_a", "t_b"]), textOpenSignature("k", ["t_b", "t_a"])]);
+    const [ab, ba] = await Promise.all([textOpenSignature("o1", "k", ["t_a", "t_b"]), textOpenSignature("o1", "k", ["t_b", "t_a"])]);
     expect((await payload(ab))["texts"]).not.toBe((await payload(ba))["texts"]);
-    const e1 = await textEditSignature("t_a", 3, [{ oldText: canary, newText: "x" }]);
-    const e2 = await textEditSignature("t_a", 3, [{ newText: "x", oldText: canary }]);
+    const e1 = await textEditSignature("o1", "t_a", 3, [{ oldText: canary, newText: "x" }]);
+    const e2 = await textEditSignature("o1", "t_a", 3, [{ newText: "x", oldText: canary }]);
     expect((await payload(e1))["edits"]).toBe((await payload(e2))["edits"]);
     expect(Buffer.from(e1.split(".")[1]!, "base64url").toString()).not.toContain(canary);
-    expect((await payload(await textEditSignature("t_a", 3, [{ oldText: canary, newText: "y" }])))["edits"]).not.toBe((await payload(e1))["edits"]);
+    expect((await payload(await textEditSignature("o1", "t_a", 3, [{ oldText: canary, newText: "y" }])))["edits"]).not.toBe((await payload(e1))["edits"]);
   });
 
   it("refuses to sign without an approved device", async () => {
     const kept = held.value;
     held.value = undefined;
-    await expect(textActivateSignature("t_a", 1, "activate")).rejects.toMatchObject({ status: 403, reason: "device-not-approved" });
+    await expect(textActivateSignature("o1", "t_a", 1, "activate")).rejects.toMatchObject({ status: 403, reason: "device-not-approved" });
     held.value = kept;
   });
 });

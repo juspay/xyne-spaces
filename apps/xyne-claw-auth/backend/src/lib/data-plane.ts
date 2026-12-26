@@ -1259,8 +1259,21 @@ export const TextBox = z.object({ keyId: z.string().min(1).max(64), epk: z.strin
 export type TextBox = z.infer<typeof TextBox>;
 export type TextEdit = { oldText: string; newText: string };
 
+/**
+ * An agent tool's call as the approving person's device signed it: the parameters, and the
+ * conversation, agent and subagent the signature names. The data plane checks it before the
+ * tool's prompt replaces one a person signed.
+ */
+export interface ToolApproval {
+  params: Record<string, unknown>;
+  deviceSignature: string;
+  conversation?: string | undefined;
+  agent?: string | undefined;
+  subagent?: string | undefined;
+}
+
 /** What a put carries: a browser's box, server plaintext with its reason, or anchored edits the approver signed. */
-export type TextSource = { box: TextBox; deviceSignature: string } | { plain: string; reason: TextReason } | { edits: TextEdit[]; deviceSignature: string };
+export type TextSource = { box: TextBox; deviceSignature: string } | { plain: string; reason: TextReason; approval?: ToolApproval | undefined } | { edits: TextEdit[]; deviceSignature: string };
 
 export interface PutTextInput {
   target: TextTarget;
@@ -1348,10 +1361,21 @@ export async function copyText(
   return call("/v1/texts/copy", input, PutTextResult, textScope(actor, ["encrypt", "decrypt"]));
 }
 
-/** Every version of these texts, of those the actor may write (their rows are going). */
-export async function deleteTexts(actor: TextActor, ids: string[]): Promise<number> {
+/**
+ * The data plane kept a text because a person signed its active version and this server write
+ * carries no signature of theirs. (`if-changed-not-allowed`: the same, from an older data plane.)
+ */
+export function isPersonsText(err: unknown): boolean {
+  return err instanceof DataPlaneError && (err.reason === "text-needs-signature" || err.reason === "if-changed-not-allowed");
+}
+
+/**
+ * Every version of these texts, of those the actor may write (their rows are going). One a person
+ * signed goes only with `deviceSignature`, its editor's over exactly `ids` (op text-delete).
+ */
+export async function deleteTexts(actor: TextActor, ids: string[], deviceSignature?: string): Promise<number> {
   if (!ids.length) return 0;
-  const { deleted } = await call("/v1/texts/delete", { ids }, z.object({ deleted: z.number() }), textScope(actor, ["encrypt"]));
+  const { deleted } = await call("/v1/texts/delete", { ids, deviceSignature }, z.object({ deleted: z.number() }), textScope(actor, ["encrypt"]));
   if (deleted < new Set(ids).size) log.warn(`[texts] ${deleted} of ${ids.length} deleted; the others are gone already or not ${actor.userId}'s to delete`);
   return deleted;
 }
