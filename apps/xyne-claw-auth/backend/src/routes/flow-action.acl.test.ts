@@ -18,6 +18,7 @@ const m = vi.hoisted(() => {
     key: null as Buffer | null,
     verifyWrite: vi.fn((_actions: unknown[], _signature: string) => false),
     claim: vi.fn(async () => null),
+    runWrite: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({})),
     job: null as Record<string, any> | null,
     inThread: true,
     delegate: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ delegationId: "d1" })),
@@ -72,7 +73,7 @@ vi.mock("../lib/spaces-delegation.js", () => ({
 }));
 vi.mock("../lib/conversation-access.js", () => ({ checkConversationAccess: vi.fn(async () => (m.inThread ? "ok" : "denied")) }));
 vi.mock("../lib/data-plane.js", () => ({ DataPlaneError: class extends Error { status = 400; }, deviceCall: m.delegate, storeText: vi.fn(async (actor: { userId: string }, kind: string) => ({ marker: `${kind} of ${actor.userId}` })) }));
-vi.mock("../redis.js", () => ({ redisService: { getConnection: () => m.stub({ set: m.claim }) } }));
+vi.mock("../redis.js", () => ({ redisService: { getConnection: () => m.stub({ set: m.claim, del: async () => 1 }) } }));
 for (const path of [
   "../lib/safe-fetch.js", "../lib/run-control.js", "../lib/spaces-request-auth.js",
   "../lib/spaces-agent-client.js", "../repositories/index.js",
@@ -84,6 +85,13 @@ for (const path of [
 ]) {
   vi.doMock(path, () => m.stub());
 }
+vi.doMock("../mcp/connector-definitions.js", () => m.stub({ hasConnectorDefinition: async () => true }));
+vi.doMock("../lib/mcp-connection-relay.js", () => ({
+  agentOrgIdForSpacesApp: async () => undefined,
+  DeviceSignatureRequiredError: class extends Error {},
+  NoConnectionError: class extends Error {},
+  runApprovedMcpWrite: m.runWrite,
+}));
 vi.doMock("../queue/scheduled-jobs-queue.js", () => m.stub({ enqueueDelayedJob: m.enqueue, enqueueCronJob: m.enqueue, cancelJob: m.cancel, cancelCronJob: m.cancel }));
 
 const { flowActionRouter, agentFlowActionRouter } = await import("./flow-action.js");
@@ -152,6 +160,22 @@ describe("write card signatures", () => {
     }
     expect(m.verifyWrite).not.toHaveBeenCalled();
     expect(m.claim).not.toHaveBeenCalled();
+  });
+
+  it("tells who can approve an automation's action when the clicker's approval isn't enough", async () => {
+    const { DataPlaneError } = await import("../lib/data-plane.js");
+    for (const [reason, message] of [
+      ["delegation-not-allowed", "Only the automation's owner can approve this action."],
+      ["delegation-missing", "allow approvals by others"],
+      ["device-unknown", "from a browser that can sign it"],
+    ]) {
+      m.verifyWrite.mockReturnValueOnce(true).mockReturnValueOnce(true);
+      m.claim.mockResolvedValueOnce("OK" as never);
+      m.runWrite.mockRejectedValueOnce(Object.assign(new DataPlaneError(403, "refused"), { status: 403, reason }));
+      const result = await click("user-b", { ...card, serverType: "github", signature }, "approve-write");
+      expect(result).toMatchObject({ status: 403, body: { code: reason, message: expect.stringContaining(message!) } });
+      expect(m.runWrite.mock.lastCall?.[0]).toMatchObject({ ownerUserId: "user-a", proof: { delegation: { feature: "automation-approve" } } });
+    }
   });
 });
 

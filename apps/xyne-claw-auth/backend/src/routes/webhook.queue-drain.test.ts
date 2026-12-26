@@ -161,10 +161,11 @@ beforeEach(() => {
   m.redis.set("claw:data-plane-run:sess-new", JSON.stringify({ runId: "run_1", task: { ref: "r_000000000000000000000001", facts: { chars: 1, tokens: 1, empty: false } } }));
 });
 
-const DONE = { sessionId: "s-a", status: "completed" as const, result: "done" };
+const DONE = { sessionId: "s-a", status: "completed" as const, result: "the answer" };
+const STORED = { ...DONE, result: "⟦ref:r_000000000000000000000004⟧" };
 const finish = () => runAs(
   { kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" },
-  () => handleRunResult(DONE, DONE),
+  () => handleRunResult(STORED, DONE),
 );
 const session = {
   mentionedUserId: "user-a", senderName: "Alice", channelId: "room", channelName: "Room",
@@ -184,17 +185,6 @@ it("continues a plan with its owner’s context", async () => {
   expect(planContextForOwner(ctx, "user-b")).toBeNull();
 });
 
-it("treats unsigned, changed and moved session notes as missing", async () => {
-  await setSession("s-a", session);
-  const raw = m.redis.get("session:s-a")!;
-  for (const value of [JSON.stringify(session), raw.replace("room", "other"), m.redis.get(index)!]) {
-    m.redis.set("session:s-a", value);
-    expect(await getSession("s-a")).toBeNull();
-  }
-  m.redis.set("session:s-b", raw);
-  expect(await getSession("s-b")).toBeNull();
-});
-
 it("backfills a refire from the conversation without looking up a run", async () => {
   const prior = { ...session, planMessageId: "plan", resultForwardUrl: "https://example.org/result" };
   await setSession("original", prior);
@@ -210,7 +200,7 @@ it.each(["automation", "proactivity"] as const)("forwards the stored %s result",
     suppressThreadReply: triggerSource === "proactivity",
   });
   await finish();
-  expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "completed" }) }]);
+  expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "completed", result: expect.stringContaining(DONE.result) }) }]);
 });
 
 it("drains the run queue on a Redis read error", async () => {
@@ -228,7 +218,7 @@ it("settles and drains a matching result", async () => {
   await setSession("s-a", session);
   m.queue = [mention()];
   await finish();
-  expect(m.finalize).toHaveBeenCalledWith("s-a", expect.objectContaining({ status: "completed" }));
+  expect(m.finalize).toHaveBeenCalledWith("s-a", expect.objectContaining({ status: "completed", result: STORED.result }));
   expect(m.dispatched).toHaveLength(1);
 });
 

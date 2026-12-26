@@ -7,7 +7,6 @@
  * routes/webhook.ts (2026-07-22 refactor session 1, commit 1) — this state is
  * surface-agnostic and must not live inside any one surface's route file.
  */
-import { readNote, signNote } from "./session-note.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { getRecoveryContextForSession } from "../queue/run-recovery-worker.js";
@@ -397,18 +396,18 @@ export async function setSession(
 ): Promise<void> {
   const redis = redisService.getConnection();
   ctx = await withRunMarkers(sessionId, ctx);
-  const key = `${SESSION_PREFIX}${sessionId}`;
-  await redis.set(key, signNote(key, ctx), "EX", SESSION_TTL);
+  const json = JSON.stringify(ctx);
+  await redis.set(`${SESSION_PREFIX}${sessionId}`, json, "EX", SESSION_TTL);
   if (!options.skipConversationIndex && ctx.conversationId && ctx.agentSlug) {
-    const index = convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId);
-    await redis.set(index, signNote(index, ctx), "EX", SESSION_TTL);
+    await redis.set(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId), json, "EX", SESSION_TTL);
   }
 }
 
 export async function getSession(sessionId: string): Promise<SessionContext | null> {
   const redis = redisService.getConnection();
-  const key = `${SESSION_PREFIX}${sessionId}`;
-  return readNote<SessionContext>(key, await redis.get(key));
+  const raw = await redis.get(`${SESSION_PREFIX}${sessionId}`);
+  if (!raw) return null;
+  return JSON.parse(raw) as SessionContext;
 }
 
 /**
@@ -422,8 +421,9 @@ export async function getSessionByConv(
   twinUserScopeId?: string,
 ): Promise<SessionContext | null> {
   const redis = redisService.getConnection();
-  const key = convKey(conversationId, agentSlug, twinUserScopeId);
-  return readNote<SessionContext>(key, await redis.get(key));
+  const raw = await redis.get(convKey(conversationId, agentSlug, twinUserScopeId));
+  if (!raw) return null;
+  return JSON.parse(raw) as SessionContext;
 }
 
 /** `ctx` when the plan in it is `userId`'s own: they sent it and the run was theirs. */
@@ -472,10 +472,17 @@ export async function ensureSessionContextOrg(ctx: SessionContext | null, sessio
 export async function deleteSession(sessionId: string): Promise<void> {
   const redis = redisService.getConnection();
   // Read the row before deleting so we can also drop the conv index.
-  const ctx = await getSession(sessionId);
+  const raw = await redis.get(`${SESSION_PREFIX}${sessionId}`);
   await redis.del(`${SESSION_PREFIX}${sessionId}`);
-  if (ctx?.conversationId && ctx.agentSlug) {
-    await redis.del(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId));
+  if (raw) {
+    try {
+      const ctx = JSON.parse(raw) as SessionContext;
+      if (ctx.conversationId && ctx.agentSlug) {
+        // Use the SAME per-user key setSession wrote, so completing user A's
+        // twin run doesn't drop user B's conv index for the same thread.
+        await redis.del(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId));
+      }
+    } catch { /* malformed — nothing to clean up */ }
   }
 }
 

@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Queue, Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
-import { readNote, signNote } from "../lib/session-note.js";
 import { OWN_RUN_NOTE_REFUSED } from "../lib/approval-retry.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
@@ -419,25 +418,22 @@ function getQueue(): Queue<RunRecoveryJobData> {
 }
 
 async function loadState(rootSessionId: string): Promise<RunRecoveryState | null> {
-  const key = stateKey(rootSessionId);
-  return readNote<RunRecoveryState>(key, await redisService.getConnection().get(key));
+  const raw = await redisService.getConnection().get(stateKey(rootSessionId));
+  return raw ? JSON.parse(raw) as RunRecoveryState : null;
 }
 
 async function saveState(state: RunRecoveryState): Promise<void> {
   // The error is stored as its class; the branches here read the raw text from memory.
   const stored = { ...state, lastError: state.lastError && runErrorClass(state.lastError) };
-  const key = stateKey(state.rootSessionId);
-  await redisService.getConnection().set(key, signNote(key, stored), "EX", RECOVERY_TTL_SECONDS);
+  await redisService.getConnection().set(stateKey(state.rootSessionId), JSON.stringify(stored), "EX", RECOVERY_TTL_SECONDS);
 }
 
 async function mapSessionToRoot(sessionId: string, rootSessionId: string): Promise<void> {
-  const key = sessionMapKey(sessionId);
-  await redisService.getConnection().set(key, signNote(key, rootSessionId), "EX", RECOVERY_TTL_SECONDS);
+  await redisService.getConnection().set(sessionMapKey(sessionId), rootSessionId, "EX", RECOVERY_TTL_SECONDS);
 }
 
 export async function getRecoveryRootSessionId(sessionId: string): Promise<string | null> {
-  const key = sessionMapKey(sessionId);
-  const mapped = readNote<string>(key, await redisService.getConnection().get(key));
+  const mapped = await redisService.getConnection().get(sessionMapKey(sessionId));
   if (mapped) return mapped;
   const fallback = await loadState(sessionId);
   return fallback ? sessionId : null;

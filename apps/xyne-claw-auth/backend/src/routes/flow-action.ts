@@ -1363,7 +1363,9 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           log.warn(`[flow-action] write ${tool} refused for lack of proof: ${proofReason} approver=${callerUserId}`);
           const message = proofReason === "delegation-missing"
             ? "The automation's owner hasn't allowed others to approve this connector's actions. Ask them to approve it, or to allow approvals by others."
-            : "Approve this action from a browser that can sign it.";
+            : proofReason === "delegation-not-allowed"
+              ? "Only the automation's owner can approve this action. Ask them to approve it."
+              : "Approve this action from a browser that can sign it.";
           res.status(403).json({ type: "error", code: proofReason, message } satisfies AppActionResponse);
           return;
         }

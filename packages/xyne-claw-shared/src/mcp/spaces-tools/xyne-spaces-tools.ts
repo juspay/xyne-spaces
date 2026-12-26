@@ -5352,7 +5352,7 @@ const spacesFetchAttachment: ToolDef = {
 
       // Look up metadata so we can name the file correctly downstream.
       const m = await getClawAttachment(attachmentId);
-      if (!m) return err(`Attachment ${attachmentId} not found or deleted`);
+      if (!m) return err(`Attachment ${attachmentId} not found, or you can't open it`);
       const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
       // Resolve the bytes. PRIMARY: ask Spaces for a short-lived signed GCS URL
@@ -5424,7 +5424,7 @@ const spacesFetchAttachment: ToolDef = {
 
       // Metadata via /api/attachments/claw (dual-auth — accepts the app token).
       const m = await getClawAttachment(attachmentId);
-      if (!m) return err(`Attachment ${attachmentId} not found or deleted`);
+      if (!m) return err(`Attachment ${attachmentId} not found, or you can't open it`);
       const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
       let dl: { buffer: Buffer; contentType: string };
