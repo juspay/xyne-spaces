@@ -318,6 +318,15 @@ describe("run/stream local harness", () => {
     expect(capture.frames.find((f) => f.event === "run")?.data["sessionId"]).toBe("server-session");
   });
 
+  it("takes a file with its bytes, and only its name, type and bytes", async () => {
+    const { runStreamRouter } = await import("./run-stream.js");
+    const file = { fileName: "shot.png", mimeType: "image/png", data: "AAAA" };
+    const named = { fileName: "b.png", mimeType: "image/png", gcsRef: "run-attachments/c2/b" };
+    handle(runStreamRouter, makeRequest({ ...runBody, attachments: [{ ...file, gcsRef: "run-attachments/c2/a" }, named] }), makeResponse().res);
+    await vi.waitFor(() => expect(state.fetchBodies.length).toBeGreaterThan(0));
+    expect(state.fetchBodies[0]!["attachments"]).toEqual([file]);
+  });
+
   describe("a browser's turn", () => {
     const signed = (body: Record<string, unknown>): Request => {
       const req = makeRequest(body);

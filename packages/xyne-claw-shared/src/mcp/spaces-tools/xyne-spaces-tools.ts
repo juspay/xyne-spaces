@@ -20,6 +20,7 @@ import {
   type SpacesAuthContext,
   SpacesApiError,
 } from "../xyne-spaces-client.js";
+import { replaceTags, stripTags, trimLineEnds } from "../../text-clean.js";
 import {
   getClawAttachment,
   getClawMessage,
@@ -727,6 +728,19 @@ function decodeHtmlEntities(s: string): string {
     .replace(/&amp;/gi, "&");
 }
 
+const SNIPPET_TAGS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/<\/?hi>/gi, "**"],
+  [/<h1[^>]*>/gi, "\n\n# "],
+  [/<h2[^>]*>/gi, "\n\n## "],
+  [/<h3[^>]*>/gi, "\n\n### "],
+  [/<h[4-6][^>]*>/gi, "\n\n#### "],
+  [/<li[^>]*>/gi, "\n- "],
+  [/<\/?(strong|b)\b[^>]*>/gi, "**"],
+  [/<\/?(em|i)\b[^>]*>/gi, "*"],
+  [/<br\s*\/?>/gi, "\n"],
+  [/<\/(p|div|h[1-6]|li|ul|ol|blockquote|tr)>/gi, "\n"],
+];
+
 /**
  * Convert rich-text HTML (Spaces message bodies, ticket descriptions) and Vespa
  * snippets to clean, readable markdown-ish plain text for the model — WITHOUT
@@ -750,21 +764,10 @@ function cleanSnippet(text: string): string {
     if (flowText) return flowText;
   }
   // Fast path: nothing tag-shaped → just decode entities + trim.
-  if (!/<[a-z!/][^>]*>/i.test(text)) return decodeHtmlEntities(text).trim();
-  const s = text
-    .replace(/<\/?hi>/gi, "**")
-    .replace(/<h1[^>]*>/gi, "\n\n# ")
-    .replace(/<h2[^>]*>/gi, "\n\n## ")
-    .replace(/<h3[^>]*>/gi, "\n\n### ")
-    .replace(/<h[4-6][^>]*>/gi, "\n\n#### ")
-    .replace(/<li[^>]*>/gi, "\n- ")
-    .replace(/<\/?(strong|b)\b[^>]*>/gi, "**")
-    .replace(/<\/?(em|i)\b[^>]*>/gi, "*")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|h[1-6]|li|ul|ol|blockquote|tr)>/gi, "\n")
-    .replace(/<[^>]+>/g, "");
-  return decodeHtmlEntities(s)
-    .replace(/[ \t]+\n/g, "\n")
+  if (!/<[a-z!/][^>]*>/i.test(text.slice(0, text.lastIndexOf(">") + 1))) return decodeHtmlEntities(text).trim();
+  let s = text;
+  for (const [tag, by] of SNIPPET_TAGS) s = replaceTags(s, tag, by);
+  return trimLineEnds(decodeHtmlEntities(stripTags(s)))
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -4743,11 +4746,14 @@ const spacesSdlcCreatePullRequest = sdlcTool({
 
 // ── spaces-emails ──────────────────────────────────────────────────
 
-const GMAIL_QUOTE_START = /<(?:div|blockquote)[^>]*\bclass=["']?[^"'>]*\b(?:gmail_attr|gmail_quote)\b/i;
-
+/** The mail without its quoted history: up to the first `<div>` or `<blockquote>` with a Gmail quote class. */
 function stripGmailQuote(body: string): string {
-  const quoteStart = body.search(GMAIL_QUOTE_START);
-  return quoteStart === -1 ? body : body.slice(0, quoteStart);
+  for (const tag of body.matchAll(/<(?:div|blockquote)[^>]*/gi)) {
+    for (const cls of tag[0].matchAll(/\bclass=["']?((?:(?!\bclass=)[^"'])*)/gi)) {
+      if (/\b(?:gmail_attr|gmail_quote)\b/i.test(cls[1] ?? "")) return body.slice(0, tag.index);
+    }
+  }
+  return body;
 }
 
 const spacesEmails: ToolDef = {
@@ -4812,13 +4818,7 @@ const spacesEmails: ToolDef = {
         if (e.bcc && e.bcc.length > 0) parts.push(`  BCC: ${e.bcc.join(", ")}`);
         parts.push(`  Date: ${toIST(e.createdAt)}`);
         const body = e.body
-          ? stripGmailQuote(e.body)
-              
-              .replace(/<[^>]+>/g, " ")
-              
-              .replace(/\s+/g, " ")
-              
-              .trim()
+          ? stripTags(stripGmailQuote(e.body), " ").replace(/\s+/g, " ").trim()
           : "(no body)";
         parts.push(`  Body: ${body}`);
         return prefixChunk(idx + 1, parts[0]!, parts.slice(1));

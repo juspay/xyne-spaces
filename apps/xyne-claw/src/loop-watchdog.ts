@@ -1,7 +1,7 @@
 import { Worker } from "node:worker_threads";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { PATHS } from "./config.js";
+import { LOOP_WATCHDOG_DIR_NAME, PATHS } from "./config.js";
 import { metric } from "./metrics.js";
 import { createLogger } from "./logger.js";
 import { redisConnectionOptions } from "./redis.js";
@@ -109,12 +109,8 @@ export function readWatchdogConfig(env: NodeJS.ProcessEnv = process.env): Watchd
     enabled: env["LOOP_WATCHDOG_ENABLED"] !== "0",
     stallMs: num(env["LOOP_WATCHDOG_STALL_MS"], DEFAULT_STALL_MS),
     profileMs: num(env["LOOP_WATCHDOG_PROFILE_MS"], DEFAULT_PROFILE_MS),
-    dir: env["LOOP_WATCHDOG_DIR"] || path.join(PATHS.dataDir, "sessions", "loop-watchdog"),
+    dir: path.join(PATHS.dataDir, "sessions", LOOP_WATCHDOG_DIR_NAME),
   };
-}
-
-export function watchdogDir(): string {
-  return readWatchdogConfig().dir;
 }
 
 const WORKER_SOURCE = String.raw`
@@ -283,7 +279,10 @@ function summarize(profile) {
 
 function writeReport(base) {
   try {
-    process.report.writeReport(path.join(dir, base + ".report.json"));
+    // Of this thread and the process; the main thread's stack is in the profile. The environment stays out of the file.
+    const report = process.report.getReport();
+    delete report.environmentVariables;
+    fs.writeFileSync(path.join(dir, base + ".report.json"), JSON.stringify(report, null, 2));
     return true;
   } catch {
     return false;
@@ -306,6 +305,8 @@ function capture(ageMs) {
   try { fs.mkdirSync(dir, { recursive: true }); } catch {}
 
   const reportOk = writeReport(base);
+  // Here too: a process that is killed while stalled never gets to finish().
+  prune();
 
   let session;
   try {

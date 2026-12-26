@@ -589,7 +589,7 @@ publicRouter.post(
       ticketIds,
       callIds,
       attachedContext,
-      attachments,
+      attachments: sentAttachments,
       contextFiles,
       providerConfigs,
       subagentProviders,
@@ -657,7 +657,12 @@ publicRouter.post(
       res.status(400).json({ success: false, error: "Invalid Design Studio artifact" });
       return;
     }
-
+    // A file comes with its bytes. Any other field a client sends is left out.
+    const attachments = Array.isArray(sentAttachments)
+      ? (sentAttachments as StreamAttachment[])
+          .filter((a) => typeof a?.data === "string")
+          .map((a) => ({ fileName: String(a.fileName ?? "attachment"), mimeType: String(a.mimeType ?? "application/octet-stream"), data: a.data }))
+      : undefined;
 
     const normalizedDesignSelection = (() => {
       if (studioMode !== "design" || !designSelection || typeof designSelection !== "object") return null;

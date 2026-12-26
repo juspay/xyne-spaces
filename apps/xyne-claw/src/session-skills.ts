@@ -2,7 +2,7 @@
  * Shared helpers for materializing skills to the on-disk layout that
  * pi-coding-agent's `DefaultResourceLoader` expects.
  *
- * Layout written: `<dataDir>/session-skills/<sessionId>/<slug>/SKILL.md`.
+ * Layout written: `<dataDir>/session-skills/<scope>/<slug>/SKILL.md`.
  * One directory per skill, filename always uppercase `SKILL.md` — pi's loader
  * keys off that exact name (skills.js:116) and skips lowercase variants.
  *
@@ -23,14 +23,25 @@ import { createLogger } from "./logger.js";
 const log = createLogger("session-skills");
 
 /**
+ * A scope's skills dir: one directory directly under `<dataDir>/session-skills`, or null for a
+ * scope that names anything else. Absolute, since pi resolves `additionalSkillPaths` against the
+ * session's cwd.
+ */
+export function sessionSkillsDir(sessionScope: string): string | null {
+  const root = resolve(PATHS.dataDir, "session-skills");
+  const dir = resolve(root, sessionScope);
+  return /^[A-Za-z0-9._-]+$/.test(sessionScope) && dirname(dir) === root ? dir : null;
+}
+
+/**
  * Delete a session-skills scope dir. Skills are materialized per run and per
  * subagent invocation under `session-skills/<scope>/` and are only needed while
  * that run executes — without this they accumulate forever and fill the disk.
  * Best-effort; never throws.
  */
 export async function deleteSessionSkills(sessionScope: string): Promise<void> {
-  if (!sessionScope) return;
-  const skillsDir = resolve(join(PATHS.dataDir, "session-skills", sessionScope));
+  const skillsDir = sessionSkillsDir(sessionScope);
+  if (!skillsDir) return;
   await rm(skillsDir, { recursive: true, force: true }).catch(() => {});
 }
 
@@ -264,11 +275,9 @@ async function skillFileContent(content: string, safePath: string): Promise<stri
  * Returns the absolute skills directory (suitable for
  * `additionalSkillPaths`) or `null` when nothing was written.
  *
- * `sessionScope` is a free-form string used as the sub-directory. Pass the
- * parent's sessionId for the top-level agent; pass a child-unique scope
- * (e.g. `${parentSessionId}-${childToolCallId}`) for subagent invocations
- * so concurrent subagent calls under the same parent don't stomp on each
- * other's skill files.
+ * `sessionScope` names one directory: the run's sessionId for the top-level
+ * agent, a fresh name per call for a subagent, so concurrent calls don't
+ * share skill files.
  */
 export async function writeSessionSkills(
   sessionScope: string,
@@ -276,13 +285,8 @@ export async function writeSessionSkills(
 ): Promise<string | null> {
   if (!sessionScope || !skills?.length) return null;
 
-  // PATHS.dataDir can be relative — pi resolves `additionalSkillPaths`
-  // against the session cwd, not process.cwd(), so absolute is mandatory.
-  const root = resolve(join(PATHS.dataDir, "session-skills"));
-  const skillsDir = resolve(root, sessionScope);
-  // One directory directly under session-skills/: a scope with separators or `..` never
-  // writes elsewhere, and its skills never widen read_skill's roots.
-  if (dirname(skillsDir) !== root) {
+  const skillsDir = sessionSkillsDir(sessionScope);
+  if (!skillsDir) {
     log.warn(`[skill] refusing session skills for an unsafe scope`);
     return null;
   }

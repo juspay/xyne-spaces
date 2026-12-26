@@ -148,7 +148,7 @@ import {
   withoutBuiltinSubagents,
 } from "../subagent-tools.js";
 import { createChildTaskRegistry } from "../child-tasks.js";
-import { childRunIdFor } from "../debug/index.js";
+import { childRunIdFor, distinctRunToken } from "../debug/index.js";
 import { buildChildTaskTools } from "../child-task-tools.js";
 import { reportDelegatedRunStart, reportDelegatedRunFinish } from "../delegated-run.js";
 import {
@@ -229,7 +229,8 @@ import {
 } from "../workspace.js";
 import { forkRefs } from "../encryption-client.js";
 import { toolOutputBaseDir, deleteSession, branchSession, sessionDir, sessionExistsAnywhere, sessionRefIds } from "../session-store.js";
-import { gcsUploadResultMarker, gcsDownloadResultMarker } from "../storage.js";
+import { gcsUploadResultMarker } from "../storage.js";
+import { finishedResult, markerRun } from "../result-marker.js";
 import { takeLlmCitations } from "xyne-claw-shared";
 import { BRAIN_BUILD_AGENT_SLUG, isBrainBuildTool } from "xyne-claw-shared/mcp/spaces-tool-names";
 import { ingestAttachments } from "../attachment-ingest.js";
@@ -436,10 +437,6 @@ export function describeActiveRuns(): Array<{ sessionId: string; agentSlug: stri
 
 export function getActiveRunCount(): number {
   return activeRuns.size;
-}
-
-export function getActiveSessionIds(): string[] {
-  return [...activeRuns.keys()];
 }
 
 /** Ownership fencing (run-queue path only): this pod lost the run-owner key to
@@ -1584,13 +1581,8 @@ async function processBoundTask(
   // before dispatch; this covers any path that still reaches /run.)
   if (idempotencyKey) {
     try {
-      const markerBuf = await gcsDownloadResultMarker(idempotencyKey);
-      if (markerBuf) {
-        const marker = JSON.parse(markerBuf.toString("utf8")) as {
-          status?: string;
-          result?: string;
-          toolsUsed?: string[];
-        };
+      const marker = await finishedResult(idempotencyKey, { userId, conversationId, agentSlug });
+      if (marker) {
         log(
           `Idempotency hit for ${idempotencyKey}: run already completed — replaying result, skipping execution`,
         );
@@ -2540,7 +2532,7 @@ async function processBoundTask(
         const parentStoreKey =
           parentDebugHandle.storeKey ??
           (conversationId ? buildSandboxStoreKey(userId, conversationId, agentSlug) : undefined);
-        const calleeSessionId = `${sessionId}-a2a-${toolCallId}`;
+        const calleeSessionId = `${sessionId}-a2a-${distinctRunToken(toolCallId)}`;
         const calleeRunId = childRunIdFor(Date.now(), spec.slug, toolCallId);
         const calleeChildRun = parentStoreKey
           ? {
@@ -4622,6 +4614,7 @@ async function processBoundTask(
         JSON.stringify({
           idempotencyKey: idempotencyKey ?? sessionId,
           sessionId,
+          ...markerRun({ userId, conversationId, agentSlug }),
           status: "completed",
           completedAt: new Date().toISOString(),
           result: callbackResultText,
