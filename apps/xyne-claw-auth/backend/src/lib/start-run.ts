@@ -1258,7 +1258,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     try {
       // Uploads are converted here and kept at the data plane with the context files; claw
       // gets their names, and only images and videos as attachments (run-files.ts).
-      const run = await runFiles(attachments, contextFiles ?? [], (m) => log.info(`[run] ${m}`));
+      const run = await runFiles(attachments, contextFiles ?? [], (m) => log.info(`[run] ${m}`), resolved.userId);
       claimAttachments = run.forClaw;
       dataPlaneRun = await prepareDataPlaneRun({
         files: run.files,

@@ -72,9 +72,9 @@ spacesToolsRelayRouter.post(
   "/attachments/ingest",
   hostToken("attachments-ingest"),
   guard(relayGuard),
-  hostOp("attachments-ingest", async (body) => {
+  hostOp("attachments-ingest", async (body, person) => {
     if (!Array.isArray(body["attachments"])) throw badRequest("attachments must be an array");
-    const { ok, status, data } = await forwardAttachmentIngest({ attachments: body["attachments"] });
+    const { ok, status, data } = await forwardAttachmentIngest({ attachments: body["attachments"], person });
     const err = (data as { error?: unknown }).error;
     if (!ok) throw new HttpError(status, typeof err === "string" ? err : `ingest HTTP ${status}`);
     return data;

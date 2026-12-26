@@ -10,6 +10,8 @@
  *   - MAX_ENTRIES         200          stop after this many files
  *   - MAX_PER_ENTRY_BYTES  50 MB        skip oversized entries
  *   - MAX_TOTAL_BYTES     200 MB        stop reading after the running total
+ *   - MAX_ENTRY_TEXT_BYTES  2 MB        cut each entry's text, as claw-auth would
+ *   - MAX_TEXT_BYTES       10 MB        skip entries once their text adds up to it
  *   - NO recursion        nested .zip entries are skipped (logged in manifest)
  *
  * Unsupported entry types (binary blobs we can't ingest, images, audio,
@@ -21,20 +23,25 @@
  * namespaces them under the archive's own filename via `<zipName>/<path>`.
  */
 import JSZip from "jszip";
-import { matchesAttachmentType, ZIP_ATTACHMENT, TEXT_LIKE_ATTACHMENT } from "../attachment-types.js";
-import { isPdfAttachment, pdfBufferToMarkdown } from "./pdf.js";
-import { isXlsxAttachment, xlsxBufferToMarkdown } from "./xlsx.js";
-import { isDocxAttachment, docxBufferToMarkdown } from "./docx.js";
-import { isPptxAttachment, pptxBufferToMarkdown } from "./pptx.js";
-import { isHtmlAttachment, htmlBufferToMarkdown } from "./html.js";
-
-export function isZipAttachment(fileName: string, mimeType?: string | null): boolean {
-  return matchesAttachmentType(fileName, mimeType, ZIP_ATTACHMENT.mimeTypes, ZIP_ATTACHMENT.extensions);
-}
+import {
+  isDocxAttachment,
+  isHtmlAttachment,
+  isPdfAttachment,
+  isPptxAttachment,
+  isXlsxAttachment,
+  TEXT_LIKE_ATTACHMENT,
+} from "../attachment-types.js";
+import { pdfBufferToMarkdown } from "./pdf.js";
+import { xlsxBufferToMarkdown } from "./xlsx.js";
+import { docxBufferToMarkdown } from "./docx.js";
+import { pptxBufferToMarkdown } from "./pptx.js";
+import { htmlBufferToMarkdown } from "./html.js";
 
 const MAX_ENTRIES = 200;
 const MAX_PER_ENTRY_BYTES = 50 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
+const MAX_ENTRY_TEXT_BYTES = 2 * 1024 * 1024;
+const MAX_TEXT_BYTES = 10 * 1024 * 1024;
 
 const TEXT_LIKE_EXTENSIONS = TEXT_LIKE_ATTACHMENT.extensions;
 
@@ -71,6 +78,37 @@ export interface ZipManifestEntry {
   reason?: string;
 }
 
+export interface ZipContents {
+  files: DerivedZipFile[];
+  manifest: ZipManifestEntry[];
+}
+
+/** An entry unpacked, or null as soon as it is over `max` bytes. */
+function unpack(entry: JSZip.JSZipObject, max: number): Promise<Buffer | null> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const stream = entry.nodeStream();
+    stream.on("error", reject);
+    stream.on("end", () => resolve(Buffer.concat(chunks)));
+    stream.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size <= max) return void chunks.push(chunk);
+      stream.pause();
+      resolve(null);
+    });
+  });
+}
+
+/** `text` within `max` bytes; a cut says so. */
+function cutText(text: string, max: number): string {
+  const bytes = Buffer.from(text);
+  if (bytes.length <= max) return text;
+  // On a character boundary: a split last character is dropped.
+  const kept = bytes.subarray(0, max).toString("utf8").replace(/\uFFFD$/, "");
+  return `${kept}\n\n[Truncated: this file is ${bytes.length} bytes; only the first ${max} are kept.]`;
+}
+
 /**
  * Unzip and convert every supported entry. Returns:
  *   - files:    list of `{path, content}` (the manifest is index 0)
@@ -81,7 +119,7 @@ export interface ZipManifestEntry {
 export async function zipBufferToContextFiles(
   buf: Buffer,
   archiveFileName: string,
-): Promise<{ files: DerivedZipFile[]; manifest: ZipManifestEntry[] }> {
+): Promise<ZipContents> {
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(buf);
@@ -96,6 +134,7 @@ export async function zipBufferToContextFiles(
   const manifest: ZipManifestEntry[] = [];
   const files: DerivedZipFile[] = [];
   let totalBytes = 0;
+  let textBytes = 0;
   let entriesProcessed = 0;
 
   // Stable iteration order — sort entries by path.
@@ -133,19 +172,22 @@ export async function zipBufferToContextFiles(
       continue;
     }
 
+    if (textBytes >= MAX_TEXT_BYTES) {
+      manifest.push({ path: safe, bytes: 0, status: "skipped-oversize", reason: `text cap (${MAX_TEXT_BYTES.toLocaleString()} bytes) reached` });
+      continue;
+    }
+
     let entryBuf: Buffer;
     try {
-      const u8 = await entry.async("uint8array");
-      if (u8.byteLength > MAX_PER_ENTRY_BYTES) {
-        manifest.push({ path: safe, bytes: u8.byteLength, status: "skipped-oversize", reason: `> ${MAX_PER_ENTRY_BYTES.toLocaleString()} bytes per-entry cap` });
+      const left = MAX_TOTAL_BYTES - totalBytes;
+      const unpacked = await unpack(entry, Math.min(MAX_PER_ENTRY_BYTES, left));
+      if (!unpacked) {
+        const reason = left < MAX_PER_ENTRY_BYTES ? `total cap (${MAX_TOTAL_BYTES.toLocaleString()} bytes) would be exceeded` : `> ${MAX_PER_ENTRY_BYTES.toLocaleString()} bytes per-entry cap`;
+        manifest.push({ path: safe, bytes: 0, status: "skipped-oversize", reason });
         continue;
       }
-      if (totalBytes + u8.byteLength > MAX_TOTAL_BYTES) {
-        manifest.push({ path: safe, bytes: u8.byteLength, status: "skipped-oversize", reason: `total cap (${MAX_TOTAL_BYTES.toLocaleString()} bytes) would be exceeded` });
-        continue;
-      }
-      entryBuf = Buffer.from(u8);
-      totalBytes += u8.byteLength;
+      entryBuf = unpacked;
+      totalBytes += unpacked.byteLength;
     } catch (err) {
       manifest.push({ path: safe, bytes: 0, status: "skipped-error", reason: err instanceof Error ? err.message : String(err) });
       continue;
@@ -180,6 +222,8 @@ export async function zipBufferToContextFiles(
         // detector is added but the dispatch is forgotten.
         continue;
       }
+      content = cutText(content, Math.min(MAX_ENTRY_TEXT_BYTES, MAX_TEXT_BYTES - textBytes));
+      textBytes += Buffer.byteLength(content);
       files.push({ path: outPath, content });
       manifest.push({ path: safe, bytes: entryBuf.byteLength, status: "extracted", outputPath: outPath });
       entriesProcessed += 1;

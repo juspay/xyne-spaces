@@ -23,6 +23,7 @@ import {
   poolListTools,
   poolRestart,
   poolStats,
+  personOf,
   type PoolTarget,
 } from "./pool.js";
 import { localSharedState, type CloseMessage, type SharedState } from "./shared-state.js";
@@ -36,6 +37,7 @@ import { WEBFETCH_SERVER_TYPE } from "xyne-claw-shared/mcp/webfetch-tools";
 import { buildUpstreamBitbucketCitation } from "xyne-claw-mcp-common/connector-tools/bitbucket";
 import { buildUpstreamGrafanaCitation, inlineCitationToken } from "xyne-claw-mcp-common/connector-tools/grafana";
 import { isGrafanaFamilyType } from "xyne-claw-shared/mcp/connector-tools/index";
+import { withReaderCall } from "xyne-claw-shared/reader";
 import { parseLane } from "xyne-claw-shared/mcp/spaces-transit-lane";
 import {
   LaunchRequiredError,
@@ -315,11 +317,16 @@ export function createMcpServiceApp(
       return send(res, 400, { ok: false, code: "bad-request", error: "spaces is only for the data plane's Spaces calls" });
     }
     const args = (rawArgs as Record<string, unknown> | undefined) ?? {};
+    // A caller that goes away (its run was cancelled) ends the reading of its file or page.
+    const gone = new AbortController();
+    res.once("close", () => {
+      if (!res.writableFinished) gone.abort();
+    });
     if (connector.serverType === WEBFETCH_SERVER_TYPE) {
       if (action === "list") return send(res, 200, { ok: true, result: { tools: listWebfetchTools() } });
       if (caller !== DATA_PLANE) return send(res, 403, { ok: false, code: "unauthorized", error: "webfetch runs only for the data plane" });
       try {
-        const result = await callWebfetchTool(tool, args);
+        const result = await callWebfetchTool(tool, args, gone.signal);
         send(res, 200, { ok: true, result: shapeCallResult(result, { tool, serverType: WEBFETCH_SERVER_TYPE, forwardFiles: false }, () => {}) });
       } catch {
         // The error can name the URL: only that it failed.
@@ -352,7 +359,7 @@ export function createMcpServiceApp(
       const spaces = parseSpaces(body["spaces"]);
       if (!spaces) return send(res, 400, { ok: false, code: "bad-request", error: "invalid spaces call record" });
       try {
-        const round = await callSpacesTool(serverType, launch, tool, args, meta, spaces);
+        const round = await withReaderCall({ person: personOf(session.key), signal: gone.signal }, () => callSpacesTool(serverType, launch, tool, args, meta, spaces));
         const reply: SpacesDispatchReply =
           "needs" in round
             ? { ok: true, needs: round.needs }
@@ -383,7 +390,7 @@ export function createMcpServiceApp(
     }
     const call = async () =>
       shapeCallResult(
-        await poolCallTool(target, caller, tool, args, meta),
+        await poolCallTool(target, caller, tool, args, meta, gone.signal),
         { tool, serverType: target.serverType, forwardFiles: flags.forwardFiles === true },
         (names) => log.warn(`[mcp-service] dropped ${names.length} binary file(s) from ${target.serverType}/${tool}: forwardFiles is off`),
       );

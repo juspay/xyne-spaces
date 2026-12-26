@@ -60,21 +60,32 @@ export function sandboxed(
   };
 }
 
+/**
+ * The same for a reader process (xyne-claw-shared reader/), without the network or any environment.
+ * bwrap writes the reader's pid to fd 3, so its memory can be watched.
+ */
+export function sandboxedReader(command: string, args: string[]): { command: string; args: string[] } {
+  const run = sandboxed(command, args, { env: {} });
+  return { command: run.command, args: ["--unshare-net", "--clearenv", "--as-pid-1", "--info-fd", "3", ...run.args] };
+}
+
 /** A per-user writable place (a HOME or a cache), never the image's own paths (/app, /opt/mcp …). */
 function isOwnDir(d: string | undefined): d is string {
   return !!d && /^\/(home|root|tmp|var\/tmp|var\/cache)(\/|$)/.test(d) && !d.split("/").includes("..");
 }
 
 /**
- * Start one sandboxed `node -e 0` as a server would start; throws with bwrap's own error when it
- * can't run (no binary, no user namespaces, no procfs), so the service stops at its first pod
- * instead of failing every session.
+ * Start one sandboxed `node -e 0` as a server would start, and one as a reader; throws with
+ * bwrap's own error when it can't run (no binary, no user namespaces, no procfs), so the service
+ * stops at its first pod instead of failing every session.
  */
 export function checkChildSandbox(env: Record<string, string>): void {
-  const run = sandboxed(process.execPath, ["-e", "0"], { env });
-  const out = spawnSync(run.command, run.args, { env, encoding: "utf8", timeout: 10_000 });
-  if (out.status !== 0) {
+  const node = ["-e", "0"];
+  const starts = { "MCP servers": sandboxed(process.execPath, node, { env }), "Files and pages": sandboxedReader(process.execPath, node) };
+  for (const [what, run] of Object.entries(starts)) {
+    const out = spawnSync(run.command, run.args, { env, encoding: "utf8", timeout: 10_000, stdio: ["ignore", "ignore", "pipe", "pipe"] });
+    if (out.status === 0) continue;
     const why = out.error?.message ?? (out.stderr.trim() || `exit ${String(out.status)}`);
-    throw new Error(`MCP servers need a sandbox and none can start: ${why}`);
+    throw new Error(`${what} need a sandbox and none can start: ${why}`);
   }
 }

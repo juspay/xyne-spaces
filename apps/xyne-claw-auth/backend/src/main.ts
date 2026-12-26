@@ -20,12 +20,15 @@ import { agentRunRepository, settleRunStatsWrites } from "./repositories/agentRu
 // import { closeMessagingAccountManager } from "./surfaces/messaging/bootstrap.js";
 import { startEventLoopMonitor } from "./lib/event-loop-monitor.js";
 import { setCanvasChunkOpener } from "xyne-claw-shared/mcp/vespa-direct";
+import { setUpReader } from "xyne-claw-shared/reader";
 import { openCanvasChunks } from "./services/canvasContent.js";
 
 // Fail at boot, not on the first request, when ENCRYPTION_KEY is missing or malformed.
 encryptionKeys();
 // Canvas hits in Vespa search carry chunks sealed to each canvas's key; open them here (Spaces tools, evals).
 setCanvasChunkOpener((res, workspaceId) => openCanvasChunks(res, workspaceId));
+// Run files are read one at a time here; the runtime and the MCP service read two.
+setUpReader({ filesAtOnce: 1 });
 
 const app = express();
 // How many reverse proxies sit in front of this process. Without it Express

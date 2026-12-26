@@ -15,7 +15,7 @@ describe("runFiles", () => {
       { fileName: "clip.mp4", mimeType: "video/mp4", data: "AAAA" },
       { fileName: "logo.svg", mimeType: "image/svg+xml", data: b64("<svg/>") },
     ];
-    const { files, forClaw } = await runFiles(attachments, [{ path: ".context/tickets/PROJ-1.md", content: "ticket" }], () => {});
+    const { files, forClaw } = await runFiles(attachments, [{ path: ".context/tickets/PROJ-1.md", content: "ticket" }], () => {}, "user-1");
     expect(forClaw.map((a) => a.fileName)).toEqual(["shot.png", "clip.mp4"]);
     expect(files).toEqual([
       { name: "tickets-PROJ-1.md", text: "ticket" },
@@ -27,7 +27,7 @@ describe("runFiles", () => {
   it("reads a stored file only from the run attachments", async () => {
     const stored = (gcsRef: string) => ({ fileName: "a.md", mimeType: "text/markdown", gcsRef });
     const others = ["chat-attachments/u2/a2", "run-attachments/c1", "run-attachments/../c1", "run-attachments/c1/a/b"].map(stored);
-    const { files } = await runFiles([stored("run-attachments/c1/a1"), ...others], [], () => {});
+    const { files } = await runFiles([stored("run-attachments/c1/a1"), ...others], [], () => {}, "user-1");
     expect(files.map((f) => f.text)).toEqual(["run-attachments/c1/a1"]);
     expect(getFileBuffer).toHaveBeenCalledTimes(1);
   });

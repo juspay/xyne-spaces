@@ -26,7 +26,9 @@ import { withoutCitationMarks } from "../../quoted-text.js";
 import { spacesFetch, spacesFetchBuffer } from "../../xyne-spaces-client.js";
 import { fetchAgentKbTree, indexKbTree, type KbCollectionNode } from "./tree.js";
 import { KB_TOOL_NAMES, type KbScope, type KbToolName } from "./tools.js";
-import { extractXlsxText, isXlsxFile } from "./xlsx.js";
+import { isXlsxAttachment } from "../../../attachment-types.js";
+import { readFile } from "../../../reader/index.js";
+import { MAX_DOWNLOAD_BYTES, withinDownloadLimit } from "../../../tools/file-limits.js";
 
 const log = createLogger("kb-handlers");
 
@@ -955,8 +957,8 @@ export async function handleKbReadFile(args: {
 
 
   try {
-    const { buffer, contentType } = await spacesFetchBuffer(
-      `/api/collections/claw/items/${encodeURIComponent(args.fileId)}/download`,
+    const { buffer, contentType } = await withinDownloadLimit(
+      spacesFetchBuffer(`/api/collections/claw/items/${encodeURIComponent(args.fileId)}/download`, undefined, MAX_DOWNLOAD_BYTES),
     );
 
     // Best-effort text extraction: if the response is plain text / markdown /
@@ -976,8 +978,8 @@ export async function handleKbReadFile(args: {
     const citeToken = `[clf-__TOOL_CALL_ID__#0]`;
 
     if (isLikelyBinary) {
-      if (isXlsxFile(contentType, fileMeta.name)) {
-        const body = await extractXlsxText(buffer, fileMeta.name);
+      if (isXlsxAttachment(fileMeta.name, contentType.split(";")[0]?.trim())) {
+        const body = await readFile("kb-xlsx", fileMeta.name, buffer);
         const header = `## ${fileMeta.name} ${citeToken}\n\n_collection: ${fileMeta.collectionName}_\n\n---\n\n`;
         return { content: header + body, citations: [citation] };
       }

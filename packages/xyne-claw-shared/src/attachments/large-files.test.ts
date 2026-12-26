@@ -1,0 +1,58 @@
+import { PassThrough } from "node:stream";
+import { buffer } from "node:stream/consumers";
+import ExcelJS from "exceljs";
+import JSZip from "jszip";
+import { beforeAll, describe, expect, it } from "vitest";
+import { extractXlsxText } from "../mcp/spaces-tools/knowledge-base/xlsx.js";
+import { pdfText } from "./pdf.js";
+import { xlsxBufferToMarkdown } from "./xlsx.js";
+import { zipBufferToContextFiles } from "./zip.js";
+
+describe("a workbook that unpacks to more than is loaded whole", () => {
+  let file: Buffer;
+  beforeAll(async () => {
+    const out = new PassThrough();
+    const bytes = buffer(out);
+    const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: out, useStyles: true, useSharedStrings: true });
+    const first = wb.addWorksheet("First");
+    first.getColumn(2).numFmt = "yyyy-mm-dd";
+    for (let i = 1; i <= 40_000; i++) first.addRow([`river ${i}`, new Date(Date.UTC(2026, 2, 4)), i, ...Array<number>(12).fill(i + 0.25)]).commit();
+    first.commit();
+    const second = wb.addWorksheet("Second");
+    second.addRow(["last sheet"]).commit();
+    await wb.commit();
+    file = await bytes;
+  }, 60_000);
+
+  it("shows the first rows of every sheet and says there are more", async () => {
+    const md = await xlsxBufferToMarkdown(file, "plan.xlsx");
+    expect(md).toContain("## Sheet: First (showing the first 1,000 rows, there are more)");
+    expect(md).toMatch(/\| river 1 \| 2026-03-04[^|]* \| 1 \| 1\.25 \|/);
+    expect(md).toContain("| river 1000 |");
+    expect(md).not.toContain("| river 1001 |");
+    expect(md).toContain("| last sheet |");
+  }, 60_000);
+
+  it("gives a knowledge base file's cells up to its limit", async () => {
+    const text = await extractXlsxText(file, "plan.xlsx");
+    expect(text).toContain("### Sheet: First\nRow 1: A1: river 1 |");
+    expect(text.length).toBeLessThan(110_000);
+  }, 60_000);
+});
+
+describe("an archive", () => {
+  it("gives the start of a long entry, and keeps the whole of a short one", async () => {
+    const zip = new JSZip();
+    zip.file("long.txt", "é".repeat(3 * 1024 * 1024));
+    zip.file("short.txt", "short");
+    const { files } = await zipBufferToContextFiles(await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }), "a.zip");
+    const content = (name: string) => files.find((f) => f.path.endsWith(name))?.content ?? "";
+    expect(content("short.txt")).toBe("short");
+    expect(content("long.txt")).toMatch(/^é+[^é]/);
+    expect(Buffer.byteLength(content("long.txt"))).toBeLessThan(2.1 * 1024 * 1024);
+  });
+});
+
+it("a file that isn't a PDF has no text to give", async () => {
+  await expect(pdfText(Buffer.from("not a pdf"))).rejects.toThrow();
+});

@@ -15,11 +15,6 @@
  * Sibling of docx-attachment.ts, pdf-attachment.ts, xlsx-attachment.ts.
  */
 import JSZip from "jszip";
-import { matchesAttachmentType, PPTX_ATTACHMENT } from "../attachment-types.js";
-
-export function isPptxAttachment(fileName: string, mimeType?: string | null): boolean {
-  return matchesAttachmentType(fileName, mimeType, PPTX_ATTACHMENT.mimeTypes, PPTX_ATTACHMENT.extensions);
-}
 
 const MAX_SLIDES = 200;          // refuse > 200-slide decks; will note in footer
 const MAX_OUTPUT_CHARS = 200_000;

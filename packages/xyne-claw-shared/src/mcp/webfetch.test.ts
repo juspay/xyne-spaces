@@ -48,3 +48,43 @@ describe("webfetch in the MCP service", () => {
     expect(safeFetch).not.toHaveBeenCalled();
   });
 });
+
+describe("pages are read in a process of their own", () => {
+  const page = (html: string) => safeFetch.mockResolvedValueOnce(new Response(html, { headers: { "content-type": "text/html" } }));
+
+  it("other work goes on while a page is parsed", async () => {
+    page(`<html><body><article>${"<p>Some <b>words</b>, and a <a href='/x'>link</a>, in a paragraph of a long article.</p>".repeat(8_000)}</article></body></html>`);
+    let ticks = 0;
+    const timer = setInterval(() => { ticks += 1; }, 10);
+    const result = text(await callWebfetchTool("webfetch_high_limit", { url: "https://example.com/long" }));
+    clearInterval(timer);
+    expect(result).toContain("**words**");
+    // Read in this process, the page would hold back every tick but a few.
+    expect(ticks).toBeGreaterThan(10);
+  }, 60_000);
+
+  it("a large page comes back as its text, to the end, with the high limit", async () => {
+    page(`<html><body><table>${"<tr><td>name</td><td>value</td></tr>".repeat(160_000)}</table><p>last entry</p></body></html>`);
+    const result = text(await callWebfetchTool("webfetch_high_limit", { url: "https://example.com/dump" }));
+    expect(result).toMatch(/^\[WARNING: .*\]\n\nname value\nname value\n/);
+    expect(result).toMatch(/\nlast entry$/);
+  }, 60_000);
+
+  it("the text of a page is what a reader would see", async () => {
+    const shown = `<a title="1 > 0" href=/x>link</a> <template-card>card</template-card> &#8377;5 &#x20AC;6 &ndash; Soci&eacute;t&eacute; m&sup2; &unknown; 1 < 2<script src=https://a.example/>var a = 1;</script>`;
+    page(`<html><script src="a"/><body><template>unseen</template><p>${shown}</p><!-- unseen -->${"<i></i>".repeat(800_000)}</body></html>`);
+    expect(text(await callWebfetchTool("webfetch_high_limit", { url: "https://example.com/signs" }))).toMatch(/\]\n\nlink card ₹5 €6 – Société m² &unknown; 1 < 2$/);
+  }, 60_000);
+
+  it("a page of many script tags with tags in their values is read in time", async () => {
+    page(`<html><body><p>first</p>${'<script a="</script>"'.repeat(30_000)}</body></html>`);
+    const from = performance.now();
+    expect(text(await callWebfetchTool("webfetch_high_limit", { url: "https://example.com/tags" }))).toContain("first");
+    expect(performance.now() - from).toBeLessThan(15_000);
+  }, 60_000);
+
+  it("a large data file is not parsed at all", async () => {
+    safeFetch.mockResolvedValueOnce(new Response(`{"rows":"${"x".repeat(6_000_000)}"}`, { headers: { "content-type": "application/json" } }));
+    expect(text(await callWebfetchTool("webfetch_high_limit", { url: "https://example.com/data.json" }))).toMatch(/^\{"rows":"x+"\}$/);
+  });
+});

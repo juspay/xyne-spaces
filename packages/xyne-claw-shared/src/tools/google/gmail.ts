@@ -2,10 +2,10 @@
  * Gmail API helpers.
  */
 
-import { PDFParse } from "pdf-parse";
 import { googleFetch } from "./oauth.js";
-import { xlsxToText, docxToText, pptxToText } from "./office.js";
 import { quotedLine, withoutCitationMarks } from "../../mcp/quoted-text.js";
+import { readFailure, readFile } from "../../reader/index.js";
+import { orUnreadable, type FileContent } from "../file-limits.js";
 import { type CitedText, inlineCitationToken, externalCitation, gmailUrl } from "./citations.js";
 import type { Citation } from "../../types/citation.js";
 import { dropElement, replaceLinks, replaceTags, stripTags } from "../../text-clean.js";
@@ -300,24 +300,34 @@ const PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.
 
 /**
  * Extract readable text from an Office Open XML attachment (.xlsx/.docx/.pptx),
- * matched by extension OR mime type. Returns undefined when the attachment isn't
+ * matched by extension OR mime type. Returns null when the attachment isn't
  * an Office doc, or when the buffer can't be parsed (caller falls back).
  */
-function extractOfficeText(buffer: Buffer, ext: string, mimeType: string): string | undefined {
-  if (ext === ".xlsx" || mimeType === XLSX_MIME) return xlsxToText(buffer); // sheet cells (dates converted)
-  if (ext === ".docx" || mimeType === DOCX_MIME) return docxToText(buffer); // paragraphs + tables
-  if (ext === ".pptx" || mimeType === PPTX_MIME) return pptxToText(buffer); // slide text + notes
-  return undefined;
+async function extractOfficeText(buffer: Buffer, filename: string, ext: string, mimeType: string): Promise<string | null> {
+  if (ext === ".xlsx" || mimeType === XLSX_MIME) return readFile("xlsx-text", filename, buffer); // sheet cells (dates converted)
+  if (ext === ".docx" || mimeType === DOCX_MIME) return readFile("docx-text", filename, buffer); // paragraphs + tables
+  if (ext === ".pptx" || mimeType === PPTX_MIME) return readFile("pptx-text", filename, buffer); // slide text + notes
+  return null;
 }
 
 /** Download an attachment. Returns text content for text files, data URL for visual files. */
-export async function getAttachment(
+export function getAttachment(
   token: string,
   messageId: string,
   attachmentId: string,
   filename: string,
   mimeType: string,
-): Promise<{ text: string; dataUrl?: string; mime: string }> {
+): Promise<FileContent> {
+  return orUnreadable(() => readAttachment(token, messageId, attachmentId, filename, mimeType));
+}
+
+async function readAttachment(
+  token: string,
+  messageId: string,
+  attachmentId: string,
+  filename: string,
+  mimeType: string,
+): Promise<FileContent> {
   const data = (await googleFetch(
     `${BASE}/messages/${messageId}/attachments/${attachmentId}`,
     token,
@@ -338,31 +348,21 @@ export async function getAttachment(
 
   // Office Open XML docs (.xlsx/.docx/.pptx): extract text so the model sees the
   // sheet/paragraph/slide content instead of "binary file — cannot be displayed".
-  const officeText = extractOfficeText(buffer, ext, mimeType);
-  if (officeText != null) {
+  const officeText = await extractOfficeText(buffer, filename, ext, mimeType);
+  if (officeText !== null) {
     return {
       text: `File: ${filename} (${mimeType}, ${formatSize(data.size)})\n\n${officeText}`,
       mime: mimeType,
     };
   }
 
-  // PDFs — extract text with pdf-parse
+  // PDFs — extract their text
   if (mimeType === "application/pdf") {
-    const parser = new PDFParse({ data: new Uint8Array(buffer) });
     try {
-      const result = await parser.getText();
-      const content = result.text.trim();
-      return {
-        text: `File: ${filename} (PDF, ${formatSize(data.size)}, ${result.total} pages)\n\n${content}`,
-        mime: mimeType,
-      };
-    } catch {
-      return {
-        text: `File: ${filename} (PDF, ${formatSize(data.size)})\nFailed to extract text from PDF. The user can open this PDF directly.`,
-        mime: mimeType,
-      };
-    } finally {
-      await parser.destroy().catch(() => {});
+      const { text, pages } = await readFile("pdf-text", filename, buffer);
+      return { text: `File: ${filename} (PDF, ${formatSize(data.size)}, ${pages} pages)\n\n${text}`, mime: mimeType };
+    } catch (err) {
+      return { text: `File: ${filename} (PDF, ${formatSize(data.size)})\n${readFailure(err)} The user can open this PDF directly.`, mime: mimeType };
     }
   }
 

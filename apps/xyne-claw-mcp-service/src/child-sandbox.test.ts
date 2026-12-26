@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkChildSandbox, sandboxed } from "./child-sandbox.js";
+import { checkChildSandbox, sandboxed, sandboxedReader } from "./child-sandbox.js";
 
 describe("stdio MCP servers in a sandbox each", () => {
   it("runs the server in its own namespaces, with its own /proc, capped /tmp and HOME, its launch files, the image read-only", () => {
@@ -29,6 +29,12 @@ describe("stdio MCP servers in a sandbox each", () => {
       "--",
       "node", "server.mjs", "--flag",
     ]);
+  });
+
+  it("runs a reader the same way, without the network or an environment, and tells its pid", () => {
+    const run = sandboxedReader("node", ["main.mjs"]);
+    expect(run.command).toBe("/usr/bin/bwrap");
+    expect(run.args).toEqual(["--unshare-net", "--clearenv", "--as-pid-1", "--info-fd", "3", ...sandboxed("node", ["main.mjs"], { env: {} }).args]);
   });
 
   it("never gives a fresh tmpfs over the root or a system path, nor /tmp twice", () => {

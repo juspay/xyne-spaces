@@ -59,15 +59,9 @@ RUN pnpm --filter @xyne/brain-core run build
 WORKDIR /repo/apps/xyne-claw-mcp-service
 RUN npx tsc --noEmit
 
-# Production bundle: dist/main.mjs and dist/servers/<name>.mjs, minified, no
+# Production bundle: dist/main.mjs, dist/reader/main.mjs and dist/servers/<name>.mjs, minified, no
 # sourcemaps (scripts/build.mjs). The runtime image ships these, not src/.
 RUN pnpm run build
-
-# The one native module the bundle loads (@napi-rs/canvas, with its platform
-# binary), from the lockfile install, into /out/node_modules.
-RUN canvas="$(readlink -f /repo/node_modules/.pnpm/pdf-parse@*/node_modules/@napi-rs/canvas)" \
-    && mkdir -p /out/node_modules \
-    && cp -RL "$(dirname "$canvas")" /out/node_modules/
 
 # npm MCP servers from mcp-packages/npm/package-lock.json into /opt/mcp/npm.
 RUN cd mcp-packages/npm \
@@ -105,10 +99,8 @@ RUN uv python install 3.13 \
 FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:985b7a195968208e02e7af9713e0941b395b71a0cc861f218991076a73a28533
 WORKDIR /app
 
-# The bundle and its one native module only: no TypeScript sources, no
-# workspace packages, no node_modules beyond @napi-rs.
+# The bundle only: no TypeScript sources, no workspace packages, no node_modules.
 COPY --from=builder /repo/apps/xyne-claw-mcp-service/dist /app/dist
-COPY --from=builder /out/node_modules /app/node_modules
 COPY --from=builder /opt/mcp /opt/mcp
 COPY --from=bwrap /out/ /
 

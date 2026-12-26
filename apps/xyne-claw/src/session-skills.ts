@@ -15,7 +15,7 @@
 import { dirname, join, resolve } from "node:path";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { PATHS } from "./config.js";
-import { documentBufferToMarkdown } from "./attachment-ingest.js";
+import { documentBufferToMarkdown } from "xyne-claw-shared/attachments";
 import { currentDataPlaneRun, skillFileBytes } from "./data-plane.js";
 import { parseTextMarker } from "./markers.js";
 
@@ -87,29 +87,17 @@ function isBinaryContentType(contentType: string | undefined | null, relativePat
 // as raw bytes for tool use — but the model can't read bytes, so a skill that
 // ships a handbook.pdf as KNOWLEDGE silently behaves as if it were empty. Fix:
 // at materialization we run the SAME converters the chat-attachment pipeline
-// uses (attachment-ingest.ts) and emit a `<name>.md` sibling next to the
+// uses (xyne-claw-shared/attachments) and emit a `<name>.md` sibling next to the
 // binary. Raw file stays for tools; the .md sibling makes the text readable.
 // Always on: conversion never throws (error-stub contract), is size-capped
-// and time-boxed below, so there is nothing a kill switch would save us from.
+// below, and runs in a process of its own with limits (xyne-claw-shared/reader).
 
 /** Skip conversion above this size — a hostile/huge document must not stall run startup. */
 const SKILL_MD_MAX_BYTES = 25 * 1024 * 1024;
-/** Per-file conversion budget; on timeout the raw binary is still materialized. */
-const SKILL_MD_TIMEOUT_MS = 20_000;
-
-function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolvePromise, reject) => {
-    const t = setTimeout(() => reject(new Error(`${label}: conversion timed out after ${ms}ms`)), ms);
-    p.then(
-      (v) => { clearTimeout(t); resolvePromise(v); },
-      (e) => { clearTimeout(t); reject(e); },
-    );
-  });
-}
 
 /**
  * Best-effort: write `<binaryPath>.md` with the document's extracted text.
- * Never throws — on failure/timeout/unsupported type the run proceeds with
+ * Never throws — on failure/unsupported type the run proceeds with
  * just the raw binary (exactly yesterday's behavior). `authorPaths` guards
  * precedence: if the skill already ships `<binaryPath>.md`, the author's
  * file wins and no auto-generated sibling is written.
@@ -129,11 +117,7 @@ async function writeMarkdownSibling(
   }
   const startedAt = Date.now();
   try {
-    const markdown = await withTimeout(
-      documentBufferToMarkdown(buf, safePath, contentType ?? ""),
-      SKILL_MD_TIMEOUT_MS,
-      safePath,
-    );
+    const markdown = await documentBufferToMarkdown(buf, safePath, contentType ?? "");
     if (markdown === null) return; // not a convertible document type
     await writeFile(join(skillSubdir, siblingRel), markdown, "utf8");
     log.info(`[skill] Converted ${safePath} → ${siblingRel} (${buf.length}B in ${Date.now() - startedAt}ms)`);
@@ -329,7 +313,7 @@ export async function writeSessionSkills(
           await writeFile(filePath, buf);
           // PDF/DOCX/XLSX/PPTX knowledge docs: also emit the extracted-text
           // sibling so the model can read them (chat attachments already get
-          // this via the same converters in attachment-ingest.ts).
+          // this via the same converters).
           await writeMarkdownSibling(skillSubdir, safePath, buf, f.contentType, authorPaths);
         } else {
           await writeFile(filePath, content, "utf8");

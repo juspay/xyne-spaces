@@ -15,6 +15,7 @@ import { resolveStdioCommand } from "./installed.js";
 import { createLogger } from "xyne-claw-shared";
 import { BUNDLED, builtinServerPath } from "./servers/index.js";
 import { policyFromEnv } from "xyne-claw-mcp-common/launch-policy";
+import { givePlaces } from "xyne-claw-shared/mcp/file-places";
 import { createStreamingFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import {
   BUILTIN_SERVER_CMD,
@@ -65,7 +66,12 @@ interface PoolSession {
   lastUsedAt: number;
   /** Per-session dir holding launch files (e.g. a key file); removed on close. */
   filesDir?: string;
+  /** It asks for places for the files it reads (FILE_SERVERS); its calls end with their caller. */
+  readsFiles: boolean;
 }
+
+/** Builtin servers that read people's files, in a process each (xyne-claw-shared mcp/file-places.ts). */
+const FILE_SERVERS = new Set(["google-server", "microsoft-server"]);
 
 function removeDir(dir: string | undefined): void {
   if (!dir) return;
@@ -126,6 +132,9 @@ const sessions = new Map<string, PoolSession>();
 // Starts in progress, by slot, with the fingerprint they started with.
 const inflight = new Map<string, { key: string; fingerprint: string; start: Promise<PoolSession> }>();
 
+/** Whose session a key names: claw-auth starts it with the user's id (runner.ts sessionKey). */
+export const personOf = (key: string): string => key.split(":", 1)[0] ?? key;
+
 const slotOf = (owner: string, key: string) => `${owner}\n${key}`;
 
 function closeSession(slot: string, session: PoolSession, reason: string): Promise<void> {
@@ -168,6 +177,7 @@ const httpFetch = createStreamingFetch({ allowHosts: policyFromEnv().httpHosts, 
 async function startSession(target: PoolTarget, owner: string, launch: LaunchSpec): Promise<PoolSession> {
   let transport: StdioClientTransport | StreamableHTTPClientTransport;
   let filesDir: string | undefined;
+  const readsFiles = launch.transport === "stdio" && launch.cmd === BUILTIN_SERVER_CMD && FILE_SERVERS.has(launch.args[0] ?? "");
   if (launch.transport === "http") {
     if (!launch.url) throw new Error(`Missing HTTP URL for ${target.serverType}`);
     transport = new StreamableHTTPClientTransport(new URL(launch.url), { fetch: httpFetch, requestInit: { headers: launch.headers } });
@@ -205,9 +215,11 @@ async function startSession(target: PoolTarget, owner: string, launch: LaunchSpe
     { name: "xyne-claw-mcp", version: "0.1.0" },
     { jsonSchemaValidator: passThroughSchemaValidator, capabilities: { tasks: {} } },
   );
+  const places = readsFiles ? givePlaces(client, personOf(target.key)) : undefined;
   try {
     await client.connect(transport as Parameters<typeof client.connect>[0], { timeout: MCP_CONNECT_TIMEOUT_MS });
   } catch (err) {
+    places?.close();
     // Closes the transport when connect fails.
     await transport.close().catch(() => {});
     removeDir(filesDir);
@@ -225,9 +237,11 @@ async function startSession(target: PoolTarget, owner: string, launch: LaunchSpe
     fingerprint: target.fingerprint,
     lastUsedAt: Date.now(),
     ...(filesDir ? { filesDir } : {}),
+    readsFiles,
   };
   transport.onclose = () => {
     if (sessions.get(slot) === session) sessions.delete(slot);
+    places?.close();
     removeDir(session.filesDir);
   };
   sessions.set(slot, session);
@@ -290,8 +304,10 @@ async function invokeToolCall(
   client: Client,
   serverType: string,
   args: Parameters<Client["callTool"]>[0],
+  signal?: AbortSignal,
 ): Promise<PoolCallResult> {
-  const options = { timeout: MCP_REQUEST_TIMEOUT_MS, signal: AbortSignal.timeout(MCP_REQUEST_TIMEOUT_MS) };
+  const timeout = AbortSignal.timeout(MCP_REQUEST_TIMEOUT_MS);
+  const options = { timeout: MCP_REQUEST_TIMEOUT_MS, signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
   const serverTasks = Boolean(client.getServerCapabilities()?.tasks?.requests?.tools?.call);
   if (!serverTasks) return client.callTool(args, undefined, options);
 
@@ -316,16 +332,17 @@ async function invokeToolCall(
   }
 }
 
-/** Raw MCP tools/call result; the caller interprets content, isError and _meta. */
+/** Raw MCP tools/call result; the caller interprets content, isError and _meta. `signal` ends a call that may be reading a file. */
 export async function poolCallTool(
   target: PoolTarget,
   owner: string,
   tool: string,
   args: Record<string, unknown>,
-  meta?: Record<string, unknown>,
+  meta: Record<string, unknown> | undefined,
+  signal: AbortSignal,
 ): Promise<PoolCallResult> {
-  const { client } = await getSession(target, owner);
-  return invokeToolCall(client, target.serverType, { name: tool, arguments: args, ...(meta ? { _meta: meta } : {}) });
+  const { client, readsFiles } = await getSession(target, owner);
+  return invokeToolCall(client, target.serverType, { name: tool, arguments: args, ...(meta ? { _meta: meta } : {}) }, readsFiles ? signal : undefined);
 }
 
 export async function poolEvict(req: EvictRequest): Promise<number> {

@@ -82,7 +82,7 @@ export const PDF_ATTACHMENT: AttachmentFamily = {
 };
 
 // xlsx / xlsm — extracted to multi-sheet markdown by xlsxBufferToMarkdown
-// in xyne-claw/src/xlsx-attachment.ts before the agent sees it.
+// in the reader (reader/main.ts) before the agent sees it.
 export const XLSX_ATTACHMENT: AttachmentFamily = {
   mimeTypes: new Set([
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -108,8 +108,7 @@ export const PPTX_ATTACHMENT: AttachmentFamily = {
 
 // ZIP — unzipped server-side; each entry routes through the same
 // per-type pipeline. Nested zips are skipped (logged in manifest).
-// See xyne-claw/src/zip-attachment.ts for safety caps (200 entries,
-// 50 MB/entry, 200 MB total).
+// See attachments/zip.ts for its caps (200 entries, 50 MB/entry, 200 MB total).
 export const ZIP_ATTACHMENT: AttachmentFamily = {
   mimeTypes: new Set([
     "application/zip",
@@ -118,6 +117,16 @@ export const ZIP_ATTACHMENT: AttachmentFamily = {
   ]),
   extensions: new Set([".zip"]),
 };
+
+const matcher = (family: AttachmentFamily) => (fileName: string, mimeType?: string | null): boolean =>
+  matchesAttachmentType(fileName, mimeType, family.mimeTypes, family.extensions);
+
+export const isHtmlAttachment = matcher(HTML_ATTACHMENT);
+export const isPdfAttachment = matcher(PDF_ATTACHMENT);
+export const isXlsxAttachment = matcher(XLSX_ATTACHMENT);
+export const isDocxAttachment = matcher(DOCX_ATTACHMENT);
+export const isPptxAttachment = matcher(PPTX_ATTACHMENT);
+export const isZipAttachment = matcher(ZIP_ATTACHMENT);
 
 export const INBOUND_ATTACHMENT_FAMILIES = {
   image: IMAGE_ATTACHMENT,

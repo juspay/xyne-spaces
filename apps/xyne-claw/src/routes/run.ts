@@ -234,6 +234,7 @@ import { toolOutputBaseDir, deleteSession, branchSession, forkSession, sessionDi
 import { gcsUploadResultMarker } from "../storage.js";
 import { finishedResult, markerRun } from "../result-marker.js";
 import { takeLlmCitations } from "xyne-claw-shared";
+import { withReaderCall } from "xyne-claw-shared/reader";
 import { BRAIN_BUILD_AGENT_SLUG, isBrainBuildTool } from "xyne-claw-shared/mcp/spaces-tool-names";
 import { ingestAttachments } from "../attachment-ingest.js";
 import { metric } from "../metrics.js";
@@ -1521,7 +1522,10 @@ export async function processTask(...args: Parameters<typeof processBoundTask>):
   // Another pod goes on with it: it goes back to the queue, or another one took it over (not one stopped or out of time).
   const handedOver = () => isFencedSession(sessionId) || (active?.handedOver === true && !active.userCancelled && !active.abandoned);
   // The run's token for every call to claw-auth inside it (clawAuthHeaders), on every path.
-  return withRunSessionToken(sessionToken, () => withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args), active?.abortController.signal, handedOver));
+  const stop = active?.abortController.signal;
+  // The files it reads (skills, fetched attachments) are this person's, and end with the run.
+  const task = () => withReaderCall({ person: active?.userId, signal: stop }, () => processBoundTask(...args));
+  return withRunSessionToken(sessionToken, () => withDataPlaneRun(sessionId, sessionToken, task, stop, handedOver));
 }
 
 async function processBoundTask(

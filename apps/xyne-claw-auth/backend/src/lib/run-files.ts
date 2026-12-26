@@ -9,6 +9,7 @@
  * and /record-skill hands a video to the sandbox.
  */
 import { convertAttachments, type AttachmentInput, type ResolvedAttachment } from "xyne-claw-shared/attachments";
+import { withReaderCall } from "xyne-claw-shared/reader";
 
 /** One file for runs/start. */
 export interface RunFile {
@@ -82,17 +83,18 @@ async function resolve(attachments: AttachmentInput[], log: (m: string) => void)
 
 /**
  * The run's files for the data plane, and the attachments claw still needs (images, videos).
- * Throws when a document can't be converted, as claw did.
+ * A document that can't be read is a file that says so. They are read as `person`'s.
  */
 export async function runFiles(
   attachments: AttachmentInput[] | undefined,
   contextFiles: Array<{ path: string; content: string }>,
   log: (m: string) => void,
+  person: string,
 ): Promise<{ files: RunFile[]; forClaw: AttachmentInput[] }> {
   const all = attachments ?? [];
   const forClaw = all.filter(isImageOrVideo);
   const documents = await resolve(all.filter((a) => !isImageOrVideo(a)), log);
-  const converted = documents.length > 0 ? (await convertAttachments(documents, log)).derivedContextFiles : [];
+  const converted = documents.length > 0 ? (await withReaderCall({ person }, () => convertAttachments(documents, log))).derivedContextFiles : [];
   const files = withinLimits([...contextFiles, ...converted].map((f) => ({ name: fileNameFor(f.path), text: f.content })));
   return { files, forClaw };
 }

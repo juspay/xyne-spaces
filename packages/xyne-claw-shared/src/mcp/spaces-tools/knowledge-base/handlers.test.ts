@@ -1,3 +1,5 @@
+import ExcelJS from "exceljs";
+import { SafeFetchError } from "../../safe-fetch.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { withCallEnv } from "../../call-env.js";
 import { kbScopeEnv, type KbScope } from "./tools.js";
@@ -57,6 +59,22 @@ describe("the knowledge base in the MCP service", () => {
     const r = await run({ kbScope: "COLLECTIONS", grants: [{ collectionId: "c1", fileId: null }] }, "kb-read-file", { fileId: "f2", kbScope: "USER" });
     expect(r.isError).toBe(true);
     expect(spacesFetchBuffer).not.toHaveBeenCalled();
+  });
+
+  it("reads a workbook's cells, and says so when the file is too large or damaged", async () => {
+    const read = () => run({ kbScope: "USER", grants: [] }, "kb-read-file", { fileId: "f1" });
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet("Plan").addRow(["river", 12]);
+    const contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    spacesFetchBuffer.mockResolvedValueOnce({ buffer: Buffer.from(await wb.xlsx.writeBuffer()), contentType });
+    expect(text(await read())).toContain("Row 1: A1: river | B1: 12");
+    expect(spacesFetchBuffer.mock.calls[0]?.[2]).toBe(50 * 1024 * 1024);
+
+    spacesFetchBuffer.mockResolvedValueOnce({ buffer: Buffer.from([0, 1, 2]), contentType });
+    expect(text(await read())).toContain("This file couldn't be read: it may be damaged.");
+
+    spacesFetchBuffer.mockRejectedValueOnce(new SafeFetchError("too large", "response-too-large", "https://example.com/f1"));
+    expect(text(await read())).toContain("The file is over 50 MB");
   });
 
   it("runs nothing without a scope from claw-auth", async () => {

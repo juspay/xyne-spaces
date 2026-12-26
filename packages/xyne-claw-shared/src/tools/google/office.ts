@@ -23,8 +23,8 @@ import { inflateRawSync } from "zlib";
 
 // ── ZIP (central-directory based) ────────────────────────────────────
 
-/** Read every entry of a ZIP archive into a name→Buffer map. */
-export function unzip(buffer: Buffer): Map<string, Buffer> | undefined {
+/** Read every XML part of a ZIP archive into a name→Buffer map. */
+function unzip(buffer: Buffer): Map<string, Buffer> | undefined {
   const out = new Map<string, Buffer>();
   // Locate End Of Central Directory (scan back for its signature).
   let eocd = -1;
@@ -51,7 +51,7 @@ export function unzip(buffer: Buffer): Map<string, Buffer> | undefined {
     const name = buffer.subarray(ptr + 46, ptr + 46 + nameLen).toString("utf-8");
 
     // Jump to the local header to find where the data actually starts.
-    if (buffer.readUInt32LE(localOffset) === 0x04034b50) {
+    if (/\.(xml|rels)$/i.test(name) && buffer.readUInt32LE(localOffset) === 0x04034b50) {
       const localNameLen = buffer.readUInt16LE(localOffset + 26);
       const localExtraLen = buffer.readUInt16LE(localOffset + 28);
       const dataStart = localOffset + 30 + localNameLen + localExtraLen;
@@ -70,7 +70,7 @@ export function unzip(buffer: Buffer): Map<string, Buffer> | undefined {
 
 // ── XML helpers ──────────────────────────────────────────────────────
 
-export function decodeXmlEntities(s: string): string {
+function decodeXmlEntities(s: string): string {
   return s.replace(/&(#x?[0-9a-fA-F]+|amp|lt|gt|quot|apos);/g, (m, ent: string) => {
     switch (ent) {
       case "amp":
@@ -109,7 +109,7 @@ function textOfTag(xml: string, tag: string): string {
  * which yields correct dates for all real-world (post-1900-03-01) values and
  * sidesteps the Excel 1900-leap-year bug.
  */
-export function excelSerialToDate(serial: number, date1904 = false): string {
+function excelSerialToDate(serial: number, date1904 = false): string {
   const epochSerial = date1904 ? 24107 : 25569; // serial of 1970-01-01
   const ms = Math.round((serial - epochSerial) * 86_400_000);
   const d = new Date(ms);
@@ -268,15 +268,15 @@ function parseSheet(
   return rowsOut;
 }
 
-// ── Public XLSX API ──────────────────────────────────────────────────
+// ── XLSX ──────────────────────────────────────────────────
 
-export interface XlsxSheet {
+interface XlsxSheet {
   name: string;
   rows: string[][];
 }
 
 /** Parse an .xlsx buffer into named sheets of string cells. */
-export function parseXlsx(buffer: Buffer): XlsxSheet[] | undefined {
+function parseXlsx(buffer: Buffer): XlsxSheet[] | undefined {
   const zip = unzip(buffer);
   if (!zip) return undefined;
 
