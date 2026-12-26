@@ -137,13 +137,13 @@ pub use window::{PAGE_FIRST_BATCH, PAGE_ROUNDS, PageSpec, order_cmp, order_rows}
 /// the same number the server's `STREAMGRES_ROW_LIMIT` defaults to.
 pub const DEFAULT_ROW_LIMIT: usize = 100_000;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::model::frame::{RowId, SharedRow, TableFrame};
 use crate::model::{
-    ColumnName, DataFrameKey, DataFrameOperation, DataFrameRow, IdMap, IdSet, RowData, RowSchema,
-    SingleTableReadQuery, TableName, Value, WriteQuery,
+    ColumnName, DataFrameKey, DataFrameOperation, DataFrameRow, IdMap, IdSet, QueryShape, RowData,
+    RowSchema, SingleTableReadQuery, TableName, Value, WriteQuery,
 };
 use index::TableIndex;
 use update::{Raw, fold};
@@ -218,6 +218,7 @@ pub struct SingleTableUpdate {
 pub struct SingleTableIVM {
     select_queries: IdMap<SubId, SingleTableReadQuery>,
     by_query: HashMap<SingleTableReadQuery, BTreeSet<SubId>>,
+    by_shape: HashMap<QueryShape, BTreeMap<u32, BTreeSet<SubId>>>,
     frames: HashMap<TableName, TableFrame>,
     layouts: HashMap<TableName, Layout>,
     held: IdMap<SubId, IdSet<RowId>>,
@@ -268,6 +269,7 @@ impl SingleTableIVM {
         SingleTableIVM {
             select_queries: IdMap::default(),
             by_query: HashMap::new(),
+            by_shape: HashMap::new(),
             frames: HashMap::new(),
             layouts: HashMap::new(),
             held: IdMap::default(),

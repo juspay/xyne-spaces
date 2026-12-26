@@ -222,6 +222,7 @@
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::engine::Footprint;
 use super::predicate::{evaluate, evaluate_with};
@@ -1281,7 +1282,7 @@ impl MultiTableIVM {
             }
         } else {
             let query = SingleTableReadQuery {
-                filter: self.restricted_filter(tree_id, &part, None),
+                filter: Arc::new(self.restricted_filter(tree_id, &part, None)),
                 ..own.clone()
             };
             let (inner, ops) = if !loose.is_empty() {
@@ -1353,7 +1354,7 @@ impl MultiTableIVM {
             ]);
             (
                 SingleTableReadQuery {
-                    filter: narrowed,
+                    filter: Arc::new(narrowed),
                     ..node.query.clone()
                 },
                 node.query.table.clone(),
@@ -1650,7 +1651,7 @@ impl MultiTableIVM {
     ) -> Where {
         let tree = &self.trees[&tree_id];
         let node = &tree.nodes[part];
-        let mut filter = node.query.filter.clone();
+        let mut filter = (*node.query.filter).clone();
         let mut true_leaves: Vec<&Condition> = node
             .gates
             .iter()
@@ -2463,7 +2464,7 @@ impl MultiTableIVM {
             (
                 issuer,
                 SingleTableReadQuery {
-                    filter,
+                    filter: Arc::new(filter),
                     limit: self.single.row_limit() as u32,
                     ..node.query.clone()
                 },
