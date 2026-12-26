@@ -38,7 +38,7 @@ interface Chat {
 }
 
 function stripHtml(html: string): string {
-  return stripTags(html).replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
+  return stripTags(html).replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 }
 
 function validateId(id: string, name: string) {
