@@ -8505,15 +8505,18 @@ const spacesAutomationCreate: ToolDef = {
 
     const a = res.data?.automation;
     if (!a) return err("Automation was not created (no automation returned).");
-    return ok(
-      [
-        `Created automation "${a.name}" as ${a.status}.`,
-        `ID: ${a.id}`,
-        ``,
-        `It is NOT running yet. Call spaces-automation-submit with this id to request approval;`,
-        `an admin must approve it before it goes ACTIVE.`,
-        ...assignedIdsNote(assigned),
-      ].join("\n"),
+    return withFacts(
+      ok(
+        [
+          `Created automation "${a.name}" as ${a.status}.`,
+          `ID: ${a.id}`,
+          ``,
+          `It is NOT running yet. Call spaces-automation-submit with this id to request approval;`,
+          `an admin must approve it before it goes ACTIVE.`,
+          ...assignedIdsNote(assigned),
+        ].join("\n"),
+      ),
+      { id: a.id, kind: "automation" },
     );
   }),
 };
@@ -8572,16 +8575,19 @@ const spacesAutomationUpdate: ToolDef = {
     if (!a) return err("Update did not return an automation.");
 
     const newVersion = a.id !== id;
-    return ok(
-      [
-        newVersion
-          ? `Created a NEW DRAFT VERSION (${a.id}) in the same lineage. The original (${id}) is unchanged and still live if it was active.`
-          : `Updated DRAFT ${a.id} in place.`,
-        `Name: ${a.name} · Status: ${a.status}`,
-        ``,
-        `Not live yet — call spaces-automation-submit with id ${a.id} to request approval.`,
-        ...assignedIdsNote(assigned),
-      ].join("\n"),
+    return withFacts(
+      ok(
+        [
+          newVersion
+            ? `Created a NEW DRAFT VERSION (${a.id}) in the same lineage. The original (${id}) is unchanged and still live if it was active.`
+            : `Updated DRAFT ${a.id} in place.`,
+          `Name: ${a.name} · Status: ${a.status}`,
+          ``,
+          `Not live yet — call spaces-automation-submit with id ${a.id} to request approval.`,
+          ...assignedIdsNote(assigned),
+        ].join("\n"),
+      ),
+      { id: a.id, kind: "automation" },
     );
   }),
 };
