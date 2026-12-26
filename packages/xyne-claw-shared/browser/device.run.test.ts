@@ -179,6 +179,23 @@ describe("prepareChatTurn", () => {
     expect(commands).not.toHaveBeenCalled();
   });
 
+  it("with the intake given, asks nothing, always seals, and signs for the conversation and agent named", async () => {
+    const fetch = intakeFetch(200);
+    const intake = { keyId: "k1", publicKey: intakeKey, org: "o", user: "u", agent: "a" };
+    const { headers, sealedTask } = await prepareChatTurn({ clawApiBase: "https://claw.test", slug: "helper", conversationId: "app_x", text: "summarise", transitKey: "key.abc", intake, fetch });
+    expect(fetch).not.toHaveBeenCalled();
+    const payload = await opened(headers["x-claw-device-signature"]!);
+    expect(payload).toMatchObject({ conversation: "app_x", agent: "helper", transitKey: "key.abc", intakeKey, sealedTask: Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(sealedTask!.sealed, "base64url"))).toString("hex") });
+    expect(payload).not.toHaveProperty("task");
+    const device = held.value;
+    held.value = undefined;
+    try {
+      await expect(prepareChatTurn({ clawApiBase: "https://claw.test", slug: "helper", conversationId: "app_x", text: "summarise", intake, fetch })).rejects.toMatchObject({ reason: "device-not-approved" });
+    } finally {
+      held.value = device;
+    }
+  });
+
   it("names the local model picked for the turn", async () => {
     const fetch = intakeFetch(200);
     await turn("picked", "hello", fetch, { localProvider: "local-harness:codex-cli" });

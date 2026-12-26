@@ -8,7 +8,21 @@
 // whether or not anyone is watching. Progress is read separately, off the live
 // conversation stream, so closing the app cannot cancel work.
 
-import { clawRequest } from './clawRequest';
+//
+// The prompt goes the way a chat question does (xyneAIStream.worker.ts): sealed here for the
+// data plane, the run signed by this browser's device, the answer encrypted to its transit key.
+// claw-auth relays the box; a run it lists holds markers, opened by `openArtifactAppAgentRun`.
+
+import {
+  checkCitations,
+  transitHeaders,
+} from '../../../../../packages/xyne-claw-shared/browser/transit';
+import {
+  prepareChatTurn,
+  type TaskIntake,
+} from '../../../../../packages/xyne-claw-shared/browser/device';
+import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
+import { CLAW_API_BASE, clawRequest, openClawRunText } from './clawRequest';
 
 const BASE = '/api/v1/artifact-app-agents';
 
@@ -36,8 +50,10 @@ export interface ArtifactAppAgentRun {
   runKey: string;
   prompt: string;
   status: ArtifactAppAgentRunStatus;
-  /** The final answer. Null until the run completes. */
+  /** The final answer. Null until the run completes; as listed, a marker (openArtifactAppAgentRun). */
   output: string | null;
+  /** The citations the answer may name, for checking it once opened. */
+  citationTokens?: string[];
   error: string | null;
   toolInvocations: unknown;
   currentToolLabel: string | null;
@@ -70,12 +86,19 @@ export async function listArtifactAppAgents(
   return clawRequest(`${BASE}/agents?${refQuery(ref)}`);
 }
 
+/** As long as an app's prompt may be. claw-auth can't count a sealed one, only bound its box. */
+const MAX_PROMPT_CHARS = 8000;
+
 /**
  * Start a run. Resolves once claw has accepted it — NOT when it finishes.
  *
  * `key` names the conversation: repeat calls on one key continue that thread, so
  * the agent keeps its context across turns. Only one run per key may be in
  * flight; a second returns 409.
+ *
+ * The app's id, the thread's key and the agent are sent in the open, with the prompt's command
+ * (`/design`) if it has one. Rejects with the device client's HttpError when this browser isn't
+ * approved for Claw: nothing of the prompt was sent then.
  */
 export async function startArtifactAppAgentRun(
   input: ArtifactAppRef & {
@@ -84,7 +107,41 @@ export async function startArtifactAppAgentRun(
     key?: string | undefined;
   },
 ): Promise<{ run: ArtifactAppAgentRun }> {
-  return clawRequest(`${BASE}/runs`, { method: 'POST', body: JSON.stringify(input) });
+  const { prompt, agentSlug, key, ...ref } = input;
+  const text = prompt.trim();
+  if (!text) throw new Error('The prompt is empty.');
+  if (text.length > MAX_PROMPT_CHARS) {
+    throw new Error(`The prompt is too long: at most ${MAX_PROMPT_CHARS} characters.`);
+  }
+  // Which agent and conversation the run is for (both signed below), and the key to seal to.
+  const target = new URLSearchParams(refQuery(ref));
+  if (agentSlug) target.set('agentSlug', agentSlug);
+  if (key) target.set('key', key);
+  const run = await clawRequest<{ conversationId: string; agentSlug: string; intake: TaskIntake }>(
+    `${BASE}/intake?${target.toString()}`,
+  );
+  const transit = await transitHeaders();
+  const transitKey = transit['x-claw-transit-key'];
+  if (!transitKey) throw new Error("This browser can't use encryption, which agent runs need.");
+  const turn = await prepareChatTurn({
+    clawApiBase: CLAW_API_BASE,
+    slug: run.agentSlug,
+    conversationId: run.conversationId,
+    text,
+    transitKey,
+    intake: run.intake,
+  });
+  return clawRequest(`${BASE}/runs`, {
+    method: 'POST',
+    headers: { ...transit, ...turn.headers },
+    body: JSON.stringify({
+      ...ref,
+      ...(key ? { key } : {}),
+      agentSlug: run.agentSlug,
+      sealedTask: turn.sealedTask,
+      ...(turn.command ? { command: turn.command } : {}),
+    }),
+  });
 }
 
 /**
@@ -102,6 +159,25 @@ export async function listArtifactAppAgentRuns(
 
 export async function getArtifactAppAgentRun(runId: string): Promise<{ run: ArtifactAppAgentRun }> {
   return clawRequest(`${BASE}/runs/${encodeURIComponent(runId)}`);
+}
+
+/**
+ * A run as the app gets it: its answer and tool calls opened for this browser, the answer's
+ * citations checked. `sealed` when this browser couldn't open the answer (`output` is null then).
+ */
+export async function openArtifactAppAgentRun(
+  listed: ArtifactAppAgentRun,
+): Promise<{ run: ArtifactAppAgentRun; sealed: boolean }> {
+  const run = await openClawRunText(listed.agentSlug, listed.conversationId, listed);
+  if (run.output === null) return { run, sealed: false };
+  if (hasAnyMarker(run.output)) return { run: { ...run, output: null }, sealed: true };
+  const cards = Array.isArray(run.toolInvocations)
+    ? (run.toolInvocations as Array<{ result?: unknown }>)
+    : [];
+  return {
+    run: { ...run, output: checkCitations(run.output, cards, run.citationTokens) },
+    sealed: false,
+  };
 }
 
 export async function cancelArtifactAppAgentRun(runId: string): Promise<{ status: string }> {

@@ -72,7 +72,7 @@ import { decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
 import { KNOWN_PROVIDERS, buildProviderConfig, type ProviderConfig, agentDefaultSpeed, providerConfigForSpeed, applyFastModeModels } from "../lib/agent-provider-config.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
-import { textShouldBeSealed, turnRunsOnDevice } from "../lib/turn-text.js";
+import { taskIntakeFor, textShouldBeSealed, turnRunsOnDevice } from "../lib/turn-text.js";
 import { dispatchLocalHarnessRun, isLocalHarnessProvider, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
 
 import { planServerContinuation } from "../lib/local-harness-continuation.js";
@@ -308,8 +308,8 @@ import {
 import { revealAnswerBody } from "../lib/reveal-answer.js";
 import { z } from "zod";
 import { browserRunFromRequest, DeviceSignature, isSealedText, PLAIN_TASK_REQUIRED, PLATFORM_TEXT, REFRESH_REQUIRED, sealedTaskFromBody, TransitKey, type BrowserRun } from "../lib/transit.js";
-import { citationTokensOf, credentialIntakeKey, DataPlaneError, heldOwnerOfRun, openForBrowser, sealHeld, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
-import { encryptionTransferToken, runEncryptionScopeToken, runScopeOwner } from "../lib/encryption-scope-token.js";
+import { citationTokensOf, DataPlaneError, heldOwnerOfRun, openForBrowser, sealHeld, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
+import { encryptionTransferToken, runEncryptionScopeToken } from "../lib/encryption-scope-token.js";
 import { inRootContext } from "../lib/root-context.js";
 
 interface PersistedAttachment {
@@ -2907,10 +2907,7 @@ router.get("/:slug/task-intake", guard({ who: ["user"], params: { slug: agentAcl
       res.json({ success: true, data: { plainOnly: true } });
       return;
     }
-    // The user as start-run resolves them, so the box opens for the run's token.
-    const owner = runScopeOwner({ id: agent.id, orgId: agent.orgId }, await resolveCanonicalUserIdOrSelf(userId));
-    const { keyId, publicKey } = await credentialIntakeKey();
-    res.json({ success: true, data: { keyId, publicKey, org: owner.orgId, user: owner.userId, agent: owner.agentId } });
+    res.json({ success: true, data: await taskIntakeFor(agent, userId) });
   } catch (err) {
     log.warn(`[agent-chat/task-intake] ${req.params.slug}: ${errMsg(err)}`);
     const unavailable = err instanceof DataPlaneError && err.status === 503;

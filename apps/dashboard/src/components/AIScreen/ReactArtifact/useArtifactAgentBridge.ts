@@ -4,12 +4,15 @@ import {
   getArtifactAppAgentRun,
   listArtifactAppAgentRuns,
   listArtifactAppAgents,
+  openArtifactAppAgentRun,
   startArtifactAppAgentRun,
   type ArtifactAppAgent,
   type ArtifactAppAgentRun,
   type ArtifactAppRef,
 } from '../../../services/claw/artifactAppAgentsService';
 import { consumeConversationLiveStream } from '../../../services/XyneAI/liveConversationStream';
+import { LiveDeltaChunks } from '../../../../../../packages/xyne-claw-shared/browser/transit';
+import { HttpError } from '../../../../../../packages/xyne-claw-shared/browser/util';
 import { hasAnyMarker } from '../../../../../../packages/xyne-claw-shared/src/text-refs';
 import {
   ARTIFACT_DATA_PROTOCOL_VERSION,
@@ -30,7 +33,16 @@ interface AgentBridgeArgs {
   /** Feature flag only. Authorization is the server's, per the caller's ACLs. */
   canInvokeAgents: boolean;
   previewRef: MutableRefObject<PreviewClientRef | null>;
+  /** Shows, or with null takes away, the host's step for approving this browser (ArtifactApproval).
+   *  A ref, so it never re-renders the sandbox. */
+  approvalRef: MutableRefObject<((need: ArtifactApprovalNeed | null) => void) | null>;
 }
+
+/**
+ * What this browser needs an approval for: a run it couldn't sign (`send` starts it again), or a
+ * finished answer it couldn't open.
+ */
+export type ArtifactApprovalNeed = { kind: 'send'; send: () => Promise<void> } | { kind: 'read' };
 
 /** Live-stream event names carrying assistant text, per conversation-bus LiveEvent. */
 type LiveKind = 'snapshot' | 'delta' | 'reasoning' | 'invocation' | 'label' | 'done';
@@ -59,6 +71,7 @@ export function useArtifactAgentBridge({
   attachmentId,
   canInvokeAgents,
   previewRef,
+  approvalRef,
 }: AgentBridgeArgs): void {
   useEffect(() => {
     if (!canInvokeAgents) {
@@ -78,6 +91,8 @@ export function useArtifactAgentBridge({
 
     /** Per run key. A key is one conversation thread. */
     interface KeyState {
+      /** Counts the runs started here, so an older run's late answer doesn't replace a newer run. */
+      started: number;
       runId: string | null;
       conversationId: string | null;
       agentSlug: string | null;
@@ -101,6 +116,7 @@ export function useArtifactAgentBridge({
       let state = keys.get(key);
       if (!state) {
         state = {
+          started: 0,
           runId: null,
           conversationId: null,
           agentSlug: null,
@@ -165,8 +181,19 @@ export function useArtifactAgentBridge({
       });
     }
 
-    /** Adopt a run row into key state. Used on attach and after a run finishes. */
-    function adopt(state: KeyState, run: ArtifactAppAgentRun): void {
+    /**
+     * Adopt a run row into key state, its answer opened for this browser. Used on attach and
+     * after a run finishes. False when the app went away, or a run was started in this key since
+     * `started` was read.
+     */
+    async function adopt(
+      state: KeyState,
+      listed: ArtifactAppAgentRun,
+      started: number,
+    ): Promise<boolean> {
+      const { run, sealed } = await openArtifactAppAgentRun(listed);
+      if (cancelled || state.started !== started) return false;
+      if (sealed && !state.output) approvalRef.current?.({ kind: 'read' });
       state.runId = run.id;
       state.conversationId = run.conversationId;
       state.agentSlug = run.agentSlug;
@@ -177,6 +204,7 @@ export function useArtifactAgentBridge({
       state.invocations = capInvocations(
         Array.isArray(run.toolInvocations) ? (run.toolInvocations as unknown[]) : [],
       );
+      return true;
     }
 
     /**
@@ -246,8 +274,9 @@ export function useArtifactAgentBridge({
       if (name === 'snapshot') {
         const partial = data['partial'] as { content?: string; reasoning?: string } | undefined;
         if (partial) {
-          state.output = partial.content ?? '';
-          state.reasoning = partial.reasoning ?? '';
+          // Sent again on every reconnect, without text: what already streamed in stays.
+          state.output = partial.content || state.output;
+          state.reasoning = partial.reasoning || state.reasoning;
         }
         const inProgress = Array.isArray(data['inProgress'])
           ? (data['inProgress'] as unknown[])
@@ -259,8 +288,12 @@ export function useArtifactAgentBridge({
       }
 
       if (name === 'delta') {
-        const text = typeof data['textDelta'] === 'string' ? data['textDelta'] : '';
-        const reasoning = typeof data['reasoningDelta'] === 'string' ? data['reasoningDelta'] : '';
+        // The run's chunks, already opened (liveConversationStream); one this browser can't open is empty.
+        const chunks = LiveDeltaChunks.safeParse(data).data?.chunks ?? [];
+        const joined = (type: string): string =>
+          chunks.map(c => (c.type === type ? (c.delta ?? '') : '')).join('');
+        const text = joined('text');
+        const reasoning = joined('reasoning');
         if (text) {
           state.output += text;
           postEvent(key, { kind: 'delta', text });
@@ -305,14 +338,17 @@ export function useArtifactAgentBridge({
       const state = stateFor(key);
       state.watchClosed = true;
       if (!state.runId) return;
+      const { started } = state;
       try {
         const { run } = await getArtifactAppAgentRun(state.runId);
         if (cancelled) return;
-        adopt(state, run);
+        const streamed = state.output;
+        if (!(await adopt(state, run, started))) return;
+        state.output = state.output || streamed;
         postEvent(key, {
           kind: 'done',
           status: run.status,
-          text: run.output ?? state.output,
+          text: state.output,
           ...(run.error ? { error: run.error } : {}),
         });
         // Followed by full state, so invocations and labels settle too.
@@ -336,14 +372,17 @@ export function useArtifactAgentBridge({
           agentsLoaded = true;
         }
 
+        const state = stateFor(key);
+        const { started } = state;
         const { runs } = await listArtifactAppAgentRuns(ref, key);
         if (cancelled) return;
 
-        const state = stateFor(key);
         const latest = runs[0];
         if (latest) {
-          adopt(state, latest);
+          const adopted = await adopt(state, latest, started);
+          if (cancelled) return;
           postState(key);
+          if (!adopted) return;
           // Only follow a run that is still going. A finished one is complete
           // in the row we just read.
           if (latest.status === 'pending' || latest.status === 'running') watch(key);
@@ -358,12 +397,14 @@ export function useArtifactAgentBridge({
 
     async function startRun(key: string, prompt: string, agentSlug?: string): Promise<void> {
       const state = stateFor(key);
+      state.started += 1;
       state.status = 'starting';
       state.output = '';
       state.reasoning = '';
       state.invocations = [];
       state.label = null;
       state.error = null;
+      approvalRef.current?.(null);
 
       try {
         const { run } = await startArtifactAppAgentRun({
@@ -384,6 +425,9 @@ export function useArtifactAgentBridge({
         if (cancelled) return;
         state.status = 'failed';
         state.error = describeError(err);
+        if (needsApproval(err)) {
+          approvalRef.current?.({ kind: 'send', send: () => startRun(key, prompt, agentSlug) });
+        }
         postEvent(key, { kind: 'error', error: state.error });
       }
     }
@@ -433,7 +477,15 @@ export function useArtifactAgentBridge({
         state.watcher?.abort();
       });
     };
-  }, [appId, attachmentId, canInvokeAgents, previewRef]);
+  }, [appId, attachmentId, canInvokeAgents, previewRef, approvalRef]);
+}
+
+/**
+ * This browser has no approved Claw device to sign the run with (the device client's HttpError),
+ * or Claw refused its signature (claw-auth's `approval-required`).
+ */
+function needsApproval(err: unknown): boolean {
+  return err instanceof HttpError || (err instanceof Error && err.message === 'approval-required');
 }
 
 /**
@@ -525,11 +577,11 @@ function isRenderableInvocation(invocation: unknown): boolean {
 }
 
 function describeError(err: unknown): string {
+  if (needsApproval(err)) return 'Claw needs your approval on this device before it can run.';
   const status = (err as { status?: number } | null)?.status;
   if (status === 401 || status === 403) {
     return err instanceof Error ? err.message : 'You do not have access to run this agent.';
   }
-  if (status === 409) return 'This app is already running an agent. Wait for it to finish.';
   if (status === 429) return 'Too many agent runs recently. Try again in a little while.';
   return err instanceof Error ? err.message : 'Could not start the agent.';
 }
