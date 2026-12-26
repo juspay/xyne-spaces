@@ -932,7 +932,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       return;
     }
 
-    const data: Prisma.AgentUpdateInput = {};
+    const data: Prisma.AgentUpdateManyMutationInput = {};
 
     // Slug rename — owner/admin-only on the route ACL above. Validate
     // format, length, and uniqueness; reject collisions with a typed 409
@@ -1000,16 +1000,6 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       }
     }
 
-    // If skills provided, replace all attached skills with new set
-    if (skills !== undefined && Array.isArray(skills)) {
-      await agentRepository.deleteAllSkills(existing.id);
-      for (const skillId of skills) {
-        if (typeof skillId === "string") {
-          await agentRepository.upsertSkill(existing.id, skillId);
-        }
-      }
-    }
-
     // KB scope mode flip. Anything other than the two known literals is
     // treated as "leave it alone" (omitted) — guards against typos opening
     // an agent up to the user's full KB by accident.
@@ -1030,58 +1020,66 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     //   • COLLECTIONS — replace ALL grants with the validated set when the
     //     UI sends `knowledgeBase[]` (mirrors skills' replace semantics).
     let rejectedKb: Array<{ collectionId: string; fileId: string | null; reason: string }> = [];
+    let collections: Array<{ collectionId: string; fileId?: string | null }> | undefined;
     if (effectiveKbScope === "COLLECTIONS" && knowledgeBase !== undefined && Array.isArray(knowledgeBase) && requesterId) {
       const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, requestSpacesAccess(req), requestWorkspaceHint(req));
       rejectedKb = rejected;
-      await agentRepository.replaceCollections(existing.id, accepted);
+      collections = accepted;
     }
 
-    // Prompt versioning: only when the prompt actually changed. Creates a new
-    // immutable version and makes it active (sets agent.systemPrompt +
-    // active pointers). Done before the generic update so the row the update
-    // returns reflects the new prompt.
-    // The text goes to the data plane (a legacy prompt is imported first); the version number is the plane's.
-    let promptChanged = false;
     const promptInput = systemPrompt === undefined ? undefined : TextInput.safeParse(typeof systemPrompt === "string" ? systemPrompt.trim() : systemPrompt);
     if (promptInput && (!promptInput.success || promptInput.data === "")) {
       res.status(400).json({ success: false, error: "systemPrompt must be text or a sealed text" });
       return;
     }
     // A legacy client resends an unchanged legacy prompt with every save: no new version for it.
-    if (promptInput?.success && promptInput.data !== existing.systemPrompt) {
-      const actor = { orgId: existing.orgId, userId: requesterId ?? TEXT_AGENT };
-      const { source, base } = textSource(req, promptInput.data);
-      // The note's source is checked before the put: a refused note leaves the prompt as it was.
-      const noteInput = promptNote === undefined || promptNote === "" ? undefined : TextInput.safeParse(promptNote);
-      const noteSource = noteInput?.success ? textSource(req, noteInput.data).source : undefined;
-      const put = await storeText(actor, "agent-prompt", { orgId: existing.orgId, agentId: existing.id }, source, { base });
-      promptChanged = put.changed;
-      if (put.changed) {
-        const note = noteSource ? (await storeText(actor, "prompt-note", { orgId: existing.orgId, agentId: existing.id, version: put.version }, noteSource)).marker : null;
-        // The version is already active at the data plane: its row is written again on a lost connection.
-        await withRetry(() => agentRepository.createAndActivatePromptVersion({ agentId: existing.id, put, note, createdByUserId: requesterId ?? null }), "prompt version row");
-      }
-    }
+    const newPrompt = promptInput?.success && promptInput.data !== existing.systemPrompt ? textSource(req, promptInput.data) : undefined;
+    // The note's source is checked before anything is written: a refused note leaves the agent as it was.
+    const noteInput = !newPrompt || promptNote === undefined || promptNote === "" ? undefined : TextInput.safeParse(promptNote);
+    const noteSource = noteInput?.success ? textSource(req, noteInput.data).source : undefined;
 
-    // Written over the settings as they are now: another tab may have saved since they were read above.
-    if (sentConfig) {
-      const now = await agentRepository.findById(existing.id);
-      const next = withAgentPrivacy(sentConfig, now?.config, configPart);
-      const { count } = await prisma.agent.updateMany({
-        where: { id: existing.id, ...(now ? { updatedAt: now.updatedAt } : {}) },
-        data: { config: next as Prisma.InputJsonValue },
-      });
-      if (count === 0) {
-        res.status(409).json({ success: false, error: "The agent's settings changed while saving. Try again." });
-        return;
-      }
-      logAgentConfigWriteDiff(existing.slug, requesterId ?? undefined, now?.config, next);
+    // Everything but the prompt, or nothing. The config goes over the one stored by then: another
+    // tab may have saved since it was read above.
+    const saved = await agentRepository.saveSettings(existing.id, {
+      data,
+      config: sentConfig && ((stored) => withAgentPrivacy(sentConfig, stored, configPart)),
+      skillIds: Array.isArray(skills) ? skills.filter((s) => typeof s === "string") : undefined,
+      collections,
+    });
+    if (!saved) {
+      res.status(409).json({ success: false, error: "The agent's settings changed while saving. Try again." });
+      return;
     }
-    const agent = await agentRepository.update(req.params.slug, existing.orgId, data);
+    const { before } = saved;
+    if (saved.config) logAgentConfigWriteDiff(existing.slug, requesterId ?? undefined, before.config, saved.config);
+
+    // Prompt versioning: only when the prompt actually changed. Creates a new
+    // immutable version and makes it active (sets agent.systemPrompt +
+    // active pointers). The text goes to the data plane (a legacy prompt is
+    // imported first); the version number is the plane's. After the settings,
+    // as the plane can't take part in their transaction: should it fail, they
+    // stay saved and audited, and the save answers the error.
+    let promptChanged = false;
+    let promptError: unknown;
+    if (newPrompt) {
+      try {
+        const actor = { orgId: existing.orgId, userId: requesterId ?? TEXT_AGENT };
+        const put = await storeText(actor, "agent-prompt", { orgId: existing.orgId, agentId: existing.id }, newPrompt.source, { base: newPrompt.base });
+        promptChanged = put.changed;
+        if (put.changed) {
+          const note = noteSource ? (await storeText(actor, "prompt-note", { orgId: existing.orgId, agentId: existing.id, version: put.version }, noteSource)).marker : null;
+          // The version is already active at the data plane: its row is written again on a lost connection.
+          await withRetry(() => agentRepository.createAndActivatePromptVersion({ agentId: existing.id, put, note, createdByUserId: requesterId ?? null }), "prompt version row");
+        }
+      } catch (err) {
+        promptError = err;
+      }
+    }
+    const agent = await agentRepository.findBySlug(typeof data.slug === "string" ? data.slug : before.slug, existing.orgId);
 
     // Refresh the routing index so discovery reflects this edit. Best-effort:
     // a failure here must not fail the config write.
-    syncAgentToIndexBestEffort(agent.id, existing.orgId, existing.slug);
+    syncAgentToIndexBestEffort(existing.id, existing.orgId, existing.slug);
 
     // A prompt or tools edit changes what the routing card says; a no-op when it doesn't.
     if (config !== undefined || systemPrompt !== undefined || description !== undefined) {
@@ -1094,15 +1092,15 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     // Written only when config.modelSettings really changed, so the
     // high-frequency config writes that don't touch it (tools, memory status,
     // scope flips) don't spam the audit table.
-    if (config !== undefined) {
+    if (saved.config) {
       await auditModelSettingsChange({
         agentId: existing.id,
         agentName: existing.name,
         agentSlug: existing.slug,
         orgId: existing.orgId,
         actorUserId: requesterId ?? undefined,
-        beforeConfig: existing.config,
-        afterConfig: config,
+        beforeConfig: before.config,
+        afterConfig: saved.config,
       });
     }
 
@@ -1110,18 +1108,18 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     // avoid a duplicate/overlapping trail — model settings get their own
     // AGENT_CONFIG_UPDATED row above.
     const changedFields: string[] = [];
-    if (data.slug && data.slug !== existing.slug) changedFields.push("slug");
-    if (name !== undefined && name.trim() !== existing.name) changedFields.push("name");
-    if (description !== undefined && description.trim() !== existing.description) changedFields.push("description");
-    if (color !== undefined && color !== existing.color) changedFields.push("color");
-    if (modelId !== undefined && modelId !== existing.modelId) changedFields.push("model");
-    if (enabled !== undefined && enabled !== existing.enabled) changedFields.push("enabled");
-    if (delegationTier !== undefined && delegationTier !== existing.delegationTier) changedFields.push("delegationTier");
+    if (data.slug && data.slug !== before.slug) changedFields.push("slug");
+    if (name !== undefined && name.trim() !== before.name) changedFields.push("name");
+    if (description !== undefined && description.trim() !== before.description) changedFields.push("description");
+    if (color !== undefined && color !== before.color) changedFields.push("color");
+    if (modelId !== undefined && modelId !== before.modelId) changedFields.push("model");
+    if (enabled !== undefined && enabled !== before.enabled) changedFields.push("enabled");
+    if (delegationTier !== undefined && delegationTier !== before.delegationTier) changedFields.push("delegationTier");
     if (promptChanged) changedFields.push("prompt");
-    const beforePrivacy = parseAgentPrivacy(existing.config as Record<string, unknown> | null);
-    const afterPrivacy = parseAgentPrivacy(config ?? null);
+    const beforePrivacy = parseAgentPrivacy(before.config as Record<string, unknown> | null);
+    const afterPrivacy = parseAgentPrivacy(saved.config ?? null);
     const privacyChanged =
-      config !== undefined &&
+      saved.config !== undefined &&
       (beforePrivacy.mode !== afterPrivacy.mode ||
         [...beforePrivacy.whitelist].sort().join(",") !== [...afterPrivacy.whitelist].sort().join(","));
     if (privacyChanged) changedFields.push("privacy");
@@ -1138,6 +1136,8 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
         },
       });
     }
+
+    if (promptError) throw promptError;
 
     res.json({
       success: true,

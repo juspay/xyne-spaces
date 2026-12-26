@@ -1,6 +1,6 @@
 import { rawScope } from "../acl/raw-scope.js";
 import type { Prisma } from "@prisma/client";
-import { prisma } from "../db.js";
+import { prisma, type AppTransactionClient } from "../db.js";
 import { randomBytes } from "node:crypto";
 import { ORG_SCOPED_SLUGS } from "../lib/org-scoped-slugs.js";
 import { createLogger } from "../logger.js";
@@ -32,6 +32,44 @@ async function buildCloneSlug(sourceSlug: string, orgId?: string | null): Promis
     if (!clash) return candidate;
   }
   return `${root}-copy-${Date.now().toString(36)}`;
+}
+
+type CollectionGrant = { collectionId: string; fileId?: string | null };
+
+/**
+ * Attach a skill, only one the agent may have: in the agent's org, and either global there or the
+ * agent owner's own personal skill. Anything else (another org's, someone else's private) → null.
+ */
+async function attachSkill(db: Pick<AppTransactionClient, "agent" | "skill" | "agentSkill">, agentId: string, skillId: string) {
+  const agent = await db.agent.findUnique({ where: { id: agentId }, select: { orgId: true, ownerUserId: true } });
+  const skill = await db.skill.findUnique({ where: { id: skillId }, select: { orgId: true, scope: true, ownerUserId: true } });
+  if (!agent || !skill || skill.orgId !== agent.orgId) return null;
+  if (skill.scope !== "global" && skill.ownerUserId !== agent.ownerUserId) return null;
+  return db.agentSkill.upsert({
+    where: { agentId_skillId: { agentId, skillId } },
+    create: { agentId, skillId },
+    update: {},
+    include: { skill: true },
+  });
+}
+
+/** An agent's KB grants become exactly `items`. */
+async function swapCollections(tx: Pick<AppTransactionClient, "agentCollection">, agentId: string, items: CollectionGrant[]) {
+  await tx.agentCollection.deleteMany({ where: { agentId } });
+  if (items.length === 0) return [];
+  // dedupe on (collectionId, fileId) so a sloppy client payload doesn't
+  // hit the unique index. createMany is one round-trip — preferred over
+  // a per-item upsert for what is fundamentally a bulk swap.
+  const seen = new Set<string>();
+  const data: Array<{ agentId: string; collectionId: string; fileId: string | null }> = [];
+  for (const it of items) {
+    const key = `${it.collectionId}::${it.fileId ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    data.push({ agentId, collectionId: it.collectionId, fileId: it.fileId ?? null });
+  }
+  await tx.agentCollection.createMany({ data });
+  return tx.agentCollection.findMany({ where: { agentId } });
 }
 
 const INCLUDE_TOOLS_SKILLS = {
@@ -275,6 +313,42 @@ export const agentRepository = {
     return prisma.agent.findUnique({ where: { id: clone.id }, include: INCLUDE_TOOLS_SKILLS });
   },
 
+  /**
+   * A settings save: the row, its skills and its knowledge grants, all or nothing. `config` answers
+   * the config to store from the row's present one. The row is read again, a few times, when
+   * another save lands in between; null when it kept changing, with nothing written.
+   */
+  saveSettings: async (
+    id: string,
+    save: {
+      data: Prisma.AgentUpdateManyMutationInput;
+      config?: ((stored: unknown) => Record<string, unknown>) | undefined;
+      skillIds?: string[] | undefined;
+      collections?: CollectionGrant[] | undefined;
+    },
+  ) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const before = await prisma.agent.findUnique({ where: { id } });
+      if (!before) return null;
+      const config = save.config?.(before.config);
+      const saved = await prisma.$transaction(async (tx) => {
+        const { count } = await tx.agent.updateMany({
+          where: { id, ...(config ? { updatedAt: before.updatedAt } : {}) },
+          data: { ...save.data, ...(config ? { config: config as Prisma.InputJsonValue } : {}) },
+        });
+        if (count === 0) return false;
+        if (save.skillIds) {
+          await tx.agentSkill.deleteMany({ where: { agentId: id } });
+          for (const skillId of save.skillIds) await attachSkill(tx, id, skillId);
+        }
+        if (save.collections) await swapCollections(tx, id, save.collections);
+        return true;
+      });
+      if (saved) return { before, config };
+    }
+    return null;
+  },
+
   update: (slug: string, orgId: string, data: Prisma.AgentUpdateInput) =>
     prisma.agent.update({ where: { orgId_slug: { orgId, slug } }, data, include: INCLUDE_TOOLS_SKILLS }),
 
@@ -337,30 +411,10 @@ export const agentRepository = {
     }),
 
   // Skills (junction table)
-  /**
-   * Attach a skill, only one the agent may have: in the agent's org, and either global there or the
-   * agent owner's own personal skill. Anything else (another org's, someone else's private) → null.
-   */
-  upsertSkill: async (agentId: string, skillId: string) => {
-    const [agent, skill] = await Promise.all([
-      prisma.agent.findUnique({ where: { id: agentId }, select: { orgId: true, ownerUserId: true } }),
-      prisma.skill.findUnique({ where: { id: skillId }, select: { orgId: true, scope: true, ownerUserId: true } }),
-    ]);
-    if (!agent || !skill || skill.orgId !== agent.orgId) return null;
-    if (skill.scope !== "global" && skill.ownerUserId !== agent.ownerUserId) return null;
-    return prisma.agentSkill.upsert({
-      where: { agentId_skillId: { agentId, skillId } },
-      create: { agentId, skillId },
-      update: {},
-      include: { skill: true },
-    });
-  },
+  upsertSkill: (agentId: string, skillId: string) => attachSkill(prisma, agentId, skillId),
 
   deleteSkill: (agentId: string, skillId: string) =>
     prisma.agentSkill.delete({ where: { agentId_skillId: { agentId, skillId } } }),
-
-  deleteAllSkills: (agentId: string) =>
-    prisma.agentSkill.deleteMany({ where: { agentId } }),
 
   listSkills: (agentId: string) =>
     prisma.agentSkill.findMany({ where: { agentId }, include: { skill: true } }),
@@ -377,27 +431,7 @@ export const agentRepository = {
    * Mirrors the "replace skills on PATCH" semantics at routes/agents.ts so
    * the UI's submit payload is the source of truth for the agent's KB scope.
    */
-  replaceCollections: (
-    agentId: string,
-    items: Array<{ collectionId: string; fileId?: string | null }>,
-  ) =>
-    prisma.$transaction(async (tx) => {
-      await tx.agentCollection.deleteMany({ where: { agentId } });
-      if (items.length === 0) return [];
-      // dedupe on (collectionId, fileId) so a sloppy client payload doesn't
-      // hit the unique index. createMany is one round-trip — preferred over
-      // a per-item upsert for what is fundamentally a bulk swap.
-      const seen = new Set<string>();
-      const data: Array<{ agentId: string; collectionId: string; fileId: string | null }> = [];
-      for (const it of items) {
-        const key = `${it.collectionId}::${it.fileId ?? ""}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        data.push({ agentId, collectionId: it.collectionId, fileId: it.fileId ?? null });
-      }
-      await tx.agentCollection.createMany({ data });
-      return tx.agentCollection.findMany({ where: { agentId } });
-    }),
+  replaceCollections: (agentId: string, items: CollectionGrant[]) => prisma.$transaction((tx) => swapCollections(tx, agentId, items)),
 
   // Tools
   upsertTool: (agentId: string, toolId: string, permission: string) =>

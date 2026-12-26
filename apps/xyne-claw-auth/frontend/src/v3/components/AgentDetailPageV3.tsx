@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import type { Agent, AgentLight, AgentShare, ScheduledJob } from "../../lib/types";
 import { isCurrentUser } from "../../lib/identity";
@@ -103,6 +103,9 @@ interface Props {
   isAgentAdmin: boolean;
 }
 
+/** The prompt as the server has it: what its box shows until the person edits it. */
+const storedPrompt = (agent: Agent) => agent.systemPrompt ?? agent.description ?? "";
+
 /**
  * Default plan-mode primer prose. Pre-fills the plan-mode prompt editor; a custom
  * value is persisted only when it DIFFERS from this (else the runtime falls back
@@ -162,6 +165,8 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
   const [draftName, setDraftName] = useState("");
   const [draftDescription, setDraftDescription] = useState("");
   const [prompt, setPrompt] = useState("");
+  /** The server's prompt behind the box (storedPrompt): the box still shows it when nobody edited it. */
+  const promptBase = useRef("");
   const [draftTools, setDraftTools] = useState<AgentToolSelection>({ subagents: [], direct: [], custom: [], callableAgents: [] });
   const [draftSkillIds, setDraftSkillIds] = useState<string[]>([]);
   const [draftKbResources, setDraftKbResources] = useState<import("./KnowledgeBasePicker").KbSelection[]>([]);
@@ -323,7 +328,8 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
         setConfig({ provider, model });
         setDraftName(agentData.name);
         setDraftDescription(agentData.description ?? "");
-        setPrompt(agentData.systemPrompt ?? agentData.description ?? "");
+        promptBase.current = storedPrompt(agentData);
+        setPrompt(promptBase.current);
         setDraftTools(extractToolsFromConfig(agentData.config));
         setDraftSkillIds((agentData.skills ?? []).map((s) => s.skillId));
         setAttachedSkills(
@@ -438,7 +444,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
 
   const dirty = useMemo(() => {
     if (!agent) return false;
-    const basePrompt = agent.systemPrompt ?? agent.description ?? "";
+    const basePrompt = storedPrompt(agent);
     const baseTools = extractToolsFromConfig(agent.config);
     const baseSkills = (agent.skills ?? []).map((s) => s.skillId);
     const baseKb = (agent.collections ?? []).map((c) => `${c.collectionId}::${c.fileId ?? ""}`).sort();
@@ -527,6 +533,14 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
   }, [agent, config, draftName, draftDescription, prompt, draftTools, draftSkillIds, draftKbResources, draftKbScope, draftProvider, draftModel, draftPromptInjection, draftSandboxRepo, draftForceReadOnlySandbox, draftAllowWriteInReadOnlyJob, draftHideLivePreview, draftSbxGitRepos, draftResearchAgentProductId, draftResearchAgentRepositoryId, draftSuggestGoal, draftAnswerFromContext, draftPostTodos, draftPlanTracking, draftAutoGoal, draftPlanMode, draftOptimizations, draftPlanModePrompt, draftMaxDelegations, draftVerifyResponses, draftCitationReflection, draftAutoToolCitations, draftVerifyResponseCriteria, draftOutputFormatEnabled, draftOutputType, draftOutputSchema, draftOutputTemplate, draftOutputRequireTools, skillTriggers]);
 
   /* ── handlers ──────────────────────────────────────────────────── */
+
+  /** The agent as the server has it now. The prompt box follows it, unless the person edited the prompt. */
+  const takeAgent = useCallback((next: Agent) => {
+    const [was, now] = [promptBase.current, storedPrompt(next)];
+    promptBase.current = now;
+    setAgent(next);
+    setPrompt((shown) => (shown === was ? now : shown));
+  }, []);
 
   const handleJobsChange = useCallback((updatedJobs: ScheduledJob[]) => {
     setScheduledJobs(updatedJobs);
@@ -737,7 +751,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
         updateAgent(agent.slug, {
           name: draftName.trim(),
           description: draftDescription.trim(),
-          ...(prompt !== (agent.systemPrompt ?? agent.description ?? "") ? { systemPrompt: prompt } : {}),
+          ...(prompt !== storedPrompt(agent) ? { systemPrompt: prompt } : {}),
           config: nextConfig,
           skills: draftSkillIds,
           // In USER scope, knowledgeBase[] is ignored server-side AND the
@@ -760,7 +774,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
       }
 
       const [updatedAgent] = await Promise.all(tasks);
-      setAgent(updatedAgent as Agent);
+      takeAgent(updatedAgent as Agent);
       if (providerOrModelChanged) {
         setConfig({ provider: draftProvider, model: draftModel });
       }
@@ -774,7 +788,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
     } finally {
       setSavingConfig(false);
     }
-  }, [agent, draftName, draftDescription, prompt, draftTools, draftSkillIds, draftKbResources, draftKbScope, draftProvider, draftModel, draftPromptInjection, draftSandboxRepo, draftForceReadOnlySandbox, draftAllowWriteInReadOnlyJob, draftHideLivePreview, draftSbxGitRepos, draftResearchAgentProductId, draftResearchAgentRepositoryId, draftSuggestGoal, draftAnswerFromContext, draftPostTodos, draftPlanTracking, draftAutoGoal, draftPlanMode, draftOptimizations, draftPlanModePrompt, draftMaxDelegations, draftVerifyResponses, draftCitationReflection, draftAutoToolCitations, draftVerifyResponseCriteria, draftOutputFormatEnabled, draftOutputType, draftOutputSchema, draftOutputTemplate, draftOutputRequireTools, skillTriggers, config, savingConfig, dirty, userId, showSnackbar]);
+  }, [agent, draftName, draftDescription, prompt, draftTools, draftSkillIds, draftKbResources, draftKbScope, draftProvider, draftModel, draftPromptInjection, draftSandboxRepo, draftForceReadOnlySandbox, draftAllowWriteInReadOnlyJob, draftHideLivePreview, draftSbxGitRepos, draftResearchAgentProductId, draftResearchAgentRepositoryId, draftSuggestGoal, draftAnswerFromContext, draftPostTodos, draftPlanTracking, draftAutoGoal, draftPlanMode, draftOptimizations, draftPlanModePrompt, draftMaxDelegations, draftVerifyResponses, draftCitationReflection, draftAutoToolCitations, draftVerifyResponseCriteria, draftOutputFormatEnabled, draftOutputType, draftOutputSchema, draftOutputTemplate, draftOutputRequireTools, skillTriggers, config, savingConfig, dirty, userId, showSnackbar, takeAgent]);
 
   const persistToolsConfig = useCallback(async (nextTools: AgentToolSelection): Promise<Agent> => {
     if (!agent) throw new Error("Agent not loaded");
@@ -790,10 +804,10 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
       delete nextConfig.tools;
     }
     const updated = await updateAgent(agent.slug, { config: nextConfig });
-    setAgent(updated);
+    takeAgent(updated);
     setDraftTools(extractToolsFromConfig(updated.config));
     return updated;
-  }, [agent]);
+  }, [agent, takeAgent]);
 
   const addCallableAgentSlug = useCallback((slugToAdd: string): AgentToolSelection => {
     const set = new Set(draftTools.callableAgents);
@@ -1205,7 +1219,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
             permissions={permissions}
             activeTab={activeTab}
             onTabChange={setActiveTab}
-            onAgentUpdated={setAgent}
+            onAgentUpdated={takeAgent}
             scheduledJobs={scheduledJobs}
             onJobsChange={handleJobsChange}
             agentStats={agentStats}
