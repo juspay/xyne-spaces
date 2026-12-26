@@ -1,8 +1,12 @@
 import { logger, Event as LogEvent } from '../../../utils/logger';
 import { v4 as uuidv4 } from 'uuid';
 import { sanitizeDiagramSvg } from '../diagramSvg';
+import { oneAtATime } from '../oneAtATime';
 import { mermaidFrame } from './mermaidFrame';
 import { loadMermaidDiagram, saveMermaidDiagram } from '../../../machines/xyneAIMachine';
+
+// Mermaid has one theme for all it draws, so a diagram is drawn before the next one sets it.
+const runExclusive = oneAtATime();
 
 /**
  * Sanitize a mermaid-rendered SVG before it is injected via dangerouslySetInnerHTML.
@@ -77,7 +81,10 @@ export const renderMermaidDiagram = async ({
 
   // Theme is part of the render identity; switching themes must replace the
   // SVG even when the diagram source is unchanged.
-  if (lastRenderedChart === `${isDark ? 'dark' : 'light'}:${chart}`) return;
+  if (lastRenderedChart === `${isDark ? 'dark' : 'light'}:${chart}`) {
+    onError('');
+    return;
+  }
 
   // Validate Mermaid syntax
   const hasValidSyntax = isValidMermaidSyntax(chart);
@@ -115,30 +122,29 @@ export const renderMermaidDiagram = async ({
   try {
     const { mermaid, fontFor } = await mermaidFrame();
     await fontFor(chart);
-    mermaid.initialize({
-      startOnLoad: false,
-      theme: isDark ? 'dark' : 'default',
-      // Not 'loose': under it Mermaid leaves scripts and handlers in label HTML.
-      securityLevel: 'antiscript',
-      // Mermaid's own list of what a chart can't set, and arrowheads by address: those would not draw.
-      secure: [
-        'secure',
-        'securityLevel',
-        'startOnLoad',
-        'maxTextSize',
-        'suppressErrorRendering',
-        'maxEdges',
-        'arrowMarkerAbsolute',
-      ],
-      fontFamily: 'Inter, sans-serif',
-      // A diagram that can't be drawn is reported below, not drawn as an error picture.
-      suppressErrorRendering: true,
+    const { svg: renderedSvg } = await runExclusive(() => {
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: isDark ? 'dark' : 'default',
+        // Not 'loose': under it Mermaid leaves scripts and handlers in label HTML.
+        securityLevel: 'antiscript',
+        // Mermaid's own list of what a chart can't set, and arrowheads by address: those would not draw.
+        secure: [
+          'secure',
+          'securityLevel',
+          'startOnLoad',
+          'maxTextSize',
+          'suppressErrorRendering',
+          'maxEdges',
+          'arrowMarkerAbsolute',
+        ],
+        fontFamily: 'Inter, sans-serif',
+        // A diagram that can't be drawn is reported below, not drawn as an error picture.
+        suppressErrorRendering: true,
+      });
+      return mermaid.render(generateMermaidId(), chart);
     });
-    // Generate unique ID for each diagram
-    const id = generateMermaidId();
-
-    // Render the diagram, then sanitize before it is injected / cached.
-    const { svg: renderedSvg } = await mermaid.render(id, chart);
+    // Sanitize before it is injected / cached.
     const safeSvg = sanitizeMermaidSvg(renderedSvg);
     onSuccess(safeSvg, chart);
     onError('');

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { AgentDraftProps } from '@xyne/shared';
 import type { AgentToolboxSelection, ToolboxSelection } from '@/services/claw/clawToolsTypes';
-import { useFlow } from '../../FlowContext';
+import { useFlow, useFlowDraftScope } from '../../FlowContext';
 import { visibleText } from '../../../../../../../packages/xyne-claw-shared/src/flow/job-approval';
 
 export const EDITS_STATE_KEY = 'agent-edits';
@@ -151,7 +151,9 @@ function withoutIds(selection: AgentToolboxSelection, ids: string[]): AgentToolb
 export function useDraftAgentEditor(props: AgentDraftProps, componentId: string): DraftAgentEditor {
   const { state, updateFieldValue } = useFlow();
   const pending = props.phase === 'pending';
-  const editable = pending && !state.submitting && props.toolSelection !== undefined;
+  // In the agent builder the form is the editor: its values are what a card there creates.
+  const inBuilder = useFlowDraftScope() !== null;
+  const editable = pending && !state.submitting && !inBuilder && props.toolSelection !== undefined;
 
   const [selection, setSelection] = useState<AgentToolboxSelection>(() =>
     selectionFromProps(props),

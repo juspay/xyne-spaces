@@ -16,7 +16,7 @@ export { chunkPlainText, cleanTicketDescriptionHtml } from './indexing/ticketTex
 export * from './utils/appCommandMessage.js';
 export * from './utils/callInvitationIcs.js';
 export * from './utils/slack/index.js';
-export { markdownWithoutCards, sanitizeMarkdownContent, sanitizeMessageContent } from './utils/sanitize.js';
+export { textWithoutCards, sanitizeMarkdownContent, sanitizeMessageContent } from './utils/sanitize.js';
 export * from './utils/callSummary.js';
 export { escapeHtmlAttribute, upsertManagedDescription } from './utils/calendarDescription.js';
 export { linkPreviewDomainName, linkPreviewFromHtml } from './utils/linkPreviewPage.js';

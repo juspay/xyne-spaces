@@ -582,8 +582,8 @@ export class ConversationService {
               isSent: true,
               nudgeCount: 0,
             })
-          : // Sealed content: the snapshot is composed from it (markdown sealed content is
-            // stored as given: its sanitizing belongs to the caller's compose, e.g. markdownContent).
+          : // Sealed content: the snapshot is composed from it as it is stored
+            // (prepareSealedContent).
             await composeInitialMessageMd({
               messageId,
               conversationId,

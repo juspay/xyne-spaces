@@ -8,6 +8,8 @@ import {
   flowFallbackLabel,
   flowVisibleText,
 } from '../dist/utils/flowCardLabel.js';
+import { runComposeTemplate } from '../dist/compose.js';
+import { cleanEmailBodyHtml, cleanEmailBodyText } from '../dist/utils/deskEmail.js';
 import { sanitizeMarkdownContent, sanitizeMessageContent } from '../dist/utils/sanitize.js';
 
 const card = (type, props, extra = {}) => ({
@@ -211,4 +213,18 @@ test('a card is kept in message content and is plain text in markdown', () => {
   assert.match(nested, /^<span title="[^"]*data-flow&#45;json='x'[^"]*">data-flow-json<\/span>$/);
   const code = 'Use `data-flow-json="x"` in text';
   assert.equal(sanitizeMarkdownContent(code), code);
+});
+
+test('message text and email bodies carry no card', async () => {
+  const text = `<div data-flow-json="{}">x</div>`;
+  const post = { blocks: null, attachments: null, mentions: { users: {}, groups: {}, channels: {} }, emojis: [], text };
+  for (const style of ['apps', 'slack']) {
+    for (const mrkdwn of [true, false]) {
+      const inputs = { ...post, style, mrkdwn, handles: {}, idMaps: { users: {}, groups: {} }, screenId: 's' };
+      assert.doesNotMatch(await runComposeTemplate('botMessageContent', inputs), /data-flow-json/);
+    }
+  }
+  assert.equal(cleanEmailBodyHtml(text), '<div>x</div>');
+  assert.equal(cleanEmailBodyText(text), '<div>x</div>');
+  assert.equal(cleanEmailBodyHtml('<p style="color:red">a &lt; b</p>'), '<p style="color:red">a &lt; b</p>');
 });

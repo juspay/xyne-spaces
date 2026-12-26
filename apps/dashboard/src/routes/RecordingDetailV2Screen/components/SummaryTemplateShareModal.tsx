@@ -178,6 +178,7 @@ export function SummaryTemplateShareModal({
               onClick={() => void handlePublication(isAdmin ? 'publish' : 'request')}
               data-track-category='SummaryTemplates'
               data-track-name={isAdmin ? 'PublishTemplateDirectly' : 'RequestTemplatePublication'}
+              data-person-only={isAdmin || undefined}
             >
               {isAdmin ? 'Make public' : 'Send to admin for review'}
             </Button>

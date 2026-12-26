@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { ChannelRole, ChannelAddUserPolicy, ChannelScopeType } from '@xyne/shared';
 import { derive, joinTextTemplate, storedMessageContentTemplate, type UnreadableString } from '@xyne/spec';
-import { markdownWithoutCards } from '@xyne/transform';
+import { textWithoutCards } from '@xyne/transform';
 import { db } from '@/database/client';
 import { readRowFacts } from '@/database/readFacts';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
@@ -201,7 +201,7 @@ async function convertTranscriptToMarkdown(
 
   let markdown: string | UnreadableString;
   if (parts.every((part) => typeof part === 'string')) {
-    markdown = markdownWithoutCards(parts.join(''));
+    markdown = textWithoutCards(parts.join(''));
   } else {
     const built = await composeSafe({ template: joinTextTemplate, inputs: { parts } }, { workspaceId });
     if (built.unchanged) throw new Error('share transcript: compose returned unchanged without a current value');

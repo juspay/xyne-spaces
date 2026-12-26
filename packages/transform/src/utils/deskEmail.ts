@@ -2,6 +2,7 @@
 // plaintext, now run here as facts (extract.ts) and compose templates (compose.ts).
 import type { SubjectPriority, TelephonyCallState } from '@xyne/spec';
 import DOMPurify from 'isomorphic-dompurify';
+import { textWithoutCards } from './sanitize.js';
 
 /** Leading `Re:` / `Fwd:` / `Fw:` (repeated, any case), as emailService's SUBJECT_PREFIX_REGEX. */
 export const SUBJECT_PREFIX_REGEX = /^(\s*(re|fwd|fw)\s*:\s*)+/i;
@@ -224,7 +225,7 @@ export function deskEmailTagContext(input: {
 
 export function sanitizeEmailBodyHtml(html: string): string {
   if (!html) return '';
-  return DOMPurify.sanitize(html);
+  return textWithoutCards(DOMPurify.sanitize(html));
 }
 
 /**
@@ -310,5 +311,5 @@ export function cleanEmailBodyText(text: string): string {
     cleanLines.push(lines[i]);
   }
 
-  return cleanLines.join('\n').trimEnd().replace(/\n+/g, '<br>');
+  return textWithoutCards(cleanLines.join('\n').trimEnd().replace(/\n+/g, '<br>'));
 }

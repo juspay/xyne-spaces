@@ -22,8 +22,8 @@ export function sanitizeMarkdownContent(content: string): string {
   return clean.replace(TAG_WITH_ATTRIBUTES, tag => tag.replace(/(data-flow)-(json)/gi, '$1&#45;$2'));
 }
 
-/** Markdown stored as it was written, except that a text naming a Flow card is sanitized. */
-export function markdownWithoutCards(content: string): string {
+/** Message text stored as it was written, except that one naming a Flow card is sanitized. */
+export function textWithoutCards(content: string): string {
   return content.toLowerCase().includes('data-flow-json') ? sanitizeMarkdownContent(content) : content;
 }
 

@@ -1,17 +1,9 @@
 import { logger, Event as LogEvent } from '../../../utils/logger';
+import { oneAtATime } from '../oneAtATime';
 import { sanitizeD2Svg } from './D2Block.sanitize';
 import { drawD2 } from './d2Frame';
 
-let d2Queue: Promise<unknown> = Promise.resolve();
-
-function runExclusive<T>(fn: () => Promise<T>): Promise<T> {
-  const result = d2Queue.then(fn, fn);
-  d2Queue = result.then(
-    () => undefined,
-    () => undefined,
-  );
-  return result;
-}
+const runExclusive = oneAtATime();
 
 const SVG_CACHE_VERSION = 'v6-animated';
 const svgCache = new Map<string, string>();

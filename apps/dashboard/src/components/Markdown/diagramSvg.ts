@@ -10,28 +10,32 @@ const ANIMATION_TAGS = ['animate', 'animatecolor', 'animatemotion', 'animatetran
 /** Controls, and what they open: a picture has none. */
 const CONTROL_TAGS = ['button', 'dialog', 'form', 'select', 'textarea'];
 
-/** CSS without addresses to load; embedded data and in-document references stay. */
+/** CSS without addresses to load or areas that drag the window; embedded data and in-document references stay. */
 export const withoutCssAddresses = (css: string): string =>
   css
     .replace(/[\\<]/g, '')
     .replace(/@import/gi, 'none')
+    .replace(/app-region/gi, 'none')
     .replace(/image-set\(/gi, 'none(')
     .replace(/url\(\s*(?!["']?(?:data:|#))/gi, 'none(');
 
 /** The data attributes Mermaid's styles look at; the app looks up its own elements by others. */
-const STYLED_DATA = ['data-look', 'data-color-id', 'data-id'];
+const STYLED_DATA = ['data-look', 'data-color-id'];
+
+/** What a picture is to a screen reader; the app looks up its dialogs and menus by other roles. */
+const PICTURE_ROLE = /^(?:img|graphics-document document)$/;
 
 /** The id the app gives Mermaid to draw with; its SVG refers to it. */
 const MERMAID_ID = /^mermaid-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 
 /** The diagram tools' own animations and fonts. The app's libraries name line animations the same. */
 const LINE_ANIMATION = /^(?:dash|dashdraw|edge-animation-frame)$/;
-const BOARD_ANIMATION = /^d2Transition-[\w-]+$/;
+const D2_ANIMATION = /^(?:d2Transition-[\w-]+|shapeappear)$/;
 const OWN_FONT = /^["']?d2-/;
 
 /** Whether these are a tool's own keyframes: a line's may only move its dashes. */
 const isOwnAnimation = ({ name, cssRules }: CSSKeyframesRule): boolean =>
-  BOARD_ANIMATION.test(name) ||
+  D2_ANIMATION.test(name) ||
   (LINE_ANIMATION.test(name) &&
     [...cssRules].every(frame =>
       [...(frame as CSSKeyframeRule).style].every(property => property === 'stroke-dashoffset'),
@@ -112,7 +116,7 @@ export function sanitizeDiagramSvg(svg: string, options: Config = {}): string {
   const config: Config = {
     ADD_TAGS: ['foreignobject'],
     FORBID_TAGS: [...MEDIA_TAGS, ...ANIMATION_TAGS, ...CONTROL_TAGS],
-    FORBID_ATTR: ['background', 'popover', 'for'],
+    FORBID_ATTR: ['background', 'popover', 'for', 'aria-modal'],
     ALLOW_DATA_ATTR: false,
     ADD_ATTR: ['dominant-baseline', ...STYLED_DATA],
     HTML_INTEGRATION_POINTS: { foreignobject: true },
@@ -131,7 +135,8 @@ export function sanitizeDiagramSvg(svg: string, options: Config = {}): string {
   });
   body.querySelectorAll('*').forEach(element => {
     for (const { name, value } of [...element.attributes]) {
-      if (/url|image-set|\\/i.test(value) && name !== 'href' && name !== 'xlink:href') {
+      if (name === 'role' && !PICTURE_ROLE.test(value)) element.removeAttribute(name);
+      if (/url|image-set|app-region|\\/i.test(value) && name !== 'href' && name !== 'xlink:href') {
         element.setAttribute(name, withoutCssAddresses(value));
       }
     }
