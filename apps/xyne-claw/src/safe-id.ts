@@ -22,8 +22,10 @@ export function isSafeObjectKey(key: string): boolean {
   return key.length <= 512 && !/[\\\u0000-\u001f\u007f]/.test(key) && key !== "" && !key.startsWith("/") && key.split("/").every((part) => part !== "." && part !== "..");
 }
 
-/** `<root>/<name>`, which must be a directory directly under `root`. */
+/** The folder `name` directly in `root`, as an absolute path. Throws for a name with anything but the characters of our ids. */
 export function childDir(root: string, name: string): string {
-  if (!name || name === "." || name === ".." || /[/\\\0]/.test(name)) throw new Error("not a name of a directory here");
-  return path.join(root, name);
+  const base = path.resolve(root);
+  const dir = path.resolve(base, name);
+  if (!/^[A-Za-z0-9._-]+$/.test(name) || !dir.startsWith(base + path.sep)) throw new Error("not a name of a directory here");
+  return dir;
 }

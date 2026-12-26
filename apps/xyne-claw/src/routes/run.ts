@@ -57,7 +57,7 @@ import { runDelegation } from "../subagent-followup.js";
 import { matchesDirectPick } from "../tool-resolution.js";
 import { describeFetchError } from "../run-deadline.js";
 import { SandboxUnavailableError } from "../sandbox-unavailable.js";
-import { isSafeId } from "../safe-id.js";
+import { childDir, isSafeId } from "../safe-id.js";
 import { TurnParts } from "../turn-parts.js";
 import { requireClawAuthService } from "../middleware/auth.js";
 import { transientProviderCallback } from "../transient-provider-callback.js";
@@ -1831,7 +1831,7 @@ async function processBoundTask(
       attachmentId?: string;
     }> = (recordingRefs ?? []).map((recording) => ({ ...recording }));
     if (videoBuffersByName.length > 0) {
-      recordingsDir = join(workspaceDir, ".context", "recordings", sessionId);
+      recordingsDir = childDir(join(workspaceDir, ".context", "recordings"), sessionId);
       for (const video of videoBuffersByName) {
         const requestedPath = `recordings/${sessionId}/${video.fileName}`;
         const [writtenPath] = await writeWorkspaceBinaryFiles(workspaceDir, [

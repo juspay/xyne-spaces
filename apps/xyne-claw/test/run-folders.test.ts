@@ -95,9 +95,12 @@ it("a skills scope is one directory under session-skills, for deleting too", asy
 });
 
 it("session and workspace names are one directory", () => {
-  for (const name of ["../x", "a/b", "..", ".", "", "a/../b", "/a"]) {
+  for (const name of ["../x", "a/b", "..", ".", "", "a/../b", "/a", "a\\b", "a b", "a\n", "a\0", "é"]) {
     expect(() => sessionDir(name)).toThrow();
     expect(() => workspacePath(name)).toThrow();
+  }
+  for (const name of ["chat-1_agent", "chat-1__branch__m-2_agent", "chat-1.stale-17", "a..b"]) {
+    expect(path.relative(path.join(root, "sessions"), sessionDir(name))).toBe(name);
   }
 });
 
