@@ -46,6 +46,7 @@ let browser = 0;
 let open = 0;
 const reached: { url: string | undefined; headers: IncomingHttpHeaders; body: string }[] = [];
 const playwright = createServer((request, response) => {
+  if (request.method === "GET") return void response.writeHead(200, { "content-type": "text/event-stream" }).flushHeaders();
   let body = "";
   request.on("data", (chunk) => { body += chunk; }).on("end", () => {
     reached.push({ url: request.url, headers: request.headers, body });
@@ -134,6 +135,13 @@ test("a browser tool's call goes on to the Playwright MCP server", async () => {
   assert.equal(reached.length, 1);
   const { playwrightMcp } = (await (await fetch(`http://127.0.0.1:${port}/services`, { headers: { "x-sandbox-token": token() } })).json()) as { playwrightMcp: { port: number } };
   assert.equal(playwrightMcp.port, browser);
+});
+
+test("a stream's headers come before its first event", async () => {
+  const signed = token({ port: browser, htm: "GET", htu: "/mcp" });
+  const answer = await fetch(`http://127.0.0.1:${browser}/mcp`, { headers: { "x-sandbox-token": signed }, signal: AbortSignal.timeout(3_000) });
+  assert.equal(answer.headers.get("content-type"), "text/event-stream");
+  await answer.body!.cancel();
 });
 
 test("a path may come in the body or the URL", async () => {

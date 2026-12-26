@@ -77,7 +77,7 @@ function evict(key: string): void {
 }
 
 export type SandboxPwClientResult =
-  | { ok: true; client: Client; sessionId: string }
+  | { ok: true; client: Client; session: Session }
   | { ok: false; error: string };
 
 /**
@@ -87,7 +87,6 @@ export type SandboxPwClientResult =
  */
 export async function getSandboxPwClient(
   storeKey: string,
-  routerUrl: string,
   run: Parameters<typeof getSandboxSession>[1],
 ): Promise<SandboxPwClientResult> {
   installSignalHandlersOnce();
@@ -100,7 +99,7 @@ export async function getSandboxPwClient(
   const key = cacheKey(storeKey, session.id);
   const inflight = INFLIGHT.get(key);
   if (inflight) return inflight;
-  const pending = connectSandboxPwClient(key, session, routerUrl).finally(() => INFLIGHT.delete(key));
+  const pending = connectSandboxPwClient(key, session).finally(() => INFLIGHT.delete(key));
   INFLIGHT.set(key, pending);
   return pending;
 }
@@ -111,12 +110,11 @@ const MAX_SERVICES_BYTES = 1024 * 1024;
 async function connectSandboxPwClient(
   key: string,
   session: Session,
-  routerUrl: string,
 ): Promise<SandboxPwClientResult> {
   const cached = CACHE.get(key);
   if (cached) {
     cached.lastUsedAt = Date.now();
-    return { ok: true, client: cached.client, sessionId: session.id };
+    return { ok: true, client: cached.client, session };
   }
 
   let port: number;
@@ -139,12 +137,12 @@ async function connectSandboxPwClient(
     };
   }
 
-  const transport = new StreamableHTTPClientTransport(new URL("/mcp", routerUrl), {
+  const transport = new StreamableHTTPClientTransport(new URL("/mcp", session.routerUrl), {
     // Each request is signed on its own, and goes to the router and nowhere else.
     fetch: (url, init) => {
       const headers = new Headers(init?.headers);
       for (const [name, value] of Object.entries(session.sandboxHeaders(init?.method ?? "GET", String(url), port))) headers.set(name, value);
-      return configuredFetch(String(url), { ...init, headers }, { origins: [routerUrl], stream: true, maxRedirects: 0 });
+      return configuredFetch(String(url), { ...init, headers }, { origins: [session.routerUrl], stream: true, maxRedirects: 0 });
     },
   });
   const client = new Client(
@@ -162,7 +160,7 @@ async function connectSandboxPwClient(
   }
 
   CACHE.set(key, { client, sessionId: session.id, lastUsedAt: Date.now() });
-  return { ok: true, client, sessionId: session.id };
+  return { ok: true, client, session };
 }
 
 /** Force-evict a conversation's client for one sandbox (e.g. on stale-session error). */

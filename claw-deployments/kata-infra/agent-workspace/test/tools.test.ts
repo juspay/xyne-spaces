@@ -52,6 +52,28 @@ test("a job that ended is kept until fifty newer ones have", async () => {
   assert.deepEqual(ids.map((id) => mine.has(id)), ids.map((_, i) => i > 1));
 });
 
+test("a long job that ends last can be read, and only fifty ended ones are kept", async () => {
+  const mine: typeof jobs = new Map();
+  const marker = path.join(root, "go-on");
+  const long = startJob(`until [ -e '${marker}' ]; do sleep 0.02; done`, mine);
+  const short = Array.from({ length: 60 }, () => startJob("true", mine));
+  const running = () => [...mine.values()].filter((job) => !job.done).length;
+  while (running() > 1) await new Promise((r) => setTimeout(r, 5));
+  const kept = mine.size;
+  writeFileSync(marker, "");
+  while (running() > 0) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual([kept, mine.size], [51, 50]);
+  assert.equal(mine.get(long)?.exitCode, 0);
+  startJob("true", mine);
+  assert.ok(mine.has(long) && short.some((id) => mine.has(id)));
+});
+
+test("a command that can't be started leaves no job", () => {
+  const mine: typeof jobs = new Map();
+  assert.throws(() => startJob("echo \0", mine));
+  assert.equal(mine.size, 0);
+});
+
 test("only so many jobs run at once", async () => {
   const mine: typeof jobs = new Map();
   for (let i = 0; i < 100; i++) mine.set(String(i), { done: false, stdout: "", stderr: "", exitCode: null, truncated: false });

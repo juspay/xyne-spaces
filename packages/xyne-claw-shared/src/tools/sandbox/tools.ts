@@ -2520,26 +2520,33 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // (or its default). Idempotent: if the branch is already current,
       // git fetch + checkout -B is a no-op on the worktree. Failures are
       // logged but don't abort setup — the image's baked default branch
-      // is still usable.
+      // is still usable. A repo with nothing checked out yet gets the time
+      // of a clone, and the answer's note says when it isn't there after it.
       const checkoutAuxBranches = async (session: Session): Promise<string[]> => {
         const notes: string[] = [];
         if (!config.auxRepos?.length) return notes;
         for (const aux of config.auxRepos) {
           const branch = auxBranches[aux.name] ?? aux.defaultBranch;
+          let empty = false;
+          let problem = "";
           try {
             log.push(`Aux ${aux.name}: fetching ${branch}...`);
             const jobId = await session.commands.runDetached(
+              `git -C ${aux.workDir} rev-parse -q --verify HEAD >/dev/null 2>&1 || echo empty; ` +
               checkoutAgainCommand(aux.workDir, branch, branch, aux.defaultBranch),
             );
-            const deadline = Date.now() + 60_000;
+            const started = Date.now();
+            const waitMs = () => (empty ? config.cloneTimeoutMs ?? 5 * 60_000 : 60_000);
             let done = false;
-            while (Date.now() < deadline) {
+            while (Date.now() - started < waitMs()) {
               await new Promise((r) => setTimeout(r, 2_000));
               const status = await session.commands.pollJob(jobId);
+              empty = /^empty$/m.test(status.stdout ?? "");
               if (status.done) {
                 done = true;
                 if (status.exitCode !== null && status.exitCode !== 0) {
-                  log.push(`Aux ${aux.name}: WARN ${branch} checkout failed (exit ${status.exitCode}); leaving on baked default.`);
+                  if (empty) problem = `fetching ${branch} failed (exit ${status.exitCode})`;
+                  else log.push(`Aux ${aux.name}: WARN ${branch} checkout failed (exit ${status.exitCode}); leaving on baked default.`);
                 } else {
                   log.push(`Aux ${aux.name}: on ${branch}`);
                   const said = checkoutNotes(status.stdout, aux.workDir);
@@ -2549,9 +2556,16 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
                 break;
               }
             }
-            if (!done) log.push(`Aux ${aux.name}: checkout still running after 60s; continuing.`);
+            if (!done && empty) problem = `fetching ${branch} is still running after ${Math.round(waitMs() / 1000)}s`;
+            else if (!done) log.push(`Aux ${aux.name}: checkout still running after 60s; continuing.`);
           } catch (err) {
-            log.push(`Aux ${aux.name}: WARN error — ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
+            const said = redactSecrets(err instanceof Error ? err.message : String(err));
+            if (empty) problem = said;
+            else log.push(`Aux ${aux.name}: WARN error — ${said}`);
+          }
+          if (problem) {
+            log.push(`Aux ${aux.name}: WARN not in the sandbox: ${problem}.`);
+            notes.push(`Repository ${aux.name} is not in this sandbox: ${aux.workDir} has no files, because ${problem}. Call this tool again to retry, or work without it.`);
           }
         }
         return notes;
@@ -2940,7 +2954,8 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // prebake clones these alongside the primary; here we just refresh
       // them to the agent's requested branch. No-op when config has no
       // auxRepos (xyne-spaces and any other single-repo template).
-      await checkoutAuxBranches(session);
+      const auxNotes = await checkoutAuxBranches(session);
+      if (auxNotes.length > 0) lost = { note: [lost.note, ...auxNotes].filter(Boolean).join(" ") };
 
       // Author every commit as the human who triggered this run, with
       // Xyne Spaces as committer. Runs across primary + aux workdirs.

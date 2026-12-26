@@ -95,6 +95,7 @@ export function browserServer(port: number, playwrightPort: number): Server {
     const onward = httpRequest({ host: "127.0.0.1", port: playwrightPort, method: request.method, path: request.url, headers: { ...headers, host: `127.0.0.1:${playwrightPort}` }, agent: false });
     onward.on("response", (answer) => {
       response.writeHead(answer.statusCode!, answer.headers);
+      response.flushHeaders(); // a stream's first event may come much later
       pipeline(answer, response, () => undefined);
     });
     onward.on("error", () => (response.headersSent ? response.destroy() : response.writeHead(502).end()));

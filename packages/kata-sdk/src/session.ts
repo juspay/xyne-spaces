@@ -39,7 +39,7 @@ export class Session {
   readonly commands: CommandsModule;
   readonly files: FilesystemModule;
 
-  private readonly routerUrl: string;
+  readonly routerUrl: string;
   private readonly k8sClient: CustomObjectsApi;
   private readonly signCall: SandboxCallSigner | undefined;
   private destroyed = false;
@@ -164,7 +164,7 @@ export class Session {
   }
 
   /** The sandbox is in use until the function returned is called; its idle time counts from then. */
-  private callStarted(): () => void {
+  callStarted(): () => void {
     this.openCalls += 1;
     this.resetIdleTimer();
     this.markUsed();

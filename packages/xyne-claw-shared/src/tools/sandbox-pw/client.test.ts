@@ -30,6 +30,7 @@ const sandbox = (services: unknown) => {
   let calls = 0;
   mocks.session = {
     id: "box-1",
+    routerUrl: "https://router:8443",
     sandboxHeaders: (method: string, url: string, port: number) => ({ "X-Request": `${method} ${url}`, "X-Sandbox-Port": String(port), "X-Sandbox-Token": `t${++calls}` }),
     requestJson: async (path: string, _init: RequestInit, maxBytes: number) => {
       expect([path, maxBytes]).toEqual(["/services", 1024 * 1024]);
@@ -37,7 +38,7 @@ const sandbox = (services: unknown) => {
     },
   };
 };
-const get = () => getSandboxPwClient("key", "http://router:8080", {});
+const get = () => getSandboxPwClient("key", {});
 
 afterEach(() => { evictSandboxPwClient("key", "box-1"); mocks.sent.mockClear(); mocks.connects = 0; });
 
@@ -47,14 +48,14 @@ it("calls the sandbox's browser server through the router, each request signed o
   expect((await get()).ok).toBe(true);
   expect((await get()).ok).toBe(true);
   expect(mocks.connects).toBe(1);
-  await mocks.fetch!("http://router:8080/mcp", { method: "POST" });
+  await mocks.fetch!("https://router:8443/mcp", { method: "POST" });
 
   const headers = mocks.sent.mock.calls.map(([, init]) => init.headers as Headers);
-  expect(mocks.sent.mock.calls[0]![0]).toBe("http://router:8080/mcp");
-  expect(mocks.sent.mock.calls[0]![2]).toMatchObject({ origins: ["http://router:8080"], maxRedirects: 0 });
+  expect(mocks.sent.mock.calls[0]![0]).toBe("https://router:8443/mcp");
+  expect(mocks.sent.mock.calls[0]![2]).toMatchObject({ origins: ["https://router:8443"], maxRedirects: 0 });
   expect(headers.map((h) => h.get("X-Sandbox-Token"))).toEqual(["t1", "t2"]);
   expect(headers[0]!.get("X-Sandbox-Port")).toBe("8931");
-  expect(headers[1]!.get("X-Request")).toBe("POST http://router:8080/mcp");
+  expect(headers[1]!.get("X-Request")).toBe("POST https://router:8443/mcp");
   expect(headers[0]!.get("accept")).toBe("application/json");
 });
 

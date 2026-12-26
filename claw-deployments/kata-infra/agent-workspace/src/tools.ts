@@ -58,13 +58,21 @@ export const jobs = new Map<string, Job>();
 const sealedJobs = new Map<string, Job>();
 
 export function startJob(command: string, jobs: Map<string, Job>): string {
-  const ended = [...jobs].filter(([, job]) => job.done).map(([id]) => id);
-  if (jobs.size - ended.length >= MAX_RUNNING_JOBS) throw new Error(`${MAX_RUNNING_JOBS} background jobs are running, the most there can be. End one first.`);
-  for (const id of ended.slice(0, Math.max(0, ended.length - MAX_ENDED_JOBS + 1))) jobs.delete(id);
+  if ([...jobs.values()].filter((job) => !job.done).length >= MAX_RUNNING_JOBS) throw new Error(`${MAX_RUNNING_JOBS} background jobs are running, the most there can be. End one first.`);
   const jobId = randomBytes(8).toString("hex");
   const job: Job = { done: false, stdout: "", stderr: "", exitCode: null, truncated: false };
-  jobs.set(jobId, job);
   const child = spawn("/bin/bash", ["-c", command], { cwd: WORKSPACE_ROOT, stdio: ["ignore", "pipe", "pipe"] });
+  jobs.set(jobId, job);
+  const end = (exitCode: number) => {
+    if (job.done) return;
+    job.exitCode = exitCode;
+    job.done = true;
+    // Moved to the end of the map: the ended jobs in it are in the order they ended.
+    jobs.delete(jobId);
+    jobs.set(jobId, job);
+    const ended = [...jobs].filter(([, { done }]) => done);
+    for (const [id] of ended.slice(0, -MAX_ENDED_JOBS)) jobs.delete(id);
+  };
   for (const name of ["stdout", "stderr"] as const) {
     child[name].setEncoding("utf8").on("data", (chunk: string) => {
       const all = job[name] + chunk;
@@ -79,13 +87,9 @@ export function startJob(command: string, jobs: Map<string, Job>): string {
   }
   child.on("error", (err) => {
     job.stderr += err.message;
-    job.exitCode = 1;
-    job.done = true;
+    end(1);
   });
-  child.on("close", (code) => {
-    job.exitCode = code ?? 1;
-    job.done = true;
-  });
+  child.on("close", (code) => end(code ?? 1));
   return jobId;
 }
 
