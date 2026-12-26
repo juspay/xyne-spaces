@@ -11,6 +11,9 @@ const m = vi.hoisted(() => ({
   processor: undefined as undefined | ((job: unknown, token?: string) => Promise<void>),
   started: { ok: true, sessionId: "started" } as Record<string, unknown>,
   cancelled: [] as string[],
+  starts: 0,
+  failedRows: 0,
+  failAdds: 0,
   duringStart: undefined as undefined | (() => Promise<void>),
 }));
 
@@ -18,6 +21,7 @@ vi.mock("bullmq", () => ({
   DelayedError: class DelayedError extends Error {},
   Queue: class {
     async add(_name: string, data: Record<string, unknown>, opts: { delay: number; jobId: string }) {
+      if (m.failAdds > 0) { m.failAdds--; throw new Error("redis away"); }
       if (!m.jobs.has(opts.jobId)) m.jobs.set(opts.jobId, { id: opts.jobId, data, delay: opts.delay, active: false });
       return {};
     }
@@ -49,10 +53,10 @@ const waiting = vi.hoisted(() => ({ yes: false }));
 vi.mock("./run-execution-queue.js", () => ({ isRunWaitingInQueue: async () => waiting.yes }));
 vi.mock("../services/storageService.js", () => ({ gcsService: { getFileBuffer: async () => { throw new Error("404"); } } }));
 vi.mock("../lib/run-control.js", () => ({
-  runFor: async () => (await m.duringStart?.(), m.started),
+  runFor: async () => (m.starts++, await m.duringStart?.(), m.started),
   cancelRun: async (id: string) => (m.cancelled.push(id), { status: 200, body: {} }),
 }));
-vi.mock("../repositories/index.js", () => ({ agentRunRepository: { startRetry: async () => null, failIfRunning: async () => 0 } }));
+vi.mock("../repositories/index.js", () => ({ agentRunRepository: { startRetry: async () => true, setTask: async () => undefined, failIfRunning: async () => ++m.failedRows } }));
 
 const { cancelRunRecovery, handleRunCompletion, initRunRecoveryWorker, touchRunRecovery } = await import("./run-recovery-worker.js");
 initRunRecoveryWorker();
@@ -98,6 +102,7 @@ beforeEach(() => {
   m.jobs.clear();
   waiting.yes = false;
   m.cancelled.length = 0;
+  m.starts = m.failedRows = m.failAdds = 0;
   m.duringStart = undefined;
   m.started = { ok: true, sessionId: "started" };
 });
@@ -196,6 +201,65 @@ describe("a retry that could not start", () => {
     expect(m.jobs.size).toBe(0);
     expect(m.cancelled).toEqual(cancelled);
     expect(state()).toMatchObject({ status: "exhausted" });
+  });
+
+  it("stops when the silent run reports again after a start was refused", async () => {
+    keep({ lastHeartbeatAt: 0, retryScheduled: true, retryForSilence: true });
+    wait(DISPATCH, { ...dispatch, retriesUsed: 0 });
+    m.started = { ok: false, status: 503, error: "start refused" };
+    await run(DISPATCH);
+    await touchRunRecovery("root-1");
+    await run(DISPATCH);
+    expect(m.starts).toBe(1);
+    expect([...m.jobs.keys()]).toEqual([WATCHDOG]);
+  });
+
+  it("does not give up a silent run that reports again while its last retry is refused", async () => {
+    keep({ lastHeartbeatAt: 0, retryScheduled: true, retryForSilence: true, retriesUsed: 2 });
+    wait(DISPATCH, { ...dispatch, retriesUsed: 2 });
+    m.started = { ok: false, status: 503, error: "start refused" };
+    m.duringStart = () => touchRunRecovery("root-1");
+    await run(DISPATCH);
+    expect(state()).toMatchObject({ status: "running", activeSessionId: "root-1" });
+    expect([...m.jobs.keys()]).toEqual([WATCHDOG]);
+  });
+
+  it("goes on while a silent run stays silent and its conversation is held", async () => {
+    keep({ lastHeartbeatAt: 0, retryScheduled: true, retryForSilence: true, sessionContext: { responseMode: "approval" } });
+    wait(DISPATCH, { ...dispatch, retriesUsed: 0 });
+    m.started = { ok: false, status: 409, error: "session_locked" };
+    await run(DISPATCH);
+    await run(DISPATCH);
+    expect(m.starts).toBe(2);
+    expect([...m.jobs.keys()]).toEqual([DISPATCH]);
+  });
+
+  it("only adds the watchdog again when that failed after the start", async () => {
+    keep({ retryScheduled: true });
+    wait(DISPATCH, { ...dispatch, retriesUsed: 0 });
+    m.failAdds = 1;
+    await run(DISPATCH);
+    expect([m.starts, m.failedRows]).toEqual([1, 0]);
+    expect([...m.jobs.keys()]).toEqual(["recovery-watchdog-root-1-started"]);
+  });
+
+  it("starts once when its job comes a second time", async () => {
+    keep({ retryScheduled: true });
+    wait(DISPATCH, { ...dispatch, retriesUsed: 0 });
+    await run(DISPATCH);
+    wait(DISPATCH, { ...dispatch, retriesUsed: 0 });
+    await run(DISPATCH);
+    expect(m.starts).toBe(1);
+    expect([...m.jobs.keys()]).toEqual(["recovery-watchdog-root-1-started"]);
+  });
+
+  it("is made after all when its job comes again and the first time never got to the start", async () => {
+    keep({ lastHeartbeatAt: 0, retriesUsed: 1 });
+    wait(DISPATCH, { ...dispatch, retriesUsed: 0 });
+    await run(DISPATCH);
+    await run(WATCHDOG);
+    await run(DISPATCH);
+    expect(m.starts).toBe(1);
   });
 
   it("waits for the run that holds the thread", async () => {
