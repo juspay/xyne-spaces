@@ -1020,25 +1020,23 @@ export async function checkReplyFormatAnywhere(text: string, limits: ResultSecti
 const MatchReply = z.object({ counts: z.array(z.number()) });
 
 /**
- * How often each of claw's `patterns` occurs in `text`, an answer that holds reference
- * markers: the data plane counts them over the text the markers stand for (`match`), so claw
- * learns counts, never the text. Patterns are Rust regexes (data plane ops.rs; `(?m)` for line
- * anchors, `(?i)` for case). Null when the count can't be made (no run, or the call failed).
+ * How often each pattern of the named `check` occurs in `text`, an answer that holds reference
+ * markers: the data plane holds the patterns (its ops.rs `named_check`) and counts them over the
+ * text the markers stand for, so claw learns counts, never the text. `checkpoint-headings`: a count
+ * per heading of a compaction summary; `citations`: one, of the inline tokens. Null when the count
+ * can't be made (no run, or the call failed).
  */
-export async function matchCounts(text: string, patterns: string[]): Promise<number[] | null> {
+export async function matchCounts(text: string, check: "checkpoint-headings" | "citations"): Promise<number[] | null> {
   const run = currentDataPlaneRun();
   if (!run) return null;
   try {
     const ref = refOf(text) ?? (await putTexts(run, [text]))[0]!.ref;
-    return (await op(run, "/v1/match", { ref, patterns }, MatchReply)).counts;
+    return (await op(run, "/v1/match", { ref, check }, MatchReply)).counts;
   } catch (err) {
     log.warn(`[data-plane] match failed: ${errorText(err)}`);
     return null;
   }
 }
-
-/** How claw wants one argument of a leaked tool call back (data plane ops.rs `extract`). */
-export type ExtractField = { readonly choices: readonly string[] } | { readonly pattern: string } | { readonly maxChars: number };
 
 const ExtractReply = z.object({
   found: z.boolean(),
@@ -1047,16 +1045,16 @@ const ExtractReply = z.object({
 
 /**
  * The arguments of a `tool` call the model wrote into `text` (reference markers of its own
- * reply) instead of making it: each in the clear when it is one of its `choices` or matches its
- * `pattern`, else as a marker for a new reference (`maxChars`); claw never sees the text. Null
+ * reply) instead of making it, as the data plane's list for that tool says (its ops.rs
+ * `named_fields`): closed sets and ids in the clear, the words as markers for new references. Null
  * when there is no such call, or it can't be read (no run, the text isn't the model's).
  */
-export async function extractToolCall(text: string, tool: string, fields: Readonly<Record<string, ExtractField>>): Promise<Record<string, string> | null> {
+export async function extractToolCall(text: string, tool: string): Promise<Record<string, string> | null> {
   const run = currentDataPlaneRun();
   const refs = collectRefMarkers(text);
   if (!run || refs.length === 0) return null;
   try {
-    const reply = await op(run, "/v1/extract", { refs: refs.slice(0, 16), tool, fields }, ExtractReply);
+    const reply = await op(run, "/v1/extract", { refs: refs.slice(0, 16), tool }, ExtractReply);
     if (!reply.found) return null;
     return Object.fromEntries(Object.entries(reply.fields).map(([k, v]) => [k, "value" in v ? v.value : v.marker]));
   } catch (err) {
@@ -1201,8 +1199,9 @@ export function readFileLines(run: DataPlaneRun, file: string, offset?: number, 
 }
 
 /**
- * claw's pattern over saved results: by name (`label` names each in the output, like a path),
- * or "all" of this conversation's, which the data plane lists itself.
+ * The model's pattern (as its reference: saved-result-tools.ts) over saved results: by name
+ * (`label` names each in the output, like a path), or "all" of this conversation's, which the data
+ * plane lists itself.
  */
 export function grepFiles(
   run: DataPlaneRun,
