@@ -1054,8 +1054,10 @@ export async function branchSession(
       // A run that holds the source may not have taken its cleared transcripts out yet.
       const clearedAt = await gcsSessionClearedAt(sourceConversationId);
       if (clearedAt === null) throw new Error("can't tell whether the source was cleared");
+      // Asked of the source's files: a copy's change time is new.
+      const cleared = (await listSessionFiles(sourceDir)).filter((f) => fromBeforeClear(f.path, f.mtimeMs, clearedAt));
       await cp(sourceDir, staging, { recursive: true });
-      await dropClearedFiles(staging, clearedAt);
+      for (const f of cleared) await rm(path.join(staging, f.path), { force: true });
       // Named as new: the target may have been cleared after the source's transcript was created.
       const transcript = await currentTranscript(sourceDir);
       if (transcript) await rename(path.join(staging, path.basename(transcript)), newTranscriptPath(staging, randomUUID()));

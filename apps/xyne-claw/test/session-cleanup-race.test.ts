@@ -202,6 +202,16 @@ describe("a cleared session", () => {
     expect(await store.dropClearedCopy("conv-held")).toBe(true);
   });
 
+  it("gives a clone only its files from after the clear", async () => {
+    mark("conv-kept", HOUR);
+    write("conv-kept", "old", 2 * HOUR, "old-result.txt");
+    write("conv-kept", "new", 0, "new-result.txt");
+    store.markSessionActive("conv-kept"); // a run holds it: its old files are still there
+    expect(await store.branchSession("conv-kept", "conv-kept-clone", "full")).toBe("created");
+    store.markSessionIdle("conv-kept");
+    expect(readdirSync(store.sessionDir("conv-kept-clone"))).toEqual(["new-result.txt"]);
+  });
+
   it("isn't used again however late a copy of it was written or uploaded", async () => {
     // Uploaded by a sweep, a checkpoint or a shutdown that ended after the clear.
     mark("conv-late-up", HOUR);
