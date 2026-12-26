@@ -21,7 +21,7 @@ vi.mock("../acl/identity.js", () => ({
   userPrincipal: async (userId: string) => ({ kind: "user", userId, ids: [userId], orgId: "org-1" }),
 }));
 vi.mock("../acl/policies/conversation.js", () => ({ claimAtCreation: m.claim, ownerOf: (p: { userId: string; ids: string[]; orgId: string; agentSlug?: string }) => ({ userId: p.userId, ids: p.ids, orgId: p.orgId, agentSlug: p.agentSlug }) }));
-vi.mock("./start-run.js", () => ({ startRun: m.startRun, prepareRun: m.prepareRun, persistRunStart: m.persistRunStart }));
+vi.mock("./start-run.js", () => ({ startRun: m.startRun, prepareRun: m.prepareRun, persistRunStart: m.persistRunStart, recordCallback: async () => {} }));
 vi.mock("./claw-fetch.js", () => ({ fetchClawRunWithRetry: m.fetchClawRunWithRetry }));
 vi.mock("./safe-fetch.js", () => ({ internalFetch: m.internalFetch }));
 vi.mock("./service-assertion.js", () => ({ serviceAuthHeaders: () => ({ "x-service-assertion": "a" }) }));

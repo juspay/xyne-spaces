@@ -118,6 +118,7 @@ vi.mock("../repositories/index.js", () => ({
       state.order.push("run-row-written");
       return {};
     }),
+    takeResult: vi.fn(async () => true),
     finalize: vi.fn(async () => ({})),
     findBySessionId: vi.fn(async () => null),
     appendToolInvocation: vi.fn(async () => ({})),
@@ -648,6 +649,17 @@ describe("run/stream local harness", () => {
     const callbackUrl = new URL(String(state.dispatchArgs[0]!["callbackUrl"]));
     const streamId = callbackUrl.pathname.split("/").filter(Boolean).slice(-2)[0]!;
 
+    // A copy of a result that was already taken is not stored or shown.
+    const { agentRunRepository } = await import("../repositories/index.js");
+    vi.mocked(agentRunRepository.takeResult).mockClear().mockResolvedValueOnce(false);
+    vi.mocked(chatMessageRepository.update).mockClear();
+    vi.mocked(chatMessageRepository.create).mockClear();
+    handle(runStreamInternalRouter, makeRequest({ status: "completed", result: "a copy", sessionId: "harness-session", userId: "user-1" }, `/${streamId}/callback`), makeResponse().res);
+    await vi.waitFor(() => expect(agentRunRepository.takeResult).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(chatMessageRepository.update).not.toHaveBeenCalled();
+    expect(chatMessageRepository.create).not.toHaveBeenCalled();
+
     const cbRes = makeResponse();
     const cbReq = makeRequest(
       {
@@ -668,7 +680,8 @@ describe("run/stream local harness", () => {
     expect(done.data["content"]).toContain("answer from your laptop");
     expect(done.data["status"]).toBe("completed");
     expect(done.data["clawRunOrigin"]).toMatchObject({ kind: "local-harness", label: "Ann's Codex CLI" });
-    expect(chatMessageRepository.update).toHaveBeenCalled();
+    expect(chatMessageRepository.create).toHaveBeenCalledTimes(1);
+    expect(chatMessageRepository.create).toHaveBeenCalledWith(expect.objectContaining({ role: "assistant", content: "answer from your laptop", status: "completed" }));
   });
 });
 

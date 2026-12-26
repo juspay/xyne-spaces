@@ -205,6 +205,9 @@ function enqueueToolInvocation(sessionId: string, invocation: unknown): Promise<
 /** Inclusive window for time-series padding. `null` = all time (unbounded left). */
 export type TimeWindow = { start: Date; end: Date } | null;
 
+/** A result is stored within seconds of being taken: after this its pod is gone. */
+const RETAKE_RESULT_MS = 10 * 60_000;
+
 export interface StartRunInput {
   sessionId: string;
   userId: string;
@@ -228,6 +231,7 @@ export interface StartRunInput {
   rootSessionId?: string | null;
   canvasConversationId?: string | null;
   workspaceId?: string | null;
+  callbackUrl?: string | null;
   /** A retry of a run that used its person's own credential: it resumes that run's session, so it is as private. */
   usedUserToken?: boolean;
 }
@@ -582,6 +586,7 @@ export const agentRunRepository = {
           rootSessionId: input.rootSessionId ?? input.sessionId,
           ...(input.canvasConversationId ? { canvasConversationId: input.canvasConversationId } : {}),
           ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+          ...(input.callbackUrl ? { callbackUrl: input.callbackUrl } : {}),
           ...(input.usedUserToken ? { usedUserToken: true } : {}),
         },
       });
@@ -662,6 +667,31 @@ export const agentRunRepository = {
       data: { status: "failed", error: runErrorClass(error), completedAt: new Date(), currentToolLabel: null },
     });
     return res.count;
+  },
+
+  /** Record where a run's result goes, on a row its caller wrote. */
+  setCallback: async (sessionId: string, callbackUrl: string): Promise<number> =>
+    (await prisma.agentRun.updateMany({ where: { sessionId }, data: { callbackUrl } })).count,
+
+  /**
+   * Take this run's result, before anything is stored or posted for it: one conditional write, so of
+   * two copies, on any pods, one is taken. A completed result is still taken after a failed one. A run
+   * left "running" by the pod that took its result can be taken again. True too for a run without a row.
+   */
+  takeResult: async (sessionId: string, status: "completed" | "failed" | "cancelled"): Promise<boolean> => {
+    const now = new Date();
+    const { count } = await prisma.agentRun.updateMany({
+      where: {
+        sessionId,
+        OR: [
+          { resultTakenAt: null },
+          { status: "running", resultTakenAt: { lt: new Date(now.getTime() - RETAKE_RESULT_MS) } },
+          ...(status === "completed" ? [{ resultStatus: "failed" }] : []),
+        ],
+      },
+      data: { resultTakenAt: now, resultStatus: status },
+    });
+    return count > 0 || !(await prisma.agentRun.findUnique({ where: { sessionId }, select: { id: true } }));
   },
 
   /** Set a run's task: its marker, written once the data plane holds the text

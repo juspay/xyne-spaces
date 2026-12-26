@@ -67,6 +67,7 @@ import { runMemoryFields } from "./run-memory.js";
 import { createLogger } from "../logger.js";
 import type { SessionContext } from "../routes/webhook.js";
 import { OWN_RUN_NOTE_REFUSED, RUN_APPROVAL_REQUIRED } from "./approval-retry.js";
+import { isOwnUrl } from "./internal-service-auth.js";
 import { getAgentBotAuth, type BotRef } from "./spaces-bot.js";
 
 const log = createLogger("run");
@@ -512,6 +513,7 @@ function runRow(prepared: PreparedRun, sessionId: string): RunRowInput {
     fastMode: prepared.effectiveFastMode,
     ...(prepared.workspaceId ? { workspaceId: prepared.workspaceId } : {}),
     ...(prepared.canvasConversationId ? { canvasConversationId: prepared.canvasConversationId } : {}),
+    ...(prepared.effectiveCallbackUrl && isOwnUrl(prepared.effectiveCallbackUrl) ? { callbackUrl: prepared.effectiveCallbackUrl } : {}),
   };
 }
 
@@ -543,6 +545,13 @@ export async function persistRunStart(prepared: PreparedRun, rowSessionId?: stri
       .start(runRow(prepared, sessionId))
       .catch((e) => log.warn("[run] AgentRun.start failed:", e instanceof Error ? e.message : e));
   }
+}
+
+/** A row its caller wrote learns where the run's result goes (services/unfinished-runs.ts). */
+export async function recordCallback(prepared: PreparedRun): Promise<void> {
+  const url = prepared.effectiveCallbackUrl;
+  if (!(prepared.body as { __persistedByCaller?: boolean }).__persistedByCaller || !url || !isOwnUrl(url)) return;
+  await agentRunRepository.setCallback(prepared.sessionId, url).catch((e) => log.warn(`[run] callback not recorded: ${errMsg(e)}`));
 }
 
 async function persistDetachedRunStart(prepared: PreparedRun): Promise<void> {
@@ -1665,6 +1674,7 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
 }
 
 async function startPrepared(prepared: PreparedRun): Promise<StartRunResult> {
+  await recordCallback(prepared);
   // A desk canvas's run: its row binds the canvas (acl/policies/runtime.ts canvasRun), so it is
   // written before the run can call back. No row, no run.
   if (prepared.canvasConversationId) {

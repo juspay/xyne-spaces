@@ -27,6 +27,7 @@ import { closeUsagePatternCron } from "../services/usagePatternCron.js";
 import { closeBackfillQueue } from "../queue/digital-twin-backfill-queue.js";
 import { bootstrapCustomTools } from "../bootstrap-tools.js";
 import { beginLocalHarnessDrain } from "../routes/local-harness.js";
+import { closeUnfinishedRunSweep, initUnfinishedRunSweep } from "../services/unfinished-runs.js";
 import { initLocalHarnessExpirySweep } from "../services/localHarnessExpiry.js";
 // Disabled: the Gmail inbox is off.
 // import { initProactiveWorkers, closeProactiveWorkers } from "../queue/proactive-workers.js";
@@ -62,6 +63,7 @@ const WORKERS: WorkerEntry[] = [
   { name: "fast-drift-sweeper", init: initFastDriftSweeper, close: closeFastDriftSweeper },
   { name: "scheduled-jobs-queue", close: closeQueue },
   { name: "run-recovery-worker", init: initRunRecoveryWorker, close: closeRunRecoveryWorker },
+  { name: "unfinished-runs", init: initUnfinishedRunSweep, closeSync: closeUnfinishedRunSweep },
   { name: "agent-run-queue", init: initAgentRunQueue, closeSync: closeAgentRunQueue },
   { name: "provider-retry-worker", init: initProviderRetryWorker, close: closeProviderRetryWorker },
   { name: "experiment-supervisor", /* off: Spaces thread mentions only (2026-11-12) */ // init: initExperimentSupervisor,

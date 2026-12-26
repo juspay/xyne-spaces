@@ -86,6 +86,7 @@ import {
   touchRunRecovery,
   handleRunCompletion,
   classifyRunRecoveryCallback,
+  hasActiveRunRecovery,
   cancelRunRecovery,
   getRecoveryContextForSession,
   type RecoverySessionContext,
@@ -3310,6 +3311,20 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         skipQueueDrain = true;
         return;
       }
+    }
+
+    // Of two copies one is delivered. A superseded attempt's is not taken: recovery may still deliver it.
+    const superseded = async () =>
+      (await classifyRunRecoveryCallback(sessionId).catch(() => "untracked")) === "stale" && (await hasActiveRunRecovery(sessionId).catch(() => false));
+    if (
+      sessionId &&
+      !(await superseded()) &&
+      !(await agentRunRepository.takeResult(sessionId, payload.status === "completed" ? "completed" : payload.status === "cancelled" ? "cancelled" : "failed").catch(() => true))
+    ) {
+      clog.info(`[webhook/result] a result of ${sessionId} was already taken; ignoring a repeat`);
+      skipQueueDrain = true;
+      runContinues = true;
+      return;
     }
 
     let ctx = await resolveResultContext(sessionId);
