@@ -6,6 +6,7 @@ import type { FlowDefinition } from "xyne-claw-shared";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
 import { draftCardForTurn } from "../lib/agent-draft-card.js";
 import { requireAuth, requireResultToken, resultRun } from "../middleware/require-auth.js";
+import { runStartLimiter } from "../middleware/rate-limiters.js";
 import { bindRun, boundRun, type BoundRun } from "../lib/callback-binding.js";
 import { matchesAuthenticatedUserId, getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
@@ -550,6 +551,7 @@ const runAgentSlug = (req: Request): string => {
 publicRouter.post(
   "/",
   requireAuth,
+  runStartLimiter,
   guard({
     who: ["user"],
     body: { userId: self, conversationId: conversation.write, designArtifactAttachmentId: attachment.own },

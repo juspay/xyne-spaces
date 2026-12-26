@@ -81,7 +81,7 @@ const HTTP_STATUS_ERROR_MAP: Record<
   429: {
     code: 'HTTP_429',
     title: 'Rate limit reached',
-    message: 'The model provider rate-limited this request.',
+    message: 'Too many requests were sent in a short time.',
     helpText:
       'Wait a moment and try again, or reduce how many concurrent Ask AI requests are running.',
     retryable: true,

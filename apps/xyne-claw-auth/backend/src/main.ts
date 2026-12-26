@@ -9,7 +9,6 @@ process.env.SERVICE_NAME ||= "xyne-claw-auth";
 
 import express from "express";
 import { CONFIG, encryptionKeys } from "./config.js";
-import { installParsers } from "./http/parsers.js";
 import { mountRoutes } from "./http/routes.js";
 import { bootWorkers, shutdownWorkers } from "./boot/workers.js";
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from "./otel/telemetry.js";
@@ -34,7 +33,6 @@ const app = express();
 // bucket shared by the whole company. A count rather than `true`: trusting the
 // whole chain lets a client forge X-Forwarded-For and pick its own bucket.
 app.set("trust proxy", CONFIG.trustedProxyHops);
-installParsers(app);
 mountRoutes(app);
 
 initializeOpenTelemetry();

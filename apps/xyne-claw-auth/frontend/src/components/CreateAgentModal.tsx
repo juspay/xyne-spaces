@@ -25,7 +25,7 @@ interface State {
   subagents: string[]; direct: string[]; custom: string[];
   availableSkills: Skill[]; skillsLoading: boolean; selectedSkillIds: string[];
   nameError: string | null; slugError: string | null; checking: boolean; nameValid: boolean;
-  creating: boolean; error: string | null;
+  creating: boolean; error: string | null; promptError: string | null;
 }
 
 const INIT: State = {
@@ -36,7 +36,7 @@ const INIT: State = {
   subagents: [], direct: [], custom: [],
   availableSkills: [], skillsLoading: false, selectedSkillIds: [],
   nameError: null, slugError: null, checking: false, nameValid: false,
-  creating: false, error: null,
+  creating: false, error: null, promptError: null,
 };
 
 export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
@@ -91,7 +91,7 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
 
   const generatePrompt = async () => {
     if (!w.aiIntent.trim()) return;
-    u({ generating: true });
+    u({ generating: true, promptError: null });
     try {
       const res = await fetch("/claw/api/v1/agents/generate-prompt", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -100,6 +100,9 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
       if (res.ok) {
         const data = (await res.json()) as { success: boolean; data?: { prompt: string } };
         if (data.success && data.data?.prompt) u({ systemPrompt: data.data.prompt });
+      } else {
+        const failed = (await res.json().catch(() => null)) as { error?: string } | null;
+        u({ promptError: failed?.error ?? "Could not write the prompt" });
       }
     } catch (err) { console.error("[create-agent] generate prompt error:", err); } finally { u({ generating: false }); }
   };
@@ -200,6 +203,7 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
                     {w.generating ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} Generate
                   </button>
                 </div>
+                {w.promptError && <p className="mt-2 text-sm text-red-400">{w.promptError}</p>}
               </div>
               <div>
                 <label className="mb-1 block text-sm text-zinc-400">System Prompt</label>

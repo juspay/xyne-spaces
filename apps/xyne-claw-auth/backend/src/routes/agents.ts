@@ -53,6 +53,7 @@ import {
   isOrgAdmin,
   requireRequester,
 } from "../middleware/agent-acl.js";
+import { personLimiter } from "../middleware/rate-limiters.js";
 import { getRequesterAliases, matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -209,9 +210,24 @@ function logAgentConfigWriteDiff(agentSlug: string, userId: string | undefined, 
   log.info(`[agents] config.tools changed agent=${agentSlug} by=${userId ?? "unknown"} added=[${added.join(",")}] removed=[${removed.join(",")}]`);
 }
 
+/** The three routes below and the routing card, together: each is a model call. */
+const promptWriterLimiter = personLimiter(20);
+/** The longest text they take; the runtime keeps the same for the prompt being edited. */
+const PROMPT_TEXT_MAX = 20_000;
+
+/** Answers 400 when the body's `field` is over PROMPT_TEXT_MAX. */
+const promptTextWithin = (field: string): RequestHandler => (req, res, next) => {
+  const text = (req.body as Record<string, unknown> | undefined)?.[field];
+  if (typeof text === "string" && text.length > PROMPT_TEXT_MAX) {
+    res.status(400).json({ success: false, error: `${field} must be at most ${PROMPT_TEXT_MAX} characters` });
+    return;
+  }
+  next();
+};
+
 // ── Generate prompt (proxy to xyne-claw) ─────────────────────────────
 
-router.post("/generate-prompt", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
+router.post("/generate-prompt", promptWriterLimiter, guard({ who: ["user"], check: member }), promptTextWithin("intent"), async (req: Request, res: Response) => {
   try {
     const clawUrl = `${CONFIG.xyneClawUrl}/generate-prompt`;
     const clawRes = await internalFetch(clawUrl, {
@@ -237,7 +253,7 @@ router.post("/generate-prompt", guard({ who: ["user"], check: member }), async (
 // User describes the desired final-answer shape in plain text; xyne-claw
 // generates the structured-output JSON Schema + markdown template pair.
 
-router.post("/generate-output-format", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
+router.post("/generate-output-format", promptWriterLimiter, guard({ who: ["user"], check: member }), promptTextWithin("description"), async (req: Request, res: Response) => {
   try {
     const clawUrl = `${CONFIG.xyneClawUrl}/generate-output-format`;
     const clawRes = await internalFetch(clawUrl, {
@@ -266,7 +282,7 @@ router.post("/generate-output-format", guard({ who: ["user"], check: member }), 
 // /suggest-tools route which does the LLM call. The response is a
 // proposal; the UI renders it as a diff for the user to accept.
 
-router.post("/suggest-tools", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
+router.post("/suggest-tools", promptWriterLimiter, guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { systemPrompt, description } = req.body as {
       systemPrompt?: string;
@@ -314,7 +330,8 @@ router.post("/suggest-tools", guard({ who: ["user"], check: member }), async (re
         ...serviceAuthHeaders("xyne-claw", "POST", clawUrl),
         ...usageHeaders({ userId: getRequesterId(req) }),
       },
-      body: JSON.stringify({ intent, catalog }),
+      // An agent's whole prompt may be sent here: cut, not refused.
+      body: JSON.stringify({ intent: intent.slice(0, PROMPT_TEXT_MAX), catalog }),
       signal: AbortSignal.timeout(50_000),
     });
 
@@ -3142,7 +3159,7 @@ router.get("/:slug/knowledge-base", guard({ who: ["user"], params: { slug: see }
 
 // Regenerate the agent's routing card for answering without a mention. Writing it is an
 // LLM call that can outlast the gateway, so this only starts it; the page polls the agent.
-router.post("/:slug/proactivity/card", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/proactivity/card", promptWriterLimiter, guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {

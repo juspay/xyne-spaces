@@ -10,6 +10,7 @@ import { applyAiScreenCommand } from "../lib/ai-screen-commands.js";
 import { labelModel, modelDisplayName } from "../lib/model-catalog.js";
 import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { screenUploadFiles } from "../lib/upload-screening.js";
+import { runStartLimiter } from "../middleware/rate-limiters.js";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
@@ -1049,6 +1050,7 @@ function evalRunSwitches(req: Request, optimizations: unknown): { optimizations?
 // The conversation must be the caller's to write (claimed on first write); a design artifact must be their upload.
 router.post(
   "/:slug/chat",
+  runStartLimiter,
   guard({
     who: ["user"],
     params: { slug: agentAcl.invoke },

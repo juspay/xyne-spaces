@@ -90,6 +90,16 @@ describe("errorMiddleware", () => {
     expect(res._status).toBe(400);
     expect(res._json).toEqual({ success: false, error: "invalid name", field: "name" });
   });
+  it("answers a body the parsers refused with its 4xx, and another library's 4xx error with 500", () => {
+    const answer = (err: object) => {
+      const res = mockRes();
+      errorMiddleware(Object.assign(new Error("detail"), err), { method: "POST", originalUrl: "/x" } as Request, res, vi.fn() as NextFunction);
+      return [res._status, (res._json as { error: string }).error];
+    };
+    expect(answer({ type: "entity.too.large", status: 413, expose: true })).toEqual([413, "Request body too large"]);
+    expect(answer({ type: "entity.parse.failed", status: 400, expose: true })).toEqual([400, "Invalid request body"]);
+    expect(answer({ type: "invalid_request_error", status: 400 })).toEqual([500, "Internal server error"]);
+  });
   it("maps an unknown error to a generic logged 500", () => {
     const res = mockRes();
     errorMiddleware(new Error("boom"), { method: "GET", originalUrl: "/x" } as Request, res, vi.fn() as NextFunction);

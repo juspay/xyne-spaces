@@ -852,7 +852,9 @@ export async function runClawAgentStream(
 
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(`xyne-claw returned ${response.status}: ${errorText}`);
+    // The screens read [429] as "wait and try again" (askAIErrorMapping.ts).
+    const status = response.status === 429 ? '[429]' : response.status;
+    throw new Error(`xyne-claw returned ${status}: ${errorText}`);
   }
 
   if (!response.body) {

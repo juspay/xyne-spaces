@@ -63,6 +63,13 @@ export function refusalStatus(err: unknown): number | undefined {
   return plane?.name === "DataPlaneError" && typeof plane.status === "number" && plane.status >= 400 && plane.status < 500 ? plane.status : undefined;
 }
 
+/** The 4xx of a body the parsers refused (http/parsers.ts); body-parser's errors have a `type` like "entity.too.large", or zlib's `code` for a body it can't decompress. */
+function refusedBodyStatus(err: unknown): number | undefined {
+  const { type, code, status, expose } = (err ?? {}) as { type?: unknown; code?: unknown; status?: unknown; expose?: unknown };
+  const refused = /^(entity|encoding|charset|parameters|request)\./.test(String(type)) || (status === 400 && /^(Z_|ERR__)/.test(String(code)));
+  return expose === true && refused && typeof status === "number" ? status : undefined;
+}
+
 export function errorMiddleware(err: unknown, req: Request, res: Response, next: NextFunction): void {
   if (res.headersSent) {
     next(err);
@@ -82,6 +89,11 @@ export function errorMiddleware(err: unknown, req: Request, res: Response, next:
     const reason = (err as { reason?: unknown }).reason;
     const code = typeof reason === "string" ? reason : "refused";
     res.status(status).json({ success: false, error: code, code });
+    return;
+  }
+  const bodyStatus = refusedBodyStatus(err);
+  if (bodyStatus) {
+    res.status(bodyStatus).json({ success: false, error: bodyStatus === 413 ? "Request body too large" : "Invalid request body" });
     return;
   }
   log.error(`[unhandled] ${req.method} ${req.originalUrl}: ${errMsg(err)}`, err instanceof Error ? err.stack : undefined);

@@ -8,6 +8,7 @@ import { isPersonInOrg, isSelf, principalOf } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
 import * as skillAcl from "../acl/policies/skill.js";
 import { requireAgentRun } from "../middleware/require-auth.js";
+import { personLimiter } from "../middleware/rate-limiters.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { findUserByAnyId, spacesUserIdForClawUser } from "../lib/users-jit.js";
@@ -114,7 +115,12 @@ async function importContext(req: Request) {
   };
 }
 
-router.post("/import/preview", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
+// Both read GitHub, whose limit for this server is per address. A one-click import previews
+// first, and the add-skill box previews a link again at each pause in typing.
+const previewLimiter = personLimiter(30);
+const importLimiter = personLimiter(10);
+
+router.post("/import/preview", previewLimiter, guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const { url } = req.body as { url?: string };
   if (!url) throw badRequest("url is required");
   const ctx = await importContext(req);
@@ -141,7 +147,7 @@ router.post("/import/preview", guard({ who: ["user"], check: org.member }), asyn
   ok(res, { owner: ref.owner, repo: ref.repo, sha, skills, ...(ref.skill ? { skill: ref.skill } : {}) });
 }));
 
-router.post("/import", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
+router.post("/import", importLimiter, guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const { url, sha, skills: picks } = req.body as {
     url?: string;
     sha?: string;

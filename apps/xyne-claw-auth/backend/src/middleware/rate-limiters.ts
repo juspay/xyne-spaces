@@ -1,9 +1,10 @@
 import rateLimit, { ipKeyGenerator, type RateLimitRequestHandler } from "express-rate-limit";
-import type { Request, Response } from "express";
+import type { Request } from "express";
 import { createHash } from "node:crypto";
 import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion, type CallerService } from "../lib/service-assertion.js";
 import { CLAW_SESSION_HEADER, clawSessionToken } from "../lib/spaces-session.js";
 import { createLogger } from "../logger.js";
+import { principalOf } from "../acl/principal.js";
 
 const log = createLogger("rate-limiters");
 
@@ -83,39 +84,26 @@ function hasValidServiceAssertion(req: Request, allow: readonly CallerService[])
   return typeof verifyServiceAssertion(raw, { allow, method: req.method, path, query }) !== "string";
 }
 
-/** The runtime is never limited; Spaces only on SPACES_UNLIMITED_PREFIXES. */
-function isInternalCaller(req: Request, _res: Response): boolean {
-  return hasValidServiceAssertion(req, ["xyne-claw"]);
-}
-
 /**
- * Spaces-backend routes (Spaces service assertion) that skip apiLimiter. Those calls
- * carry no user or session, so the requester key falls back to the address and
- * every Spaces call shares one bucket. The agent check runs inside installApp,
- * which stamps AGENT/APP once, so a 429 there fails the install. Xyne Colleague's
- * config is read once per call start; a 429 would quietly put the call on its
- * built-in prompts.
+ * Another service's call names no user or session, so its key would be the address, one counter
+ * for every person the service acts for.
  */
-const SPACES_UNLIMITED_PREFIXES = ["/internal/agents", "/internal/xyne-colleague"] as const;
-
-/** `req.path` must be relative to the API base, as it is where apiLimiter is mounted. */
-export function isUnlimitedSpacesCall(req: Request): boolean {
-  return (
-    SPACES_UNLIMITED_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`)) &&
-    hasValidServiceAssertion(req, ["xyne-spaces"])
-  );
+function isServiceCall(req: Request): boolean {
+  return hasValidServiceAssertion(req, ["xyne-claw", "xyne-claw-data-plane", "xyne-spaces"]);
 }
 
 export function createRequesterLimiter(options: {
   windowMs: number;
   max: number;
   keyGenerator?: (req: Request) => string;
+  /** Whose calls aren't counted; by default a service's. */
+  skip?: (req: Request) => boolean;
 }): RateLimitRequestHandler {
   return rateLimit({
     windowMs: options.windowMs,
     max: options.max,
     keyGenerator: options.keyGenerator ?? requesterKey,
-    skip: isInternalCaller,
+    skip: options.skip ?? isServiceCall,
     message: {
       success: false,
       error: "Too many requests. Please slow down and try again shortly.",
@@ -127,6 +115,30 @@ export function createRequesterLimiter(options: {
 
 export const apiLimiter: RateLimitRequestHandler = createRequesterLimiter({ windowMs: 60 * 1000, max: 600 });
 
+/** The verified person, or the run's; with the org, as an agent's own runs share one user id. */
+function personKey(req: Request): string {
+  const p = principalOf(req);
+  return p && p.kind !== "service" ? `person:${p.orgId}:${p.userId}` : identityOrIpKey(req);
+}
+
+/**
+ * `max` calls a minute per person, on one route or shared by a few. Mount after auth. A call a
+ * service makes for a person counts too.
+ */
+export function personLimiter(max: number): RateLimitRequestHandler {
+  return createRequesterLimiter({ windowMs: 60 * 1000, max, keyGenerator: personKey, skip: () => false });
+}
+
+/** Starting a chat turn, on every chat route together. */
+export const runStartLimiter: RateLimitRequestHandler = personLimiter(30);
+
+/** A run's calls under its session. Mount after requireSessionToken. */
+export const sessionCallLimiter: RateLimitRequestHandler = createRequesterLimiter({
+  windowMs: 60 * 1000,
+  max: 600,
+  keyGenerator: (req) => `run:${req.session?.sessionId}`,
+  skip: () => false,
+});
 
 export const publicShareLimiter: RateLimitRequestHandler = createRequesterLimiter({
   windowMs: 60 * 1000,

@@ -87,7 +87,7 @@ interface State {
   researchAgentProducts: ResearchAgentOption[]; researchAgentRepositories: ResearchAgentOption[];
   researchAgentProductId: string; researchAgentRepositoryId: string; researchAgentOptionsLoading: boolean;
   nameError: string | null; slugError: string | null; checking: boolean; nameValid: boolean;
-  creating: boolean; error: string | null;
+  creating: boolean; error: string | null; promptError: string | null;
 }
 
 const INIT: State = {
@@ -101,7 +101,7 @@ const INIT: State = {
   researchAgentProducts: [], researchAgentRepositories: [],
   researchAgentProductId: "", researchAgentRepositoryId: "", researchAgentOptionsLoading: false,
   nameError: null, slugError: null, checking: false, nameValid: false,
-  creating: false, error: null,
+  creating: false, error: null, promptError: null,
 };
 
 /* ─────────────────────────────────────────────────────────────────────
@@ -187,7 +187,7 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
 
   const generatePrompt = async () => {
     if (!w.aiIntent.trim()) return;
-    u({ generating: true });
+    u({ generating: true, promptError: null });
     try {
       const res = await fetch("/claw/api/v1/agents/generate-prompt", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -196,6 +196,9 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
       if (res.ok) {
         const data = (await res.json()) as { success: boolean; data?: { prompt: string } };
         if (data.success && data.data?.prompt) u({ systemPrompt: data.data.prompt });
+      } else {
+        const failed = (await res.json().catch(() => null)) as { error?: string } | null;
+        u({ promptError: failed?.error ?? "Could not write the prompt" });
       }
     } catch (err) { console.error("[create-agent] generate prompt error:", err); }
     finally { u({ generating: false }); }
@@ -402,6 +405,7 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
                 Generate with AI
               </button>
             </div>
+            {w.promptError && <p className="text-[11px] text-xyne-error-fg">{w.promptError}</p>}
 
             {/* System prompt textarea — mono font, larger so the user can
                 actually read what they're writing. */}
