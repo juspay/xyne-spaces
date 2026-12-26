@@ -365,26 +365,45 @@ function formatValue(val: unknown): string {
   if (typeof val === "string") return val;
   if (typeof val === "number" || typeof val === "boolean") return String(val);
   if (Array.isArray(val) && val.every((x) => typeof x === "string" || typeof x === "number")) return val.join(", ");
-  return JSON.stringify(val);
+  return JSON.stringify(val) ?? "";
 }
 
-function substituteScalars(tpl: string, ctx: unknown, root: unknown): string {
-  return tpl.replace(/\{\{\s*([\w.]+|\.)\s*\}\}/g, (_m, expr: string) => {
-    if (expr === ".") return formatValue(ctx);
-    let val = ctx && typeof ctx === "object" ? lookup(ctx, expr) : undefined;
-    if (val === undefined) val = lookup(root, expr);
-    return formatValue(val);
+/** What a template may render to. Past it renderTemplate throws, and the caller gives the result as JSON. */
+const MAX_RENDERED_CHARS = 1_000_000;
+
+class RenderBudget {
+  private left = MAX_RENDERED_CHARS;
+  take(chars: number): void {
+    this.left -= chars;
+    if (this.left < 0) throw new Error(`the template renders to more than ${MAX_RENDERED_CHARS} characters`);
+  }
+}
+
+const PLACEHOLDER = /\{\{\s*([\w.]+|\.)\s*\}\}/g;
+
+/** `literal`: how much of `tpl` isn't a placeholder. */
+function substituteScalars(tpl: string, literal: number, ctx: unknown, root: unknown, budget: RenderBudget): string {
+  budget.take(literal);
+  return tpl.replace(PLACEHOLDER, (_m, expr: string) => {
+    let val = expr === "." ? ctx : ctx && typeof ctx === "object" ? lookup(ctx, expr) : undefined;
+    if (val === undefined && expr !== ".") val = lookup(root, expr);
+    const text = formatValue(val);
+    budget.take(text.length);
+    return text;
   });
 }
 
 export function renderTemplate(template: string, data: unknown): string {
+  const literalOf = (tpl: string) => tpl.replace(PLACEHOLDER, "").length;
+  const budget = new RenderBudget();
   const withEach = template.replace(
     /\{\{#each\s+([\w.]+)\s*\}\}([\s\S]*?)\{\{\/each\}\}/g,
     (_m, path: string, inner: string) => {
       const arr = lookup(data, path);
       if (!Array.isArray(arr)) return "";
-      return arr.map((item) => substituteScalars(inner, item, data)).join("");
+      const literal = literalOf(inner);
+      return arr.map((item) => substituteScalars(inner, literal, item, data, budget)).join("");
     },
   );
-  return substituteScalars(withEach, data, data);
+  return substituteScalars(withEach, literalOf(withEach), data, data, new RenderBudget());
 }

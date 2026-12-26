@@ -20,6 +20,8 @@ import {
   type SpacesAuthContext,
   SpacesApiError,
 } from "../xyne-spaces-client.js";
+import { SafeFetchError } from "../safe-fetch.js";
+import { replaceTags, stripTags, trimLineEnds } from "../../text-clean.js";
 import {
   getClawAttachment,
   getClawMessage,
@@ -98,11 +100,15 @@ const isOnyxBenchLane = (): boolean => (callEnv("ONYX_BENCH_VESPA") ?? "").trim(
 // Ceiling for the /download fallback (below). The signed-url path streams
 // straight from GCS to claw and handles arbitrarily large files; the fallback
 // instead pulls the whole blob into THIS process and base64-inflates it over
-// the wire to claw, so it must be bounded. Matches claw's own URL-ingest cap
-// (ATTACHMENT_URL_MAX_BYTES, default 50 MB) so claw won't reject what we send.
-const ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES = Number(
-  callEnv("SPACES_FETCH_ATTACHMENT_FALLBACK_LIMIT_BYTES") ?? 50 * 1024 * 1024,
+// the wire to claw, so it must be bounded: claw-auth and claw read a request of
+// at most 50 MB, which is 37 MB of file as base64.
+const MOST_AS_BASE64_BYTES = 37 * 1024 * 1024;
+const ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES = Math.min(
+  MOST_AS_BASE64_BYTES,
+  Number(callEnv("SPACES_FETCH_ATTACHMENT_FALLBACK_LIMIT_BYTES")) || MOST_AS_BASE64_BYTES,
 );
+
+const isTooLarge = (e: unknown): boolean => e instanceof SafeFetchError && e.code === "response-too-large";
 
 /**
  * Build a clickable Spaces thread URL for a ticket. Mirrors the
@@ -727,6 +733,19 @@ function decodeHtmlEntities(s: string): string {
     .replace(/&amp;/gi, "&");
 }
 
+const SNIPPET_TAGS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/<\/?hi>/gi, "**"],
+  [/<h1[^>]*>/gi, "\n\n# "],
+  [/<h2[^>]*>/gi, "\n\n## "],
+  [/<h3[^>]*>/gi, "\n\n### "],
+  [/<h[4-6][^>]*>/gi, "\n\n#### "],
+  [/<li[^>]*>/gi, "\n- "],
+  [/<\/?(strong|b)\b[^>]*>/gi, "**"],
+  [/<\/?(em|i)\b[^>]*>/gi, "*"],
+  [/<br\s*\/?>/gi, "\n"],
+  [/<\/(p|div|h[1-6]|li|ul|ol|blockquote|tr)>/gi, "\n"],
+];
+
 /**
  * Convert rich-text HTML (Spaces message bodies, ticket descriptions) and Vespa
  * snippets to clean, readable markdown-ish plain text for the model — WITHOUT
@@ -750,21 +769,10 @@ function cleanSnippet(text: string): string {
     if (flowText) return flowText;
   }
   // Fast path: nothing tag-shaped → just decode entities + trim.
-  if (!/<[a-z!/][^>]*>/i.test(text)) return decodeHtmlEntities(text).trim();
-  const s = text
-    .replace(/<\/?hi>/gi, "**")
-    .replace(/<h1[^>]*>/gi, "\n\n# ")
-    .replace(/<h2[^>]*>/gi, "\n\n## ")
-    .replace(/<h3[^>]*>/gi, "\n\n### ")
-    .replace(/<h[4-6][^>]*>/gi, "\n\n#### ")
-    .replace(/<li[^>]*>/gi, "\n- ")
-    .replace(/<\/?(strong|b)\b[^>]*>/gi, "**")
-    .replace(/<\/?(em|i)\b[^>]*>/gi, "*")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|h[1-6]|li|ul|ol|blockquote|tr)>/gi, "\n")
-    .replace(/<[^>]+>/g, "");
-  return decodeHtmlEntities(s)
-    .replace(/[ \t]+\n/g, "\n")
+  if (!/<[a-z!/][^>]*>/i.test(text.slice(0, text.lastIndexOf(">") + 1))) return decodeHtmlEntities(text).trim();
+  let s = text;
+  for (const [tag, by] of SNIPPET_TAGS) s = replaceTags(s, tag, by);
+  return trimLineEnds(decodeHtmlEntities(stripTags(s)))
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -4743,11 +4751,14 @@ const spacesSdlcCreatePullRequest = sdlcTool({
 
 // ── spaces-emails ──────────────────────────────────────────────────
 
-const GMAIL_QUOTE_START = /<(?:div|blockquote)[^>]*\bclass=["']?[^"'>]*\b(?:gmail_attr|gmail_quote)\b/i;
-
+/** The mail without its quoted history: up to the first `<div>` or `<blockquote>` with a Gmail quote class. */
 function stripGmailQuote(body: string): string {
-  const quoteStart = body.search(GMAIL_QUOTE_START);
-  return quoteStart === -1 ? body : body.slice(0, quoteStart);
+  for (const tag of body.matchAll(/<(?:div|blockquote)[^>]*/gi)) {
+    for (const cls of tag[0].matchAll(/\bclass=["']?((?:(?!\bclass=)[^"'])*)/gi)) {
+      if (/\b(?:gmail_attr|gmail_quote)\b/i.test(cls[1] ?? "")) return body.slice(0, tag.index);
+    }
+  }
+  return body;
 }
 
 const spacesEmails: ToolDef = {
@@ -4812,13 +4823,7 @@ const spacesEmails: ToolDef = {
         if (e.bcc && e.bcc.length > 0) parts.push(`  BCC: ${e.bcc.join(", ")}`);
         parts.push(`  Date: ${toIST(e.createdAt)}`);
         const body = e.body
-          ? stripGmailQuote(e.body)
-              
-              .replace(/<[^>]+>/g, " ")
-              
-              .replace(/\s+/g, " ")
-              
-              .trim()
+          ? stripTags(stripGmailQuote(e.body), " ").replace(/\s+/g, " ").trim()
           : "(no body)";
         parts.push(`  Body: ${body}`);
         return prefixChunk(idx + 1, parts[0]!, parts.slice(1));
@@ -5383,19 +5388,19 @@ const spacesFetchAttachment: ToolDef = {
       } catch {
         // Never let the signed-url error text (which can echo a signed URL —
         // a bearer credential) reach the model. Fall through to /download.
-        if (declaredSize > ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES) {
-          return err(
-            `Attachment "${name}" (${m.mimetype}, ${formatAttachmentBytes(declaredSize)}) could not be fetched: the signed-url route is unavailable and the file is over the ${formatAttachmentBytes(ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES)} direct-download limit. Ask the user for a smaller file.`,
-          );
-        }
+        const tooLarge = (size: string): ToolResult => err(
+          `Attachment "${name}" (${m.mimetype}, ${size}) could not be fetched: the signed-url route is unavailable and the file is over the ${formatAttachmentBytes(ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES)} direct-download limit. Ask the user for a smaller file.`,
+        );
+        if (declaredSize > ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES) return tooLarge(formatAttachmentBytes(declaredSize));
         try {
-          const dl = await spacesFetchBuffer(`/api/attachments/${encodeURIComponent(attachmentId)}/download`);
+          const dl = await spacesFetchBuffer(`/api/attachments/${encodeURIComponent(attachmentId)}/download`, undefined, ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES);
           inlineBuffer = dl.buffer;
           declaredSize = dl.buffer.length;
           if (!m.mimetype && dl.contentType) resolvedMime = dl.contentType;
           source = { data: dl.buffer.toString("base64") };
           sourceLabel = "a direct download";
-        } catch {
+        } catch (e) {
+          if (isTooLarge(e)) return tooLarge("size not known");
           // Both paths failed. /download runs the real ACL, so this is the
           // honest signal: the file is gone or the requester cannot see it —
           // NOT "the storage backend is down" (which sent an earlier thread
@@ -5427,10 +5432,16 @@ const spacesFetchAttachment: ToolDef = {
       if (!m) return err(`Attachment ${attachmentId} not found or deleted`);
       const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
+      const tooLarge = (size: string): ToolResult => err(
+        `Attachment "${name}" (${m.mimetype}, ${size}) could not be fetched: the file is over the ${formatAttachmentBytes(ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES)} direct-download limit. Ask the user for a smaller file.`,
+      );
+      if (m.size > ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES) return tooLarge(formatAttachmentBytes(m.size));
+
       let dl: { buffer: Buffer; contentType: string };
       try {
-        dl = await appFetchBuffer(`/files/download/${encodeURIComponent(attachmentId)}`);
+        dl = await appFetchBuffer(`/files/download/${encodeURIComponent(attachmentId)}`, undefined, ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES);
       } catch (e) {
+        if (isTooLarge(e)) return tooLarge("size not known");
         // The app download route runs the real workspace/ACL check, so a
         // failure here is the honest signal — the file is gone, or the agent's
         // installed app is missing the `files:read` scope (403). Surface that
@@ -5746,12 +5757,12 @@ const spacesUploadToKb: ToolDef = {
         let dl: Awaited<ReturnType<typeof spacesFetchBuffer>>;
         try {
           dl = await spacesFetchBuffer(`/api/attachments/${encodeURIComponent(attId)}/download`);
-        } catch {
+        } catch (e) {
           results.push({
             attachmentId: attId,
             fileName: attId,
             status: "failed",
-            error: "not found, deleted, or not accessible to you",
+            error: isTooLarge(e) ? "larger than the 256 MB that can be uploaded from here" : "not found, deleted, or not accessible to you",
           });
           continue;
         }

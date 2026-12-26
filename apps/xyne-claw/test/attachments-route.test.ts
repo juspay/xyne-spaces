@@ -11,13 +11,7 @@ describe("attachment ingest URL inputs", () => {
   });
 
   it("downloads a signed URL and materializes it as base64 for ingest", async () => {
-    const bytes = new TextEncoder().encode("hello world");
-    vi.stubGlobal("fetch", vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      headers: new Headers({ "content-length": "11" }),
-      arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
-    })));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("hello world", { headers: { "content-length": "11" } })));
 
     const { materializeIngestAttachments } = await import("../src/routes/attachments.js");
     const attachments = await materializeIngestAttachments([{
@@ -50,6 +44,73 @@ describe("attachment ingest URL inputs", () => {
       url: "https://storage.googleapis.com/bucket/signed-report-url",
     }])).rejects.toThrow(/HTTP 302/);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("attachment ingest limits", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.unstubAllGlobals();
+  });
+  const MB = 1024 * 1024;
+  const item = (i: number, rest: object = {}) => ({ fileName: `${i}.txt`, mimeType: "text/plain", url: `https://storage.googleapis.com/b/${i}`, ...rest });
+
+  it("stops a download that goes past the limit without having said its size", async () => {
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        if (sent > 80) controller.close();
+        else controller.enqueue(new Uint8Array(MB));
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body)));
+    const { materializeIngestAttachments } = await import("../src/routes/attachments.js");
+    await expect(materializeIngestAttachments([item(1)])).rejects.toThrow("exceeds URL ingest limit");
+    expect(sent).toBeLessThan(60);
+
+    // One that says it is larger isn't read at all.
+    const cancel = vi.fn();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({ cancel }), { headers: { "content-length": String(51 * MB) } })));
+    await expect(materializeIngestAttachments([item(1)])).rejects.toThrow("exceeds URL ingest limit");
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it("refuses more than 20 attachments, or a stated size over the limit, without a download", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const { materializeIngestAttachments } = await import("../src/routes/attachments.js");
+    await expect(materializeIngestAttachments(Array.from({ length: 21 }, (_, i) => item(i)))).rejects.toThrow("At most 20 attachments");
+    await expect(materializeIngestAttachments([item(1, { size: 51 * MB })])).rejects.toThrow("exceeds URL ingest limit");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("stops at 200 MB together", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(45 * MB))));
+    const { materializeIngestAttachments } = await import("../src/routes/attachments.js");
+    await expect(materializeIngestAttachments([1, 2, 3, 4, 5].map((i) => item(i)))).rejects.toThrow(/"5\.txt" .*more than 20\.0.* exceeds the 200\.0/);
+
+    const inline = (bytes: number) => ({ fileName: "in.txt", mimeType: "text/plain", data: `data:text/plain;base64,${Buffer.alloc(bytes).toString("base64")}` });
+    const four = [1, 2, 3, 4].map((i) => item(i));
+    expect(await materializeIngestAttachments([...four, inline(20 * MB)])).toHaveLength(5);
+    await expect(materializeIngestAttachments([...four, inline(20 * MB + 1)])).rejects.toThrow(/"in\.txt" .* exceeds the 200\.0/);
+    // One that could never pass is told its own limit.
+    await expect(materializeIngestAttachments([...four, item(5, { size: 60 * MB })])).rejects.toThrow("exceeds URL ingest limit");
+  }, 60_000);
+
+  it("downloads one after another", async () => {
+    let open = 0;
+    let most = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      most = Math.max(most, ++open);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      open--;
+      return new Response("x");
+    }));
+    const { materializeIngestAttachments } = await import("../src/routes/attachments.js");
+    await materializeIngestAttachments([1, 2, 3].map((i) => item(i)));
+    expect([most, vi.mocked(fetch).mock.calls.length]).toEqual([1, 3]);
+    // One deadline for all of them.
+    expect(new Set(vi.mocked(fetch).mock.calls.map(([, init]) => init?.signal)).size).toBe(1);
   });
 });
 
@@ -87,13 +148,7 @@ describe("URL ingest SSRF fence", () => {
   });
 
   it("allows a genuine GCS signed URL", async () => {
-    const bytes = new TextEncoder().encode("ok");
-    vi.stubGlobal("fetch", vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      headers: new Headers({ "content-length": "2" }),
-      arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
-    })));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("ok", { headers: { "content-length": "2" } })));
     const { materializeIngestAttachments } = await import("../src/routes/attachments.js");
     const out = await materializeIngestAttachments([{
       fileName: "a.txt", mimeType: "text/plain",

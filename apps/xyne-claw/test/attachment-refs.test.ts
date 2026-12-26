@@ -4,7 +4,7 @@ const gcsDownloadObject = vi.fn(async (_name: string): Promise<Buffer | null> =>
 
 vi.mock("../src/storage.js", () => ({ gcsDownloadObject }));
 
-const { hydrateAttachmentRefs } = await import("../src/attachment-ingest.js");
+const { hydrateAttachmentRefs, ingestAttachments, leftOutNote } = await import("../src/attachment-ingest.js");
 
 const logs: string[] = [];
 const log = (m: string) => void logs.push(m);
@@ -64,12 +64,30 @@ describe("hydrateAttachmentRefs — both attachment shapes are accepted", () => 
   it("drops a ref whose bytes cannot be fetched instead of failing the run", async () => {
     gcsDownloadObject.mockResolvedValue(null);
 
-    const out = await hydrateAttachmentRefs(
-      [{ fileName: "gone.txt", mimeType: "text/plain", gcsRef: "run-attachments/c/gone" }],
+    const out = await ingestAttachments(
+      [{ fileName: "gone.png", mimeType: "image/png", gcsRef: "run-attachments/c/gone" }, { fileName: "empty.png", mimeType: "image/png" }],
       log,
     );
 
-    expect(out).toEqual([]);
+    expect([out.imageAttachments, out.leftOut]).toEqual([[], ["gone.png", "empty.png"]]);
+    expect(leftOutNote(out.leftOut)).toContain("gone.png, empty.png. Tell the user");
+    expect(leftOutNote([])).toBeUndefined();
     expect(logs.join(" ")).toContain("could not be fetched from object storage");
   });
+
+  it("drops the refs after the ones that together reach 200 MB", async () => {
+    gcsDownloadObject.mockResolvedValue(Buffer.alloc(100 * 1024 * 1024));
+    const leftOut: string[] = [];
+
+    const out = await hydrateAttachmentRefs(
+      ["a", "b", "c"].map((name) => ({ fileName: name, mimeType: "text/plain", gcsRef: `run-attachments/c/${name}` })),
+      log,
+      leftOut,
+    );
+
+    expect(out.map((a) => a.fileName)).toEqual(["a", "b"]);
+    expect(gcsDownloadObject).toHaveBeenCalledTimes(2);
+    expect(logs.join(" ")).toContain("past the 200 MB");
+    expect(leftOut).toEqual(["c"]);
+  }, 60_000);
 });

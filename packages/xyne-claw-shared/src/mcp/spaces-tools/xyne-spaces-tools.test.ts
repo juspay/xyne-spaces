@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // These tests cover the tool logic against a stubbed fetch; safe-fetch has its own tests.
-vi.mock("../safe-fetch.js", () => {
+vi.mock("../safe-fetch.js", async (original) => {
   const pass = (url: string, init?: RequestInit) => fetch(url, init);
-  return { safeFetch: pass, configuredFetch: pass, connectionFetch: pass };
+  return { SafeFetchError: (await original<typeof import("../safe-fetch.js")>()).SafeFetchError, safeFetch: pass, configuredFetch: pass, connectionFetch: pass };
 });
 
 const mocks = vi.hoisted(() => ({
@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   search: vi.fn(),
   memorySearch: vi.fn(),
   appFetch: vi.fn(),
+  appFetchBuffer: vi.fn(),
   ingestAttachments: vi.fn(),
 }));
 
@@ -117,7 +118,7 @@ describe("spaces-fetch-attachment", () => {
     expect(result.isError).toBeUndefined();
     expect(text).toContain("via a direct download");
     expect(text).toContain("Findings summary");
-    expect(mocks.spacesFetchBuffer).toHaveBeenCalledWith("/api/attachments/att-1/download");
+    expect(mocks.spacesFetchBuffer).toHaveBeenCalledWith("/api/attachments/att-1/download", undefined, 37 * 1024 * 1024);
     // claw receives base64 `data`, never a `url`, on the fallback path.
     const ingested = mocks.ingestAttachments.mock.calls[0]![0][0];
     expect(ingested.data).toBe(Buffer.from("%PDF-1.7 fake bytes").toString("base64"));
@@ -161,8 +162,18 @@ describe("spaces-fetch-attachment", () => {
     expect(mocks.ingestAttachments).not.toHaveBeenCalled();
   });
 
+  it("says that a file is over the limit when that shows during the /download fallback", async () => {
+    const { SafeFetchError } = await import("../safe-fetch.js");
+    mockMeta({ size: 1024 });
+    mocks.spacesFetch.mockRejectedValueOnce(new Error("Spaces API 404: Not Found"));
+    mocks.spacesFetchBuffer.mockRejectedValueOnce(new SafeFetchError("too large", "response-too-large", "https://spaces.test"));
+    const result = await (await fetchAttachmentTool()).handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
+    expect([result.isError, result.content[0]?.text]).toEqual([true, expect.stringMatching(/over the 37\.0/)]);
+    expect(mocks.spacesFetchBuffer).toHaveBeenCalledWith("/api/attachments/att-1/download", undefined, 37 * 1024 * 1024);
+  });
+
   it("does not attempt the /download fallback for a file over the fallback size limit", async () => {
-    mockMeta({ originalFilename: "huge.pdf", mimetype: "application/pdf", size: 80 * 1024 * 1024 });
+    mockMeta({ originalFilename: "huge.pdf", mimetype: "application/pdf", size: 38 * 1024 * 1024 });
     mocks.spacesFetch.mockRejectedValueOnce(new Error("Spaces API 404: Not Found"));
 
     const tool = await fetchAttachmentTool();
@@ -172,6 +183,22 @@ describe("spaces-fetch-attachment", () => {
     expect(result.isError).toBe(true);
     expect(text).toContain("direct-download limit");
     expect(mocks.spacesFetchBuffer).not.toHaveBeenCalled();
+  });
+
+  it("refuses a file over the limit in a run without a person too, before or during the download", async () => {
+    const tool = await fetchAttachmentTool();
+    const ctx = { userId: "u1", authMode: "app" as const };
+    mockMeta({ size: 60 * 1024 * 1024 });
+    const stated = await tool.appHandler!({ attachmentId: "att-1" }, ctx);
+    expect([stated.isError, stated.content[0]?.text]).toEqual([true, expect.stringMatching(/over the 37\.0/)]);
+    expect(mocks.appFetchBuffer).not.toHaveBeenCalled();
+
+    const { SafeFetchError } = await import("../safe-fetch.js");
+    mockMeta({ size: 1024 });
+    mocks.appFetchBuffer.mockRejectedValueOnce(new SafeFetchError("too large", "response-too-large", "https://spaces.test"));
+    const during = await tool.appHandler!({ attachmentId: "att-1" }, ctx);
+    expect([during.isError, during.content[0]?.text]).toEqual([true, expect.stringMatching(/over the 37\.0/)]);
+    expect(mocks.appFetchBuffer).toHaveBeenCalledWith("/files/download/att-1", undefined, 37 * 1024 * 1024);
   });
 
   it("returns an actionable oversize error for unsupported large files", async () => {
@@ -365,6 +392,27 @@ describe("write tool facts and the call clock", () => {
     await (await tool("spaces-automation-runs")).handler({ automationId: "a1", sinceHours: 1 }, ctx);
     expect(mocks.spacesFetch.mock.calls[0]![0]).toContain(`from=${1_000_000_000_000 - 3_600_000}`);
   });
+});
+
+describe("spaces-emails", () => {
+  it("leaves out the quoted mail and the tags", async () => {
+    const mail = async (body: string) => {
+      mocks.spacesFetch.mockImplementation(async (path: string) =>
+        path.startsWith("/api/email/claw/") ? { emails: [{ id: "m1", type: "DEFAULT", subject: "s", from: "a@x.io", to: ["b@x.io"], createdAt: "2026-12-01T00:00:00Z", body }] } : {});
+      const tool = (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === "spaces-emails")!;
+      const text = (await tool.handler({ conversationId: "c1" }, { userId: "u1", authMode: "user" })).content[0]?.text ?? "";
+      return /Body: (.*)/.exec(text)?.[1];
+    };
+    expect(await mail(`<p>new <b>text</b></p><div class="gmail_quote">old</div>`)).toBe("new text");
+    expect(await mail(`new<div data-class=x class="gmail_quote">old</div>`)).toBe("new");
+    expect(await mail(`new<blockquote class='a gmail_attr'>old</blockquote>`)).toBe("new");
+    expect(await mail(`new<div class="other">kept</div>`)).toBe("new kept");
+    const start = performance.now();
+    await mail(`<div ${"class=".repeat(100_000)}`);
+    await mail("<div".repeat(100_000));
+    expect(performance.now() - start).toBeLessThan(3000);
+    mocks.spacesFetch.mockReset();
+  }, 60_000);
 });
 
 describe("Claw Vespa tools", () => {

@@ -697,6 +697,7 @@ export async function spacesFetch(
 export async function spacesFetchBuffer(
   path: string,
   auth?: SpacesAuthContext,
+  maxResponseBytes = MAX_DOWNLOAD_BYTES,
 ): Promise<{ buffer: Buffer; contentType: string }> {
   const baseUrl = resolveBaseUrl(auth?.baseUrl);
   if (!baseUrl) throw new Error("Spaces base URL not configured");
@@ -714,7 +715,7 @@ export async function spacesFetchBuffer(
       ? { ...door.headers, [CLAW_DOOR_HEADER]: sealed?.door ?? "" }
       : auth?.serviceSigner ? { ...resolved.headers, ...auth.serviceSigner("GET", new URL(url).pathname) } : resolved.headers,
     signal: AbortSignal.timeout(30_000),
-  }, { origins: [baseUrl], maxResponseBytes: MAX_DOWNLOAD_BYTES });
+  }, { origins: [baseUrl], maxResponseBytes });
 
   if (!response.ok) {
     const text = (await response.text().catch(() => "")).slice(0, 300);
@@ -771,6 +772,7 @@ export async function appFetch(path: string, init?: RequestInit, auth?: SpacesAu
 export async function appFetchBuffer(
   path: string,
   auth?: SpacesAuthContext,
+  maxResponseBytes = MAX_DOWNLOAD_BYTES,
 ): Promise<{ buffer: Buffer; contentType: string }> {
   const token = auth?.token ?? callEnv("XYNE_SPACES_TOKEN") ?? "";
   const baseUrl = resolveBaseUrl(auth?.baseUrl);
@@ -781,7 +783,7 @@ export async function appFetchBuffer(
   const response = await configuredFetch(url, {
     headers: { Authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(30_000),
-  }, { origins: [baseUrl], maxResponseBytes: MAX_DOWNLOAD_BYTES });
+  }, { origins: [baseUrl], maxResponseBytes });
   if (!response.ok) {
     const text = await response.text().catch(() => "");
     throw new SpacesApiError(response.status, `Spaces app API ${response.status}: ${text.slice(0, 300)}`);

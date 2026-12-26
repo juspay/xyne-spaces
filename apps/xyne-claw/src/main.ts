@@ -1,8 +1,8 @@
 // Identify this process in structured logs (overridden by deployment env).
 process.env.SERVICE_NAME ||= "xyne-claw";
 
-import express from "express";
 import { DATA_DIR_IS_EXPLICIT, PATHS, SERVER } from "./config.js";
+import { createApp } from "./app.js";
 import { initStore } from "./store.js";
 import { runRouter, getActiveRunCount, getActiveSessionIds, cancelActiveRunsForDrain, describeActiveRuns, requestActiveRunHandoffs } from "./routes/run.js";
 import { curatorRouter } from "./routes/curator.js";
@@ -88,21 +88,8 @@ startIdleSandboxSweep(signSandboxCall);
 startSessionCleanup();
 const runQueueWorker = startRunQueueWorker();
 
-const app = express();
-app.use(express.json({ limit: "50mb" }));
+const app = createApp(isDraining, () => ({ activeRuns: getActiveRunCount(), activeSessionIds: getActiveSessionIds() }));
 app.use(usageScopeMiddleware);
-
-app.get("/health", (_req, res) => {
-  res.json({ status: "ok", service: "xyne-claw", uptime: process.uptime() });
-});
-
-app.get("/healthz/ready", (_req, res) => {
-  if (isDraining()) {
-    res.status(503).json({ status: "draining", service: "xyne-claw", activeRuns: getActiveRunCount(), activeSessionIds: getActiveSessionIds() });
-    return;
-  }
-  res.json({ status: "ready", service: "xyne-claw", activeRuns: getActiveRunCount(), activeSessionIds: getActiveSessionIds() });
-});
 
 app.use(runRouter);
 app.use(curatorRouter);

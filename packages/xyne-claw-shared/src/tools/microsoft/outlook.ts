@@ -3,6 +3,7 @@
  */
 
 import { microsoftFetch } from "./oauth.js";
+import { stripTags } from "../../text-clean.js";
 
 const BASE = "https://graph.microsoft.com/v1.0/me";
 
@@ -144,7 +145,7 @@ export async function readMessage(token: string, messageId: string): Promise<str
   let body = msg.body?.content ?? "";
   // Strip HTML tags if HTML content
   if (msg.body?.contentType === "html") {
-    body = body.replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+    body = stripTags(body).replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
   }
   // Full body — claw's promoteIfOversized() spills oversized output to a file
   // behind a preview (microsoft-outlook-read is on the retrieval allowlist),

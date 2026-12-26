@@ -7,6 +7,7 @@ import { googleFetch } from "./oauth.js";
 import { xlsxToText, docxToText, pptxToText } from "./office.js";
 import { type CitedText, inlineCitationToken, externalCitation, gmailUrl } from "./citations.js";
 import type { Citation } from "../../types/citation.js";
+import { dropElement, replaceLinks, replaceTags, stripTags } from "../../text-clean.js";
 
 const BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 
@@ -120,28 +121,25 @@ function decodeHtmlEntities(s: string): string {
  * `<p>/<li>/<tr>` boundaries into one run-on line, and decoded only `&nbsp;`.
  */
 function htmlToText(html: string): string {
-  let text = html
-    // (a) remove <style>/<script> ELEMENT CONTENT (not just the tags) so their
-    //     CSS/JS never leaks into the extracted body.
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
-    // (b) keep the href target: <a href="URL">text</a> -> "text (URL)" so reset
-    //     links, unsubscribe links, etc. survive tag stripping.
-    .replace(/<a\b[^>]*\bhref\s*=\s*["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, url: string, inner: string) => {
-      const label = inner.replace(/<[^>]+>/g, "").trim();
-      const href = url.trim();
-      if (!href || href.startsWith("#")) return label; // in-page anchor: no URL worth keeping
-      return label && label !== href ? `${label} (${href})` : href;
-    })
-    // (c) turn line/block boundaries into newlines BEFORE stripping other tags
-    //     so paragraphs, list items, table rows and headings stay on their own
-    //     lines instead of collapsing together.
-    .replace(/<br\b[^>]*\/?>/gi, "\n")
-    .replace(/<\/(?:p|div|li|tr|h[1-6])\s*>/gi, "\n");
+  // (a) remove <style>/<script> ELEMENT CONTENT (not just the tags) so their
+  //     CSS/JS never leaks into the extracted body.
+  // (b) keep the href target: <a href="URL">text</a> -> "text (URL)" so reset
+  //     links, unsubscribe links, etc. survive tag stripping.
+  let text = replaceLinks(dropElement(dropElement(html, "style"), "script"), (link, inner) => {
+    const label = stripTags(inner).trim();
+    const href = link.trim();
+    if (!href || href.startsWith("#")) return label; // in-page anchor: no URL worth keeping
+    return label && label !== href ? `${label} (${href})` : href;
+  });
+  // (c) turn line/block boundaries into newlines BEFORE stripping other tags
+  //     so paragraphs, list items, table rows and headings stay on their own
+  //     lines instead of collapsing together.
+  text = replaceTags(text, /<br\b[^>]*>/gi, "\n");
+  text = replaceTags(text, /<\/(?:p|div|li|tr|h[1-6])\s*>/gi, "\n");
 
   // Strip any remaining tags, THEN decode entities (decoding first could
   // reintroduce `<`/`>` that the tag stripper would then eat).
-  text = text.replace(/<[^>]+>/g, "");
+  text = stripTags(text);
   text = decodeHtmlEntities(text);
 
   // (e) collapse runs of spaces/tabs but PRESERVE newlines; trim per-line

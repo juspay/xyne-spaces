@@ -7,9 +7,15 @@
  */
 import { Router, type Request, type Response } from "express";
 import { requireClawAuthService } from "../middleware/auth.js";
+import { createLogger } from "../logger.js";
 import { extractEvalPairs, type ThreadMessage } from "../eval-extract.js";
 
+const log = createLogger("eval-extract");
 const router = Router();
+
+/** claw-auth reads at most 500 mails or 300 messages of a thread, and a message has at most 40,000 characters. */
+const MAX_MESSAGES = 500;
+const MAX_TOTAL_CHARS = 12_500_000;
 
 const ROLES = new Set(["customer", "human-agent", "bot", "other"]);
 
@@ -33,6 +39,13 @@ router.post("/eval-extract", requireClawAuthService, async (req: Request, res: R
   }
   if (messages.length === 0) {
     res.status(400).json({ success: false, error: "no valid messages (need {id, text, role})" });
+    return;
+  }
+
+  const chars = messages.reduce((n, m) => n + m.id.length + m.text.length, 0);
+  if (messages.length > MAX_MESSAGES || chars > MAX_TOTAL_CHARS) {
+    log.warn(`[eval-extract] refused a thread of ${messages.length} messages and ${chars} characters`);
+    res.status(400).json({ success: false, error: `a thread can have at most ${MAX_MESSAGES} messages and ${MAX_TOTAL_CHARS} characters` });
     return;
   }
 

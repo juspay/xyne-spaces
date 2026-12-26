@@ -354,10 +354,12 @@ const LONGEST_RUN_MS = 3 * 60 * 60_000;
  * long from the start; a sandbox nobody uses goes after its idle timeout.
  */
 const CONVERSATION_SANDBOX_MS = LONGEST_RUN_MS + 30 * 60_000;
+/** The longest life of a conversation's sandbox, and the longest time unused a run can ask for (a repo profile's own idle time is its admin's choice). */
+const LONGEST_SANDBOX_MS = 24 * 60 * 60_000;
+const LONGEST_IDLE_MS = 3 * 60 * 60_000;
 
 const EXPERIMENT_IDLE_SLACK_MS = 20 * 60_000;
 const EXPERIMENT_IDLE_FLOOR_MS = 30 * 60_000;
-const EXPERIMENT_IDLE_CAP_MS = 3 * 60 * 60_000;
 
 export function experimentIdleTimeoutMs(ctx: ToolExecutionContext): number | undefined {
   const raw = ctx.meta?.["experimentDeadlineAt"];
@@ -365,7 +367,7 @@ export function experimentIdleTimeoutMs(ctx: ToolExecutionContext): number | und
   const deadlineMs = Date.parse(raw);
   if (!Number.isFinite(deadlineMs)) return undefined;
   const wantedMs = deadlineMs - Date.now() + EXPERIMENT_IDLE_SLACK_MS;
-  return Math.min(EXPERIMENT_IDLE_CAP_MS, Math.max(EXPERIMENT_IDLE_FLOOR_MS, wantedMs));
+  return Math.min(LONGEST_IDLE_MS, Math.max(EXPERIMENT_IDLE_FLOOR_MS, wantedMs));
 }
 
 function idleTimeoutForSessionCreation(
@@ -373,7 +375,7 @@ function idleTimeoutForSessionCreation(
   explicitIdleTimeoutMs: number | undefined,
   fallbackIdleTimeoutMs: number,
 ): number {
-  if (explicitIdleTimeoutMs !== undefined) return explicitIdleTimeoutMs;
+  if (explicitIdleTimeoutMs !== undefined) return Math.min(explicitIdleTimeoutMs, LONGEST_IDLE_MS);
   const experimentIdleMs = experimentIdleTimeoutMs(context);
   if (experimentIdleMs !== undefined) {
     sandboxLog.info(
@@ -574,7 +576,7 @@ function claimOwner(context: Pick<SandboxRun, "meta">): string | undefined {
 function conversationSandbox(context: ToolExecutionContext, askedMs: number | undefined, scope?: SandboxScope): Pick<CreateSessionOptions, "timeoutMs" | "owner" | "labels"> {
   const owner = claimOwner(context);
   return {
-    timeoutMs: Math.max(askedMs ?? 0, CONVERSATION_SANDBOX_MS),
+    timeoutMs: Math.min(Math.max(askedMs ?? 0, CONVERSATION_SANDBOX_MS), LONGEST_SANDBOX_MS),
     ...(owner ? { owner, labels: (): Record<string, string> => (scope?.limited ? { [LIMITED_LABEL]: "true" } : {}) } : {}),
   };
 }
@@ -1209,11 +1211,11 @@ export const sandboxCreate: ToolDefinition = {
     properties: {
       timeoutMs: {
         type: "number",
-        description: "Session lifetime in milliseconds before auto-destruction (default and shortest: 12600000 = 3.5 hours; an unused sandbox goes sooner, see idleTimeoutMs)",
+        description: "Session lifetime in milliseconds before auto-destruction (default and shortest: 12600000 = 3.5 hours; longest: 86400000 = 24 hours; an unused sandbox goes sooner, see idleTimeoutMs)",
       },
       idleTimeoutMs: {
         type: "number",
-        description: "Idle timeout in milliseconds — session auto-destroys after this much inactivity (default: 600000 = 10 min)",
+        description: "Idle timeout in milliseconds — session auto-destroys after this much inactivity (default: 600000 = 10 min; longest: 10800000 = 3 hours)",
       },
       template: {
         type: "string",
@@ -2430,7 +2432,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
     },
     sessionDurationMs: {
       type: "number",
-      description: "Session lifetime in milliseconds (default and shortest: 12600000 = 3.5 hours; an unused sandbox goes sooner)",
+      description: "Session lifetime in milliseconds (default and shortest: 12600000 = 3.5 hours; longest: 86400000 = 24 hours; an unused sandbox goes sooner)",
     },
   };
   if (config.auxRepos?.length) {
@@ -3329,7 +3331,7 @@ export const sandboxRepoSetup: ToolDefinition = {
       },
       sessionDurationMs: {
         type: "number",
-        description: "Write-sandbox lifetime in ms (default and shortest: 12600000 = 3.5 hours; an unused one goes sooner).",
+        description: "Write-sandbox lifetime in ms (default and shortest: 12600000 = 3.5 hours; longest: 86400000 = 24 hours; an unused one goes sooner).",
       },
     },
     required: [],
