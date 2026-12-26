@@ -5,6 +5,7 @@ const redis = vi.hoisted(() => ({
   pmessage: null as null | ((pattern: string, channel: string, raw: string) => void),
 }));
 
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({

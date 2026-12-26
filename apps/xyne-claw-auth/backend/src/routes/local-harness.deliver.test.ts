@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Readable } from "node:stream";
 import type { Request, Response } from "express";
 import type { LocalHarnessRun } from "@prisma/client";
+import { readNote } from "../lib/session-note.js";
+
+const FILES = "sealed:local-harness-deliver:run-1";
 
 const state = vi.hoisted(() => ({
   run: null as LocalHarnessRun | null,
@@ -24,8 +27,8 @@ vi.mock("../lib/run-callbacks.js", () => ({
   }),
   sessionMcpTools: vi.fn(),
 }));
-vi.mock("../config.js", () => ({
-  CONFIG: { localHarnessEnabled: true, localHarnessPollTimeoutMs: 1000, internalUrl: "http://auth.local", localHarnessRunTimeoutMs: 600000 },
+vi.mock("../config.js", async () => ({
+  CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32), localHarnessEnabled: true, localHarnessPollTimeoutMs: 1000, internalUrl: "http://auth.local", localHarnessRunTimeoutMs: 600000 },
 }));
 
 vi.mock("../logger.js", () => ({
@@ -196,13 +199,13 @@ describe("local harness deliver bridge route", () => {
     const second = await dispatch(makeRequest({ url: "/runs/run-1/deliver", body: { files: [file("b.html", 10)] } }));
     expect(second.json).toEqual({ success: true, data: { count: 2 } });
 
-    const stash = JSON.parse(state.redis.get("local-harness-deliver:run-1")!) as Array<{ fileName: string }>;
+    const stash = readNote<Array<{ fileName: string }>>(FILES, state.redis.get(FILES))!;
     expect(stash.map((f) => f.fileName)).toEqual(["a.html", "b.html"]);
   });
 
   it("sanitises the file name to a basename", async () => {
     await dispatch(makeRequest({ url: "/runs/run-1/deliver", body: { files: [{ ...file("x.html", 4), fileName: "../../etc/passwd" }] } }));
-    const stash = JSON.parse(state.redis.get("local-harness-deliver:run-1")!) as Array<{ fileName: string }>;
+    const stash = readNote<Array<{ fileName: string }>>(FILES, state.redis.get(FILES))!;
     expect(stash[0]!.fileName).toBe("passwd");
   });
 
@@ -236,6 +239,6 @@ describe("local harness deliver bridge route", () => {
     const attachments = callback["attachments"] as Array<{ fileName: string }>;
     expect(attachments).toHaveLength(1);
     expect(attachments[0]!.fileName).toBe("a.html");
-    await vi.waitFor(() => expect(state.redis.has("local-harness-deliver:run-1")).toBe(false));
+    await vi.waitFor(() => expect(state.redis.has(FILES)).toBe(false));
   });
 });

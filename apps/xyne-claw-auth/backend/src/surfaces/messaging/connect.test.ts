@@ -13,7 +13,7 @@ const redis = {
   del: (k: string) => Promise.resolve(store.delete(k) ? 1 : 0),
 };
 vi.mock("../../redis.js", () => ({ redisService: { getConnection: () => redis } }));
-vi.mock("../../config.js", () => ({ CONFIG: { selfUrl: "https://claw.test", frontendUrl: "https://claw.test/claw/" } }));
+vi.mock("../../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32), selfUrl: "https://claw.test", frontendUrl: "https://claw.test/claw/" } }));
 vi.mock("../../middleware/rate-limiters.js", () => ({ oauthLimiter: (_req: unknown, _res: unknown, next: () => void) => next() }));
 const authorize = vi.fn(async (userId: string, opts?: { returnTo?: string }) => `https://accounts.google.test/auth?u=${userId}&r=${encodeURIComponent(opts?.returnTo ?? "")}`);
 vi.mock("../../routes/oauth-token.js", () => ({

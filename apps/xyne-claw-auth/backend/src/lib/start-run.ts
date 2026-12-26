@@ -68,6 +68,7 @@ import { createLogger } from "../logger.js";
 import type { SessionContext } from "../routes/webhook.js";
 import { OWN_RUN_NOTE_REFUSED, RUN_APPROVAL_REQUIRED } from "./approval-retry.js";
 import { getAgentBotAuth, type BotRef } from "./spaces-bot.js";
+import { signNote } from "./session-note.js";
 
 const log = createLogger("run");
 
@@ -77,7 +78,7 @@ export const JOB_APPROVAL_ENDED = "This scheduled job's approval has ended. Appr
 
 export const RECORDING_MAX_BYTES = 1024 * 1024 * 1024;
 const RECORDING_REF_TTL_SECONDS = 6 * 60 * 60;
-export const RECORDING_REF_PREFIX = "run-recordings:";
+export const RECORDING_REF_PREFIX = "sealed:run-recordings:";
 
 export interface RunRecordingRef {
   attachmentId: string;
@@ -1091,7 +1092,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         await redisService.getConnection().setex(
           `${RECORDING_REF_PREFIX}${sessionId}`,
           RECORDING_REF_TTL_SECONDS,
-          JSON.stringify({ userId: resolved.userId, refs: normalizedRecordingRefs }),
+          signNote(`${RECORDING_REF_PREFIX}${sessionId}`, { userId: resolved.userId, refs: normalizedRecordingRefs }),
         );
       } catch (error) {
         log.error(`[run] Failed to bind recording references to session ${sessionId}:`, error);

@@ -14,7 +14,7 @@ import { redisService } from "../../redis.js";
 import { createLogger } from "../../logger.js";
 import { errMsg } from "../../lib/errors.js";
 import { LEASE_RENEW_MS, LEASE_TTL_MS, LOGIN_ARTIFACT_TTL_S, OUTBOX_POP_TIMEOUT_S, REDIS_PREFIX, SWEEP_MS } from "./const.js";
-import { outboxKey, PartialSendError, postOutboxReply, sendOutbound, type OutboxRequest } from "./delivery.js";
+import { OUTBOX_PREFIX, outboxKey, PartialSendError, postOutboxReply, sendOutbound, type OutboxRequest } from "./delivery.js";
 import { runSerialized } from "./serialize.js";
 import { handleInbound } from "./inbound.js";
 import {
@@ -37,6 +37,7 @@ import {
   type StopReason,
 } from "./plugin.js";
 import { listRunnableAccounts, authStateFor, updateAccountConfig } from "./store.js";
+import { readNote, signNote } from "../../lib/session-note.js";
 
 const log = createLogger("channel-accounts");
 
@@ -61,12 +62,13 @@ const FRESH_POD_S = 10 * 60;
 const HANDOFF_DEFER_MS = 5_000;
 
 function loginArtifactKey(accountId: string): string {
-  return `${REDIS_PREFIX}:login:${accountId}`;
+  return `sealed:${REDIS_PREFIX}:login:${accountId}`;
 }
 
 export async function getLoginArtifact(accountId: string): Promise<string | null> {
   try {
-    return await redisService.getConnection().get(loginArtifactKey(accountId));
+    const key = loginArtifactKey(accountId);
+    return readNote<string>(key, await redisService.getConnection().get(key));
   } catch {
     return null;
   }
@@ -363,7 +365,7 @@ class AccountManager {
     if (loginArtifact !== undefined) {
       const redis = redisService.getConnection();
       if (loginArtifact === null) await redis.del(loginArtifactKey(accountId)).catch(() => undefined);
-      else await redis.set(loginArtifactKey(accountId), loginArtifact, "EX", LOGIN_ARTIFACT_TTL_S).catch(() => undefined);
+      else await redis.set(loginArtifactKey(accountId), signNote(loginArtifactKey(accountId), loginArtifact), "EX", LOGIN_ARTIFACT_TTL_S).catch(() => undefined);
     }
     const dbPatch: Record<string, unknown> = { ...rest };
     if (rest.connState === "connected") dbPatch["lastConnectedAt"] = new Date().toISOString();
@@ -395,19 +397,17 @@ class AccountManager {
       }
       if (!popped) continue;
       const [key, payload] = popped;
-      const accountId = key.slice(`${REDIS_PREFIX}:outbox:`.length);
-      let item: OutboxRequest | null = null;
-      try {
-        item = JSON.parse(payload) as OutboxRequest;
-      } catch {
-        log.warn(`[channels] dropping malformed outbox item account=${accountId}`);
+      const accountId = key.slice(OUTBOX_PREFIX.length);
+      const item = readNote<OutboxRequest>(key, payload);
+      if (!item) {
+        log.warn(`[channels] dropping an outbox item that doesn't open account=${accountId}`);
         continue;
       }
       // Dispatch without blocking the pop. One loop serves every account on
       // this pod, so sending inline means a 64 MB upload — or a retry sleep —
       // stalls every other account's replies behind it. Per-account chains
       // keep each account's own items strictly in order.
-      void runSerialized(`outbox:${accountId}`, () => this.deliver(accountId, key, payload, item!));
+      void runSerialized(`outbox:${accountId}`, () => this.deliver(accountId, key, payload, item));
     }
   }
 
@@ -424,7 +424,7 @@ class AccountManager {
       if (!runtime || runtime.stopping) {
         // Lost ownership: hand it back for the new owner, carrying how far the
         // send got so it resumes rather than repeating delivered chunks.
-        const handBack = progress ? JSON.stringify({ ...item, __progress: progress }) : payload;
+        const handBack = progress ? signNote(key, { ...item, __progress: progress }) : payload;
         await redisService.getConnection().rpush(key, handBack).catch(() => undefined);
         return;
       }

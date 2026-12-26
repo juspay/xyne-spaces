@@ -3,11 +3,12 @@ import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { boundToCaller, inRootContext } from "./root-context.js";
+import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("device-push");
 
 const CHANNEL_PREFIX = "claw:device-push:";
-const CAPABILITY_PREFIX = "claw:device-capabilities:";
+const CAPABILITY_PREFIX = "sealed:claw:device-capabilities:";
 export const DEVICE_CAPABILITY_TTL_SECONDS = 45;
 
 export const DEVICE_CAPABILITIES = ["page-tools", "open-url"] as const;
@@ -52,19 +53,13 @@ export function parseDeviceCapabilities(raw: unknown): DeviceCapability[] {
 export async function markDeviceConnected(deviceId: string, capabilities: DeviceCapability[]): Promise<void> {
   await redisService
     .getConnection()
-    .set(capabilityKey(deviceId), JSON.stringify(capabilities), "EX", DEVICE_CAPABILITY_TTL_SECONDS)
+    .set(capabilityKey(deviceId), signNote(capabilityKey(deviceId), capabilities), "EX", DEVICE_CAPABILITY_TTL_SECONDS)
     .catch((err) => log.warn(`[device-push] capability write failed device=${deviceId}: ${errMsg(err)}`));
 }
 
 export async function deviceCapabilities(deviceId: string): Promise<Set<DeviceCapability>> {
   const raw = await redisService.getConnection().get(capabilityKey(deviceId)).catch(() => null);
-  if (!raw) return new Set();
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return new Set(Array.isArray(parsed) ? parseDeviceCapabilities(parsed.join(",")) : []);
-  } catch {
-    return new Set();
-  }
+  return new Set(readNote<DeviceCapability[]>(capabilityKey(deviceId), raw) ?? []);
 }
 
 export async function wakeDevice(deviceId: string): Promise<number> {

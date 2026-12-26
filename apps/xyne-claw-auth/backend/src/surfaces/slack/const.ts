@@ -58,7 +58,7 @@ export const TERMINAL_SLACK_AUTH_ERRORS = new Set([
 export const SLACK_COMMAND_RE = /^\/[a-z0-9][a-z0-9_-]{0,31}$/;
 
 /** Redis key namespace for pending Slack OAuth installs. */
-export const OAUTH_STATE_PREFIX = "slack-oauth-state:";
+export const OAUTH_STATE_PREFIX = "sealed:slack-oauth-state:";
 
 /** How long a pending OAuth install stays resumable. Bounds the window in which
  *  a leaked state value is usable; the state is single-use regardless. */

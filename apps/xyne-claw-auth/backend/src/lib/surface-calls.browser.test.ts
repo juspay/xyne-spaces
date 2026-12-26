@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   answer: null as null | { status: string; ok: boolean; content: string; image: null },
 }));
 
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../db.js", () => ({
   prisma: {
     agentRun: {
@@ -59,9 +60,13 @@ vi.mock("./conversation-artifacts.js", () => ({
 }));
 
 import { callSurfaceTool } from "./surface-calls.js";
+import { signNote } from "./session-note.js";
+
+const SDLC = "sealed:sdlc-run:run-sdlc";
+const CAPS = "sealed:claw:device-capabilities:dev-1";
 
 const online = () => [{ id: "dev-1", orgId: "org-1", deviceName: "mac", lastSeenAt: new Date(), focusedAt: new Date() }];
-const capable = () => state.kv.set("claw:device-capabilities:dev-1", JSON.stringify(["page-tools", "open-url"]));
+const capable = () => state.kv.set(CAPS, signNote(CAPS, ["page-tools", "open-url"]));
 
 describe("browser tools over the device push channel", () => {
   beforeEach(() => {
@@ -93,7 +98,7 @@ describe("browser tools over the device push channel", () => {
 
   it("pushes an SDLC hub thread run to the SDLC browser without recording a page", async () => {
     state.runs.set("run-sdlc", { userId: "u1", triggerSource: "spaces", conversationId: "thread-1", orgId: "org-1" });
-    state.kv.set("sdlc-run:run-sdlc", "channel-1");
+    state.kv.set(SDLC, signNote(SDLC, "channel-1"));
     capable();
     await callSurfaceTool({ userId: "u1", sessionId: "run-sdlc", toolName: "open-url", args: { url: "https://docs.google.com/" } });
     expect(state.artifacts).toHaveLength(0);
@@ -102,7 +107,7 @@ describe("browser tools over the device push channel", () => {
 
   it("refuses an SDLC run when the app has no browser support", async () => {
     state.runs.set("run-sdlc", { userId: "u1", triggerSource: "spaces", conversationId: "thread-1", orgId: "org-1" });
-    state.kv.set("sdlc-run:run-sdlc", "channel-1");
+    state.kv.set(SDLC, signNote(SDLC, "channel-1"));
     const result = await callSurfaceTool({ userId: "u1", sessionId: "run-sdlc", toolName: "page-click", args: { ref: "e1" } });
     expect(result.unavailable).toBe(true);
     expect(state.calls).toHaveLength(0);

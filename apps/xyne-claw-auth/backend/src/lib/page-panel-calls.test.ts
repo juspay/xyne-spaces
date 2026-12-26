@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   onPublished: null as ((pattern: string, channel: string, message: string) => void) | null,
 }));
 
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../db.js", () => ({
   prisma: {
     agentRun: {
@@ -119,6 +120,18 @@ describe("browser panel calls for Xyne AI screen runs", () => {
     expect(call?.toolName).toBe("page-read");
 
     expect(await resolvePagePanelCall("u2", call!.id, { ok: true, content: "stolen" })).toBe(false);
+    expect(await resolvePagePanelCall("u1", call!.id, { ok: true, content: "Title: Example" })).toBe(true);
+    expect(await pending).toEqual({ ok: true, content: "Title: Example" });
+  });
+
+  it("waits on past a result that doesn't open, for the panel's own", async () => {
+    const id = newRun("u1", "chat");
+    await nextPagePanelCall("u1", [id]);
+    const pending = callPagePanelTool({ userId: "u1", sessionId: id, toolName: "page-read", args: {} });
+    await new Promise((r) => setTimeout(r, 20));
+    const call = await nextPagePanelCall("u1", [id]);
+    state.kv.set(`sealed:claw:page-panel:result:${call!.id}`, JSON.stringify({ ok: true, content: "not the panel's" }));
+    await new Promise((r) => setTimeout(r, 700));
     expect(await resolvePagePanelCall("u1", call!.id, { ok: true, content: "Title: Example" })).toBe(true);
     expect(await pending).toEqual({ ok: true, content: "Title: Example" });
   });

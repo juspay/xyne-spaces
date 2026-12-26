@@ -19,6 +19,9 @@ vi.mock("../logger.js", () => ({
 }));
 
 import { isSlotBusy, releaseSlot, tryAcquireSlot, getSlotOwner, attachSlotSession, enqueueMessage, dequeueMessage, dropOldQueue, peekQueue, type QueuedMessage } from "./message-queue.js";
+import { readNote, signNote } from "./session-note.js";
+
+const META = "sealed:claw:busymeta:conv-1:ask-ai";
 
 describe("releaseSlot key scoping (twin-slot leak regression, 2026-08-19)", () => {
   beforeEach(() => {
@@ -104,7 +107,8 @@ describe("slot owner metadata (same-user interrupt source of truth)", () => {
     const token = await tryAcquireSlot("conv-1", "ask-ai", undefined, "user-7");
     expect(token).toBeTruthy();
     expect(setLocal).toHaveBeenCalledWith("claw:busy:conv-1:ask-ai", expect.any(String), "PX", expect.any(Number), "NX");
-    expect(setLocal).toHaveBeenCalledWith("claw:busymeta:conv-1:ask-ai", JSON.stringify({ userId: "user-7" }), "PX", expect.any(Number));
+    expect(readNote(META, setLocal.mock.calls.find((c) => c[0] === META)![1])).toEqual({ userId: "user-7" });
+    expect(setLocal).toHaveBeenCalledWith(META, expect.any(String), "PX", expect.any(Number));
   });
 
   it("tryAcquireSlot writes no meta when the slot is already held", async () => {
@@ -121,9 +125,16 @@ describe("slot owner metadata (same-user interrupt source of truth)", () => {
   });
 
   it("getSlotOwner returns the parsed {userId, sessionId}", async () => {
-    getLocal.mockResolvedValue(JSON.stringify({ userId: "u1", sessionId: "s1" }));
+    getLocal.mockResolvedValue(signNote(META, { userId: "u1", sessionId: "s1" }));
     await expect(getSlotOwner("conv-1", "ask-ai")).resolves.toEqual({ userId: "u1", sessionId: "s1" });
-    expect(getLocal).toHaveBeenCalledWith("claw:busymeta:conv-1:ask-ai");
+    expect(getLocal).toHaveBeenCalledWith(META);
+  });
+
+  it("getSlotOwner takes only the slot's own record", async () => {
+    for (const raw of [JSON.stringify({ userId: "u1", sessionId: "s1" }), signNote("sealed:claw:busymeta:conv-2:ask-ai", { userId: "u1", sessionId: "s1" })]) {
+      getLocal.mockResolvedValue(raw);
+      await expect(getSlotOwner("conv-1", "ask-ai")).resolves.toBeNull();
+    }
   });
 
   it("getSlotOwner returns null when no meta is present", async () => {
@@ -137,16 +148,17 @@ describe("slot owner metadata (same-user interrupt source of truth)", () => {
   });
 
   it("attachSlotSession merges the sessionId while preserving the ownerUserId", async () => {
-    getLocal.mockResolvedValue(JSON.stringify({ userId: "u1" }));
+    getLocal.mockResolvedValue(signNote(META, { userId: "u1" }));
     await attachSlotSession("conv-1", "ask-ai", "sess-9");
-    expect(setLocal).toHaveBeenCalledWith("claw:busymeta:conv-1:ask-ai", JSON.stringify({ userId: "u1", sessionId: "sess-9" }), "PX", expect.any(Number));
+    expect(readNote(META, setLocal.mock.calls.find((c) => c[0] === META)![1])).toEqual({ userId: "u1", sessionId: "sess-9" });
+    expect(setLocal).toHaveBeenCalledWith(META, expect.any(String), "PX", expect.any(Number));
   });
 
   it("attachSlotSession only refreshes TTL when the sessionId is already stamped", async () => {
-    getLocal.mockResolvedValue(JSON.stringify({ userId: "u1", sessionId: "sess-9" }));
+    getLocal.mockResolvedValue(signNote(META, { userId: "u1", sessionId: "sess-9" }));
     await attachSlotSession("conv-1", "ask-ai", "sess-9");
     expect(setLocal).not.toHaveBeenCalled();
-    expect(pexpireLocal).toHaveBeenCalledWith("claw:busymeta:conv-1:ask-ai", expect.any(Number));
+    expect(pexpireLocal).toHaveBeenCalledWith(META, expect.any(Number));
   });
 });
 

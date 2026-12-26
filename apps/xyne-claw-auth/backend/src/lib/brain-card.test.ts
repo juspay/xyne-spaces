@@ -6,6 +6,7 @@ const calls = vi.hoisted(() => [] as Array<{ path: string; body: Record<string, 
 const spaces = vi.hoisted(() => ({ updateStatus: 200 as number }));
 const install = vi.hoisted(() => ({ present: true }));
 
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
@@ -55,6 +56,9 @@ vi.mock("../routes/mcp.js", () => ({
 }));
 
 import { brainBuildActionPayload, checkBrainBuildClick, upsertBrainCard } from "./brain-card.js";
+import { readNote } from "./session-note.js";
+
+const CARD = "sealed:brain-card:ws-1:su-1";
 
 type Flow = { components: Array<{ type: string; props?: Record<string, unknown> }>; data: Record<string, unknown> };
 const flowOf = (body: Record<string, unknown>) => (body["flow"] ?? body["flowJSON"]) as Flow;
@@ -84,7 +88,7 @@ describe("upsertBrainCard", () => {
     const binding = { ownerUserId: "su-1", workspaceId: "ws-1", channelId: "dm-1", conversationId: "conv-1" };
     expect(signed.data).toMatchObject({ actionType: "brain-build", ...binding });
     expect(signed.data["signature"]).toBe(`sig:${JSON.stringify(brainBuildActionPayload(binding))}`);
-    expect(JSON.parse(store.get("brain-card:ws-1:su-1")!)).toMatchObject({ messageId: "msg-1", conversationId: "conv-1", countedAt: 10 });
+    expect(readNote(CARD, store.get(CARD))).toMatchObject({ messageId: "msg-1", conversationId: "conv-1", countedAt: 10 });
   });
 
   it("shows a file's name as plain text: never a link, a mention or formatting", async () => {
