@@ -1,7 +1,9 @@
+import { textWithoutCards } from './sanitize.js';
+
 // Custom emoji shortcodes (`:party:`) in message content: finding them and turning them into
 // inline images. Pure (no lookup), so the transformer can run it on content the backend holds
 // encrypted; the backend looks the names up (CustomEmojiRepository) and passes the emojis in.
-// Moved from apps/backend/src/utils/customEmojiUtils.ts, unchanged.
+// Moved from apps/backend/src/utils/customEmojiUtils.ts.
 
 const SHORTCODE_REGEX = /:([a-zA-Z0-9_+-]{1,50}):/g;
 
@@ -97,14 +99,16 @@ export function collectShortcodeNames(content: string): string[] {
   return Array.from(names);
 }
 
-/** `content` with the shortcodes of `emojis` (found in its text, never in markup) as inline <img> tags. */
+/** `content`, which is not a Flow card, with the shortcodes of `emojis` (found in its text, never in markup) as inline <img> tags. */
 export function applyCustomEmojis(content: string, emojis: readonly CustomEmojiRef[]): string {
   if (!content || emojis.length === 0) return content;
   const emojiByName = new Map(emojis.map((e) => [e.name, e]));
-  return replaceInTextContent(content, (text) =>
-    text.replace(SHORTCODE_REGEX, (full, name: string) => {
-      const emoji = emojiByName.get(name);
-      return emoji ? buildEmojiImgTag(name, emoji) : full;
-    }),
+  return textWithoutCards(
+    replaceInTextContent(content, (text) =>
+      text.replace(SHORTCODE_REGEX, (full, name: string) => {
+        const emoji = emojiByName.get(name);
+        return emoji ? buildEmojiImgTag(name, emoji) : full;
+      }),
+    ),
   );
 }

@@ -16,6 +16,7 @@ import type {
 import type { FlowDefinition } from "@xyne/shared";
 import { flowFallbackLabel } from "@xyne/shared";
 import { encodeHtmlAttr } from "@/utils/contentUtils";
+import { textWithoutCards } from "@xyne/transform";
 
 export interface PostMessageArgs {
 	channelId: string;
@@ -93,7 +94,7 @@ async function processContent(
 	// mrkdwn:false disables formatting but Slack still resolves mention tokens
 	if (req.mrkdwn !== true && req.text) {
 		const resolvedText = await resolveSlackText(req.text, botToken, workspaceId);
-		return { content: resolvedText, isMarkdown: false };
+		return { content: textWithoutCards(resolvedText), isMarkdown: false };
 	}
 
 	if (req.text) {

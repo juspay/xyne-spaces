@@ -6,6 +6,7 @@
  */
 
 import { escapeForSlackWithMarkdown, escapeForSlack } from '@clearfeed-ai/slack-to-html';
+import { textWithoutCards } from '../sanitize.js';
 import { parseMrkdwnBlocks, encodeAnglesInsideLinkUrls } from './mrkdwn.js';
 
 /**
@@ -95,7 +96,7 @@ export class SlackBlockKitParser {
   }
 
   /**
-   * Main entry point - parses a Slack Block Kit message to HTML
+   * Main entry point - parses a Slack Block Kit message to HTML. Never a Flow card: that is built from a flow.
    */
   parse(message: SlackBlockKitMessage): string {
     const parts: string[] = [];
@@ -118,7 +119,7 @@ export class SlackBlockKitParser {
       parts.push(this.parseAttachments(message.attachments));
     }
 
-    return parts.join('');
+    return textWithoutCards(parts.join(''));
   }
 
   /**

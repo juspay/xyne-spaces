@@ -9,6 +9,7 @@ import {
   flowVisibleText,
 } from '../dist/utils/flowCardLabel.js';
 import { runComposeTemplate } from '../dist/compose.js';
+import { applyCustomEmojis } from '../dist/utils/customEmoji.js';
 import { cleanEmailBodyHtml, cleanEmailBodyText } from '../dist/utils/deskEmail.js';
 import { sanitizeMarkdownContent, sanitizeMessageContent } from '../dist/utils/sanitize.js';
 
@@ -224,6 +225,11 @@ test('message text and email bodies carry no card', async () => {
       assert.doesNotMatch(await runComposeTemplate('botMessageContent', inputs), /data-flow-json/);
     }
   }
+  // An emoji written inside an attribute's value.
+  const emojis = [{ name: 'party', id: 'e1' }];
+  const nested = `<span title="> :party:<div x=">foo" DATA-FLOW-JSON='{}' >bar</span></div>`;
+  assert.doesNotMatch(applyCustomEmojis(nested, emojis), /<[^>]*data-flow-json/i);
+  assert.match(applyCustomEmojis('<b>hi</b> :party:', emojis), /^<b>hi<\/b> <img [^>]*data-emoji-id="e1"/);
   assert.equal(cleanEmailBodyHtml(text), '<div>x</div>');
   assert.equal(cleanEmailBodyText(text), '<div>x</div>');
   assert.equal(cleanEmailBodyHtml('<p style="color:red">a &lt; b</p>'), '<p style="color:red">a &lt; b</p>');

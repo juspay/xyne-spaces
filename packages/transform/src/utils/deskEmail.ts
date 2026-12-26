@@ -221,7 +221,7 @@ export function deskEmailTagContext(input: {
   return `Subject: ${input.subject}\n\n${sections.join('\n\n---\n\n')}`;
 }
 
-// ─── desk email bodies (moved from the backend's contentUtils, unchanged) ───────────────────────
+// ─── desk email bodies ───────────────────────────────────────────────────────────────
 
 export function sanitizeEmailBodyHtml(html: string): string {
   if (!html) return '';
