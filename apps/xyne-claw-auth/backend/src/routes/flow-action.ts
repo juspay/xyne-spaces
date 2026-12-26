@@ -21,6 +21,7 @@
 import { randomUUID } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
+import { toolErrorForLog } from "../lib/tool-error-log.js";
 import { G4_PAUSED } from "../lib/http.js";
 import { classifyToolError, flowActionError } from "../lib/flow-action-error.js";
 import { CONFIG } from "../config.js";
@@ -1019,7 +1020,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           res.status(403).json({ type: "error", message: "You must be in the automation's workspace to approve this action." } satisfies AppActionResponse);
           return;
         }
-        log.info(`[flow-action] automation write approved by ${callerUserId} (${caller.name?.trim() ?? ""}) — automation owner ${writeUserId} tool=${tool}`);
+        log.info(`[flow-action] automation write approved by ${callerUserId} — automation owner ${writeUserId} tool=${tool}`);
       } else if (!matchesCallerUserId(writeUserId)) {
         log.error(`[flow-action] Unauthorized: caller ${callerUserId} != expected ${writeUserId}`);
         res.status(403).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
@@ -1369,7 +1370,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         const failureResponse = classifyToolError(err, { tool }) satisfies AppActionResponse;
         const userMessage = failureResponse.message;
         log.error(
-          `[flow-action] approval tool failed code=${failureResponse.code} tool=${tool} conversationId=${conversationId} userId=${writeClawUserId} spacesAppId=${spacesAppId ?? ""} err=${errMsg(err).slice(0, 1000)}`,
+          `[flow-action] approval tool failed tool=${tool} conversationId=${conversationId} userId=${writeClawUserId} spacesAppId=${spacesAppId ?? ""} err=${toolErrorForLog(err)}`,
         );
         if (!xyneAiCard) res.status(422).json(failureResponse);
         await finishWriteFailure({

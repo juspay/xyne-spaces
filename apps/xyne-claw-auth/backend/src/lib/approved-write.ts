@@ -20,6 +20,7 @@
  */
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
+import { toolErrorForLog } from "./tool-error-log.js";
 import type { SignedWriteAction as BaseWriteAction } from "./write-actions.js";
 import { AGENT_TOOL_SLUGS } from "./agent-tools-apply.js";
 import { FORK_TO_CONVERSATION_TOOL } from "xyne-claw-shared";
@@ -145,9 +146,7 @@ export async function executeApprovedWrite(input: {
     if (isSpacesUserTokenRequired(err)) {
       return { ok: false, reason: "unsupported", message: SPACES_USER_TOKEN_REQUIRED.message };
     }
-    // The raw error can carry connector internals; keep the detail in the log
-    // and give the person the short version.
-    log.error(`[approved-write] tool failed tool=${tool} user=${userId}: ${errMsg(err)}`);
+    log.error(`[approved-write] tool failed tool=${tool} user=${userId}: ${toolErrorForLog(err)}`);
     return { ok: false, reason: "failed", message: `${tool} failed to run. Please try again from Xyne Spaces.` };
   }
 }

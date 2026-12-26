@@ -82,7 +82,7 @@ export async function handleThreaded(args: ThreadedInboundArgs): Promise<{ accep
   if (msg.replyToSelf) {
     const existing = await taskForReply(accountId, chatId, msg.replyToMessageId);
     if (existing) {
-      const accepted = await dispatchTask(args, existing.conversationId, existing.label, rawTask);
+      const accepted = await dispatchTask(args, existing.conversationId, rawTask);
       return { accepted };
     }
   }
@@ -111,7 +111,7 @@ export async function handleThreaded(args: ThreadedInboundArgs): Promise<{ accep
   for (const action of continues) {
     const task = open[action.continueIndex! - 1]!;
     const request = `${stateBlock}${contextBlock}${taskText(rawTask, action.request, { split, hasHistory: true })}`;
-    if (await dispatchTask(args, task.conversationId, task.label, request)) accepted = true;
+    if (await dispatchTask(args, task.conversationId, request)) accepted = true;
   }
 
   // A new task goes into the chat's own conversation — the one with its
@@ -137,7 +137,7 @@ export async function handleThreaded(args: ThreadedInboundArgs): Promise<{ accep
       createdAt: Date.now(),
     });
     const request = `${stateBlock}${contextBlock}${taskText(rawTask, fresh[i]!, { split, hasHistory: intoHome })}`;
-    if (await dispatchTask(args, conversationId, label, request)) accepted = true;
+    if (await dispatchTask(args, conversationId, request)) accepted = true;
   }
 
   return { accepted };
@@ -146,7 +146,6 @@ export async function handleThreaded(args: ThreadedInboundArgs): Promise<{ accep
 async function dispatchTask(
   args: ThreadedInboundArgs,
   conversationId: string,
-  label: string,
   task: string,
 ): Promise<boolean> {
   const { account, agent, userId, msg, target } = args;
@@ -165,7 +164,7 @@ async function dispatchTask(
     });
     if (outcome.kind === "queued") {
       if (outcome.accepted) {
-        log.info(`[threads] queued behind active task=${label} conv=${conversationId} account=${account.id}`);
+        log.info(`[threads] queued behind active task conv=${conversationId} account=${account.id}`);
         return true;
       }
       await enqueueOutbound(account.id, { kind: "text", chatId: msg.chatId, text: outcome.notice, quoted: msg.ref });
@@ -176,10 +175,10 @@ async function dispatchTask(
       agentSlug: agent.slug,
       startedAt: Date.now(),
     });
-    log.info(`[threads] dispatched task=${label} session=${outcome.sessionId} conv=${conversationId} account=${account.id}`);
+    log.info(`[threads] dispatched session=${outcome.sessionId} conv=${conversationId} account=${account.id}`);
     return true;
   } catch (err) {
-    log.error(`[threads] dispatch failed task=${label} conv=${conversationId} account=${account.id}: ${errMsg(err)}`);
+    log.error(`[threads] dispatch failed conv=${conversationId} account=${account.id}: ${errMsg(err)}`);
     await enqueueOutbound(account.id, {
       kind: "text",
       chatId: msg.chatId,

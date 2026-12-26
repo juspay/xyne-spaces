@@ -553,21 +553,15 @@ Call record_follow_up_suggestions exactly once with exactly three strings.`,
       undefined,
     );
     if (!suggestions || !areUserVoiceFollowUps(suggestions)) {
-      const contentPreview = typeof message?.content === "string"
-        ? message.content.replace(/\s+/g, " ").trim().slice(0, 160)
-        : "";
       const firstArguments = message?.tool_calls?.[0]?.function?.arguments;
-      const argumentsPreview = typeof firstArguments === "string"
-        ? firstArguments.replace(/\s+/g, " ").trim().slice(0, 160)
-        : "";
       const responseShape = [
         `toolCalls=${message?.tool_calls?.length ?? 0}`,
         `argumentsType=${Array.isArray(firstArguments) ? "array" : typeof firstArguments}`,
         `finishReason=${finishReason ?? "unknown"}`,
         `legacyFunctionCall=${message?.function_call ? "yes" : "no"}`,
         `contentType=${Array.isArray(message?.content) ? "array" : typeof message?.content}`,
-        ...(argumentsPreview ? [`argumentsPreview=${JSON.stringify(argumentsPreview)}`] : []),
-        ...(contentPreview ? [`contentPreview=${JSON.stringify(contentPreview)}`] : []),
+        ...(typeof firstArguments === "string" ? [`argumentsChars=${firstArguments.length}`] : []),
+        ...(typeof message?.content === "string" ? [`contentChars=${message.content.length}`] : []),
       ].join(", ");
       return fallbackResult(task, agentContext, conversationHistory, {
         failureCode: "invalid_payload",

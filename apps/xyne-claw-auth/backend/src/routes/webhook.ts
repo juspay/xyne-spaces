@@ -4344,7 +4344,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         // No messageId in the postMessage response → Turn 2's todo-write can't
         // update this card in place and will post a NEW one (duplicate). Surface
         // it so a Spaces API contract change is caught instead of failing silently.
-        log.warn(`Plan card posted but no messageId returned — Turn 2 may post a duplicate card (conv=${ctx.conversationId})`, { planResp });
+        log.warn(`Plan card posted but no messageId returned — Turn 2 may post a duplicate card (conv=${ctx.conversationId})`, { fields: Object.keys(planResp) });
       }
       log.info(`Posted plan card (${phase}) in thread ${ctx.conversationId}`);
 
@@ -5899,7 +5899,7 @@ async function doRenderPrCard(
         prMessageIds: { ...(fresh.prMessageIds ?? {}), [screenId]: messageId },
       }).catch(() => {});
     } else {
-      clog.warn(`[pr-card] postMessage returned no messageId for screenId=${screenId} — resp=${JSON.stringify(resp)?.slice(0, 200)}`);
+      clog.warn(`[pr-card] postMessage returned no messageId for screenId=${screenId} — fields=${Object.keys(resp).join(",")}`);
     }
   } else {
     clog.info(`[pr-card] updating card in place screenId=${screenId} messageId=${existing} → status=${pr.status}`);

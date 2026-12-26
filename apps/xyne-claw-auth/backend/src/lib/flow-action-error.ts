@@ -11,7 +11,7 @@
  * the historical `Spaces API <status>:` message prefix) and map it to a stable
  * code from `@xyne/shared`.
  *
- * The raw upstream text is for logs only; it never reaches the user.
+ * The raw upstream text never reaches the user; the log gets lib/tool-error-log.ts.
  */
 import {
   FLOW_ACTION_ERROR_DEFAULT_MESSAGES,

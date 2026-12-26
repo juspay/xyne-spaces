@@ -17,7 +17,7 @@
  * tool's actual result, ready to render back to the user.
  */
 
-import { errMsg } from "./errors.js";
+import { toolErrorForLog } from "./tool-error-log.js";
 import { CONFIG } from "../config.js";
 import { AMBIENT_USER_CREDENTIAL_SERVER_TYPES } from "./credentials-loader.js";
 import type { ConnectionProof } from "./data-plane.js";
@@ -185,9 +185,9 @@ export async function executeWriteAction(
     const { DataPlaneError } = await import("./data-plane.js");
     const { NoConnectionError } = await import("./mcp-connection-relay.js");
     const reason = err instanceof DataPlaneError ? err.reason : (err as { reason?: unknown }).reason;
-    // The raw error (the tool's own text, or the data plane's) is for the log; the person gets
-    // the short, typed message every approval surface shows (lib/flow-action-error.ts).
-    log.error(`${serverType}/${tool} failed for ${userId}: ${errMsg(err).slice(0, 1000)}`);
+    // The log gets the error's kind, code and status; the person gets the short, typed message
+    // every approval surface shows (lib/flow-action-error.ts).
+    log.error(`${serverType}/${tool} failed for ${userId}: ${toolErrorForLog(err)}`);
     const error = err instanceof NoConnectionError ? err.message : classifyToolError(err, { tool }).message;
     return { ok: false, content: "", error, ...(typeof reason === "string" ? { reason } : {}) };
   }

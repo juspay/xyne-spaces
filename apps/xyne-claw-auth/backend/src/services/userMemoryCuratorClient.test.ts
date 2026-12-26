@@ -759,7 +759,6 @@ describe("distill S2S call", () => {
         "[user-memory-curator-client] non-OK from claw",
         {
           status: 503,
-          body: "upstream down",
           userId: "u1",
           recordsCount: 3,
           durationMs: FETCH_MS,
@@ -786,10 +785,10 @@ describe("distill S2S call", () => {
       ["evt1", 2, 3, "claw 500"],
       ["evt1", 3, 3, "claw 502"],
     ]);
-    expect(h.logs.map(([level, message, meta]) => [level, message, (meta as { attempt: number; body: string }).attempt, (meta as { body: string }).body.length])).toEqual([
-      ["warn", "[user-memory-curator-client] non-OK from claw", 1, 1],
-      ["warn", "[user-memory-curator-client] non-OK from claw", 2, 1],
-      ["warn", "[user-memory-curator-client] non-OK from claw", 3, 300],
+    expect(h.logs.map(([level, message, meta]) => [level, message, (meta as { attempt: number }).attempt, (meta as { status: number }).status])).toEqual([
+      ["warn", "[user-memory-curator-client] non-OK from claw", 1, 500],
+      ["warn", "[user-memory-curator-client] non-OK from claw", 2, 502],
+      ["warn", "[user-memory-curator-client] non-OK from claw", 3, 504],
     ]);
     expect(finishCalls()[0]).toStrictEqual([
       "evt1",
@@ -815,7 +814,6 @@ describe("distill S2S call", () => {
         "[user-memory-curator-client] non-OK from claw",
         {
           status: 400,
-          body: "",
           userId: "u1",
           recordsCount: 3,
           durationMs: FETCH_MS,
@@ -924,7 +922,7 @@ describe("distill S2S call", () => {
       [
         "warn",
         "[user-memory-curator-client] malformed response",
-        { error: "llm exploded", userId: "u1", recordsCount: 3 },
+        { fields: ["success", "error", "trace"], userId: "u1", recordsCount: 3 },
       ],
     ]);
     expect(finishCalls()[0]).toStrictEqual(["evt1", finishInput({ status: "empty" })]);
@@ -939,7 +937,7 @@ describe("distill S2S call", () => {
       [
         "warn",
         "[user-memory-curator-client] malformed response",
-        { error: undefined, userId: "u1", recordsCount: 3 },
+        { fields: ["success", "candidates"], userId: "u1", recordsCount: 3 },
       ],
     ]);
     expect(finishCalls()[0]).toStrictEqual(["evt1", finishInput({ status: "empty" })]);
