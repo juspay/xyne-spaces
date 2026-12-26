@@ -14,7 +14,8 @@
  *   REDIS_IAM_AUTH              "true": Valkey; log in with the pod's Google access token
  *                               as its service account (the server's ACL policy limits it to those keys),
  *                               over TLS checked against REDIS_TLS_CA (base64 PEM)
- *   MCP_MAX_SESSIONS            optional cap on live sessions
+ *   MCP_MAX_SESSIONS            how many stdio MCP servers may run at once (default 32)
+ *   LOG_LEVEL                   "debug" also logs what MCP servers write to stderr and their errors' text
  *   MCP_NPM_DIR / MCP_PY_DIR    installed npm / Python MCP servers
  *   XYNE_CLAW_AUTH_URL          claw-auth, for the Spaces tools' attachment ingest relay
  *                               (default http://localhost:3003)
@@ -31,6 +32,7 @@ import { clawAuthUrl } from "xyne-claw-shared/tools/claw-auth-url";
 import { AssertionVerifier, callerKeysFromEnv } from "./auth.js";
 import { createMcpServiceApp } from "./app.js";
 import { finishCalls, within } from "./finish-calls.js";
+import { numberSetting } from "./number-setting.js";
 import { poolCloseAll } from "./pool.js";
 import { checkChildSandbox } from "./child-sandbox.js";
 import { childBaseEnv } from "./child-env.js";
@@ -74,15 +76,16 @@ setMcpServersHost({
   ingestAttachments: (attachments) => hostRelay("/attachments/ingest", { attachments }, INGEST_RELAY_TIMEOUT_MS),
 });
 
-const port = Number(process.env["CLAW_MCP_PORT"] ?? 3010);
+const port = numberSetting("CLAW_MCP_PORT", 3010, 0);
 // Every stdio MCP server runs in a bubblewrap sandbox: one must start here, or none could.
 checkChildSandbox(childBaseEnv());
 
 const server = createMcpServiceApp(verifier, undefined, undefined, shared).listen(port, () => {
   log.info(`[mcp-service] listening on :${port}`);
 });
-// Tool calls can run for up to 10 minutes.
-server.requestTimeout = 0;
+// For receiving a request, not for answering it (a tool call can run for up to 10 minutes): as long
+// as the data plane's assertion holds, 60 seconds and 30 of clock skew (auth.ts).
+server.requestTimeout = 90_000;
 server.headersTimeout = 65_000;
 server.keepAliveTimeout = 61_000;
 
