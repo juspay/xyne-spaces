@@ -2570,6 +2570,8 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
         ...(provider ? { runProvider: provider } : {}),
         turn,
       });
+      // Its message has the completed answer already, which ends the stream too.
+      if (!persisted) return;
       persistedFlag = true;
       if (persisted?.persistedAttachments.length) {
         void recordDeliveredArtifacts({

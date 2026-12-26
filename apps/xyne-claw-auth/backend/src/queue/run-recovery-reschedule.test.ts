@@ -430,16 +430,32 @@ describe("a finished run whose result never came", () => {
 });
 
 describe("a run that recovery watched before a long outage", () => {
-  it.each([["finished", true], ["was lost", false]])("is left to the sweep of unfinished runs when it %s", async (_name, finished) => {
-    keep({ activeSessionId: "retry-1", sessionHistory: ["root-1", "retry-1"], lastHeartbeatAt: Date.now() - 2 * 60 * 60_000 });
+  const silent = () => {
+    keep({ activeSessionId: "retry-1", sessionHistory: ["root-1", "retry-1"], retriesUsed: 1, lastHeartbeatAt: Date.now() - 2 * 60 * 60_000 });
+    m.redis.set("run-recovery-session:root-1", "root-1");
     m.redis.set("run-recovery-session:retry-1", "root-1");
-    expect(await classifyRunRecoveryCallback("retry-1")).toBe("active_continuation");
-    if (finished) saved.marker = { sessionId: "retry-1", completedAt: new Date(0).toISOString(), result: "hi" };
+  };
+  const RETRY_WATCHDOG = "recovery-watchdog-root-1-retry-1";
+
+  it("is delivered when it finished, to its own callback", async () => {
+    silent();
+    saved.marker = { sessionId: "retry-1", completedAt: new Date(0).toISOString(), result: "hi" };
     await rearmRunningRecoveries();
-    expect(await classifyRunRecoveryCallback("retry-1")).toBe("untracked");
-    expect(await isReplacedRun("retry-1")).toBe(false);
-    // Only its last attempt is told or delivered.
-    expect(m.failedIds).toEqual(["root-1"]);
+    await run(DISPATCH);
+    expect(saved.posts).toEqual([expect.objectContaining({ body: expect.objectContaining({ sessionId: "retry-1", status: "completed", result: "hi" }) })]);
+    expect(m.starts).toBe(0);
+  });
+
+  it("is not run again: it can still finish, and is told to have failed when it stays silent", async () => {
+    silent();
+    wait(DISPATCH, { type: "dispatch", rootSessionId: "root-1", reason: "timeout" });
+    await rearmRunningRecoveries();
+    expect(m.jobs.has(DISPATCH)).toBe(false);
+    expect(await classifyRunRecoveryCallback("retry-1")).toBe("active_continuation");
+    m.redis.set(STATE, JSON.stringify({ ...state(), lastHeartbeatAt: Date.now() - 61_000 }));
+    await run(RETRY_WATCHDOG);
+    expect(state()).toMatchObject({ status: "exhausted" });
+    expect(m.failedIds).toEqual(["root-1", "retry-1"]);
     expect(m.starts).toBe(0);
   });
 });

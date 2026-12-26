@@ -25,6 +25,7 @@ import { createLogger } from "../logger.js";
 import { isRunInQueue } from "../queue/run-execution-queue.js";
 import { hasActiveRunRecovery } from "../queue/run-recovery-worker.js";
 import { redisService } from "../redis.js";
+import { boundRun } from "../lib/callback-binding.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { RETAKE_RESULT_MS } from "../repositories/agentRunRepository.js";
 
@@ -88,6 +89,15 @@ async function lastSeen(row: Row): Promise<number> {
   return lastActivityAt(row.startedAt, calls?.toolInvocations ?? null);
 }
 
+/** The chat message its answer goes in, when its callback is a chat's: recorded for its stream (lib/callback-binding.ts). */
+async function chatMessageOf(row: Row): Promise<string | undefined> {
+  if (!row.callbackUrl) return undefined;
+  const url = new URL(row.callbackUrl);
+  const streamId = url.searchParams.get("callbackId") ?? /\/run-stream\/([^/]+)\/callback$/.exec(url.pathname)?.[1];
+  const run = streamId ? await boundRun(streamId, row.sessionId) : null;
+  return run?.sid === row.sessionId ? run.assistantMessageId : undefined;
+}
+
 async function settle(row: Row, now: number): Promise<void> {
   // A pod has just taken its result, and is storing it.
   if (row.resultTakenAt && now - row.resultTakenAt.getTime() < RETAKE_RESULT_MS) return;
@@ -99,8 +109,8 @@ async function settle(row: Row, now: number): Promise<void> {
   if (saved ? now - Date.parse(saved.completedAt ?? "") < OWN_DELIVERY_MS : now - (await lastSeen(row)) < LOST_IDLE_MS) return;
 
   const end = async (why: string) => {
-    const messageId = new URL(row.callbackUrl ?? "http://none.invalid").searchParams.get("assistantMessageId");
     await asOwner(row, async () => {
+      const messageId = await chatMessageOf(row);
       if (messageId) await chatMessageRepository.finishRunning(messageId, saved?.result ? { content: saved.result, status: "completed" } : { content: PLATFORM_TEXT.unfinished, status: "failed" });
       await (saved ? agentRunRepository.endIfRunning(row.sessionId, "completed", saved.result) : agentRunRepository.failIfRunning(row.sessionId, LOST_RUN_ERROR));
     });

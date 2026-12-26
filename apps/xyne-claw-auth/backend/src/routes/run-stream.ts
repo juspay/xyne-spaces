@@ -2461,7 +2461,9 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
           ...(provider ? { runProvider: provider } : {}),
           turn,
         });
-        if (persistedResult?.persistedAttachments.length) {
+        // Its message has the completed answer already, which ends the stream too.
+        if (!persistedResult) return;
+        if (persistedResult.persistedAttachments.length) {
           void recordDeliveredArtifacts({
             conversationId: meta.conversationId,
             userId: meta.userId,

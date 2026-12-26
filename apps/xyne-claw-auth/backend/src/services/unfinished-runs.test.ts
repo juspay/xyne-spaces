@@ -25,6 +25,7 @@ const m = vi.hoisted(() => ({
   messages: [] as unknown[],
   readAs: [] as unknown[],
 }));
+vi.mock("../lib/callback-binding.js", () => ({ boundRun: async (streamId: string, sid: string) => (streamId === "stream-1" ? { sid, assistantMessageId: "msg-1" } : null) }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../acl/principal.js", () => ({ runAs: (p: unknown, fn: () => unknown) => (m.readAs.push(p), fn()) }));
 vi.mock("../acl/identity.js", () => ({
@@ -176,7 +177,7 @@ describe("a run whose result never came", () => {
   });
 
   it.each([["its answer", true], ["word that it didn't finish", false]])("leaves %s in its chat when its callback refuses it", async (_name, finished) => {
-    run({ callbackUrl: `${OWN}?assistantMessageId=msg-1` });
+    run({ callbackUrl: "http://claw.invalid/claw/api/v1/internal/run-stream/stream-1/callback" });
     if (finished) save();
     m.status = 403;
     await sweep();

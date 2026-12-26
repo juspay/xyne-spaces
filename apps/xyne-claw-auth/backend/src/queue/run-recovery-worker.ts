@@ -960,7 +960,7 @@ async function processRecoveryJobAs(job: Job<RunRecoveryJobData>): Promise<void>
 // otherwise be RE-DISPATCHED on every restart — resurrecting an already-finished
 // task with no user trigger. Incident 2026-06-11: a deploy re-armed 38 stale
 // states → dozens of old sessions re-ran (PRs re-created, sandboxes re-spun).
-// Anything older than this is marked `exhausted` instead of re-fired.
+// Anything older than this gets no retry any more.
 const MAX_REARM_AGE_MS = Number(process.env["RUN_RECOVERY_MAX_REARM_AGE_MS"] ?? 60 * 60 * 1000); // 1h
 
 // Emergency kill switch — set RUN_RECOVERY_PURGE_ON_START=true and deploy to
@@ -990,13 +990,6 @@ async function purgeAllRecoveryState(): Promise<void> {
   }
 }
 
-/** Stops watching a run that went silent long ago: its last attempt (`sessionId`) is told or delivered as any other unfinished run (services/unfinished-runs.ts). */
-async function letGo(state: RunRecoveryState, sessionId: string): Promise<void> {
-  await endRows(state, "replaced by a later attempt", sessionId);
-  await redisService.getConnection().del(stateKey(state.rootSessionId));
-  await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
-}
-
 export async function rearmRunningRecoveries(): Promise<void> {
   const conn = redisService.getConnection();
   const pattern = `${RECOVERY_PREFIX}*`;
@@ -1016,26 +1009,21 @@ export async function rearmRunningRecoveries(): Promise<void> {
         const age = Date.now() - state.lastHeartbeatAt;
         // Strongest guard: if the run actually FINISHED (result marker in GCS)
         // but its completion callback was lost, never re-dispatch it: its result
-        // is delivered: here (deliverFinished), or, when that is long ago, by
-        // the sweep of unfinished runs. This is the direct fix for the boot re-arm
+        // is delivered (deliverFinished), however long ago that is. This is the direct fix for the boot re-arm
         // resurrecting completed runs (2026-06-11).
-        const finished = await finishedRun(state);
-        if (finished) {
-          if (age > MAX_REARM_AGE_MS) {
-            await letGo(state, finished.sessionId ?? state.activeSessionId);
-            expired++;
-          } else {
-            await scheduleDispatch(state, state.lastError ?? "no heartbeat before timeout", 1_000);
-            rearmed++;
-          }
+        if (await finishedRun(state)) {
+          await scheduleDispatch(state, state.lastError ?? "no heartbeat before timeout", 1_000);
+          rearmed++;
           continue;
         }
         // Guard against resurrecting a state that's been `running` far too long
         // (its completion ack was lost). Re-dispatching it re-runs a finished
-        // task. Without its state it can never re-fire on this or any future
-        // restart.
+        // task. It gets no retry any more: when it is alive after all it goes on, and
+        // when it stays silent its watchdog tells that it didn't finish.
         if (age > MAX_REARM_AGE_MS) {
-          await letGo(state, state.activeSessionId);
+          await getQueue().getJob(dispatchJobId(rootSessionId)).then((job) => job?.remove());
+          await saveState({ ...state, maxRetries: state.retriesUsed, retryScheduled: false, lastHeartbeatAt: Date.now() });
+          await scheduleWatchdog(rootSessionId, state.activeSessionId, state.timeoutMs);
           expired++;
           continue;
         }
@@ -1047,7 +1035,7 @@ export async function rearmRunningRecoveries(): Promise<void> {
       }
     } while (cursor !== "0");
     if (running > 0) {
-      log.info(`[run-recovery] Startup re-arm: re-scheduled ${rearmed}/${running} running recoveries (${expired} stale → exhausted)`);
+      log.info(`[run-recovery] Startup re-arm: re-scheduled ${rearmed}/${running} running recoveries (${expired} stale → no retry)`);
     }
   } catch (err) {
     log.error("[run-recovery] Startup re-arm scan failed:", errMsg(err));
