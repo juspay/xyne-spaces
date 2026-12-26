@@ -10,6 +10,8 @@
  * Usage:
  *   npx tsx --env-file=.env scripts/g4-backfill-texts.ts --dry-run
  *   npx tsx --env-file=.env scripts/g4-backfill-texts.ts [--batch 200] [--resume <table>]
+ * In a pod: node --import tsx/esm scripts/g4-backfill-texts.ts, with the same options, behind the boot
+ * script that gives the service its keys, if the deployment has one.
  */
 
 import { isTextMarker } from "xyne-claw-shared/text-refs";

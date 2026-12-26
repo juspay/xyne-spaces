@@ -989,7 +989,7 @@ namespaces calls may go to (empty: any the runtime signed for). `SANDBOX_PORTS`:
 **Scaling and disruption.** 1 replica, HPA 1-3 on CPU/memory, PDB off, `RollingUpdate`
 `maxSurge: 1`. Requests 100m CPU / 256 MiB, limit 2 GiB (connections are long-lived WebSockets).
 
-**Storage.** None. **Security.** `runAsUser: 10001` is `appuser` from the Dockerfile;
+**Storage.** None. **Security.** `runAsUser: 10001` is the user the Dockerfile sets;
 capabilities dropped, `runAsNonRoot`.
 
 **Talks to.** Sandbox pods, purely by DNS: each request goes to

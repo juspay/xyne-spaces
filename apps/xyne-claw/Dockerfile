@@ -1,14 +1,14 @@
-FROM node:22.23.4-slim AS base
+# Pinned by digest; bump the tag and the digest together.
+FROM node:22.23.4-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d AS base
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     openssl \
     ca-certificates \
-    git \
     && rm -rf /var/lib/apt/lists/*
 
-# No Chromium, ffmpeg, curl, zip or gnupg (removed 2026-12-18): nothing in this
-# pod runs them. Browser work runs in the sandbox, with its Chromium and
+# No Chromium, ffmpeg, curl, zip, gnupg or git: nothing in this pod runs them (git
+# runs in the sandbox). Browser work runs in the sandbox, with its Chromium and
 # Playwright MCP, and so does /record-skill's ffmpeg.
 
 # Quarto removed 2026-07-14: its only consumers (pgm-* and workload-* tools)
@@ -21,7 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 FROM base AS builder
 WORKDIR /repo
 
-RUN corepack enable && corepack prepare pnpm@10.15.0 --activate
+RUN corepack enable && corepack prepare pnpm@10.15.0+sha512.486ebc259d3e999a4e8691ce03b5cac4a71cbeca39372a9b762cb500cfdf0873e2cb16abe3d951b1ee2cf012503f027b98b6584e4df22524e0c7450d9ec7aa7b --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY patches ./patches
@@ -65,19 +65,30 @@ RUN pnpm --filter @xyne/litellm-client run build && \
     pnpm --filter @xyne/brain-core run build && \
     pnpm --filter xyne-claw run typecheck
 
+# The tree the service runs from: production dependencies (tsx starts it), the built workspace
+# packages and the sources tsx reads. Tests, compiler and scripts/ stay in the builder.
+FROM builder AS runtime-tree
+WORKDIR /repo
+RUN rm -rf node_modules packages/*/node_modules apps/xyne-claw/node_modules \
+    && CI=true pnpm install --frozen-lockfile --prod --ignore-scripts --filter xyne-claw... \
+    && find apps packages -path '*/node_modules' -prune -o -type f -name '*.test.ts' -exec rm {} + \
+    && rm -rf apps/xyne-claw/scripts packages/*/test packages/*/eslint* .npmrc patches pnpm-lock.yaml pnpm-workspace.yaml
+
 # Production image
 FROM base AS runner
 WORKDIR /repo/apps/xyne-claw
 
 RUN groupadd --system --gid 1001 nodejs && \
-    useradd --system --uid 1001 --gid nodejs --create-home claw
+    useradd --system --uid 1001 --gid nodejs --create-home claw && \
+    rm -rf /usr/local/lib/node_modules /opt/yarn-* \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
-COPY --from=builder --chown=claw:nodejs /repo /repo
+# Owned by root: the service only reads it, and writes under data/ and /repos.
+COPY --from=runtime-tree /repo /repo
 
 RUN mkdir -p data /repos && chown claw:nodejs data /repos
 
-COPY apps/xyne-claw/infra/kata/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+COPY --chmod=0755 apps/xyne-claw/infra/kata/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # Non-root by default (uid 1001, the uid prod's securityContext also sets). A pod
 # that still forces runAsUser 0 gets dropped to `claw` by the entrypoint.
@@ -87,10 +98,15 @@ EXPOSE 3002
 
 ENV NODE_ENV=production
 ENV XYNE_REPO_WORKSPACE=/repos
-ENV GIT_AUTHOR_NAME="Xyne Claw"
-ENV GIT_AUTHOR_EMAIL="john.doe@gmail.com"
-ENV GIT_COMMITTER_NAME="Xyne Claw"
-ENV GIT_COMMITTER_EMAIL="john.doe@gmail.com"
+
+# Every module loads in this image, as its own user: without settings, the service asks for them and
+# exits with status 1.
+RUN status=0; \
+    timeout --kill-after=10 120 docker-entrypoint.sh node --import tsx/esm src/main.ts > /tmp/load.log 2>&1 || status=$?; \
+    if [ "$status" != 1 ] || ! grep -q "Refusing to boot" /tmp/load.log; then \
+      cat /tmp/load.log; echo "start check: exit status $status"; exit 1; \
+    fi; \
+    rm -rf /tmp/load.log /tmp/tsx-*
 
 ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["node", "--import", "tsx/esm", "src/main.ts"]

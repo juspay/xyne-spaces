@@ -147,4 +147,4 @@ run_background() {
 disown
 
 cd /app
-exec node --import tsx/esm /app/src/main.ts
+exec node --disable-sigusr1 --import tsx/esm /app/src/main.ts

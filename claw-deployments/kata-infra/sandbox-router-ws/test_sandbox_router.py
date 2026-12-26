@@ -1,4 +1,4 @@
-"""Run: pip install -r requirements.txt pytest && pytest"""
+"""Run: pip install -r requirements.txt && pip install pytest && pytest"""
 
 import asyncio
 import contextlib

@@ -2,6 +2,7 @@
 # Runs `scripts/phase1-pod-migrate.sh` inside a fresh pod that uses the SAME
 # image + env as the xyne-claw-auth deployment. Preferred over `kubectl exec`
 # into a serving pod. IDEMPOTENT — safe to delete + re-apply.
+# It needs an older claw-auth image: current ones hold neither this script nor npx.
 #
 # BEFORE APPLYING, fill the 4 <PLACEHOLDERS> below. Get them from the live
 # deployment (replace NS + DEPLOY):
