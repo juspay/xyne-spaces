@@ -113,6 +113,13 @@ it("starts a reader without this process's environment", async () => {
   vi.unstubAllEnvs();
 });
 
+it("where no reader can start, files and pages are refused and none is tried", async () => {
+  setUpReader({ unavailable: true, sandbox: (command, args) => { started++; return { command, args }; } });
+  await expect(readFile("xlsx", "plan.xlsx", await workbook())).rejects.toThrow(/isn't available/);
+  await expect(readPage("<p>river</p>", { convert: true })).rejects.toThrow(/isn't available/);
+  expect(started).toBe(0);
+});
+
 it("gives a page's text and markdown, and only the text when that is asked for", async () => {
   readersRun();
   expect(await readPage("<p>one <b>two</b></p>", { convert: true })).toEqual({ text: "one two", markdown: "one **two**" });

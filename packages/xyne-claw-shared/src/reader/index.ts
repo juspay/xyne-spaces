@@ -67,6 +67,8 @@ export interface ReaderSetup {
   filesAtOnce?: number;
   /** The command that starts a reader in a sandbox, which writes `{"child-pid": n}` to fd 3 (bwrap --info-fd). */
   sandbox?: (command: string, args: string[]) => { command: string; args: string[] };
+  /** No reader can start here: every file and page is refused, never read in this process or without its sandbox. */
+  unavailable?: boolean;
   /** Takes a file's place from another process instead of from here. */
   takeFilePlace?: (signal?: AbortSignal) => Promise<Release>;
 }
@@ -110,6 +112,7 @@ export class FileReadError extends Error {
 export const readFailure = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 export async function readFile<K extends keyof FileResults>(kind: K, name: string, bytes: Buffer): Promise<FileResults[K]> {
+  if (setup.unavailable) throw new FileReadError(UNAVAILABLE);
   const { person, signal } = call.getStore() ?? {};
   let release: Release;
   try {
@@ -133,6 +136,7 @@ export async function readFile<K extends keyof FileResults>(kind: K, name: strin
  * place comes free.
  */
 export async function readPage(html: string, opts: { convert: boolean; signal?: AbortSignal }): Promise<{ text: string; markdown?: string }> {
+  if (setup.unavailable) throw new Error(`the page could not be read: ${UNAVAILABLE}`);
   const release = await pages.take(undefined, opts.signal);
   try {
     const { parts } = await run({ kind: "page", convert: opts.convert }, Buffer.from(html), opts.convert ? PAGE : PAGE_TEXT, opts.signal);
@@ -161,6 +165,7 @@ function entry(limits: Limits): string[] {
   return [heap, "--import", pathToFileURL(tsx).href, here("./main.ts")];
 }
 
+const UNAVAILABLE = "reading files and web pages isn't available on this server right now";
 const NOT_STARTED = "the reader could not start";
 
 const PRLIMIT = "/usr/bin/prlimit";

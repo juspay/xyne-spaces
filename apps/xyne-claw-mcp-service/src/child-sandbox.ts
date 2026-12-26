@@ -74,18 +74,28 @@ function isOwnDir(d: string | undefined): d is string {
   return !!d && /^\/(home|root|tmp|var\/tmp|var\/cache)(\/|$)/.test(d) && !d.split("/").includes("..");
 }
 
+/** Runs a sandboxed `node -e 0`: undefined when it ends well, else bwrap's own error. */
+function failureOf(run: { command: string; args: string[] }, env: Record<string, string>): string | undefined {
+  const out = spawnSync(run.command, run.args, { env, encoding: "utf8", timeout: 10_000, stdio: ["ignore", "ignore", "pipe", "pipe"] });
+  return out.status === 0 ? undefined : (out.error?.message ?? (out.stderr.trim() || `exit ${String(out.status)}`));
+}
+
+const NOTHING = ["-e", "0"];
+
 /**
- * Start one sandboxed `node -e 0` as a server would start, and one as a reader; throws with
- * bwrap's own error when it can't run (no binary, no user namespaces, no procfs), so the service
- * stops at its first pod instead of failing every session.
+ * Start one sandboxed `node -e 0` as a server would start; throws with bwrap's own error when it
+ * can't run (no binary, no user namespaces, no procfs), so the service stops at its first pod
+ * instead of failing every session.
  */
 export function checkChildSandbox(env: Record<string, string>): void {
-  const node = ["-e", "0"];
-  const starts = { "MCP servers": sandboxed(process.execPath, node, { env }), "Files and pages": sandboxedReader(process.execPath, node) };
-  for (const [what, run] of Object.entries(starts)) {
-    const out = spawnSync(run.command, run.args, { env, encoding: "utf8", timeout: 10_000, stdio: ["ignore", "ignore", "pipe", "pipe"] });
-    if (out.status === 0) continue;
-    const why = out.error?.message ?? (out.stderr.trim() || `exit ${String(out.status)}`);
-    throw new Error(`${what} need a sandbox and none can start: ${why}`);
-  }
+  const why = failureOf(sandboxed(process.execPath, NOTHING, { env }), env);
+  if (why) throw new Error(`MCP servers need a sandbox and none can start: ${why}`);
+}
+
+/**
+ * The same for a reader, which has no network: why none can start, if so. The connectors don't
+ * need it, so the service goes on without reading files and pages.
+ */
+export function readerSandboxFailure(): string | undefined {
+  return failureOf(sandboxedReader(process.execPath, NOTHING), {});
 }
