@@ -2,17 +2,21 @@
 import { useEffect, useState } from "react";
 import { openTextMarkers } from "../../../../../packages/xyne-claw-shared/browser/transit";
 import { frontendConfig } from "./config";
+import { openFields } from "./fields";
 
 export * from "../../../../../packages/xyne-claw-shared/browser/transit";
 export { hasAnyMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
 
 /**
- * `value` with its stored texts (`⟦text⟧` markers: prompts, skills, files, samples) opened for this
- * browser; plain text passes through and a marker it can't open stays. `json` names keys of a Json
- * column (a subagent's samples), whose opened text is JSON: parsed, or dropped while still a marker.
+ * `value` with the stored texts (`⟦text⟧` markers: prompts, skills, files, samples) in `fields` opened
+ * for this browser; plain text passes through and a marker it can't open stays. `fields` names the
+ * fields that hold one ("skills.skill.content" goes through lists); every other field stays as it came.
+ * `json` names keys of a Json column (a subagent's samples), whose opened text is JSON: parsed, or
+ * dropped while still a marker.
  */
-export async function openStoredTexts<T>(value: T, json: readonly string[] = []): Promise<T> {
-  const opened = await openTextMarkers(`${frontendConfig.clawApiBaseUrl}/api/v1`, {}, value).catch((err: unknown) => {
+export async function openStoredTexts<T>(value: T, fields: readonly string[], json: readonly string[] = []): Promise<T> {
+  const open = (found: unknown[]) => openTextMarkers(`${frontendConfig.clawApiBaseUrl}/api/v1`, {}, found);
+  const opened = await openFields(value, fields, open).catch((err: unknown) => {
     console.warn(`[texts] not opened: ${String(err)}`);
     return value;
   });
@@ -31,15 +35,15 @@ function parsed(text: string): unknown {
   }
 }
 
-/** A list row's `value` with its stored texts opened once it is on screen; as it came until then. */
-export function useOpenedTexts<T>(value: T): T {
+/** A list row's `value` with the stored text in `field` opened once it is on screen; as it came until then. */
+export function useOpenedTexts<T>(value: T, field: string): T {
   const [opened, setOpened] = useState<{ from: T; to: T } | null>(null);
   useEffect(() => {
     let live = true;
-    void openStoredTexts(value).then((to) => live && setOpened({ from: value, to }));
+    void openStoredTexts(value, [field]).then((to) => live && setOpened({ from: value, to }));
     return () => {
       live = false;
     };
-  }, [value]);
+  }, [value, field]);
   return opened && opened.from === value ? opened.to : value;
 }

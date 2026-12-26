@@ -216,6 +216,14 @@ describe("subagents", () => {
 });
 
 describe("skills", () => {
+  it("keeps a skill's name and description plain text", async () => {
+    const marker = `⟦text:t_${"a".repeat(24)}⟧`;
+    for (const body of [{ name: marker }, { description: `About ${marker}` }]) {
+      expect((await call(skillsRouter, A, "PUT", "/mine", { body })).status).toBe(400);
+      expect((await call(skillsRouter, A, "POST", "/", { body: { slug: "new-one", content: "Rules", ...body } })).status).toBe(400);
+    }
+  });
+
   it("refuses the list to a person with no org", async () => {
     expect((await call(skillsRouter, NO_ORG, "GET", "/")).status).toBe(404);
   });

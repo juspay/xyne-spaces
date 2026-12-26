@@ -38,8 +38,14 @@ import { hasAnyMarker, parseTextMarker } from "../../../../../packages/xyne-claw
 const BACKEND_URL = frontendConfig.spacesAuthBaseUrl;
 const AUTH_API_URL = frontendConfig.clawApiBaseUrl;
 
+/** The fields that hold a stored text, by kind of row (see openStoredTexts). */
+const RUN_TEXTS = ["task", "result", "reasoning", "ratingComment", "title"];
+const AGENT_TEXTS = ["systemPrompt", "skills.skill.content", "skills.skill.files.content"];
+const JOB_TEXTS = ["task", "context", "label"];
+export const LOOP_TEXTS = ["instruction", "judgeQuestion"];
+
 /** Listed runs or chats with their run text (`⟦ref⟧`: task, answer, title, cards) and rating comment (`⟦text⟧`) opened for this browser. */
-const openRuns = async <R extends RunTextRow>(rows: R[]): Promise<R[]> => openRows(`${AUTH_API_URL}/api/v1`, await openStoredTexts(rows));
+const openRuns = async <R extends RunTextRow>(rows: R[]): Promise<R[]> => openRows(`${AUTH_API_URL}/api/v1`, await openStoredTexts(rows, RUN_TEXTS));
 
 /** `value`'s run text opened in conversation `conv` of agent `slug`; as it came without one. */
 async function openRunText<T>(slug: string, conv: string | null | undefined, value: T): Promise<T> {
@@ -666,7 +672,7 @@ export async function createAgent(
     `${AUTH_API_URL}/api/v1/agents`,
     { method: "POST", body: JSON.stringify(await sealedCreate(payload, { systemPrompt: ["agent-prompt", {}] })) },
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, AGENT_TEXTS);
 }
 
 export async function deleteAgent(slug: string, userId: string): Promise<void> {
@@ -680,7 +686,7 @@ export async function getAgentDetail(slug: string): Promise<Agent> {
   const data = await request<{ success: boolean; data: Agent }>(
     `${AUTH_API_URL}/api/v1/agents/${slug}`,
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, AGENT_TEXTS);
 }
 
 export type DelegationIdentityMode = "user" | "callee_app";
@@ -904,7 +910,7 @@ export async function updateAgent(
     `${AUTH_API_URL}/api/v1/agents/${slug}`,
     { method: "PUT", body: JSON.stringify(body) },
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, AGENT_TEXTS);
 }
 
 /** Starts rewriting the card Spaces routes unprompted questions by; it lands on the agent's config. */
@@ -920,7 +926,7 @@ export async function updateAgentDesignSystem(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/design-system`,
     { method: "PATCH", body: JSON.stringify({ designSystem }) },
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, AGENT_TEXTS);
 }
 
 // ── Prompt versioning ────────────────────────────────────────────────
@@ -943,7 +949,7 @@ export async function getPromptVersions(
   const data = await request<{ success: boolean; data: { activeVersion: number | null; versions: PromptVersion[] } }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/prompt-versions`,
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, ["versions.systemPrompt", "versions.note"]);
 }
 
 /** Roll back to / re-activate a specific prompt version. Returns the updated agent. */
@@ -956,7 +962,7 @@ export async function activatePromptVersion(slug: string, version: number): Prom
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/prompt-versions/${version}/activate`,
     { method: "POST", body: JSON.stringify({ deviceSignature }) },
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, AGENT_TEXTS);
 }
 
 // ── Agent-level provider credentials (shared keys) ───────────────────
@@ -1656,7 +1662,7 @@ export async function listScheduledJobs(params: {
   const data = await request<{ success: boolean; data: ScheduledJob[] }>(
     `${AUTH_API_URL}/api/v1/scheduled-jobs?${qs.toString()}`,
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, JOB_TEXTS);
 }
 
 export async function deleteScheduledJob(id: string): Promise<void> {
@@ -1693,7 +1699,7 @@ export async function updateScheduledJob(
       ),
     },
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, JOB_TEXTS);
 }
 
 export interface ScheduledJobControlResult {
@@ -1729,7 +1735,7 @@ export async function listScheduledJobRuns(agentSlug: string): Promise<Scheduled
   const data = await request<{ success: boolean; data: ScheduledJobRun[] }>(
     `${AUTH_API_URL}/api/v1/scheduled-jobs/runs?agentSlug=${encodeURIComponent(agentSlug)}`,
   );
-  return openStoredTexts(await openRuns(data.data.map((r) => ({ agentSlug, ...r }))));
+  return openStoredTexts(await openRuns(data.data.map((r) => ({ agentSlug, ...r }))), JOB_TEXTS.map((f) => `scheduledJob.${f}`));
 }
 
 // ── Admin API ────────────────────────────────────────────────────────
@@ -2266,7 +2272,7 @@ export async function listAdminScheduledJobs(
     `${AUTH_API_URL}/api/v1/admin/scheduled-jobs?${qs.toString()}`,
     { headers: { "x-user-id": userId } },
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, JOB_TEXTS.map((f) => `rows.${f}`));
 }
 
 // ── Global MCP Credentials (admin) ──────────────────────────────────
@@ -5055,7 +5061,7 @@ export async function updateSubagent(name: string, payload: SubagentInputBody): 
     `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(name)}`,
     { method: "PUT", body: JSON.stringify(await sealedSubagent(name, payload)) },
   );
-  return openStoredTexts(data.data, SUBAGENT_JSON);
+  return openStoredTexts(data.data, ["systemPrompt", ...SUBAGENT_JSON], SUBAGENT_JSON);
 }
 
 export async function deleteSubagent(name: string): Promise<void> {
@@ -5088,7 +5094,7 @@ export async function getSubagent(name: string): Promise<SubagentDef> {
   const data = await request<{ success: boolean; data: SubagentDef }>(
     `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(name)}`,
   );
-  return openStoredTexts(data.data, SUBAGENT_JSON);
+  return openStoredTexts(data.data, ["systemPrompt", ...SUBAGENT_JSON], SUBAGENT_JSON);
 }
 
 export async function listSubagentShares(name: string): Promise<SubagentShareEntry[]> {
@@ -5989,7 +5995,7 @@ export async function listDigitalTwinMemoryFiles(
   }>(`${AUTH_API_URL}/api/v1/digital-twin/memory-files`, {
     headers: { "x-user-id": userId },
   });
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, ["files.content"]);
 }
 
 export async function saveDigitalTwinMemoryFile(
@@ -6005,7 +6011,7 @@ export async function saveDigitalTwinMemoryFile(
     headers: { "x-user-id": userId, "Content-Type": "application/json" },
     body: JSON.stringify({ content: await sealedText("memory-file", { memoryFile: { agentSlug: "digital-twin", name, shared: false } }, content) }),
   });
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, ["file.content"]);
 }
 
 export async function setDigitalTwinMemoryFileLoad(
@@ -6021,7 +6027,7 @@ export async function setDigitalTwinMemoryFileLoad(
       body: JSON.stringify({ load }),
     },
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, ["file.content"]);
 }
 
 export async function deleteDigitalTwinMemoryFile(
@@ -7263,7 +7269,7 @@ export function fetchMetricsJudge(scope: MetricsQueryScope, signal?: AbortSignal
 
 /** Exactly one agent must be selected — the server answers 400 otherwise. */
 export async function fetchMetricsSentiment(scope: MetricsQueryScope, signal?: AbortSignal): Promise<SentimentResponse> {
-  return openStoredTexts(await metricsGet<SentimentResponse>(scope.userId, metricsUrl("/sentiment", scope), signal));
+  return openStoredTexts(await metricsGet<SentimentResponse>(scope.userId, metricsUrl("/sentiment", scope), signal), ["sentiment.recentComments.comment"]);
 }
 
 /** `status` goes out comma-joined (`status=failed,cancelled`). */
@@ -8672,7 +8678,7 @@ export async function getUsagePatternFile(slug: string): Promise<UsagePatternFil
   const data = await request<{ success: boolean; data: UsagePatternFile | null }>(
     `${AUTH_API_URL}/api/v1/agent-index/agents/${encodeURIComponent(slug)}/usage-patterns`,
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, ["content"]);
 }
 
 /** Progress of a pass started on the server this request lands on. Null when
@@ -8691,7 +8697,7 @@ export async function writeUsagePatternFile(slug: string, content: string): Prom
     `${AUTH_API_URL}/api/v1/agent-index/agents/${encodeURIComponent(slug)}/usage-patterns`,
     { method: "PUT", body: JSON.stringify({ content: await sealedText("memory-file", { memoryFile: { agentSlug: slug, name: "usage-patterns.md", shared: true } }, content) }) },
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, ["content"]);
 }
 
 /** One classifier (Jev) call in full: what it was told, asked, and answered. */
@@ -8799,7 +8805,7 @@ export async function rollbackLoopCommand(id: string, version: number): Promise<
     if (ref?.version) deviceSignatures[`${ref.id}@${ref.version}`] = await signApproved(() => textActivateSignature(ref.id, ref.version!, "activate"));
   }
   const data = await request<{ success: boolean; data: LoopCommandRow }>(`${AUTH_API_URL}/api/v1/loop-commands/${encodeURIComponent(id)}/rollback`, { method: "POST", body: JSON.stringify({ version, deviceSignatures }) });
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, LOOP_TEXTS);
 }
 
 export async function getLoopTemplates(): Promise<LoopTemplateCatalogue> {
