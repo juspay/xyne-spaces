@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const store = vi.hoisted(() => new Map<string, string>());
+const runs = vi.hoisted(() => new Set<string>());
+const MARKER = "\u27e6xyne-ref:v1:run-task\u27e7";
 vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
@@ -14,12 +16,12 @@ vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await impor
 vi.mock("../db.js", () => ({ prisma: {} }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../queue/run-recovery-worker.js", () => ({ getRecoveryContextForSession: async () => null }));
-vi.mock("./data-plane.js", () => ({ runInputMarkers: async () => null }));
+vi.mock("./data-plane.js", () => ({ runInputMarkers: async (id: string) => (runs.has(id) ? { task: MARKER } : undefined) }));
 
 const s = await import("./session-context.js");
 const ctx = (over: Record<string, unknown> = {}) => ({ conversationId: "c1", agentSlug: "helper", mentionedUserId: "u1", senderId: "user-a", responseMode: "conversation", ...over }) as never;
 
-beforeEach(() => store.clear());
+beforeEach(() => (store.clear(), runs.clear()));
 
 describe("what a run is kept with", () => {
   const kinds: Array<[string, string, (id: string) => Promise<unknown>, (id: string) => Promise<unknown>, unknown]> = [
@@ -39,6 +41,16 @@ describe("what a run is kept with", () => {
     expect(await read("two")).toBeNull();
     store.set(key, JSON.stringify(expected));
     expect(await read("one")).toBeNull();
+  });
+
+  it("keeps a session before its run exists only without its text, and with the run's marker after", async () => {
+    await expect(s.setSession("s1", ctx({ task: "Build my brain" }))).rejects.toThrow("no stored run");
+    expect(store.size).toBe(0);
+    await s.setSession("s1", ctx({ task: "" }));
+    expect(await s.getSession("s1")).toMatchObject({ senderId: "user-a", task: "" });
+    runs.add("s1");
+    await s.setSession("s1", ctx({ task: "Build my brain" }));
+    expect(await s.getSession("s1")).toMatchObject({ task: MARKER });
   });
 
   it("goes from both places when the session is deleted, a twin's under its owner", async () => {

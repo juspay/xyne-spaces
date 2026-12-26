@@ -25,6 +25,7 @@ import { SpacesApiError } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
 import { getAgentBotAuth, type AgentBotAuth, type BotRef } from "./spaces-bot.js";
 import type { ApprovedRun } from "./data-plane.js";
+import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("brain-card");
 
@@ -60,9 +61,9 @@ interface BrainCardRecord {
   lastState?: BrainCardState;
 }
 
-const cardKey = (workspaceId: string, spacesUserId: string) => `brain-card:${workspaceId}:${spacesUserId}`;
+const cardKey = (workspaceId: string, spacesUserId: string) => `sealed:brain-card:${workspaceId}:${spacesUserId}`;
 /** What the card last showed, apart from where the card is: it can name files, so it is not kept for good. */
-const cardStateKey = (workspaceId: string, spacesUserId: string) => `brain-card-state:${workspaceId}:${spacesUserId}`;
+const cardStateKey = (workspaceId: string, spacesUserId: string) => `sealed:brain-card-state:${workspaceId}:${spacesUserId}`;
 const CARD_STATE_TTL_SEC = 30 * 24 * 60 * 60;
 const lockKey = (workspaceId: string, spacesUserId: string) => `brain-card-lock:${workspaceId}:${spacesUserId}`;
 const LOCK_TTL_SEC = 30;
@@ -95,29 +96,27 @@ async function withCardLock<T>(workspaceId: string, spacesUserId: string, fn: ()
 
 async function readCard(workspaceId: string, spacesUserId: string): Promise<BrainCardRecord | null> {
   const redis = redisService.getConnection();
-  const [raw, state] = await Promise.all([redis.get(cardKey(workspaceId, spacesUserId)), redis.get(cardStateKey(workspaceId, spacesUserId))]);
-  if (!raw) return null;
-  try {
-    const r = JSON.parse(raw) as Partial<BrainCardRecord>;
-    return r.messageId && r.channelId && r.conversationId
+  const keys = [cardKey(workspaceId, spacesUserId), cardStateKey(workspaceId, spacesUserId)] as const;
+  const [raw, stateRaw] = await Promise.all([redis.get(keys[0]), redis.get(keys[1])]);
+  const r = readNote<Partial<BrainCardRecord>>(keys[0], raw);
+  if (!r) return null;
+  const state = readNote<BrainCardState>(keys[1], stateRaw);
+  return r.messageId && r.channelId && r.conversationId
       ? {
           messageId: r.messageId,
           channelId: r.channelId,
           conversationId: r.conversationId,
           ...(typeof r.countedAt === "number" ? { countedAt: r.countedAt } : {}),
-          ...(state ? { lastState: JSON.parse(state) as BrainCardState } : {}),
+          ...(state ? { lastState: state } : {}),
         }
       : null;
-  } catch {
-    return null;
-  }
 }
 
 async function saveCard(workspaceId: string, spacesUserId: string, card: BrainCardRecord): Promise<void> {
   const { lastState, ...place } = card;
   const redis = redisService.getConnection();
-  await redis.set(cardKey(workspaceId, spacesUserId), JSON.stringify(place));
-  if (lastState) await redis.set(cardStateKey(workspaceId, spacesUserId), JSON.stringify(lastState), "EX", CARD_STATE_TTL_SEC);
+  await redis.set(cardKey(workspaceId, spacesUserId), signNote(cardKey(workspaceId, spacesUserId), place));
+  if (lastState) await redis.set(cardStateKey(workspaceId, spacesUserId), signNote(cardStateKey(workspaceId, spacesUserId), lastState), "EX", CARD_STATE_TTL_SEC);
 }
 
 /** The Brain agent added to `workspaceId`, with its install there; null when it isn't added. */
@@ -248,8 +247,9 @@ async function drawBrainCard(
  */
 async function withBuildUnderWay(conversationId: string, state: BrainCardState): Promise<BrainCardState> {
   if ((state.building?.length ?? 0) > 0) return state;
-  const underWay = await redisService.getConnection().get(currentBuildKey(conversationId)).catch(() => null);
-  return underWay ? { ...state, continuing: true } : { ...state, continuing: false };
+  const key = currentBuildKey(conversationId);
+  const underWay = readNote<CurrentBuildRun>(key, await redisService.getConnection().get(key).catch(() => null));
+  return { ...state, continuing: underWay !== null };
 }
 
 /**
@@ -336,7 +336,7 @@ export interface CurrentBuildRun {
   sessionContext: Record<string, unknown>;
 }
 
-const currentBuildKey = (conversationId: string) => `brain-card:build-run:${conversationId}`;
+const currentBuildKey = (conversationId: string) => `sealed:brain-build-run:${conversationId}`;
 /** Longer than any build run lives (its Claw user token lasts 6 h). */
 const CURRENT_BUILD_TTL_SECONDS = 24 * 60 * 60;
 /**
@@ -346,24 +346,24 @@ const CURRENT_BUILD_TTL_SECONDS = 24 * 60 * 60;
  */
 export const MAX_BUILD_BATCHES = 50;
 
-/** Read and remove the conversation's build run record if it is one of `sessionIds`' (atomic), else null. */
-const TAKE_IF_CURRENT = `
-local raw = redis.call('get', KEYS[1])
-if not raw then return nil end
-local ok, run = pcall(cjson.decode, raw)
-if not ok or type(run) ~= 'table' then return nil end
-for _, id in ipairs(ARGV) do
-  if run.sessionId == id then
-    redis.call('del', KEYS[1])
-    return raw
-  end
-end
-return nil`;
+/** Removes the record if it is still the one just read: of two that read it, one takes it. */
+const TAKE_IF_SAME = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0`;
+/** Replaces the record if it is still the one just read. */
+const REPLACE_IF_SAME = `if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('set', KEYS[1], ARGV[2], 'EX', ARGV[3]) return 1 end return 0`;
+/** Its approved run may be added (keepBrainBuildApproval) between the read and the take: read again. */
+const TAKE_TRIES = 3;
+
+/** Read and remove the conversation's build run record if it is one of `sessionIds`' (one caller gets it), else null. */
 async function takeCurrentBuildRun(conversationId: string, sessionIds: string[]): Promise<CurrentBuildRun | null> {
-  const ids = sessionIds.filter(Boolean);
-  if (!ids.length) return null;
-  const raw = (await redisService.getConnection().eval(TAKE_IF_CURRENT, 1, currentBuildKey(conversationId), ...ids)) as string | null;
-  return raw ? (JSON.parse(raw) as CurrentBuildRun) : null;
+  const redis = redisService.getConnection();
+  const key = currentBuildKey(conversationId);
+  for (let i = 0; i < TAKE_TRIES; i++) {
+    const raw = await redis.get(key);
+    const run = readNote<CurrentBuildRun>(key, raw);
+    if (!raw || !run || !sessionIds.filter(Boolean).includes(run.sessionId)) return null;
+    if ((await redis.eval(TAKE_IF_SAME, 1, key, raw)) === 1) return run;
+  }
+  return null;
 }
 
 /**
@@ -375,15 +375,17 @@ export async function keepBrainBuildApproval(conversationId: string, sessionId: 
   const approvedRun = await approvedRunIn(clawUserId, conversationId).catch(() => undefined);
   if (!approvedRun) return;
   const redis = redisService.getConnection();
-  const raw = await redis.get(currentBuildKey(conversationId));
-  const current = raw ? (JSON.parse(raw) as CurrentBuildRun) : null;
-  if (current?.sessionId !== sessionId) return;
-  await rememberBrainBuildRun(conversationId, { ...current, approvedRun });
+  const key = currentBuildKey(conversationId);
+  const raw = await redis.get(key);
+  const current = readNote<CurrentBuildRun>(key, raw);
+  if (!raw || current?.sessionId !== sessionId) return;
+  // Only while it is still there: the run may have ended meanwhile, and its record with it.
+  await redis.eval(REPLACE_IF_SAME, 1, key, raw, signNote(key, { ...current, approvedRun }), CURRENT_BUILD_TTL_SECONDS);
 }
 
 /** Remember the build run a Build all click (or the batch before it) started, before it starts. */
 export async function rememberBrainBuildRun(conversationId: string, run: CurrentBuildRun): Promise<void> {
-  await redisService.getConnection().set(currentBuildKey(conversationId), JSON.stringify(run), "EX", CURRENT_BUILD_TTL_SECONDS);
+  await redisService.getConnection().set(currentBuildKey(conversationId), signNote(currentBuildKey(conversationId), run), "EX", CURRENT_BUILD_TTL_SECONDS);
 }
 
 /**
@@ -550,15 +552,16 @@ export async function endDeadBrainBuild(
   owner?: { spacesUserId: string; workspaceId: string },
 ): Promise<"starting" | "ended" | "none"> {
   const redis = redisService.getConnection();
-  const raw = await redis.get(currentBuildKey(conversationId)).catch(() => null);
-  if (!raw) {
+  const key = currentBuildKey(conversationId);
+  const current = readNote<CurrentBuildRun>(key, await redis.get(key).catch(() => null));
+  if (!current) {
     if (owner) {
       await reportBuildEnded(owner, { stoppedByPerson: true });
       await redrawBrainCard(owner.workspaceId, owner.spacesUserId);
     }
     return "none";
   }
-  const { sessionId } = JSON.parse(raw) as CurrentBuildRun;
+  const { sessionId } = current;
   if (await redis.get(startingKey(sessionId)).catch(() => null)) return "starting";
   await brainBuildRunEnded(conversationId, [sessionId], { completed: false, stoppedByPerson: true });
   return "ended";
@@ -618,11 +621,12 @@ async function startNextBrainBatch(conversationId: string, current: CurrentBuild
   await rememberBrainBuildRun(conversationId, { ...current, sessionId, batch, startedAt: Date.now(), dispatchPayload, sessionContext });
 
   // 3. Start it as a continuation of the click's run (the data plane words its task). Its session
-  //    context is stored first: its first tool call is checked against it (a Brain agent run).
+  //    context is stored first: its first tool call is checked against it (a Brain agent run). Its text has a marker only once the run
+  //    has started, so it is stored with that in step 4.
   const { setSession } = await import("../routes/webhook.js");
   const { runFor } = await import("./run-control.js");
   const start = async () => {
-    await setSession(sessionId, sessionContext as unknown as Parameters<typeof setSession>[1]);
+    await setSession(sessionId, { ...sessionContext, task: "" } as unknown as Parameters<typeof setSession>[1]);
     return runFor(dispatchPayload, {
       userId: current.clawUserId,
       goalTurn: { turn: "brain-next-batch", maxTurns: MAX_BUILD_BATCHES },
@@ -638,7 +642,10 @@ async function startNextBrainBatch(conversationId: string, current: CurrentBuild
   }
 
   // 4. Its replies and its end come back like the first run's.
-  if (run.sessionId !== sessionId) await setSession(run.sessionId, sessionContext as unknown as Parameters<typeof setSession>[1]);
+  //    The run goes on without this: what was stored before it started is enough to deliver them.
+  await setSession(run.sessionId, sessionContext as unknown as Parameters<typeof setSession>[1]).catch((err) =>
+    log.warn(`[brain-card] next batch's session not stored with its text: ${errMsg(err)}`),
+  );
 
   // 5. A batch that goes silent (no result ever comes) is caught by the recovery watchdog, which
   //    ends it (run-recovery-worker.ts markExhausted → brainBuildRunEnded): the card shows Continue.

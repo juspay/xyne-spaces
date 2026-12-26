@@ -20,6 +20,7 @@ import { chunkText, stripCitationMarkup } from "./format.js";
 import { countWords, planSectionedReply, splitIntoSections } from "xyne-claw-shared";
 import { fitCard, renderCardAsText } from "./cards.js";
 import type { AnyChannelPlugin, ChannelDeliveryTarget, FormMessage, InteractiveCard, MessageRef, MessageTemplate } from "./plugin.js";
+import { readNote, signNote } from "../../lib/session-note.js";
 
 const log = createLogger("channel-delivery");
 
@@ -107,8 +108,10 @@ export type OutboxReply =
     }
   | { ok: false; error: string };
 
+export const OUTBOX_PREFIX = `sealed:${REDIS_PREFIX}:outbox:`;
+
 export function outboxKey(accountId: string): string {
-  return `${REDIS_PREFIX}:outbox:${accountId}`;
+  return `${OUTBOX_PREFIX}${accountId}`;
 }
 
 const REPLY_TTL_S = 60;
@@ -139,16 +142,21 @@ function releaseWaiter(waiter: Redis, healthy: boolean): void {
 }
 
 export async function enqueueAndWait(accountId: string, item: OutboxItem, timeoutMs = 20_000): Promise<OutboxReply> {
-  const replyKey = `${REDIS_PREFIX}:reply:${accountId}:${randomUUID()}`;
+  const replyKey = `sealed:${REDIS_PREFIX}:reply:${accountId}:${randomUUID()}`;
   const request: OutboxRequest = { ...item, replyKey };
   const key = outboxKey(accountId);
-  await redis().multi().lpush(key, JSON.stringify(request)).expire(key, OUTBOX_TTL_S).exec();
+  const queued = signNote(key, request);
+  await redis().multi().lpush(key, queued).expire(key, OUTBOX_TTL_S).exec();
   const waiter = takeWaiter();
   let healthy = true;
   try {
     const popped = await waiter.blpop(replyKey, Math.ceil(timeoutMs / 1000));
-    if (!popped) return { ok: false, error: "No pod is running this account right now (timed out waiting for delivery)" };
-    return JSON.parse(popped[1]) as OutboxReply;
+    if (!popped) {
+      // Reported as not sent, so it must not go out later (the caller may try again).
+      await redis().lrem(key, 1, queued).catch(() => 0);
+      return { ok: false, error: "No pod is running this account right now (timed out waiting for delivery)" };
+    }
+    return readNote<OutboxReply>(replyKey, popped[1]) ?? { ok: false, error: "The delivery's answer could not be read" };
   } catch (err) {
     healthy = false;
     throw err;
@@ -165,7 +173,7 @@ export async function closeOutboxWaiters(): Promise<void> {
 }
 
 export async function postOutboxReply(replyKey: string, reply: OutboxReply): Promise<void> {
-  await redis().multi().lpush(replyKey, JSON.stringify(reply)).expire(replyKey, REPLY_TTL_S).exec();
+  await redis().multi().lpush(replyKey, signNote(replyKey, reply)).expire(replyKey, REPLY_TTL_S).exec();
 }
 
 function redis(): Redis {
@@ -221,7 +229,7 @@ export async function typingCancelled(accountId: string, chatId: string): Promis
 
 export async function enqueueOutbound(accountId: string, item: OutboxItem): Promise<void> {
   const key = outboxKey(accountId);
-  await redis().multi().lpush(key, JSON.stringify(item)).expire(key, OUTBOX_TTL_S).exec();
+  await redis().multi().lpush(key, signNote(key, item)).expire(key, OUTBOX_TTL_S).exec();
 }
 
 /** Terminal result of a run → the originating chat. Called by /webhook/result. */

@@ -38,12 +38,13 @@ import { resolveCanonicalUserIdOrSelf } from "./users-jit.js";
 import { guard } from "../acl/guard.js";
 import { runAs } from "../acl/principal.js";
 import { userPrincipal } from "../acl/identity.js";
+import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("oauth-state");
 
 const TTL_S = 10 * 60;
-const STATE_PREFIX = "claw:oauth:state:";
-const FINISH_PREFIX = "claw:oauth:finish:";
+const STATE_PREFIX = "sealed:claw:oauth:state:";
+const FINISH_PREFIX = "sealed:claw:oauth:finish:";
 const ID_RE = /^[A-Za-z0-9_-]{43}$/;
 const FINISH_PATH = "/claw/api/v1/oauth/finish";
 const FINISH_COOKIE = "xyne_claw_oauth_finish";
@@ -87,19 +88,18 @@ function newId(): string {
 }
 
 async function put(key: string, value: Flow | Parked): Promise<void> {
-  await redisService.getConnection().set(key, JSON.stringify(value), "EX", TTL_S);
+  await redisService.getConnection().set(key, signNote(key, value), "EX", TTL_S);
 }
 
 async function read<T>(key: string): Promise<T | null> {
-  const raw = await redisService.getConnection().get(key);
-  return raw ? (JSON.parse(raw) as T) : null;
+  return readNote<T>(key, await redisService.getConnection().get(key));
 }
 
 /** Reads and deletes in one step, so a value is used at most once. */
 async function take<T>(key: string): Promise<T | null> {
   const replies = await redisService.getConnection().multi().get(key).del(key).exec();
   const [err, raw] = replies?.[0] ?? [null, null];
-  return !err && typeof raw === "string" ? (JSON.parse(raw) as T) : null;
+  return !err && typeof raw === "string" ? readNote<T>(key, raw) : null;
 }
 
 function finishCookie(req: Request): string | undefined {

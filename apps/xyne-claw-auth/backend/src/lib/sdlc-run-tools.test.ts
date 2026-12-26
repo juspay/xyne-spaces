@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const store = new Map<string, string>();
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
       set: async (key: string, value: string) => void store.set(key, value),
-      exists: async (key: string) => (store.has(key) ? 1 : 0),
+      get: async (key: string) => store.get(key) ?? null,
     }),
   },
 }));

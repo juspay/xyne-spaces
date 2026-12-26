@@ -17,7 +17,7 @@ const resolveIdentity = vi.fn(async (_input: Record<string, unknown>) => "user-1
 const redisStore = new Map<string, string>();
 
 vi.mock("../../lib/run-control.js", () => ({ runFor: vi.fn(), cancelRun: vi.fn(), clearSession: vi.fn() }));
-vi.mock("../../config.js", () => ({ CONFIG: { internalUrl: "http://localhost" } }));
+vi.mock("../../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32), internalUrl: "http://localhost" } }));
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../../redis.js", () => ({
   redisService: {

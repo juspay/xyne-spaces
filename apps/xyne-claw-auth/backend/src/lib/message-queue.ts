@@ -23,7 +23,7 @@
  *
  * Keys (all per conversation + agent; digital-twin adds a `:{twinUserScopeId}` suffix):
  *   claw:busy:{conversationId}:{agentSlug}       string  — presence = a run is active. PX TTL.
- *   claw:busymeta:{conversationId}:{agentSlug}   string  — slot owner JSON ({userId, sessionId}). PX TTL.
+ *   sealed:claw:busymeta:{conversationId}:{agentSlug}   string  — slot owner record (signNote, {userId, sessionId}). PX TTL.
  *   sealed:claw:mq:{conversationId}:{agentSlug}         list    — FIFO of QueuedMessage records (signNote).
  *   sealed:claw:mq:seen:{conversationId}:{agentSlug}    set     — eventIds already enqueued (dedupe).
  */
@@ -61,7 +61,7 @@ const keyFor = (prefix: string) => (conversationId: string, agentSlug: string, t
   twinScopedKey(`${prefix}${conversationId}:${agentSlug}`, agentSlug, twinUserScopeId);
 
 const busyKey = keyFor("claw:busy:");
-const busyMetaKey = keyFor("claw:busymeta:");
+const busyMetaKey = keyFor("sealed:claw:busymeta:");
 const queueKey = keyFor("sealed:claw:mq:");
 const oldQueueKey = keyFor("claw:mq:");
 const seenKey = keyFor("sealed:claw:mq:seen:");
@@ -190,7 +190,8 @@ export async function tryAcquireSlot(conversationId: string, agentSlug: string, 
     const redis = redisService.getConnection();
     const res = await redis.set(busyKey(conversationId, agentSlug, twinUserScopeId), token, "PX", BUSY_TTL_MS, "NX");
     if (res === "OK" && ownerUserId) {
-      await redis.set(busyMetaKey(conversationId, agentSlug, twinUserScopeId), JSON.stringify({ userId: ownerUserId }), "PX", BUSY_TTL_MS).catch(() => {});
+      const metaKey = busyMetaKey(conversationId, agentSlug, twinUserScopeId);
+      await redis.set(metaKey, signNote(metaKey, { userId: ownerUserId }), "PX", BUSY_TTL_MS).catch(() => {});
     }
     return res === "OK" ? token : null;
   } catch (err) {
@@ -215,14 +216,13 @@ export async function attachSlotSession(conversationId: string, agentSlug: strin
     const key = busyMetaKey(conversationId, agentSlug, twinUserScopeId);
     let owner: SlotOwner = {};
     try {
-      const raw = await redis.get(key);
-      if (raw) owner = JSON.parse(raw) as SlotOwner;
+      owner = readNote<SlotOwner>(key, await redis.get(key)) ?? {};
     } catch { owner = {}; }
     if (owner.sessionId === sessionId) {
       await redis.pexpire(key, BUSY_TTL_MS).catch(() => {});
       return;
     }
-    await redis.set(key, JSON.stringify({ ...owner, sessionId }), "PX", BUSY_TTL_MS);
+    await redis.set(key, signNote(key, { ...owner, sessionId }), "PX", BUSY_TTL_MS);
   } catch (err) {
     log.warn("attachSlotSession failed", { conversationId, agentSlug, error: errMsg(err) });
   }
@@ -232,9 +232,8 @@ export async function getSlotOwner(conversationId: string, agentSlug: string, tw
   if (!conversationId || !agentSlug) return null;
   try {
     const redis = redisService.getConnection();
-    const raw = await redis.get(busyMetaKey(conversationId, agentSlug, twinUserScopeId));
-    if (!raw) return null;
-    return JSON.parse(raw) as SlotOwner;
+    const key = busyMetaKey(conversationId, agentSlug, twinUserScopeId);
+    return readNote<SlotOwner>(key, await redis.get(key));
   } catch (err) {
     log.warn("getSlotOwner failed — treating as no owner (fail-safe)", { conversationId, agentSlug, error: errMsg(err) });
     return null;

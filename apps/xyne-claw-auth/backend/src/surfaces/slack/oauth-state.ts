@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import { redisService } from "../../redis.js";
 import { SLACK_SCOPES, slackCallbackUri } from "./manifest.js";
 import { OAUTH_STATE_PREFIX, OAUTH_STATE_TTL_SECONDS } from "./const.js";
+import { readNote, signNote } from "../../lib/session-note.js";
 
 
 export interface SlackOAuthState {
@@ -23,7 +24,8 @@ export interface SlackOAuthState {
 export async function createOAuthState(input: SlackOAuthState): Promise<string> {
   const state = randomBytes(32).toString("base64url");
   const redis = redisService.getConnection();
-  await redis.set(`${OAUTH_STATE_PREFIX}${state}`, JSON.stringify(input), "EX", OAUTH_STATE_TTL_SECONDS);
+  const key = `${OAUTH_STATE_PREFIX}${state}`;
+  await redis.set(key, signNote(key, input), "EX", OAUTH_STATE_TTL_SECONDS);
   return state;
 }
 
@@ -36,11 +38,7 @@ export async function takeOAuthState(value: unknown): Promise<SlackOAuthState | 
   const [getReply] = transaction ?? [];
   const [getError, storedJson] = getReply ?? [null, null];
   if (getError || typeof storedJson !== "string") return null;
-  try {
-    return JSON.parse(storedJson) as SlackOAuthState;
-  } catch {
-    return null;
-  }
+  return readNote<SlackOAuthState>(key, storedJson);
 }
 
 /** A fresh single-use install URL for a per-agent app registration. */

@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../config.js", () => ({
-  CONFIG: {
+vi.mock("../config.js", async () => ({
+  CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32),
     encryptionKey: Buffer.alloc(32),
     selfUrl: "http://localhost:3003",
   },

@@ -20,6 +20,7 @@ import type { BoundAgent } from "./store.js";
 import { forgetChatTasks } from "./threads/registry.js";
 import { clearChatState } from "./threads/state.js";
 import { cancelRun as cancelUserRun, clearSession } from "../../lib/run-control.js";
+import { readNote, signNote } from "../../lib/session-note.js";
 
 const log = createLogger("channel-commands");
 
@@ -50,7 +51,7 @@ interface ActiveRun {
 }
 
 function runKey(accountId: string, chatId: string): string {
-  return `${REDIS_PREFIX}:run:${accountId}:${chatId}`;
+  return `sealed:${REDIS_PREFIX}:run:${accountId}:${chatId}`;
 }
 
 /** Remember what is running here, so /stop and /status have something to act
@@ -58,7 +59,7 @@ function runKey(accountId: string, chatId: string): string {
  *  else. */
 export async function rememberActiveRun(accountId: string, chatId: string, run: ActiveRun): Promise<void> {
   try {
-    await redisService.getConnection().set(runKey(accountId, chatId), JSON.stringify(run), "EX", ACTIVE_RUN_TTL_S);
+    await redisService.getConnection().set(runKey(accountId, chatId), signNote(runKey(accountId, chatId), run), "EX", ACTIVE_RUN_TTL_S);
   } catch (err) {
     log.warn(`[commands] could not record the active run account=${accountId}: ${errMsg(err)}`);
   }
@@ -66,8 +67,8 @@ export async function rememberActiveRun(accountId: string, chatId: string, run: 
 
 export async function activeRun(accountId: string, chatId: string): Promise<ActiveRun | null> {
   try {
-    const raw = await redisService.getConnection().get(runKey(accountId, chatId));
-    return raw ? (JSON.parse(raw) as ActiveRun) : null;
+    const key = runKey(accountId, chatId);
+    return readNote<ActiveRun>(key, await redisService.getConnection().get(key));
   } catch {
     return null;
   }
@@ -183,7 +184,7 @@ export async function handleControlCommand(input: {
 const CHAT_TARGET_TTL_S = 30 * 24 * 60 * 60;
 
 function chatTargetKey(conversationId: string): string {
-  return `${REDIS_PREFIX}:conv-chat:${conversationId}`;
+  return `sealed:${REDIS_PREFIX}:conv-chat:${conversationId}`;
 }
 
 /**
@@ -196,15 +197,15 @@ export async function rememberChatTarget(conversationId: string, target: Channel
   const { quoted: _quoted, statusReactions: _reactions, ...bare } = target;
   await redisService
     .getConnection()
-    .set(chatTargetKey(conversationId), JSON.stringify(bare), "EX", CHAT_TARGET_TTL_S)
+    .set(chatTargetKey(conversationId), signNote(chatTargetKey(conversationId), bare), "EX", CHAT_TARGET_TTL_S)
     .catch((err) => log.warn(`[commands] could not remember chat for ${conversationId}: ${errMsg(err)}`));
 }
 
 export async function chatTargetFor(conversationId: string | null | undefined): Promise<ChannelDeliveryTarget | null> {
   if (!conversationId) return null;
   try {
-    const raw = await redisService.getConnection().get(chatTargetKey(conversationId));
-    return raw ? (JSON.parse(raw) as ChannelDeliveryTarget) : null;
+    const key = chatTargetKey(conversationId);
+    return readNote<ChannelDeliveryTarget>(key, await redisService.getConnection().get(key));
   } catch {
     return null;
   }
