@@ -363,6 +363,7 @@ describe("shouldTwinRespond: patterns", () => {
       ],
       broad: [
         { text: "other-user", tags: ["user:u2"] }, // missing the user tag -> filtered out
+        { text: "untagged" },
         userHit("t2"), // duplicate of a triage pattern
         userHit("b1"),
         userHit("b2"),

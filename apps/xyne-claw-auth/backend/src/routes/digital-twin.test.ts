@@ -227,6 +227,16 @@ describe("digital twin router", () => {
     });
   });
 
+  it("GET /graph returns only the nodes tagged with the user, and edges between them", async () => {
+    m.memory["getMemoryGraph"] = vi.fn(async () => ({
+      nodes: [{ id: "mine", tags: ["user:u1"] }, { id: "theirs", tags: ["user:u2"] }, { id: "untagged" }],
+      edges: [{ source: "mine", target: "untagged", linkType: "semantic" }, { source: "mine", target: "mine", linkType: "entity" }],
+    }));
+    const { done, json } = call("get", "/graph");
+    await done;
+    expect(json).toHaveBeenCalledWith({ success: true, data: { nodes: [{ id: "mine" }], edges: [{ source: "mine", target: "mine", linkType: "entity" }] } });
+  });
+
   it("PATCH /settings trims the suffix, writes by user id and echoes the persisted values", async () => {
     m.user.update.mockResolvedValue({
       digitalTwinResponseSuffix: "hi",
@@ -883,6 +893,30 @@ describe("digital twin router", () => {
         const r = await run("post", "/memories/delete", { body: {} }, "del-crash");
         expect(r.json).toHaveBeenCalledWith({ success: true, data: { deleting: true, mode: "all" } });
         await flush();
+      });
+    });
+
+    describe("the user's memories, as the store lists them", () => {
+      beforeEach(async () => {
+        const real = await vi.importActual<typeof import("../services/twinMemoryBank.js")>("../services/twinMemoryBank.js");
+        m.listUserTwinMemories.mockImplementation(real.listUserTwinMemories);
+        m.memory["listMemories"] = vi.fn(async () => ({
+          memories: [["mine", ["user:own"]], ["theirs", ["user:u2"]], ["untagged", undefined]].map(([id, tags]) => ({ id, tags, content: "c", createdAt: "2026-01-15" })),
+        }));
+      });
+
+      it("a range delete removes only those tagged with the user", async () => {
+        m.memory["deleteMemory"] = vi.fn(async () => undefined);
+        m.candidate.deleteMany.mockResolvedValue({ count: 0 });
+        await run("post", "/memories/delete", { body: { mode: "range", from: "2026-01-01", to: "2026-02-01" } }, "own");
+        await flush();
+        expect(vi.mocked(m.memory["deleteMemory"] as () => void).mock.calls).toEqual([["twin-bank", "mine"]]);
+      });
+
+      it("the status counts only those tagged with the user", async () => {
+        m.user.findUnique.mockResolvedValue({ digitalTwinEnabled: true });
+        const r = await run("get", "/status", {}, "own");
+        expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ memoryCount: 1 }) }));
       });
     });
 

@@ -199,7 +199,7 @@ async function fetchExistingUserMemories(userId: string): Promise<ExistingUserMe
     });
     const out: ExistingUserMemory[] = [];
     for (const m of page.memories) {
-      if (!m.id) continue;
+      if (!m.id || !m.tags?.includes(`user:${userId}`)) continue;
       const subsystem = subsystemOfTags(m.tags);
       if (!subsystem) continue;  // no subsystem tag → can't reconcile safely
       out.push({ id: m.id, subsystem, text: m.content ?? "" });

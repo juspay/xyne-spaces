@@ -692,28 +692,23 @@ router.post("/provider-credentials/:id/adopt", guard(CREDENTIAL_AGENT), asyncHan
     where: { agentId_provider: { agentId, provider: shared.provider } },
   });
   if (!raw?.encryptedKey || raw.sharedCredentialId) throw badRequest("Agent has no fresh dedicated credential to adopt — reconnect the provider on it first");
+  const { encryptedKey } = raw;
   const agent = await prisma.agent.findUniqueOrThrow({ where: { id: agentId }, select: { orgId: true } });
   if (agent.orgId !== shared.orgId) throw forbidden("Agent and credential belong to different orgs");
   // The data plane copies the agent's key into the shared row on the admin's device signature
   // (op "share"); claw-auth never opens it. The key is sealed for the row's owner, so the admin
-  // adopting it becomes the owner (as re-connecting it would make them).
-  if (shared.ownerUserId !== requesterId) await sharedProviderCredentialRepository.updateFields(shared.id, { ownerUserId: requesterId });
+  // adopting it becomes the owner (as re-connecting it would make them), when the key is stored.
   const copied = await copyToShared({
     actor: { orgId: agent.orgId, userId: requesterId },
     from: agentCredentialScope(agent.orgId, agentId, shared.provider),
     sharedId: shared.id,
     deviceSignature,
-    create: () => Promise.reject(new Error("adopt fills an existing shared credential")),
+    adopt: (sealed) => sharedProviderCredentialRepository.adopt(shared, { ...raw, encryptedKey }, requesterId, sealed),
   });
   if (copied.status === "sign") {
     ok(res, { needsSignature: true, sharedId: copied.sharedId, sign: copied.sign });
     return;
   }
-  await sharedProviderCredentialRepository.updateFields(shared.id, { authType: raw.authType });
-  await agentProviderCredentialsRepository.bindShared(agentId, shared.provider, shared.id, {
-    model: raw.model,
-    reasoningEffort: raw.reasoningEffort,
-  });
   await writeAuditLog({
     actorUserId: requesterId,
     eventType: "PROVIDER_CREDENTIAL_ADOPTED",

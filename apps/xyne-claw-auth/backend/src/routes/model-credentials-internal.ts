@@ -40,12 +40,11 @@ router.post("/store", requireDataPlaneSave, guard({ who: ["service:xyne-claw-dat
   const { scope, ciphertext, facts } = body.data;
   try {
     const write = await rowWriter(scope);
-    if (!write) {
+    if (!write || !(await write({ encryptedKey: ciphertext, iv: null, authTag: null, facts }))) {
       log.warn(`[model-credentials] store refused: no row for ${scope.path}`);
       res.status(404).json({ success: false, error: "no-such-credential" });
       return;
     }
-    await write({ encryptedKey: ciphertext, iv: null, authTag: null, facts });
     log.info(`[model-credentials] stored refreshed ${scope.path}`);
     res.json({ success: true });
   } catch (err) {

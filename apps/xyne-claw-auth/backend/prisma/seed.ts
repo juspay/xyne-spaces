@@ -247,7 +247,7 @@ async function main() {
     console.log(`[seed] Upserted server: ${server.name} (${server.type})`);
   }
 
-  const stale = await prisma.mcpServer.findFirst({ where: { type: "atlassian" } });
+  const stale = await prisma.mcpServer.findFirst({ where: { type: "atlassian", custom: null } });
   if (stale) {
     await prisma.mcpServer.delete({ where: { id: stale.id } });
     console.log("[seed] Removed stale atlassian server");

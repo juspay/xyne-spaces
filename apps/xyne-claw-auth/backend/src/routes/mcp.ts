@@ -331,8 +331,7 @@ function candidateSignatures(action: Record<string, unknown>): string[] {
   const canonical = canonicalActionPayload(action);
   const raw = JSON.stringify(action);
   const payloads = canonical === raw ? [canonical] : [canonical, raw];
-  const keys = [CONFIG.actionSigningKey, CONFIG.legacyActionSigningKey].filter((k) => Boolean(k));
-  return keys.flatMap((key) => payloads.map((payload) => hmac(key, payload)));
+  return payloads.map((payload) => hmac(CONFIG.actionSigningKey, payload));
 }
 
 function matchesAny(action: Record<string, unknown>, signature: string): boolean {

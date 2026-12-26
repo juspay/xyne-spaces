@@ -127,6 +127,7 @@ const SERVICE_RIGHTS = [
   "Agent: xyne-claw read",
   "Agent: xyne-claw-data-plane read",
   "Agent: xyne-spaces write",
+  "AgentAuditLog: scheduler write",
   "AgentMcpConnection: xyne-claw-data-plane write",
   "AgentPromptVersion: xyne-spaces write",
   "AgentProviderCredentials: xyne-claw-data-plane write",
