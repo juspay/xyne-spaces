@@ -40,6 +40,8 @@ import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { Menu, MenuItem } from "./ui/Menu";
 import { useSnackbar } from "./ui/Snackbar";
 import { extensionAdminTabs } from "./extensionAdminTabs";
+import { reviewOf } from "../../lib/agentReview";
+import { hasAnyMarker } from "../../lib/transit";
 import { SealedText } from "./DevicesCard";
 
 import {
@@ -54,6 +56,7 @@ import {
   deleteAgent,
   listPendingRequests,
   approveRequest,
+  getSkillForReview,
   rejectRequest,
   registerAgentInSpaces,
   listSpacesRegistrations,
@@ -186,10 +189,13 @@ export function AdminPageV3({ userId }: Props) {
   const [viewingAgentSlug, setViewingAgentSlug] = useState<string | null>(null);
   const [viewingAgent, setViewingAgent] = useState<Agent | null>(null);
   const [viewingLoading, setViewingLoading] = useState(false);
+  /** What the admin decides after reading the agent shown; none when they only look. */
+  const [viewAction, setViewAction] = useState<{ label: string; run: () => Promise<void> } | null>(null);
+  const viewingSlugRef = useRef<string | null>(null);
+  const [skillReview, setSkillReview] = useState<{ request: AgentRequestItem; shown?: SkillForReview; failed?: true } | null>(null);
 
   /* Confirm dialogs */
   const [revokeSearchEvalTarget, setRevokeSearchEvalTarget] = useState<AdminRole | null>(null);
-  const [promoteTarget, setPromoteTarget] = useState<AgentLight | null>(null);
   const [demoteTarget, setDemoteTarget] = useState<AgentLight | null>(null);
   const [deleteAgentTarget, setDeleteAgentTarget] = useState<AgentLight | null>(null);
   const [deleteCredsTarget, setDeleteCredsTarget] = useState<AdminMcpServerSummary | null>(null);
@@ -640,19 +646,16 @@ export function AdminPageV3({ userId }: Props) {
 
   /* ── Agent action handlers ─────────────────────────────────────── */
 
-  const confirmPromote = async () => {
-    if (!promoteTarget) return;
+  const promote = async (target: AgentLight) => {
     try {
-      await promoteAgent(promoteTarget.slug, userId);
-      showSnackbar({ variant: "success", title: `${promoteTarget.name} promoted` });
+      await promoteAgent(target.slug, userId);
+      showSnackbar({ variant: "success", title: `${target.name} promoted` });
       load();
     } catch (err) {
       showSnackbar({
         variant: "error",
         title: err instanceof Error ? err.message : "Promote failed",
       });
-    } finally {
-      setPromoteTarget(null);
     }
   };
 
@@ -690,24 +693,54 @@ export function AdminPageV3({ userId }: Props) {
 
   /* ── View agent ────────────────────────────────────────────────── */
 
-  const handleViewAgent = useCallback(async (slug: string) => {
+  const handleViewAgent = useCallback(async (slug: string, action: typeof viewAction = null) => {
+    viewingSlugRef.current = slug;
     setViewingAgentSlug(slug);
+    setViewAction(action);
     setViewingLoading(true);
     setViewingAgent(null);
-    try {
-      const agent = await getAgentDetail(slug);
-      setViewingAgent(agent);
-    } catch (err) {
+    const agent = await getAgentDetail(slug).catch((err: unknown) => {
       console.error("[admin] view agent error:", err);
-    } finally {
-      setViewingLoading(false);
-    }
+      return null;
+    });
+    // Another agent was opened, or this one closed, since.
+    if (viewingSlugRef.current !== slug) return;
+    setViewingAgent(agent);
+    setViewingLoading(false);
   }, []);
 
   const handleCloseViewAgent = useCallback(() => {
+    viewingSlugRef.current = null;
     setViewingAgentSlug(null);
     setViewingAgent(null);
+    setViewAction(null);
   }, []);
+
+  /* ── Review a skill, then approve the version shown ────────────── */
+
+  const handleReviewSkill = useCallback(async (request: AgentRequestItem) => {
+    setSkillReview({ request });
+    try {
+      const shown = await getSkillForReview(request.skillSlug!);
+      setSkillReview((now) => (now?.request.id === request.id ? { request, shown } : now));
+    } catch (err) {
+      console.error("[admin] review skill error:", err);
+      setSkillReview((now) => (now?.request.id === request.id ? { request, failed: true } : now));
+    }
+  }, []);
+
+  const approveReviewedSkill = async () => {
+    if (!skillReview?.shown) return;
+    const { request, shown } = skillReview;
+    setSkillReview(null);
+    try {
+      await approveRequest(request.id, userId, { updatedAt: shown.skill.updatedAt, fileIds: shown.files.map((f) => f.id) });
+      showSnackbar({ variant: "success", title: "Skill approved" });
+      load();
+    } catch (err) {
+      showSnackbar({ variant: "error", title: err instanceof Error ? err.message : "Approve failed" });
+    }
+  };
 
   /* ── Spaces App flow ───────────────────────────────────────────── */
 
@@ -1110,20 +1143,11 @@ export function AdminPageV3({ userId }: Props) {
                   <RequestsTab
                     requests={requests}
                     spacesFlow={spacesFlow}
-                    onView={handleViewAgent}
-                    onApproveSkill={async (id) => {
-                      try {
-                        await approveRequest(id, userId);
-                        showSnackbar({ variant: "success", title: "Skill approved" });
-                        load();
-                      } catch (err) {
-                        showSnackbar({
-                          variant: "error",
-                          title: err instanceof Error ? err.message : "Approve failed",
-                        });
-                      }
-                    }}
-                    onStartSpacesFlow={startSpacesFlow}
+                    onView={(slug) => void handleViewAgent(slug)}
+                    onReviewSkill={(r) => void handleReviewSkill(r)}
+                    onStartSpacesFlow={(id, slug) =>
+                      void handleViewAgent(slug, { label: "Approve & Setup", run: () => startSpacesFlow(id, slug) })
+                    }
                     onReject={(id) => {
                       setRejectingRequestId(id);
                       setRequestRejectNote("");
@@ -1193,7 +1217,7 @@ export function AdminPageV3({ userId }: Props) {
                     onSlackAction={handleSlackAction}
                     onUpdateSlackApp={updateSlackAppAndReinstall}
                     onRemoveSlack={handleRemoveSlackRegistration}
-                    onPromote={setPromoteTarget}
+                    onPromote={(a) => void handleViewAgent(a.slug, { label: "Promote to global", run: () => promote(a) })}
                     onDemote={setDemoteTarget}
                     onDelete={setDeleteAgentTarget}
                     onSpacesStep={handleSpacesStep}
@@ -1328,8 +1352,27 @@ export function AdminPageV3({ userId }: Props) {
         onOpenChange={(open) => {
           if (!open) handleCloseViewAgent();
         }}
-        title={`Agent: ${viewingAgentSlug ?? ""}`}
+        title={`${viewAction?.label ?? "Agent"}: ${viewingAgentSlug ?? ""}`}
         maxWidth={720}
+        footer={
+          viewAction && (
+            <>
+              <Button autoFocus variant="secondary" onClick={handleCloseViewAgent}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                disabled={!viewingAgent || hasAnyMarker([viewingAgent.name, viewingAgent.description, viewingAgent.systemPrompt, reviewOf(viewingAgent.config).rest])}
+                onClick={() => {
+                  handleCloseViewAgent();
+                  void viewAction.run();
+                }}
+              >
+                {viewAction.label}
+              </Button>
+            </>
+          )
+        }
       >
         {viewingLoading ? (
           <p className="text-[13px] text-xyne-fg-muted">Loading agent details…</p>
@@ -1337,6 +1380,30 @@ export function AdminPageV3({ userId }: Props) {
           <p className="text-[13px] text-xyne-error-fg">Failed to load agent.</p>
         ) : (
           <ViewAgentBody agent={viewingAgent} />
+        )}
+      </Dialog>
+
+      {/* Review-skill modal: Approve covers the version shown */}
+      <Dialog
+        open={skillReview !== null}
+        onOpenChange={(open) => { if (!open) setSkillReview(null); }}
+        title={`Skill: ${skillReview?.request.skillName ?? skillReview?.request.skillSlug ?? ""}`}
+        maxWidth={720}
+        footer={
+          <>
+            <Button autoFocus variant="secondary" onClick={() => setSkillReview(null)}>
+              Cancel
+            </Button>
+            <Button variant="primary" disabled={!skillReview?.shown || hasAnyMarker(skillReview.shown)} onClick={() => void approveReviewedSkill()}>
+              Approve
+            </Button>
+          </>
+        }
+      >
+        {skillReview?.shown ? (
+          <ReviewSkillBody {...skillReview.shown} />
+        ) : (
+          <p className="text-[13px] text-xyne-fg-muted">{skillReview?.failed ? "Failed to load skill." : "Loading skill…"}</p>
         )}
       </Dialog>
 
@@ -1470,14 +1537,6 @@ export function AdminPageV3({ userId }: Props) {
         onConfirm={confirmRevokeSearchEval}
       />
       <ConfirmDialog
-        open={Boolean(promoteTarget)}
-        onOpenChange={(open) => { if (!open) setPromoteTarget(null); }}
-        title="Promote agent"
-        description={promoteTarget ? `Promote "${promoteTarget.name}" to global?` : ""}
-        confirmLabel="Promote"
-        onConfirm={confirmPromote}
-      />
-      <ConfirmDialog
         open={Boolean(demoteTarget)}
         onOpenChange={(open) => { if (!open) setDemoteTarget(null); }}
         title="Demote agent"
@@ -1536,7 +1595,7 @@ function RequestsTab({
   requests,
   spacesFlow,
   onView,
-  onApproveSkill,
+  onReviewSkill,
   onStartSpacesFlow,
   onReject,
   onSpacesStep,
@@ -1550,7 +1609,7 @@ function RequestsTab({
   requests: AgentRequestItem[];
   spacesFlow: SpacesFlow | null;
   onView: (slug: string) => void;
-  onApproveSkill: (id: string) => void | Promise<void>;
+  onReviewSkill: (request: AgentRequestItem) => void;
   onStartSpacesFlow: (id: string, slug: string) => void;
   onReject: (id: string) => void;
   onSpacesStep: (step: "register") => void | Promise<void>;
@@ -1584,7 +1643,7 @@ function RequestsTab({
                     as="span"
                     size="sm"
                     variant={r.requestType === "push_to_global" ? "success" : "info"}
-                    label={r.requestType === "push_to_global" ? "Push to Global" : "Push to Spaces"}
+                    label={r.requestType === "push_to_global" ? "Push to Global" : r.requestType === "skill_update" ? "Skill update" : "Push to Spaces"}
                   />
                   <span className="text-[13px] font-medium text-xyne-fg-primary">
                     {r.targetType === "skill"
@@ -1616,14 +1675,16 @@ function RequestsTab({
                     View
                   </Button>
                 )}
-                {r.targetType === "skill" ? (
+                {r.requestType === "skill_update" ? (
+                  <span className="max-w-60 text-[12px] text-xyne-fg-muted">Review this change on the Claw admin page in Spaces.</span>
+                ) : r.targetType === "skill" ? (
                   <Button
                     size="sm"
                     variant="primary"
-                    leadingIcon={<CheckCircleIcon size={14} />}
-                    onClick={() => onApproveSkill(r.id)}
+                    leadingIcon={<EyeIcon size={14} />}
+                    onClick={() => onReviewSkill(r)}
                   >
-                    Approve
+                    Review
                   </Button>
                 ) : (
                   <Button
@@ -3223,16 +3284,12 @@ function GlobalMcpTab({
   );
 }
 
+type SkillForReview = Awaited<ReturnType<typeof getSkillForReview>>;
+
 /* ── View agent body ───────────────────────────────────────────── */
 
 function ViewAgentBody({ agent }: { agent: Agent }) {
-  const cfgTools = (
-    agent.config as
-      | { tools?: { subagents?: string[]; direct?: string[]; custom?: string[]; callableAgents?: string[] } }
-      | undefined
-  )?.tools;
-  const subagents = cfgTools?.subagents ?? [];
-  const callableAgents = cfgTools?.callableAgents ?? [];
+  const { subagents, callableAgents, direct, custom, rest } = reviewOf(agent.config);
 
   return (
     <div className="space-y-4 text-[13px]">
@@ -3300,6 +3357,20 @@ function ViewAgentBody({ agent }: { agent: Agent }) {
           </div>
         </div>
       )}
+      {([["Direct tools", direct], ["Custom tools", custom]] as const).map(([label, tools]) =>
+        tools.length > 0 && (
+          <div key={label}>
+            <p className="text-[11px] uppercase tracking-wide text-xyne-fg-tertiary">
+              {label} ({tools.length})
+            </p>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {tools.map((t) => (
+                <Badge key={t} as="span" size="sm" label={t} />
+              ))}
+            </div>
+          </div>
+        ),
+      )}
       {agent.tools && agent.tools.length > 0 && (
         <div>
           <p className="text-[11px] uppercase tracking-wide text-xyne-fg-tertiary">
@@ -3337,6 +3408,32 @@ function ViewAgentBody({ agent }: { agent: Agent }) {
           </div>
         </div>
       )}
+      {rest && (
+        <div>
+          <p className="text-[11px] uppercase tracking-wide text-xyne-fg-tertiary">Other settings</p>
+          <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-xyne-border bg-xyne-surface-subtle p-3 text-[11px] text-xyne-fg-secondary">
+            {rest}
+          </pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A skill asked to go global, whole: its instructions and each file. */
+function ReviewSkillBody({ skill, files }: SkillForReview) {
+  const texts = [{ name: "SKILL.md", content: skill.content }, ...files.map((f) => ({ name: f.relativePath, content: f.content }))];
+  return (
+    <div className="space-y-4 text-[13px]">
+      {skill.description && <p className="whitespace-pre-wrap text-xyne-fg-secondary">{skill.description}</p>}
+      {texts.map((t) => (
+        <div key={t.name}>
+          <p className="font-mono text-[11px] text-xyne-fg-tertiary">{t.name}</p>
+          <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-xyne-border bg-xyne-surface-subtle p-3 text-[11px] text-xyne-fg-secondary">
+            <SealedText value={t.content}>{t.content}</SealedText>
+          </pre>
+        </div>
+      ))}
     </div>
   );
 }

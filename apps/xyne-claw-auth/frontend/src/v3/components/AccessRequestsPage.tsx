@@ -41,7 +41,10 @@ export function AccessRequestsPage({ userId }: { userId: string }) {
 
   const whose = (c: string) => {
     if (c === "global") return "the org's";
-    if (c.startsWith("subagent:")) return "a subagent's";
+    if (c.startsWith("subagent:")) {
+      const sub = c.slice("subagent:".length);
+      return `the subagent ${data?.subagents?.[sub] ?? sub}'s`;
+    }
     const id = c.slice("agent:".length);
     return `${data?.names[id] ?? id}'s`;
   };
@@ -110,6 +113,10 @@ export function AccessRequestsPage({ userId }: { userId: string }) {
                       {r.name}
                     </Link>
                   </h2>
+                  <p className="mt-0.5 break-all text-[12px] text-xyne-fg-muted">
+                    @{r.slug} · {r.owner ? `owned by ${r.owner}` : r.owner === null ? "no owner" : "owner unknown"}
+                    {r.createdAt && ` · created ${new Date(r.createdAt).toLocaleDateString()}`}
+                  </p>
                   <p className="mt-0.5 text-[12px] text-xyne-fg-muted">Asks to use, in its runs:</p>
                   <ul className="mt-1 text-[12px] text-xyne-fg-muted">
                     {r.grants.map((g) => (

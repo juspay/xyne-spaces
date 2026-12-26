@@ -2450,10 +2450,11 @@ export async function listPendingRequests(userId: string, orgScope?: AdminOrgSco
   return data.data;
 }
 
-export async function approveRequest(requestId: string, userId: string): Promise<void> {
+/** `reviewed`: the skill version the admin looked at; the approval is refused when it has changed since. */
+export async function approveRequest(requestId: string, userId: string, reviewed?: { updatedAt: string; fileIds: string[] }): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/agents/requests/${encodeURIComponent(requestId)}/approve`,
-    { method: "POST", headers: { "x-user-id": userId } },
+    { method: "POST", headers: { "x-user-id": userId }, ...(reviewed ? { body: JSON.stringify({ reviewed }) } : {}) },
   );
 }
 
@@ -3460,12 +3461,12 @@ export function proofErrorText(reason: string): string {
 /** Settings → Devices: the user's passkeys, approved browsers and delegations. */
 export const listDevices = devices.list;
 
-export type AccessRequest = { agentId: string; slug: string; name: string; grants: AgentGrant[] };
+export type AccessRequest = { agentId: string; slug: string; name: string; owner?: string | null; createdAt?: string; grants: AgentGrant[] };
 /** The org's own login for `server`: granted to every agent, or to `agents` (ids). `saved`: there is one now. */
 export type SharedLogin = { server: string; saved: boolean; everyAgent: boolean; agents: string[] };
 /** The agent of a grant of the org's own login to every agent (backend lib/agent-grants.ts). */
 export const EVERY_AGENT = "*";
-export type AccessRequests = { orgId: string | null; orgAdmin?: boolean; requests: AccessRequest[]; shared: SharedLogin[]; names: Record<string, string> };
+export type AccessRequests = { orgId: string | null; orgAdmin?: boolean; requests: AccessRequest[]; shared: SharedLogin[]; names: Record<string, string>; subagents?: Record<string, string> };
 
 /** Agents using others' connections not yet granted, for an org admin (backend agents /grant-requests). */
 export async function accessRequests(userId: string): Promise<AccessRequests> {
@@ -4250,6 +4251,14 @@ export async function listSkills(userId?: string): Promise<Skill[]> {
     `${AUTH_API_URL}/api/v1/skills${qs}`,
   );
   return data.data;
+}
+
+/** A skill with its files, their texts opened: what an admin reviews before it goes global. */
+export async function getSkillForReview(slug: string): Promise<{ skill: Skill; files: SkillFileFull[] }> {
+  const { data: row } = await request<{ success: boolean; data: Skill }>(`${AUTH_API_URL}/api/v1/skills/${encodeURIComponent(slug)}`);
+  const metas = await listSkillFiles(slug);
+  const files = await Promise.all(metas.map((f) => getSkillFile(slug, f.id)));
+  return openStoredTexts({ skill: row, files }, ["skill.content", "files.content"]);
 }
 
 export async function createSkill(payload: { slug: string; name?: string; description?: string; content: string; source?: string }): Promise<Skill> {
