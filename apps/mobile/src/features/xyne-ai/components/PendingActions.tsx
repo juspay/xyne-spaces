@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { Check, Shield, X } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
+import { visibleText } from '@/src/utils/flowCodeBlock';
 import { haptics } from '@/src/utils/haptics';
 
 import type { PendingAction } from '../api/xyneAIEvents';
@@ -62,11 +63,8 @@ const PendingActionCard = ({
           The agent wants to <Text className='font-medium'>{toolLabel(action.tool)}</Text>
         </Text>
       </View>
-      <Text
-        numberOfLines={8}
-        className='rounded-lg bg-secondary p-2 font-mono text-[11px] text-secondary-foreground'
-      >
-        {JSON.stringify(action.params, null, 2)}
+      <Text className='rounded-lg bg-secondary p-2 font-mono text-[11px] text-secondary-foreground'>
+        {visibleText(JSON.stringify(action.params, null, 2))}
       </Text>
       {failed ? (
         <Text className='text-[13px] text-settings-icon-red'>

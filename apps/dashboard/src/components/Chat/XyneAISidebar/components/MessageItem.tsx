@@ -103,7 +103,7 @@ import {
 import { Link2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AskAiRatingButtons } from '../../../AIScreen/AskAiRatingButtons';
-import { isOwnImageSrc, RemoteImageLink } from '../../../Markdown/AnswerImage';
+import { AnswerImage, isOwnImageSrc, RemoteImageLink } from '../../../Markdown/AnswerImage';
 
 const Highchart = lazy(() => import('../../../../components/Charts/TimeSeriesChart'));
 const HighBarChart1D = lazy(() => import('../../../../components/Charts/BarChart1D'));
@@ -1471,6 +1471,7 @@ export const MessageItem = React.memo(
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}
                     components={{
+                      img: AnswerImage,
                       p: ({ children }) => <span>{sentMentions.render(children)}</span>,
                       a: ({ href, children, ...props }) => {
                         // Check if URL is external
@@ -2433,6 +2434,7 @@ const SummarizerContent = ({
                       <ReactMarkdown
                         remarkPlugins={[remarkGfm]}
                         components={{
+                          img: AnswerImage,
                           p: ({ children }) => {
                             const processed = processNodeForUserTags(children, resolveMention);
                             return <span>{processed}</span>;
@@ -2567,6 +2569,7 @@ const GeniusKeyPoints = ({
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
                 components={{
+                  img: AnswerImage,
                   p: ({ children }) => {
                     const processed = processNodeForUserTags(children, resolveMention);
                     return <span>{processed}</span>;

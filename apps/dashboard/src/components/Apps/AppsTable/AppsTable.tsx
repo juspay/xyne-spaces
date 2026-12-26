@@ -449,6 +449,7 @@ export const AppsTable = ({
               title='Promote to the cross-org marketplace (make this app global)'
               data-track-category='Apps'
               data-track-name='PromoteApp'
+              data-person-only
             >
               <Globe size={14} />
               {isPromoting ? 'Promoting...' : 'Promote'}

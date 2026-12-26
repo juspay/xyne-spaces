@@ -19,6 +19,7 @@ export const xNewsAdapter: StdioMcpAdapter = {
     const apiKey = credentials["apiKey"] as string;
     return {
       cmd: BUILTIN_SERVER_CMD,
+      connectsTo: [],
       args: ["x-news-server"],
       env: {
         TWITTERAPI_IO_KEY: apiKey,

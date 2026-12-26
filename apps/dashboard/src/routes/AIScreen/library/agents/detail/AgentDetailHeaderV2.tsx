@@ -278,6 +278,7 @@ export function AgentDetailHeaderV2({
 
       <ConfirmDialog
         open={moderateOpen !== null}
+        personOnly
         onOpenChange={open => setModerateOpen(open ? moderateOpen : null)}
         title={moderateOpen === 'demote' ? `Unpublish ${agent.name}?` : `Publish ${agent.name}?`}
         description={

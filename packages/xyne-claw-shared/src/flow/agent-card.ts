@@ -39,12 +39,8 @@ export const AGENT_COMPONENT_ID = 'agent';
 
 export const AGENT_EDITS_STATE_KEY = 'agent-edits';
 
-/** Display cap for the system prompt carried on the card. The card copy is for
- *  the expanded view only — the FULL prompt lives in the AgentRequest row and is
- *  what actually gets created, so truncating here is purely cosmetic. */
-const MAX_CARD_PROMPT = 20_000;
-const MAX_DESC = 500;
-const MAX_CAPABILITIES = 60;
+/** Longest text a card carries; a longer one says how much is left out. */
+const MAX_CARD_TEXT = 20_000;
 const MAX_DETAILS = 12;
 
 export interface AgentCapability {
@@ -171,9 +167,9 @@ export interface AgentCardData {
 
 const trimmed = (value: unknown, max: number): string | undefined => {
   if (typeof value !== 'string') return undefined;
-  const t = value.trim();
+  const t = visibleText(value.replace(/\r\n/g, '\n').trim());
   if (!t) return undefined;
-  return t.length > max ? `${t.slice(0, max)}\n\n…(truncated for display)` : t;
+  return t.length > max ? `${t.slice(0, max)}\n\n…(${t.length - max} more characters not shown)` : t;
 };
 
 /**
@@ -182,7 +178,7 @@ const trimmed = (value: unknown, max: number): string | undefined => {
  */
 export function promptOnCard(prompt: string): string | undefined {
   const shown = visibleText(prompt.trim());
-  return shown.length > MAX_CARD_PROMPT ? undefined : shown;
+  return shown.length > MAX_CARD_TEXT ? undefined : shown;
 }
 
 /**
@@ -227,9 +223,9 @@ export function agentIdentity(input: {
   const ownedById = trimmed(input.ownedById, 80);
   if (ownedById) identity.ownedById = ownedById;
   if (input.scope === 'global' || input.scope === 'personal') identity.scope = input.scope;
-  const description = trimmed(input.description, MAX_DESC);
+  const description = trimmed(input.description, MAX_CARD_TEXT);
   if (description) identity.description = description;
-  const systemPrompt = trimmed(input.systemPrompt, MAX_CARD_PROMPT);
+  const systemPrompt = trimmed(input.systemPrompt, MAX_CARD_TEXT);
   if (systemPrompt) identity.systemPrompt = systemPrompt;
   const modelId = trimmed(input.modelId, 120);
   if (modelId) identity.modelId = modelId;
@@ -238,7 +234,6 @@ export function agentIdentity(input: {
 
   const capabilities = (input.capabilities ?? [])
     .filter((c) => c.id.trim().length > 0 && c.label.trim().length > 0)
-    .slice(0, MAX_CAPABILITIES)
     .map((c) => ({
       id: c.id.trim(),
       label: c.label.trim(),
@@ -272,7 +267,6 @@ export function agentIdentity(input: {
 
   const skills = (input.skills ?? [])
     .filter((k) => k.id.trim().length > 0 && k.name.trim().length > 0)
-    .slice(0, MAX_CAPABILITIES)
     .map((k) => ({
       id: k.id.trim(),
       name: k.name.trim(),
@@ -283,7 +277,6 @@ export function agentIdentity(input: {
   if (input.knowledge) {
     const sources = (input.knowledge.sources ?? [])
       .filter((r) => r.id.trim().length > 0 && r.name.trim().length > 0)
-      .slice(0, MAX_CAPABILITIES)
       .map((r) => ({ id: r.id.trim(), name: r.name.trim(), ...(r.kind ? { kind: r.kind } : {}) }));
     const knowledge: AgentKnowledge = {
       ...(input.knowledge.scope ? { scope: input.knowledge.scope } : {}),
@@ -382,20 +375,14 @@ export interface AgentUpdateApprovalAction {
   conversationId?: string;
 }
 
-const MAX_CHANGE_VALUE = 300;
 const MAX_UPDATE_SUMMARY = 2_000;
-const MAX_CHANGE_TOOLS = MAX_CAPABILITIES;
-
-const changeValueCap = (field: AgentChangeField): number =>
-  field === 'systemPrompt' ? MAX_CARD_PROMPT : field === 'description' ? MAX_DESC : MAX_CHANGE_VALUE;
 
 const changeTools = (values: string[] | undefined): string[] =>
-  (values ?? []).map((v) => v.trim()).filter(Boolean).slice(0, MAX_CHANGE_TOOLS);
+  (values ?? []).map((v) => visibleText(v.trim())).filter(Boolean);
 
 function normalizeChange(change: AgentChange): AgentChange {
-  const cap = changeValueCap(change.field);
-  const before = trimmed(change.before, cap);
-  const after = trimmed(change.after, cap);
+  const before = trimmed(change.before, MAX_CARD_TEXT);
+  const after = trimmed(change.after, MAX_CARD_TEXT);
   const added = changeTools(change.added);
   const removed = changeTools(change.removed);
   return {
@@ -413,7 +400,7 @@ export function buildAgentUpdateApprovalFlow(
   action: AgentUpdateApprovalAction,
 ): FlowDefinition {
   const summary = trimmed(props.summary, MAX_UPDATE_SUMMARY);
-  const note = trimmed(props.note, MAX_DESC);
+  const note = trimmed(props.note, MAX_CARD_TEXT);
   return new FlowBuilder(`agent-update-${crypto.randomUUID()}`)
     .addComponent({
       id: AGENT_COMPONENT_ID,

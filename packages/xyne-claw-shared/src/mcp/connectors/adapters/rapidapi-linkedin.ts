@@ -36,6 +36,7 @@ export const rapidApiLinkedInAdapter: StdioMcpAdapter = {
     const apiKey = credentials["apiKey"] as string;
     return {
       cmd: BUILTIN_SERVER_CMD,
+      connectsTo: [],
       args: ["linkedin-rapidapi-server"],
       env: {
         RAPIDAPI_KEY: apiKey,

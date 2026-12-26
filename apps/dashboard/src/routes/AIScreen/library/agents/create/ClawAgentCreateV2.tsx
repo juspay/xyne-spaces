@@ -23,6 +23,7 @@ import {
   UserDefault,
 } from '@xyne/icons';
 import { ChevronLeft, Loader2 } from 'lucide-react';
+import { isCutText } from '@/components/flowUI/nodes/agent/useDraftAgentEditor';
 import { Button } from '@/components/ui/Button/index';
 import { Popover } from '@/components/ui/Popover';
 import {
@@ -126,6 +127,7 @@ function comparable(state: WizardState): string {
 interface DraftErrors {
   name?: string;
   slug?: string;
+  description?: string;
   systemPrompt?: string;
 }
 
@@ -252,15 +254,33 @@ const ClawAgentCreateV2 = ({
     else if (slug && nameCheck.slugError) next.slug = nameCheck.slugError;
     if (!state.systemPrompt.trim()) {
       next.systemPrompt = 'Add instructions so the agent knows what it should do.';
+    } else if (isCutText(state.systemPrompt)) {
+      next.systemPrompt =
+        'These instructions are shortened here. Create the agent from its card unchanged, or clear them.';
+    }
+    if (isCutText(state.description)) {
+      next.description =
+        'This description is shortened here. Create the agent from its card unchanged, or clear it.';
     }
     return next;
-  }, [state.name, state.systemPrompt, slug, nameCheck.nameError, nameCheck.slugError]);
+  }, [
+    state.name,
+    state.description,
+    state.systemPrompt,
+    slug,
+    nameCheck.nameError,
+    nameCheck.slugError,
+  ]);
 
   const visibleErrors: DraftErrors = showErrors
     ? errors
     : {
         ...(nameCheck.nameError ? { name: nameCheck.nameError } : {}),
         ...(nameCheck.slugError ? { slug: nameCheck.slugError } : {}),
+        ...(errors.description ? { description: errors.description } : {}),
+        ...(errors.systemPrompt && isCutText(state.systemPrompt)
+          ? { systemPrompt: errors.systemPrompt }
+          : {}),
       };
 
   const liveRef = useRef({ state, errors });
@@ -268,7 +288,13 @@ const ClawAgentCreateV2 = ({
 
   // Point at the first thing that is missing instead of leaving people to hunt for it.
   const focusFirstError = (next: DraftErrors): void => {
-    const target = next.name ? nameRef.current : next.slug ? slugRef.current : promptRef.current;
+    const target = next.name
+      ? nameRef.current
+      : next.slug
+        ? slugRef.current
+        : next.description
+          ? descriptionRef.current
+          : promptRef.current;
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   };
@@ -475,10 +501,19 @@ const ClawAgentCreateV2 = ({
                 onChange={e => update({ description: e.target.value })}
                 placeholder='Add a one-line description, like "Sums up new support tickets every morning"'
                 aria-label='Agent description'
+                aria-invalid={visibleErrors.description !== undefined}
+                aria-describedby={
+                  visibleErrors.description ? 'agent-v2-description-error' : undefined
+                }
                 data-track-category='Claw Agents'
                 data-track-name='Create agent v2: description'
                 className='-mx-2 block resize-none overflow-hidden rounded-lg bg-transparent px-2 py-0.5 text-[15px] leading-6 text-foreground/80 transition-colors placeholder:text-muted-foreground hover:bg-muted/50 focus:bg-transparent focus:outline-hidden'
               />
+              {visibleErrors.description && (
+                <p id='agent-v2-description-error' className='text-xs text-destructive'>
+                  {visibleErrors.description}
+                </p>
+              )}
             </div>
           </div>
 

@@ -16,6 +16,7 @@ import {
   isAgentCardFlow,
 } from './flowAgentUtils';
 import { isWriteApprovalFlow, writeApprovalFlowToMarkdown } from './flowApprovalUtils';
+import { exactCode, toCodeBlockMarkdown } from './flowCodeBlock';
 import { ticketComponentToMarkdown } from './flowTicketUtils';
 import {
   isUserQuestionFlow,
@@ -88,7 +89,8 @@ export type FlowDefinitionLike = {
 };
 
 export type FlowJsonPart =
-  { type: 'flow'; definition: FlowDefinitionLike } | { type: 'html'; html: string };
+  | { type: 'flow'; definition: FlowDefinitionLike }
+  | { type: 'html'; html: string };
 
 export type FlowEmojiReference = {
   id: string;
@@ -114,7 +116,10 @@ export type FlowTextNormalizationOptions = {
   omitButtons?: boolean;
 };
 
-const FLOW_JSON_DIV_PATTERN = /<div\b[^>]*\bdata-flow-json\s*=\s*(["'])([\s\S]*?)\1[^>]*>/gi;
+const TAG_START_PATTERN = /<([a-z][^\s/>]*)/gi;
+const ATTRIBUTE_PATTERN =
+  /[\s/]*([^\s/>][^\s/>=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>][^\s>]*)))?/y;
+const OPEN_VALUE_PATTERN = /\s*=\s*["']/y;
 const ANGLE_LINK_PATTERN = /<(https?:[^|>]*)\|([^>]+)>|<(https?:[^>\s]+)>/g;
 const FLOW_MENTION_PATTERN = /<(userid|channelid|groupid|broadcast):([^:>]+)(?::([^>]+))?>/gi;
 const USER_MENTION_PATTERN = /<@([A-Za-z0-9_.-]+)(?:\|([^>]*))?>/g;
@@ -341,10 +346,17 @@ export const normalizeFlowTextToMarkdown = (
   options: FlowTextNormalizationOptions = {},
 ): string => {
   if (!text) return '';
-  let normalized = convertAngleLinksToMarkdown(text);
+  // Code spans keep their exact text.
+  const spans: string[] = [];
+  let normalized = text.replace(
+    /`[^`\n]+`/g,
+    span => `\uE000${spans.push(exactCode(span)) - 1}\uE001`,
+  );
+  normalized = convertAngleLinksToMarkdown(normalized);
   normalized = normalizeMentionTokens(normalized, options);
   normalized = normalizeMessageFormatting(normalized);
-  return normalizeEmojiShortcodes(normalized, options);
+  normalized = normalizeEmojiShortcodes(normalized, options);
+  return normalized.replace(/\uE000(\d+)\uE001/g, (match, i: string) => spans[Number(i)] ?? match);
 };
 
 const getPlanTodoMarkdown = (
@@ -406,14 +418,11 @@ const flowTextPropsToMarkdown = (
   const content = getStringProp(props, 'content') || getStringProp(props, 'text');
   if (!content) return '';
 
-  const codeBlock = props?.['codeBlock'] === true;
-  const normalized = normalizeFlowTextToMarkdown(
-    content,
-    codeBlock ? { ...options, mentionLinks: false } : options,
-  );
-  if (codeBlock) return `\`\`\`\n${normalized}\n\`\`\``;
+  if (props?.['codeBlock'] === true) return toCodeBlockMarkdown(content);
 
-  const normalizedList = normalizeMarkdownListIndentation(normalized);
+  const normalizedList = normalizeMarkdownListIndentation(
+    normalizeFlowTextToMarkdown(content, options),
+  );
 
   const withBold =
     props?.['bold'] === true && !/^\*\*/.test(normalizedList)
@@ -677,18 +686,43 @@ export const parseFlowJsonDefinitions = (html: string): FlowDefinitionLike[] => 
     .map(part => part.definition);
 };
 
+/** The divs with a data-flow-json attribute. Tags are read whole, so one inside an attribute's value is text. */
+const flowJsonDivs = (html: string): { json: string; start: number; end: number }[] => {
+  const divs: { json: string; start: number; end: number }[] = [];
+  if (!html.toLowerCase().includes('data-flow-json')) return divs;
+  const tags = new RegExp(TAG_START_PATTERN);
+  for (let tag = tags.exec(html); tag; tag = tags.exec(html)) {
+    let json: string | undefined;
+    let end = tags.lastIndex;
+    for (;;) {
+      ATTRIBUTE_PATTERN.lastIndex = end;
+      const attribute = ATTRIBUTE_PATTERN.exec(html);
+      if (!attribute) break;
+      end = ATTRIBUTE_PATTERN.lastIndex;
+      if (attribute[1]?.toLowerCase() === 'data-flow-json') json ??= attribute[2] ?? attribute[3];
+      OPEN_VALUE_PATTERN.lastIndex = end;
+      // A value that never closes takes the rest of the text.
+      if (OPEN_VALUE_PATTERN.test(html)) return divs;
+    }
+    const close = html.indexOf('>', end);
+    if (close < 0) return divs;
+    end = close + 1;
+    if (json !== undefined && tag[1]?.toLowerCase() === 'div')
+      divs.push({ json, start: tag.index, end });
+    tags.lastIndex = end;
+  }
+  return divs;
+};
+
 export const parseFlowJsonParts = (html: string): FlowJsonPart[] => {
   if (typeof html !== 'string' || html.trim() === '') return [];
-  FLOW_JSON_DIV_PATTERN.lastIndex = 0;
   const parts: FlowJsonPart[] = [];
   const lowerHtml = html.toLowerCase();
   let cursor = 0;
-  for (const match of html.matchAll(FLOW_JSON_DIV_PATTERN)) {
-    const parsed = parseFlowDefinition(match[2] ?? '');
+  for (const { json, start, end: openingTagEnd } of flowJsonDivs(html)) {
+    const parsed = parseFlowDefinition(json);
     if (!parsed) continue;
 
-    const start = match.index ?? 0;
-    const openingTagEnd = start + match[0].length;
     const closingTagStart = lowerHtml.indexOf('</div>', openingTagEnd);
     const wrapperEnd = closingTagStart >= 0 ? closingTagStart + '</div>'.length : openingTagEnd;
 

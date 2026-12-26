@@ -1,3 +1,4 @@
+import { imagesAsLinks } from '@/src/utils/markdownImages';
 import { useMemo, type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 import { EnrichedMarkdownText, type MarkdownStyle } from 'react-native-enriched-markdown';
@@ -48,7 +49,7 @@ const MarkdownBody = ({
   onOpenUrl: (url: string) => void;
 }): ReactElement => (
   <EnrichedMarkdownText
-    markdown={markdownForNative(markdown)}
+    markdown={markdownForNative(imagesAsLinks(markdown))}
     markdownStyle={style}
     md4cFlags={MD4C_FLAGS}
     {...(hasMarkdownTable(markdown) ? { flavor: 'github' as const } : {})}

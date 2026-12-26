@@ -539,7 +539,8 @@ export interface AgentDraftEdits {
 }
 
 const MAX_MODEL_ID = 120;
-const MAX_EDITED_TOOLS = 120;
+/** Per list, and more than any draft holds: an edit sends the whole selection back. */
+const MAX_EDITED_TOOLS = 5_000;
 const MAX_EDITED_NAME = 100;
 const MAX_EDITED_DESCRIPTION = 2_000;
 const MAX_EDITED_PROMPT = 100_000;

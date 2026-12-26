@@ -293,19 +293,21 @@ export function AgentPeopleTabV2({
           )}
 
           <DetailRow title='Visibility' hint='Who can find and run this agent'>
-            <BehaviourSelect
-              value={agent.scope === 'global' ? 'global' : 'personal'}
-              options={VISIBILITY_OPTIONS}
-              editable={isAgentAdmin}
-              disabled={actions.busy.moderating !== null}
-              label='Agent visibility'
-              trackName='Agent detail v2: set visibility'
-              onChange={next => {
-                const wantsGlobal = next === 'global';
-                if (wantsGlobal === (agent.scope === 'global')) return;
-                void actions.moderate(wantsGlobal ? 'promote' : 'demote');
-              }}
-            />
+            <span data-person-only className='contents'>
+              <BehaviourSelect
+                value={agent.scope === 'global' ? 'global' : 'personal'}
+                options={VISIBILITY_OPTIONS}
+                editable={isAgentAdmin}
+                disabled={actions.busy.moderating !== null}
+                label='Agent visibility'
+                trackName='Agent detail v2: set visibility'
+                onChange={next => {
+                  const wantsGlobal = next === 'global';
+                  if (wantsGlobal === (agent.scope === 'global')) return;
+                  void actions.moderate(wantsGlobal ? 'promote' : 'demote');
+                }}
+              />
+            </span>
           </DetailRow>
 
           <DetailRow title='Default role' hint='What new people get when added'>
@@ -555,7 +557,7 @@ export function AgentPeopleTabV2({
                   name={request.requesterName || request.requesterEmail || request.requesterId}
                   detail={request.requesterEmail ?? 'Requested a copy of this agent'}
                   trailing={
-                    <>
+                    <span data-person-only className='contents'>
                       <button
                         type='button'
                         onClick={() => cloneRequests.approve.mutate(request)}
@@ -580,7 +582,7 @@ export function AgentPeopleTabV2({
                       >
                         <MultipleCrossCancelDefault className='size-4' aria-hidden />
                       </button>
-                    </>
+                    </span>
                   }
                 />
               ))

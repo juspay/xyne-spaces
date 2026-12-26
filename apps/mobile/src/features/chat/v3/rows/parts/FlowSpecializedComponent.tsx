@@ -4,7 +4,11 @@ import type { MarkdownStyle } from 'react-native-enriched-markdown';
 
 import { FlowTicketCard } from '@/src/components/chat/flow-ticket-card';
 import { implicitActionsForComponent, parseFlowAction } from '@/src/utils/flowAction';
-import { createAgentCardViewModel } from '@/src/utils/flowAgentUtils';
+import {
+  agentUpdateToMarkdown,
+  createAgentCardViewModel,
+  isAgentUpdateComponent,
+} from '@/src/utils/flowAgentUtils';
 import { codeComponentToMarkdown } from '@/src/utils/flowCodeUtils';
 import { createMcpSuggestViewModel } from '@/src/utils/flowMcpSuggestUtils';
 import { createCallScheduleViewModel } from '@/src/utils/flowCallScheduleUtils';
@@ -156,6 +160,13 @@ export const renderFlowSpecializedComponent = (
   }
 
   if (componentType === 'agent') {
+    if (isAgentUpdateComponent(component)) {
+      return renderMarkdown(
+        agentUpdateToMarkdown(component, context.normalizeText),
+        componentKey,
+        renderStyle,
+      );
+    }
     const viewModel = createAgentCardViewModel(component, activeFlow, context.normalizeText, {
       currentUserId: model.viewerId,
     });

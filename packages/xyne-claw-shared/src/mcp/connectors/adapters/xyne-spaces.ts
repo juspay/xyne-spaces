@@ -94,6 +94,7 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
     const agentToken = (credentials["agentToken"] as string | undefined) ?? "";
     return {
       cmd: BUILTIN_SERVER_CMD,
+      connectsTo: [],
       args: ["xyne-spaces-server"],
       env: {
         XYNE_SPACES_URL: url,

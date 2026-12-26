@@ -48,6 +48,6 @@ export const bigqueryAdapter: StdioMcpAdapter = {
     const args = ["-y", "@ergut/mcp-bigquery-server@1.0.4", "--project-id", projectId, "--key-file", "{{file:sa-key.json}}"];
     if (location) args.push("--location", location);
 
-    return { cmd: "npx", args, env: {}, files: { "sa-key.json": keyJson } };
+    return { connectsTo: [], cmd: "npx", args, env: {}, files: { "sa-key.json": keyJson } };
   },
 };

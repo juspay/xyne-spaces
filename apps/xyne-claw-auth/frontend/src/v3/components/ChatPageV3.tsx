@@ -1,7 +1,7 @@
+import { visibleText } from "../../../../../../packages/xyne-claw-shared/src/flow/job-approval";
 import { Fragment, forwardRef, useImperativeHandle, useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { AgentMarkdown } from "../../components/AgentMarkdown";
 import {
   LightningIcon,
   PlusIcon,
@@ -77,6 +77,7 @@ import { DebugDrawer } from "../../components/DebugDrawer";
 import { MessageRatingButtons } from "../../components/MessageRatingButtons";
 import type { AgentLight } from "../../lib/types";
 import { useChatTitles } from "../../lib/useChatTitles";
+import { openFileInNewTab, openHtmlInNewTab, previewBlob } from "../../lib/previewHtml";
 import { Avatar, nameToHsl } from "./ui/Avatar";
 import { ReadonlyContextPills, iconForType } from "./ReadonlyContextPills";
 import { Dialog } from "./ui/Dialog";
@@ -159,9 +160,7 @@ function ChatAttachmentList({
 
   const openAttachment = async (attachment: ChatAttachmentMeta): Promise<void> => {
     try {
-      const url = URL.createObjectURL(await fetchChatAttachmentBlob(attachment, userId));
-      window.open(url, "_blank", "noopener,noreferrer");
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      await openFileInNewTab(await fetchChatAttachmentBlob(attachment, userId), attachment.originalFilename);
     } catch (err) {
       showSnackbar({
         variant: "error",
@@ -918,9 +917,7 @@ export function CitationMarkdown({
   );
 
   return (
-    <Markdown
-      remarkPlugins={[remarkGfm]}
-      urlTransform={(url) => url}
+    <AgentMarkdown
       components={{
         a: ({ href, children, ...props }) => {
           if (href?.startsWith("cite:")) {
@@ -945,7 +942,7 @@ export function CitationMarkdown({
       }}
     >
       {cleanedContent}
-    </Markdown>
+    </AgentMarkdown>
   );
 }
 
@@ -1405,10 +1402,10 @@ function PendingActionItem({
   const [state, setState] = useState<"idle" | "running" | "running-continue" | "approved" | "declined" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
 
-  const argsPreview = useMemo(() => {
+  // Whole: what is approved is what is run.
+  const args = useMemo(() => {
     try {
-      const s = JSON.stringify(action.params ?? {}, null, 2);
-      return s.length > 300 ? `${s.slice(0, 300)}...` : s;
+      return visibleText(JSON.stringify(action.params ?? {}, null, 2));
     } catch {
       return String(action.params);
     }
@@ -1460,7 +1457,7 @@ function PendingActionItem({
         Approval needed: {humanizeToolName(action.tool)}
       </div>
       <pre className="mb-2 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded bg-xyne-surface px-2 py-1 text-[10px] text-xyne-fg-tertiary">
-        {argsPreview}
+        {args}
       </pre>
       {error && (
         <div className="mb-2 text-[10px] text-red-600">{error}</div>
@@ -4353,7 +4350,7 @@ function DesignPreviewPanel({
       setPreviewUrl(null);
       return;
     }
-    const objectUrl = URL.createObjectURL(new Blob([withDesignInspector(editedHtml)], { type: "text/html" }));
+    const objectUrl = URL.createObjectURL(previewBlob(withDesignInspector(editedHtml)));
     setPreviewUrl(objectUrl);
     return () => URL.revokeObjectURL(objectUrl);
   }, [editedHtml]);
@@ -4500,26 +4497,7 @@ function DesignPreviewPanel({
 
   const openInNewTab = () => {
     if (!editedHtml) return;
-    // The generated artifact must never be the top-level blob document: blob
-    // documents inherit this app's origin. Keep the trusted top-level wrapper
-    // code-only and run the artifact in an opaque-origin sandbox instead.
-    const artifactUrl = URL.createObjectURL(new Blob([editedHtml], { type: "text/html" }));
-    const escapedArtifactUrl = artifactUrl
-      .replaceAll("&", "&amp;")
-      .replaceAll('"', "&quot;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;");
-    const wrapperHtml = `<!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src blob:; style-src 'unsafe-inline'">
-<style>html,body,iframe{width:100%;height:100%;margin:0;border:0}body{overflow:hidden;background:#fff}</style></head>
-<body><iframe title="Design preview" sandbox="allow-scripts allow-forms allow-modals" referrerpolicy="no-referrer" src="${escapedArtifactUrl}"></iframe></body></html>`;
-    const wrapperUrl = URL.createObjectURL(new Blob([wrapperHtml], { type: "text/html" }));
-    window.open(wrapperUrl, "_blank", "noopener,noreferrer");
-    window.setTimeout(() => {
-      URL.revokeObjectURL(wrapperUrl);
-      URL.revokeObjectURL(artifactUrl);
-    }, 60_000);
+    openHtmlInNewTab(editedHtml, "Design preview");
   };
 
   const copySource = async () => {

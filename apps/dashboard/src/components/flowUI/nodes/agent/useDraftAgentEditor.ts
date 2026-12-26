@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { AgentDraftProps } from '@xyne/shared';
 import type { AgentToolboxSelection, ToolboxSelection } from '@/services/claw/clawToolsTypes';
-import { useFlow } from '../../FlowContext';
+import { useFlow, useFlowDraftScope } from '../../FlowContext';
+import { visibleText } from '../../../../../../../packages/xyne-claw-shared/src/flow/job-approval';
 
 export const EDITS_STATE_KEY = 'agent-edits';
 
@@ -9,6 +10,8 @@ export const EDITS_STATE_KEY = 'agent-edits';
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_SLUG = 80;
 const MAX_NAME = 100;
+const MAX_DESCRIPTION = 2_000;
+const MAX_PROMPT = 100_000;
 
 export interface DraftIdentityFields {
   name: string;
@@ -49,7 +52,57 @@ function identityFromProps(props: AgentDraftProps): DraftIdentityFields {
   };
 }
 
-function identityError(fields: DraftIdentityFields): string | null {
+/** Follows a drafted text that the card shows only in part. */
+const CUT_TEXT = /\n\n…\(\d+ more characters not shown\)/;
+
+/** Whether a text was taken from a card that shows it only in part. */
+export const isCutText = (text: string): boolean => CUT_TEXT.test(text);
+
+const EDITED_TEXTS = {
+  description: { label: 'description', max: MAX_DESCRIPTION },
+  systemPrompt: { label: 'system prompt', max: MAX_PROMPT },
+};
+
+/** Why an edited text can't be saved from its card, or null. */
+export function editedTextError(
+  field: keyof typeof EDITED_TEXTS,
+  drafted: string,
+  next: string,
+): string | null {
+  if (next.trim() === drafted.trim()) return null;
+  const { label, max } = EDITED_TEXTS[field];
+  if (isCutText(drafted)) {
+    return `The ${label} is too long to edit on the card. Create the agent, then edit it there.`;
+  }
+  if (isCutText(next))
+    return `The ${label} is shortened in the form. Clear it or ask for a new draft.`;
+  return asTyped(next).length > max ? `Keep the ${label} under ${max} characters.` : null;
+}
+
+/** Text as typed: a character the card wrote out as `\u{...}` is that character again. */
+export const asTyped = (text: string): string =>
+  text
+    .replace(/\\u\{([0-9a-f]{1,6})\}/g, (match, code: string) => {
+      const value = parseInt(code, 16);
+      const char = value <= 0x10ffff ? String.fromCodePoint(value) : '';
+      return visibleText(char) === match ? char : match;
+    })
+    .trim();
+
+/** The fields the person changed: the card may show a drafted text differently from how it is stored. */
+function changedIdentity(
+  props: AgentDraftProps,
+  next: DraftIdentityFields,
+): Partial<DraftIdentityFields> {
+  const drafted = identityFromProps(props);
+  const changed: Partial<DraftIdentityFields> = {};
+  for (const field of ['name', 'slug', 'description', 'systemPrompt'] as const) {
+    if (next[field].trim() !== drafted[field].trim()) changed[field] = asTyped(next[field]);
+  }
+  return changed;
+}
+
+function identityError(fields: DraftIdentityFields, drafted: DraftIdentityFields): string | null {
   if (fields.name.trim().length === 0) return 'The agent needs a name.';
   if (fields.name.trim().length > MAX_NAME) return `Keep the name under ${MAX_NAME} characters.`;
   const slug = fields.slug.trim();
@@ -59,7 +112,10 @@ function identityError(fields: DraftIdentityFields): string | null {
     return 'Identifiers use lowercase letters, numbers and single hyphens.';
   }
   if (fields.systemPrompt.trim().length === 0) return 'The agent needs a system prompt.';
-  return null;
+  return (
+    editedTextError('description', drafted.description, fields.description) ??
+    editedTextError('systemPrompt', drafted.systemPrompt, fields.systemPrompt)
+  );
 }
 
 function selectionFromProps(props: AgentDraftProps): AgentToolboxSelection {
@@ -95,7 +151,9 @@ function withoutIds(selection: AgentToolboxSelection, ids: string[]): AgentToolb
 export function useDraftAgentEditor(props: AgentDraftProps, componentId: string): DraftAgentEditor {
   const { state, updateFieldValue } = useFlow();
   const pending = props.phase === 'pending';
-  const editable = pending && !state.submitting && props.toolSelection !== undefined;
+  // In the agent builder the form is the editor: its values are what a card there creates.
+  const inBuilder = useFlowDraftScope() !== null;
+  const editable = pending && !state.submitting && !inBuilder && props.toolSelection !== undefined;
 
   const [selection, setSelection] = useState<AgentToolboxSelection>(() =>
     selectionFromProps(props),
@@ -122,16 +180,13 @@ export function useDraftAgentEditor(props: AgentDraftProps, componentId: string)
       toolSelection: next.selection,
       modelId: next.modelId,
       providerOrder: next.providerOrder,
-      name: next.identity.name.trim(),
-      slug: next.identity.slug.trim(),
-      description: next.identity.description.trim(),
-      systemPrompt: next.identity.systemPrompt.trim(),
+      ...changedIdentity(props, next.identity),
     });
     updateFieldValue(componentId, flatten(next.selection));
   };
 
   const effectiveIdentity = pending ? identity : identityFromProps(props);
-  const error = identityError(identityDraft);
+  const error = identityError(identityDraft, identityFromProps(props));
 
   return {
     editable,

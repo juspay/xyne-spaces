@@ -35,7 +35,7 @@ import {
 import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { resolveAgentCapabilities, toConfigTools, unknownToolsNote } from "./agent-card.js";
 import { writeAuditLog } from "./audit.js";
-import { isBuiltInConnector } from "./connector-visibility.js";
+import { clearConnectorTools, isBuiltInConnector } from "./connector-visibility.js";
 import { storeText } from "./data-plane.js";
 import { createLogger } from "../logger.js";
 
@@ -419,6 +419,7 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
 
   // A pending custom connector: it runs for no one until an admin of the org approves it
   // (/servers/publish-requests). Header names become the credential form the user fills.
+  await clearConnectorTools(type);
   const created = await prisma.mcpServer.create({
     data: {
       name: cfg.name,

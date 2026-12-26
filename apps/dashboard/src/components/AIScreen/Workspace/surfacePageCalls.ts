@@ -155,14 +155,14 @@ export async function runSurfacePageCall(
   toolName: string,
   rawArgs: Record<string, unknown>,
 ): Promise<PageToolResult> {
-  const { surface, args } = splitSurfaceArgs(rawArgs);
+  const { surface, runId, args } = splitSurfaceArgs(rawArgs);
   if (toolName === OPEN_URL_TOOL) return openUrl(surface, args);
   if (!toolName.startsWith('page-'))
     return { ok: false, content: `Unknown browser tool ${toolName}` };
   if (surface === 'sdlc') {
     const wv = getSdlcWebview();
     if (!wv) return { ok: false, content: 'No SDLC browser is open. Call open-url first.' };
-    return executePageTool(toolName, args, wv);
+    return executePageTool(toolName, args, runId, wv);
   }
-  return executePageTool(toolName, args);
+  return executePageTool(toolName, args, runId);
 }

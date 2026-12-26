@@ -264,10 +264,7 @@ export function registerClawIcons(icons: Record<string, string> | undefined): vo
 export function resolveCitationIconUrl(
   citation: BriefCitation | null | undefined,
 ): string | undefined {
-  if (!citation) return undefined;
-  if (citation.iconUrl) return citation.iconUrl;
-  if (citation.iconKey) return clawIconRegistry.get(citation.iconKey);
-  return undefined;
+  return citation?.iconKey ? clawIconRegistry.get(citation.iconKey) : undefined;
 }
 
 /** Citation brand icons arrive as `data:image/svg+xml,…` URIs; SvgXml needs

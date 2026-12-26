@@ -345,6 +345,7 @@ export const StageFormModal: React.FC<StageFormModalProps> = ({
                   disabled={isSubmitting}
                   data-track-category='Tickets'
                   data-track-name='RejectStageForm'
+                  data-person-only
                 >
                   {isSubmitting ? 'Rejecting...' : 'Reject'}
                 </Button>
@@ -355,6 +356,7 @@ export const StageFormModal: React.FC<StageFormModalProps> = ({
                   disabled={isSubmitting}
                   data-track-category='Tickets'
                   data-track-name='ApproveStageForm'
+                  data-person-only
                 >
                   {isSubmitting ? 'Approving...' : 'Approve'}
                 </Button>

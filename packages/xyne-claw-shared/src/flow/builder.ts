@@ -150,7 +150,7 @@ export function mdToMrkdwn(input: string): string {
     .replace(/\*\*([^*\n]+)\*\*/g, '*$1*')            // **bold**  → *bold*
     .replace(/__([^_\n]+)__/g, '*$1*')                // __bold__  → *bold*
     .replace(/~~([^~\n]+)~~/g, '~$1~')                // ~~strike~~→ ~strike~
-    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<$2|$1>') // [label](url) → <url|label>
+    .replace(/\[([^\][]+)\]\(([^)\s]+)\)/g, '<$2|$1>') // [label](url) → <url|label>
     .replace(/^[ \t]*#{1,6}[ \t]+(.*)$/gm, '*$1*')    // # Heading → *Heading*
     .replace(/^([ \t]*)[-*+][ \t]+/gm, '$1• ');       // bullet → •
   return out.replace(/\u0000(\d+)\u0000/g, (_m, i) => spans[Number(i)] ?? '');
@@ -334,12 +334,33 @@ export class FlowBuilder {
 
 // ── Pre-built Flow factories used by webhook.ts ───────────────────────────────
 
+/** A piece of an approval card's text: Markdown of ours, or a value shown exactly as it is. */
+export type ApprovalPart = string | { code: string };
+
+/** Neighbouring lines share one text, so an app that shows only the first text still names the call and its short values. */
+function approvalText(parts: readonly ApprovalPart[]): FlowComponent[] {
+  const texts: ApprovalPart[] = [];
+  for (const part of parts) {
+    const last = texts.at(-1);
+    if (typeof part === 'string' && typeof last === 'string') texts[texts.length - 1] = `${last}\n${part}`;
+    else texts.push(part);
+  }
+  return texts.map((part, i) =>
+    typeof part === 'string'
+      ? FlowBuilder.text(`desc-${i}`, part)
+      : { id: `desc-${i}`, type: 'text', props: { content: part.code, codeBlock: true } });
+}
+
+// Bordered, and scrolling past ~280px so a long value never blows out the chat surface. CardNode
+// spreads `style` as raw inline CSS, so maxHeight/overflowY apply with no renderer change.
+const APPROVAL_TEXT_STYLE = { maxHeight: '280px', overflowY: 'auto' } as const;
+
 /**
  * Write tool approval — Approve/Decline buttons for HITL write actions.
  * Context data is stored in flowJSON.data so flow-action.ts can execute the tool.
  */
 export function buildWriteApprovalFlow(
-  actionDesc: string,
+  actionDesc: readonly ApprovalPart[],
   action: {
     serverType: string;
     tool: string;
@@ -362,14 +383,7 @@ export function buildWriteApprovalFlow(
   return new FlowBuilder(`write-approval-${crypto.randomUUID()}`)
     .setTitle('Action Approval')
     .addText('intro', 'The agent wants to execute:', { variant: 'muted', size: 'sm' })
-    // Description in a bordered card that scrolls past ~280px so a long ticket
-    // body (Title/Description/bullets) never blows out the chat surface.
-    // CardNode spreads `style` as raw inline CSS, so maxHeight/overflowY apply
-    // with no renderer change.
-    .addCard('desc', [FlowBuilder.text('desc-body', actionDesc)], {
-      maxHeight: '280px',
-      overflowY: 'auto',
-    })
+    .addCard('desc', approvalText(actionDesc), APPROVAL_TEXT_STYLE)
     .addRow('actions', [
       FlowBuilder.button('approve', '✓  Approve', { type: 'submit', actionId: 'approve-write', successMessage: 'Approved' }, { variant: 'primary' }),
       ...(opts.canContinue === false
@@ -1232,8 +1246,12 @@ export function buildTicketProposalFlow(
     channelId?: string;
     conversationId?: string;
   },
+  /** What the ticket itself doesn't show: its description, fields and place. */
+  details: readonly ApprovalPart[] = [],
 ): FlowDefinition {
-  return new FlowBuilder(`ticket-proposal-${crypto.randomUUID()}`)
+  const flow = new FlowBuilder(`ticket-proposal-${crypto.randomUUID()}`);
+  if (details.length > 0) flow.addCard('desc', approvalText(details), APPROVAL_TEXT_STYLE);
+  return flow
     .addComponent({
       id: 'ticket',
       type: 'ticket',

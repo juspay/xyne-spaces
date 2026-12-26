@@ -10,6 +10,7 @@ import { applyCustomEmojis, type CustomEmojiRef } from './customEmoji.js';
 import { stripHtmlText } from './llmPromptText.js';
 import { mailTextSchema } from '@xyne/spec';
 import { stripReplyPrefix } from './deskEmail.js';
+import { textWithoutCards } from './sanitize.js';
 import { z } from 'zod';
 
 export function encodeHtmlAttr(value: unknown): string {
@@ -26,7 +27,7 @@ export function mapJson<T>(value: T[] | undefined, apply: (json: string) => stri
   return value?.length ? (JSON.parse(apply(JSON.stringify(value))) as T[]) : undefined;
 }
 
-/** The native Xyne Apps chat API's HTML (chat/postMessage, updateMessage, postEphemeral): ChatController's processMessageContent. */
+/** The native Xyne Apps chat API's HTML (chat/postMessage, updateMessage, postEphemeral): ChatController's processMessageContent. A card is sent as `flow`, so this is text without one. */
 export function appsStyleContent(text: string | undefined, attachments: SlackAttachment[] | undefined, mentions: SlackMentionTargets): string {
   return new SlackBlockKitParser().parse({
     text: text ? applySlackMentions(text, mentions, false) : undefined,
@@ -87,9 +88,9 @@ export function slackStyleContent(
   }
 
   // mrkdwn:false disables formatting but Slack still resolves mention tokens
-  if (inputs.mrkdwn !== true && text) return applySlackMentions(text, mentions, false);
-  if (text) return new SlackBlockKitParser().parse({ text: applySlackMentions(text, mentions, false) });
-  return '';
+  if (!text) return '';
+  const mentioned = applySlackMentions(text, mentions, false);
+  return inputs.mrkdwn === true ? new SlackBlockKitParser().parse({ text: mentioned }) : textWithoutCards(mentioned);
 }
 
 /**

@@ -1091,7 +1091,7 @@ export function AutomationBuilder({
               savedId &&
               savedStatus === AutomationStatusValues.PENDING_APPROVAL &&
               automation?.createdById !== me?.id ? (
-                <>
+                <span data-person-only className='contents'>
                   <Button
                     variant='outline'
                     onClick={() => {
@@ -1117,7 +1117,7 @@ export function AutomationBuilder({
                     <Check className='size-4' />
                     Approve
                   </Button>
-                </>
+                </span>
               ) : null}
             </>
           )}
@@ -1474,7 +1474,7 @@ export function AutomationBuilder({
         title='Reject proposal'
         className='sm:max-w-md'
       >
-        <div className='flex flex-col gap-3 px-5 py-4'>
+        <div data-person-only className='flex flex-col gap-3 px-5 py-4'>
           <p className='text-xs text-muted-foreground'>
             The author will get a DM with this note. Be specific so they can address it in a new
             proposal.

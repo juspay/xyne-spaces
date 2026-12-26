@@ -16,6 +16,7 @@
 import { Prisma } from "@prisma/client";
 import { findUnusedGrants, getSubagentDefinition, resolveAgentToolsConfig, type AgentToolsConfig } from "xyne-claw-shared";
 import { prisma } from "../db.js";
+import { toolVisibility } from "./connector-visibility.js";
 import { createLogger } from "../logger.js";
 import { ORPHAN_MARKER, invalidateMetricsCache, rate, runAnalytics, statsWindowPredicate, windowPredicate, type AnalyticsWindow } from "./metrics-core.js";
 import {
@@ -589,34 +590,27 @@ export interface AgentPaletteRow {
 
 const GRANT_KINDS = ["subagents", "direct", "custom"] as const satisfies ReadonlyArray<keyof AgentToolsConfig>;
 
-/** The server a grant belongs to, so the Coverage tab can group unused grants. */
-async function grantServers(grants: Array<{ kind: keyof AgentToolsConfig; grant: string }>): Promise<Map<string, string | null>> {
-  const out = new Map<string, string | null>();
-  const lookups = new Set<string>();
-  for (const { kind, grant } of grants) {
-    const key = `${kind}\u0000${grant}`;
-    if (kind === "subagents") out.set(key, getSubagentDefinition(grant)?.serverType ?? grant);
-    else if (grant.includes("__")) out.set(key, grant.slice(0, grant.indexOf("__")));
-    else lookups.add(grant);
-  }
-  if (lookups.size > 0) {
-    const names = [...lookups];
-    // A bare grant is a custom slug or the tool part of an MCP slug (`<type>__<tool>`); an exact slug wins.
-    const tools = await prisma.tool.findMany({
-      where: { OR: [{ slug: { in: names } }, ...names.map((g) => ({ slug: { endsWith: `__${g}` } }))] },
-      select: { slug: true, source: true },
-      orderBy: { slug: "asc" },
-    });
-    const sourceOf = (g: string): string | null =>
-      (tools.find((t) => t.slug === g) ?? tools.find((t) => t.slug.endsWith(`__${g}`)))?.source ?? null;
-    for (const { kind, grant } of grants) {
-      const key = `${kind}\u0000${grant}`;
-      if (out.has(key)) continue;
-      const source = sourceOf(grant);
-      out.set(key, source ? (source.startsWith("mcp:") ? source.slice(4) : source) : null);
-    }
-  }
-  return out;
+/** The server a grant belongs to, as its org sees the catalog, so the Coverage tab can group unused grants. */
+async function withServers<T extends { orgId: string; kind: keyof AgentToolsConfig; grant: string }>(grants: T[]): Promise<Array<T & { server: string | null }>> {
+  const names = [...new Set(grants.filter((g) => g.kind !== "subagents" && !g.grant.includes("__")).map((g) => g.grant))];
+  // A bare grant is a custom slug or the tool part of an MCP slug (`<type>__<tool>`); an exact slug wins.
+  const tools = names.length === 0 ? [] : await prisma.tool.findMany({
+    where: { OR: [{ slug: { in: names } }, ...names.map((g) => ({ slug: { endsWith: `__${g}` } }))] },
+    select: { slug: true, source: true },
+    orderBy: { slug: "asc" },
+  });
+  const orgIds = tools.length === 0 ? [] : [...new Set(grants.map((g) => g.orgId))];
+  const toolsOf = new Map(await Promise.all(orgIds.map(async (orgId) => {
+    const visible = await toolVisibility(orgId);
+    return [orgId, tools.filter((t) => visible(t.source))] as const;
+  })));
+  return grants.map((g) => {
+    if (g.kind === "subagents") return { ...g, server: getSubagentDefinition(g.grant)?.serverType ?? g.grant };
+    if (g.grant.includes("__")) return { ...g, server: g.grant.slice(0, g.grant.indexOf("__")) };
+    const seen = toolsOf.get(g.orgId) ?? [];
+    const source = (seen.find((t) => t.slug === g.grant) ?? seen.find((t) => t.slug.endsWith(`__${g.grant}`)))?.source;
+    return { ...g, server: source ? source.replace(/^mcp:/, "") : null };
+  });
 }
 
 /**
@@ -677,11 +671,7 @@ export async function fetchUnusedGrants(w: AnalyticsWindow): Promise<{
   }
 
   rows.sort((a, b) => (b.unused ?? -1) - (a.unused ?? -1) || a.agentSlug.localeCompare(b.agentSlug) || a.orgId.localeCompare(b.orgId));
-  const servers = await grantServers(unused);
-  return {
-    agents: rows,
-    unusedGrants: unused.map((u) => ({ ...u, server: servers.get(`${u.kind}\u0000${u.grant}`) ?? null })),
-  };
+  return { agents: rows, unusedGrants: await withServers(unused) };
 }
 
 /* Backfill: finished runs without an agent_run_stats row are invisible to every read above. Rows go

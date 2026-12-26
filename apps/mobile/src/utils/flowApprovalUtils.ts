@@ -4,6 +4,8 @@ import type {
   FlowDefinitionLike,
   FlowTextNormalizationOptions,
 } from '@/src/utils/flowJsonMarkdown';
+import { isAgentCardFlow } from '@/src/utils/flowAgentUtils';
+import { toCodeBlockMarkdown } from '@/src/utils/flowCodeBlock';
 import { isTicketFlow } from '@/src/utils/flowTicketUtils';
 
 export type WriteApprovalViewModel = {
@@ -42,16 +44,20 @@ const extractActionName = (content: string): string => {
   return firstLine.replace(/^\*+|\*+$/g, '').trim();
 };
 
-const findFirstTopLevelCardBody = (components: FlowComponentLike[] | undefined): string => {
-  if (!components) return '';
-  for (const component of components) {
+/** The texts of the first card that has any: its values as code, exactly as they are. */
+const findFirstTopLevelCardBody = (
+  components: FlowComponentLike[] | undefined,
+): Array<{ content: string; code: boolean }> => {
+  for (const component of components ?? []) {
     if (getComponentType(component) !== 'card' || !Array.isArray(component.children)) continue;
-    for (const child of component.children) {
+    const texts = component.children.flatMap(child => {
       const content = getRawTextContent(child);
-      if (content) return content;
-    }
+      if (!content) return [];
+      return [{ content, code: isRecord(child.props) && child.props['codeBlock'] === true }];
+    });
+    if (texts.length > 0) return texts;
   }
-  return '';
+  return [];
 };
 
 const findIntroText = (components: FlowComponentLike[] | undefined): string => {
@@ -69,7 +75,8 @@ export const isWriteApprovalFlow = (flow: FlowDefinitionLike): boolean => {
   // (`data.actionType = 'write'`) but carries a rich `ticket` component instead of
   // the generic card body. Let the component renderer own it, otherwise the
   // generic write-approval parser finds no card body and the message renders empty.
-  if (isTicketFlow(flow)) return false;
+  // So does an agent update card, with its `agent` component.
+  if (isTicketFlow(flow) || isAgentCardFlow(flow)) return false;
   const actionType = flow.data?.['actionType'];
   if (actionType === 'write') return true;
 
@@ -85,7 +92,7 @@ export const createWriteApprovalViewModel = (
 
   const rawIntro = findIntroText(flow.components) || DEFAULT_INTRO;
   const rawActionBody = findFirstTopLevelCardBody(flow.components);
-  if (!rawActionBody) return null;
+  if (!rawActionBody[0]) return null;
 
   const title =
     typeof flow.title === 'string' && flow.title.trim() ? flow.title.trim() : DEFAULT_TITLE;
@@ -95,8 +102,10 @@ export const createWriteApprovalViewModel = (
   return {
     title,
     intro: normalizeText(rawIntro),
-    actionName: extractActionName(rawActionBody),
-    actionBodyMarkdown: normalizeText(rawActionBody),
+    actionName: extractActionName(rawActionBody[0].content),
+    actionBodyMarkdown: rawActionBody
+      .map(({ content, code }) => (code ? toCodeBlockMarkdown(content) : normalizeText(content)))
+      .join('\n\n'),
     ...(tool ? { tool } : {}),
     buttons: listFlowActionButtons(flow),
   };

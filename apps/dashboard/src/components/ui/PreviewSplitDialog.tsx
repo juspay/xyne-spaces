@@ -56,6 +56,8 @@ export interface PreviewSplitDialogProps {
   bodyClassName?: string;
   /** Opt out of the swipe-to-open-thread drawer gesture (attachment viewer does). */
   preventDrawer?: boolean;
+  /** Holds decisions only the person makes: out of reach of the agent's app tools (appControlTools.ts). */
+  personOnly?: boolean;
 
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
   onMouseEnter?: () => void;
@@ -84,6 +86,7 @@ export const PreviewSplitDialog: React.FC<PreviewSplitDialogProps> = ({
   contentStyle,
   bodyClassName,
   preventDrawer = false,
+  personOnly = false,
   onEscapeKeyDown,
   onMouseEnter,
   onMouseLeave,
@@ -107,6 +110,7 @@ export const PreviewSplitDialog: React.FC<PreviewSplitDialogProps> = ({
         />
         <Dialog.Content
           {...(preventDrawer ? { 'data-prevent-drawer': 'true' } : {})}
+          {...(personOnly ? { 'data-person-only': true } : {})}
           className={cn(
             'fixed z-50 overflow-hidden focus:outline-hidden',
             isMobile ? 'inset-0 w-screen h-screen' : 'inset-0 m-auto w-[95vw] h-[95vh] rounded-2xl',

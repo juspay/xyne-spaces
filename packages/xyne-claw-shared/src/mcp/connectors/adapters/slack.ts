@@ -24,6 +24,7 @@ export const slackAdapter: StdioMcpAdapter = {
 
     return {
       cmd: "npx",
+      connectsTo: [],
       args: ["-y", "@modelcontextprotocol/server-slack@2025.4.25"],
       env: {
         SLACK_BOT_TOKEN: botToken,

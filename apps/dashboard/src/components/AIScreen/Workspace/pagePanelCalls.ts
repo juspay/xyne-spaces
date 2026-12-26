@@ -15,6 +15,7 @@ const UNSUPPORTED_BACKOFF_MS = 5 * 60 * 1000;
 
 interface PagePanelCall {
   id: string;
+  runId: string;
   toolName: string;
   args?: Record<string, unknown>;
 }
@@ -48,10 +49,11 @@ export function streamingRunIds(): string[] {
 
 function callFrom(value: unknown): PagePanelCall | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { id, toolName, args } = value as Record<string, unknown>;
+  const { id, runId, toolName, args } = value as Record<string, unknown>;
   if (typeof id !== 'string' || typeof toolName !== 'string') return null;
   return {
     id,
+    runId: typeof runId === 'string' ? runId : '',
     toolName,
     ...(typeof args === 'object' && args !== null && { args: args as Record<string, unknown> }),
   };
@@ -60,7 +62,7 @@ function callFrom(value: unknown): PagePanelCall | null {
 async function runCall(call: PagePanelCall): Promise<PageToolResult> {
   if (!call.toolName.startsWith('page-'))
     return { ok: false, content: `Unknown page tool: ${call.toolName}` };
-  return executePageTool(call.toolName, call.args ?? {}).catch(() => ({
+  return executePageTool(call.toolName, call.args ?? {}, call.runId).catch(() => ({
     ok: false,
     content: 'Tool failed',
   }));

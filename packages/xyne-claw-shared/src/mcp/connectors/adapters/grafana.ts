@@ -90,7 +90,9 @@ export const grafanaAdapter: StdioMcpAdapter = {
     { name: "token", label: "Service Account Token", type: "password", placeholder: "glsa_xxxxxxxxxxxxxxxxxxxx" },
   ],
   buildCommand(credentials) {
-    const url = credentials["url"] as string;
+    // As the server reads it: trimmed, and https when no scheme is given.
+    const given = String(credentials["url"] ?? "").trim();
+    const url = /^https?:\/\//i.test(given) ? given : `https://${given}`;
     const token = credentials["token"] as string;
     return {
       cmd: "uvx",
@@ -99,6 +101,7 @@ export const grafanaAdapter: StdioMcpAdapter = {
         GRAFANA_URL: url,
         GRAFANA_SERVICE_ACCOUNT_TOKEN: token,
       },
+      connectsTo: [url],
     };
   },
 };

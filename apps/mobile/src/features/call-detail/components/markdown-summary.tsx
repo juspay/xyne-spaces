@@ -1,3 +1,4 @@
+import { imagesAsLinks } from '@/src/utils/markdownImages';
 import { memo, useMemo, type ReactElement } from 'react';
 import { View } from 'react-native';
 import { EnrichedMarkdownText, type MarkdownStyle } from 'react-native-enriched-markdown';
@@ -77,7 +78,7 @@ export const MarkdownSummary = memo(function MarkdownSummary({
     <View>
       <EnrichedMarkdownText
         md4cFlags={COMPOSER_MD4C_FLAGS}
-        markdown={markdown}
+        markdown={imagesAsLinks(markdown)}
         markdownStyle={style}
         selectable
       />

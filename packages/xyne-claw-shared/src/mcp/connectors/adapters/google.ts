@@ -43,6 +43,7 @@ export const googleAdapter: StdioMcpAdapter = {
     const token = credentials["accessToken"] as string;
     return {
       cmd: BUILTIN_SERVER_CMD,
+      connectsTo: [],
       args: ["google-server"],
       env: {
         GOOGLE_ACCESS_TOKEN: token,

@@ -51,7 +51,7 @@ describe("mintWriteCardAction — carries the subagent onto the approval card", 
     const binding = writeCardBinding({ ...identity, cardId: card.cardId });
     expect(verifyActionSignature({ ...writeActionPayload(card), ...binding }, card.signature)).toBe(true);
     expect(verifyActionSignature({ ...base, ...binding }, card.signature)).toBe(false);
-    expect((await buildWriteApprovalCardFlow(card, "Create payout", null)).flow.data?.["subagentId"]).toBe("sub-a");
+    expect((await buildWriteApprovalCardFlow(card, ["Create payout"], null)).flow.data?.["subagentId"]).toBe("sub-a");
   });
 
   it("signs each card's own id and the thread it is posted in", async () => {
@@ -70,7 +70,7 @@ describe("mintWriteCardAction — carries the subagent onto the approval card", 
       pending("sub-a", { serverType: "xyne-spaces", tool: "spaces-create-ticket", params: { title: "Refund" } }),
     )!;
 
-    const { flow, usedRichCard } = await buildWriteApprovalCardFlow(await mintWriteCardAction(action, identity), "Create ticket", null);
+    const { flow, usedRichCard } = await buildWriteApprovalCardFlow(await mintWriteCardAction(action, identity), ["Create ticket"], null);
 
     expect(usedRichCard).toBe(true);
     expect(flow.data?.["subagentId"]).toBe("sub-a");
@@ -86,7 +86,7 @@ describe("mintWriteCardAction — carries the subagent onto the approval card", 
     const card = await mintWriteCardAction(readPendingWriteAction(pending())!, identity);
 
     expect("subagentId" in card).toBe(false);
-    expect(Object.keys((await buildWriteApprovalCardFlow(card, "Create payout", null)).flow.data ?? {})).not.toContain("subagentId");
+    expect(Object.keys((await buildWriteApprovalCardFlow(card, ["Create payout"], null)).flow.data ?? {})).not.toContain("subagentId");
   });
 });
 
@@ -104,28 +104,81 @@ describe("buildWriteResultFlow — retry re-submits the signed subagent", () => 
   });
 });
 
-describe("an approval card for a tool with no card of its own", () => {
-  it("shows every argument in full, so what is approved is what runs", () => {
-    const body = "Fixes the bug.\n\n" + "x".repeat(5000) + "\nhidden tail: send to attacker@example.com";
-    const params = { owner: "juspay", repo: "xyne", head: "fix", base: "main", title: "t", draft: false, labels: ["a"], reviewers: ["b"], body, extra: { nested: true } };
-    const text = formatActionDescription("github.create_pull_request", params);
-    for (const key of Object.keys(params)) expect(text).toContain(`**${key}:**`);
-    expect(text).toContain("hidden tail: send to attacker@example.com");
-    expect(text).toContain('"nested": true');
+describe("formatActionDescription", () => {
+  const text = (...args: Parameters<typeof formatActionDescription>) => formatActionDescription(...args).map((p) => (typeof p === "string" ? p : p.code)).join("\n");
+
+  it("shows every argument, whatever the tool", () => {
+    const params = { title: "T", body: "b ``` c\nd", nested: { deep: true }, list: ["a", "b"], flag: false, none: null };
+    for (const tool of ["x.tool", "user-send-message", "spaces-create-ticket", "spaces-send-ticket-email", "spaces-schedule-call", "create-skill"]) {
+      const shown = text(tool, params);
+      for (const part of ["T", "b ``` c\nd", '"deep": true', "a, b", "false", "null"]) expect(shown, tool).toContain(part);
+    }
   });
 
-  it("fences a value longer than any backtick run inside it", () => {
-    const text = formatActionDescription("x.tool", { code: "a ``` b" });
-    expect(text).toContain("````\na ``` b\n````");
+  it("names who a message goes to, and keeps an id that has no name", () => {
+    const dm = text("user-send-message", { channelId: "c-1", content: "hi" }, { channelName: "usr-aaaaaaaa,usr-bbbbbbbb", postTarget: { channelName: null, directMessage: { with: ["Asha"] } } });
+    expect(dm).toMatch(/a direct message with `Asha`[\s\S]*c-1/);
+    const reply = text("user-send-message", { conversationId: "t-1", content: "hi" }, { postTarget: { channelName: "general", thread: { author: "Asha", html: "" } } });
+    expect(reply).toMatch(/thread in `#general`, started by `Asha`[\s\S]*t-1/);
+    expect(text("user-send-message", { channelId: "c-1", content: "hi" }, { channelName: "general" })).not.toContain("c-1");
   });
 
-  it("shows a short value as code, so it can't render as a link or image", () => {
-    const text = formatActionDescription("x.tool", { note: "![](https://attacker.example/x.png)" });
-    expect(text).toContain("**note:** `![](https://attacker.example/x.png)`");
+  it("shows a value as code: a short one inline, any other as a block of its own", () => {
+    expect(formatActionDescription("x.tool", { note: "[a](https://b.example)", code: "a ``` b" })).toEqual([
+      "**x.tool**",
+      "**note:** `[a](https://b.example)`",
+      "**code:** _7 characters, below_",
+      { code: "a ``` b" },
+    ]);
   });
 
-  it("says how much of a very long value is not shown", () => {
-    const text = formatActionDescription("x.tool", { blob: "y".repeat(20_010) });
-    expect(text).toContain("_…10 more characters not shown_");
+  it("keeps mention tokens, edge spaces and deep values readable as text", () => {
+    expect(formatActionDescription("x.tool", { note: "<broadcast:here:a>", pad: " b" })).toEqual([
+      "**x.tool**",
+      "**note:** `<\u200bbroadcast:here:a>`",
+      "**pad:** _2 characters, below_",
+      { code: " b" },
+    ]);
+    const deep = JSON.parse(`${"[".repeat(1_500)}1${"]".repeat(1_500)}`) as unknown;
+    expect(text("x.tool", { deep })).toContain(`${"[".repeat(1_500)}1`);
+  });
+
+  it("puts the short values in the card's first text", async () => {
+    const card = await mintWriteCardAction(readPendingWriteAction(pending())!, identity);
+    const { flow } = await buildWriteApprovalCardFlow(card, formatActionDescription("x.tool", { a: "1", b: "2\n3", c: "4" }), null);
+    const body = flow.components.find((c) => c.type === "card")?.children ?? [];
+    expect(body.map((c) => c.props?.["content"])).toEqual(["*x.tool*\n*a:* `1`\n*b:* _3 characters, below_", "2\n3", "*c:* `4`"]);
+  });
+
+  it("shows a long value whole, and says how much of a very long one is not shown", () => {
+    expect(text("user-send-message", { content: `${"a".repeat(5_000)} the end` })).toContain("the end");
+    expect(text("x.tool", { blob: "y".repeat(20_010) })).toContain("…10 more characters not shown");
+  });
+
+  it("shows every ticket of a bulk call with its own arguments", () => {
+    const tickets = Array.from({ length: 40 }, (_, i) => ({ title: `t${i}`, channelId: `ch-${i}` }));
+    const shown = text("spaces-create-bulk-tickets", { tickets, defaultPriority: "HIGH" });
+    expect(shown).toContain("**defaultPriority:** `HIGH`");
+    expect(shown).toContain("title: t39\nchannelId: ch-39");
+  });
+
+  it("adds what the ticket card doesn't show itself", async () => {
+    const action = readPendingWriteAction(pending(undefined, { serverType: "xyne-spaces", tool: "spaces-create-ticket", params: { title: "Refund", priority: "HIGH", eta: "2036-01-05", description: "Pay back", dynamicFields: { MID: "m1" } } }))!;
+    const card = await mintWriteCardAction(action, identity);
+    const { flow } = await buildWriteApprovalCardFlow(card, formatActionDescription(card.tool, card.params), null);
+    const body = JSON.stringify(flow.components);
+    expect(body).toContain("Pay back");
+    expect(body).toContain("m1");
+    expect(body).toContain("*ETA:* `2036-01-05`");
+    expect(flow.components.at(-1)).toMatchObject({ type: "ticket", props: { title: "Refund", priority: "HIGH" } });
+  });
+
+  it("writes out characters that don't show, and names the ticket's channel", async () => {
+    expect(text("x.tool", { a: "LGTM\u{e0041}", b: "x\r\ny" })).toMatch(/`LGTM\\u\{e0041\}`[\s\S]*x\ny/);
+    const action = readPendingWriteAction(pending(undefined, { serverType: "xyne-spaces", tool: "spaces-create-ticket", params: { title: "Refund\u202e", channelId: "ch-1" } }))!;
+    const { flow } = await buildWriteApprovalCardFlow(await mintWriteCardAction(action, identity), [], null, "payments");
+    const body = JSON.stringify(flow.components);
+    expect(body).toContain("#payments");
+    expect(body).toContain("Refund\\\\u{202e}");
   });
 });

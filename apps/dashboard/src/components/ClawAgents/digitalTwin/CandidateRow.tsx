@@ -71,7 +71,7 @@ export const CandidateRow = ({
   };
 
   return (
-    <div className='flex w-full items-start gap-2.5 px-3.5 py-3'>
+    <div data-person-only className='flex w-full items-start gap-2.5 px-3.5 py-3'>
       <div className='min-w-0 flex-1'>
         {editing ? (
           <textarea

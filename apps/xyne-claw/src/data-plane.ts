@@ -567,7 +567,7 @@ export async function sealToolEnd(
   const plainResult = texts.join("\n");
   const artifact = isError ? null : artifactSignal(tool.name, result);
   const { out: cardArgs, leaves } = stringLeaves(args);
-  const held = toolCallId ? heldFor(toolCallId) : {};
+  const held = toolCallId ? heldFor(run, toolCallId) : {};
   const plainCitations = (held.citations ?? []).map((c, i) => ({ c, i })).filter(({ c }) => !isSealedJson(c));
   const plainDebug = held.debug && !isSealedJson(held.debug) ? (({ review: _review, ...rest }) => rest)(held.debug) : undefined;
 

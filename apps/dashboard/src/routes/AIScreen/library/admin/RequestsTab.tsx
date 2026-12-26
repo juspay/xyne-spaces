@@ -645,7 +645,7 @@ export function RequestsTab({
   ) : (
     <ul className='flex flex-col gap-2'>
       {visible.map(row => (
-        <li key={row.key} className='rounded-xl border border-border px-4 py-3'>
+        <li key={row.key} data-person-only className='rounded-xl border border-border px-4 py-3'>
           <div className='flex flex-col gap-1'>
             <div className='flex min-w-0 items-start gap-2'>
               <Tooltip content={KIND_TOOLTIP[row.kind]} side='top'>

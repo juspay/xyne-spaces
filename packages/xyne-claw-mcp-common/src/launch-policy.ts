@@ -6,9 +6,10 @@
  *   <binary> <subcommand> [--flag[=v]]*  an entry of INSTALLED_BINARIES with its allowed flags
  *   http <url>              https to a public host, or a host in MCP_ALLOWED_HTTP_HOSTS;
  *                           with MCP_HTTP_ONLY_LISTED=true, listed hosts only
- * and refuses env keys matching BLOCKED_ENV.
+ * and refuses env keys matching BLOCKED_ENV, and a stdio launch told to connect to an internal host
+ * (LaunchSpec.connectsTo) that isn't in MCP_ALLOWED_HTTP_HOSTS.
  */
-import { lookup } from "node:dns/promises";
+import { lookup, resolveSrv } from "node:dns/promises";
 import { isIP } from "node:net";
 import { isBlockedAddress } from "./outbound-url.js";
 import { EXTRA_BUILTIN_SERVERS } from "./extra-servers.js";
@@ -186,11 +187,26 @@ function checkHttp(rawUrl: string, policy: LaunchPolicy): string | null {
     return "http: invalid URL";
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return "http: only http(s) URLs";
-  if (hostAllowed(url.hostname, policy.httpHosts)) return null;
-  if (policy.httpOnlyListed) return `http: host ${url.hostname} is not allowed`;
-  if (url.protocol !== "https:") return "http: only https URLs";
-  if (isInternalHost(url.hostname)) return `http: internal host ${url.hostname} is not allowed`;
-  return null;
+  if (url.protocol !== "https:" && !policy.httpOnlyListed && !hostAllowed(url.hostname, policy.httpHosts)) return "http: only https URLs";
+  return checkHost("http", url.hostname, policy);
+}
+
+function checkHost(label: string, host: string, policy: LaunchPolicy): string | null {
+  if (hostAllowed(host, policy.httpHosts)) return null;
+  if (policy.httpOnlyListed) return `${label}: host ${host} is not allowed`;
+  return isInternalHost(host) ? `${label}: internal host ${host} is not allowed` : null;
+}
+
+/** The host of an address a stdio server is given, when it is a plain host. */
+function plainHost(raw: string): string | null {
+  if (!/^(?:https?|mongodb\+srv):\/\/[^\s\\]+$/i.test(raw) || !URL.canParse(raw)) return null;
+  const url = new URL(raw);
+  return url.username || url.password || !url.hostname ? null : url.hostname;
+}
+
+function checkStdioAddress(raw: string, policy: LaunchPolicy): string | null {
+  const host = plainHost(raw);
+  return host ? checkHost("address", host, policy) : "address: not a plain host or http(s) URL";
 }
 
 const FILE_NAME = /^[A-Za-z0-9._-]{1,64}$/;
@@ -214,6 +230,10 @@ export function checkLaunch(spec: LaunchSpec, policy: LaunchPolicy): string | nu
     if (!FILE_NAME.test(name) || name === "." || name === "..") return `files: bad name ${name}`;
     if (Buffer.byteLength(content) > MAX_FILE_BYTES) return `files: ${name} is too large`;
   }
+  for (const raw of spec.connectsTo ?? []) {
+    const refused = checkStdioAddress(raw, policy);
+    if (refused) return refused;
+  }
   if (spec.cmd === BUILTIN_SERVER_CMD) {
     const [name, ...rest] = spec.args;
     if (!name || rest.length > 0) return `${BUILTIN_SERVER_CMD}: expected exactly one server name`;
@@ -229,7 +249,7 @@ export function checkLaunch(spec: LaunchSpec, policy: LaunchPolicy): string | nu
 
 /** URLs a launch connects to. */
 function launchUrls(spec: LaunchSpec): string[] {
-  return spec.transport === "http" ? [spec.url] : [];
+  return spec.transport === "http" ? [spec.url] : (spec.connectsTo ?? []);
 }
 
 /**
@@ -241,23 +261,27 @@ export async function checkLaunchAddresses(
   policy: LaunchPolicy,
   resolve: (host: string) => Promise<string[]> = async (host) =>
     (await lookup(host, { all: true, verbatim: true })).map((a) => a.address),
+  /** The hosts behind a mongodb+srv name. */
+  srvHosts: (host: string) => Promise<string[]> = async (host) => (await resolveSrv(`_mongodb._tcp.${host}`)).map((r) => r.name),
 ): Promise<string | null> {
-  for (const raw of launchUrls(spec)) {
+  const check = async (raw: string): Promise<{ refused?: string; unresolved?: string }> => {
     let host: string;
     try {
       host = new URL(raw).hostname.replace(/^\[|\]$/g, "");
     } catch {
-      return "http: invalid URL";
+      return { refused: "http: invalid URL" };
     }
-    if (hostAllowed(host, policy.httpHosts) || isIP(host)) continue;
-    let addresses: string[];
-    try {
-      addresses = await resolve(host);
-    } catch {
-      return `http: cannot resolve ${host}`;
-    }
+    if (hostAllowed(host, policy.httpHosts) || isIP(host)) return {};
+    const hosts = raw.toLowerCase().startsWith("mongodb+srv:") ? await srvHosts(host).catch(() => []) : [host];
+    const found = await Promise.allSettled(hosts.map(resolve));
+    const addresses = found.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
+    if (addresses.length === 0) return { unresolved: `http: cannot resolve ${host}` };
     const blocked = addresses.find((a) => isBlockedAddress(a));
-    if (blocked) return `http: ${host} resolves to internal address ${blocked}`;
-  }
-  return null;
+    return blocked ? { refused: `http: ${host} resolves to internal address ${blocked}` } : {};
+  };
+  const checks = await Promise.all(launchUrls(spec).map(check));
+  const refused = checks.find((result) => result.refused)?.refused;
+  if (refused) return refused;
+  // One member of a MongoDB replica set may be gone: the driver starts from the others.
+  return checks.every((result) => result.unresolved) ? (checks[0]?.unresolved ?? null) : null;
 }

@@ -14,6 +14,7 @@ export const figmaAdapter: StdioMcpAdapter = {
     const apiKey = credentials["apiKey"] as string;
     return {
       cmd: "npx",
+      connectsTo: [],
       args: ["-y", "figma-developer-mcp@0.13.2", "--stdio"],
       env: {
         FIGMA_API_KEY: apiKey,

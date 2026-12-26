@@ -78,7 +78,7 @@ export function buildConnectorLaunch(spec: ConnectorSpec, credentials: Record<st
     if (!url) throw new Error(`Missing HTTP URL in connector definition for ${spec.serverType}`);
     return { transport: "http", url, headers };
   }
-  const { cmd, args, env, files } = adapter.buildCommand(credentials);
+  const { cmd, args, env, files, connectsTo } = adapter.buildCommand(credentials);
   if (!cmd) throw new Error(`Missing stdio command in connector definition for ${spec.serverType}`);
-  return { transport: "stdio", cmd, args: [...args], env, ...(files ? { files } : {}) };
+  return { transport: "stdio", cmd, args: [...args], env, ...(files ? { files } : {}), ...(connectsTo ? { connectsTo } : {}) };
 }

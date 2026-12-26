@@ -128,7 +128,7 @@ const SlackMessage = ({
         <div className='mt-1 text-sm text-foreground leading-relaxed'>
           {email.body ? (
             <div className='jp-message-html inline-block'>
-              <RenderMessageWithHTML message={email.body} />
+              <RenderMessageWithHTML message={email.body} withoutCards />
             </div>
           ) : (
             !panelAttachments.length && (

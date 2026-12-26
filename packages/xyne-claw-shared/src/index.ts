@@ -65,11 +65,11 @@ export {
 export type { SkillDiff, SkillFileUpdateAuthz } from "./skill-diff/index.js";
 export { createSkillTool, updateSkillTool } from "./tools/skill-management/index.js";
 export { FORK_TO_CONVERSATION_TOOL, forkToConversationTool } from "./tools/conversation-fork/index.js";
-export { FlowBuilder, mdToMrkdwn, buildWriteApprovalFlow, buildWriteResultFlow, buildUserQuestionFlow, buildCapacityRetryFlow, buildGoalSuggestionFlow, buildAgentCallProposalFlow, buildCloneApprovalFlow, buildSkillUpdateApprovalFlow, buildMcpSuggestFlow, type McpSuggestConnector, buildProviderSuggestFlow, type ProviderSuggestItem, buildCodeFlow, buildDiffFlow, buildTicketProposalFlow, buildChartFlow, buildScheduledJobApprovalFlow, type ScheduledJobApprovalFlowParams, withSpacesAppId, buildBrainBuildFlow, brainBuildCardText, brainCardContent, BRAIN_RETRY_ACTION_ID, BRAIN_STOP_ACTION_ID, type BrainCardContent, type BrainCardState, type BrainCardItem } from "./flow/builder.js";
+export { type ApprovalPart, FlowBuilder, mdToMrkdwn, buildWriteApprovalFlow, buildWriteResultFlow, buildUserQuestionFlow, buildCapacityRetryFlow, buildGoalSuggestionFlow, buildAgentCallProposalFlow, buildCloneApprovalFlow, buildSkillUpdateApprovalFlow, buildMcpSuggestFlow, type McpSuggestConnector, buildProviderSuggestFlow, type ProviderSuggestItem, buildCodeFlow, buildDiffFlow, buildTicketProposalFlow, buildChartFlow, buildScheduledJobApprovalFlow, type ScheduledJobApprovalFlowParams, withSpacesAppId, buildBrainBuildFlow, brainBuildCardText, brainCardContent, BRAIN_RETRY_ACTION_ID, BRAIN_STOP_ACTION_ID, type BrainCardContent, type BrainCardState, type BrainCardItem } from "./flow/builder.js";
 export type { FlowDefinition, FlowComponent, FlowAction, SelectOption, ChartArtifact } from "./flow/builder.js";
 export { buildPlanFlow, PLAN_COMPONENT_ID } from "./flow/plan-flow.js";
 export { cardClickStartsRun } from "./flow/card-runs.js";
-export { scheduledJobOnCard } from "./flow/job-approval.js";
+export { scheduledJobOnCard, visibleText } from "./flow/job-approval.js";
 export { isFlowJsonContent, parseFlowJsonComponents, extractTextFromFlowJson, extractCleanTextFromFlowJson } from "./flow/flow-text.js";
 export { buildAgentCardFlow, buildAgentSummaryFlow, buildAgentUpdateApprovalFlow, agentIdentity, promptOnCard, AGENT_COMPONENT_ID, AGENT_EDITS_STATE_KEY, MAX_AGENT_LIST_CARDS } from "./flow/agent-card.js";
 export { validateMcpProposal } from "./flow/mcp-proposal.js";

@@ -90,7 +90,7 @@ function reloadPage(): Promise<void> {
   return Promise.resolve();
 }
 
-function SealedNote({ className }: { className?: string | undefined }): ReactElement {
+export function SealedNote({ className }: { className?: string | undefined }): ReactElement {
   const approved = useClawBrowserApproved();
   const offered = canApprove();
   return (

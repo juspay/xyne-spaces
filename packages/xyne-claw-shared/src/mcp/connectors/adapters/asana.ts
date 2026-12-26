@@ -40,6 +40,7 @@ export const asanaAdapter: StdioMcpAdapter = {
 
     return {
       cmd: "npx",
+      connectsTo: [],
       args: ["-y", "@roychri/mcp-server-asana@1.8.0"],
       env: {
         ASANA_ACCESS_TOKEN: accessToken,

@@ -39,6 +39,7 @@ export const notionAdapter: StdioMcpAdapter = {
     const token = String(credentials["token"] ?? "");
     return {
       cmd: "npx",
+      connectsTo: [],
       args: ["-y", "@notionhq/notion-mcp-server@2.2.1"],
       env: {
         OPENAPI_MCP_HEADERS: JSON.stringify({

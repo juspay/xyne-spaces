@@ -518,9 +518,8 @@ describe("narrowToKeptCapabilities", () => {
     expect(narrowToKeptCapabilities(requested, ["a", "c"], requested)).toEqual(["a", "c"]);
   });
 
-  it("keeps tools the card never displayed, so the display cap cannot silently un-grant them", () => {
-    // The card renders at most MAX_CAPABILITIES chips; "c" fell off the end, so
-    // its absence from the kept list is truncation, not a decision.
+  it("keeps tools the card never displayed, so leaving one out cannot silently un-grant it", () => {
+    // "c" was not on the card, so its absence from the kept list is not a decision.
     expect(narrowToKeptCapabilities(requested, ["a", "b"], ["a", "b"])).toEqual(requested);
   });
 });

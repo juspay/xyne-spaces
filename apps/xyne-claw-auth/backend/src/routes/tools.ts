@@ -8,7 +8,7 @@ import { isPerson, isPersonInOrg, principalOf } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
 
 import { createLogger } from "../logger.js";
-import { isVisibleInOrg } from "../lib/connector-visibility.js";
+import { visibleToolsWhere, isVisibleInOrg } from "../lib/connector-visibility.js";
 const log = createLogger("tools");
 
 const router = Router();
@@ -123,14 +123,7 @@ export type AvailableToolsCatalog = {
  * tool of a server the org can't see (another org's custom connector) is left out.
  */
 async function toolsVisibleInOrg(orgId: string) {
-  const hidden = await hiddenToolSources(orgId);
-  return (await prisma.tool.findMany({ orderBy: [{ source: "asc" }, { name: "asc" }] })).filter((t) => !hidden.has(t.source));
-}
-
-/** Tool sources (`mcp:<type>`) of the servers `orgId` can't see. */
-export async function hiddenToolSources(orgId: string): Promise<Set<string>> {
-  const servers = await prisma.mcpServer.findMany({ select: { type: true, enabled: true, custom: { select: { orgId: true, status: true } } } });
-  return new Set(servers.filter((server) => !isVisibleInOrg(server, orgId)).map((server) => `mcp:${server.type}`));
+  return prisma.tool.findMany({ where: await visibleToolsWhere(orgId), orderBy: [{ source: "asc" }, { name: "asc" }] });
 }
 
 /** Org-visible tools for /available and /agents/suggest-tools. */

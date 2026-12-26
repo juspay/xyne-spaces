@@ -5897,6 +5897,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                 onClick={confirmRejectedApproval}
                 data-track-category='Tickets'
                 data-track-name='CONFIRM_REJECTED_APPROVAL'
+                data-person-only
                 className='bg-primary text-primary-foreground hover:bg-blue-700'
               >
                 Approve

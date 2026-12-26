@@ -49,6 +49,8 @@ export interface StdioMcpAdapter {
     args: string[];
     env: Record<string, string>;
     files?: Record<string, string>;
+    /** The addresses in its credentials that the server connects to; none when it has fixed ones, or checks them itself. See LaunchSpec. */
+    connectsTo: string[];
   };
 }
 

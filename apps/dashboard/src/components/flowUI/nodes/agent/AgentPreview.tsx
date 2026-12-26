@@ -240,6 +240,7 @@ export const AgentPreview: React.FC<AgentPreviewProps> = ({
   // panel's content differs.
   return (
     <PreviewSplitDialog
+      personOnly
       open={open}
       onClose={close}
       idPrefix='agent-preview'

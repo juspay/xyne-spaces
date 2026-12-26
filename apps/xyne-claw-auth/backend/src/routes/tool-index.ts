@@ -2,7 +2,7 @@ import { Router, type Response } from "express";
 import { guard } from "../acl/guard.js";
 import { isPersonInOrg, principalOf } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
-import { hiddenToolSources } from "./tools.js";
+import { visibleToolsWhere } from "../lib/connector-visibility.js";
 import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
 import { prisma } from "../db.js";
@@ -44,7 +44,7 @@ toolIndexRouter.get("/overview", guard({ who: ["user"], check: org.admin }), asy
       res.status(400).json({ success: false, error: "orgId is required" });
       return;
     }
-    const visible = { source: { notIn: [...(await hiddenToolSources(p.orgId))] } };
+    const visible = await visibleToolsWhere(p.orgId);
     const [tools, enabled, bankConfig] = await Promise.all([
       prisma.tool.count({ where: visible }),
       prisma.tool.count({ where: { ...visible, enabled: true } }),
@@ -78,8 +78,7 @@ toolIndexRouter.post("/search", guard({ who: ["user"], check: org.member }), asy
     }
     const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
     const opts = { limit: Number(req.body?.limit) || 10, orgId: p.orgId };
-    const hidden = await hiddenToolSources(p.orgId);
-    const matches = (query ? await searchTools(query, opts) : await listTools(opts)).filter((m) => !hidden.has(m.source));
+    const matches = query ? await searchTools(query, opts) : await listTools(opts);
     res.json({ success: true, data: { mode: query ? "search" : "list", matches } });
   } catch (err) {
     fail(res, err, "search");

@@ -919,7 +919,8 @@ export class LocalHarnessBridge {
       return this.callContainerTool(sandbox, spec.toolName, args);
     }
     if (spec.local === true && (isWorkspacePageTool(spec.toolName) || isAppControlTool(spec.toolName))) {
-      return workspaceBrowserBridge.call(spec.toolName, args);
+      // The run is named last: whose call it is never comes from the arguments.
+      return workspaceBrowserBridge.call(spec.toolName, { ...args, xyneRunId: runId });
     }
     if (spec.local === true && isLocalSessionTool(spec.toolName)) {
       return callLocalSessionTool(spec.toolName, args);

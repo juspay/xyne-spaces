@@ -1,4 +1,4 @@
-import { sanitizeMessageContent } from '@/utils/contentUtils';
+import { sanitizeMarkdownContent } from '@/utils/contentUtils';
 /**
  * Conversation Service
  * Extracted common logic for creating conversations and messages
@@ -414,6 +414,7 @@ export class ConversationService {
     senderRole: string | undefined,
     channelId: string,
     workspaceId: string,
+    markdown = false,
   ): Promise<{ content: UnreadableString; mentionedUserIds: string[]; meetLinks: string[] }> {
     const facts =
       (
@@ -451,7 +452,7 @@ export class ConversationService {
     const emojis = names.length
       ? (await new CustomEmojiRepository().findManyByNames(names)).map((emoji) => ({ name: emoji.name, id: emoji.id }))
       : [];
-    const stored = await composeSafe({ template: storedMessageContentTemplate, inputs: { content, emojis } }, { workspaceId });
+    const stored = await composeSafe({ template: storedMessageContentTemplate, inputs: { content, emojis, markdown } }, { workspaceId });
     if (stored.unchanged) throw new Error('storedMessageContent: compose returned unchanged without a current value');
     return { content: stored.value, mentionedUserIds: facts?.spanMentionUserIds ?? [], meetLinks: facts?.meetLinks ?? [] };
   }
@@ -521,7 +522,7 @@ export class ConversationService {
     const sender = await this.userRepository.findById(userId);
     const sealed =
       content instanceof UnreadableString
-        ? await this.prepareSealedContent(content, sender?.role, channelId, channel.workspaceId)
+        ? await this.prepareSealedContent(content, sender?.role, channelId, channel.workspaceId, isMarkdown)
         : null;
     const messageContent: string | UnreadableString =
       sealed?.content ??
@@ -570,7 +571,7 @@ export class ConversationService {
               workspaceId: channel.workspaceId,
               senderId: userId,
               content: (resolvedMessageMetadata as { contentFormat?: string } | null | undefined)?.contentFormat === 'markdown'
-                ? sanitizeMessageContent(messageContent)
+                ? sanitizeMarkdownContent(messageContent)
                 : messageContent,
               msgType: resolvedMsgType,
               hasAttachment: processedFiles.length > 0,
@@ -581,8 +582,8 @@ export class ConversationService {
               isSent: true,
               nudgeCount: 0,
             })
-          : // Sealed content: the snapshot is composed from it (markdown sealed content is
-            // stored as given: its sanitizing belongs to the caller's compose, e.g. markdownContent).
+          : // Sealed content: the snapshot is composed from it as it is stored
+            // (prepareSealedContent).
             await composeInitialMessageMd({
               messageId,
               conversationId,
@@ -828,7 +829,7 @@ export class ConversationService {
     const sealedWorkspaceId = channel?.workspaceId ?? conversation.workspaceId;
     const sealed =
       content instanceof UnreadableString
-        ? await this.prepareSealedContent(content, sender?.role, conversation.channelId, sealedWorkspaceId)
+        ? await this.prepareSealedContent(content, sender?.role, conversation.channelId, sealedWorkspaceId, isMarkdown || metadata?.contentFormat === 'markdown')
         : null;
     const messageContent: string | UnreadableString =
       sealed?.content ??

@@ -56,8 +56,10 @@ import {
 import { createWriteApprovalViewModel, isWriteApprovalFlow } from '@/src/utils/flowApprovalUtils';
 import {
   agentLibraryPath,
+  agentUpdateToMarkdown,
   createAgentCardViewModel,
   getAgentSummaryEntries,
+  isAgentUpdateComponent,
 } from '@/src/utils/flowAgentUtils';
 import { createCallScheduleViewModel } from '@/src/utils/flowCallScheduleUtils';
 import { createChartViewModel } from '@/src/utils/flowChartUtils';
@@ -644,6 +646,15 @@ const FlowJsonMessageBodyComponent = ({
     }
 
     if (type === 'agent') {
+      if (isAgentUpdateComponent(component)) {
+        return renderMarkdown(
+          agentUpdateToMarkdown(component, text =>
+            normalizeFlowTextToMarkdown(text, normalizationOptions),
+          ),
+          key,
+          renderStyle,
+        );
+      }
       const viewModel = createAgentCardViewModel(
         component,
         activeFlow,

@@ -80,6 +80,7 @@ export const xyneSpacesAppToolsAdapter: StdioMcpAdapter = {
     const userId = (credentials["userId"] as string | undefined) ?? "";
     return {
       cmd: BUILTIN_SERVER_CMD,
+      connectsTo: [],
       args: ["xyne-spaces-app-tools-server"],
       env: {
         XYNE_SPACES_APP_TOKEN: appToken,

@@ -26,6 +26,13 @@ describe("sendOutbound", () => {
     expect((p as unknown as { sendText: ReturnType<typeof vi.fn> }).sendText.mock.calls[0]?.[2]).toBe("*3* PRs failing.");
   });
 
+  it("keeps an approval card's body as it was written", async () => {
+    const p = plugin();
+    const card = { kind: "buttons" as const, body: "cmd: echo [clf-x#1] hi", exact: true, buttons: [{ id: "a", title: "Approve" }] };
+    await sendOutbound(p, {}, { kind: "card", chatId: "919", card });
+    expect((p as unknown as { sendText: ReturnType<typeof vi.fn> }).sendText.mock.calls[0]?.[2]).toContain("cmd: echo [clf-x#1] hi");
+  });
+
   it("falls back to the template when the reply window is closed", async () => {
     const sendTemplate = vi.fn(async () => ({ chatId: "919", messageId: "tpl" }));
     const p = plugin({

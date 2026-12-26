@@ -36,6 +36,7 @@ export const shopifyAdapter: StdioMcpAdapter = {
         `--domain=${domain}`,
       ],
       env: {},
+      connectsTo: [`https://${domain}`],
     };
   },
 };

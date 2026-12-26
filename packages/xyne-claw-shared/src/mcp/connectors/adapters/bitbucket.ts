@@ -44,6 +44,7 @@ export const bitbucketAdapter: StdioMcpAdapter = {
     const baseUrl = bitbucketBaseUrl();
     return {
       cmd: "npx",
+      connectsTo: [],
       args: ["-y", "@nexus2520/bitbucket-mcp-server@2.2.0"],
       env: {
         BITBUCKET_USERNAME: username,

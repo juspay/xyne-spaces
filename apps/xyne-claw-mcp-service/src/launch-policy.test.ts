@@ -128,6 +128,41 @@ describe("launch policy", () => {
     expect(await checkLaunchAddresses(stdio, policy, resolveTo("10.1.2.3"))).toBeNull();
   });
 
+  describe("addresses a stdio server is given", () => {
+    const stdio = (...connectsTo: string[]) => ({ transport: "stdio" as const, cmd: "npx", args: ["-y", "mongodb-mcp-server@1.12.0"], env: {}, connectsTo });
+    const resolveTo = (addr: string) => async () => [addr];
+
+    it("takes public hosts, http ones and ports included, and listed internal ones", () => {
+      for (const url of ["https://grafana.example.com/path", "http://ch.example.com:8123", "mongodb+srv://cluster.example.net"]) expect(checkLaunch(stdio(url), policy)).toBeNull();
+      expect(checkLaunch(stdio("https://grafana.corp.internal"), policyFromEnv({ MCP_ALLOWED_HTTP_HOSTS: "corp.internal" }))).toBeNull();
+    });
+
+    it("refuses internal ones, any of several", () => {
+      for (const url of ["https://10.0.0.1:8443", "http://169.254.169.254/", "https://localhost", "https://xyne-backend", "https://a.b.svc.cluster.local", "https://[::1]:9000"]) {
+        expect(checkLaunch(stdio("https://ok.example.com", url), policy), url).toMatch(/internal host/);
+      }
+    });
+
+    it("takes only a plain host", () => {
+      for (const url of ["https://ok.example.com\\@10.0.0.1", "https://ok.example.com@10.0.0.1", "https://ok.example.com /", "file:///etc/passwd", "undefined", ""]) {
+        expect(checkLaunch(stdio(url), policy), url).toMatch(/not a plain host/);
+      }
+    });
+
+    it("refuses a name that resolves to an internal address, and a mongodb+srv name whose hosts do", async () => {
+      expect(await checkLaunchAddresses(stdio("https://x.example.com"), policy, resolveTo("10.1.2.3"))).toMatch(/internal address/);
+      expect(await checkLaunchAddresses(stdio("https://x.example.com"), policy, resolveTo("93.184.216.34"))).toBeNull();
+      const hosts = async (host: string) => [host === "db.example.com" ? "10.1.2.3" : "93.184.216.34"];
+      expect(await checkLaunchAddresses(stdio("mongodb+srv://c.example.com"), policy, hosts, async () => ["db.example.com"])).toMatch(/internal address/);
+      expect(await checkLaunchAddresses(stdio("mongodb+srv://c.example.com"), policy, hosts, async () => ["db2.example.com"])).toBeNull();
+      const some = async (host: string) => (host === "gone.example.com" ? Promise.reject(new Error("ENOTFOUND")) : hosts(host));
+      const members = (...names: string[]) => ({ ...stdio(""), connectsTo: names.map((name) => `mongodb://${name}.example.com`) });
+      expect(await checkLaunchAddresses(members("gone", "db2"), policy, some)).toBeNull();
+      expect(await checkLaunchAddresses(members("gone", "db"), policy, some)).toMatch(/internal address/);
+      expect(await checkLaunchAddresses(members("gone"), policy, some)).toMatch(/cannot resolve/);
+    });
+  });
+
   it("never runs mcp itself as the uvx program", () => {
     const uvx = (...args: string[]) => checkLaunch({ transport: "stdio", cmd: "uvx", args, env: {} }, policy);
     expect(uvx("mcp[cli]", "run", "{{file:x.py}}")).toMatch(/not installed/);

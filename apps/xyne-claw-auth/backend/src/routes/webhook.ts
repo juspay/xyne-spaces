@@ -5,6 +5,7 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
+import { resolveWorkspaceOrg, spacesWorkspaceFacts, type SpacesWorkspaceFacts } from "../lib/spaces-mapping.js";
 import { answerWithFiles, inlineBytes, MAX_CALLBACK_BYTES, MAX_OPENED_BYTES, openFiles, type RunAttachment } from "../lib/delivered-files.js";
 import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser } from "../lib/agent-owned-run.js";
@@ -805,8 +806,8 @@ async function postWriteApprovalAction(args: {
   const params = action["params"] as Record<string, unknown>;
 
   // create-agent renders the agent draft card, not the generic write card: it
-  // is the same decision propose-agent raises, and the generic card truncates
-  // the system prompt at 200 chars — the one thing a reviewer must read.
+  // is the same decision propose-agent raises, and the person can edit the
+  // draft there before approving it.
   if (action["tool"] === "create-agent" && ctx.agentSlug && ctx.agentOrgId) {
     const spec = draftSpecFromCreateAgentParams(params);
     if (spec) {
@@ -830,8 +831,6 @@ async function postWriteApprovalAction(args: {
     clog.warn(`[agent-card] create-agent params were not a usable draft; falling back to the write card`);
   }
 
-  const actionDesc = formatActionDescription(action["tool"] as string, params, targetValidation);
-
   // The pending-action signature is minted before the Spaces delivery target is
   // known. Verify it, then bind the trusted session agent to the card signature
   // so flow-action cannot be replayed with another org's app credentials.
@@ -839,6 +838,15 @@ async function postWriteApprovalAction(args: {
   if (!pendingWriteAction) {
     throw new Error("Invalid pending write-action shape");
   }
+  const { lookupPostTarget } = await import("../surfaces/messaging/approvals.js");
+  const postTarget =
+    pendingWriteAction.tool === "user-send-message"
+      ? await lookupPostTarget(pendingWriteAction, { clawAgentId: token.clawAgentId, workspaceId: token.workspaceId ?? undefined })
+      : null;
+  const actionDesc = formatActionDescription(pendingWriteAction.tool, params, {
+    ...(targetValidation.channelName ? { channelName: targetValidation.channelName } : {}),
+    postTarget,
+  });
   const agentSlug = ctx.agentSlug ?? "";
   const spacesAppId = ctx.spacesAppId ?? "";
   const cardAction = await mintWriteCardAction(pendingWriteAction, {
@@ -855,6 +863,7 @@ async function postWriteApprovalAction(args: {
     cardAction,
     actionDesc,
     ctx.agentOrgId,
+    targetValidation.channelName,
   );
   const writeFlow = withSpacesAppId(cardFlow, spacesAppId);
 
@@ -6024,8 +6033,10 @@ function coercePrEventInput(raw: unknown): PrEventInput | null {
 
 type PrEventOutcome = { outcome: "updated" | "posted" } | { outcome: "skipped"; reason: string };
 
-async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcome> {
-  const binding = await findPrBindingByUrl(ev.prUrl);
+async function syncWebhookPrCard(ev: PrEventInput, workspaceId: string, facts: SpacesWorkspaceFacts | undefined): Promise<PrEventOutcome> {
+  const workspace = await resolveWorkspaceOrg(workspaceId, facts);
+  if (workspace.kind !== "active") return { outcome: "skipped", reason: "no-org" };
+  const binding = await findPrBindingByUrl(workspace.orgId, ev.prUrl);
   if (!binding) return { outcome: "skipped", reason: "no-binding" };
 
   const cardData = readPrBindingData(binding);
@@ -6161,12 +6172,15 @@ router.post("/agent-conversation", requireSpacesService, guard({ who: ["service:
 router.post("/agent-conversation/cancel", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), asyncHandler(handleAgentConversationCancel));
 router.post("/agent-conversation/:sessionId/progress", requireRuntime, requireResultToken((req) => req.params["sessionId"]), guard({ who: ["run"], params: { sessionId: session.own } }), handleAgentConversationProgress);
 
-router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
+router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), asyncHandler(async (req: Request, res: Response) => {
+  // The workspace the git webhook is for, and what Spaces says about it (both in the signed query).
+  const workspaceId = typeof req.query["workspaceId"] === "string" ? req.query["workspaceId"].trim() : "";
+  const facts = spacesWorkspaceFacts(req);
   // Ack immediately — never block the caller (the backend webhook handler).
   res.json({ success: true });
 
   const ev = coercePrEventInput(req.body);
-  if (!ev) {
+  if (!ev || !workspaceId) {
     clog.warn(`[webhook/pr-event] rejected payload: ${JSON.stringify(req.body)?.slice(0, 300)}`);
     return;
   }
@@ -6177,7 +6191,7 @@ router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-space
   const prev = prEventQueue.get(key) ?? Promise.resolve();
   const next = prev.catch(() => {}).then(async () => {
     try {
-      const r = await syncWebhookPrCard(ev);
+      const r = await syncWebhookPrCard(ev, workspaceId, facts);
       clog.info(
         `[webhook/pr-event] provider=${ev.provider} status=${ev.status} url=${key} → ${r.outcome === "skipped" ? `skipped:${r.reason}` : r.outcome.toUpperCase()}`,
       );
@@ -6189,7 +6203,7 @@ router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-space
   void next.finally(() => {
     if (prEventQueue.get(key) === next) prEventQueue.delete(key);
   });
-});
+}));
 
 // ── Unified tool-authored UI widgets ───────────────────────────────────────
 //

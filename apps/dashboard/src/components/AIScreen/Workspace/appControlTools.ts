@@ -102,6 +102,13 @@ function visible(el: HTMLElement): boolean {
   return style.visibility !== 'hidden' && style.display !== 'none' && style.opacity !== '0';
 }
 
+/** Inert, or a question only the person may answer: page actions, approval cards. */
+const OUT_OF_REACH = '[inert], [data-person-only]';
+
+function outOfReach(el: HTMLElement): boolean {
+  return el.closest(OUT_OF_REACH) !== null;
+}
+
 function collect(): Array<{ ref: string; role: string; label: string }> {
   refs.clear();
   const selector =
@@ -114,7 +121,7 @@ function collect(): Array<{ ref: string; role: string; label: string }> {
     if (node.closest('webview')) continue;
     // Inert content can't be used: the page kept under full-page search, mounted ahead of the
     // results in the DOM, would otherwise fill the snapshot with what is out of reach.
-    if (node.closest('[inert]')) continue;
+    if (outOfReach(node)) continue;
     if (!visible(node)) continue;
     const label = labelOf(node);
     if (!label) continue;
@@ -134,13 +141,13 @@ function collect(): Array<{ ref: string; role: string; label: string }> {
 // page full-page search has opened over since), it is out of reach, like anything a snapshot skips.
 function usableRef(ref: string): HTMLElement | null {
   const el = refs.get(ref);
-  return el && el.isConnected && !el.closest('[inert]') ? el : null;
+  return el && el.isConnected && !outOfReach(el) ? el : null;
 }
 
-// innerText, leaving out what is inert (the page kept under full-page search): it is not on screen.
+// innerText, leaving out what is out of reach, like the page kept under full-page search.
 function shownText(el: HTMLElement): string {
-  if (el.inert) return '';
-  if (!el.querySelector('[inert]')) return el.innerText || '';
+  if (el.matches(OUT_OF_REACH)) return '';
+  if (!el.querySelector(OUT_OF_REACH)) return el.innerText || '';
   return Array.from(el.children)
     .filter((child): child is HTMLElement => child instanceof HTMLElement)
     .map(shownText)

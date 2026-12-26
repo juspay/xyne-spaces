@@ -6,7 +6,7 @@
  *   CLAW_DATA_PLANE_PUBLIC_KEYS {"<kid>": "<SPKI PEM>"} for caller xyne-claw-data-plane, the only one
  *   MCP_ALLOWED_CALLERS         optional comma list of accepted callers
  *   MCP_ALLOWED_HTTP_HOSTS      hosts http launches may reach, internal ones included
- *   MCP_HTTP_ONLY_LISTED        "true": http launches only to MCP_ALLOWED_HTTP_HOSTS
+ *   MCP_HTTP_ONLY_LISTED        "true": http launches, and connectors whose address the person gives, only to MCP_ALLOWED_HTTP_HOSTS
  *   REDIS_HOST / REDIS_PORT / REDIS_USERNAME / REDIS_PASSWORD / REDIS_TLS
  *                               what the pods share (shared-state.ts); needed for more than one pod.
  *                               Its user needs only `~claw-mcp:* &claw-mcp:* +set +get +publish +subscribe

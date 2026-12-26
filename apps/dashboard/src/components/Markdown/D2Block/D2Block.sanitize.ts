@@ -1,4 +1,4 @@
-import DOMPurify from 'dompurify';
+import { sanitizeDiagramSvg } from '../diagramSvg';
 
 /**
  * Only http(s) links, in-document fragments (`#id`) and scheme-less relative URLs
@@ -20,14 +20,7 @@ export const D2_SAFE_URI_REGEXP = /^(?:https?:|[^:/?#]*(?:[/?#]|$))/i;
  * anchors. Without this pass a `link: "javascript:..."` shape executes on click in the
  * dashboard origin (XYNE-65425).
  *
- * Config mirrors sanitizeMermaidSvg (foreignObject kept as an HTML integration point so
- * D2 markdown labels render) and additionally restricts link schemes to http(s).
- * <script>, on* handlers, <animate>/<set> href rewrites and unsafe URIs are removed.
+ * On top of sanitizeDiagramSvg this restricts link schemes to http(s).
  */
 export const sanitizeD2Svg = (svg: string): string =>
-  DOMPurify.sanitize(svg, {
-    ADD_TAGS: ['foreignobject'],
-    ADD_ATTR: ['dominant-baseline'],
-    HTML_INTEGRATION_POINTS: { foreignobject: true },
-    ALLOWED_URI_REGEXP: D2_SAFE_URI_REGEXP,
-  });
+  sanitizeDiagramSvg(svg, { ALLOWED_URI_REGEXP: D2_SAFE_URI_REGEXP });

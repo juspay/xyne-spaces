@@ -1,3 +1,4 @@
+import { toCodeBlockMarkdown } from '@/src/utils/flowCodeBlock';
 import type { FlowCardStatusTone } from '@/src/utils/flowCardTypes';
 import {
   defaultModelLabel,
@@ -518,12 +519,51 @@ export const createAgentCardViewModel = (
   };
 };
 
+export const isAgentUpdateComponent = (component: FlowComponentLike): boolean =>
+  component.type === 'agent' &&
+  isRecord(component.props) &&
+  component.props['variant'] === 'update';
+
+/** What an agent update changes, value by value. It is approved on the web. */
+export const agentUpdateToMarkdown = (
+  component: FlowComponentLike,
+  normalizeText: (text: string) => string,
+): string => {
+  const props = isRecord(component.props) ? component.props : undefined;
+  const agent = isRecord(props?.['agent']) ? props['agent'] : undefined;
+  const lines = ['# Agent update', `**${getStringProp(agent, 'name')}**`];
+  const summary = getStringProp(props, 'summary');
+  if (summary) lines.push(normalizeText(summary));
+  for (const change of Array.isArray(props?.['changes']) ? props['changes'].filter(isRecord) : []) {
+    lines.push(`**${getStringProp(change, 'label')}**`);
+    for (const [key, title] of [
+      ['before', 'Now'],
+      ['after', 'New'],
+    ] as const) {
+      const value = getStringProp(change, key);
+      if (value) lines.push(title, toCodeBlockMarkdown(value));
+    }
+    for (const [key, title] of [
+      ['added', 'Added'],
+      ['removed', 'Removed'],
+    ] as const) {
+      const values = Array.isArray(change[key]) ? change[key] : [];
+      if (values.length > 0) lines.push(title, toCodeBlockMarkdown(values.map(String).join('\n')));
+    }
+  }
+  const note = getStringProp(props, 'note');
+  if (note) lines.push(normalizeText(note));
+  lines.push('Open Xyne on the web to approve or decline.');
+  return lines.join('\n\n');
+};
+
 export const agentComponentToMarkdown = (
   component: FlowComponentLike,
   normalizeText: (text: string) => string,
   options: FlowTextNormalizationOptions = {},
 ): string => {
   if (component.type !== 'agent') return '';
+  if (isAgentUpdateComponent(component)) return agentUpdateToMarkdown(component, normalizeText);
 
   const props = isRecord(component.props) ? component.props : undefined;
   const agent = isRecord(props?.['agent']) ? props['agent'] : undefined;
@@ -556,6 +596,7 @@ export const agentCardFlowToMarkdown = (
 ): string => {
   const component = findAgentComponent(flow.components);
   if (!component) return '';
+  if (isAgentUpdateComponent(component)) return agentUpdateToMarkdown(component, normalizeText);
 
   const currentUserId = optionalString(flow.data?.['userId']);
   const viewModel = createAgentCardViewModel(component, flow, normalizeText, {

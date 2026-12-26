@@ -1,6 +1,6 @@
 import { BaseRepository } from './base';
 import { PaginationOptions, PaginatedResult, QueryOptions } from '@/types/database';
-import { sanitizeMessageContent } from '@/utils/contentUtils';
+import { sanitizeMarkdownContent } from '@/utils/contentUtils';
 import { getMessageContentLength, isEncryptedField, MAX_MESSAGE_CONTENT_LENGTH, MessageType } from '@xyne/shared';
 import { UnreadableString } from '@xyne/spec';
 import type { DbMessage } from '@/database/db';
@@ -97,7 +97,7 @@ export class MessageRepository extends BaseRepository<DbMessage, CreateMessageIn
   // A sealed content was cleaned by compose when it was built (markdownContentTemplate).
   private sanitizeMarkdownContent(data: { content?: string | UnreadableString; metadata?: Record<string, any> | null }): void {
     if (data.metadata?.contentFormat === 'markdown' && typeof data.content === 'string' && data.content) {
-      data.content = sanitizeMessageContent(data.content);
+      data.content = sanitizeMarkdownContent(data.content);
     }
   }
 

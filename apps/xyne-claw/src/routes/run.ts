@@ -261,6 +261,13 @@ const DRAIN_CUT_NOTE = "_The service restarted before I finished this. Ask me to
 
 const router = Router();
 
+/** What acts without being write-flagged: a run that only reads goes without. */
+const ACTING_TOOLS: ReadonlySet<string> = new Set([
+  "sandbox-run", "sandbox-run-detached", "sandbox-write-file", "sandbox-edit-file",
+  "sandbox-create", "sandbox-destroy", "write",
+  "page-click", "page-type", "page-press", "app-click", "app-type",
+]);
+
 export interface ActiveRunControl {
   abortController: AbortController;
   /** Owner of the run. Used to reject cross-user cancellation. */
@@ -1728,6 +1735,9 @@ async function processBoundTask(
     // for the Spaces backend to check, and must never act or show a plan card in the
     // thread. Read tools stay; every write goes, like the daily brief.
     const isProactivity = eventType === "proactivity";
+    /** The three modes above only read: they, and the agents they call, go without the tools that act. */
+    const withoutActing = <T extends { name: string }>(tools: T[]): T[] =>
+      isPlanMode || isDailyBrief || isProactivity ? tools.filter((t) => !ACTING_TOOLS.has(t.name)) : tools;
     // Per-agent opt-OUT (`agentConfig.planTracking`, default ON). Distinct from
     // `postTodos`, which only hides the Spaces card while the agent still keeps
     // the list: this removes the todo tools AND the primer, so no turn is spent
@@ -2038,12 +2048,13 @@ async function processBoundTask(
       forcedCustomSlugs: [...forcedTaskCommandTools],
     });
     const {
-      tools: customToolDefs,
+      tools: loadedCustomTools,
       getAttachments,
       getPendingQuestions,
       getPendingActions: getCustomPendingActions,
       getPendingResponses,
     } = customToolsResult;
+    const customToolDefs = withoutActing(loadedCustomTools);
 
     // Extract skill triggers from agent config (needed by both subagent tools and runTask)
     const rawTriggers =
@@ -2456,6 +2467,7 @@ async function processBoundTask(
           emitUiWidget: emitUiWidgetForCustom,
         });
         calleePendingActions.push(calleeCustom.getPendingActions);
+        const calleeCustomTools = withoutActing(calleeCustom.tools);
         const calleeGroupsWithoutKb = calleeMcp.groups.filter((g) => g.serverType !== "knowledge-base");
         const calleeKbTools = calleeMcp.groups.find((g) => g.serverType === "knowledge-base")?.tools ?? [];
         const calleeGroups = calleeGroupsWithoutKb;
@@ -2471,7 +2483,7 @@ async function processBoundTask(
         const calleeDebugHandle: import("../subagent-tools.js").ParentDebugHandle = {};
         const calleeSubagents = buildSubagentTools(
           calleeGroups,
-          calleeCustom.tools,
+          calleeCustomTools,
           undefined,
           undefined,
           {
@@ -2505,7 +2517,7 @@ async function processBoundTask(
           spec.customSubagents as import("../subagent-tools.js").CustomSubagentSpec[] | undefined,
           calleeDirectPickSuffixes,
         );
-        const calleeParentHoistedTools = calleeCustom.tools.filter((t) => {
+        const calleeParentHoistedTools = calleeCustomTools.filter((t) => {
           const src = (t as { source?: string }).source ?? "";
           return src === "custom:sandbox" && t.name !== "sandbox-destroy";
         });
@@ -2519,7 +2531,7 @@ async function processBoundTask(
         calleePalette = applyAgentToolFilter(calleePalette, calleeToolsConfig, {
           subagentTools: calleeSubagents.subagentTools,
           directTools: calleeSubagents.directTools,
-          customTools: calleeCustom.tools,
+          customTools: calleeCustomTools,
         });
         const beforeReadOnly = calleePalette.length;
         calleePalette = calleePalette.filter((tool) => !isWriteTool(tool, calleeGroups));
@@ -3262,15 +3274,11 @@ async function processBoundTask(
     // approves. The terminal propose-plan tool (not a write tool) always
     // survives. Applies ONLY when isPlanMode — auto runs are untouched.
     if (isPlanMode) {
-      const RO_PLAN = new Set([
-        "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
-        "sandbox-create", "sandbox-destroy", "write",
-      ]);
       const beforePlan = allTools.length;
       allTools = allTools.filter(
         (t) =>
           t.name === PROPOSE_PLAN_TOOL_NAME ||
-          (!isWriteTool(t, allGroups) && !RO_PLAN.has(t.name)),
+          (!isWriteTool(t, allGroups) && !ACTING_TOOLS.has(t.name)),
       );
       if (allTools.length !== beforePlan) {
         log(`Plan mode read-only — stripped ${beforePlan - allTools.length} write/mutating tool(s)`);
@@ -3285,15 +3293,11 @@ async function processBoundTask(
     // covers the interactive regenerate path, which is NOT a scheduled read-only
     // run and so wouldn't otherwise be stripped. Applies ONLY when isDailyBrief.
     if (isDailyBrief) {
-      const RO_BRIEF = new Set([
-        "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
-        "sandbox-create", "sandbox-destroy", "write",
-      ]);
       const beforeBrief = allTools.length;
       allTools = allTools.filter(
         (t) =>
           t.name === EMIT_BRIEF_TOOL_NAME ||
-          (!isWriteTool(t, allGroups) && !RO_BRIEF.has(t.name)),
+          (!isWriteTool(t, allGroups) && !ACTING_TOOLS.has(t.name)),
       );
       if (allTools.length !== beforeBrief) {
         log(`Daily brief read-only — stripped ${beforeBrief - allTools.length} write/mutating tool(s) (read tools + subagents kept)`);
@@ -3301,12 +3305,8 @@ async function processBoundTask(
     }
 
     if (isProactivity) {
-      const RO_PROACTIVE = new Set([
-        "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
-        "sandbox-create", "sandbox-destroy", "write",
-      ]);
       const beforeProactive = allTools.length;
-      allTools = allTools.filter((t) => !isWriteTool(t, allGroups) && !RO_PROACTIVE.has(t.name));
+      allTools = allTools.filter((t) => !isWriteTool(t, allGroups) && !ACTING_TOOLS.has(t.name));
       if (allTools.length !== beforeProactive) {
         log(`Proactivity read-only — stripped ${beforeProactive - allTools.length} write/mutating tool(s)`);
       }

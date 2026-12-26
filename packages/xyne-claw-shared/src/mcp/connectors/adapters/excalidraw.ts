@@ -15,6 +15,6 @@ export const excalidrawAdapter: StdioMcpAdapter = {
   healthCheck: { name: "get_scene", params: {} },
   credentialFields: [],
   buildCommand() {
-    return { cmd: "npx", args: ["-y", "@scofieldfree/excalidraw-mcp@0.1.1"], env: {} };
+    return { connectsTo: [], cmd: "npx", args: ["-y", "@scofieldfree/excalidraw-mcp@0.1.1"], env: {} };
   },
 };

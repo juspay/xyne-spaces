@@ -176,7 +176,7 @@ export function AutomationApprovalsList(): React.ReactElement {
         title='Reject proposal'
         className='sm:max-w-md'
       >
-        <div className='flex flex-col gap-3 px-5 py-4'>
+        <div data-person-only className='flex flex-col gap-3 px-5 py-4'>
           <p className='text-xs text-muted-foreground'>
             The author will get a DM with this note. Be specific so they can address it in a new
             proposal.
@@ -298,7 +298,7 @@ function PendingRow({
           row so they know what's in flight. The data-row-stop attr keeps
           clicks here from bubbling up and triggering the card's onOpen. */}
         {isAdmin ? (
-          <div data-row-stop className='flex shrink-0 items-center gap-2'>
+          <div data-row-stop data-person-only className='flex shrink-0 items-center gap-2'>
             <Button
               variant='outline'
               size='sm'

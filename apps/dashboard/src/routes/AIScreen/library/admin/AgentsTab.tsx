@@ -405,12 +405,14 @@ export function AgentsTab({
         renderActions={agent => (
           <>
             {registerMenu(agent)}
-            {iconAction(
-              'Demote',
-              <UserArrowDown className='size-4' />,
-              () => demote.mutate(agent.slug),
-              { showLabel: true },
-            )}
+            <span data-person-only className='contents'>
+              {iconAction(
+                'Demote',
+                <UserArrowDown className='size-4' />,
+                () => demote.mutate(agent.slug),
+                { showLabel: true },
+              )}
+            </span>
             {slack.byAgentId[agent.id]?.manifestStale &&
               iconAction(
                 'Update Slack app',
@@ -452,12 +454,14 @@ export function AgentsTab({
         renderActions={agent => (
           <>
             {registerMenu(agent)}
-            {iconAction(
-              'Promote',
-              <UserArrowUp className='size-4' />,
-              () => promote.mutate(agent.slug),
-              { showLabel: true },
-            )}
+            <span data-person-only className='contents'>
+              {iconAction(
+                'Promote',
+                <UserArrowUp className='size-4' />,
+                () => promote.mutate(agent.slug),
+                { showLabel: true },
+              )}
+            </span>
             {slack.byAgentId[agent.id]?.manifestStale &&
               iconAction(
                 'Update Slack app',

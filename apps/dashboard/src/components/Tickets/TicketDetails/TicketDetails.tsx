@@ -4146,6 +4146,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                         }}
                         data-track-category='Tickets'
                         data-track-name='ApproveFromBanner'
+                        data-person-only
                       >
                         Approve
                       </Button>
@@ -4162,6 +4163,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                         }}
                         data-track-category='Tickets'
                         data-track-name='RequestChangesFromBanner'
+                        data-person-only
                       >
                         Request changes
                       </Button>
@@ -5397,6 +5399,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                                         className='text-sm font-medium whitespace-nowrap px-3 py-1.5 rounded-lg bg-green-500 text-white hover:bg-green-600'
                                         data-track-category='Tickets'
                                         data-track-name='ApproveStageRequest'
+                                        data-person-only
                                         data-track-metadata={JSON.stringify({
                                           stageId: item.stageId,
                                         })}
@@ -5416,6 +5419,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                                         className='text-sm font-medium whitespace-nowrap px-3 py-1.5 rounded-lg bg-red-500 text-white hover:bg-red-600'
                                         data-track-category='Tickets'
                                         data-track-name='RejectStageRequest'
+                                        data-person-only
                                         data-track-metadata={JSON.stringify({
                                           stageId: item.stageId,
                                         })}
@@ -5862,7 +5866,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
               data-track-category='Tickets'
               data-track-name='NonFormStageReviewerCommentInput'
             />
-            <div className='mt-4 flex justify-end gap-3'>
+            <div className='mt-4 flex justify-end gap-3' data-person-only>
               <Button
                 variant='secondary'
                 onClick={() => setNonFormReviewDialog(null)}

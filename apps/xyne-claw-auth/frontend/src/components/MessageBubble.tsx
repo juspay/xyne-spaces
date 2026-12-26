@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { visibleText } from "../../../../../packages/xyne-claw-shared/src/flow/job-approval";
+import { useMemo, useState } from "react";
 import {
   Loader2,
   Download,
@@ -8,8 +9,7 @@ import {
   Eye,
   Link2,
 } from "lucide-react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { AgentMarkdown } from "./AgentMarkdown";
 import type { ToolInvocation, PendingAction, SlidePptConfig } from "../lib/api";
 import { fetchChatAttachmentSlideJson } from "../lib/api";
 import { PptViewer } from "./PptViewer";
@@ -236,9 +236,9 @@ export function MessageBubble({
                     On done, the caret just disappears; the text itself is unchanged so no jitter. */}
                   {hasText && (
                     <div className="prose prose-sm prose-invert max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-pre:my-2 prose-table:my-2 prose-hr:my-2 prose-th:px-2 prose-th:py-1 prose-td:px-2 prose-td:py-1 prose-th:border prose-td:border prose-th:border-zinc-700 prose-td:border-zinc-700">
-                      <Markdown remarkPlugins={[remarkGfm]}>
+                      <AgentMarkdown>
                         {stripCitationBlock(content)}
-                      </Markdown>
+                      </AgentMarkdown>
                       {streaming && (
                         <span className="inline-block h-3 w-1.5 translate-y-[1px] animate-pulse bg-zinc-400" />
                       )}
@@ -541,7 +541,7 @@ function InvocationBlocks({ invocations }: { invocations: ToolInvocation[] }) {
               key={inv.toolCallId ?? `respond-${i}`}
               className="prose prose-sm prose-invert max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-pre:my-2 prose-table:my-2 prose-hr:my-2 prose-th:px-2 prose-th:py-1 prose-td:px-2 prose-td:py-1 prose-th:border prose-td:border prose-th:border-zinc-700 prose-td:border-zinc-700"
             >
-              <Markdown remarkPlugins={[remarkGfm]}>{message}</Markdown>
+              <AgentMarkdown>{message}</AgentMarkdown>
             </div>
           );
         }
@@ -742,14 +742,14 @@ function PendingActionItem({
   >("idle");
   const [error, setError] = useState<string | null>(null);
 
-  const argsPreview = (() => {
+  // Whole: what is approved is what is run.
+  const args = useMemo(() => {
     try {
-      const s = JSON.stringify(action.params ?? {}, null, 2);
-      return s.length > 400 ? s.slice(0, 400) + "…" : s;
+      return visibleText(JSON.stringify(action.params ?? {}, null, 2));
     } catch {
       return String(action.params);
     }
-  })();
+  }, [action.params]);
 
   const handleApprove = async () => {
     if (!onApprove) return;
@@ -803,7 +803,7 @@ function PendingActionItem({
         </span>
       </div>
       <pre className="mb-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-zinc-950 p-2 font-mono text-[11px] text-zinc-400">
-        {argsPreview}
+        {args}
       </pre>
       {error && (
         <div className="mb-2 rounded border border-red-900/50 bg-red-950/30 px-2 py-1 text-[11px] text-red-300">

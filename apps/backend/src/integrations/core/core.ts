@@ -39,6 +39,7 @@ import { ChannelEmailAliasService } from '@/services/channelEmailAliasService';
 import { isCallProviderSourceType } from '@/services/telephony/callProviderIds';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import { textDigestsOf } from '@/utils/textDigest';
+import { textWithoutCards } from '@xyne/transform';
 import {
   buildChannelEmailMessageMetadata,
   channelEmailContent,
@@ -200,6 +201,11 @@ export class ExternalSourceCore {
       externalId: normalizedData.externalId,
       eventType: normalizedData.metadata.eventType,
     });
+
+    // What a source sends is text, never a card (sealed desk Gmail is cleaned where it is composed).
+    if (typeof normalizedData.content === 'string') {
+      normalizedData.content = textWithoutCards(normalizedData.content);
+    }
 
     // 1. Get external source from database
     const source = resolvedSource ?? (await this.externalSourceRepo.findByName(sourceName));

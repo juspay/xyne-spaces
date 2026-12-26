@@ -12,7 +12,7 @@ import { buildForwardedMessageContent, createForwardedMessageXml, parseForwarded
 import { parseLinkPreviewMd, serializeLinkPreviewMd, serializeMessagePreviewMd, type MessagePreviewData } from './utils/linkPreviewParser.js';
 import { markAppActionActioned, markPulseItemAsSent, replaceTicketSuggestionWithCreated, updatePulseMerchant } from './utils/messageFrontmatter.js';
 import { getSlashCommandArtifactProjection, withSlashCommandArtifactEndedCall } from './utils/slashCommandArtifact.js';
-import { sanitizeMessageContent } from './utils/sanitize.js';
+import { textWithoutCards, sanitizeMarkdownContent } from './utils/sanitize.js';
 import { type SlackAttachment, type SlackBlock } from './utils/slack/blockKitTypes.js';
 import { type SlackMentionTargets } from './utils/slack/mentions.js';
 import { buildCallInvitationIcs } from './utils/callInvitationIcs.js';
@@ -149,7 +149,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     return asStored(content, inputs.emojis);
   },
   appFlowMessage: inputs => buildAppFlowMessage({ ...inputs, flow: text(inputs.flow) }),
-  markdownContent: inputs => asStored(sanitizeMessageContent(inputs.markdown), inputs.emojis),
+  markdownContent: inputs => asStored(sanitizeMarkdownContent(inputs.markdown), inputs.emojis),
   joinText: inputs => {
     const text = inputs.parts
       .map(part => {
@@ -240,6 +240,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   // ─── appMessages ─────────────────────────────────────────────────────────────────────────────
   storedMessageContent: inputs => {
     const trimmed = text(inputs.content).trim();
+    if (inputs.markdown) return applyCustomEmojis(textWithoutCards(trimmed), inputs.emojis as CustomEmojiRef[]);
     return trimmed.includes('data-flow-json') ? trimmed : applyCustomEmojis(trimmed, inputs.emojis as CustomEmojiRef[]);
   },
   appShortcutFlowJson: inputs => {

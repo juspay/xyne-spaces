@@ -10,6 +10,7 @@ import { NormalizedData, ParseResult, PostprocessContext } from '../../core/type
 import { ZohoWebhookPayload, ZohoPayload, ZohoThread, ZohoEventType } from './types';
 import { conversationService } from '../../../services/conversationService';
 import { logger } from '../../../utils/logger';
+import { textWithoutCards } from '@xyne/transform';
 import { parseEmailAddresses } from './emailMapper';
 
 export class ZohoTransformer extends BaseTransformer<any, NormalizedData> {
@@ -478,7 +479,7 @@ export class ZohoTransformer extends BaseTransformer<any, NormalizedData> {
       }
     }
 
-    let fullContent = parts.join('');
+    const fullContent = parts.join('');
 
     // Check if content needs chunking
     if (fullContent.length <= ZohoTransformer.MAX_CONTENT_LENGTH) {
@@ -611,7 +612,7 @@ export class ZohoTransformer extends BaseTransformer<any, NormalizedData> {
         await conversationService.addMessageToConversation({
           conversationId: context.conversationId,
           userId: this.getSystemUserId(context.sourceId),
-          content: chunk.content,
+          content: typeof chunk.content === 'string' ? textWithoutCards(chunk.content) : chunk.content,
           msgType: MessageType.BOT,
           uploadedFiles: [], // Chunks don't have attachments
           metadata: {

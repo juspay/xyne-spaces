@@ -270,7 +270,7 @@ export const createPlanComponentViewModel = (
 };
 
 export const extractPlanMarkdownHeader = (markdown: string): FlowPlanMarkdownHeader | null => {
-  const match = /^\s*\*\*([^*\n]+)\*\*\s+`\s*([^`\n]+?)\s*`\s*(?:\n+|$)([\s\S]*)$/m.exec(markdown);
+  const match = /^\s*\*\*([^*\n]+)\*\*\s+`\s*([^`\n]+?)\s*`\s*(?:\n+|$)([\s\S]*)$/.exec(markdown);
   if (!match?.[1] || !match[2]) return null;
 
   const statusTone = normalizePlanStatusTone(match[2]);
@@ -285,7 +285,7 @@ export const extractPlanMarkdownHeader = (markdown: string): FlowPlanMarkdownHea
 };
 
 export const extractPlanStatusToneFromMarkdown = (markdown: string): FlowPlanStatusTone | null => {
-  const match = /^\s*\*\*[^*\n]+\*\*\s+`\s*([^`\n]+?)\s*`/m.exec(markdown);
+  const match = /^\s*\*\*[^*\n]+\*\*\s+`\s*([^`\n]+?)\s*`/.exec(markdown);
   if (!match?.[1]) return null;
   return normalizePlanStatusTone(match[1]);
 };
