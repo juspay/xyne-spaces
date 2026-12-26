@@ -17,6 +17,7 @@ import { optEnabled } from "./optimizations.js";
 import { LITELLM, litellmEndpoint } from "./config.js";
 
 import { createLogger } from "./logger.js";
+import { gatewayErrorCode, parseSafeMessage } from "xyne-claw-shared";
 import { recordChatCompletion } from "./llm-usage.js";
 import { internalFetch } from "./safe-fetch.js";
 const log = createLogger("goal-judge");
@@ -158,6 +159,7 @@ export async function judgeGoalProgress(input: GoalJudgeInput): Promise<GoalJudg
     decide: goalFromJev,
     fallback: () => judgeGoalProgressLlm(input),
     describe: (d) => `${d.done ? "done" : "continue"} (${d.reason.split(":")[0]})`,
+    logged: (d) => (d.done ? "done" : "continue"),
   });
   return result.decision ?? (await judgeGoalProgressLlm(input));
 }
@@ -218,7 +220,7 @@ export async function judgeGoalProgressLlm(input: GoalJudgeInput): Promise<GoalJ
 
     if (!res.ok) {
       const body = await res.text().catch(() => "");
-      log.warn(`[goal-judge] LiteLLM ${res.status}: ${body.slice(0, 200)}`);
+      log.warn(`[goal-judge] LiteLLM ${res.status}: ${gatewayErrorCode(body)}`);
       return { done: false, reason: "judge_unavailable" };
     }
 
@@ -237,7 +239,7 @@ export async function judgeGoalProgressLlm(input: GoalJudgeInput): Promise<GoalJ
     const reason = typeof parsed.reason === "string" ? parsed.reason.slice(0, 240) : "unspecified";
     return { done, reason };
   } catch (err) {
-    log.warn(`[goal-judge] call failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[goal-judge] call failed: ${parseSafeMessage(err)}`);
     return { done: false, reason: "judge_unavailable" };
   }
 }

@@ -1,3 +1,4 @@
+import { parseSafeMessage } from "xyne-claw-shared";
 import { SERVER } from "./config.js";
 import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
@@ -45,7 +46,7 @@ export async function checkCreateAgent(
       : [];
     return { refusal, notGranted };
   } catch (err) {
-    log.warn(`[create-agent-check] check failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[create-agent-check] check failed (non-fatal): ${parseSafeMessage(err)}`);
     return PASS;
   }
 }

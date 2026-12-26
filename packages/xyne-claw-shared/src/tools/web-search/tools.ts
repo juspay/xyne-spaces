@@ -6,6 +6,7 @@ import type { ToolDefinition } from "../types.js";
 import { checkWebEgress } from "../web-egress-guard.js";
 
 import { createLogger } from "../../logger.js";
+import { gatewayErrorCode, parseSafeMessage } from "../../log-fields.js";
 import { providerFetch } from "../../mcp/outbound.js";
 const log = createLogger("tools");
 
@@ -145,8 +146,9 @@ export const webSearchTool: ToolDefinition = {
       if (!response) return "Error: web search did not run.";
 
       if (!response.ok) {
-        const errorText = (await response.text().catch(() => "")).slice(0, ERROR_BODY_PREVIEW);
-        log.warn(`[web-search] Parallel search failed status=${response.status} body=${errorText}`);
+        const errorBody = await response.text().catch(() => "");
+        const errorText = errorBody.slice(0, ERROR_BODY_PREVIEW);
+        log.warn(`[web-search] Parallel search failed status=${response.status} error=${gatewayErrorCode(errorBody)}`);
         if (response.status === 401 || response.status === 403) return "Error: Authentication failed — check PARALLEL_API_KEY";
         if (response.status === 429) return "Error: Parallel Search rate limit exceeded after retries. Try again shortly.";
         if (response.status === 422) return `Error: Parallel Search rejected the request: ${errorText}`;
@@ -172,7 +174,7 @@ export const webSearchTool: ToolDefinition = {
         return `Error: Web search timed out after ${WEB_SEARCH_TIMEOUT_MS / 1000} seconds`;
       }
       const msg = error instanceof Error ? error.message : "Unknown error";
-      log.error(`[web-search] error: ${msg}`);
+      log.error(`[web-search] error: ${parseSafeMessage(error)}`);
       return `Error performing web search: ${msg}`;
     } finally {
       clearTimeout(timeoutId);

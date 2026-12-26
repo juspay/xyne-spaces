@@ -1,4 +1,4 @@
-import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
+import { errorCode, loopFromPayload, loopModeLog, parseSafeMessage, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
 import type { SealedJson } from "xyne-claw-shared";
 import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
 import { platformProviderConfig, holdDataPlaneRun, requireRun, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun } from "../data-plane.js";
@@ -22,6 +22,7 @@ import {
   pushDebugProgress,
   ProviderStallError,
   ProviderRefusalError,
+  ProviderTerminalError,
   RunHandoffError,
   RunCancelledError,
   QuotaExhaustedError,
@@ -252,6 +253,15 @@ import { holdRunScopeToken, releaseRunScopeToken } from "../run-encryption-scope
 import { callbackFetch, internalFetch, SafeFetchError } from "../safe-fetch.js";
 
 const clog = createLogger("run");
+
+/** An error for a log line, with its stack; a JSON parse error quotes the text, so only its name. */
+const loggable = (err: unknown) => (err instanceof SyntaxError ? err.name : err);
+
+/** Why a run failed: a provider's error by its code, since its text can quote the request; a file's too, since its text has the path. */
+export function failureCause(err: unknown): string {
+  if (err instanceof ProviderTerminalError) return `provider=${err.provider} ${errorCode(err)}`;
+  return err instanceof Error && "path" in err ? errorCode(err) : parseSafeMessage(err);
+}
 const XYNE_CLAW_PACKAGE_DIR = fileURLToPath(new URL("../../", import.meta.url));
 export const PROVIDER_REFUSAL_REPLY =
   "Claude declined to answer in this conversation: its safety filter stopped the reply. Asking again in this thread will be declined the same way, so please start a new thread and rephrase the request.";
@@ -1608,7 +1618,7 @@ async function processBoundTask(
       }
     } catch (err) {
       // Unreadable/parse error → fall through and run normally (safe default).
-      logErr(`Idempotency check failed for ${idempotencyKey}, running normally:`, err);
+      logErr(`Idempotency check failed for ${idempotencyKey}, running normally:`, loggable(err));
     }
   }
 
@@ -2703,7 +2713,7 @@ async function processBoundTask(
       // callers keep the concurrency-1 mutex. Budget + depth cap still bound it.
       ...(delegationMode === "orchestrator" ? { concurrency: Number.POSITIVE_INFINITY } : {}),
       onEvent: (ev) => {
-        log(`A2A ${ev.kind}: ${ev.caller} -> ${ev.callee}${ev.reason ? ` (${ev.reason})` : ""}`);
+        log(`A2A ${ev.kind}: ${ev.caller} -> ${ev.callee}${ev.reason ? ` (${ev.kind === "blocked" ? ev.reason : errorCode(ev.reason)})` : ""}`);
         if (ev.kind === "requested" || ev.kind === "queued" || ev.kind === "started") {
           const spec = callableAgents?.find((candidate) => candidate.slug === ev.callee);
           emitDelegationProgress(spec?.progressLabels?.[0] ?? `Delegating to ${ev.callee}...`);
@@ -3962,7 +3972,7 @@ async function processBoundTask(
     if (isTwinMentionFlow) {
       log(
         `[run] TWIN prompt proof — SYSTEM: mandate=${effectiveSystemPrompt.includes("Delivering your response — REQUIRED")} whoWhere=${effectiveSystemPrompt.includes("You were mentioned by")} | ` +
-          `CONTEXT: mentionNote=${(context ?? "").includes("You were @mentioned")} | sender=${senderName ?? "(none)"} channel=${channelName ?? "(none)"}`,
+          `CONTEXT: mentionNote=${(context ?? "").includes("You were @mentioned")} | sender=${Boolean(senderName)} channel=${Boolean(channelName)}`,
       );
     }
     const fastModeCatalogPrompt = catalogActive
@@ -4212,6 +4222,7 @@ async function processBoundTask(
       hooks: {
         onFallback: (from, to, lastErr) => {
           providerFellBack = true;
+          const cause = errorCode(lastErr);
           lastFallbackUnderlying =
             lastErr instanceof Error ? lastErr.message : String(lastErr);
           metric.count("agent_provider_fallback", { from, to, agentSlug });
@@ -4220,13 +4231,13 @@ async function processBoundTask(
             if (wantedAttempt?.config) {
               const usingModel = LITELLM.model;
               clog.warn(
-                `[agent] provider-fallthrough session=${sessionId} wanted=${from}/${wantedAttempt.config.model} using=spaces/${usingModel} reason=${lastFallbackUnderlying}`,
+                `[agent] provider-fallthrough session=${sessionId} wanted=${from}/${wantedAttempt.config.model} using=spaces/${usingModel} reason=${cause}`,
               );
               metric.count("provider_fallthrough");
             }
           }
           log(
-            `Provider fallback: ${from} → ${to}. Underlying: ${lastFallbackUnderlying}`,
+            `Provider fallback: ${from} → ${to}. Underlying: ${cause}`,
           );
         },
         onEmpty: (provider, terminal) => {
@@ -5019,7 +5030,7 @@ async function processBoundTask(
       // card is the deliverable, so there is no chat text on this turn — and the
       // agent must not narrate a creation that has not been approved yet.
       log(
-        `Session terminated by propose-agent (slug=${proposeAgentRef.value.agent.slug}, ${proposeAgentRef.value.agent.tools.length} tool(s)): ${sessionId}`,
+        `Session terminated by propose-agent (${proposeAgentRef.value.agent.tools.length} tool(s)): ${sessionId}`,
       );
       await sendCallback(callbackUrl, sessionToken, {
         sessionId,
@@ -5171,7 +5182,7 @@ async function processBoundTask(
       // structured jobs fail closed because their deliverable/tool contract was
       // not completed (for example, an SDLC draft was never finalized).
       logErr(
-        `Session failed (transient — all providers unavailable): ${err instanceof Error ? err.message : String(err)}`,
+        `Session failed (transient — all providers unavailable): ${failureCause(err)}`,
       );
       const stallProgress = err instanceof ProviderStallError
         ? {
@@ -5228,7 +5239,7 @@ async function processBoundTask(
       });
     } else {
       logErr(
-        `Session failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Session failed: ${failureCause(err)}`,
       );
 
       // Drain kills are infra events, not agent failures — mark them so
@@ -5379,13 +5390,14 @@ export async function sendCallback(
         return true;
       }
       // Non-2xx: read a snippet of the body so the failure mode is visible.
-      const text = await res.text().catch(() => "");
+      const reply = await res.text().catch(() => "");
       const retryable =
         res.status >= 500 || res.status === 408 || res.status === 429;
+      // `reply` is claw-auth's own answer, which holds none of the run's text.
       clog.error(
-        `[run] Callback ${res.status} from ${url} (session=${sid}, attempt=${attempt}, bytes=${body.length}, retryable=${retryable}): ${text.slice(0, 300)}`,
+        `[run] Callback ${res.status} from ${url} (session=${sid}, attempt=${attempt}, bytes=${body.length}, retryable=${retryable}): ${reply.slice(0, 300)}`,
       );
-      if (refusedBeforeWork(res.status, text) && Date.now() < unavailableUntil) {
+      if (refusedBeforeWork(res.status, reply) && Date.now() < unavailableUntil) {
         attempt--; // not one of the attempts: the result was never looked at
         await new Promise((resolve) => setTimeout(resolve, CALLBACK_UNAVAILABLE_GAP_MS));
         // Stopped by the user meanwhile: the stop is the answer, as when it comes before the result.
@@ -5520,7 +5532,7 @@ router.post("/generate-prompt", requireClawAuthService, reportUndeclaredBodyKeys
 
     res.json({ success: true, data: { prompt } });
   } catch (err) {
-    clog.error("[generate-prompt] Failed:", err);
+    clog.error("[generate-prompt] Failed:", loggable(err));
     res
       .status(500)
       .json({ success: false, error: "Failed to generate prompt" });
@@ -5547,7 +5559,7 @@ router.post("/generate-routing-card", requireClawAuthService, reportUndeclaredBo
     });
     res.json({ success: true, data: { card } });
   } catch (err) {
-    clog.error("[generate-routing-card] Failed:", err);
+    clog.error("[generate-routing-card] Failed:", loggable(err));
     res.status(502).json({ success: false, error: "Failed to generate routing card" });
   }
 });
@@ -5791,7 +5803,7 @@ router.post(
         data: { schema: schemaOut, template, notes, warnings },
       });
     } catch (err) {
-      clog.error("[generate-output-format] Failed:", err);
+      clog.error("[generate-output-format] Failed:", loggable(err));
       res
         .status(500)
         .json({ success: false, error: "Failed to generate output format" });
@@ -5927,7 +5939,7 @@ router.post("/suggest-tools", requireClawAuthService, reportUndeclaredBodyKeys(s
 
     res.json({ success: true, data: parsed });
   } catch (err) {
-    clog.error("[suggest-tools] Failed:", err);
+    clog.error("[suggest-tools] Failed:", loggable(err));
     res.status(500).json({ success: false, error: "Failed to suggest tools" });
   }
 });

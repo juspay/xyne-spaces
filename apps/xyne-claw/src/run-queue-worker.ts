@@ -90,7 +90,7 @@ export async function postProgressLabel(payload: InternalRunPayload, toolLabel: 
     signal: AbortSignal.timeout(5_000),
   });
   if (!res.ok) {
-    clog.warn(`[run-queue] progress label "${toolLabel}" returned ${res.status}`);
+    clog.warn(`[run-queue] progress label returned ${res.status} session=${sessionId}`);
   }
 }
 

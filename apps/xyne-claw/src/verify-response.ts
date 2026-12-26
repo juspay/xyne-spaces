@@ -31,6 +31,7 @@ import { chatCompletionsEndpoint } from "./data-plane.js";
 import { sliceOutsideMarkers } from "./markers.js";
 
 import { createLogger } from "./logger.js";
+import { gatewayErrorCode, parseSafeMessage } from "xyne-claw-shared";
 import { metric } from "./metrics.js";
 import { optEnabled } from "./optimizations.js";
 import { recordJudgeOutcome } from "./judge-trace.js";
@@ -294,7 +295,7 @@ async function llmVerify(input: VerifyResponseInput): Promise<ResponseVerdict | 
 
     if (!res.ok) {
       const body = await res.text().catch(() => "");
-      log.warn(`[verify-response] LiteLLM ${res.status}: ${body.slice(0, 200)} — verifier unavailable`);
+      log.warn(`[verify-response] LiteLLM ${res.status}: ${gatewayErrorCode(body)} — verifier unavailable`);
       return null;
     }
 
@@ -310,7 +311,7 @@ async function llmVerify(input: VerifyResponseInput): Promise<ResponseVerdict | 
 
     return parseVerdict(raw);
   } catch (err) {
-    log.warn(`[verify-response] call failed: ${err instanceof Error ? err.message : String(err)} — verifier unavailable`);
+    log.warn(`[verify-response] call failed: ${parseSafeMessage(err)} — verifier unavailable`);
     return null;
   }
 }

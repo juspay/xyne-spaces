@@ -17,6 +17,7 @@ import { withLlmSlot, pauseLlmGate, retryAfterMs } from "./llm-gate.js";
 import { copilotHeaders, COPILOT_COMPLETIONS_URL, COPILOT_HOSTS } from "./eval-judge.js";
 
 import { createLogger } from "./logger.js";
+import { gatewayErrorCode, parseSafeMessage } from "xyne-claw-shared";
 import { recordChatCompletion } from "./llm-usage.js";
 import { internalFetch, providerFetch } from "./safe-fetch.js";
 const log = createLogger("eval-extract");
@@ -187,7 +188,7 @@ export async function extractEvalPairs(input: ExtractInput): Promise<ExtractResu
         const body = await res.text().catch(() => "");
         const retryable = res.status >= 500 || res.status === 408 || res.status === 429;
         if (res.status === 429 && !viaCopilot) pauseLlmGate(retryAfterMs(res.headers.get("retry-after")) ?? 5_000);
-        log.warn(`[eval-extract] LiteLLM ${res.status} (model=${model}, attempt=${attempt}/${EXTRACT_RETRIES}, retryable=${retryable}): ${body.slice(0, 200)}`);
+        log.warn(`[eval-extract] LiteLLM ${res.status} (model=${model}, attempt=${attempt}/${EXTRACT_RETRIES}, retryable=${retryable}): ${gatewayErrorCode(body)}`);
         if (!retryable || last) return { items: [], pairs: [] };
       } else {
         const data = (await res.json()) as {
@@ -204,7 +205,7 @@ export async function extractEvalPairs(input: ExtractInput): Promise<ExtractResu
         if (last) return { items: [], pairs: [] };
       }
     } catch (err) {
-      log.warn(`[eval-extract] call failed (attempt=${attempt}/${EXTRACT_RETRIES}): ${err instanceof Error ? err.message : String(err)}`);
+      log.warn(`[eval-extract] call failed (attempt=${attempt}/${EXTRACT_RETRIES}): ${parseSafeMessage(err)}`);
       if (last) return { items: [], pairs: [] };
     }
     await new Promise((r) => setTimeout(r, EXTRACT_BACKOFFS_MS[attempt - 1] ?? 3000));
@@ -256,7 +257,7 @@ export async function extractEvalPairs(input: ExtractInput): Promise<ExtractResu
 
     return { items, pairs };
   } catch (err) {
-    log.warn(`[eval-extract] call failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[eval-extract] call failed: ${parseSafeMessage(err)}`);
     return { items: [], pairs: [] };
   }
 }

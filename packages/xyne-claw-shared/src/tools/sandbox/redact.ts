@@ -185,9 +185,21 @@ const PATTERNS: Array<{ re: RegExp; tag: string }> = [
  * tagged placeholder. Returns the same input untouched if no matches.
  */
 export function redactSecrets(text: string): string {
+  return redact(text, PATTERNS);
+}
+
+/** All rules but the two that take any value after a word like token or password. */
+const SHAPED = PATTERNS.filter(({ tag }) => !/ENV_SECRET|NETRC/.test(tag));
+
+/** redactSecrets for a log line, where `token: ECONNREFUSED` is no secret. */
+export function redactShapedSecrets(text: string): string {
+  return redact(text, SHAPED);
+}
+
+function redact(text: string, patterns: typeof PATTERNS): string {
   if (!text) return text;
   let out = text;
-  for (const { re, tag } of PATTERNS) {
+  for (const { re, tag } of patterns) {
     out = out.replace(re, (match) => {
       const tagged = match.replace(re, tag);
       // A secret of several lines leaves as many, so the lines after it keep their numbers.

@@ -73,7 +73,7 @@ export function buildChildTaskTools(registry: ChildTaskRegistry): ToolDefinition
         if (task.status !== "cancelled") {
           return text(`Task ${taskId} ("${task.name}") had already ${task.status === "running" ? "finished" : task.status}; nothing to stop.`);
         }
-        log.info(`[task-stop] cancelled ${task.kind} "${task.name}" (task=${taskId.slice(0, 8)})`);
+        log.info(`[task-stop] cancelled ${task.kind} (task=${taskId.slice(0, 8)})`);
         return text(`Stopped ${task.kind} "${task.name}" (task ${taskId}). It will not return an answer.`);
       },
     },

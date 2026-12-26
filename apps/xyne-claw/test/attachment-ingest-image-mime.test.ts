@@ -41,7 +41,8 @@ describe("ingestAttachments image media-type gating", () => {
     );
     expect(r.imageAttachments).toEqual([]);
     expect(r.textAttachments.map((t) => t.fileName)).not.toContain("old.bmp");
-    expect(dropped.some((m) => /old\.bmp/.test(m) && /unsupported/i.test(m))).toBe(true);
+    expect(dropped.some((m) => /image\/bmp/.test(m) && /unsupported/i.test(m))).toBe(true);
+    expect(dropped.join()).not.toContain("old");
   });
 
   it("partitions a mixed batch: png → image, svg → text", async () => {

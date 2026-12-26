@@ -33,6 +33,7 @@ import { currentRunTask } from "./run-context.js";
 import { recordingStreamFn } from "./llm-usage.js";
 
 import { createLogger } from "./logger.js";
+import { errorCode } from "xyne-claw-shared";
 const log = createLogger("compaction-extension");
 
 // Sentinel `firstKeptEntryId` meaning "keep no prior messages — only the summary".
@@ -208,7 +209,7 @@ export const compactionExtension: ExtensionFactory = (pi) => {
       // the ~50s p50 an LLM rewrite takes. Falls through to that rewrite
       // whenever Jev is off, unavailable, or has nothing to score.
       const jev = !optEnabled("jev_compaction") ? null : await buildJevCompaction(summarizeSet).catch((err: unknown) => {
-        log.warn("[compaction] jev selection failed — falling back to summarisation:", err);
+        log.warn("[compaction] jev selection failed — falling back to summarisation:", errorCode(err));
         return null;
       });
       if (jev && jev.summary.trim()) {
@@ -319,7 +320,7 @@ export const compactionExtension: ExtensionFactory = (pi) => {
       );
       return { compaction: anchoredResult };
     } catch (err) {
-      log.error("[compaction] Custom compaction failed, falling back to default:", err);
+      log.error("[compaction] Custom compaction failed, falling back to default:", errorCode(err));
       return; // let default compaction proceed
     }
   });

@@ -122,7 +122,7 @@ export function buildDescribeAgentTool(ref: DescribeAgentRef): ToolDefinition {
 
       if (slugs.length > 0) {
         ref.value = { variant: "profile-list", slugs };
-        log.info(`[describe-agent] queued ${slugs.length} profile cards: ${slugs.join(", ")}`);
+        log.info(`[describe-agent] queued ${slugs.length} profile cards`);
         return {
           content: [
             {
@@ -136,7 +136,7 @@ export function buildDescribeAgentTool(ref: DescribeAgentRef): ToolDefinition {
 
       const slug = typeof p["slug"] === "string" ? p["slug"].trim().slice(0, 80) : "";
       ref.value = { variant: "profile", ...(slug ? { slug } : {}) };
-      log.info(`[describe-agent] queued profile card for ${slug || "self"}`);
+      log.info(`[describe-agent] queued profile card for ${slug ? "a named agent" : "self"}`);
 
       return {
         content: [

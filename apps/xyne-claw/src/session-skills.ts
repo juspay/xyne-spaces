@@ -20,6 +20,7 @@ import { currentDataPlaneRun, skillFileBytes } from "./data-plane.js";
 import { parseTextMarker } from "./markers.js";
 
 import { createLogger } from "./logger.js";
+import { errorCode, mimeForLog } from "xyne-claw-shared";
 const log = createLogger("session-skills");
 
 /**
@@ -113,7 +114,7 @@ async function writeMarkdownSibling(
   const siblingRel = `${safePath}.md`;
   if (authorPaths.has(siblingRel)) return; // author-provided .md wins
   if (buf.length > SKILL_MD_MAX_BYTES) {
-    log.warn(`[skill] Skipped md-conversion of ${safePath}: ${buf.length} bytes > ${SKILL_MD_MAX_BYTES} cap`);
+    log.warn(`[skill] Skipped md-conversion of a skill file (${mimeForLog(contentType)}): ${buf.length} bytes > ${SKILL_MD_MAX_BYTES} cap`);
     return;
   }
   const startedAt = Date.now();
@@ -125,10 +126,10 @@ async function writeMarkdownSibling(
     );
     if (markdown === null) return; // not a convertible document type
     await writeFile(join(skillSubdir, siblingRel), markdown, "utf8");
-    log.info(`[skill] Converted ${safePath} → ${siblingRel} (${buf.length}B in ${Date.now() - startedAt}ms)`);
+    log.info(`[skill] Converted a skill file to markdown (${mimeForLog(contentType)}, ${buf.length}B in ${Date.now() - startedAt}ms)`);
   } catch (err) {
     log.warn(
-      `[skill] md-conversion failed for ${safePath} after ${Date.now() - startedAt}ms (raw file kept): ${err instanceof Error ? err.message : String(err)}`,
+      `[skill] md-conversion failed for a skill file (${mimeForLog(contentType)}, ${buf.length}B) after ${Date.now() - startedAt}ms (raw file kept): ${errorCode(err)}`,
     );
   }
 }
@@ -243,18 +244,18 @@ export interface SkillInput {
  * plane (the one stored text a run's pod holds: scripts and documents must be on disk), else the
  * legacy plaintext. Null when the run may not have it; the skill still loads without the file.
  */
-async function skillFileContent(content: string, safePath: string): Promise<string | null> {
+async function skillFileContent(content: string): Promise<string | null> {
   const text = parseTextMarker(content);
   if (!text) return content;
   const run = currentDataPlaneRun();
   if (!run) {
-    log.warn(`[skill] Skipping sealed skill file ${safePath}: not in a data plane run`);
+    log.warn(`[skill] Skipping sealed skill file ${text.id}: not in a data plane run`);
     return null;
   }
   try {
     return (await skillFileBytes(run, text.id)).toString("utf8");
   } catch (err) {
-    log.warn(`[skill] Skipping sealed skill file ${safePath}: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[skill] Skipping sealed skill file ${text.id}: ${errorCode(err)}`);
     return null;
   }
 }
@@ -313,11 +314,11 @@ export async function writeSessionSkills(
       for (const f of skill.files) {
         const safePath = normalizeRelativePath(f.relativePath);
         if (!safePath) {
-          log.warn(`[skill] Skipping skill file with unsafe relativePath: ${f.relativePath}`);
+          log.warn(`[skill] Skipping skill file with unsafe relativePath: skill=${slug} chars=${typeof f.relativePath === "string" ? f.relativePath.length : "none"}`);
           continue;
         }
         const filePath = join(skillSubdir, safePath);
-        const content = await skillFileContent(f.content, safePath);
+        const content = await skillFileContent(f.content);
         if (content === null) continue;
         await mkdir(join(filePath, ".."), { recursive: true });
         if (isBinaryContentType(f.contentType, safePath)) {

@@ -138,7 +138,7 @@ export function buildVerifiedResponseTool(opts: VerifiedResponseToolOpts): ToolD
         if (!format.ok) {
           formatRejected = true;
           metric.count("response_format_reject", { agentSlug: opts.agentSlug ?? "" });
-          log.info(`[verify-response] draft does not fit the chat format: ${format.problems.join("; ").slice(0, 200)}`);
+          log.info(`[verify-response] draft does not fit the chat format: problems=${format.problems.length}`);
           return {
             content: [
               {
@@ -173,12 +173,7 @@ export function buildVerifiedResponseTool(opts: VerifiedResponseToolOpts): ToolD
 
       rejections += 1;
       metric.count("response_verify_reject", { agentSlug: opts.agentSlug ?? "", round: String(rejections) });
-      log.info(
-        `[verify-response] rejected draft (round ${rejections}/${MAX_REJECTIONS}): ${verdict.errors
-          .map((e) => e.claim)
-          .join("; ")
-          .slice(0, 200)}`,
-      );
+      log.info(`[verify-response] rejected draft (round ${rejections}/${MAX_REJECTIONS}): claims=${verdict.errors.length}`);
       // No abort: returning the rejection lets pi re-prompt the model, which
       // resubmits via submit-response again.
       return { content: [{ type: "text" as const, text: renderRejection(verdict.errors) }], details: {} };

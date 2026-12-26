@@ -12,7 +12,7 @@
 
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { bankIdForAgent, getMemoryProvider, isDigitalTwinAgent, isUserMemorySubsystem, USER_MEMORY_SUBSYSTEMS } from "xyne-claw-shared";
+import { bankIdForAgent, errorCode, getMemoryProvider, isDigitalTwinAgent, isUserMemorySubsystem, USER_MEMORY_SUBSYSTEMS } from "xyne-claw-shared";
 import { HINDSIGHT } from "./config.js";
 
 import { createLogger } from "./logger.js";
@@ -100,7 +100,7 @@ export function buildMemoryWriteTool(
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        log.warn(`[memory-write] retain failed agent=${agentSlug} sessionId=${sessionId}: ${msg}`);
+        log.warn(`[memory-write] retain failed agent=${agentSlug} sessionId=${sessionId}: ${errorCode(err)}`);
         return fail(`Failed to save memory: ${msg}`);
       }
     },

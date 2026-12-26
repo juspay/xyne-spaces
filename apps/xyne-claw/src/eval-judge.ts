@@ -16,6 +16,7 @@ import { withLlmSlot, pauseLlmGate, retryAfterMs } from "./llm-gate.js";
 import { xor, xorEnabled, type XorQuestion } from "./xor.js";
 
 import { createLogger } from "./logger.js";
+import { gatewayErrorCode, parseSafeMessage } from "xyne-claw-shared";
 import { recordChatCompletion } from "./llm-usage.js";
 import { internalFetch, providerFetch } from "./safe-fetch.js";
 const log = createLogger("eval-judge");
@@ -244,7 +245,7 @@ export async function judgeSemanticMatch(input: EvalJudgeInput): Promise<EvalJud
           const ra = retryAfterMs(res.headers.get("retry-after"));
           pauseLlmGate(ra ?? 5_000); // back off globally, not just this caller
         }
-        log.warn(`[eval-judge] ${viaCopilot ? "Copilot" : "LiteLLM"} ${res.status} (model=${model}, attempt=${attempt}/${JUDGE_RETRIES}, retryable=${retryable}): ${body.slice(0, 200)}`);
+        log.warn(`[eval-judge] ${viaCopilot ? "Copilot" : "LiteLLM"} ${res.status} (model=${model}, attempt=${attempt}/${JUDGE_RETRIES}, retryable=${retryable}): ${gatewayErrorCode(body)}`);
         if (!retryable || last) return { score: null, reasoning: "judge_unavailable" };
       } else {
         const data = (await res.json()) as {
@@ -264,7 +265,7 @@ export async function judgeSemanticMatch(input: EvalJudgeInput): Promise<EvalJud
         if (last) return { score: null, reasoning: "judge_unavailable" };
       }
     } catch (err) {
-      log.warn(`[eval-judge] call failed (attempt=${attempt}/${JUDGE_RETRIES}): ${err instanceof Error ? err.message : String(err)}`);
+      log.warn(`[eval-judge] call failed (attempt=${attempt}/${JUDGE_RETRIES}): ${parseSafeMessage(err)}`);
       if (last) return { score: null, reasoning: "judge_unavailable" };
     }
     await new Promise((r) => setTimeout(r, JUDGE_BACKOFFS_MS[attempt - 1] ?? 3000));

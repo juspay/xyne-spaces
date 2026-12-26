@@ -6,6 +6,7 @@
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 
 import { createLogger } from "../../logger.js";
+import { errorCode } from "../../log-fields.js";
 import { publicFetch, serviceFetch } from "../../mcp/outbound.js";
 const log = createLogger("index");
 
@@ -178,7 +179,7 @@ export const generateImageTool: ToolDefinition = {
       );
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Unknown error";
-      log.error(`[generate-image] error: ${msg}`);
+      log.error(`[generate-image] error: ${errorCode(error)}`);
       return `Error generating image: ${msg}`;
     }
   },

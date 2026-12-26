@@ -12,8 +12,8 @@
  * plane's public one.
  */
 
-import type { SealedSandboxCall } from "xyne-claw-shared";
-import { errorText, finishSandboxCall, prepareSandboxCall, receiveSandboxFile, sealArgsFor, ToolCallRefused, type DataPlaneRun } from "./data-plane.js";
+import { parseSafeMessage, type SealedSandboxCall } from "xyne-claw-shared";
+import { finishSandboxCall, prepareSandboxCall, receiveSandboxFile, sealArgsFor, ToolCallRefused, type DataPlaneRun } from "./data-plane.js";
 import { createLogger } from "./logger.js";
 import { dataPlaneResultText, TOOL_RESULT_INLINE_CAP_BYTES, TOOL_RESULT_PREVIEW_BYTES } from "./tool-output.js";
 
@@ -87,7 +87,7 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
       } catch (err) {
         void records.cancel().catch(() => undefined);
         if (!again) throw err;
-        log.warn(`file broke off, sent again: ${errorText(err)}`);
+        log.warn(`file broke off, sent again: ${parseSafeMessage(err)}`);
         return passFile(false);
       }
     };
@@ -96,7 +96,7 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
     try {
       const call = await prepare(tool, timeoutMs).catch((err: unknown) => {
         if (err instanceof ToolCallRefused) throw err;
-        log.warn(`${tool} not prepared: ${errorText(err)}`);
+        log.warn(`${tool} not prepared: ${parseSafeMessage(err)}`);
         return { refused: "Error: the call could not be prepared, so nothing ran. Try again." };
       });
       if ("refused" in call) return { refused: call.refused };
@@ -113,7 +113,7 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
         if (err instanceof ToolCallRefused && err.status < 500) throw err;
         return finish();
       }).catch((err: unknown) => {
-        log.warn(`${tool} ran, result not opened: ${errorText(err)}`);
+        log.warn(`${tool} ran, result not opened: ${parseSafeMessage(err)}`);
         return undefined;
       });
       const done = finished?.stream ? await passFile() : finished;
@@ -123,7 +123,7 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
       if (done.error) return { refused: `Error: ${done.error === "sandbox-outdated" && target.shared ? SHARED_OUTDATED : FAILED[done.error]}` };
       if (tool === "deliver" && !done.failed && !done.attachment) return { refused: "Error: the file did not arrive. Try again." };
       const shownText = await dataPlaneResultText("", "sandbox", `sandbox-${tool}`, done).catch((err: unknown) => {
-        log.warn(`${tool} ran, result not saved: ${errorText(err)}`);
+        log.warn(`${tool} ran, result not saved: ${parseSafeMessage(err)}`);
         return `${done.spilled?.preview.marker ?? ""}\n\n[The call ran. This is the start of its result: the whole could not be saved.]`;
       });
       return {

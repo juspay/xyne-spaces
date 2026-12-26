@@ -17,6 +17,7 @@ import { requireClawAuthService } from "../middleware/auth.js";
 import { completeEntityPrompt, parseEntityLlmMessages, EntityLlmError } from "../entity-llm.js";
 
 import { createLogger } from "../logger.js";
+import { errorCode } from "xyne-claw-shared";
 const log = createLogger("entity-llm");
 
 export const entityLlmRouter = Router();
@@ -33,7 +34,7 @@ entityLlmRouter.post("/internal/entity-llm/complete", requireClawAuthService, as
     const status = err instanceof EntityLlmError ? err.status : 500;
     const message = err instanceof Error ? err.message : "Internal error";
     // 4xx is a caller bug and already explicit; 5xx is worth a log line.
-    if (status >= 500) log.error(`[entity-llm-route] complete failed purpose=${purpose ?? "-"}: ${message}`);
+    if (status >= 500) log.error(`[entity-llm-route] complete failed purpose=${purpose ?? "-"}: ${errorCode(err)}`);
     res.status(status).json({ success: false, error: message });
   }
 });

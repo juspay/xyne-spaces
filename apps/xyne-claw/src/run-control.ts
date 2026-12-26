@@ -98,7 +98,7 @@ export function handleRunControlMessage(
 ): RunControlOutcome {
   const msg = parseRunControlMessage(raw);
   if (!msg) {
-    clog.warn(`[run-control] ignoring unparseable message: ${raw.slice(0, 200)}`);
+    clog.warn(`[run-control] ignoring unparseable message: chars=${raw.length}`);
     return "invalid";
   }
   if (!isFreshRunControlMessage(msg, deps.now ?? Date.now())) {

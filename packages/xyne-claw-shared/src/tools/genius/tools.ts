@@ -52,7 +52,7 @@ async function executeGeniusQuery(
   const userId = context?.meta?.["userId"] || "unknown";
   const userEmail = context?.meta?.["userEmail"] || "";
 
-  log.info(`[genius-${agent}] query="${query.substring(0, 80)}...", user=${userId}, ${userEmail}`);
+  log.info(`[genius-${agent}] queryChars=${query.length} user=${userId}`);
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",

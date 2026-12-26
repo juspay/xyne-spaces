@@ -22,6 +22,7 @@
  *    local dev without Redis.
  */
 import { randomUUID } from "node:crypto";
+import { parseSafeMessage } from "xyne-claw-shared";
 import { SERVER } from "./config.js";
 import { createLogger } from "./logger.js";
 import { metric } from "./metrics.js";
@@ -149,7 +150,7 @@ export async function refreshSessionLock(conversationId: string): Promise<void> 
     const refreshed = res.ok && ((await res.json()) as { refreshed?: boolean }).refreshed !== false;
     if (!refreshed) log.warn(`[session-lock] lock of ${conversationId} not extended (HTTP ${res.status}): another pod may take it`);
   } catch (err) {
-    log.warn(`[session-lock] lock of ${conversationId} not extended: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[session-lock] lock of ${conversationId} not extended: ${parseSafeMessage(err)}`);
   }
 }
 

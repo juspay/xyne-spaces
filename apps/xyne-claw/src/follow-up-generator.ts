@@ -5,6 +5,7 @@ import { chatCompletionsEndpoint } from "./data-plane.js";
 import { hasMarker } from "./markers.js";
 import { parseArgMarkup } from "./leaked-tool-call.js";
 import { createLogger } from "./logger.js";
+import { gatewayErrorCode, parseSafeMessage } from "xyne-claw-shared";
 import type { PendingQuestion } from "xyne-claw-shared";
 import { internalFetch } from "./safe-fetch.js";
 
@@ -523,7 +524,7 @@ Call record_follow_up_suggestions exactly once with exactly three strings.`,
 
     if (!response.ok) {
       const body = await response.text().catch(() => "");
-      log.warn(`[follow-up-generator] LiteLLM ${response.status}: ${body.slice(0, 160)}; using fallback`);
+      log.warn(`[follow-up-generator] LiteLLM ${response.status}: ${gatewayErrorCode(body)}; using fallback`);
       return fallbackResult(task, agentContext, conversationHistory, {
         failureCode: "http_error",
         failureMessage: `LiteLLM returned HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`,
@@ -579,7 +580,7 @@ Call record_follow_up_suggestions exactly once with exactly three strings.`,
     return { suggestions, source: "model", model: LITELLM.fastModel };
   } catch (err) {
     const failureMessage = describeRequestError(err);
-    log.warn(`[follow-up-generator] generation failed: ${failureMessage}; using fallback`);
+    log.warn(`[follow-up-generator] generation failed: ${err instanceof SyntaxError ? err.name : parseSafeMessage(failureMessage)}; using fallback`);
     return fallbackResult(task, agentContext, conversationHistory, { failureCode: "request_error", failureMessage });
   }
 }

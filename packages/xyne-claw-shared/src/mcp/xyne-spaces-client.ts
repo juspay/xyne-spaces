@@ -679,8 +679,8 @@ export async function spacesFetch(
       res.status === 503 ||
       res.status === 504)
   ) {
-    const safePath = sanitizeForLog(path);
-    const safeClawless = sanitizeForLog(clawless);
+    const safePath = sanitizeForLog(path.split("?")[0]);
+    const safeClawless = sanitizeForLog(clawless.split("?")[0]);
     console.warn(
       `[spaces-client] /claw route unavailable (${res.status || "network"}) for ${safePath} — falling back to ${safeClawless}`,
     );

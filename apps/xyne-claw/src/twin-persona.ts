@@ -14,6 +14,7 @@ import { SERVER } from "./config.js";
 import type { XorAnswer, XorQuestion } from "./xor.js";
 import { runJudgeSite, type JudgeSiteDeps } from "./judge-site.js";
 import { createLogger } from "./logger.js";
+import { parseSafeMessage } from "xyne-claw-shared";
 import { optEnabled } from "./optimizations.js";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { internalFetch } from "./safe-fetch.js";
@@ -71,7 +72,7 @@ export async function fetchAgentPromptFiles(
         : [],
     );
   } catch (err) {
-    log.warn(`[memory] fetchAgentPromptFiles failed agent=${agentSlug}: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[memory] fetchAgentPromptFiles failed agent=${agentSlug}: ${parseSafeMessage(err)}`);
     return [];
   }
 }
@@ -135,6 +136,7 @@ export async function pickPersonaFiles(
       decide: (answers) => pickFromAnswers(files, answers),
       fallback: async () => fallback,
       describe: (picked) => `load ${picked.map((f) => f.name).join(",") || "none"} of ${files.length}`,
+      logged: (picked) => `load ${picked.length} of ${files.length}`,
       ask: deps.ask,
     })
   ).decision;

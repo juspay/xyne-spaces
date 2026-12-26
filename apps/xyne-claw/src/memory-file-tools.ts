@@ -20,6 +20,7 @@ import { SERVER } from "./config.js";
 import { currentDataPlaneRun, sealArgsFor, writeMemoryText } from "./data-plane.js";
 
 import { createLogger } from "./logger.js";
+import { parseSafeMessage } from "xyne-claw-shared";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { internalFetch } from "./safe-fetch.js";
 const log = createLogger("memory-file-tools");
@@ -102,7 +103,7 @@ export function buildMemoryFileTools(
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        log.warn(`[read-memory-file] failed agent=${agentSlug}: ${msg}`);
+        log.warn(`[read-memory-file] failed agent=${agentSlug}: ${parseSafeMessage(err)}`);
         return { content: [{ type: "text" as const, text: `Memory file read failed: ${msg}` }], details: { error: true } };
       }
     },
@@ -162,7 +163,7 @@ export function buildMemoryFileTools(
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        log.warn(`[write-memory-file] failed agent=${agentSlug}: ${msg}`);
+        log.warn(`[write-memory-file] failed agent=${agentSlug}: ${parseSafeMessage(err)}`);
         return { content: [{ type: "text" as const, text: `Memory save failed: ${msg}` }], details: { error: true } };
       }
     },

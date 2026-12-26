@@ -222,7 +222,7 @@ export function buildProposePlanTool(
         trivial: p["trivial"] === true,
       };
       log.info(
-        `[propose-plan] accepted title="${ref.value.title}" todos=${todos.length} docLen=${document.length} trivial=${ref.value.trivial}`,
+        `[propose-plan] accepted todos=${todos.length} docLen=${document.length} trivial=${ref.value.trivial}`,
       );
 
       // Hard-stop the turn — plan mode is read-only, so there is nothing more to

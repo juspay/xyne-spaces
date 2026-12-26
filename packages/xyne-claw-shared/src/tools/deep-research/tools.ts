@@ -10,6 +10,7 @@ import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { checkWebEgress } from "../web-egress-guard.js";
 
 import { createLogger } from "../../logger.js";
+import { parseSafeMessage } from "../../log-fields.js";
 import { serviceFetch } from "../../mcp/outbound.js";
 const log = createLogger("tools");
 
@@ -195,7 +196,7 @@ export const deepResearchTool: ToolDefinition = {
         return "Error: Deep research timed out";
       }
       const msg = error instanceof Error ? error.message : "Unknown error";
-      log.error(`[deep-research] error: ${msg}`);
+      log.error(`[deep-research] error: ${parseSafeMessage(error)}`);
 
       if (threadId && runId) {
         serviceFetch(url, `${url}/deep_research/threads/${threadId}/runs/${runId}/cancel`, {

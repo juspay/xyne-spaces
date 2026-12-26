@@ -4,7 +4,7 @@
  * can search via the memory-search tool. Recall itself lives in memory-search.ts.
  */
 
-import { bankIdForAgent, getMemoryProvider } from "xyne-claw-shared";
+import { bankIdForAgent, errorCode, getMemoryProvider } from "xyne-claw-shared";
 import { HINDSIGHT } from "./config.js";
 
 import { createLogger } from "./logger.js";
@@ -49,7 +49,7 @@ export async function listSubsystemTaxonomy(agentSlug: string, userTag: string):
     return Array.from(acc, ([name, v]) => ({ name, memoryCount: v.count, sampleContent: v.sample }))
       .sort((a, b) => b.memoryCount - a.memoryCount);
   } catch (err) {
-    log.warn(`[memory] listSubsystemTaxonomy failed for agent=${agentSlug}: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[memory] listSubsystemTaxonomy failed for agent=${agentSlug}: ${errorCode(err)}`);
     return [];
   }
 }

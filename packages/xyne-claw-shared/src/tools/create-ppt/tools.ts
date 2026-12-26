@@ -14,6 +14,7 @@ import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { PPTX_DESIGNER_SYSTEM_PROMPT } from "./prompt.js";
 
 import { createLogger } from "../../logger.js";
+import { errorCode } from "../../log-fields.js";
 import { serviceFetch } from "../../mcp/outbound.js";
 const log = createLogger("tools");
 
@@ -312,7 +313,7 @@ async function callLlmForSlides(
     try {
       parsed = JSON.parse(extractJson(rawContent));
     } catch (err) {
-      log.error(`[ppt] JSON parse failed. Raw (first 600): ${rawContent.slice(0, 600)}`);
+      log.error(`[ppt] JSON parse failed. chars=${rawContent.length}`);
       throw new Error(
         `LLM returned invalid JSON: ${err instanceof Error ? err.message : err}`,
       );
@@ -353,7 +354,7 @@ async function callLlmForSlides(
   try {
     parsed = JSON.parse(extractJson(rawContent));
   } catch (err) {
-    log.error(`[ppt] JSON parse failed. Raw (first 600): ${rawContent.slice(0, 600)}`);
+    log.error(`[ppt] JSON parse failed. chars=${rawContent.length}`);
     throw new Error(
       `LLM returned invalid JSON: ${err instanceof Error ? err.message : err}`,
     );
@@ -590,8 +591,7 @@ export const createPptTool: ToolDefinition = {
     const llm = resolveLlmConfig(context);
     if (typeof llm === "string") return llm;
 
-    const preview = query.length > 80 ? `${query.slice(0, 80)}...` : query;
-    log.info(`[create-ppt] ${numSlides} slides, model=${llm.model}, query="${preview}"`);
+    log.info(`[create-ppt] ${numSlides} slides, model=${llm.model}, queryChars=${query.length}`);
 
     try {
       const userPrompt =
@@ -609,7 +609,7 @@ export const createPptTool: ToolDefinition = {
       return formatAttachmentResponse(buffer, title, pptConfig);
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Unknown error";
-      log.error(`[create-ppt] error: ${msg}`);
+      log.error(`[create-ppt] error: ${errorCode(error)}`);
       return `Error creating presentation: ${msg}`;
     }
   },
@@ -674,9 +674,8 @@ export const editPptTool: ToolDefinition = {
     const llm = resolveLlmConfig(context);
     if (typeof llm === "string") return llm;
 
-    const preview = changeRequest.length > 80 ? `${changeRequest.slice(0, 80)}...` : changeRequest;
     log.info(
-      `[edit-ppt] prev=${prevObj.slides.length} slides, target=${numSlides ?? "same"}, model=${llm.model}, change="${preview}"`,
+      `[edit-ppt] prev=${prevObj.slides.length} slides, target=${numSlides ?? "same"}, model=${llm.model}, changeChars=${changeRequest.length}`,
     );
 
     try {
@@ -706,7 +705,7 @@ export const editPptTool: ToolDefinition = {
       return formatAttachmentResponse(buffer, title, pptConfig);
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Unknown error";
-      log.error(`[edit-ppt] error: ${msg}`);
+      log.error(`[edit-ppt] error: ${errorCode(error)}`);
       return `Error editing presentation: ${msg}`;
     }
   },

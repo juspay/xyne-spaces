@@ -2,6 +2,7 @@ import { xor, xorEnabled, type XorAnswer, type XorQuestion } from "./xor.js";
 import { recordChatCompletion } from "./llm-usage.js";
 import { LITELLM, litellmEndpoint } from "./config.js";
 import { createLogger } from "./logger.js";
+import { gatewayErrorCode, parseSafeMessage } from "xyne-claw-shared";
 import { metric } from "./metrics.js";
 import { internalFetch } from "./safe-fetch.js";
 
@@ -288,7 +289,7 @@ export async function extractOpenLoops(input: ExtractInput): Promise<ExtractResu
     });
     if (!res.ok) {
       const body = await res.text().catch(() => "");
-      log.warn(`[inbox-extract] LiteLLM ${res.status}: ${body.slice(0, 200)}`);
+      log.warn(`[inbox-extract] LiteLLM ${res.status}: ${gatewayErrorCode(body)}`);
       metric.count("inbox_extract", { result: "http_error" });
       return null;
     }
@@ -302,7 +303,7 @@ export async function extractOpenLoops(input: ExtractInput): Promise<ExtractResu
     metric.observe("inbox_extract_ms", Date.now() - started, { result: result ? "ok" : "unparsed" });
     return result;
   } catch (err) {
-    log.warn(`[inbox-extract] failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[inbox-extract] failed: ${parseSafeMessage(err)}`);
     metric.count("inbox_extract", { result: "error" });
     return null;
   }

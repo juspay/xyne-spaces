@@ -8,7 +8,7 @@
 
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { getAllCustomTools, parseToolsConfig, openPaletteModeFromTools, PLATFORM_ONLY_CONFIG_KEYS, type SealedJson, type ToolExecutionContext, type PendingQuestion, type PendingResponse, type UserQuestion } from "xyne-claw-shared";
+import { errorCode, getAllCustomTools, mimeForLog, parseToolsConfig, openPaletteModeFromTools, PLATFORM_ONLY_CONFIG_KEYS, parseSafeMessage, type SealedJson, type ToolExecutionContext, type PendingQuestion, type PendingResponse, type UserQuestion } from "xyne-claw-shared";
 import { SERVER, PATHS } from "./config.js";
 import { join } from "node:path";
 
@@ -374,13 +374,13 @@ export function loadCustomTools(
             if (ct.slug === CREATE_AGENT_TOOL) {
               const check = await checkCreateAgent(sessionToken, params as Record<string, unknown>);
               if (check.refusal) {
-                log.info(`[custom-tool] ${ct.slug} refused before queueing: ${check.refusal}`);
+                log.info(`[custom-tool] ${ct.slug} refused before queueing: refusalChars=${check.refusal.length}`);
                 return { content: [{ type: "text" as const, text: createAgentRefusedText(check.refusal) }], details: {} };
               }
               if (check.notGranted.length > 0) {
                 if (!createAgentToolsSentBack) {
                   createAgentToolsSentBack = true;
-                  log.info(`[custom-tool] ${ct.slug} sent back for unknown tools: ${check.notGranted.join(", ")}`);
+                  log.info(`[custom-tool] ${ct.slug} sent back for unknown tools: ${check.notGranted.length}`);
                   return { content: [{ type: "text" as const, text: createAgentUnknownToolsText(check.notGranted) }], details: {} };
                 }
                 droppedToolsNote = createAgentDroppedToolsNote(check.notGranted);
@@ -410,7 +410,7 @@ export function loadCustomTools(
           result = await ct.execute(params as Record<string, unknown>, { ...toolContext, sealedFiles });
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : String(err);
-          log.error(`[custom-tool] ${ct.slug} threw:`, errMsg);
+          log.error(`[custom-tool] ${ct.slug} threw:`, errorCode(err));
           result = `Error: ${errMsg}`;
         }
 
@@ -459,7 +459,7 @@ export function loadCustomTools(
           const data = inspectMatch[3]!;
           const inspectionSummary = inspectMatch[4]?.trim();
           const isImage = mimeType.startsWith("image/");
-          log.info(`[inspect] ${ct.slug} fileName=${fileName} mime=${mimeType} bytes=${data.length} (NOT delivered to user)`);
+          log.info(`[inspect] ${ct.slug} mime=${mimeForLog(mimeType)} bytes=${data.length} (NOT delivered to user)`);
           if (isImage) {
             return {
               content: [
@@ -507,7 +507,7 @@ export function loadCustomTools(
               try {
                 metadata["slideJson"] = JSON.parse(slideMatch[1]);
               } catch (err) {
-                log.warn(`[custom-tool] ${ct.slug} slide JSON parse failed:`, err instanceof Error ? err.message : err);
+                log.warn(`[custom-tool] ${ct.slug} slide JSON parse failed:`, parseSafeMessage(err));
               }
             }
             const artifactMatch = trailingText.match(REACT_ARTIFACT_RE);
@@ -515,7 +515,7 @@ export function loadCustomTools(
               try {
                 metadata["reactArtifact"] = JSON.parse(artifactMatch[1]);
               } catch (err) {
-                log.warn(`[custom-tool] ${ct.slug} react artifact manifest parse failed:`, err instanceof Error ? err.message : err);
+                log.warn(`[custom-tool] ${ct.slug} react artifact manifest parse failed:`, parseSafeMessage(err));
               }
             }
           }
@@ -528,7 +528,7 @@ export function loadCustomTools(
           };
           allAttachments.push(attachment);
           log.info(
-            `[attachment] +1 ${ct.slug} fileName=${attachment.fileName} mime=${attachment.mimeType} ` +
+            `[attachment] +1 ${ct.slug} mime=${mimeForLog(attachment.mimeType)} ` +
               `bytes=${attachment.data.length} total=${allAttachments.length}`,
           );
           try { onAttachment?.(attachment); } catch (err) {
@@ -585,7 +585,7 @@ export function loadCustomTools(
             allAttachments.push(attachment);
             fileNames.push(fileName);
             log.info(
-              `[attachment] +1 ${ct.slug} fileName=${fileName} mime=${mimeType} ` +
+              `[attachment] +1 ${ct.slug} mime=${mimeForLog(mimeType)} ` +
                 `bytes=${data.length} total=${allAttachments.length}`,
             );
             try { onAttachment?.(attachment); } catch (err) {

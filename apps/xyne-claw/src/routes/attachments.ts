@@ -24,6 +24,7 @@ import type { Request, Response } from "express";
 import { requireClawAuthService } from "../middleware/auth.js";
 import { ingestAttachments, type AttachmentInput } from "../attachment-ingest.js";
 import { createLogger } from "../logger.js";
+import { errorCode } from "xyne-claw-shared";
 import { safeFetch } from "../safe-fetch.js";
 
 const log = createLogger("attachments-ingest");
@@ -193,7 +194,7 @@ attachmentsRouter.post(
     } catch (err) {
       const status = err instanceof IngestBadRequest ? 400 : 500;
       const message = err instanceof Error ? err.message : "Internal error";
-      if (status >= 500) log.error(`[attachments-ingest] failed: ${message}`);
+      if (status >= 500) log.error(`[attachments-ingest] failed: ${errorCode(err)}`);
       res.status(status).json({ success: false, error: message });
     }
   },
