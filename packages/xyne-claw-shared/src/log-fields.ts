@@ -103,8 +103,15 @@ function messageCode(whole: string, status: string | undefined): string | undefi
 /** `at <function> <file>:<line>` of the first frame in a file, read after the message, which can have several lines. */
 function firstFrame(stack: unknown, message: string): string | undefined {
   if (typeof stack !== "string" || !stack.includes(message)) return undefined;
-  const frame = /^ +at (?:(.+?) \()?(?:.*[\\/])?([^\\/()\n]+):(\d+):\d+\)?$/m.exec(stack.slice(stack.indexOf(message) + message.length));
-  return frame ? `at ${frame[1] ? `${frame[1]} ` : ""}${frame[2]}:${frame[3]}` : undefined;
+  for (const line of stack.slice(stack.indexOf(message) + message.length).split("\n", 20)) {
+    if (line.length > 500 || !/^ +at /.test(line)) continue;
+    const frame = line.trim().slice("at ".length);
+    const open = frame.indexOf(" (");
+    const place = open < 0 ? frame : frame.slice(open + 2);
+    const at = /^([^()]+):(\d+):\d+\)?$/.exec(place.slice(Math.max(place.lastIndexOf("/"), place.lastIndexOf("\\")) + 1));
+    if (at) return `at ${open < 0 ? "" : `${frame.slice(0, open)} `}${at[1]}:${at[2]}`;
+  }
+  return undefined;
 }
 
 function text(value: unknown): string {

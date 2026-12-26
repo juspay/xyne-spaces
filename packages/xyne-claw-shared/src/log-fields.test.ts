@@ -131,3 +131,16 @@ it("an error whose fields can't be read is named as such", () => {
     });
   expect([errorCode(unreadable("status")), errorCode(unreadable("message")), parseSafeMessage(unreadable("message"))]).toEqual(Array(3).fill("unreadable error"));
 });
+
+it("reads a stack with a very long line at once, and goes on to the next frame", () => {
+  const err = new Error("no code here");
+  const at = (...frames: string[]) => {
+    err.stack = ["Error: no code here", ...frames.map((frame) => `    at ${frame}`)].join("\n");
+    return errorCode(err);
+  };
+  const start = performance.now();
+  expect(at(`${"a (".repeat(200_000)}x`, "Object.run [as go] (/srv/app (1)/run.ts:12:3)")).toContain("at Object.run [as go] run.ts:12");
+  expect(performance.now() - start).toBeLessThan(1000);
+  expect(at("native", "file:///srv/app/main.ts:7:1")).toContain("at main.ts:7");
+  expect(at("run (C:\\app\\run.ts:5:9)")).toContain("at run run.ts:5");
+});
