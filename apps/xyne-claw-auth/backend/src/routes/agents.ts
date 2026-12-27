@@ -626,7 +626,7 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
   try {
     if (configPlan.puts.length > 0) {
       await storeConfigTexts({ orgId: createOrgId, userId: requesterId ?? TEXT_AGENT }, agent, configPlan);
-      agent = await agentRepository.update(agent.slug, createOrgId, { config: configPlan.config as Prisma.InputJsonValue });
+      agent = await agentRepository.update(agent.slug, createOrgId, { config: withRevision(configPlan.config) as Prisma.InputJsonValue });
     }
     const put = await storeText({ orgId: createOrgId, userId: requesterId ?? TEXT_AGENT }, "agent-prompt", { orgId: createOrgId, agentId: agent.id }, promptSource.source);
     await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put, createdByUserId: requesterId ?? null });

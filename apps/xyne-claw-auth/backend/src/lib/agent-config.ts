@@ -4,7 +4,7 @@
  * the stored config again and goes on; a save of the whole config made on an older one is refused.
  */
 import { isDeepStrictEqual } from "node:util";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { configRevision } from "xyne-claw-shared/agent-config-texts";
 import { withRevision } from "./agent-config-validation.js";
 import { prisma, type AppTransactionClient } from "../db.js";
@@ -26,7 +26,7 @@ export function assertRevision(sent: unknown, stored: unknown): void {
 
 /**
  * Set agent `agentId`'s config to what `edit` makes of the stored one, with `data` beside it. The
- * write counts only while the row is as it was read, and reads again otherwise. Null: no such agent.
+ * write counts only while the row, its config included, is as it was read, and reads again otherwise. Null: no such agent.
  */
 export async function editAgentConfig(agentId: string, edit: (stored: Json) => Json, data: Prisma.AgentUpdateManyMutationInput = {}, db: AppTransactionClient = prisma): Promise<Json | null> {
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
@@ -34,7 +34,7 @@ export async function editAgentConfig(agentId: string, edit: (stored: Json) => J
     if (!row) return null;
     const stored = (row.config ?? {}) as Json;
     const next = withRevision(edit(stored));
-    const { count } = await db.agent.updateMany({ where: { id: agentId, updatedAt: row.updatedAt }, data: { ...data, config: next as Prisma.InputJsonValue } });
+    const { count } = await db.agent.updateMany({ where: { id: agentId, updatedAt: row.updatedAt, config: { equals: (row.config ?? Prisma.JsonNull) as Prisma.InputJsonValue } }, data: { ...data, config: next as Prisma.InputJsonValue } });
     if (count === 1) return next;
   }
   throw configChanged();

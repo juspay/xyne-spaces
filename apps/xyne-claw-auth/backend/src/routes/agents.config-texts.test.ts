@@ -233,5 +233,8 @@ describe("POST /agents", () => {
     m.storeText.mockResolvedValue({ marker: marker("a"), version: 1 });
     expect((await call("POST", "/", { slug: "new", name: "New", systemPrompt: "Help.", config: { planModePrompt: "Plan first." } })).status).toBe(201);
     expect(m.save.mock.calls.map(([data]) => (data as { config: unknown }).config)).toEqual([{ planModePrompt: "" }, { planModePrompt: marker("a") }].map(anew));
+    // The row with its texts is another state than the one without.
+    const [first, second] = m.save.mock.calls.map(([data]) => (data as { config: { revision: string } }).config.revision);
+    expect(second).not.toBe(first);
   });
 });

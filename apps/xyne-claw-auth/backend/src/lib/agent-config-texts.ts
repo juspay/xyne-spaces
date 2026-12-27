@@ -4,7 +4,7 @@
  * a text's own marker back when it didn't change, and a sealed box when it did.
  */
 import { randomBytes } from "node:crypto";
-import { ConfigEntryIdError, configTexts, withEntryIds, type ConfigText } from "xyne-claw-shared/agent-config-texts";
+import { ConfigEntryIdError, configTexts, emptyConfigTexts, withEntryIds, type ConfigText } from "xyne-claw-shared/agent-config-texts";
 import { collectTextMarkers, isTextMarker, parseTextMarker } from "xyne-claw-shared/text-refs";
 import { createLogger } from "../logger.js";
 import { configChanged } from "./agent-config.js";
@@ -95,19 +95,25 @@ export function withoutTexts(config: unknown): Json {
   return out;
 }
 
+/** The stored config with `marker` as its text `key`, where that is still empty. */
+export function withText(stored: Json, key: string, marker: string): Json {
+  const config = structuredClone(stored);
+  const place = emptyConfigTexts(config).find((t) => t.key === key);
+  if (place) place.holder[place.field] = marker;
+  return config;
+}
+
 /**
- * Give `to`, a provisioned copy of `from` in another org, copies of its config's texts, made at the
- * data plane. `save` runs after each, so a copy that failed goes on where it stopped.
+ * Give `to`, a provisioned copy of `from` in another org, copies of the texts its config still has
+ * empty, made at the data plane. `add` stores each marker as it comes, so a copy that failed goes on
+ * where it stopped.
  */
-export async function copyConfigTexts(from: AgentRow & { config: unknown }, to: AgentRow & { config: unknown }, save: (config: Json) => Promise<unknown>): Promise<void> {
-  const config = structuredClone((from.config ?? {}) as Json);
-  const own = markersOf(to.config);
-  const texts = configTexts(config);
-  for (const { key, holder, field } of texts) holder[field] = own.get(key) ?? "";
-  for (const { key, holder, field } of texts) {
-    if (own.has(key)) continue;
-    holder[field] = (await copyStoredText("agent-setting", row(from, key), row(to, key), "provision"))?.marker ?? "";
-    await save(config);
+export async function copyConfigTexts(from: AgentRow & { config: unknown }, to: AgentRow & { config: unknown }, add: (key: string, marker: string) => Promise<unknown>): Promise<void> {
+  const source = markersOf(from.config);
+  for (const { key } of emptyConfigTexts(to.config)) {
+    if (!source.has(key)) continue;
+    const put = await copyStoredText("agent-setting", row(from, key), row(to, key), "provision");
+    if (put) await add(key, put.marker);
   }
 }
 

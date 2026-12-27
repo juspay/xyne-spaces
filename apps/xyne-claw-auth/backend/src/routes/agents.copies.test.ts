@@ -40,6 +40,7 @@ vi.mock("../db.js", () => {
       create: async ({ data }: { data: Record<string, unknown> }) => add(data),
       upsert: async ({ where, create }: { where: Record<string, unknown>; create: Record<string, unknown> }) => find(where) ?? add(create),
       update: async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => Object.assign(find(where)!, data),
+      updateMany: async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => (Object.assign(find({ id: where["id"] })!, data), { count: 1 }),
     },
     agentPromptVersion: { create: async ({ data }: { data: object }) => ({ id: "version-1", ...data }) },
     agentRequest: { findUnique: async () => m.request, updateMany: async () => ({ count: 1 }), update: async () => m.request },

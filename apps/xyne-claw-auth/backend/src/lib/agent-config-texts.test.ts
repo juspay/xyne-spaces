@@ -15,7 +15,7 @@ const plane = vi.hoisted(() => {
 });
 vi.mock("./data-plane.js", () => plane);
 
-const { copyConfigTexts, deleteRemovedTexts, planConfigTexts, seedConfigTexts, storeConfigTexts, withoutTexts } = await import("./agent-config-texts.js");
+const { copyConfigTexts, deleteRemovedTexts, planConfigTexts, seedConfigTexts, storeConfigTexts, withoutTexts, withText } = await import("./agent-config-texts.js");
 const { sealedColumnViolations } = await import("../db.js");
 const { badRequest } = await import("./http.js");
 
@@ -113,16 +113,20 @@ describe("copies and seeds", () => {
     const from = { ...agent, config: stored };
     const copy = { id: "agent-2", orgId: "org-2" };
     expect(withoutTexts(stored)).toEqual({ ...stored, planModePrompt: "", skillTriggers: [trigger("")] });
-    const saved: unknown[] = [];
-    const save = async (config: Record<string, unknown>) => void saved.push(structuredClone(config));
+    let config = withoutTexts(stored);
+    const add = async (key: string, marker: string) => void (config = withText(config, key, marker));
     plane.copyStoredText.mockResolvedValueOnce(put("d")).mockRejectedValueOnce(new Error("down"));
-    await expect(copyConfigTexts(from, { ...copy, config: withoutTexts(stored) }, save)).rejects.toThrow("down");
+    await expect(copyConfigTexts(from, { ...copy, config }, add)).rejects.toThrow("down");
     plane.copyStoredText.mockResolvedValueOnce(put("e"));
-    await copyConfigTexts(from, { ...copy, config: saved[0] }, save);
-    expect(saved).toEqual([
-      { ...stored, planModePrompt: m("d"), skillTriggers: [trigger("")] },
-      { ...stored, planModePrompt: m("d"), skillTriggers: [trigger(m("e"))] },
-    ]);
+    expect(config).toEqual({ ...stored, planModePrompt: m("d"), skillTriggers: [trigger("")] });
+    // What its admins changed meanwhile stays, and a setting they removed gets no text.
+    config = { ...config, planMode: false, provider: "claude" };
+    await copyConfigTexts(from, { ...copy, config }, add);
+    expect(config).toEqual({ ...stored, planMode: false, provider: "claude", planModePrompt: m("d"), skillTriggers: [trigger(m("e"))] });
+    const calls = plane.copyStoredText.mock.calls.length;
+    await copyConfigTexts(from, { ...copy, config: { skillTriggers: [] } }, add);
+    expect(plane.copyStoredText).toHaveBeenCalledTimes(calls);
+    expect(withText({ planModePrompt: m("a") }, "planModePrompt", m("b"))).toEqual({ planModePrompt: m("a") });
     expect(plane.copyStoredText).toHaveBeenLastCalledWith("agent-setting", { orgId: "org-1", agentId: "agent-1", key: "trigger.one" }, { orgId: "org-2", agentId: "agent-2", key: "trigger.one" }, "provision");
   });
 

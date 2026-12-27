@@ -4,10 +4,10 @@ import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { getDefaultOrgId } from "./users-jit.js";
-import { sameSettings } from "./agent-config.js";
+import { editAgentConfig, sameSettings } from "./agent-config.js";
 import { withRevision } from "./agent-config-validation.js";
 import { errMsg } from "./errors.js";
-import { copyConfigTexts, withoutTexts } from "./agent-config-texts.js";
+import { copyConfigTexts, withoutTexts, withText } from "./agent-config-texts.js";
 import { copyStoredText } from "./data-plane.js";
 import { agentRepository } from "../repositories/index.js";
 
@@ -85,12 +85,7 @@ async function provisionAgent(slug: string, defaultOrgId: string, orgId: string)
     },
     update: {},
   });
-  if (newAgent.systemPrompt === "") {
-    // Before the prompt: an agent with a prompt counts as done.
-    await copyConfigTexts(source, newAgent, (config) => prisma.agent.update({ where: { id: newAgent.id }, data: { config: withRevision(config) as Prisma.InputJsonValue } }));
-    const put = await copyStoredText("agent-prompt", { orgId: source.orgId, agentId: source.id }, { orgId, agentId: newAgent.id }, "provision");
-    if (put) await agentRepository.createAndActivatePromptVersion({ agentId: newAgent.id, put });
-  }
+  await copyConfigTexts(source, newAgent, (key, marker) => editAgentConfig(newAgent.id, (stored) => withText(stored, key, marker)));
 
   for (const agentSkill of source.skills) {
     const sk = agentSkill.skill;
@@ -125,6 +120,12 @@ async function provisionAgent(slug: string, defaultOrgId: string, orgId: string)
       create: { agentId: newAgent.id, toolId: at.toolId, permission: at.permission },
       update: { permission: at.permission },
     });
+  }
+
+  // Last: an agent with a prompt counts as done.
+  if (newAgent.systemPrompt === "") {
+    const put = await copyStoredText("agent-prompt", { orgId: source.orgId, agentId: source.id }, { orgId, agentId: newAgent.id }, "provision");
+    if (put) await agentRepository.createAndActivatePromptVersion({ agentId: newAgent.id, put });
   }
 
   log.info(`[provision-org-agents] provisioned slug=${slug} orgId=${orgId} skills=${source.skills.length} tools=${source.tools.length}`);

@@ -40,7 +40,12 @@ export class ConfigEntryIdError extends Error {}
  * The texts of `config`, in place: `holder[field]` is the text, its marker, or what a save sends
  * for it. Throws a ConfigEntryIdError for a list entry with a text and no id of its own.
  */
-export function configTexts(config: unknown): ConfigText[] {
+export const configTexts = (config: unknown): ConfigText[] => textFields(config).filter((t) => !isEmpty(t.holder[t.field]));
+
+/** The places in `config` that hold an empty text: a copy's, until its own texts are stored. */
+export const emptyConfigTexts = (config: unknown): ConfigText[] => textFields(config).filter((t) => t.holder[t.field] === "");
+
+function textFields(config: unknown): ConfigText[] {
   if (!isObject(config)) return [];
   const out: ConfigText[] = [];
   for (const key of WHOLE) out.push({ key, holder: config, field: key });
@@ -50,14 +55,17 @@ export function configTexts(config: unknown): ConfigText[] {
     const seen = new Set<string>();
     const entries = config[list];
     for (const entry of Array.isArray(entries) ? (entries as unknown[]) : []) {
-      if (!isObject(entry) || fields.every(([field]) => isEmpty(entry[field]))) continue;
+      if (!isObject(entry)) continue;
       const id = entry["id"];
-      if (typeof id !== "string" || !ENTRY_ID_RE.test(id) || seen.has(id)) throw new ConfigEntryIdError(`${list}: each entry needs an id of its own`);
-      seen.add(id);
+      const named = typeof id === "string" && ENTRY_ID_RE.test(id) && !seen.has(id);
+      const bare = fields.every(([field]) => isEmpty(entry[field]));
+      if (bare && !named) continue;
+      if (!named) throw new ConfigEntryIdError(`${list}: each entry needs an id of its own`);
+      if (!bare) seen.add(id);
       for (const [field, suffix] of fields) out.push({ key: `${prefix}.${id}${suffix}`, holder: entry, field });
     }
   }
-  return out.filter((t) => !isEmpty(t.holder[t.field]));
+  return out;
 }
 
 /** The template an editor shows when the output format is switched to `type`: the stored one of that type, never the other's. */
