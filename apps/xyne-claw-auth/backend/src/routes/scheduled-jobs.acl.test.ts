@@ -242,6 +242,14 @@ describe("POST /scheduled-jobs (scheduled-jobs.ts:395)", () => {
     expect(jobs()[1]).toMatchObject({ userId: "user-a", orgId: ORG1, channelId: "chan-a", conversationId: "chat-of-a", workspaceId: "ws-1" });
   });
 
+  it("refuses a person's next schedule at 100 live ones, counting only their own", async () => {
+    const held = (userId: string, status: string) => Array.from({ length: 100 }, (_, i) => ({ id: `${userId}-${status}-${i}`, userId, orgId: ORG1, agentSlug: "helper", status }));
+    jobs().push(...held("user-b", "active"), ...held("user-a", "cancelled"));
+    expect((await call(A, "POST", "/", create())).status).toBe(200);
+    jobs().push(...held("user-a", "paused"));
+    expect((await call(A, "POST", "/", create({ id: "cabcdefabcdefabcdefabcdee" }))).status).toBe(409);
+  });
+
   it("refuses another member's private agent, and another org's caller, creating nothing", async () => {
     expect((await call(B, "POST", "/", create(), session("spaces-b"))).status).toBe(404);
     expect((await call(C, "POST", "/", create())).status).toBe(404);

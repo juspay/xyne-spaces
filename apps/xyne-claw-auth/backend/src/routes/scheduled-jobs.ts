@@ -49,7 +49,7 @@ import { buildScheduledJobApprovalFlow, withSpacesAppId } from "xyne-claw-shared
 // module object and pull the static method off it.
 import cronParser from "cron-parser";
 
-import { asyncHandler, ok, badRequest, forbidden, notFound, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, conflict, forbidden, notFound, HttpError } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
 import { notifyUser } from "../surfaces/messaging/agent-tools.js";
@@ -144,6 +144,9 @@ function validateCronExpression(
 
   return { ok: true, cron: trimmed };
 }
+
+/** Schedules one person may have at a time: active, paused or waiting for approval. */
+const MAX_JOBS_PER_PERSON = 100;
 
 // ── Texts ───────────────────────────────────────────────────────────
 
@@ -540,6 +543,14 @@ router.post("/", guard({
       throw badRequest(v.error);
     }
     normalizedCron = v.cron;
+  }
+
+  // An agent's own run has no person to count for.
+  if (!isAgentRunUser(ownerUserId)) {
+    const held = await prisma.scheduledJob.count({ where: { userId: ownerUserId, status: { in: ["active", "paused", "pending_approval"] } } });
+    if (held >= MAX_JOBS_PER_PERSON) {
+      throw conflict(`You already have ${held} schedules. Cancel one you no longer need, then try again.`);
+    }
   }
 
   const nextRunAt = type === "once" ? new Date(Date.now() + delayMs!) : null;
