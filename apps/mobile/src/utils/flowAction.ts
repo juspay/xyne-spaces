@@ -14,7 +14,7 @@ import {
   type FlowState,
 } from '@xyne/shared';
 
-import { getDefaultAgentCapabilitySelection } from '@/src/utils/flowAgentUtils';
+import { getDefaultAgentCapabilitySelection, isSealedDraft } from '@/src/utils/flowAgentUtils';
 import type { FlowComponentLike, FlowDefinitionLike } from '@/src/utils/flowJsonMarkdown';
 
 const EMPTY_FLOW_STATE: FlowState = {
@@ -172,12 +172,17 @@ export const implicitActionsForComponent = (
         variant: 'danger',
         action: { type: 'submit', actionId: 'agent-draft-decline' },
       },
-      {
-        key: `${key}-agent-create`,
-        label: 'Create Agent',
-        variant: 'primary',
-        action: { type: 'submit', actionId: 'agent-draft-approve' },
-      },
+      // One whose description this app can't open is created on the web.
+      ...(isSealedDraft(component)
+        ? []
+        : [
+            {
+              key: `${key}-agent-create`,
+              label: 'Create Agent',
+              variant: 'primary',
+              action: { type: 'submit' as const, actionId: 'agent-draft-approve' },
+            },
+          ]),
     ];
   }
 

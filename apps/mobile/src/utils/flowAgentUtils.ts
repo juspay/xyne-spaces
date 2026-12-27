@@ -35,6 +35,13 @@ export const withSealedNotice = <T>(value: T): T => {
   return value;
 };
 
+/** Whether an agent card's description is one this app can't open, as it came or as its notice. */
+export const isSealedDraft = (component: FlowComponentLike): boolean => {
+  const agent = (component.props as { agent?: { description?: unknown } } | undefined)?.agent;
+  const description = agent?.description;
+  return typeof description === 'string' && sealedOr(description).includes(SEALED_TEXT_NOTICE);
+};
+
 export type AgentCardVariant = 'draft' | 'profile';
 export type AgentDraftPhase = 'pending' | 'created' | 'rejected';
 
@@ -431,7 +438,7 @@ export const createAgentCardViewModel = (
 
   const phase = variant === 'draft' ? (parsePhase(props?.['phase']) ?? 'pending') : undefined;
   const { statusLabel, statusTone } = resolveAgentStatus(variant, phase);
-  const description = normalizeText(getStringProp(agent, 'description'));
+  const description = normalizeText(sealedOr(getStringProp(agent, 'description')));
   const footnote = optionalString(props?.['note']);
   // Dashboard DraftAgentCard always paints Decline / Create on pending. Authz is
   // server-side (`data.userId`); hiding here is why mobile looked actionless.
@@ -544,13 +551,13 @@ export const agentComponentToMarkdown = (
   const variant = parseVariant(props?.['variant']) ?? 'draft';
   const phase = variant === 'draft' ? (parsePhase(props?.['phase']) ?? 'pending') : undefined;
   const { statusLabel } = resolveAgentStatus(variant, phase);
-  const description = normalizeText(getStringProp(agent, 'description'));
+  const description = normalizeText(sealedOr(getStringProp(agent, 'description')));
   const lines = [`# ${DEFAULT_TITLE}`, `**${statusLabel}**`, `**${name}**`, `@${slug}`];
 
   if (description.trim()) lines.push(description);
 
   if (!options.omitButtons && variant === 'draft' && phase === 'pending') {
-    lines.push('**Create Agent**');
+    if (!isSealedDraft(component)) lines.push('**Create Agent**');
     lines.push('**Decline**');
   }
 
@@ -578,7 +585,7 @@ export const agentCardFlowToMarkdown = (
   if (viewModel.footnote) lines.push(viewModel.footnote);
 
   if (!options.omitButtons && viewModel.showActions) {
-    lines.push('**Create Agent**');
+    if (!isSealedDraft(component)) lines.push('**Create Agent**');
     lines.push('**Decline**');
   }
 
