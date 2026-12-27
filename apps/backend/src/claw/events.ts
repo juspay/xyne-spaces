@@ -20,7 +20,8 @@
  * Spaces' word for that instead, in the same body field (mintOwnRunToken): typ "claw-own-run+jwt",
  * claims { iss "xyne-spaces", aud "xyne-claw-data-plane", app, ws, conv?, iat, exp (+1 day), jti }.
  *
- * A mention of a person goes to the Digital Twin without its text: `clawTwinMention` holds the text sealed to
+ * A mention of a person goes to every agent without its text (only the Digital Twin acts on it, and which agent
+ * that is claw-auth knows): `clawTwinMention` holds the text sealed to
  * Claw's data plane and Spaces' word for which message it is and whom it mentions (`sealedMention`): typ
  * "claw-twin-mention+jwt", claims { iss "xyne-spaces", aud "xyne-claw-data-plane", msg, to, text (SHA-256 of the
  * sealed text, hex), iat, exp (+1 hour), jti }.
@@ -47,18 +48,14 @@ export { CLAW_EVENT_TYP };
 const EVENT_TOKEN_LIFETIME_SECONDS = 300;
 const DISPATCH_TIMEOUT_MS = 15_000;
 
-type EventRecipient = AgentInstall & { isTwin?: boolean };
-
-const isTwinEmail = (email: string): boolean => Boolean(config.digitalTwinAppEmail) && email.toLowerCase() === config.digitalTwinAppEmail.toLowerCase();
-
 /**
  * Active Claw agents whose bot user is among `userIds`: a recipient fan-out, so it reads for the
  * sender's workspace (findActiveAgentInstallRows), not as the sender.
  */
-export async function agentInstallsForUsers(userIds: string[]): Promise<EventRecipient[]> {
+export async function agentInstallsForUsers(userIds: string[]): Promise<AgentInstall[]> {
   if (userIds.length === 0) return [];
   const rows = await findActiveAgentInstallRows(userIds);
-  return rows.map((r) => ({ appId: r.appId, installedAppId: r.id, botUserId: r.userId, workspaceId: r.user.workspaceId, isTwin: isTwinEmail(r.user.email) }));
+  return rows.map((r) => ({ appId: r.appId, installedAppId: r.id, botUserId: r.userId, workspaceId: r.user.workspaceId }));
 }
 
 const CLAW_RUN_AGENT_TYP = 'claw-run-agent+jwt';
@@ -96,6 +93,9 @@ const CLAW_TWIN_MENTION_TYP = 'claw-twin-mention+jwt';
 /** The twin's gate may wait in claw-auth before it asks. */
 const TWIN_MENTION_LIFETIME_SECONDS = 3600;
 
+/** An event goes to every agent of a channel: its text is sealed once. */
+const sealedMentions = new WeakMap<BaseAppEvent, ReturnType<typeof sealedMention>>();
+
 /**
  * A mention's text for Claw's data plane (plane/twin_gate.rs): the stored ciphertext re-encrypted to the data plane's
  * key, with Spaces' word for its message and the people it mentions. `{}` when it can't be sealed: the event then says
@@ -125,15 +125,17 @@ async function sealedMention(payload: Record<string, unknown>, workspaceId: stri
     );
     return note ? { clawTwinMention: { content, note } } : {};
   } catch (error) {
-    logger.warn('[ClawAgents] a mention goes to the twin without its text', { error: error instanceof Error ? error.message : String(error) });
+    logger.warn('[ClawAgents] a mention goes to the agents without its text', { error: error instanceof Error ? error.message : String(error) });
     return {};
   }
 }
 
-/** `event` as the twin gets it: a mention's text only sealed (`sealedMention`). */
-async function forTwin(event: BaseAppEvent, workspaceId: string): Promise<BaseAppEvent> {
+/** `event`, a mention of a person, as an agent gets it: its text only sealed (`sealedMention`). */
+async function withSealedText(event: BaseAppEvent, workspaceId: string): Promise<BaseAppEvent> {
   const { content, cleanContent: _label, ...rest } = event.payload as unknown as Record<string, unknown>;
-  return { ...event, payload: { ...rest, ...(await sealedMention({ ...rest, content }, workspaceId)) } } as unknown as BaseAppEvent;
+  let sealed = sealedMentions.get(event);
+  if (!sealed) sealedMentions.set(event, (sealed = sealedMention({ ...rest, content }, workspaceId)));
+  return { ...event, payload: { ...rest, ...(await sealed) } } as unknown as BaseAppEvent;
 }
 
 export { bodyHash };
@@ -190,10 +192,10 @@ async function eventNote(agent: AgentInstall, event: BaseAppEvent): Promise<Reco
 
 /** Deliver one event to one Claw agent. Returns the HTTP status and parsed body. */
 export async function dispatchAgentEvent(
-  agent: EventRecipient,
+  agent: AgentInstall,
   sent: BaseAppEvent
 ): Promise<{ status: number; body: unknown }> {
-  const event = agent.isTwin && sent.eventType === AppEventType.USER_MENTIONED ? await forTwin(sent, agent.workspaceId) : sent;
+  const event = sent.eventType === AppEventType.USER_MENTIONED ? await withSealedText(sent, agent.workspaceId) : sent;
   const payload = event.payload as unknown as Record<string, unknown>;
   const senderUserId = typeof payload?.userId === 'string' ? payload.userId : undefined;
   // The sender's approval for the run this event starts (claw/runApproval.ts), signed with the body.
