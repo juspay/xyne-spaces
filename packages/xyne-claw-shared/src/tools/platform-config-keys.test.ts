@@ -15,11 +15,11 @@ describe("KATA_TEMPLATE is a platform setting", () => {
 
 describe("tool settings", () => {
   // The keys tools declare that an agent's own config may set. A new one goes here or in PLATFORM_ONLY_CONFIG_KEYS.
-  const SETTABLE = ["IMAGE_GENERATION_MODEL", "GOOGLE_ACCESS_TOKEN", "MICROSOFT_ACCESS_TOKEN"];
+  const SETTABLE = ["PARALLEL_API_KEY", "IMAGE_GENERATION_MODEL", "GOOGLE_ACCESS_TOKEN", "MICROSOFT_ACCESS_TOKEN"];
 
   it("are each a platform setting or one an agent may set", () => {
     const keys = new Set(getAllCustomTools().flatMap((tool) => Object.keys(tool.configSchema ?? {})));
     expect([...keys].filter((key) => !PLATFORM_ONLY_CONFIG_KEYS.has(key) && !SETTABLE.includes(key))).toEqual([]);
-    expect(stripPlatformConfigKeys({ PARALLEL_API_KEY: "own", PPT_MODEL: "m" })).toEqual({ PPT_MODEL: "m" });
+    expect(stripPlatformConfigKeys({ PARALLEL_API_KEY: "own", GCS_BUCKET_NAME: "b" })).toEqual({ PARALLEL_API_KEY: "own" });
   });
 });
