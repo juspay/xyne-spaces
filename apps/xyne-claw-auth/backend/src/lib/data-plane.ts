@@ -1367,8 +1367,8 @@ export async function copyText(
 }
 
 /**
- * The data plane kept a text because a person signed its active version and this server write
- * carries no signature of theirs. (`if-changed-not-allowed`: the same, from an older data plane.)
+ * The data plane kept a text that isn't the server's to replace: a person signed its active
+ * version, or another kind of write made it (`if-changed-not-allowed`).
  */
 export function isPersonsText(err: unknown): boolean {
   return err instanceof DataPlaneError && (err.reason === "text-needs-signature" || err.reason === "if-changed-not-allowed");
@@ -1623,7 +1623,8 @@ export async function ensureText<K extends TextKind>(kind: K, row: TextRows[K]):
 /**
  * Put `source` as `kind`'s text of `row`: a legacy column is imported first (ensureText), so
  * the put is the next version of its history. The put's `marker` is what the column stores;
- * `versionMarker` pins the version (a prompt version row).
+ * `versionMarker` pins the version (a prompt version row). `ifChanged`: no new version when an
+ * existing text already says this.
  */
 export async function storeText<K extends TextKind>(
   actor: TextActor,
@@ -1633,7 +1634,7 @@ export async function storeText<K extends TextKind>(
   opts: { base?: number | undefined; ifChanged?: boolean } = {},
 ): Promise<PutTextResult> {
   const ref = await ensureText(kind, row);
-  return putText(actor, { target: textTarget(kind, row), id: ref?.id, source, base: opts.base, ...(opts.ifChanged ? { ifChanged: true } : {}) });
+  return putText(actor, { target: textTarget(kind, row), id: ref?.id, source, base: opts.base, ...(ref && opts.ifChanged ? { ifChanged: true } : {}) });
 }
 
 /**
