@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { visibleText } from "../../../../../packages/xyne-claw-shared/src/flow/job-approval";
 import {
   Loader2,
   Download,
@@ -741,14 +742,14 @@ function PendingActionItem({
   >("idle");
   const [error, setError] = useState<string | null>(null);
 
-  const argsPreview = (() => {
+  // Whole: what is approved is what is run.
+  const argsText = useMemo(() => {
     try {
-      const s = JSON.stringify(action.params ?? {}, null, 2);
-      return s.length > 400 ? s.slice(0, 400) + "…" : s;
+      return visibleText(JSON.stringify(action.params ?? {}, null, 2));
     } catch {
       return String(action.params);
     }
-  })();
+  }, [action.params]);
 
   const handleApprove = async () => {
     if (!onApprove) return;
@@ -802,7 +803,7 @@ function PendingActionItem({
         </span>
       </div>
       <pre className="mb-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-zinc-950 p-2 font-mono text-[11px] text-zinc-400">
-        {argsPreview}
+        {argsText}
       </pre>
       {error && (
         <div className="mb-2 rounded border border-red-900/50 bg-red-950/30 px-2 py-1 text-[11px] text-red-300">

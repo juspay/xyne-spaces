@@ -28,7 +28,7 @@ import * as org from "../acl/policies/org.js";
 import * as connector from "../acl/policies/connector.js";
 import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
 import { isOAuthConnector } from "./oauth-token.js";
-import { isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
+import { clearConnectorTools, isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { forgetConnectorAddress } from "../lib/data-plane.js";
@@ -214,6 +214,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
         if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") throw conflict(`A connector "${serverType}" already exists`);
         throw err;
       });
+    await clearConnectorTools(serverType);
     await writeAuditLog({
       actorUserId: requesterId,
       eventType: "MCP_CONNECTOR_CREATED",

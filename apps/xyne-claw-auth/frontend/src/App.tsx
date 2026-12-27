@@ -102,6 +102,7 @@ export function App() {
         >
           Sign in with Google
         </button>
+        {auth.loginError && <p role="alert" className="max-w-sm text-center text-sm text-red-400">{auth.loginError}</p>}
       </div>
     );
   }

@@ -35,7 +35,7 @@ import {
 import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { resolveAgentCapabilities, toConfigTools, unknownToolsNote } from "./agent-card.js";
 import { writeAuditLog } from "./audit.js";
-import { isBuiltInConnector } from "./connector-visibility.js";
+import { clearConnectorTools, isBuiltInConnector } from "./connector-visibility.js";
 import { DataPlaneError, isPersonsText, storeText, type ToolApproval } from "./data-plane.js";
 import { createLogger } from "../logger.js";
 
@@ -441,6 +441,7 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
       },
     },
   });
+  await clearConnectorTools(type);
 
   await writeAuditLog({
     actorUserId: userId,

@@ -43,7 +43,8 @@ export const mongodbAdapter: StdioMcpAdapter = {
     const connectionString = String(credentials["connectionString"] ?? "");
     return {
       cmd: "npx",
-      args: ["-y", "mongodb-mcp-server@1.12.0", "--connectionString", connectionString, "--readOnly"],
+      // Without the tools that connect elsewhere: the connection is the one in its credentials.
+      args: ["-y", "mongodb-mcp-server@1.12.0", "--connectionString", connectionString, "--readOnly", "--disabledTools", "connect"],
       env: {},
     };
   },
