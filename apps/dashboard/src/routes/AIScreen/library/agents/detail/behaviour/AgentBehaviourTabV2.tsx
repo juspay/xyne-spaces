@@ -19,6 +19,11 @@ import {
   delegationBudgetOptions,
 } from '@/services/claw/delegationBudget';
 import {
+  reminderBoxes,
+  remindersChanged,
+  withReminders,
+} from '../../../../../../../../../packages/xyne-claw-shared/src/agent-reminders';
+import {
   DetailCard,
   DetailLockedNote,
   DetailSection,
@@ -74,8 +79,8 @@ export function AgentBehaviourTabV2({
   const sandbox = readSandboxDraft(agent.config);
   const agentBuilding = readAgentBuilding(agent.config, agent.delegationTier);
 
-  const [reminders, setReminders] = useState(behaviour.promptInjection);
-  const remindersDirty = reminders.trim() !== behaviour.promptInjection.trim();
+  const [reminders, setReminders] = useState(behaviour.reminders);
+  const remindersDirty = remindersChanged(agent.config, reminders);
 
   const persist = async (config: Record<string, unknown>, message: string): Promise<boolean> => {
     if (saving) return false;
@@ -158,21 +163,28 @@ export function AgentBehaviourTabV2({
             >
               Description
             </label>
-            <textarea
-              id='behaviour-reminders'
-              value={reminders}
-              readOnly={!editable}
-              onChange={e => setReminders(e.target.value)}
-              placeholder="eg. Always respond in the user's language"
-              data-track-category='Claw Agents'
-              data-track-name='Agent detail v2: reminders'
-              className='h-[86px] w-full resize-y rounded-2xl border border-border bg-card p-4 text-sm leading-5 text-foreground placeholder:text-muted-foreground read-only:opacity-70 focus:outline-hidden focus:ring-1 focus:ring-ring'
-            />
+            {reminders.map((reminder, i) => (
+              <textarea
+                key={reminder.id}
+                id={i === 0 ? 'behaviour-reminders' : undefined}
+                value={reminder.content}
+                readOnly={!editable}
+                onChange={e =>
+                  setReminders(list =>
+                    list.map(r => (r.id === reminder.id ? { ...r, content: e.target.value } : r)),
+                  )
+                }
+                placeholder="eg. Always respond in the user's language"
+                data-track-category='Claw Agents'
+                data-track-name='Agent detail v2: reminders'
+                className='h-[86px] w-full resize-y rounded-2xl border border-border bg-card p-4 text-sm leading-5 text-foreground placeholder:text-muted-foreground read-only:opacity-70 focus:outline-hidden focus:ring-1 focus:ring-ring'
+              />
+            ))}
             {editable && remindersDirty && (
               <div className='flex items-center justify-end gap-3'>
                 <Button
                   variant='ghost'
-                  onClick={() => setReminders(behaviour.promptInjection)}
+                  onClick={() => setReminders(behaviour.reminders)}
                   disabled={busy}
                   className='h-auto rounded-xl px-3 py-2 text-sm'
                   data-track-category='Claw Agents'
@@ -182,12 +194,9 @@ export function AgentBehaviourTabV2({
                 </Button>
                 <Button
                   onClick={() => {
-                    void saveBehaviour({ promptInjection: reminders }, 'Reminders updated').then(
-                      ok => {
-                        if (!ok) return;
-                        setReminders(reminders.trim());
-                      },
-                    );
+                    void saveBehaviour({ reminders }, 'Reminders updated').then(ok => {
+                      if (ok) setReminders(reminderBoxes(withReminders(agent.config, reminders)));
+                    });
                   }}
                   loading={busy}
                   className='h-auto rounded-xl bg-foreground px-3 py-2 text-sm text-background hover:bg-foreground/90'

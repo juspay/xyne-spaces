@@ -55,6 +55,7 @@ import { useSnackbar } from "./ui/Snackbar";
 import { AgentDetailHeader } from "./agent-detail/AgentDetailHeader";
 import { AgentDetailLeftColumn } from "./agent-detail/AgentDetailLeftColumn";
 import { AgentDetailRightColumn, type TabId } from "./agent-detail/AgentDetailRightColumn";
+import { reminderBoxes, remindersChanged, withReminders, type AgentReminder } from "../../../../../../packages/xyne-claw-shared/src/agent-reminders";
 import { AgentDetailSkeleton } from "./agent-detail/AgentDetailSkeleton";
 import { AgentNotFound } from "./agent-detail/AgentNotFound";
 import type { AgentToolSelection } from "./ToolPickerDialog";
@@ -168,7 +169,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
   const [draftKbScope, setDraftKbScope] = useState<"COLLECTIONS" | "USER">("COLLECTIONS");
   const [draftProvider, setDraftProvider] = useState<AgentProvider>("spaces");
   const [draftModel, setDraftModel] = useState<string | null>(null);
-  const [draftPromptInjection, setDraftPromptInjection] = useState("");
+  const [draftReminders, setDraftReminders] = useState<AgentReminder[]>([]);
   // Sandbox repo pin (REPO_CONFIGS key). When set, the runtime forces
   // sandbox-repo-setup onto this repo. "" = agent chooses.
   const [draftSandboxRepo, setDraftSandboxRepo] = useState("");
@@ -333,8 +334,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
         setDraftKbScope(agentData.kbScope === "USER" ? "USER" : "COLLECTIONS");
         setDraftProvider(provider);
         setDraftModel(model);
-        const promptInj = (agentData.config as { promptInjection?: string }).promptInjection ?? "";
-        setDraftPromptInjection(promptInj);
+        setDraftReminders(reminderBoxes(agentData.config));
         setDraftSandboxRepo((agentData.config as { sandboxRepo?: string }).sandboxRepo ?? "");
         setDraftForceReadOnlySandbox((agentData.config as { forceReadOnlySandbox?: boolean }).forceReadOnlySandbox === true);
         setDraftAllowWriteInReadOnlyJob((agentData.config as { allowWriteInReadOnlyJob?: boolean }).allowWriteInReadOnlyJob === true);
@@ -446,7 +446,6 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
     const kbChanged = baseKb.length !== draftKb.length || baseKb.some((k, i) => k !== draftKb[i]);
     const baseKbScope: "COLLECTIONS" | "USER" = agent.kbScope === "USER" ? "USER" : "COLLECTIONS";
     const kbScopeChanged = draftKbScope !== baseKbScope;
-    const basePromptInjection = (agent.config as { promptInjection?: string }).promptInjection ?? "";
     const baseSandboxRepo = (agent.config as { sandboxRepo?: string }).sandboxRepo ?? "";
     const baseForceReadOnlySandbox = (agent.config as { forceReadOnlySandbox?: boolean }).forceReadOnlySandbox === true;
     const baseAllowWriteInReadOnlyJob = (agent.config as { allowWriteInReadOnlyJob?: boolean }).allowWriteInReadOnlyJob === true;
@@ -494,7 +493,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
       kbScopeChanged ||
       draftProvider !== config.provider ||
       (draftModel ?? null) !== (config.model ?? null) ||
-      draftPromptInjection !== basePromptInjection ||
+      remindersChanged(agent.config, draftReminders) ||
       draftSandboxRepo !== baseSandboxRepo ||
       draftForceReadOnlySandbox !== baseForceReadOnlySandbox ||
       draftAllowWriteInReadOnlyJob !== baseAllowWriteInReadOnlyJob ||
@@ -524,7 +523,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
       draftOutputRequireTools !== baseOutputRequireTools ||
       triggersChanged
     );
-  }, [agent, config, draftName, draftDescription, prompt, draftTools, draftSkillIds, draftKbResources, draftKbScope, draftProvider, draftModel, draftPromptInjection, draftSandboxRepo, draftForceReadOnlySandbox, draftAllowWriteInReadOnlyJob, draftHideLivePreview, draftSbxGitRepos, draftResearchAgentProductId, draftResearchAgentRepositoryId, draftSuggestGoal, draftAnswerFromContext, draftPostTodos, draftPlanTracking, draftAutoGoal, draftPlanMode, draftOptimizations, draftPlanModePrompt, draftMaxDelegations, draftVerifyResponses, draftCitationReflection, draftAutoToolCitations, draftVerifyResponseCriteria, draftOutputFormatEnabled, draftOutputType, draftOutputSchema, draftOutputTemplate, draftOutputRequireTools, skillTriggers]);
+  }, [agent, config, draftName, draftDescription, prompt, draftTools, draftSkillIds, draftKbResources, draftKbScope, draftProvider, draftModel, draftReminders, draftSandboxRepo, draftForceReadOnlySandbox, draftAllowWriteInReadOnlyJob, draftHideLivePreview, draftSbxGitRepos, draftResearchAgentProductId, draftResearchAgentRepositoryId, draftSuggestGoal, draftAnswerFromContext, draftPostTodos, draftPlanTracking, draftAutoGoal, draftPlanMode, draftOptimizations, draftPlanModePrompt, draftMaxDelegations, draftVerifyResponses, draftCitationReflection, draftAutoToolCitations, draftVerifyResponseCriteria, draftOutputFormatEnabled, draftOutputType, draftOutputSchema, draftOutputTemplate, draftOutputRequireTools, skillTriggers]);
 
   /* ── handlers ──────────────────────────────────────────────────── */
 
@@ -562,7 +561,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
     if (!agent || savingConfig || !dirty) return;
     setSavingConfig(true);
     try {
-      const nextConfig = { ...(agent.config ?? {}) } as Record<string, unknown>;
+      const nextConfig = withReminders(agent.config, draftReminders);
       // `openPalette` must count as content here, or an agent with the flag set
       // and no explicit grants loses `config.tools` — and the flag — on every save.
       if (
@@ -572,11 +571,6 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
         nextConfig.tools = draftTools;
       } else {
         delete nextConfig.tools;
-      }
-      if (draftPromptInjection) {
-        nextConfig.promptInjection = draftPromptInjection;
-      } else {
-        delete nextConfig.promptInjection;
       }
       if (draftSandboxRepo) {
         nextConfig.sandboxRepo = draftSandboxRepo;
@@ -774,7 +768,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
     } finally {
       setSavingConfig(false);
     }
-  }, [agent, draftName, draftDescription, prompt, draftTools, draftSkillIds, draftKbResources, draftKbScope, draftProvider, draftModel, draftPromptInjection, draftSandboxRepo, draftForceReadOnlySandbox, draftAllowWriteInReadOnlyJob, draftHideLivePreview, draftSbxGitRepos, draftResearchAgentProductId, draftResearchAgentRepositoryId, draftSuggestGoal, draftAnswerFromContext, draftPostTodos, draftPlanTracking, draftAutoGoal, draftPlanMode, draftOptimizations, draftPlanModePrompt, draftMaxDelegations, draftVerifyResponses, draftCitationReflection, draftAutoToolCitations, draftVerifyResponseCriteria, draftOutputFormatEnabled, draftOutputType, draftOutputSchema, draftOutputTemplate, draftOutputRequireTools, skillTriggers, config, savingConfig, dirty, userId, showSnackbar]);
+  }, [agent, draftName, draftDescription, prompt, draftTools, draftSkillIds, draftKbResources, draftKbScope, draftProvider, draftModel, draftReminders, draftSandboxRepo, draftForceReadOnlySandbox, draftAllowWriteInReadOnlyJob, draftHideLivePreview, draftSbxGitRepos, draftResearchAgentProductId, draftResearchAgentRepositoryId, draftSuggestGoal, draftAnswerFromContext, draftPostTodos, draftPlanTracking, draftAutoGoal, draftPlanMode, draftOptimizations, draftPlanModePrompt, draftMaxDelegations, draftVerifyResponses, draftCitationReflection, draftAutoToolCitations, draftVerifyResponseCriteria, draftOutputFormatEnabled, draftOutputType, draftOutputSchema, draftOutputTemplate, draftOutputRequireTools, skillTriggers, config, savingConfig, dirty, userId, showSnackbar]);
 
   const persistToolsConfig = useCallback(async (nextTools: AgentToolSelection): Promise<Agent> => {
     if (!agent) throw new Error("Agent not loaded");
@@ -1139,8 +1133,8 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
             onDraftKbScopeChange={setDraftKbScope}
             skillTriggers={skillTriggers}
             onSkillTriggersChange={setSkillTriggers}
-            draftPromptInjection={draftPromptInjection}
-            onDraftPromptInjectionChange={setDraftPromptInjection}
+            draftReminders={draftReminders}
+            onDraftRemindersChange={setDraftReminders}
             draftSandboxRepo={draftSandboxRepo}
             onDraftSandboxRepoChange={setDraftSandboxRepo}
             sandboxRepoOptions={sandboxRepoOptions}

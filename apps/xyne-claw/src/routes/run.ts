@@ -57,6 +57,7 @@ import { matchesDirectPick } from "../tool-resolution.js";
 import { describeFetchError } from "../run-deadline.js";
 import { SandboxUnavailableError } from "../sandbox-unavailable.js";
 import { isSafeId } from "../safe-id.js";
+import { activeReminders } from "../reminders.js";
 import { TurnParts } from "../turn-parts.js";
 import { requireClawAuthService } from "../middleware/auth.js";
 import { transientProviderCallback } from "../transient-provider-callback.js";
@@ -2064,25 +2065,7 @@ async function processBoundTask(
       .filter((t): t is NonNullable<typeof t> => t !== null);
 
     // Extract prompt injections (per-turn system reminders)
-    const rawInjections =
-      (agentConfig?.["promptInjections"] as Array<{
-        id: string;
-        label: string;
-        content: string;
-        enabled: boolean;
-      }>) ?? [];
-    const activeInjections = rawInjections
-      .filter(
-        (p) =>
-          p.enabled &&
-          typeof p.content === "string" &&
-          p.content.trim().length > 0,
-      )
-      .map((p) => ({
-        id: p.id,
-        label: p.label || "Reminder",
-        content: p.content,
-      }));
+    const activeInjections = activeReminders(agentConfig);
 
     // Digital Twin persona files — folded into the ACTUAL system prompt (via
     // runTask's twinPersona) rather than a per-turn reminder, so they read as
