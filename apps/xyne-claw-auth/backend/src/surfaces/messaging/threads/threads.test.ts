@@ -144,6 +144,15 @@ describe("handleThreaded", () => {
     expect(run!.task).toContain("find hotels in Kolkata");
   });
 
+  it("counts a run as the sender's own in their own chat, and in a group only when it has their text alone", async () => {
+    const inGroup = (over: object) => ({ ...(args("also hotels") as object), msg: { chatId: "chat-1", messageId: "m1", isGroup: true, ref: { chatId: "chat-1", messageId: "m1" } }, ...over }) as never;
+    planInbound.mockResolvedValue({ slots: {}, actions: [{ request: "hotels", label: "hotels", continueIndex: null }] });
+    await handleThreaded(args("also hotels"));
+    await handleThreaded(inGroup({}));
+    await handleThreaded(inGroup({ contextBlock: "Asha: ship it on Friday\n" }));
+    expect(dispatched().map((run) => (run as { startedByPerson?: boolean }).startedByPerson)).toEqual([true, true, false]);
+  });
+
   it("continues an open task with the person's own words", async () => {
     openTasks.mockResolvedValue([
       { conversationId: `${home}-t-abc`, agentSlug: "concierge", label: "flights", originMessageId: "m0", createdAt: 1 },

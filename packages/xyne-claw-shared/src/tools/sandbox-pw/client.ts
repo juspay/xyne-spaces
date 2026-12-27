@@ -16,7 +16,6 @@
  */
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-// eslint-disable-next-line no-restricted-imports -- given configuredFetch below, so it opens no connection of its own
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import type { Session } from "@xyne/kata-sdk";
@@ -77,7 +76,7 @@ function evict(key: string): void {
 }
 
 export type SandboxPwClientResult =
-  | { ok: true; client: Client; sessionId: string }
+  | { ok: true; client: Client; session: Session }
   | { ok: false; error: string };
 
 /**
@@ -87,7 +86,6 @@ export type SandboxPwClientResult =
  */
 export async function getSandboxPwClient(
   storeKey: string,
-  routerUrl: string,
   run: Parameters<typeof getSandboxSession>[1],
 ): Promise<SandboxPwClientResult> {
   installSignalHandlersOnce();
@@ -100,35 +98,37 @@ export async function getSandboxPwClient(
   const key = cacheKey(storeKey, session.id);
   const inflight = INFLIGHT.get(key);
   if (inflight) return inflight;
-  const pending = connectSandboxPwClient(key, session, routerUrl).finally(() => INFLIGHT.delete(key));
+  const pending = connectSandboxPwClient(key, session).finally(() => INFLIGHT.delete(key));
   INFLIGHT.set(key, pending);
   return pending;
 }
 
+/** What the workspace server says of its services is a few lines. */
+const MAX_SERVICES_BYTES = 1024 * 1024;
+
 async function connectSandboxPwClient(
   key: string,
   session: Session,
-  routerUrl: string,
 ): Promise<SandboxPwClientResult> {
   const cached = CACHE.get(key);
   if (cached) {
     cached.lastUsedAt = Date.now();
-    return { ok: true, client: cached.client, sessionId: session.id };
+    return { ok: true, client: cached.client, session };
   }
 
   let port: number;
   try {
-    const resp = await session.request("/services", { method: "GET" });
-    const { playwrightMcp } = (await resp.json()) as {
-      playwrightMcp?: { up?: boolean; port?: number | null };
-    };
+    const { playwrightMcp } = await session.requestJson<{
+      playwrightMcp?: { up?: unknown; port?: unknown };
+    }>("/services", { method: "GET" }, MAX_SERVICES_BYTES);
     if (!playwrightMcp) {
       return { ok: false, error: "this sandbox was made from an older image, without the browser tools' server. Destroy it and set it up again." };
     }
-    if (!playwrightMcp.up || !playwrightMcp.port) {
+    const { up, port: given } = playwrightMcp;
+    if (up !== true || typeof given !== "number" || !Number.isInteger(given) || given < 1 || given > 65535) {
       return { ok: false, error: "the browser is not ready in this sandbox yet; retry in ~10s" };
     }
-    port = playwrightMcp.port;
+    port = given;
   } catch (err) {
     return {
       ok: false,
@@ -136,12 +136,12 @@ async function connectSandboxPwClient(
     };
   }
 
-  const transport = new StreamableHTTPClientTransport(new URL("/mcp", routerUrl), {
+  const transport = new StreamableHTTPClientTransport(new URL("/mcp", session.routerUrl), {
     // Each request is signed on its own, and goes to the router and nowhere else.
     fetch: (url, init) => {
       const headers = new Headers(init?.headers);
-      for (const [name, value] of Object.entries(session.sandboxHeaders(port))) headers.set(name, value);
-      return configuredFetch(String(url), { ...init, headers }, { origins: [routerUrl], stream: true, maxRedirects: 0 });
+      for (const [name, value] of Object.entries(session.sandboxHeaders(init?.method ?? "GET", String(url), port))) headers.set(name, value);
+      return configuredFetch(String(url), { ...init, headers }, { origins: [session.routerUrl], stream: true, maxRedirects: 0 });
     },
   });
   const client = new Client(
@@ -159,7 +159,7 @@ async function connectSandboxPwClient(
   }
 
   CACHE.set(key, { client, sessionId: session.id, lastUsedAt: Date.now() });
-  return { ok: true, client, sessionId: session.id };
+  return { ok: true, client, session };
 }
 
 /** Force-evict a conversation's client for one sandbox (e.g. on stale-session error). */

@@ -5,8 +5,8 @@ import { TextInput, textSource } from "./texts.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { recordServerTools } from "../tool-sync.js";
 import { mayPruneCatalog } from "../lib/catalog-prune.js";
-import { agentCredentialScope, userCredentialScope } from "../lib/provider-credential-scope.js";
-import { copyToShared, credentialIntake, dataPlaneStatus, finishConnect, IntakeQuery, orgOfUser, SaveCredentialBody, saveBodyError, saveTypedKey, startConnect } from "../lib/model-credential-flows.js";
+import { agentCredentialScope } from "../lib/provider-credential-scope.js";
+import { copyToShared, credentialIntake, dataPlaneStatus, finishConnect, IntakeQuery, SaveCredentialBody, saveBodyError, saveTypedKey, startConnect } from "../lib/model-credential-flows.js";
 import { z } from "zod";
 import { errMsg } from "../lib/errors.js";
 import { assertSafeOutboundUrl, internalFetch } from "../lib/safe-fetch.js";
@@ -21,7 +21,7 @@ import {
 import multer from "multer";
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { agentRepository, agentShareRepository, agentRequestRepository, userRepository, userAgentConfigRepository, userProviderCredentialsRepository, agentProviderCredentialsRepository, sharedProviderCredentialRepository, skillRepository, designSystemRepository } from "../repositories/index.js";
+import { agentRepository, agentShareRepository, agentRequestRepository, userRepository, userAgentConfigRepository, agentProviderCredentialsRepository, sharedProviderCredentialRepository, skillRepository, designSystemRepository } from "../repositories/index.js";
 import { validateSubagentInput, ValidationError as SubagentValidationError } from "../lib/subagent-resolver.js";
 import { parseToolsConfig, getSubagentDefinition, buildCloneApprovalFlow, isAgentInvocableBy, normalizeAgentPrivacy, parseAgentPrivacy, OPTIMIZATION_GROUPS, OPTIMIZATION_TIER_DEFAULTS, optimizationCatalog } from "xyne-claw-shared";
 import { draftSpecFromCreateAgentParams, createAgentQueueError, createAgentNotGranted } from "../lib/agent-draft-card.js";
@@ -2031,8 +2031,7 @@ async function notifyOwnerOfCloneRequestInSpaces(args: {
   if (!agent.ownerUserId) return;
   try {
     // openDm requires the owner's own workspace. Resolve from the Spaces user
-    // row (or the claw SurfaceTenantLink fallback inside getWorkspaceIdForUser);
-    // never pin a per-user DM to the deployment-wide default workspace.
+    // row; never pin a per-user DM to the deployment-wide default workspace.
     const workspaceId = (await getWorkspaceIdForUser(agent.ownerUserId, "clone-owner-dm")) ?? "";
     if (!workspaceId) {
       log.warn(`[agents/clone] owner DM skipped for ${agent.slug}: no workspaceId for owner ${agent.ownerUserId}`);
@@ -3035,17 +3034,6 @@ router.delete("/:slug/user-config/:userId", guard({ who: ["user"], params: { slu
   }
 });
 
-// ── GitHub Copilot Device Code OAuth ────────────────────────────────
-
-const GITHUB_CLIENT_ID = "Ov23li8tweQw6odWQebz"; // Same as OpenCode / GitHub Copilot CLI
-const GITHUB_DEVICE_CODE_URL = "https://github.com/login/device/code";
-const GITHUB_ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
-const DEVICE_CODE_PREFIX = "gh-device:";
-const DEVICE_CODE_TTL = 900; // 15 minutes
-
-const ANTHROPIC_BASE_URL = "https://api.anthropic.com";
-const ANTHROPIC_VERSION = "2023-06-01";
-
 export interface ClaudeModelInfo {
   id: string;
   displayName: string;
@@ -3055,49 +3043,6 @@ export interface ClaudeModelInfo {
 export async function fetchAnthropicModels(actor: ConnectionActor, row: StoredModelSource): Promise<ClaudeModelInfo[]> {
   return (await listStoredModels(actor, "claude", row)).map((m) => ({ id: m.id, displayName: m.name }));
 }
-
-// GitHub Copilot sign-in for this user (device flow), run by the data plane: it keeps the device
-// code and the token; claw-auth stores the sealed result. The poll carries the person's device
-// signature over the flow (op "credential").
-router.post("/:slug/user-config/:userId/github-login", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
-  try {
-    const userId = await resolveCanonicalUserIdOrSelf(req.params.userId);
-    const orgId = await orgOfUser(userId);
-    const flow = await startConnect({ orgId, userId }, userCredentialScope(orgId, userId, "copilot"), "copilot");
-    res.json({ success: true, data: flow });
-  } catch (err) {
-    log.error("[agents] github-login error:", err);
-    res.status(dataPlaneStatus(err)).json({ success: false, error: "Failed to start GitHub login" });
-  }
-});
-
-router.post("/:slug/user-config/:userId/github-poll", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
-  try {
-    const { flow, deviceSignature } = (req.body ?? {}) as { flow?: string; deviceSignature?: string };
-    if (!flow || !deviceSignature) {
-      res.status(400).json({ success: false, error: "flow and deviceSignature are required" });
-      return;
-    }
-    // Credential + config rows key on Claw's canonical id; the URL param is pinned to the caller
-    // but may carry their raw Spaces alias.
-    const userId = await resolveCanonicalUserIdOrSelf(req.params.userId);
-    const orgId = await orgOfUser(userId);
-    const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
-    if (!agent) { logAgentScopedMiss(req, "agents/copilot-login-poll", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
-    const status = await finishConnect({ orgId, userId }, userCredentialScope(orgId, userId, "copilot"), "copilot", { flow, deviceSignature }, (sealed) =>
-      userProviderCredentialsRepository.upsert(userId, "copilot", { model: "gpt-4o", authType: "oauth_token", baseUrl: "https://api.githubcopilot.com" }, sealed),
-    );
-    if (status === "approved") {
-      // Also flip this agent's provider to copilot
-      await userAgentConfigRepository.upsert(userId, req.params.slug, { provider: "copilot" }, agent.orgId);
-      log.info(`[agents] GitHub Copilot login success for user ${req.params.userId} / agent ${req.params.slug}`);
-    }
-    res.json({ success: true, data: { status } });
-  } catch (err) {
-    log.error("[agents] github-poll error:", err);
-    res.status(dataPlaneStatus(err)).json({ success: false, error: err instanceof DataPlaneError ? err.reason ?? "Authorization failed" : "Failed to poll GitHub" });
-  }
-});
 
 router.post("/:slug/user-config/:userId/claude-models", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
@@ -4045,7 +3990,7 @@ router.post(
         res.status(400).json({ success: false, error: `provider must be one of: ${[...ALLOWED_PROVIDERS].join(", ")}` });
         return;
       }
-      const { name, agentIds, platform, sharedId: pendingSharedId, deviceSignature } = req.body as { name?: string; agentIds?: string[]; platform?: boolean; sharedId?: string; deviceSignature?: string };
+      const { name, agentIds, platform, sharedId: pendingSharedId, approval } = req.body as { name?: string; agentIds?: string[]; platform?: boolean; sharedId?: string; approval?: unknown };
       const targetAgentIds = Array.isArray(agentIds)
         ? agentIds.filter((a): a is string => typeof a === "string" && !!a.trim() && a !== agent.id)
         : [];
@@ -4075,14 +4020,14 @@ router.post(
           res.status(400).json({ success: false, error: `Agent's ${provider} credential has no key material — reconnect it first` });
           return;
         }
-        // The data plane copies the agent's key to a new shared row, on the requester's device
-        // signature (op "share"); claw-auth never opens it. First call: the row is made and the
-        // browser gets what to sign; the second (with sharedId and the signature) copies.
+        // The data plane copies the agent's key to a new shared row, on the requester's
+        // passkey's approval; claw-auth never opens it. First call: the row is made and the
+        // browser gets what to approve; the second (with sharedId and the approval) copies.
         const copied = await copyToShared({
           actor: { orgId: agent.orgId, userId: requesterId },
           from: agentCredentialScope(agent.orgId, agent.id, provider),
           sharedId: pendingSharedId,
-          deviceSignature,
+          approval,
           create: () => sharedProviderCredentialRepository.create({
             orgId: agent.orgId,
             provider,
@@ -4094,8 +4039,8 @@ router.post(
             ownerUserId: requesterId,
           }),
         });
-        if (copied.status === "sign") {
-          res.json({ success: true, data: { needsSignature: true, sharedId: copied.sharedId, sign: copied.sign } });
+        if (copied.status === "approve") {
+          res.json({ success: true, data: { needsApproval: true, sharedId: copied.sharedId, share: copied.share } });
           return;
         }
         sharedId = copied.sharedId;
@@ -4145,6 +4090,10 @@ router.post(
 
       res.json({ success: true, data: { sharedCredentialId: sharedId, results } });
     } catch (err) {
+      if (err instanceof DataPlaneError && err.reason === "shared-changed") {
+        res.status(409).json({ success: false, error: "This credential changed meanwhile. Try again." });
+        return;
+      }
       log.error("[agents] share provider-credential error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }

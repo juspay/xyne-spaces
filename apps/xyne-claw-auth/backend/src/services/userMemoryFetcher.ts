@@ -19,7 +19,7 @@
  * hasTranscript — then download the real transcript per call.
  */
 
-import type { UserMemoryRecord } from "xyne-claw-shared";
+import { userMemoryText, type UserMemoryRecord } from "xyne-claw-shared";
 import { errMsg } from "../lib/errors.js";
 import { isEncryptedBlob, type CanvasStoredContent } from "@xyne/crypto/canvasBlob";
 import { decryptCanvasBlob } from "./canvasContent.js";
@@ -246,7 +246,7 @@ export async function fetchUserMessages(
         ts: (h.metadata?.timestamp as string | undefined) ?? "",
         ...(channelId ? { channelId } : {}),
         ...(channelName ? { channelName } : {}),
-        text: (h.context ?? "").slice(0, MAX_TEXT_CHARS),
+        ...userMemoryText([{ text: (h.context ?? "").slice(0, MAX_TEXT_CHARS), own: h.searchContext?.senderId === spacesUserId }]),
       };
     });
 }
@@ -482,6 +482,7 @@ export async function fetchUserCalls(
       .filter(Boolean)
       .join("\n");
 
+    // No `ownLines`: a transcript names its speakers in the text only.
     records.push({
       id: c.id,
       type: "call",
@@ -530,6 +531,7 @@ export async function fetchUserCanvases(
         ts: cv.updatedAt,
         ...(cv.channelId ? { channelId: cv.channelId } : {}),
         ...(cv.title ? { title: cv.title } : {}),
+        // No `ownLines`: a canvas doesn't say who wrote which line, or who else edited it.
         text: (
           await extractCanvasText(cv).catch((err) => {
             logger.warn("[user-memory-fetcher] canvas decrypt failed", { canvasId: cv.id, err: errMsg(err) });

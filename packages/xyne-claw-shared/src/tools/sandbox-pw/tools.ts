@@ -19,8 +19,9 @@
  */
 
 import type { ToolDefinition } from "../types.js";
+import { refusedAddress } from "../browser-address.js";
 import { getSandboxPwClient, evictSandboxPwClient } from "./client.js";
-import { buildSandboxStoreKey, sandboxConversationIdFromMeta } from "../sandbox/tools.js";
+import { buildSandboxStoreKey, SANDBOX_CONFIG_SCHEMA, sandboxConversationIdFromMeta } from "../sandbox/tools.js";
 
 /** The arguments as @playwright/mcp names them: an element is its `target`. Only a screenshot
  *  without a file name comes back as an image. */
@@ -44,15 +45,6 @@ function toolResult(content: ContentBlock[], upstreamName: string): string {
   const mime = image.mimeType ?? "image/png";
   return `[ATTACHMENT:${upstreamName}-${Date.now()}.${mime.split("/").pop()}:${mime}]\n${image.data}\n${text}`;
 }
-
-export const SANDBOX_PW_CONFIG_SCHEMA = {
-  SANDBOX_PW_ROUTER_URL: {
-    label: "Sandbox Playwright Router URL",
-    default: "http://sandbox-router-test-svc:8080",
-    required: false,
-    placeholder: "http://sandbox-router-test-svc:8080",
-  },
-};
 
 interface PwToolSpec {
   slug: string;
@@ -210,7 +202,7 @@ function makeSandboxPwTool(spec: PwToolSpec): ToolDefinition {
     name: spec.name,
     description: spec.description,
     source: "custom:sandbox",
-    configSchema: SANDBOX_PW_CONFIG_SCHEMA,
+    configSchema: SANDBOX_CONFIG_SCHEMA,
     inputSchema: {
       type: "object",
       properties: spec.parameters,
@@ -257,15 +249,14 @@ function makeSandboxPwTool(spec: PwToolSpec): ToolDefinition {
         } catch {
           return `Error: '${url}' is not a valid URL. Pass a literal URL like http://localhost:5173, not visible link text.`;
         }
+        const refusal = await refusedAddress(url, context);
+        if (refusal) return refusal;
       }
 
-      const routerUrl =
-        context.config["SANDBOX_PW_ROUTER_URL"] ??
-        SANDBOX_PW_CONFIG_SCHEMA.SANDBOX_PW_ROUTER_URL.default;
-
-      const got = await getSandboxPwClient(storeKey, routerUrl, context);
+      const got = await getSandboxPwClient(storeKey, context);
       if (!got.ok) return `Error: ${got.error}`;
 
+      const ended = got.session.callStarted();
       try {
         const result = await got.client.callTool({
           name: spec.upstreamName,
@@ -275,10 +266,12 @@ function makeSandboxPwTool(spec: PwToolSpec): ToolDefinition {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         if (STALE_PATTERNS.some((re) => re.test(msg))) {
-          evictSandboxPwClient(storeKey, got.sessionId);
+          evictSandboxPwClient(storeKey, got.session.id);
           return `Error: lost the browser connection (${msg}). Re-run sandbox-repo-setup if the sandbox was replaced; otherwise retry this tool.`;
         }
         return `Error: ${msg}`;
+      } finally {
+        ended();
       }
     },
   };

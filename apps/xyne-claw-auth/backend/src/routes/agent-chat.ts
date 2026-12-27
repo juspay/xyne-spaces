@@ -2,7 +2,8 @@ import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
 import { isBotSend } from "../lib/bot-send.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
-import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
+import { cancelRun, cloneSession, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
+import { RUN_APPROVAL_REQUIRED } from "../lib/approval-retry.js";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
 import { draftSpecFromPendingActions } from "../lib/agent-draft-card.js";
 import { isAgentOwnedRun } from "../lib/agent-owned-runs.js";
@@ -301,15 +302,14 @@ const pendingStreams = new Map<string, PendingStream>();
 // uses; the original inline definitions have been removed.
 import {
   branchPiConversationId,
-  piSessionStoreKey,
+  endRefusedTurn,
   resolvePiConversationIdForPath,
-  cloneBranchSession,
 } from "./lib/branching.js";
 import { revealAnswerBody } from "../lib/reveal-answer.js";
 import { z } from "zod";
 import { browserRunFromRequest, DeviceSignature, isSealedText, PLAIN_TASK_REQUIRED, PLATFORM_TEXT, REFRESH_REQUIRED, sealedTaskFromBody, TransitKey, type BrowserRun } from "../lib/transit.js";
 import { citationTokensOf, DataPlaneError, heldOwnerOfRun, openForBrowser, sealHeld, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
-import { encryptionTransferToken, runEncryptionScopeToken } from "../lib/encryption-scope-token.js";
+import { runEncryptionScopeToken } from "../lib/encryption-scope-token.js";
 import { inRootContext } from "../lib/root-context.js";
 
 interface PersistedAttachment {
@@ -1320,7 +1320,6 @@ router.post(
     let createdUserMessageId: string | undefined;
     let piConversationId: string = conversationId;
     let cloneSourcePiConversationId: string | null = null;
-    let cloneBranchMode: "lastUser" | "beforeLastUser" = "lastUser";
     let hydratedAttachments: Array<{ fileName: string; mimeType: string; data: string }> = [];
     let uploadedAttachmentMeta: Array<{ id: string; fileName: string; mimeType: string }> = [];
     let designArtifactAttachment: { fileName: string; mimeType: string; data: string } | null = null;
@@ -1370,15 +1369,9 @@ router.post(
       cloneOwnerSlug = (existingAssistantId
         ? existingMessages.find((m) => m.id === existingAssistantId)?.agentSlug
         : undefined) ?? userMsgRow.agentSlug;
-      // Clone the session ending BEFORE the user message we're replaying.
-      // PI's runTask always appends `task` as a fresh user entry; if we
-      // included the original user msg in the clone (the old "lastUser"
-      // mode), the LLM would see TWO consecutive identical user messages
-      // and respond as if the user repeated themselves. Symptom: the input
-      // panel shows the regen prompt duplicated. The branch lives at a
-      // distinct piConversationId, so the original user msg is preserved
-      // on its own branch — we just don't carry it into the new one.
-      cloneBranchMode = "beforeLastUser";
+      // The clone ends BEFORE the user message we're replaying: PI's runTask
+      // always appends `task` as a fresh user entry. The original user msg is
+      // preserved on its own branch — we just don't carry it into the new one.
     } else if (isEditUserMessage && editedUserMessageId) {
       const requestedParent = parentAssistantMessageId
         ? existingMessages.find((m) => m.id === parentAssistantMessageId && m.role === "assistant")
@@ -1393,7 +1386,6 @@ router.post(
         editedUserMessageId,
         conversationId,
       );
-      cloneBranchMode = "beforeLastUser";
       handoffLeafId = requestedParent?.id ?? null;
       cloneOwnerSlug = editedUserMsg.agentSlug;
 
@@ -1504,25 +1496,34 @@ router.post(
       );
     } else if (cloneSourcePiConversationId) {
       piConversationId = branchPiConversationId(conversationId, assistantMsg.id);
-      const cloneSourceSessionKey = piSessionStoreKey(cloneSourcePiConversationId, slug);
-      const cloneTargetSessionKey = piSessionStoreKey(piConversationId, slug);
-      log.info(
-        `[agent-chat] branch clone start conv=${conversationId} agent=${slug} mode=${cloneBranchMode} source=${cloneSourceSessionKey} target=${cloneTargetSessionKey}`,
-      );
-      const cloneRes = await cloneBranchSession({
-        sourceConversationId: cloneSourceSessionKey,
-        targetConversationId: cloneTargetSessionKey,
-        branchMode: cloneBranchMode,
-      }).catch((err) => {
-        log.error("[agent-chat] branch clone threw:", err instanceof Error ? err.message : err);
-        return { success: false, error: PLATFORM_TEXT.branchFailed } as const;
+      log.info(`[agent-chat] branch clone start conv=${conversationId} agent=${slug} source=${cloneSourcePiConversationId} target=${piConversationId}`);
+      // The turn's own signature asks for the copy, as it does for its run.
+      const cloneRes = await cloneSession({
+        agent: { id: agent.id, orgId: agent.orgId, slug },
+        userId: await resolveCanonicalUserIdOrSelf(userId),
+        conversationId,
+        source: cloneSourcePiConversationId,
+        target: piConversationId,
+        deviceSignature: browserRunFromRequest(req).deviceSignature,
       });
       log.info(`[agent-chat] branch clone result success=${cloneRes.success}`);
       if (!cloneRes.success) {
-        const errContent = cloneRes.error ?? PLATFORM_TEXT.branchFailed;
-        await chatMessageRepository.update(assistantMsg.id, { content: PLATFORM_TEXT.branchFailed, status: "failed" });
-        await failChatRun(runSessionId, errContent);
-        res.status(500).json({ success: false, error: errContent });
+        const refused = cloneRes.error === RUN_APPROVAL_REQUIRED;
+        const errContent = refused ? PLATFORM_TEXT.agentStartFailed : PLATFORM_TEXT.branchFailed;
+        await chatMessageRepository.update(assistantMsg.id, { content: errContent, status: "failed" });
+        await failChatRun(runSessionId, cloneRes.error ?? errContent);
+        pendingRunSessionId = undefined;
+        if (refused) {
+          endRefusedTurn(res, "done", {
+            id: assistantMsg.id,
+            userMessageId: createdUserMessageId,
+            role: "assistant",
+            content: errContent,
+            status: "failed",
+            errorCode: RUN_APPROVAL_REQUIRED,
+            parentId: assistantParentId,
+          });
+        } else res.status(500).json({ success: false, error: cloneRes.error ?? errContent });
         return;
       }
     }
@@ -3091,28 +3092,24 @@ router.post(
     const sourcePiConversationId = resolvePiConversationIdForPath(tree, leafId, convId);
 
     // The source's runs sealed under (org, user, agent, this conversation); the fork's runs
-    // seal under the new conversation. The transfer token lets the clone re-seal the session
-    // and copy the references its history points at. Same user: the requester's own messages.
+    // seal under the new conversation, so the clone re-seals the session and copies the
+    // references its history points at. Same user: the requester's own messages.
     // The agent the guard loaded (agent.seen: all of the caller's ids, or an agent admin's).
     const forkAgent = checked<Agent>(req, "slug");
-    const forkUserId = await resolveCanonicalUserIdOrSelf(userId);
-    const transferToken = forkAgent.orgId
-      ? encryptionTransferToken(forkAgent.orgId, { userId: forkUserId, agentId: forkAgent.id }, convId, targetConversationId)
-      : undefined;
-    // A sealed history is copied only with the user's device asking for it.
-    if (transferToken && typeof deviceSignature !== "string") {
+    const cloned = await cloneSession({
+      agent: { id: forkAgent.id, orgId: forkAgent.orgId, slug },
+      userId: await resolveCanonicalUserIdOrSelf(userId),
+      conversationId: convId,
+      source: sourcePiConversationId,
+      target: targetConversationId,
+      // The copied rows' own markers (answers, reasoning, parts): the plane copies exactly the refs listed.
+      fork: { refs: collectRefMarkers(sourceMessages.map((m) => [m.content, m.reasoning, m.parts])) },
+      deviceSignature: typeof deviceSignature === "string" ? deviceSignature : undefined,
+    });
+    if (cloned.error === RUN_APPROVAL_REQUIRED) {
       res.status(403).json({ success: false, error: "Forking needs this browser's device signature", code: "device-signature-required" });
       return;
     }
-    const cloned = await cloneBranchSession({
-      sourceConversationId: piSessionStoreKey(sourcePiConversationId, slug),
-      targetConversationId: piSessionStoreKey(targetConversationId, slug),
-      branchMode: "full",
-      encryptionTransferToken: transferToken,
-      forkSignature: deviceSignature,
-      // The copied rows' own markers (answers, reasoning, parts): the plane copies exactly the refs listed.
-      refs: collectRefMarkers(sourceMessages.map((m) => [m.content, m.reasoning, m.parts])),
-    });
     if (!cloned.success) {
       log.warn(`[agent-chat/fork] session clone failed ${convId} → ${targetConversationId}: ${cloned.error ?? "unknown"}`);
       res.status(502).json({ success: false, error: cloned.error ?? "Failed to clone session" });

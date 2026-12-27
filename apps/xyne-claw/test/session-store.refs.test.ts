@@ -34,3 +34,12 @@ describe("sessionRefIds", () => {
     expect(await store.sessionRefIds("conv-sealed")).toEqual([a]);
   });
 });
+
+it("a session's folder is one name right under the sessions root", () => {
+  for (const name of ["conv", "conv_helper", "conv-eval-a.b", "a2a_1_my.agent", "conv..x"]) {
+    expect(store.sessionDir(name)).toBe(path.join(root, "sessions", name));
+  }
+  for (const name of ["..", ".", "a/b", "/a", "a2a_1_/../conv", "a\\b", "a\0b"]) {
+    expect(() => store.sessionDir(name), name).toThrow("not a session's name");
+  }
+});

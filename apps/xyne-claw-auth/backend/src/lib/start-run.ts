@@ -40,6 +40,7 @@ import {
 import { markSdlcRun, SDLC_AGENT_TOOL_PROFILE } from "./sdlc-run-tools.js";
 import { getSessionByConv } from "./session-context.js";
 import { mintSessionToken } from "./session-tokens.js";
+import { failChatRun } from "./chat-run-record.js";
 import { runEncryptionScopeToken, runScopeOwner } from "./encryption-scope-token.js";
 import type { BrowserRun, RunSigned } from "./transit.js";
 import { runFiles } from "./run-files.js";
@@ -210,7 +211,7 @@ function normalizeRecordingRefs(value: unknown): RunRecordingRef[] | null {
     const fileName = typeof row["fileName"] === "string" ? row["fileName"].trim() : "";
     const mimeType = typeof row["mimeType"] === "string" ? row["mimeType"].trim().toLowerCase() : "";
     const fileSize = Number(row["fileSize"]);
-    const reject = (why: string) => log.warn(`[recordings] skipping ref ${attachmentId || "<no-id>"} (${fileName || "<no-name>"}): ${why}`);
+    const reject = (why: string) => log.warn(`[recordings] skipping ref ${attachmentId || "<no-id>"}: ${why}`);
     if (!attachmentId || !/^[A-Za-z0-9_-]{8,160}$/.test(attachmentId)) { reject("bad attachmentId"); continue; }
     if (!fileName || fileName.length > 255 || /[/\\]/.test(fileName)) { reject("bad fileName"); continue; }
     if (!mimeType.startsWith("video/")) { reject(`non-video mimeType "${mimeType}"`); continue; }
@@ -447,6 +448,11 @@ export interface StartRunInput {
   /** The desk canvas the run generates (`desk-canvas-<id>`): its row, which binds the canvas, is
    *  written before the run is dispatched. */
   canvasConversationId?: string | undefined;
+  /**
+   * The run's user started it with a message of their own, and the task has no one else's words in
+   * front of it. Set only where such a message comes in; its row keeps it (metadata.startedByPerson).
+   */
+  startedByPerson?: boolean | undefined;
 }
 
 export type StartRunResult =
@@ -454,6 +460,8 @@ export type StartRunResult =
   | { ok: false; status: number; code?: string; error: string };
 
 export interface PreparedRun {
+  /** Its row was already there, written by an earlier start of the same session. */
+  alreadyStarted?: boolean;
   sessionId: string;
   sessionToken: string;
   forwardBody: Record<string, unknown>;
@@ -481,6 +489,7 @@ export interface PreparedRun {
   canvasConversationId: string | undefined;
   /** The /command the task starts with, as the data plane read it from the text it filled. */
   command: string | undefined;
+  startedByPerson: boolean;
 }
 
 export type PrepareRunResult =
@@ -513,46 +522,52 @@ function runRow(prepared: PreparedRun, sessionId: string): RunRowInput {
     fastMode: prepared.effectiveFastMode,
     ...(prepared.workspaceId ? { workspaceId: prepared.workspaceId } : {}),
     ...(prepared.canvasConversationId ? { canvasConversationId: prepared.canvasConversationId } : {}),
+    startedByPerson: prepared.startedByPerson,
   };
 }
 
-export async function persistRunStart(prepared: PreparedRun, rowSessionId?: string): Promise<void> {
-  const sessionId = rowSessionId ?? prepared.sessionId;
-  const { body, conversationId, agentSlug, userId, orgId, task, defaultTriggerSource, eventType } = prepared;
-  const persistedByCaller = (body as { __persistedByCaller?: boolean }).__persistedByCaller;
-  const skipUserMessagePersist =
-    (body as { __skipUserMessagePersist?: boolean }).__skipUserMessagePersist === true;
-  if (conversationId && !persistedByCaller && !skipUserMessagePersist) {
-    try {
-      await chatMessageRepository.create({
-        conversationId,
-        agentSlug: agentSlug || "assistant",
-        userId,
-        role: "user",
-        content: task,
-        orgId,
-      });
-    } catch (msgErr) {
-      log.warn("[run] Failed to persist user message:", msgErr instanceof Error ? msgErr.message : msgErr);
-    }
-  }
-  if (
-    (conversationId || isScheduledOrAutomationEvent(eventType) || defaultTriggerSource === "api") &&
-    !persistedByCaller
-  ) {
-    agentRunRepository
-      .start(runRow(prepared, sessionId))
-      .catch((e) => log.warn("[run] AgentRun.start failed:", e instanceof Error ? e.message : e));
+/** The caller writes the run's row and closes it if the run doesn't start. */
+const persistedByCaller = (prepared: PreparedRun): boolean =>
+  (prepared.body as { __persistedByCaller?: boolean }).__persistedByCaller === true;
+
+/**
+ * Write the run's row, before it is dispatched: its token is taken only while it has one
+ * (lib/run-ended.ts). False when it can't be written; such a run must not be dispatched.
+ */
+export async function persistRunStart(prepared: PreparedRun): Promise<boolean> {
+  if (persistedByCaller(prepared) && !prepared.canvasConversationId) return true;
+  try {
+    const row = await agentRunRepository.start({ ...runRow(prepared, prepared.sessionId), restart: true });
+    prepared.alreadyStarted = "alreadyStarted" in row;
+    return true;
+  } catch (err) {
+    log.error(`[run] could not record run session=${prepared.sessionId}: ${errMsg(err)}`);
+    return false;
   }
 }
 
-async function persistDetachedRunStart(prepared: PreparedRun): Promise<void> {
-  const detachedPersistedByCaller = (prepared.body as { __persistedByCaller?: boolean })
-    .__persistedByCaller;
-  if (detachedPersistedByCaller) return;
-  await agentRunRepository
-    .start(runRow(prepared, prepared.sessionId))
-    .catch((e) => log.warn("[run] AgentRun.start failed (detached):", e instanceof Error ? e.message : e));
+/** Close the row of a run that was not dispatched, unless an earlier start wrote it. */
+export async function failRunStart(prepared: PreparedRun, error: unknown): Promise<void> {
+  if (!persistedByCaller(prepared) && !prepared.alreadyStarted) await failChatRun(prepared.sessionId, error);
+}
+
+/** The user's message of a dispatched run's turn, unless its caller writes it. */
+export async function persistUserMessage(prepared: PreparedRun): Promise<void> {
+  const { body, conversationId, agentSlug, userId, orgId, task } = prepared;
+  const skip = (body as { __skipUserMessagePersist?: boolean }).__skipUserMessagePersist === true;
+  if (!conversationId || skip || persistedByCaller(prepared)) return;
+  try {
+    await chatMessageRepository.create({
+      conversationId,
+      agentSlug: agentSlug || "assistant",
+      userId,
+      role: "user",
+      content: task,
+      orgId,
+    });
+  } catch (msgErr) {
+    log.warn("[run] Failed to persist user message:", msgErr instanceof Error ? msgErr.message : msgErr);
+  }
 }
 
 export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult> {
@@ -1258,7 +1273,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     try {
       // Uploads are converted here and kept at the data plane with the context files; claw
       // gets their names, and only images and videos as attachments (run-files.ts).
-      const run = await runFiles(attachments, contextFiles ?? [], (m) => log.info(`[run] ${m}`));
+      const run = await runFiles(attachments, contextFiles ?? [], (m) => log.info(`[run] ${m}`), resolved.userId);
       claimAttachments = run.forClaw;
       dataPlaneRun = await prepareDataPlaneRun({
         files: run.files,
@@ -1537,7 +1552,8 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       fastMode: effectiveFastMode,
       // /compact — every surface sends this, and dropping it here meant the
       // session was never actually compacted, only summarised.
-      ...((body as { compactBeforeRun?: unknown }).compactBeforeRun === true ? { compactBeforeRun: true } : {}),
+      // From a Spaces message, the command is the one signed beside it.
+      ...((body as { compactBeforeRun?: unknown }).compactBeforeRun === true || dataPlaneRun.taskMeta.command === "/compact" ? { compactBeforeRun: true } : {}),
       ...(resumedFromHandoff === true ? { resumedFromHandoff: true } : {}),
       ...(typeof optimizations === "string" && /^[a-z0-9_,+\-]{1,400}$/i.test(optimizations) ? { optimizations } : {}),
       // Plan/auto mode gate. This forwardBody is an explicit allowlist, so these
@@ -1596,6 +1612,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         workspaceId: runWorkspaceId ?? undefined,
         canvasConversationId: input.canvasConversationId,
         command: dataPlaneRun.taskMeta.command,
+        startedByPerson: input.startedByPerson === true,
       },
     };
   }
@@ -1667,31 +1684,22 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
 }
 
 async function startPrepared(prepared: PreparedRun): Promise<StartRunResult> {
-  // A desk canvas's run: its row binds the canvas (acl/policies/runtime.ts canvasRun), so it is
-  // written before the run can call back. No row, no run.
-  if (prepared.canvasConversationId) {
-    try {
-      await agentRunRepository.start(runRow(prepared, prepared.sessionId));
-    } catch (err) {
-      log.error(`[run] could not record desk canvas run session=${prepared.sessionId}: ${errMsg(err)}`);
-      return { ok: false, status: 503, error: "try again" };
-    }
+  // Before the run can call back: a desk canvas's row binds the canvas (acl/policies/runtime.ts canvasRun).
+  if (!(await persistRunStart(prepared))) return { ok: false, status: 503, error: "try again" };
+
+  let dispatched: Awaited<ReturnType<typeof dispatchRun>>;
+  try {
+    dispatched = await dispatchRun(prepared.forwardBody);
+  } catch (err) {
+    await failRunStart(prepared, err);
+    throw err;
   }
-
-  const dispatched = await dispatchRun(prepared.forwardBody, {
-    onEnqueued: async () => {
-      if (prepared.detached) await persistDetachedRunStart(prepared);
-      else await persistRunStart(prepared);
-    },
-  });
-
   if (!dispatched.success || !dispatched.sessionId) {
-    return {
-      ok: false,
-      status: dispatched.status,
-      error: dispatched.error ?? "Failed to reach agent service",
-    };
+    const error = dispatched.error ?? "Failed to reach agent service";
+    await failRunStart(prepared, error);
+    return { ok: false, status: dispatched.status, error };
   }
+  if (!prepared.detached) await persistUserMessage(prepared);
   return {
     ok: true,
     sessionId: dispatched.sessionId,

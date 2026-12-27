@@ -339,7 +339,8 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
         window.location.href = authUrl;
         return;
       }
-      await createConnection(userId, { mcpServerId, credentials });
+      if (!server) throw new Error("This connector isn't available any more. Reload the page.");
+      await createConnection(userId, { server, credentials });
       setShowAddConnection(false);
       setEditConnectionServerId(undefined);
       await loadConnections();

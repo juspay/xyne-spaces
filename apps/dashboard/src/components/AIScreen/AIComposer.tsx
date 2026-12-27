@@ -110,7 +110,7 @@ interface AIComposerProps {
    *  the previous agent's model list. */
   onAgentChange?: ((slug: string | null, context: ComposerContext) => void) | undefined;
   showAgentSelector?: boolean;
-  /** Seeds the extra context/toggles (web search, deep research, collections,
+  /** Seeds the extra context/toggles (web search, collections,
    *  etc.) — used for the landing → chat handoff so the chat composer starts
    *  with whatever the user selected on the landing page. */
   initialExtras?: ComposerContext | undefined;
@@ -130,7 +130,6 @@ interface AIComposerProps {
 
 interface XyneAIConfigResponse {
   webSearchAccessible: boolean;
-  deepResearchAccessible: boolean;
   v2Enabled?: boolean;
 }
 
@@ -202,7 +201,6 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
   const [fileScopes, setFileScopes] = useState(() => seed.fileScopes);
   const [folderScopes, setFolderScopes] = useState(() => seed.folderScopes);
   const [webSearchEnabled, setWebSearchEnabled] = useState(() => seed.webSearchEnabled);
-  const [deepResearchEnabled, setDeepResearchEnabled] = useState(() => seed.deepResearchEnabled);
   const [createCanvasEnabled, setCreateCanvasEnabled] = useState(() => seed.createCanvasEnabled);
   const [voiceMode, setVoiceMode] = useState(() => seed.voiceMode);
   const [voiceStudioMode, setVoiceStudioMode] = useState<string | null>(() => seed.voiceStudioMode);
@@ -303,7 +301,6 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
     staleTime: 5 * 60 * 1000,
   });
   const webSearchAccessible = configData?.webSearchAccessible ?? false;
-  const deepResearchAccessible = configData?.deepResearchAccessible ?? false;
   const modelPinProvider = agentModelsData?.pinProvider ?? 'litellm';
 
   const buildContext = useCallback(
@@ -324,7 +321,6 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
       folderScopes,
       research: null,
       webSearchEnabled: webSearchAccessible ? webSearchEnabled : false,
-      deepResearchEnabled: deepResearchAccessible ? deepResearchEnabled : false,
       createCanvasEnabled,
       voiceMode,
       voiceStudioMode,
@@ -346,7 +342,6 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
       fileScopes,
       folderScopes,
       webSearchEnabled,
-      deepResearchEnabled,
       createCanvasEnabled,
       voiceMode,
       voiceStudioMode,
@@ -357,7 +352,6 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
       effectiveThinkingLevel,
       effectiveFastMode,
       webSearchAccessible,
-      deepResearchAccessible,
     ],
   );
 
@@ -809,7 +803,6 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
             model: effectiveModel,
             thinkingLevel: effectiveThinkingLevel,
             webSearchEnabled: webSearchAccessible ? webSearchEnabled : false,
-            deepResearchEnabled: deepResearchAccessible ? deepResearchEnabled : false,
             createCanvasEnabled,
             attachmentsCount: attachments.length,
           }),
@@ -844,11 +837,6 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
           webSearchAccessible,
           onWebSearchToggle: () => {
             if (webSearchAccessible) setWebSearchEnabled(v => !v);
-          },
-          deepResearchEnabled: deepResearchAccessible && deepResearchEnabled,
-          deepResearchAccessible,
-          onDeepResearchToggle: () => {
-            if (deepResearchAccessible) setDeepResearchEnabled(v => !v);
           },
           ...(harnessAvailable && {
             extra: (

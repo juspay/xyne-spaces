@@ -89,7 +89,7 @@ export const McpSuggestNode: React.FC<{ node: FlowComponent; children?: React.Re
         openOAuthConsent(await startMcpOAuth(user.id, server.type));
         return;
       } else {
-        await createMcpConnection(user.id, server.id);
+        await createMcpConnection(user.id, server);
         refetch();
       }
     } catch (err) {

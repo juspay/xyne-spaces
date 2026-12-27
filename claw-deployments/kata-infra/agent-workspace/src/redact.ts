@@ -122,10 +122,12 @@ const PATTERNS: Array<{ re: RegExp; tag: string }> = [
 
   // ── JWT / auth headers ──────────────────────────────────────────────────────
   // JSON Web Tokens: header.payload.signature, each base64url. Common as
-  // Authorization bearer values, id_tokens, and in env dumps.
+  // Authorization bearer values, id_tokens, and in env dumps. Looked for once per run of its
+  // characters, from the run's start ($1 is what stands before the token), so the time grows
+  // with the text's length.
   {
-    re: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
-    tag: "[REDACTED_JWT]",
+    re: /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b)([A-Za-z0-9_-]*?)\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
+    tag: "$1[REDACTED_JWT]",
   },
   // Authorization header values: `Authorization: Bearer <token>` / `Basic <b64>`.
   // Redact the credential, keep the scheme word for readability.

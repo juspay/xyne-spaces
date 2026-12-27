@@ -697,6 +697,7 @@ export async function spacesFetch(
 export async function spacesFetchBuffer(
   path: string,
   auth?: SpacesAuthContext,
+  maxBytes = MAX_DOWNLOAD_BYTES,
 ): Promise<{ buffer: Buffer; contentType: string }> {
   const baseUrl = resolveBaseUrl(auth?.baseUrl);
   if (!baseUrl) throw new Error("Spaces base URL not configured");
@@ -714,7 +715,7 @@ export async function spacesFetchBuffer(
       ? { ...door.headers, [CLAW_DOOR_HEADER]: sealed?.door ?? "" }
       : auth?.serviceSigner ? { ...resolved.headers, ...auth.serviceSigner("GET", new URL(url).pathname) } : resolved.headers,
     signal: AbortSignal.timeout(30_000),
-  }, { origins: [baseUrl], maxResponseBytes: MAX_DOWNLOAD_BYTES });
+  }, { origins: [baseUrl], maxResponseBytes: maxBytes });
 
   if (!response.ok) {
     const text = (await response.text().catch(() => "")).slice(0, 300);

@@ -112,7 +112,6 @@ export interface ClawRunRequest {
   }>;
   messageAttachmentIds?: string[];
   webSearchEnabled: boolean;
-  deepResearchEnabled: boolean;
   /** Single search + single answer pass instead of the full agentic tool
    *  loop — see xyne-claw-auth's run-stream.ts POST / instant branch. */
   instant?: boolean;
@@ -634,13 +633,6 @@ function buildAdditionalInstructions(req: ClawRunRequest): UnreadableText | unde
         `Use it when the user asks about recent events, current data, or any topic requiring up-to-date information beyond your training data.`
     );
   }
-  if (req.deepResearchEnabled) {
-    parts.push(
-      `The user has enabled deep research. You have access to the deep-research tool for comprehensive multi-step research. ` +
-        `Use it for complex research questions that require thorough investigation, multiple sources, and a detailed report. ` +
-        `This tool takes 1-10 minutes to complete and generates a comprehensive report.`
-    );
-  }
   if (req.dashboardContext) {
     parts.push(req.dashboardContext);
   }
@@ -767,7 +759,6 @@ export async function runClawAgentStream(
       attachments: normalizedAttachments,
     }),
     ...(request.webSearchEnabled && { webSearchEnabled: true }),
-    ...(request.deepResearchEnabled && { deepResearchEnabled: true }),
     ...(request.instant && { instant: true }),
     ...(request.researchContext && { researchContext: request.researchContext }),
     ...(request.thinkingLevel && { thinkingLevel: request.thinkingLevel }),
@@ -782,10 +773,8 @@ export async function runClawAgentStream(
     ...(request.openItems !== undefined && { openItems: request.openItems }),
     agentConfig: {
       webSearchEnabled: String(request.webSearchEnabled),
-      deepResearchEnabled: String(request.deepResearchEnabled),
       ...(request.answerScope && { answerScope: request.answerScope }),
       ...(request.answerContext && { answerContext: request.answerContext }),
-      ...(config.xyneAiExtended.url && { XYNE_AI_EXTENDED_URL: config.xyneAiExtended.url }),
       ...(request.conversationId && { SPACES_CONVERSATION_ID: request.conversationId }),
       ...(request.canvasId && { SPACES_CANVAS_ID: request.canvasId }),
     },
@@ -1950,6 +1939,8 @@ export interface ClawDesignShareInput {
   attachmentId: string;
   conversationId: string;
   title?: string;
+  /** Left out: a live link keeps its end date, a new one gets claw-auth's default. */
+  expiresInDays?: 1 | 7 | 30 | 90;
 }
 
 export async function publishClawDesignShare(
@@ -1959,7 +1950,7 @@ export async function publishClawDesignShare(
   return clawProjectRequest(
     req,
     DESIGN_SHARES_PATH,
-    { method: 'POST', body: { ...input, expiresInDays: null } },
+    { method: 'POST', body: { ...input } },
     'Failed to publish design'
   );
 }

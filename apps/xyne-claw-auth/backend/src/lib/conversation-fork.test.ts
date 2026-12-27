@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../config.js", () => ({ CONFIG: { spacesAppUrl: "https://example.org/" } }));
-vi.mock("../routes/lib/branching.js", () => ({ cloneBranchSession: vi.fn() }));
+vi.mock("./run-control.js", () => ({ cloneSession: vi.fn() }));
 
 const { applyConversationFork, forkMessage, parseForkRequest, FORK_SUMMARY_MAX_CHARS } = await import("./conversation-fork.js");
 
-const source = { conversationId: "conv-src", channelId: "ch-src", agentSlug: "architect", userId: "u1" };
+const source = { conversationId: "conv-src", channelId: "ch-src", agent: { id: "a1", orgId: "o1", slug: "architect" }, userId: "u1" };
 
 function deps(opts: { posted?: { conversationId?: string }; postError?: Error; clone?: { success: boolean; targetExisted?: boolean } } = {}) {
   const post = vi.fn(async () => {
@@ -37,16 +37,19 @@ describe("forkMessage", () => {
 describe("applyConversationFork", () => {
   it("starts a thread in a channel and copies the session into it", async () => {
     const d = deps({ posted: { conversationId: "conv-new" } });
-    const result = await applyConversationFork({ channelId: "ch-dst", summary: "what I know" }, { ...source, forkSignature: "d.p.s" }, d);
+    const result = await applyConversationFork({ channelId: "ch-dst", summary: "what I know" }, { ...source, deviceSignature: "d.p.s" }, d);
     expect(d.post).toHaveBeenCalledWith({
       channelId: "ch-dst",
       markdownText: expect.stringContaining("https://example.org/chat/dir/ch-src/conv-src"),
     });
     expect(d.clone).toHaveBeenCalledWith({
-      sourceConversationId: "conv-src_architect",
-      targetConversationId: "conv-new_architect",
-      branchMode: "full",
-      forkSignature: "d.p.s",
+      agent: source.agent,
+      userId: "u1",
+      conversationId: "conv-src",
+      source: "conv-src",
+      target: "conv-new",
+      fork: {},
+      deviceSignature: "d.p.s",
     });
     expect(result).toMatchObject({
       ok: true,

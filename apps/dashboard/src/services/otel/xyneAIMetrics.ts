@@ -31,7 +31,6 @@ let _webSearchToolUsedTotal: Counter | null = null;
 let _webSearchEnabledTotal: Counter | null = null;
 let _askAICitationsGeneratedTotal: Counter | null = null;
 let _askAICitationClickedTotal: Counter | null = null;
-let _askAIDeepResearchEnabledTotal: Counter | null = null;
 let _askAICanvasModeEnabledTotal: Counter | null = null;
 let _askAIAttachmentsAddedTotal: Counter | null = null;
 
@@ -163,24 +162,6 @@ export function trackCitationClicked(citationType: string): void {
 }
 
 /**
- * Counter: Total number of Ask AI queries submitted with deep research enabled
- */
-export const askAIDeepResearchEnabledTotal: Counter = new Proxy({} as Counter, {
-  get(_target, prop) {
-    if (!_askAIDeepResearchEnabledTotal) {
-      _askAIDeepResearchEnabledTotal = getMeter().createCounter(
-        'ask_ai_deep_research_enabled_total',
-        {
-          description: 'Total number of Ask AI queries submitted with deep research enabled',
-          unit: '1',
-        },
-      );
-    }
-    return _askAIDeepResearchEnabledTotal[prop as keyof Counter];
-  },
-});
-
-/**
  * Counter: Total number of Ask AI queries submitted with canvas mode enabled
  */
 export const askAICanvasModeEnabledTotal: Counter = new Proxy({} as Counter, {
@@ -209,15 +190,6 @@ export const askAIAttachmentsAddedTotal: Counter = new Proxy({} as Counter, {
     return _askAIAttachmentsAddedTotal[prop as keyof Counter];
   },
 });
-
-/**
- * Track when an Ask AI query is submitted with deep research enabled
- */
-export function trackDeepResearchQuery(): void {
-  safeRecordMetric(() => {
-    askAIDeepResearchEnabledTotal.add(1);
-  });
-}
 
 /**
  * Track when an Ask AI query is submitted with canvas mode enabled

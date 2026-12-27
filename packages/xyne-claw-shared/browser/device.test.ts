@@ -3,6 +3,8 @@ import {
   argsHash,
   boundChallenge,
   canonicalJson,
+  credentialPlace,
+  CredentialPlaceError,
   deviceClient,
   deviceCode,
   isDeviceKey,
@@ -13,6 +15,7 @@ import {
   sealConnectorFields,
   sealTask,
   sealText,
+  sealTypedKey,
   sha256Hex,
   taskAad,
   textActivateSignature,
@@ -80,13 +83,54 @@ describe("sealed box", () => {
 });
 
 describe("sealConnectorFields", () => {
-  it("seals the typed fields for the row and server the intake names", async () => {
+  it("seals the typed fields for the row and server on screen", async () => {
     const recipient = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"])) as CryptoKeyPair;
     const point = new Uint8Array(await crypto.subtle.exportKey("raw", recipient.publicKey));
-    const box = await sealConnectorFields({ keyId: "k1", publicKey: b64url(point), org: "o", user: "u", path: "creds/mcp/user/s", kind: "mcp:asana" }, { token: "typed" });
+    const box = await sealConnectorFields({ keyId: "k1", publicKey: b64url(point), org: "o", user: "u", path: "creds/mcp/user/s", kind: "mcp:asana" }, credentialPlace.userConnector({ id: "s", type: "asana" }), { token: "typed" });
     const key = await openingKey(recipient.privateKey, point, unb64url(box.epk), "claw-credential/v1");
     const text = new TextDecoder().decode(await aesOpen(key, "claw-credential/v1|k1|o|u||creds/mcp/user/s|mcp:asana", unb64url(box.sealed)));
     expect(JSON.parse(text)).toEqual({ fields: { token: "typed" } });
+  });
+});
+
+// The same places as claw-auth's provider-credential-scope.ts and mcp-credential-vault.ts.
+describe("credentialPlace", () => {
+  const server = { id: "srv", type: "asana" };
+
+  it("names each credential a person can save", () => {
+    expect(credentialPlace.userKey("claude")).toEqual({ path: "creds/user/claude", kind: "claude" });
+    expect(credentialPlace.userKey("claude", "api_key").kind).toBe("claude");
+    expect(credentialPlace.userKey("codex", "oauth_token")).toEqual({ path: "creds/user/codex", kind: "codex-oauth" });
+    expect(credentialPlace.agentKey("agent-5", "claude", "oauth_token")).toEqual({ path: "creds/agent/claude", kind: "claude-oauth", agent: "agent-5", owner: "agent" });
+    expect(credentialPlace.userConnector(server)).toEqual({ path: "creds/mcp/user/srv", kind: "mcp:asana" });
+    expect(credentialPlace.agentConnector("agent-5", server, "prod")).toEqual({ path: "creds/mcp/agent/srv/prod", kind: "mcp:asana", agent: "agent-5", owner: "agent" });
+    expect(credentialPlace.subagentConnector("def-1", server, "prod")).toEqual({ path: "creds/mcp/subagent/srv/prod", kind: "mcp:asana", agent: "def-1", owner: "subagent" });
+    expect(credentialPlace.orgConnector(server)).toEqual({ path: "creds/mcp/global/srv", kind: "mcp:asana", owner: "org" });
+  });
+
+  it("seals only for the credential on screen", async () => {
+    const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"])) as CryptoKeyPair;
+    const publicKey = b64url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)));
+    const place = credentialPlace.agentConnector("agent-5", server, "prod");
+    const intake = { keyId: "k1", publicKey, org: "o", user: "agent", agent: "agent-5", path: place.path, kind: place.kind };
+    await expect(sealConnectorFields(intake, place, { token: "typed" })).resolves.toHaveProperty("sealed");
+    for (const other of [
+      { path: "creds/mcp/user/srv" },
+      { path: "creds/mcp/agent/srv/default" },
+      { path: "creds/mcp/agent/other/prod" },
+      { kind: "mcp:github" },
+      { agent: "agent-6" },
+      { agent: undefined },
+      { user: "subagent" },
+    ]) {
+      await expect(sealConnectorFields({ ...intake, ...other }, place, { token: "typed" })).rejects.toThrow(CredentialPlaceError);
+    }
+    const mine = { keyId: "k1", publicKey, org: "o", user: "u", path: "creds/user/claude", kind: "claude" };
+    const typed = { value: "typed" };
+    await expect(sealTypedKey(mine, credentialPlace.userKey("claude"), typed)).resolves.toHaveProperty("sealed");
+    for (const other of [{ agent: "agent-5" }, { path: "creds/user/codex" }, { kind: "claude-oauth" }]) {
+      await expect(sealTypedKey({ ...mine, ...other }, credentialPlace.userKey("claude"), typed)).rejects.toThrow(/nothing was saved/);
+    }
   });
 });
 
@@ -148,6 +192,9 @@ describe("boundChallenge", () => {
     const delegation = await sha256Hex(canonicalJson({ until: 1800000000, agent: "agent-1", job: "job-1", label: "Daily digest", task: await sha256Hex("digest") }));
     expect(delegation).toBe("d01e62327ba6c5bd3d2114cd9e881a37b4097b7c64a3590272584dea945f0d96");
     expect(await boundChallenge("delegate", [delegation], "nonce-9")).toBe("xSfA8NBy9I--44byGP5l4s6k_wV39kE0rwS1jblKyMU");
+    const share = await sha256Hex(canonicalJson({ to: "creds/shared/sh-1", from: "creds/agent/claude", fromAgent: "agent-5" }));
+    expect(share).toBe("fad64a3717939dee21dfdafd32d7bd034e51f4dccd93e35c622103044ccee84e");
+    expect(await boundChallenge("share", [share], "nonce-10")).toBe("FCJV9EP1LO4lavR_nPesfLiKAXbNJJBPtTNlm5YjY8k");
   });
 });
 

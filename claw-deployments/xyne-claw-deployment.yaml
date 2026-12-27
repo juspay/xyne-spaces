@@ -52,8 +52,6 @@ spec:
       - name: xyne-claw
         image: asia.gcr.io/xyne-spaces/xyne-claw:6cf7403b55
         imagePullPolicy: IfNotPresent
-        securityContext:
-          privileged: true
         ports:
         - containerPort: 80
           protocol: TCP

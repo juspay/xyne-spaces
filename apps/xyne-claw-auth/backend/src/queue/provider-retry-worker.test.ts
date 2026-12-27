@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   findBySlug: vi.fn(),
   getAgentBotAuth: vi.fn(),
   spacesBot: vi.fn(),
+  answersAsBefore: vi.fn(async () => {}),
 }));
 
 vi.mock("bullmq", () => ({
@@ -38,6 +39,7 @@ vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.
 vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: mocks.getAgentBotAuth, spacesBotUrl: vi.fn() }));
 vi.mock("../surfaces/spaces/client.js", () => ({ spacesBot: mocks.spacesBot }));
 vi.mock("../lib/card-signing.js", () => ({ sealCard: (flow: unknown) => flow }));
+vi.mock("../lib/session-context.js", () => ({ answersAsBefore: mocks.answersAsBefore }));
 vi.mock("../lib/run-control.js", () => ({ runFor: mocks.runFor }));
 vi.mock("../lib/service-assertion.js", () => ({ serviceAuthHeaders: () => ({}) }));
 vi.mock("../acl/identity.js", () => ({
@@ -204,4 +206,19 @@ describe("the retry card", () => {
     expect(mocks.spacesBot).toHaveBeenCalledWith("chat/updateMessage", expect.anything(), { clawAgentId: "agent-1", workspaceId: "ws-1" });
     expect(seen).toEqual([expect.objectContaining({ userId: "claw-user-1" }), expect.objectContaining({ userId: "claw-user-1" }), expect.objectContaining({ userId: "claw-user-1" })]);
   });
+});
+
+it("a message that is in the conversation already isn't stored again", async () => {
+  mocks.runFor.mockReset().mockResolvedValue({ ok: true, sessionId: "s" });
+  await rerun({ ...redispatch, alreadyPersisted: true }, undefined);
+  await rerun(redispatch, undefined);
+  expect(mocks.runFor.mock.calls.map(([body]) => (body as Record<string, unknown>)["__skipUserMessagePersist"])).toEqual([true, undefined]);
+});
+
+it("a retry that started answers as the run before it did", async () => {
+  mocks.runFor.mockReset().mockResolvedValueOnce({ ok: false, status: 503, error: "busy" }).mockResolvedValue({ ok: true, sessionId: "s" });
+  await rerun({ ...redispatch, responseMode: "conversation" });
+  expect(mocks.answersAsBefore).not.toHaveBeenCalled();
+  await rerun({ ...redispatch, responseMode: "conversation" });
+  expect(mocks.answersAsBefore).toHaveBeenCalledExactlyOnceWith("s", { agentSlug: "a", responseMode: "conversation" });
 });

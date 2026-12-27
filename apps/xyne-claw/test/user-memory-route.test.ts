@@ -95,7 +95,7 @@ describe("POST /internal/user-memory/distill", () => {
     });
   });
 
-  const PAYLOAD = (text: string): UserMemoryCandidatePayload => ({ text, subsystem: "preferences", signalScore: 0.8, groundedOnIds: ["r1"] });
+  const PAYLOAD = (text: string): UserMemoryCandidatePayload => ({ text, subsystem: "preferences", signalScore: 0.8, groundedOnIds: ["r1"], ownWords: true });
   const cand = (text: string) => ({ text, subsystem: "preferences", signalScore: 0.9, groundedOnIds: ["r1"], verdict: "kept" as const });
   const ex = (purpose: string): ClassifierExchange => ({
     purpose, backend: "jev", ms: 7, ok: true, state: `state ${purpose}`, questionSpec: { q: purpose }, answers: { a: purpose }, at: "2026-01-01T00:00:00Z",

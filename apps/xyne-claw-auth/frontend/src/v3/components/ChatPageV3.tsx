@@ -57,6 +57,7 @@ import {
   approveChatAction,
   uploadChatAttachments,
   chatAttachmentDownloadUrl,
+  getDesignArtifactShare,
   publishDesignArtifact,
   revokeDesignArtifactShare,
   type AttachedContextRef,
@@ -4556,28 +4557,30 @@ function DesignPreviewPanel({
     ? new URL(shareRecord.sharePath, window.location.origin).toString()
     : "";
 
+  const publishShare = async (input: Parameters<typeof publishDesignArtifact>[0]) => {
+    setShareBusy(true);
+    setShareError(null);
+    try {
+      setShareRecord(await publishDesignArtifact(input));
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : "Unable to publish this design");
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
   const openShare = async () => {
     if (source?.kind !== "attachment" || !conversationId || manualEdits.length > 0) {
       await shareFile();
       return;
     }
     setShareOpen(true);
-    setShareBusy(true);
-    setShareError(null);
     setShareCopied(false);
-    try {
-      const record = await publishDesignArtifact({
-        attachmentId: source.attachment.id,
-        conversationId,
-        title: fileName.replace(/\.html?$/i, ""),
-        expiresInDays: null,
-      });
-      setShareRecord(record);
-    } catch (err) {
-      setShareError(err instanceof Error ? err.message : "Unable to publish this design");
-    } finally {
-      setShareBusy(false);
-    }
+    await publishShare({
+      attachmentId: source.attachment.id,
+      conversationId,
+      title: fileName.replace(/\.html?$/i, ""),
+    });
   };
 
   const copyShareLink = async () => {
@@ -4965,7 +4968,7 @@ function DesignPreviewPanel({
         open={shareOpen}
         onOpenChange={setShareOpen}
         title="Share design"
-        description="Anyone with this unlisted link can view the published artifact."
+        description="Members of your organization can view the published artifact with this link, signed in."
         maxWidth={520}
         footer={shareRecord ? (
           <>
@@ -5007,7 +5010,7 @@ function DesignPreviewPanel({
             <div className="flex items-center gap-2 rounded-lg border border-xyne-border bg-xyne-surface-subtle p-2">
               <input
                 readOnly
-                aria-label="Public design link"
+                aria-label="Design link"
                 value={shareUrl}
                 onFocus={(event) => event.currentTarget.select()}
                 className="min-w-0 flex-1 bg-transparent px-1 font-mono text-[11px] text-xyne-fg-secondary outline-none"
@@ -5020,6 +5023,34 @@ function DesignPreviewPanel({
                 {shareCopied ? <CheckIcon size={13} /> : <CopySimpleIcon size={13} />}
                 {shareCopied ? "Copied" : "Copy"}
               </button>
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-xyne-fg-muted">
+              <span>
+                {shareRecord.expiresAt
+                  ? `Ends ${new Date(shareRecord.expiresAt).toLocaleDateString(undefined, { dateStyle: "medium" })}`
+                  : "No end date"}
+              </span>
+              <select
+                value=""
+                disabled={shareBusy}
+                aria-label="Change end date"
+                onChange={(event) => {
+                  const expiresInDays = ([1, 7, 30, 90] as const).find((days) => days === Number(event.target.value));
+                  if (!expiresInDays) return;
+                  // The version published last, which may be newer than the one shown here.
+                  void getDesignArtifactShare(shareRecord.conversationId).catch(() => null).then((current) => {
+                    const { attachmentId, conversationId, title } = current ?? shareRecord;
+                    return publishShare({ attachmentId, conversationId, title, expiresInDays });
+                  });
+                }}
+                className="h-7 rounded-md border border-xyne-border bg-xyne-surface px-1.5 text-xyne-fg-primary disabled:opacity-40"
+              >
+                <option value="">Change</option>
+                <option value="1">In 1 day</option>
+                <option value="7">In 7 days</option>
+                <option value="30">In 30 days</option>
+                <option value="90">In 90 days</option>
+              </select>
             </div>
             <div className="flex items-center justify-between text-[11px] text-xyne-fg-muted">
               <span>Published version updates when you share this design again.</span>

@@ -37,6 +37,7 @@ export async function dispatchOrQueueChannelRun(input: ChannelRunInput): Promise
       responseMode: "conversation",
       dispatchPayload: run.body,
       sessionContext: run.sessionContext as unknown as Record<string, unknown>,
+      ...(input.startedByPerson ? { startedByPerson: true } : {}),
     },
     place: "chat",
     ...(input.explicitQueueOnly ? { explicitQueueOnly: true } : {}),

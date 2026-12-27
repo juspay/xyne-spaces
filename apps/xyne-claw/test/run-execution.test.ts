@@ -21,16 +21,17 @@ describe("run-execution module surface", () => {
   });
 
   it("ensureActiveRun registers once and finishActiveRun clears it", async () => {
-    const { ensureActiveRun, finishActiveRun, getActiveSessionIds } = await import("../src/routes/run.js");
+    const { ensureActiveRun, finishActiveRun, getActiveRunCount } = await import("../src/routes/run.js");
     const sessionId = `run-execution-test-${Date.now()}`;
+    const before = getActiveRunCount();
     const first = ensureActiveRun(sessionId, { userId: " u1 ", agentSlug: "tester" });
     const second = ensureActiveRun(sessionId, { userId: "other" });
     expect(second).toBe(first);
     expect(first.userId).toBe("u1");
     expect(first.agentSlug).toBe("tester");
-    expect(getActiveSessionIds()).toContain(sessionId);
+    expect(getActiveRunCount()).toBe(before + 1);
     finishActiveRun(sessionId, first);
-    expect(getActiveSessionIds()).not.toContain(sessionId);
+    expect(getActiveRunCount()).toBe(before);
   });
 
   it("startRunQueueWorker returns null when REDIS_HOST is unset", async () => {

@@ -7,7 +7,7 @@ export const deliverFiles: ToolDefinition = {
   name: "Deliver Files",
   description:
     "LOCAL-HARNESS delivery: send finished files from the LOCAL working directory to the user " +
-    "(workspace-relative paths). They appear in the workspace panel, and /design and /dashboard also get a " +
+    "(workspace-relative paths). They appear in the workspace panel, and /design also gets a " +
     "live share link.\n\n" +
     "Pick the right delivery tool — all three send a file, from different places:\n" +
     "- `deliver-files` (this one) — files on the USER'S machine, desktop app only.\n" +

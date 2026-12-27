@@ -246,20 +246,13 @@ export function currentTranscript(dir: string): Promise<string | undefined> {
   return newest(dir, SEALED_SESSION_EXT);
 }
 
-/** True when `dir` holds a sealed transcript. */
-export async function hasSealedSession(dir: string): Promise<boolean> {
-  return (await newest(dir, SEALED_SESSION_EXT)) !== undefined;
-}
-
-export type SealedBranchMode = "lastUser" | "beforeLastUser";
-
 /**
- * Branch the newest sealed transcript in `sourceDir` into `targetDir` without opening it:
- * lines are picked along the parent chain using their shape only, so the branch carries
+ * Branch the newest sealed transcript in `sourceDir` into `targetDir`, up to the entry before its
+ * last user message, without opening it: lines are picked along the parent chain using their shape only, so the branch carries
  * the same sealed entries (same conversation scope). Labels are dropped (UI-only).
  * Returns the new file, or null when there is nothing to branch from.
  */
-export async function branchSealedSession(sourceDir: string, targetDir: string, mode: SealedBranchMode): Promise<string | null> {
+export async function branchSealedSession(sourceDir: string, targetDir: string): Promise<string | null> {
   const source = await newest(sourceDir, SEALED_SESSION_EXT);
   if (!source) return null;
   const lines = await readSealedLines(source);
@@ -271,7 +264,7 @@ export async function branchSealedSession(sourceDir: string, targetDir: string, 
   for (let i = body.length - 1; i >= 0; i--) {
     const meta = body[i]!.meta;
     if (meta.t === "message" && meta.r === "user") {
-      from = mode === "beforeLastUser" ? (body[i - 1]?.meta.i ?? null) : meta.i;
+      from = body[i - 1]?.meta.i ?? null;
       break;
     }
   }

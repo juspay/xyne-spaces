@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * the testkit): "helper" is anyone's in org 1.
  */
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, clones: [] as unknown[] }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, clones: [] as unknown[], cloneError: "stop here", pastSdlc: false }));
 
 vi.hoisted(async () => {
   const { randomBytes: bytes } = await import("node:crypto");
@@ -28,14 +28,14 @@ vi.mock("../acl/policies/agent.js", async (importOriginal) => {
   const seen = async (p: { orgId?: string }, slug: string) => (await helper(p, slug)) && { ok: true as const, value: { id: "ag-1", slug, orgId: "org-1", config: {} } };
   return { ...orig, see: helper, seen, invoke };
 });
-// A fork's session clone: recorded, and refused so the handler stops there.
-vi.mock("./lib/branching.js", async (importOriginal) => ({
+// A session's clone: recorded, and refused so the handler stops there.
+vi.mock("../lib/run-control.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  cloneBranchSession: vi.fn(async (args: unknown) => (state.clones.push(args), { success: false, error: "stop here" })),
+  cloneSession: vi.fn(async (args: unknown) => (state.clones.push(args), { success: false, error: state.cloneError })),
 }));
 // The new-chat handler stops right after it claims the id it minted.
 vi.mock("../lib/sdlc-repository-context.js", () => ({
-  resolveSdlcRepositoryForUser: vi.fn(async () => ({ ok: false, status: 418, error: "stop here" })),
+  resolveSdlcRepositoryForUser: vi.fn(async () => (state.pastSdlc ? { ok: true } : { ok: false, status: 418, error: "stop here" })),
 }));
 vi.mock("../db.js", async () => {
   const { memoryDb } = await import("../acl/memory-db.testkit.js");
@@ -54,7 +54,7 @@ const user = (userId: string, orgId = "org-1"): Principal => ({ kind: "user", us
 const A = user("user-a");
 const B = user("user-b");
 
-async function call(p: Principal, method: string, url: string, body: Record<string, unknown> = {}): Promise<{ status: number; body: Record<string, unknown> }> {
+async function call(p: Principal, method: string, url: string, body: Record<string, unknown> = {}, headers: Record<string, string> = {}): Promise<{ status: number; body: Record<string, unknown> }> {
   const send = () => new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
     let statusCode = 200;
     const parsed = new URL(url, "http://test");
@@ -63,7 +63,7 @@ async function call(p: Principal, method: string, url: string, body: Record<stri
       url,
       originalUrl: url,
       path: parsed.pathname,
-      headers: p.kind === "service" ? {} : { "x-user-id": p.userId, "x-org-id": p.orgId },
+      headers: p.kind === "service" ? {} : { "x-user-id": p.userId, "x-org-id": p.orgId, ...headers },
       body,
       query: Object.fromEntries(parsed.searchParams),
     } as unknown as Request;
@@ -72,6 +72,8 @@ async function call(p: Principal, method: string, url: string, body: Record<stri
       locals: {},
       status(code: number) { statusCode = code; return this; },
       setHeader() { return this; },
+      writeHead(code: number) { statusCode = code; return this; },
+      write(frame: string) { const [, event, data] = /^event: (.+)\ndata: (.+)\n\n$/.exec(frame)!; resolve({ status: statusCode, body: { event, data: JSON.parse(data!) } }); return true; },
       json(payload: Record<string, unknown>) { resolve({ status: statusCode, body: payload }); return this; },
       end() { resolve({ status: statusCode, body: {} }); return this; },
     } as unknown as Response;
@@ -144,6 +146,38 @@ describe("a new chat", () => {
   });
 });
 
+describe("answering again from an earlier message", () => {
+  const turn = { conversationId: "chat-a", isRegenerate: true, parentUserMessageId: "m-1", sealedTask: { keyId: "k1", epk: "ZXBr", sealed: "Ym94" } };
+
+  it("copies the session with the turn's signature, and ends as a run refused for want of approval when the copy is", async () => {
+    state.clones = [];
+    Object.assign(state, { pastSdlc: true, cloneError: "approval-required" });
+    try {
+      const res = await call(A, "POST", "/helper/chat", turn, { "x-claw-device-signature": "dev_1.cGF5bG9hZA.c2ln" });
+      const placeholder = state.tables["ChatMessage"]!.find((m) => m["role"] === "assistant")!;
+      expect(state.clones).toEqual([{
+        agent: { id: "ag-1", orgId: "org-1", slug: "helper" }, userId: "user-a", conversationId: "chat-a",
+        source: "chat-a", target: `chat-a__branch__${String(placeholder["id"])}`, deviceSignature: "dev_1.cGF5bG9hZA.c2ln",
+      }]);
+      expect(res).toMatchObject({ status: 200, body: { event: "done", data: { status: "failed", errorCode: "approval-required", parentId: "m-1" } } });
+      expect(placeholder).toMatchObject({ status: "failed" });
+      expect(state.tables["AgentRun"]).toMatchObject([{ status: "failed" }]);
+    } finally {
+      Object.assign(state, { pastSdlc: false, cloneError: "stop here" });
+    }
+  });
+
+  it("answers any other failed copy with an error, and closes the turn's run", async () => {
+    state.pastSdlc = true;
+    try {
+      expect(await call(A, "POST", "/helper/chat", turn)).toEqual({ status: 500, body: { success: false, error: "stop here" } });
+      expect(state.tables["AgentRun"]).toMatchObject([{ status: "failed" }]);
+    } finally {
+      state.pastSdlc = false;
+    }
+  });
+});
+
 describe("forking a conversation", () => {
   it("runs the agent the guard loaded for the caller (any of their ids), not a lookup by one id", async () => {
     // No Agent rows: a lookup by the requester's one id finds nothing; the guard's row is used.
@@ -151,6 +185,16 @@ describe("forking a conversation", () => {
     state.clones = [];
     const res = await call(A, "POST", "/helper/chat/chat-a/fork", { targetConversationId: "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e07", deviceSignature: "sig" });
     expect(res).toEqual({ status: 502, body: { success: false, error: "stop here" } });
-    expect(state.clones).toEqual([expect.objectContaining({ targetConversationId: expect.stringContaining("chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e07") })]);
+    expect(state.clones).toEqual([expect.objectContaining({
+      agent: { id: "ag-1", orgId: "org-1", slug: "helper" }, conversationId: "chat-a", source: "chat-a",
+      target: "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e07", fork: { refs: [] }, deviceSignature: "sig",
+    })]);
+  });
+
+  it("answers a fork the person's device didn't approve with the code its page knows", async () => {
+    state.cloneError = "approval-required";
+    const res = await call(A, "POST", "/helper/chat/chat-a/fork", { targetConversationId: "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e08" });
+    state.cloneError = "stop here";
+    expect(res).toMatchObject({ status: 403, body: { code: "device-signature-required" } });
   });
 });
