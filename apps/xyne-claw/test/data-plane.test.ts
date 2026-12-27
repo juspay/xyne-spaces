@@ -86,7 +86,7 @@ beforeAll(async () => {
     if (req.url === "/v1/sandbox/file") return json(200, { inline: { ref: "r_file", marker: "⟦ref:r_file⟧", facts: { chars: body.length, tokens: 1, empty: false } }, chars: body.length });
     if (req.url === "/v1/runs/end") return json(200, { ok: true });
     if (req.url === "/v1/runs/release") return releaseReply();
-    if (req.url === "/v1/decide") return json(200, { answers: { multiStep: { type: "noul", noul: 0.91 }, pii: { type: "noul", noul: body.includes("salary") ? 0.97 : 0.02 } } });
+    if (req.url === "/v1/decide") return json(200, { answers: { ...Object.fromEntries(Object.keys(JSON.parse(body).request?.questions ?? {}).map((q) => [q, { type: "noul", noul: 0.02 }])), multiStep: { type: "noul", noul: 0.91 }, pii: { type: "noul", noul: body.includes("salary") ? 0.97 : 0.02 } } });
     if (req.url === "/v1/refs/seal") {
       const items = (JSON.parse(body).items as Array<{ text: string }>).map((it, i) => {
         const ref = `r_${String(i).padStart(24, "e")}`;
