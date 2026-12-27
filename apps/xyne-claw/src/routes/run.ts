@@ -3038,7 +3038,7 @@ async function processBoundTask(
     if (structuredOutputActive && outputFormat) {
       const submitResult = buildSubmitResultTool(outputFormat, structuredOutputRef);
       allTools.push(submitResult);
-      if (outputFormat.type === "markdown") sealArgsFor(submitResult.name, submitResult.parameters, { reply: true });
+      sealArgsFor(submitResult.name, submitResult.parameters, { reply: true });
       log(
         "outputFormat enabled — injected submit-result tool (JSON schema-constrained final answer)",
       );
@@ -4445,7 +4445,7 @@ async function processBoundTask(
     // Structured output: the answer is the captured payload as text.
     //   - markdown      → the agent's markdown string, posted as-is.
     //   - json+template → the template rendered to markdown.
-    //   - json          → pretty-printed JSON (no template).
+    //   - json          → pretty-printed JSON (no template); a single string as it is.
     let answerFromJson = false;
     if (
       structuredOutputActive &&
@@ -4470,7 +4470,7 @@ async function processBoundTask(
             );
           }
         } else {
-          finalResultText = JSON.stringify(v, null, 2);
+          finalResultText = typeof v === "string" ? v : JSON.stringify(v, null, 2);
         }
       }
     }
