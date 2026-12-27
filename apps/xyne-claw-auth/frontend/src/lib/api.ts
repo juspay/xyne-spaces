@@ -5945,14 +5945,14 @@ export async function getDigitalTwinCluster(
 export async function approveDigitalTwinCluster(
   userId: string,
   subsystem: string,
-  candidateIds?: string[],
+  candidateIds: string[],
 ): Promise<{ processing?: boolean; count?: number }> {
   const data = await request<{ success: boolean; data: { processing?: boolean; count?: number } }>(
     `${AUTH_API_URL}/api/v1/digital-twin/clusters/${encodeURIComponent(subsystem)}/approve`,
     {
       method: "POST",
       headers: { "x-user-id": userId, "Content-Type": "application/json" },
-      body: JSON.stringify(candidateIds ? { candidateIds } : {}),
+      body: JSON.stringify({ candidateIds }),
     },
   );
   return data.data;
