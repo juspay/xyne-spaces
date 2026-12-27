@@ -230,7 +230,7 @@ import {
   writeWorkspaceBinaryFiles,
 } from "../workspace.js";
 import { forkRefs } from "../encryption-client.js";
-import { toolOutputBaseDir, deleteSession, dropClearedCopy, branchSession, forkSession, sessionDir, sessionExistsAnywhere, sessionRefIds } from "../session-store.js";
+import { toolOutputBaseDir, deleteSession, dropClearedCopy, branchSession, forkSession, hasOwnSession, sessionDir, sessionRefIds } from "../session-store.js";
 import { gcsUploadResultMarker } from "../storage.js";
 import { finishedResult, markerRun } from "../result-marker.js";
 import { takeLlmCitations } from "xyne-claw-shared";
@@ -1423,14 +1423,16 @@ router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(c
   }
 
   try {
-    if (await sessionExistsAnywhere(targetConversationId)) {
+    if (await hasOwnSession(targetConversationId)) {
       // A fork into a thread that has its own session keeps that one; a branch is always new.
       if (fork) res.json({ success: true, targetExisted: true });
       else res.status(409).json({ success: false, error: "The branch already exists" });
       return;
     }
     if (!fork) {
-      res.json({ success: await branchSession(sourceConversationId, targetConversationId) });
+      const branched = await branchSession(sourceConversationId, targetConversationId);
+      if (branched === "exists") res.status(409).json({ success: false, error: "The branch already exists" });
+      else res.json({ success: branched === "copied" });
       return;
     }
     // A fork also needs the references its history points at, and the saved results with their
@@ -1441,8 +1443,9 @@ router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(c
       const copied = await forkRefs(fork.transferToken, signed.deviceSignature, refs);
       if (copied.missing > 0) clog.warn(`[clone-session] ${targetConversationId}: ${copied.missing} of ${refs.length} references not found for the source`);
     };
-    const success = await forkSession(sourceConversationId, targetConversationId, fork.transferToken, signed.deviceSignature, copyRefs);
-    res.json(success ? { success } : { success, error: "The session could not be copied" });
+    const forked = await forkSession(sourceConversationId, targetConversationId, fork.transferToken, signed.deviceSignature, copyRefs);
+    if (forked === "failed") res.json({ success: false, error: "The session could not be copied" });
+    else res.json({ success: true, ...(forked === "exists" ? { targetExisted: true } : {}) });
   } catch (err) {
     clog.error(
       `[clone-session] ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
@@ -1802,7 +1805,7 @@ async function processBoundTask(
     const planGateSession = buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ?? (piSessionConversationId || conversationId);
     const planGatePreviousReply =
       planGateSession && planGateEligible && isShortFollowUp(requireRun().task?.facts.chars ?? Number.POSITIVE_INFINITY)
-        ? dropClearedCopy(planGateSession).then((good) => (good ? previousAgentReply(sessionDir(planGateSession), sessionId) : undefined))
+        ? dropClearedCopy(planGateSession).catch(() => false).then((good) => (good ? previousAgentReply(sessionDir(planGateSession), sessionId) : undefined))
         : Promise.resolve(undefined);
     const planGateDecision = planGateEligible
       ? planGatePreviousReply.then((previous) => decidePlanTracking(task, agentConfig, {}, previous)).catch(() => null)

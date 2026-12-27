@@ -14,6 +14,7 @@ vi.mock("../src/storage.js", async (original) => ({
   ...(await original<typeof import("../src/storage.js")>()),
   gcsSessionUpdatedAt: vi.fn(async () => (storage.reachable ? 0 : null)),
   gcsRestoreSessionToDisk: vi.fn(async () => (storage.reachable ? "missing" : null)),
+  gcsListSessionObjects: vi.fn(async () => (storage.reachable ? [] : null)),
   gcsSessionClearedAt: vi.fn(async () => storage.clearedAt),
   gcsMarkSessionCleared: vi.fn(async () => storage.marked),
   gcsDeleteSession: vi.fn(async () => storage.archive),
@@ -42,8 +43,9 @@ describe("ensureFreshSession", () => {
     writeSessionFile(id, "session.jsonl", '{"turn":1}\n');
     storage.clearedAt = Date.now() - 60_000;
     expect(await ensureFreshSession(id)).toBe("local-fresh");
-    storage.clearedAt = null; // storage can't say
-    expect(await ensureFreshSession(id)).toBe("local-unverified");
+    storage.clearedAt = null; // storage answers, but can't say that
+    await expect(ensureFreshSession(id)).rejects.toBeInstanceOf(SessionRestoreFailedError);
+    expect(existsSync(sessionDir(id))).toBe(true);
     storage.clearedAt = Date.now() + 60_000;
     expect(await ensureFreshSession(id)).toBe("fresh-start");
     expect(existsSync(sessionDir(id))).toBe(false);

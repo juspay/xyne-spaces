@@ -215,6 +215,13 @@ it("a message that is in the conversation already isn't stored again", async () 
   expect(mocks.runFor.mock.calls.map(([body]) => (body as Record<string, unknown>)["__skipUserMessagePersist"])).toEqual([true, undefined]);
 });
 
+it("a message's recordings are named to its new run", async () => {
+  mocks.runFor.mockReset().mockResolvedValue({ ok: true, sessionId: "s" });
+  const recordingRefs = [{ attachmentId: "att-1", fileName: "demo.mp4", mimeType: "video/mp4", fileSize: 10 }];
+  await rerun({ ...redispatch, recordingRefs });
+  expect(mocks.runFor).toHaveBeenCalledWith(expect.objectContaining({ recordingRefs }), expect.anything());
+});
+
 it("a retry that started answers as the run before it did", async () => {
   mocks.runFor.mockReset().mockResolvedValueOnce({ ok: false, status: 503, error: "busy" }).mockResolvedValue({ ok: true, sessionId: "s" });
   await rerun({ ...redispatch, responseMode: "conversation" });

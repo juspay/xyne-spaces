@@ -16,6 +16,7 @@ import { PasskeyProof } from "./passkey-proof.js";
 import type { CredentialScope } from "./provider-credential-scope.js";
 import { modelServedBy, verifyStoredCredential, type ProviderVerification } from "./provider-credential-verify.js";
 import { credentialKind } from "./providers.js";
+import type { SharedCredSettings } from "../repositories/sharedProviderCredentialRepository.js";
 
 /** Store `sealed` on the row (the repository's upsert with the sealed columns). */
 export type SealedWrite = (sealed: SealedCredential) => Promise<unknown>;
@@ -144,8 +145,9 @@ export interface KeyShare {
  * an approval the shared row is made (no key yet) and the browser gets what to approve; with it the
  * data plane copies the key there (credentials/copy). claw-auth never opens it.
  *   create     makes the shared row when `sharedId` is not given (its owner must be the actor)
- *   takesOver  the actor may fill another owner's row, and becomes its owner with the new key,
- *              of this kind
+ *   settings   the source's, kept with its key
+ *   takesOver  the actor may fill another owner's row, or one with a key, and becomes its owner
+ *              with the new key
  */
 export async function copyToShared(input: {
   actor: ConnectionActor;
@@ -154,7 +156,8 @@ export async function copyToShared(input: {
   /** The person's passkey approving the copy, as their browser sent it. */
   approval?: unknown;
   create: () => Promise<{ id: string; orgId: string; ownerUserId: string; provider: string }>;
-  takesOver?: { authType: string | null };
+  settings: Partial<SharedCredSettings>;
+  takesOver?: true;
 }): Promise<{ status: "approve"; sharedId: string; share: KeyShare } | { status: "copied"; sharedId: string }> {
   const { sharedProviderCredentialRepository } = await import("../repositories/index.js");
   const { sharedCredentialScope } = await import("./provider-credential-scope.js");
@@ -167,6 +170,6 @@ export async function copyToShared(input: {
   const approval = PasskeyProof.safeParse(input.approval).data;
   if (!approval) return { status: "approve", sharedId: row.id, share };
   const sealed = await copyCredential(input.actor, input.from, to, approval);
-  if (!(await sharedProviderCredentialRepository.replaceKey(row, ownerUserId, sealed, input.takesOver?.authType))) throw new DataPlaneError(409, "the shared credential changed meanwhile, try again", "shared-changed");
+  if (!(await sharedProviderCredentialRepository.replaceKey(row, ownerUserId, sealed, input.settings, input.takesOver))) throw new DataPlaneError(409, "the shared credential changed meanwhile, try again", "shared-changed");
   return { status: "copied", sharedId: row.id };
 }

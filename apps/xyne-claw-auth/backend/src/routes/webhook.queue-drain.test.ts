@@ -77,7 +77,7 @@ vi.mock("../repositories/index.js", () => ({
   userRepository: {},
   userAgentConfigRepository: {},
   agentShareRepository: {},
-  agentRunRepository: {},
+  agentRunRepository: { finalize: vi.fn(async () => {}), startedByPerson: vi.fn(async () => true) },
   chatMessageRepository: {},
   agentChainWorkflowRepository: {},
   activeGoalRepository: {},
@@ -102,6 +102,7 @@ vi.mock("../lib/run-control.js", () => ({
 vi.mock("../lib/message-queue.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   dequeueMessage: vi.fn(async () => m.queue.shift() ?? null),
+  enqueueMessage: vi.fn(async (msg: Record<string, unknown>) => (m.queue.push(msg), { enqueued: true, deduped: false, full: false, position: 1 })),
   releaseSlot: vi.fn(async () => void m.released++),
   refreshSlot: vi.fn(async () => undefined),
   queueDepth: vi.fn(async () => m.queue.length),
@@ -130,7 +131,7 @@ vi.mock("./tools.js", () => ({ buildAvailableToolsCatalog: vi.fn(() => ({})) }))
 vi.mock("../services/storageService.js", () => ({ gcsService: {} }));
 
 
-const { drainNextQueued, isSendersMessage } = await import("./webhook.js");
+const { drainNextQueued, handleRunResult, isSendersMessage } = await import("./webhook.js");
 const { drainAgentRunQueues } = await import("../lib/agent-run-queue.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { agentRunConversationId } = await import("../lib/agent-owned-run.js");
@@ -178,6 +179,23 @@ describe("a mention that waited", () => {
     expect(kept.retry).toMatchObject({ userId: "user-b", message: "msg-1", workspaceId: "ws-1", alreadyPersisted: true });
     expect(m.dispatched.map((d) => d.body["userId"])).toEqual(["user-b", "user-c"]);
     expect(m.released).toBe(0);
+  });
+
+  it("keeps its recordings in its session, and for the run its sender approves again", async () => {
+    const recordingRefs = [{ attachmentId: "att-1", fileName: "demo.mp4", mimeType: "video/mp4", fileSize: 10 }];
+    m.queue = [mention({ recordingRefs })];
+    await drain();
+    expect(m.dispatched[0]!.body["recordingRefs"]).toEqual(recordingRefs);
+    expect(JSON.parse(m.redis.get("session:sess-new")!).recordingRefs).toEqual(recordingRefs);
+    // Its session was in use: it waits again.
+    const locked = { sessionId: "sess-new", conversationId: THREAD, agentSlug: "helper", status: "failed" as const, error: "session_locked" };
+    await handleRunResult(locked, { ...locked });
+    expect(m.queue).toEqual([expect.objectContaining({ eventId: "lock:sess-new", recordingRefs })]);
+    m.queue = [mention({ recordingRefs })];
+    m.startAnswer = { ok: false, status: 403, error: "approval-required" };
+    await drain();
+    const kept = JSON.parse(m.redis.get(`approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`)!);
+    expect(kept.retry.recordingRefs).toEqual(recordingRefs);
   });
 
   it("starts as the sender's own message only when it was queued as one", async () => {

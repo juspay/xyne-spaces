@@ -254,6 +254,7 @@ async function scheduleCapacityRetryIfNeeded(
     ...(ctx.runApproval ? { runApproval: ctx.runApproval } : {}),
     ...(ctx.runMessage ? { message: ctx.runMessage } : {}),
     ...(ctx.spacesAgent ? { spacesAgent: ctx.spacesAgent } : {}),
+    ...(ctx.recordingRefs?.length ? { recordingRefs: ctx.recordingRefs } : {}),
     // Automation retries MUST re-declare their run type: claw's read-only tool
     // gating (isReadOnlyJob) keys on eventType, and losing it would hand the
     // retried automation write tools the original never had.
@@ -1195,16 +1196,18 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
 
   // Before the slot: a message that waits for it keeps its recordings.
   const recordings = recordSkillCommand ? recordingsOf(payload.attachments ?? []) : undefined;
-  for (const { name, reason } of recordings?.dropped ?? []) {
-    log.warn(`Skipping a /record-skill recording — ${reason}`);
-    if (!payload.conversationId) continue;
-    void postAgentMessage(agent.bot, {
-      channelId: payload.channelId,
-      conversationId: payload.conversationId,
-      markdownText: systemNote(`Recording **${name}** was skipped: ${reason}. The run will continue without it.`),
-      metadata: { contentFormat: "markdown" },
-    }).catch(() => {});
-  }
+  const sayRecordingsDropped = () => {
+    for (const { name, reason } of recordings?.dropped ?? []) {
+      log.warn(`Skipping a /record-skill recording — ${reason}`);
+      if (!payload.conversationId) continue;
+      void postAgentMessage(agent.bot, {
+        channelId: payload.channelId,
+        conversationId: payload.conversationId,
+        markdownText: systemNote(`Recording **${name}** was skipped: ${reason}. The run will continue without it.`),
+        metadata: { contentFormat: "markdown" },
+      }).catch(() => {});
+    }
+  };
 
   // Claim the conversation slot before slow provider/history/attachment setup.
   // Ack-only commands must not reserve a run slot.
@@ -1242,10 +1245,13 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         },
         queueEventFor(gate.enq, gate.interrupted),
       );
+      // Not again for a message that is in the queue already.
+      if (gate.enq.enqueued) sayRecordingsDropped();
       return;
     }
     slotToken = gate.slotToken;
   }
+  sayRecordingsDropped();
 
   try {
     const prBindingsBlock = payload.conversationId
@@ -1533,6 +1539,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
       ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
       ...(resultForwardUrl ? { resultForwardUrl } : {}),
+      ...(recordings?.refs.length ? { recordingRefs: recordings.refs } : {}),
       ...planModeSpread,
     };
 
@@ -1797,6 +1804,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
           ...(payload.messageId ? { message: payload.messageId } : {}),
           ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
           startedByPerson,
+          ...(recordings?.refs.length ? { recordingRefs: recordings.refs } : {}),
         },
         spacesUserId: payload.userId,
         context: sessionContext,
@@ -2183,6 +2191,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
       ? { runApproval: msg.runApproval, runMessage: msg.runMessage ?? msg.eventId, ...(msg.spacesAgent ? { spacesAgent: msg.spacesAgent } : {}) }
       : {}),
     ...(own && msg.spacesAgent ? { spacesAgent: msg.spacesAgent } : {}),
+    ...(msg.recordingRefs?.length ? { recordingRefs: msg.recordingRefs } : {}),
   };
   const res = await runFor({
     userId: msg.userId,
@@ -2242,6 +2251,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
           ...(workspaceId ? { workspaceId } : {}),
           ...(msg.startedByPerson ? { startedByPerson: true } : {}),
           ...(msg.alreadyPersisted ? { alreadyPersisted: true } : {}),
+          ...(msg.recordingRefs?.length ? { recordingRefs: msg.recordingRefs } : {}),
         },
         spacesUserId: msg.spacesUserId,
         context: queuedContext,
@@ -3650,6 +3660,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         ...(ctx.runMessage && ctx.senderSpacesUserId ? { spacesUserId: ctx.senderSpacesUserId } : {}),
         ...(ctx.resultForwardUrl ? { resultForwardUrl: ctx.resultForwardUrl } : {}),
         ...(ctx.resolveMentions ? { resolveMentions: ctx.resolveMentions } : {}),
+        ...(ctx.recordingRefs?.length ? { recordingRefs: ctx.recordingRefs } : {}),
         startedByPerson: await agentRunRepository.startedByPerson(sessionId, ctx.senderId).catch(() => false),
         // Its first dispatch kept the user's message.
         alreadyPersisted: true,

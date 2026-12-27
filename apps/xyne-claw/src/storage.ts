@@ -707,10 +707,24 @@ export async function gcsDeleteSession(conversationId: string, clearedAt: Date):
   }
 }
 
+/** Delete these files of a session's archive, as far as possible. */
+export async function gcsDeleteSessionFiles(conversationId: string, paths: string[]): Promise<void> {
+  const client = getStorage();
+  if (!client) return;
+  for (const file of paths) {
+    await client.deleteFile(objectName(conversationId, file)).catch((err: unknown) => {
+      log.warn(`[gcs] session object delete failed ${conversationId}/${file}:`, err instanceof Error ? err.message : String(err));
+    });
+  }
+}
+
 /** The marks of a session's clears, each named for its time: an object's own date can change later. */
 const clearedPrefix = (conversationId: string): string => `${CLEARED_PREFIX}/${conversationId}/`;
 
-/** Record that a session was cleared at `at`: files from before it aren't used again. False when it could not be; without storage there is nothing to mark. */
+/**
+ * Record that a session was cleared at `at`: files from before it aren't used again. False when it could
+ * not be; without storage there is nothing to mark.
+ */
 export async function gcsMarkSessionCleared(conversationId: string, at: Date): Promise<boolean> {
   const client = getStorage();
   if (!client) return !BUCKET;
@@ -720,31 +734,54 @@ export async function gcsMarkSessionCleared(conversationId: string, at: Date): P
       contentType: "application/json",
       timeoutMs: STORAGE_TIMEOUT_MS,
     });
-    return true;
   } catch (err) {
     noteIfCredsError(err);
     log.warn(`[gcs] cleared-marker upload failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
     return false;
   }
+  return true;
+}
+
+/** Delete the marks from before `at`, as far as possible: with the one of `at` they say nothing more. */
+export async function gcsDeleteOlderMarks(conversationId: string, at: Date): Promise<void> {
+  const client = getStorage();
+  if (!client) return;
+  const prefix = clearedPrefix(conversationId);
+  try {
+    for (const mark of await client.listFiles(prefix)) {
+      if (Date.parse(mark.name.slice(prefix.length)) < at.getTime()) await client.deleteFile(mark.name);
+    }
+  } catch (err) {
+    log.warn(`[gcs] older cleared-markers not deleted for ${conversationId}:`, err instanceof Error ? err.message : String(err));
+  }
 }
 
 /**
- * When the session was last cleared (epoch ms), 0 when it never was, null
- * when storage can't say after a second try.
+ * When the session was last cleared (epoch ms), 0 when it never was, null when storage can't say:
+ * it fails twice, or takes longer than STORAGE_TIMEOUT_MS in all.
  */
 export async function gcsSessionClearedAt(conversationId: string): Promise<number | null> {
   const prefix = clearedPrefix(conversationId);
-  for (let attempt = 1; ; attempt++) {
-    const client = getStorage();
-    if (!client) return BUCKET ? null : 0;
-    try {
-      const marks = await client.listFiles(prefix);
-      return Math.max(0, ...marks.map((f) => Date.parse(f.name.slice(prefix.length)) || 0));
-    } catch (err) {
-      // Not counted by noteIfCredsError: the session listing it goes with counts the same failure.
-      log.warn(`[gcs] cleared-marker lookup failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
-      if (attempt === 2) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("timed out")), STORAGE_TIMEOUT_MS);
+  });
+  late.catch(() => {});
+  try {
+    for (let attempt = 1; ; attempt++) {
+      const client = getStorage();
+      if (!client) return BUCKET ? null : 0;
+      try {
+        const marks = await Promise.race([client.listFiles(prefix), late]);
+        return marks.reduce((last, f) => Math.max(last, Date.parse(f.name.slice(prefix.length)) || 0), 0);
+      } catch (err) {
+        // Not counted by noteIfCredsError: the session listing it goes with counts the same failure.
+        log.warn(`[gcs] cleared-marker lookup failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
+        if (attempt === 2) return null;
+      }
     }
+  } finally {
+    clearTimeout(timer);
   }
 }
 

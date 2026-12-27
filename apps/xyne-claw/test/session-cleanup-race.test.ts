@@ -47,6 +47,7 @@ vi.mock("@xyne/storage", async (original) => ({
   }),
 }));
 const store = await import("../src/session-store.js");
+const { newTranscriptPath } = await import("../src/sealed-session.js");
 
 const fork = (from: string, to: string) => store.forkSession(from, to, "transfer-token", "signature", async () => {});
 
@@ -148,6 +149,36 @@ describe("cleanup", () => {
     expect(saved("conv-grew")).toBe("turn 1 + 2");
   });
 
+  it("saves a run's last turn after a checkpoint that is still uploading", async () => {
+    write("conv-slow", "turn 1");
+    let go!: () => void;
+    let started!: () => void;
+    const uploading = new Promise<void>((r) => (started = r));
+    s.onUpload = () => {
+      s.onUpload = undefined;
+      started();
+      return new Promise<void>((r) => (go = r));
+    };
+    store.scheduleSessionCheckpoint("conv-slow");
+    await uploading;
+    write("conv-slow", "turn 1 + 2");
+    let ended = false;
+    const flushed = store.flushSessionNow("conv-slow").then(() => (ended = true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect([ended, saved("conv-slow")]).toEqual([false, "turn 1"]);
+    go();
+    await flushed;
+    store.markSessionIdle("conv-slow");
+    expect(saved("conv-slow")).toBe("turn 1 + 2");
+  });
+
+  it("doesn't replace a transcript with a shorter one of about the same time", async () => {
+    write("conv-short", "turn 1", 48 * HOUR);
+    archive("conv-short", "turn 1 + 2", 48 * HOUR - 1000);
+    await store.cleanupSessions();
+    expect(saved("conv-short")).toBe("turn 1 + 2");
+  });
+
   it("leaves the copy a run's restore may go back to", async () => {
     write("conv-back.stale-1", "turn 1", 48 * HOUR);
     write("conv-back.restore-1a2b3c4d", "turn 1 + 2", 48 * HOUR);
@@ -177,7 +208,7 @@ describe("a cleared session", () => {
     await store.deleteSession("conv-clear");
     expect([saved("conv-clear"), cleared("conv-clear")]).toEqual([null, true]);
     write("conv-clear", "turn 1", 48 * HOUR); // the other pod's
-    expect(await fork("conv-clear", "conv-clone")).toBe(false);
+    expect(await fork("conv-clear", "conv-clone")).toBe("failed");
     expect(local("conv-clear")).toBeNull();
     write("conv-clear", "turn 1", 48 * HOUR);
     expect(await store.sessionExistsAnywhere("conv-clear")).toBe(false);
@@ -190,12 +221,12 @@ describe("a cleared session", () => {
   it("isn't read or cloned while a run here holds the older copy", async () => {
     const file = "notes.txt"; // a sealed transcript is only cloned with a token
     write("conv-open", "turn 1", HOUR, file);
-    expect(await fork("conv-open", "conv-open-clone")).toBe(true);
+    expect(await fork("conv-open", "conv-open-clone")).toBe("copied");
     await store.deleteSession("conv-held");
     write("conv-held", "turn 1", HOUR, file);
     store.markSessionActive("conv-held");
     expect(await store.dropClearedCopy("conv-held")).toBe(false);
-    await expect(fork("conv-held", "conv-held-clone")).rejects.toThrow("was cleared");
+    expect(await fork("conv-held", "conv-held-clone")).toBe("failed");
     expect(local("conv-held", file)).toBe("turn 1");
     store.markSessionIdle("conv-held");
     expect(await store.dropClearedCopy("conv-held")).toBe(false);
@@ -209,7 +240,7 @@ describe("a cleared session", () => {
     write("conv-kept", "old", 2 * HOUR, "old-result.txt");
     write("conv-kept", "new", 0, "new-result.txt");
     store.markSessionActive("conv-kept"); // a run holds it: its old files are still there
-    expect(await fork("conv-kept", "conv-kept-clone")).toBe(true);
+    expect(await fork("conv-kept", "conv-kept-clone")).toBe("copied");
     store.markSessionIdle("conv-kept");
     expect(readdirSync(store.sessionDir("conv-kept-clone"))).toEqual(["new-result.txt"]);
   });
@@ -288,7 +319,7 @@ describe("a cleared session", () => {
   it("is deleted although another pod has begun a new session before the archive is listed", async () => {
     archive("conv-begun", "turn 1", HOUR);
     s.onList = (prefix) => {
-      if (!prefix.startsWith("claw-sessions/")) return;
+      if (!prefix.startsWith("claw-sessions/") || !cleared("conv-begun")) return;
       s.onList = undefined;
       archive("conv-begun", "new turn", 0, NEW);
     };
@@ -296,12 +327,40 @@ describe("a cleared session", () => {
     expect([saved("conv-begun"), saved("conv-begun", NEW)]).toEqual([null, "new turn"]);
   });
 
-  it("keeps a new session from a pod whose clock is a little behind", async () => {
-    archive("conv-behind", "turn 1", HOUR);
-    const behind = named(1000);
-    archive("conv-behind", "new turn", 0, behind);
-    await store.deleteSession("conv-behind");
-    expect([saved("conv-behind"), saved("conv-behind", behind)]).toEqual([null, "new turn"]);
+  it("ends every transcript there is, and comes before every later one, whatever the pods' clocks say", async () => {
+    const ahead = named(-5 * 60_000);
+    archive("conv-clocks", "turn 1", 0, named(500));
+    archive("conv-clocks", "turn 1", 0, ahead);
+    await store.deleteSession("conv-clocks");
+    expect([...s.objects.keys()].filter((k) => k.startsWith("claw-sessions/"))).toEqual([]);
+    // Its next run's transcript is named after the clear, although this pod's clock is behind it.
+    expect(await store.ensureFreshSession("conv-clocks")).toBe("fresh-start");
+    const next = path.basename(newTranscriptPath("", "abc", store.lastClearOf("conv-clocks")));
+    write("conv-clocks", "new turn", 0, next);
+    expect(await store.ensureFreshSession("conv-clocks")).toBe("local-fresh");
+    await store.deleteSession("conv-clocks");
+    expect(await store.ensureFreshSession("conv-clocks")).toBe("fresh-start");
+    // Only the latest mark is kept.
+    expect([...s.objects.keys()].filter((k) => k.startsWith("claw-cleared-sessions/conv-clocks/"))).toHaveLength(1);
+  });
+
+  it("isn't saved by a run that outlasts the clear", async () => {
+    mark("conv-outlasts");
+    write("conv-outlasts", "turn 1 + 2", -1000);
+    write("conv-outlasts", "its result", HOUR, "tool-output.txt");
+    expect(await store.flushSessionNow("conv-outlasts")).toBe(true);
+    expect([saved("conv-outlasts"), saved("conv-outlasts", "tool-output.txt")]).toEqual([null, null]);
+    // When storage can't say whether it was cleared, the turn is saved.
+    s.markFails = true;
+    expect(await store.flushSessionNow("conv-outlasts")).toBe(true);
+    expect(saved("conv-outlasts")).toBe("turn 1 + 2");
+  });
+
+  it("isn't branched from while storage can't say whether it was cleared", async () => {
+    write("conv-unsure", "turn 1", HOUR);
+    s.markFails = true;
+    expect(await store.branchSession("conv-unsure", "conv-unsure__branch__1")).toBe("failed");
+    expect(existsSync(store.sessionDir("conv-unsure__branch__1"))).toBe(false);
   });
 
   it("is marked before its folder goes, and is left as it was when it can't be marked", async () => {
@@ -406,19 +465,107 @@ describe("a cleared session", () => {
     archive("conv-target", "turn 1", 0);
     write("conv-source", "notes", 48 * HOUR, "notes.txt");
     expect(await store.sessionExistsAnywhere("conv-target")).toBe(false);
-    expect(await fork("conv-source", "conv-target")).toBe(true);
+    expect(await fork("conv-source", "conv-target")).toBe("copied");
     expect(await store.dropClearedCopy("conv-target")).toBe(true);
   });
 
   it("saves a clone before it answers, and drops one that can't be saved", async () => {
     write("conv-from", "notes", HOUR, "notes.txt");
-    expect(await fork("conv-from", "conv-to")).toBe(true);
+    expect(await fork("conv-from", "conv-to")).toBe("copied");
     expect(saved("conv-to", "notes.txt")).toBe("notes");
     s.onUpload = () => {
       throw new Error("socket hang up");
     };
-    expect(await fork("conv-from", "conv-to-2")).toBe(false);
+    expect(await fork("conv-from", "conv-to-2")).toBe("failed");
     expect(existsSync(store.sessionDir("conv-to-2"))).toBe(false);
+    expect(saved("conv-to-2", "notes.txt")).toBeNull(); // a second try finds nothing there
+  });
+
+  it("isn't cloned over a session the target got meanwhile", async () => {
+    write("conv-src", "notes", HOUR, "notes.txt");
+    const meanwhile = (to: string, happens: () => void) => store.forkSession("conv-src", to, "transfer-token", "signature", async () => happens());
+    expect(await meanwhile("conv-here", () => write("conv-here", "its turn", 0, NEW))).toBe("exists");
+    expect(await meanwhile("conv-there", () => void archive("conv-there", "its turn", 0, NEW))).toBe("exists");
+    expect([local("conv-here", NEW), local("conv-here", "notes.txt"), saved("conv-there", "notes.txt")]).toEqual(["its turn", null, null]);
+  });
+
+  it("isn't branched when it is cleared while the branch is made or saved", async () => {
+    const lines = [{ i: "0", t: "session" }, { i: "1", t: "message", p: "0", r: "assistant" }, { i: "2", t: "message", p: "1", r: "user" }];
+    const source = (id: string) => write(id, lines.map((l) => `${JSON.stringify(l)}\tsealed\n`).join(""), HOUR);
+    source("conv-stays");
+    expect(await store.branchSession("conv-stays", "conv-stays__branch__1")).toBe("copied");
+    const made = "conv-gone-made__branch__1";
+    source("conv-gone-made");
+    s.onList = (prefix) => {
+      if (prefix === `claw-cleared-sessions/${made}/`) mark("conv-gone-made");
+    };
+    expect(await store.branchSession("conv-gone-made", made)).toBe("failed");
+    s.onList = undefined;
+    source("conv-gone-saved");
+    s.onUpload = () => {
+      s.onUpload = undefined;
+      mark("conv-gone-saved");
+    };
+    expect(await store.branchSession("conv-gone-saved", "conv-gone-saved__branch__1")).toBe("failed");
+    expect([...s.objects.keys()].filter((k) => k.startsWith("claw-sessions/conv-gone"))).toEqual([]);
+    expect(readdirSync(path.dirname(store.sessionDir("x"))).filter((n) => n.startsWith("conv-gone") && n.includes("__branch__"))).toEqual([]);
+  });
+
+  it("isn't cloned when the target gets a session while the clone is saved", async () => {
+    write("conv-src-2", "notes", HOUR, "notes.txt");
+    s.onUpload = () => {
+      s.onUpload = undefined;
+      archive("conv-late-target", "its turn", 0, NEW);
+    };
+    expect(await fork("conv-src-2", "conv-late-target")).toBe("exists");
+    expect([saved("conv-late-target", NEW), saved("conv-late-target", "notes.txt")]).toEqual(["its turn", null]);
+  });
+
+  it("is cloned again after a try that left files behind", async () => {
+    archive("conv-again-to", "left", 0, "debug/left.json");
+    expect(await store.hasOwnSession("conv-again-to")).toBe(false);
+    write("conv-again-from", "notes", HOUR, "notes.txt");
+    let failures = 2; // a brief failure is tried again
+    s.onUpload = () => {
+      if (failures-- > 0) throw new Error("socket hang up");
+    };
+    expect(await fork("conv-again-from", "conv-again-to")).toBe("copied");
+    expect([local("conv-again-to", "notes.txt"), local("conv-again-to", "debug/left.json")]).toEqual(["notes", null]);
+  });
+
+  it("is named after a clear that came here while its run was starting", async () => {
+    const ahead = named(-60_000);
+    write("conv-starting", "turn 1", 0, ahead);
+    archive("conv-starting", "turn 1", 0, ahead);
+    store.markSessionActive("conv-starting");
+    s.onList = (prefix) => {
+      if (!prefix.startsWith("claw-sessions/conv-starting/")) return;
+      s.onList = undefined;
+      clearing = store.deleteSession("conv-starting");
+    };
+    let clearing: Promise<void> | undefined;
+    await store.ensureFreshSession("conv-starting");
+    await clearing;
+    expect(store.lastClearOf("conv-starting")).toBeGreaterThan(Date.now() + 30_000);
+    store.markSessionIdle("conv-starting");
+  });
+
+  it("isn't called cleared while storage can't say what there is to clear", async () => {
+    write("conv-blind-clear", "turn 1", HOUR);
+    for (const fails of ["listFails", "markFails"] as const) {
+      s[fails] = true;
+      await expect(store.deleteSession("conv-blind-clear")).rejects.toThrow("could not be marked");
+      s[fails] = false;
+    }
+    expect(local("conv-blind-clear")).toBe("turn 1");
+  });
+
+  it("is cloned from the archive when another pod has run the source since", async () => {
+    write("conv-moved-on", "turn 1", 2 * HOUR, "notes.txt");
+    archive("conv-moved-on", "turn 1 + 2", HOUR, "notes.txt");
+    expect(await fork("conv-moved-on", "conv-moved-on-clone")).toBe("copied");
+    expect(local("conv-moved-on-clone", "notes.txt")).toBe("turn 1 + 2");
+    expect(readdirSync(path.dirname(store.sessionDir("x"))).filter((n) => n.includes(".restore-"))).toEqual([]);
   });
 
   it("lets a run start fresh when it was cleared while a newer copy was downloading", async () => {
@@ -497,7 +644,7 @@ describe("a cleared session", () => {
     write("conv-during", "turn 1", HOUR);
     s.onDelete = () => {
       rmSync(store.sessionDir("conv-during"), { recursive: true, force: true });
-      write("conv-during", "new turn", 0, named(0));
+      write("conv-during", "new turn", 0, NEW);
     };
     await store.deleteSession("conv-during");
     expect(await store.ensureFreshSession("conv-during")).toBe("local-fresh");

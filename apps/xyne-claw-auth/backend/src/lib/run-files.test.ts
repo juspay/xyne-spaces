@@ -47,13 +47,17 @@ describe("named", () => {
     expect(Math.max(...names.map((n) => n.length))).toBe(190);
   });
 
-  it("keeps 400 files, the last saying which were left out", () => {
+  it("keeps 400 files, the first saying which were left out, also when they pass the size limit", () => {
     const files = Array.from({ length: 600 }, (_, i) => ({ name: `f${i}.md`, text: "t" }));
     expect(named(files.slice(0, 400))).toEqual(files.slice(0, 400));
     const kept = named(files);
     expect(kept).toHaveLength(400);
-    expect(kept.at(-1)).toMatchObject({ name: "files-not-kept.md", text: expect.stringContaining("- f399.md\n") });
-    expect(kept.at(-1)!.text).toContain("- f599.md");
+    expect(kept[0]).toMatchObject({ name: "files-not-kept.md", text: expect.stringContaining("- f399.md\n") });
+    expect(kept[0]!.text).toContain("- f599.md");
+    const large = named(files.map((f, i) => (i < 10 ? { ...f, text: "x".repeat(2 * 1024 * 1024) } : f)));
+    const cut = withinLimits(large);
+    expect(cut.at(-1)!.text).toContain("Not kept");
+    expect(cut[0]).toEqual(large[0]);
   });
 });
 

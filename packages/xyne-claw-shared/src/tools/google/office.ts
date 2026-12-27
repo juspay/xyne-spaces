@@ -159,26 +159,48 @@ const BUILTIN_DATE_FMTS = new Set([
 
 type DateKind = "date" | "duration" | undefined;
 
-/** What a custom number-format code shows: a date/time (y/m/d/h/s tokens), or a length of time ([h], [m], [s]). */
-function dateKindOf(code: string): DateKind {
-  // Strip literals in quotes, escaped chars, [colors]/[conditions], and the
-  // currency/locale bracket, then look for date tokens.
-  const stripped = code
-    .replace(/"[^"]*"/g, "")
-    .replace(/\\./g, "");
-  if (/\[(h+|m+|s+)\]/i.test(stripped)) return "duration";
-  return /[ymdhs]/i.test(stripped.replace(/\[[^\]]*\]/g, "")) ? "date" : undefined;
+/** What one section of a number-format code shows: a date/time (y/m/d/h/s tokens), or a length of time ([h], [m], [s]). */
+function sectionKind(section: string): DateKind {
+  if (/\[(h+|m+|s+)\]/i.test(section)) return "duration";
+  // Without [colors]/[conditions] and the currency/locale bracket.
+  return /[ymdhs]/i.test(section.replace(/\[[^\]]*\]/g, "")) ? "date" : undefined;
+}
+
+/** A section's own condition, such as [<1]; undefined when it has none. */
+function sectionCondition(section: string): ((n: number) => boolean) | undefined {
+  const [, op, limit] = /\[(<=|>=|<>|<|>|=)\s*(-?[\d.]+)\]/.exec(section) ?? [];
+  if (!op) return undefined;
+  const than = Number(limit);
+  return (n) => (n < than ? op.startsWith("<") : n > than ? op.endsWith(">") || op === ">=" : op.endsWith("="));
 }
 
 /**
- * From styles.xml, build a lookup: does cell style index `s` format a date or a length of time?
+ * What a custom number-format code shows for a number. Its sections (positive;negative;zero;text) can
+ * differ: the first one that applies counts, the last one for any other number.
+ */
+function dateKindOf(code: string): (n: number) => DateKind {
+  // Literals in quotes and escaped chars are no format; a text section (@) shows no number.
+  const sections = code
+    .replace(/"[^"]*"/g, "")
+    .replace(/\\./g, "")
+    .split(";")
+    .filter((s, i) => i === 0 || !s.includes("@"))
+    .slice(0, 3);
+  const signs = [(n: number) => (sections.length > 2 ? n > 0 : n >= 0), (n: number) => n < 0];
+  const applies = sections.slice(0, -1).map((s, i) => sectionCondition(s) ?? signs[i]!);
+  const kinds = sections.map(sectionKind);
+  return (n) => kinds.at(applies.findIndex((test) => test(n))); // -1: the last
+}
+
+/**
+ * From styles.xml, build a lookup: does cell style index `s` show a number as a date or a length of time?
  * Maps cellXfs[s].numFmtId → builtin/custom date detection.
  */
-function buildDateStyleLookup(stylesXml: string | undefined): (styleIdx: number | undefined) => DateKind {
+function buildDateStyleLookup(stylesXml: string | undefined): (styleIdx: number | undefined, n: number) => DateKind {
   if (!stylesXml) return () => undefined;
 
   // Custom numFmts: id → format code.
-  const customDate = new Map<number, DateKind>();
+  const customDate = new Map<number, (n: number) => DateKind>();
   const numFmtsBlock = stylesXml.match(/<numFmts[\s\S]*?<\/numFmts>/)?.[0] ?? "";
   for (const [tag] of numFmtsBlock.matchAll(/<numFmt\b[^>]*>/g)) {
     customDate.set(parseInt(attr.numFmtId(tag) ?? "", 10), dateKindOf(attr.formatCode(tag) ?? ""));
@@ -189,11 +211,11 @@ function buildDateStyleLookup(stylesXml: string | undefined): (styleIdx: number 
   const numFmtIds: number[] = [];
   for (const [tag] of xfBlock.matchAll(/<xf\b[^>]*>/g)) numFmtIds.push(parseInt(attr.numFmtId(tag) ?? "0", 10));
 
-  return (styleIdx) => {
+  return (styleIdx, n) => {
     const numFmtId = styleIdx == null ? undefined : numFmtIds[styleIdx];
     if (numFmtId == null) return undefined;
     if (numFmtId === 46) return "duration"; // [h]:mm:ss
-    return BUILTIN_DATE_FMTS.has(numFmtId) ? "date" : customDate.get(numFmtId);
+    return BUILTIN_DATE_FMTS.has(numFmtId) ? "date" : customDate.get(numFmtId)?.(n);
   };
 }
 
@@ -230,7 +252,7 @@ interface CellValue {
 function parseSheet(
   xml: string,
   sharedStrings: string[],
-  dateStyle: (s: number | undefined) => DateKind,
+  dateStyle: (s: number | undefined, n: number) => DateKind,
   date1904: boolean,
 ): string[][] {
   const rowsOut: string[][] = [];
@@ -273,9 +295,9 @@ function parseSheet(
       } else {
         // numeric (t absent or "n"), or error ("e")
         const raw = decodeXmlEntities(inner.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? "");
-        const kind = raw !== "" && type !== "e" ? dateStyle(s) : undefined;
+        const num = Number(raw);
+        const kind = raw !== "" && type !== "e" ? dateStyle(s, num) : undefined;
         if (kind) {
-          const num = Number(raw);
           text = !Number.isFinite(num) ? raw : kind === "duration" ? excelSerialToDuration(num) : excelSerialToDate(num, date1904);
         } else {
           text = raw;

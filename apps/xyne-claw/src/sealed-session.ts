@@ -47,8 +47,12 @@ interface SealedLine {
 /** The scope path a transcript entry is sealed under. */
 export const recordPath = (id: string) => `transcript/${id}`;
 
-/** A new transcript's file in `dir`. Its name says when it was created, which is how a cleared one is known (session-cleared.ts). */
-export const newTranscriptPath = (dir: string, id: string) => join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}_${id}${SEALED_SESSION_EXT}`);
+/**
+ * A new transcript's file in `dir`. Its name says when it was created, which is how a cleared one is
+ * known (session-cleared.ts): later than the session's last clear (`clearedAt`), also by a clock that is behind.
+ */
+export const newTranscriptPath = (dir: string, id: string, clearedAt = 0) =>
+  join(dir, `${new Date(Math.max(Date.now(), clearedAt + 1)).toISOString().replace(/[:.]/g, "-")}_${id}${SEALED_SESSION_EXT}`);
 
 /** Write `text` to `path` through a `.partial` file, so a reader never sees half of it. */
 async function replaceFile(path: string, text: string): Promise<void> {
@@ -190,13 +194,14 @@ export interface SealedSession {
  * On resume, the newest sealed transcript is opened; a plaintext `.jsonl` is never loaded
  * (nothing was written before sealing, so one there was put there). Throws when a transcript
  * exists but can't be opened (another scope, service down): the caller must not start a
- * new one over it.
+ * new one over it. `clearedAt`: when the session was last cleared; a new transcript is named later.
  */
 export async function openSealedSession(
   cwd: string,
   sessionDirPath: string,
   resume: boolean,
   sessionId: string | undefined,
+  clearedAt = 0,
 ): Promise<SealedSession> {
   await mkdir(sessionDirPath, { recursive: true });
   let entries: FileEntry[] | undefined;
@@ -220,7 +225,7 @@ export async function openSealedSession(
     pi._buildIndex();
     pi.flushed = true;
   }
-  path ??= newTranscriptPath(sessionDirPath, loaded ? pi.sessionId : sessionManager.getSessionId());
+  path ??= newTranscriptPath(sessionDirPath, loaded ? pi.sessionId : sessionManager.getSessionId(), clearedAt);
 
   const transcript = new SealedTranscript(path, sessionId);
   let written = loaded && !migrated ? pi.fileEntries.length : 0;
@@ -257,7 +262,7 @@ export function currentTranscript(dir: string): Promise<string | undefined> {
  * the same sealed entries (same conversation scope). Labels are dropped (UI-only).
  * Returns the new file, or null when there is nothing to branch from.
  */
-export async function branchSealedSession(sourceDir: string, targetDir: string): Promise<string | null> {
+export async function branchSealedSession(sourceDir: string, targetDir: string, clearedAt = 0): Promise<string | null> {
   const source = await newest(sourceDir, SEALED_SESSION_EXT);
   if (!source) return null;
   const lines = await readSealedLines(source);
@@ -285,7 +290,7 @@ export async function branchSealedSession(sourceDir: string, targetDir: string):
   chain.reverse();
 
   await mkdir(targetDir, { recursive: true });
-  const target = newTranscriptPath(targetDir, randomUUID());
+  const target = newTranscriptPath(targetDir, randomUUID(), clearedAt);
   await writeSealedLines(target, [header, ...chain]);
   return target;
 }

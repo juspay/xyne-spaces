@@ -13,6 +13,7 @@ import { getRecoveryContextForSession } from "../queue/run-recovery-worker.js";
 import type { ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
 import type { SlackDeliveryTarget } from "../surfaces/slack/delivery.js";
 import type { ChannelDeliveryTarget, MessagingChannelKey } from "../surfaces/messaging/plugin.js";
+import type { RecordingRef } from "../surfaces/spaces/recordings.js";
 import type { RootAttachmentRef } from "./workflow-handoff.js";
 import { twinScopedKey } from "./twin-scope.js";
 import type { BotRef } from "./spaces-bot.js";
@@ -35,6 +36,8 @@ export interface SessionContext {
   /** Spaces' signed word for which agent that message went to (lib/transit.ts RunSigned), or for a run
    *  the agent owns, its note (lib/agent-owned-run.ts); sent with it again. */
   spacesAgent?: string;
+  /** The message's /record-skill recordings, as references, for a run that starts again. */
+  recordingRefs?: RecordingRef[];
   /**
    * The RUN OWNER — the userId the AgentRun + `user` ChatMessage are persisted
    * under (run.ts uses the dispatch `userId`). For a twin USER_MENTIONED run

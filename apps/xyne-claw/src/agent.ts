@@ -48,6 +48,7 @@ import {
   flushSessionNow,
   markSessionActive,
   markSessionIdle,
+  lastClearOf,
 } from "./session-store.js";
 import { acquireSessionLock, refreshSessionLock, releaseSessionLock, startSessionLockHeartbeat, SessionLockedError } from "./session-lock.js";
 import { judgeRunSummary, recordJudgeOutcome, setJudgeDebugSink } from "./judge-trace.js";
@@ -1974,7 +1975,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   let sessionManager: SessionManager;
   if (conversationId) {
     try {
-      const sealed = await openSealedSession(workingDir, await ensureSessionDir(conversationId), isResume === true, sessionId);
+      const sealed = await openSealedSession(workingDir, await ensureSessionDir(conversationId), isResume === true, sessionId, lastClearOf(conversationId));
       sessionManager = sealed.sessionManager;
       sealedTranscript = sealed.transcript;
       log.info(

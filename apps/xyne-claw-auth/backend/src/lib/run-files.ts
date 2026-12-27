@@ -64,11 +64,11 @@ function shortened(name: string, suffix: string): string {
   return name.slice(0, name.length - ext.length).slice(0, MAX_NAME - suffix.length - ext.length) + suffix + ext;
 }
 
-/** `files` with a name each, and at most MAX_FILES: the last then names the ones left out. */
+/** `files` with a name each, and at most MAX_FILES: the first then names the ones left out, which keeps it within MAX_TOTAL_BYTES. */
 export function named(files: RunFile[]): RunFile[] {
   const left = files.length > MAX_FILES ? files.slice(MAX_FILES - 1) : [];
   const kept = left.length ? files.slice(0, MAX_FILES - 1) : files;
-  if (left.length) kept.push({ name: "files-not-kept.md", text: `[Not kept: a message can have ${MAX_FILES} files. Left out:]\n${left.map((f) => `- ${f.name}`).join("\n")}` });
+  if (left.length) kept.unshift({ name: "files-not-kept.md", text: `[Not kept: a message can have ${MAX_FILES} files. Left out:]\n${left.map((f) => `- ${f.name}`).join("\n")}` });
   const taken = new Set<string>();
   return kept.map((f) => {
     let name = f.name;
