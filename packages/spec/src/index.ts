@@ -40,6 +40,9 @@ export type { RequestFieldPath, RequestPaths } from './core/request-paths.js';
 // Strings encrypted inside a Json or text[] column, by path ("actions[].label", "tags[]").
 export { declaredStoredPaths, isStoredPath, mapStoredPaths, storedPaths } from './core/stored-json.js';
 export type { StoredPaths } from './core/stored-json.js';
+// The text encrypted inside JSON with no fixed shape (a workflow run's data): all but the plaintext keys.
+export { mapUnreadableTextByKey } from './core/stored-json.js';
+export type { StoredJsonKeyRule } from './core/stored-json.js';
 export { UnreadableString, UnreadableStringMisuse, hasJsonContent, hasText, redactUnreadable, unreadableJson, unreadableString } from './core/unreadable-string.js';
 // The five doors, the only ways to read an UnreadableString (reveal() itself is not exported).
 export { openForClient, openForEgress, openForEncryptionService, openForPrismaWrite, openForZeroWrite } from './core/unreadable-string.js';

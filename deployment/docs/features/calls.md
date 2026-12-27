@@ -73,7 +73,7 @@ bundle (the full chain, then the private key) in the cloud's secret store:
 |---|---|---|
 | browser | `wss://livekit.<domain>` | signalling |
 | browser | a server VM's public IP, UDP 50000 to 60000 (or TCP 7881, or TURN) | media |
-| backend | the encryption service, then the egress gateway (`TRANSIT_PROXY_EGRESS_URL`), which signs and calls `https://livekit.<domain>` | create rooms, issue join tokens, check webhooks |
+| backend | `https://livekit.<domain>`, signed with the plain API key; with encryption on, the encryption service opens the key, the transformer signs, and the egress gateway (`TRANSIT_PROXY_EGRESS_URL`) makes the API calls | create rooms, issue join tokens, check webhooks |
 | LiveKit servers | `https://<domain>/api/livekit/webhook` | room and participant events (a call starting and ending), signed with the API key |
 | LiveKit servers | the install's Redis | shared room state |
 

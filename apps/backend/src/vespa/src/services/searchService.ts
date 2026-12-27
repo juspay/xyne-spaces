@@ -20,7 +20,7 @@ import {
 import VespaClient from '../client/vespaClient';
 import { getErrorMessage } from '../utils';
 import config from '../config';
-import { YqlBuilder, type SlackFilters, type TicketFilters, type FileFilters, type MeetingFilters, type MailFilters, type CallFilters } from '../utils/YqlBuilder';
+import { YqlBuilder, type SlackFilters, type TicketFilters, type FileFilters, type MailFilters, type CallFilters } from '../utils/YqlBuilder';
 import {
   filterByNativeRank,
 } from '../utils/responseProcessor';
@@ -103,7 +103,6 @@ interface SearchOptions {
   slack?: SlackFilters;
   ticket?: TicketFilters;
   file?: FileFilters;
-  meeting?: MeetingFilters;
   mail?: MailFilters;
   call?: CallFilters;
   prefixBoostWeight?: number;
@@ -318,7 +317,6 @@ export class SearchService {
         slack = {},
         ticket = {},
         file = {},
-        meeting = {},
         mail = {},
         call = {},
         presentationSummary = DEFAULT_PRESENTATION_SUMMARY,
@@ -474,7 +472,6 @@ export class SearchService {
           slack,
           ticket,
           file,
-          meeting,
           userId,
           mail,
           call,
@@ -554,7 +551,7 @@ export class SearchService {
         {}
       );
       // Passes effectiveWorkspaceId to YqlBuilder, so the top-level `workspaceId contains
-      // @ws` guard bounds the `user`/`transcript` branches to the caller's workspace.
+      // @ws` guard bounds the `user` branch to the caller's workspace.
       // Those two branches carry no per-app guard of their own, so this is the only thing
       // scoping them; it defaults on and the Superposition flag exists to turn it off, not
       // to turn it on. A document ingested without a workspaceId will not match while this

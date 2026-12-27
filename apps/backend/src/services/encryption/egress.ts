@@ -16,8 +16,10 @@
  */
 import { UnreadableString, openForEgress } from '@xyne/spec';
 import { config } from '@/config/env';
+import { isKmsEnabled } from '@/config/kmsSecrets';
+import { livekitDirect, livekitOrigin } from '@/services/encryption/livekitDirect';
 import { getEncryptionProvider } from '@/services/encryption/provider';
-import type { LivekitOperation, SealEventTarget } from '@/services/encryption/types';
+import type { LivekitOperation, SealEventInput, SealEventTarget } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
 import { recordApiEgress } from '@/services/otel/apiMetrics';
 
@@ -210,37 +212,84 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
 }
 
 /**
- * A LiveKit operation, done by the egress gateway with our LiveKit API key pair, which this process
- * holds only as ciphertext. An `api` call's answer comes back as sendExternal's. Never sent direct:
- * without the gateway or the pair it fails.
+ * A LiveKit operation, done with our LiveKit API key pair. An `api` call's answer comes back as
+ * sendExternal's; any other's is a LivekitAnswer.
+ *
+ * - Gateway on: the encryption service opens the pair, which this process holds only as ciphertext, and
+ *   the transformer signs with it. An `api` call comes back sealed and the gateway sends it, as any request; a token or a
+ *   webhook check is the encryption service's own answer and never reaches the gateway.
+ * - Gateway off and encryption off (local, the public build): done here, with the plain pair.
+ * - Gateway off but encryption on, or the pair is KMS ciphertext: it fails. It never falls back to
+ *   signing here.
  */
 export async function sendLivekit(
   operation: LivekitOperation,
   { body, workspaceId, timeoutMs }: { body?: unknown; workspaceId?: string; timeoutMs: number },
 ): Promise<ExternalResponse> {
   const name = operation.type === 'api' ? `livekit.${operation.service}.${operation.method}` : `livekit.${operation.type}`;
+  const viaGateway = isEgressGatewayOn();
   let ok = false;
   try {
-    if (!isEgressGatewayOn() || !config.livekit.apiKey || !config.livekit.apiSecret) {
-      throw new Error('LiveKit needs TRANSIT_PROXY_EGRESS_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET');
-    }
+    if (!config.livekit.apiKey || !config.livekit.apiSecret) throw new Error('LiveKit needs LIVEKIT_API_KEY and LIVEKIT_API_SECRET');
+    if (!viaGateway && config.enc.enableDbEncryption) throw new Error('LiveKit needs TRANSIT_PROXY_EGRESS_URL when encryption is on');
+    // Under KMS the pair is left as ciphertext (kmsSecrets.ts), so signing with it would only get 401s.
+    if (!viaGateway && isKmsEnabled()) throw new Error('LiveKit needs TRANSIT_PROXY_EGRESS_URL when SECRETS_KMS_KEY_NAME is set: the key pair is KMS ciphertext');
     const signal = AbortSignal.timeout(timeoutMs);
-    const { sealed } = await getEncryptionProvider().sealEvent({
+    if (!viaGateway) {
+      const answer = await livekitDirect(operation, externalBody(body ?? {}), signal);
+      ok = answer.status < 400;
+      return { ...answer, viaGateway: false };
+    }
+    const event: SealEventInput = {
       proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
-      target: { type: 'livekit', apiKey: config.livekit.apiKey, apiSecret: config.livekit.apiSecret, operation },
+      target: { type: 'livekit', url: livekitOrigin(), apiKey: config.livekit.apiKey, apiSecret: config.livekit.apiSecret, operation },
       body: externalBody(body ?? {}),
       ...(workspaceId ? { workspaceId } : {}),
-    });
+    };
+    if (operation.type !== 'api') {
+      const answer = await getEncryptionProvider().answerLivekit(event);
+      ok = true;
+      return { status: 200, body: answer, viaGateway: false };
+    }
+    const { sealed } = await getEncryptionProvider().sealEvent(event);
     const response = await deliver(sealed, name, 'livekit', signal);
     ok = response.status < 400;
     return response;
   } finally {
-    recordApiEgress({ operation: name, via: 'gateway', status: ok ? 'ok' : 'error' });
+    recordApiEgress({ operation: name, via: viaGateway ? 'gateway' : 'direct', status: ok ? 'ok' : 'error' });
   }
 }
 
-/** Hands a seal to the gateway: the target's answer. */
+/** What `/deliver` answers: the target's status, body and headers, as the gateway reports them. */
+export type GatewayDelivery = { status?: unknown; body?: unknown; headers?: unknown };
+
+/**
+ * `body` sealed for the egress gateway with `target` (the encryption service's seal-event) and
+ * delivered through it: the target's answer as the gateway reports it, every header kept (for a
+ * caller that stores them sealed). Throws EgressGatewayRefusal when the gateway refuses.
+ */
+export async function deliverThroughGateway(input: { operation: string; target: SealEventTarget; body: string; workspaceId?: string; signal: AbortSignal }): Promise<GatewayDelivery> {
+  const { sealed } = await getEncryptionProvider().sealEvent({
+    proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+    body: input.body,
+    ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+    target: input.target,
+  });
+  return deliverSealed(sealed, input.operation, input.target.type, input.signal);
+}
+
+/** Hands a seal to the gateway: the target's answer, with only its safe headers. */
 async function deliver(sealed: string, operation: string, target: string, signal: AbortSignal): Promise<ExternalResponse> {
+  const delivered = await deliverSealed(sealed, operation, target, signal);
+  const headers = safeHeaders((name) => {
+    const value = (delivered.headers as Record<string, unknown> | undefined)?.[name];
+    return typeof value === 'string' ? value : null;
+  });
+  return { status: typeof delivered.status === 'number' ? delivered.status : 0, body: delivered.body, viaGateway: true, ...(headers ? { headers } : {}) };
+}
+
+/** Hands a seal to the gateway: what it reports of the target's answer. Throws EgressGatewayRefusal when it refuses. */
+async function deliverSealed(sealed: string, operation: string, target: string, signal: AbortSignal): Promise<GatewayDelivery> {
   const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -254,12 +303,11 @@ async function deliver(sealed: string, operation: string, target: string, signal
     logger.warn('[egress] gateway refused the request', { operation, target, status: response.status });
     throw new EgressGatewayRefusal(operation, target, response.status, text.slice(0, 200));
   }
-  const delivered = JSON.parse(text) as { status?: unknown; body?: unknown; headers?: unknown };
-  const headers = safeHeaders((name) => {
-    const value = (delivered.headers as Record<string, unknown> | undefined)?.[name];
-    return typeof value === 'string' ? value : null;
-  });
-  return { status: typeof delivered.status === 'number' ? delivered.status : 0, body: delivered.body, viaGateway: true, ...(headers ? { headers } : {}) };
+  try {
+    return JSON.parse(text) as GatewayDelivery;
+  } catch {
+    throw new Error(`egress gateway answered ${response.status} with something that is not JSON`);
+  }
 }
 
 async function sendExternalRequest(request: ExternalRequest): Promise<ExternalResponse> {

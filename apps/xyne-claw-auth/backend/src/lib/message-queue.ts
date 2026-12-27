@@ -92,7 +92,7 @@ export interface QueuedMessage {
    *  the card's message (instead of `eventId`) and the click. */
   runMessage?: string;
   runCard?: CardClick;
-  /** Spaces' signed word for which agent the message or card went to (lib/transit.ts RunSigned):
+  /** For an agent's own run, Spaces' note for it. Else Spaces' signed word for which agent the message or card went to (lib/transit.ts RunSigned):
    *  the data plane refuses `runApproval` without it. */
   spacesAgent?: string;
   /** A mention's sender, by their raw Spaces id: who may approve it again if `runApproval` ran out while it waited. */

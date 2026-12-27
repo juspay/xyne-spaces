@@ -7,6 +7,7 @@ import {
   getPublicDesignArtifactHtml,
   type PublicDesignArtifact,
 } from "../../lib/api";
+import { previewBlob } from "../../lib/previewHtml";
 
 function tokenFromFragment(): string {
   try {
@@ -19,7 +20,7 @@ function tokenFromFragment(): string {
 export function PublicDesignSharePage() {
   const token = useMemo(tokenFromFragment, []);
   const [metadata, setMetadata] = useState<PublicDesignArtifact | null>(null);
-  const [htmlBlob, setHtmlBlob] = useState<Blob | null>(null);
+  const [html, setHtml] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
@@ -34,11 +35,11 @@ export function PublicDesignSharePage() {
       return;
     }
     getPublicDesignArtifact(token)
-      .then(async (nextMetadata) => [nextMetadata, await getPublicDesignArtifactHtml(token)] as const)
-      .then(([nextMetadata, blob]) => {
+      .then(async (nextMetadata) => [nextMetadata, await (await getPublicDesignArtifactHtml(token)).text()] as const)
+      .then(([nextMetadata, nextHtml]) => {
         if (cancelled) return;
         setMetadata(nextMetadata);
-        setHtmlBlob(blob);
+        setHtml(nextHtml);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -52,14 +53,14 @@ export function PublicDesignSharePage() {
   }, [token, reload]);
 
   useEffect(() => {
-    if (!htmlBlob) {
+    if (html === null) {
       setPreviewUrl(null);
       return;
     }
-    const url = URL.createObjectURL(htmlBlob);
+    const url = URL.createObjectURL(previewBlob(html));
     setPreviewUrl(url);
     return () => URL.revokeObjectURL(url);
-  }, [htmlBlob]);
+  }, [html]);
 
   const signIn = () => {
     const loginUrl = getLoginUrl();
@@ -68,8 +69,8 @@ export function PublicDesignSharePage() {
   };
 
   const download = () => {
-    if (!htmlBlob) return;
-    const url = URL.createObjectURL(htmlBlob);
+    if (html === null) return;
+    const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.download = `${(metadata?.title ?? "xyne-design").replace(/[^a-zA-Z0-9._-]+/g, "-")}.html`;
@@ -101,7 +102,7 @@ export function PublicDesignSharePage() {
           </button>
           <button
             type="button"
-            disabled={!htmlBlob}
+            disabled={!html}
             onClick={download}
             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-xyne-fg-primary px-3 text-[11px] font-medium text-xyne-fg-inverse disabled:opacity-40"
           >

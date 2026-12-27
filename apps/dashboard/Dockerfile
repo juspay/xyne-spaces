@@ -43,6 +43,7 @@ RUN pnpm --filter xyne-spaces-backend exec prisma generate
 COPY packages/xyne-claw-shared/browser packages/xyne-claw-shared/browser
 COPY packages/xyne-claw-shared/src/citation-sanitizer.ts packages/xyne-claw-shared/src/citation-sanitizer.ts
 COPY packages/xyne-claw-shared/src/mcp/canonical-json.ts packages/xyne-claw-shared/src/mcp/canonical-json.ts
+COPY packages/xyne-claw-shared/src/mcp/connector-address.ts packages/xyne-claw-shared/src/mcp/connector-address.ts
 COPY packages/xyne-claw-shared/src/task-command-names.ts packages/xyne-claw-shared/src/task-command-names.ts
 COPY packages/xyne-claw-shared/src/text-refs.ts packages/xyne-claw-shared/src/text-refs.ts
 # Card-click run rule and scheduled job approval, imported by relative path from flowActionService

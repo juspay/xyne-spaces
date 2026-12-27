@@ -1,6 +1,7 @@
 import { transaction } from '../base';
 import { CollectionRepository } from '@/database/repositories/collectionRepository';
 import { AttachmentEntityType, CollectionRole, IngestionStatus } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 
 
 export function updateCollectionTx(self: CollectionRepository, data: { name?: string; permissions?: { userId?: string; userGroupId?: string; role: CollectionRole; canShare?: boolean; }[]; }, collectionId: string) {
@@ -33,7 +34,7 @@ export function updateCollectionTx(self: CollectionRepository, data: { name?: st
       });
   });
 }
-export function createItemVersionTx(self: CollectionRepository, data: { currentItemId: string; storageKey: string; mimeType: string; fileSize: bigint; uploadedById: string; workspaceId: string; ingestionStatus: IngestionStatus; }, current: any) {
+export function createItemVersionTx(self: CollectionRepository, data: { currentItemId: string; storageKey: string; mimeType: string; fileSize: bigint; uploadedById: string; workspaceId: string; ingestionStatus: IngestionStatus; shownName?: UnreadableString; }, current: any) {
   return transaction(['CollectionItem', 'MessageAttachment'], 'createItemVersion: collection item version rollover and attachment creation must commit atomically; tx is not ACL-wrapped', self.db, async (tx) => {
       await tx.collectionItem.update({
           where: { id: data.currentItemId },
@@ -62,7 +63,7 @@ export function createItemVersionTx(self: CollectionRepository, data: { currentI
               entityId: newItem.id,
               workspaceId: data.workspaceId,
               storageProvider: 'GCS',
-              originalFilename: current.name,
+              originalFilename: data.shownName ?? current.name,
               mimetype: data.mimeType,
               size: Number(data.fileSize),
               url: data.storageKey,

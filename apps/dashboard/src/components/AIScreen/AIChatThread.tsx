@@ -141,6 +141,8 @@ import {
 } from '../Chat/XyneAISidebar/components/MessageItem';
 import { TurnTimeline } from '../Chat/XyneAISidebar/components/TurnTimeline';
 import { TurnErrorCard } from '../Chat/XyneAISidebar/components/TurnErrorCard';
+import { LockedTurns } from '../ClawDeviceApproval/LockedChatCard';
+import { lockedTurnView } from '../ClawDeviceApproval/lockedTurns';
 import { resendFailedTurn } from '../Chat/XyneAISidebar/utils/resendFailedTurn';
 import { isErrorOnlyContent } from '../Chat/XyneAISidebar/components/turnAnswer';
 import { turnDurationLabel, turnFinishedAt } from '../Chat/XyneAISidebar/components/activityShared';
@@ -2642,7 +2644,7 @@ export const AIChatThread = forwardRef<AIChatThreadHandle, AIChatThreadProps>(fu
   const promptMarkers = useMemo<PromptMarker[]>(
     () =>
       displayMessages
-        .filter(m => m.type === 'user' && m.content.trim().length > 0)
+        .filter(m => m.type === 'user' && !m.locked && m.content.trim().length > 0)
         .map(m => ({ id: m.id, text: m.content })),
     [displayMessages],
   );
@@ -2731,6 +2733,8 @@ export const AIChatThread = forwardRef<AIChatThreadHandle, AIChatThreadProps>(fu
                     );
                   }
                   const idx = serverIndexById.get(message.id) ?? -1;
+                  const lockedView = lockedTurnView(displayMessages, idx);
+                  if (lockedView) return <LockedTurns key={message.id} view={lockedView} />;
                   const feedbackValue: FeedbackValue =
                     message.feedback === 1 ? 'LIKE' : message.feedback === 2 ? 'DISLIKE' : null;
                   const botTurnIndex =

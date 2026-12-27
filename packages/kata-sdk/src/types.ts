@@ -1,4 +1,5 @@
 import type { CustomObjectsApi } from "@kubernetes/client-node";
+import type { Session } from "./session.js";
 
 export interface ExecResult {
   stdout: string;
@@ -42,6 +43,24 @@ export interface CreateSessionOptions {
    * claim is created and the error propagates. Omit for a claim without a list.
    */
   gitScope?: (claim: GitScopeClaim) => Promise<string>;
+  /**
+   * Who the sandbox is for, as a label value. With one, the sandbox outlives this process and
+   * `KataClient.findSessions` finds it again under the same owner; its idle timeout and the
+   * claim's shutdownTime still remove it. Without one it is deleted when the process is told to stop.
+   */
+  owner?: string;
+  /** More labels for the claim of a sandbox with an `owner`, asked for after `gitScope`. */
+  labels?: () => Record<string, string>;
+}
+
+/** A sandbox another process may have made, found by its owner. */
+export interface FoundSession {
+  session: Session;
+  template: string;
+  /** The signed list on the claim, when it has one. */
+  gitScope?: string;
+  labels: Record<string, string>;
+  createdAt: number;
 }
 
 /** What one call through the sandbox router may reach. */
@@ -80,4 +99,11 @@ export interface SessionConstructorOptions {
   k8sClient: CustomObjectsApi;
   signCall?: SandboxCallSigner;
   idleTimeoutMs?: number;
+  /** The sandbox has an owner: it stays when this process stops, and another one may use it too. */
+  kept?: boolean;
+  /** When the claim was made and when its shutdownTime is (ms since epoch); now and never when left out. */
+  createdAt?: number;
+  endsAt?: number;
+  /** Only looked at: no idle timer. */
+  untimed?: boolean;
 }

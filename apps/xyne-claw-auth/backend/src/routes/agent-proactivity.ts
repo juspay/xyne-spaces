@@ -51,6 +51,8 @@ interface DraftBody {
   why?: string;
   /** Where the standard result handler forwards the draft: the backend, internal only. */
   callbackUrl?: string;
+  /** Spaces' note for the run (lib/agent-owned-run.ts). */
+  clawRunAgent?: string;
 }
 
 const str = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
@@ -67,6 +69,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
   const episodeId = str(body.episodeId);
   const task = str(body.task);
   const callbackUrl = str(body.callbackUrl);
+  const spacesAgent = str(body.clawRunAgent) ?? undefined;
   if (!agentSlug || !workspaceId || !channelId || !conversationId || !episodeId || !task || !callbackUrl) {
     res.status(400).json({ success: false, error: "agentSlug, workspaceId, channelId, conversationId, episodeId, task and callbackUrl are required" });
     return;
@@ -173,7 +176,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     ...(providerParent ? { provider: providerParent } : {}),
     ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
     ...(providerOrder.length > 1 ? { providerOrder } : {}),
-  }, { userId: AGENT_RUN_USER })).catch((err: unknown) => {
+  }, { userId: AGENT_RUN_USER, spacesAgent })).catch((err: unknown) => {
     log.warn(`[proactivity] dispatch failed agent=${agent.slug}: ${err instanceof Error ? err.message : err}`);
     return null;
   });
@@ -189,6 +192,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     {
       mentionedUserId: identity.spacesAppUserId,
       senderId: AGENT_RUN_USER,
+      ...(spacesAgent ? { spacesAgent } : {}),
       senderName: senderName ?? agent.slug,
       // The room: the call-boundary guard keeps Spaces reads to it and public channels.
       channelId,

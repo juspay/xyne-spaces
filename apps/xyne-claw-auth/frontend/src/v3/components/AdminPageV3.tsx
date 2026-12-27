@@ -63,7 +63,6 @@ import {
   listAdminScheduledJobs,
   deleteScheduledJob,
   listMcpPublishRequests,
-  approveServerPublish,
   rejectServerPublish,
   listAdminMcpServers,
   getAdminMcpGlobalCreds,
@@ -461,18 +460,8 @@ export function AdminPageV3({ userId }: Props) {
 
   /* ── MCP publish handlers ──────────────────────────────────────── */
 
-  const handleApproveMcp = async (id: string) => {
-    try {
-      // The version on screen is the one reviewed; an edit since then makes the server refuse.
-      await approveServerPublish(id, userId, mcpRequests.find((s) => s.id === id)?.definitionUpdatedAt);
-      showSnackbar({ variant: "success", title: "MCP connector approved" });
-      loadMcpRequests();
-    } catch (err) {
-      showSnackbar({
-        variant: "error",
-        title: err instanceof Error ? err.message : "Failed to approve",
-      });
-    }
+  const handleApproveMcp = () => {
+    showSnackbar({ variant: "error", title: "Approve connectors in Spaces, on the AI admin page: it needs your passkey." });
   };
 
   const handleRejectMcp = async (id: string) => {

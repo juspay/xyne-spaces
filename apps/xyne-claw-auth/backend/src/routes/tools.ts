@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler, ok, badRequest } from "../lib/http.js";
 import { prisma } from "../db.js";
+import { isBrainBuildTool } from "xyne-claw-shared/mcp/spaces-tool-names";
 import { resolveConnectorDefinition } from "../mcp/connector-definitions.js";
 import { guard } from "../acl/guard.js";
 import { isPerson, isPersonInOrg, principalOf } from "../acl/principal.js";
@@ -162,7 +163,9 @@ export async function buildAvailableToolsCatalog(orgId: string): Promise<Availab
 
     // Get all tools grouped by source
     const tools = (await toolsVisibleInOrg(orgId))
-      .filter((t) => !(t.source === "builtin" && RUNTIME_NOOP_BUILTINS.has(t.name)));
+      .filter((t) => !(t.source === "builtin" && RUNTIME_NOOP_BUILTINS.has(t.name)))
+      // Only the Brain agent may call these (mcp.ts refuses them to any other), and its tools come from the code.
+      .filter((t) => !isBrainBuildTool(t.name));
 
     // Subagents from shared definitions (built-ins) PLUS user-created
     // custom subagents from the subagent_definitions table. Both surfaces
@@ -234,6 +237,7 @@ export async function buildAvailableToolsCatalog(orgId: string): Promise<Availab
       const definition = await resolveConnectorDefinition(type, orgId);
       const list = serverTools[type] ?? [];
       for (const toolName of [...(definition?.writeTools ?? []), ...(definition?.staticTools ?? [])]) {
+        if (isBrainBuildTool(toolName)) continue;
         if (!list.some((t) => t.name === toolName)) list.push({ slug: toolName, name: toolName });
       }
       serverTools[type] = list;

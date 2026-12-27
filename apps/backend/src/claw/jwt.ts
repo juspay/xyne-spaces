@@ -8,10 +8,11 @@
  *   - bot notes, handed back to Spaces       aud "xyne-spaces-api", typ "claw-bot-note+jwt"
  * claw-auth signs its own service assertions with a key Spaces never holds
  * (CLAW_SERVICE_PUBLIC_KEYS here, private half in claw-auth). Calls to y-sweet have their own
- * pair (Y_SWEET_BACKEND_PRIVATE_KEY).
+ * pair (Y_SWEET_BACKEND_PRIVATE_KEY), and so do calls to the encryption service
+ * (ENCRYPTION_SIGNING_PRIVATE_KEY).
  */
 
-import { createPrivateKey, createPublicKey, sign, verify, type KeyObject } from 'crypto';
+import { createHash, createPrivateKey, createPublicKey, sign, verify, type KeyObject } from 'crypto';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 
@@ -87,6 +88,22 @@ export function signSpacesJwt(payload: JwtPayload, typ = 'JWT'): string | undefi
 export function signYSweetJwt(payload: JwtPayload, typ: string): string | undefined {
   const { key } = parseSigner('Y_SWEET_BACKEND_PRIVATE_KEY', config.ysweet.backendPrivateKey);
   return key ? signEs256(payload, key, config.ysweet.backendKeyId || 'spaces-ysweet-1', typ) : undefined;
+}
+
+/**
+ * Sign a call to the encryption service with this pod's key used only for it, under its key id (each pod has
+ * its own pair; the encryption service finds the key, and so the pod's service, by the kid alone). Returns
+ * undefined when either isn't configured.
+ */
+export function signEncryptionJwt(payload: JwtPayload, typ: string): string | undefined {
+  const { key } = parseSigner('ENCRYPTION_SIGNING_PRIVATE_KEY', config.internal.encryptionSigningPrivateKey);
+  const kid = config.internal.encryptionSigningKeyId;
+  return key && kid ? signEs256(payload, key, kid, typ) : undefined;
+}
+
+/** A signed body's hash (`bh`): SHA-256 of its exact bytes, hex. */
+export function bodyHash(body: string | Uint8Array): string {
+  return createHash('sha256').update(body).digest('hex');
 }
 
 export function signEs256(payload: JwtPayload, key: KeyObject, kid: string, typ = 'JWT'): string {
@@ -201,6 +218,11 @@ export function clawRuntimePublicKey(kid: string): KeyObject | undefined {
 /** Resolver for what Claw's data plane signs for Spaces (job tickets, claw/botNote.ts): CLAW_DATA_PLANE_PUBLIC_KEYS. */
 export function dataPlanePublicKey(kid: string): KeyObject | undefined {
   return keySet('CLAW_DATA_PLANE_PUBLIC_KEYS', config.xyneClaw.dataPlanePublicKeys || '').get(kid);
+}
+
+/** Resolver for the encryption service's service assertions: ENCRYPTION_SERVICE_PUBLIC_KEYS. */
+export function encryptionServicePublicKey(kid: string): KeyObject | undefined {
+  return keySet('ENCRYPTION_SERVICE_PUBLIC_KEYS', config.internal.encryptionServicePublicKeys || '').get(kid);
 }
 
 /** Resolver for y-sweet's service assertions: Y_SWEET_SERVICE_PUBLIC_KEYS. */

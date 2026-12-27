@@ -67,7 +67,7 @@ const Target = z.object({
   workspaceId: z.string().trim().min(1),
   conversationKey: z.string().min(1).max(200),
 });
-const TurnBody = Target.extend({ message: z.string().trim().min(1).max(8000), context: z.string().max(60_000).optional() });
+const TurnBody = Target.extend({ message: z.string().trim().min(1).max(8000), context: z.string().max(60_000).optional(), clawRunAgent: z.string().max(8192).optional() });
 const ToolFrame = z.object({ toolName: z.string(), status: z.enum(["running", "completed"]).catch("completed"), isError: z.boolean().optional() });
 
 const progressChannel = (sessionId: string) => `claw:agent-conv:${sessionId}`;
@@ -159,7 +159,7 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
     return;
   }
   const arrivedAt = Date.now();
-  const { agentSlug, workspaceId, conversationKey, message, context } = parsed.data;
+  const { agentSlug, workspaceId, conversationKey, message, context, clawRunAgent } = parsed.data;
   const found = await agentInWorkspace(agentSlug, workspaceId);
   if (!found.ok) {
     res.status(found.status).json({ error: found.error });
@@ -255,7 +255,7 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
           ...(providerOrder.length > 1 ? { providerOrder } : {}),
           progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/agent-conversation/${sessionId}/progress`,
         },
-        { userId: AGENT_RUN_USER, signal: abort.signal },
+        { userId: AGENT_RUN_USER, signal: abort.signal, spacesAgent: clawRunAgent },
       );
       if (!opened.ok) {
         log.warn(`[agent-conversation] run refused session=${sessionId} status=${opened.status}: ${opened.error.slice(0, 300)}`);

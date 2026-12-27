@@ -5,7 +5,7 @@ import { db } from '@/database/client';
 import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
-import { agentRunNote, listS2SClawAgents } from '@/services/clawAgentService';
+import { listS2SClawAgents, ownRunNotes } from '@/services/clawAgentService';
 import crypto from 'crypto';
 
 function signWebhookPayload(payload: string, signingSecret: string): string {
@@ -133,14 +133,14 @@ class ClawClient {
   /** Start an automation step's agent run, signed as Spaces (RunAutomationAgentRequest). */
   async runAgentForAutomation(req: RunAutomationAgentRequest): Promise<RunAgentResponse> {
     const url = `${this.authUrl}/claw/api/v1/webhook/automation`;
-    const note = await agentRunNote(req.workspaceId, req.agentSlug.trim(), { kind: 'automation', channel: req.channelId });
+    const notes = await ownRunNotes(req.workspaceId, req.agentSlug.trim(), { channel: req.channelId });
     let res: Response;
     try {
       res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url), ...note },
+        headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url), ...notes.headers },
         // A sealed task goes as stored (see RunAutomationAgentRequest.task).
-        body: externalBody(req),
+        body: externalBody({ ...req, ...notes.body }),
         signal: AbortSignal.timeout(30_000),
       });
     } catch (err) {

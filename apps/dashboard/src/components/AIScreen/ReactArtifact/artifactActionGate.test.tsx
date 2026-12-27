@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MutableRefObject } from 'react';
 import type { PreviewClientRef } from './useArtifactDataBridge';
 import type { XyneAppContext } from './artifactData.constants';
+import type { ArtifactApprovalNeed } from './useArtifactAgentBridge';
 
 const { executeFallbackMutate, startArtifactAppAgentRun, navigateFromApp, relayBroadcast } =
   vi.hoisted(() => ({
@@ -92,6 +93,7 @@ const Host = (): null => {
     getClient: () => ({ iframe: frame }),
   } as unknown as PreviewClientRef);
   const refreshRef = useRef<(() => Promise<void>) | null>(null);
+  const approvalRef = useRef<((need: ArtifactApprovalNeed | null) => void) | null>(null);
   useArtifactDataBridge({
     requirements: [],
     canWrite: true,
@@ -104,6 +106,7 @@ const Host = (): null => {
     canInvokeAgents: true,
     appId: 'app-1',
     previewRef,
+    approvalRef,
     actionGateRef: gate,
   });
   useArtifactRequestBridge({ previewRef, appId: 'app-1', actionGateRef: gate });

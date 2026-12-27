@@ -3,7 +3,8 @@
  * triggered, so their runs are the agent's (routes/webhook.ts handleAutomationWebhook).
  *
  * Its user is "agent", the vault's agent scope (claw-encryption credentials.rs AGENT_OWNER):
- * the data plane starts it without a person's approval (devices.rs check_run_start), and it can
+ * the data plane starts it without a person's approval, on Spaces' note that one of its events did
+ * (devices.rs check_own_run; `spacesAgent` in the session, the queues and a retry), and it can
  * reach only what the agent owns: its own provider credentials or the platform key, and Spaces
  * as the agent's bot. Never a person's keys or history.
  */

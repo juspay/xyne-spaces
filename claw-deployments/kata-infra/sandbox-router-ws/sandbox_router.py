@@ -70,8 +70,16 @@ def _csv(name: str, default: str = "") -> set:
     return {v.strip() for v in (os.environ.get(name) or default).split(",") if v.strip()}
 
 
+def _secret(name: str) -> str:
+    path = os.environ.get(f"{name}_FILE", "").strip()
+    if path:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    return os.environ.get(name, "")
+
+
 PUBLIC_KEYS = _load_public_keys("CLAW_RUNTIME_PUBLIC_KEYS")
-SEALED_CALLS = SealedCalls(os.environ.get("SANDBOX_ROUTER_PRIVATE_KEY", ""), _load_public_keys("CLAW_DATA_PLANE_PUBLIC_KEYS"))
+SEALED_CALLS = SealedCalls(_secret("SANDBOX_ROUTER_PRIVATE_KEY"), _load_public_keys("CLAW_DATA_PLANE_PUBLIC_KEYS"))
 MAX_SEALED_CALL_BYTES = 2 * 1024 * 1024
 # The workspace server, the browser's CDP forwarder and the Playwright MCP server.
 ALLOWED_PORTS = {int(p) for p in _csv("SANDBOX_PORTS", "8888,9223,8931")}

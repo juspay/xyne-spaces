@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { api, appsWorkflowErrorSchema } from '@xyne/spec';
+import { UnreadableString, api, appsWorkflowErrorSchema } from '@xyne/spec';
 import type {
   AuthSpecificValues,
   AvailableContext,
@@ -21,10 +21,14 @@ import type {
 import type { AnalyticsSummaryResult, ApprovalAnalyticsResult, TopError } from '@xyne/workflow-sdk/client';
 import type { ConversationAnalytics } from '@xyne/workflow-sdk/conversational-flow';
 import { ContractError, controller, type InvalidRequest, type Reply } from '@/framework/api';
+import { adminOrOwner } from '@/framework/dashboardAccess';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { buildRouteRequest, ctxOf, packageRoute, routeFailure } from '@/workflowsV2/router';
 import type { XyneCtx } from '@/workflowsV2/types';
+import { backfillCredentials, backfillRuns } from '@/workflowsV2/encryption/backfill';
+import { runDataEncrypted } from '@/workflowsV2/encryption/storedRunJson';
+import { workflowText } from '@/workflowsV2/encryption/workflowForm';
 
 // ─── Workflows (/workflows-v2/...): analytics, schema metadata, credentials. Session ──────────────
 // The dashboard's side of @xyne/workflow-sdk's router (was workflowsV2/router.ts's session mount,
@@ -51,8 +55,17 @@ const contracts = {
   analytics: api.workflowsV2.analytics,
   schema: api.workflowsV2.schema,
   credentials: api.workflowsV2.credentials,
+  maintenance: api.workflowsV2.maintenance,
 };
 type Out<S extends z.ZodType> = z.output<S>;
+
+/** A credential's values as the package takes them: each secret field as the ciphertext it arrived as. */
+type Stored<T> = T extends unknown ? { [K in keyof T]: T[K] extends UnreadableString ? string : T[K] } : never;
+
+/** The request's credential values for the package: an unreadable field as its ciphertext (never opened here), the rest as sent. */
+function storedValues<T extends Record<string, unknown>>(values: T): Stored<T> {
+  return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value instanceof UnreadableString ? workflowText(value) : value])) as Stored<T>;
+}
 
 const contractIsThePackage: {
   summary: Same<Out<typeof contracts.analytics.summary.response>, AnalyticsSummaryResult>;
@@ -69,7 +82,7 @@ const contractIsThePackage: {
   availableContext: Same<Out<typeof contracts.schema.availableContext.response>['context'], AvailableContext | null>;
   credentialList: Same<Out<typeof contracts.credentials.list.response>, CredentialListResponse>;
   credentialSummary: Same<Out<typeof contracts.credentials.create.response>, CredentialSummary>;
-  credentialValues: Same<Out<typeof contracts.credentials.replace.body>['values'], AuthSpecificValues>;
+  credentialValues: Same<Stored<Out<typeof contracts.credentials.replace.body>['values']>, AuthSpecificValues>;
 } = {
   summary: true,
   approvals: true,
@@ -275,15 +288,37 @@ export const workflowsCredentialsList = controller(contracts.credentials.list, {
 
 /** POST /workflows-v2/credentials: create a credential in the caller's workspace; 201 with its summary. */
 export const workflowsCredentialsCreate = controller(contracts.credentials.create, { ...options }, async ({ body, headers, user }, reply) =>
-  answer<Out<typeof contracts.credentials.create.response>>(KEYS.credentialsCreate, await run(KEYS.credentialsCreate, { body, headers, user }, true), reply),
+  answer<Out<typeof contracts.credentials.create.response>>(KEYS.credentialsCreate, await run(KEYS.credentialsCreate, { body: { ...body, values: storedValues(body.values) }, headers, user }, true), reply),
 );
 
 /** PUT /workflows-v2/credentials/:name: replace a credential's values; its summary. */
 export const workflowsCredentialsReplace = controller(contracts.credentials.replace, { ...options }, async ({ params, body, headers, user }, reply) =>
-  answer<Out<typeof contracts.credentials.replace.response>>(KEYS.credentialsReplace, await run(KEYS.credentialsReplace, { params, body, headers, user }), reply),
+  answer<Out<typeof contracts.credentials.replace.response>>(KEYS.credentialsReplace, await run(KEYS.credentialsReplace, { params, body: { values: storedValues(body.values) }, headers, user }), reply),
 );
 
 /** POST /workflows-v2/credentials/:name/revoke: revoke a credential; its summary. */
 export const workflowsCredentialsRevoke = controller(contracts.credentials.revoke, { ...options }, async ({ params, body, headers, user }, reply) =>
   answer<Out<typeof contracts.credentials.revoke.response>>(KEYS.credentialsRevoke, await run(KEYS.credentialsRevoke, { params, body, headers, user }), reply),
+);
+
+// ── Maintenance ──
+
+/** A workspace owner or admin sweeps the whole workspace (database access scoped to it, not to their own rows). */
+const maintenanceOptions = { ...options, workspaceScoped: true, checks: { admin: adminOrOwner() } };
+
+/** The workspace being backfilled: the caller's own. 409 where stored data is not encrypted. */
+function maintenanceWorkspace(user: AuthenticatedUser | undefined): string {
+  if (!user?.workspaceId) throw new ContractError(401, { error: 'Workspace not found for user' });
+  if (!runDataEncrypted()) throw new ContractError(409, { error: 'Stored data is not encrypted in this deployment: there is nothing to backfill to' });
+  return user.workspaceId;
+}
+
+/** POST /workflows-v2/maintenance/backfill-credentials: the workspace's credentials, in the stored form new ones have. */
+export const workflowsBackfillCredentials = controller(contracts.maintenance.backfillCredentials, maintenanceOptions, async ({ user }) =>
+  backfillCredentials(maintenanceWorkspace(user)),
+);
+
+/** POST /workflows-v2/maintenance/backfill-runs: one page of the workspace's runs and their steps, in the stored form new ones have. */
+export const workflowsBackfillRuns = controller(contracts.maintenance.backfillRuns, maintenanceOptions, async ({ query, user }) =>
+  backfillRuns(maintenanceWorkspace(user), { ...(query.after ? { after: query.after } : {}), ...(query.limit ? { limit: Number(query.limit) } : {}) }),
 );

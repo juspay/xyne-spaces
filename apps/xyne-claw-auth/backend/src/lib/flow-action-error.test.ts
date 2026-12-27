@@ -31,8 +31,8 @@ describe("classifyToolError (XYNE-66467)", () => {
     [400, "INVALID_INPUT", false],
     [422, "INVALID_INPUT", false],
     [429, "RATE_LIMITED", true],
-    [500, "UPSTREAM_UNAVAILABLE", true],
-    [503, "UPSTREAM_UNAVAILABLE", true],
+    [500, "UPSTREAM_UNAVAILABLE", false],
+    [503, "UPSTREAM_UNAVAILABLE", false],
     [418, "INTERNAL", false],
   ] as const)("SpacesApiError %i → %s (retryable=%s)", (status, code, retryable) => {
     const out = classifyToolError(new SpacesApiError(status, `Spaces API ${status}: nope`), { tool: "spaces-create-ticket" });
@@ -40,14 +40,20 @@ describe("classifyToolError (XYNE-66467)", () => {
     expect(out.retryable).toBe(retryable);
   });
 
-  it("treats status 0 / network failures as retryable UPSTREAM_UNAVAILABLE", () => {
+  it("asks to check first when the service failed or didn't answer", () => {
     expect(classifyToolError(new SpacesApiError(0, "Spaces API network error: "), { tool: "x" }).code).toBe(
       "UPSTREAM_UNAVAILABLE",
     );
-    expect(classifyToolError(new Error("fetch failed: ECONNRESET"), { tool: "x" })).toMatchObject({
-      code: "UPSTREAM_UNAVAILABLE",
-      retryable: true,
-    });
+    for (const text of [
+      "fetch failed",
+      "timed out",
+      "Issue created but webhook failed: connect ECONNREFUSED 10.0.0.5:443",
+      "Spaces 502: data plane 503",
+      "https://api.example.com/issues: 502 Bad Gateway []",
+      "Request failed with status code 503",
+    ]) {
+      expect(classifyToolError(new Error(text), { tool: "x" }), text).toMatchObject({ code: "UPSTREAM_UNAVAILABLE", retryable: false, message: expect.stringContaining("Check before you try again") });
+    }
   });
 
   it("tells the person a Spaces write runs only as its approver, from the runner or the data plane", () => {

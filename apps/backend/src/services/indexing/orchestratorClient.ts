@@ -10,6 +10,7 @@ import {
 import { config } from '@/config/env';
 import vespaClient from '@/vespa/client';
 import { fileSchema, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
+import { sealForVespaGateway } from '@/services/encryption/transformForRecipient';
 import { encodeRow } from './wireRow';
 
 /*
@@ -144,6 +145,42 @@ async function remove(docId: string, schema: VespaSchema): Promise<void> {
     return;
   }
   await target.push({ op: 'delete', schema, docId });
+}
+
+export { BRAIN_SCHEMAS } from './brainSchemas';
+
+type BrainWrite =
+  | { op: 'put'; fields: DocFields }
+  | { op: 'delete' };
+
+/**
+ * A Brain document write under its explicit id: to the orchestrator when ORCHESTRATOR_URL is set (it seals the
+ * fields for the gateway and writes them), else from this process through the gateway. `fields` may carry the
+ * encryption service's ciphertext (sealed values); the local path re-wraps it for the gateway first.
+ */
+export async function writeBrainDocument(
+  schema: string,
+  id: string,
+  write: BrainWrite,
+  options: { namespace: string; workspaceId: string },
+): Promise<void> {
+  const target = orchestratorClient(schema);
+  if (target) {
+    const item: WriteItem = { op: write.op, schema, docId: id, workspaceId: options.workspaceId };
+    if (write.op !== 'delete') {
+      item.fields = write.fields;
+    }
+    await target.push(item);
+    return;
+  }
+  if (write.op === 'delete') {
+    await vespaClient.vespaClient.removeDocument(schema, id, options);
+    return;
+  }
+  // Sealed text the gateway can't open is refused, not indexed: without the orchestrator this process needs the
+  // gateway's transit key (VESPA_GATEWAY_TRANSIT_KEY_VERSION), or the ciphertext itself would be hashed and embedded.
+  const fields = await sealForVespaGateway(write.fields, { workspaceId: options.workspaceId });
+  await vespaClient.vespaClient.putDocument(schema, id, fields as Record<string, unknown>, options);
 }
 
 /** crudService.getDocument: the document as Vespa's document API gives it, null when it does not exist. */

@@ -95,6 +95,15 @@ export const clawAgents = route('/claw-agents', {
     response: z.object({ success: z.literal(true), spacesVouch: z.string() }),
   },
   /**
+   * The website's origin (`FRONTEND_URL`), where Claw's passkeys are used. The desktop app, served
+   * from its own host, opens its approval page there.
+   */
+  webOrigin: {
+    method: 'GET',
+    path: '/web-origin',
+    response: z.object({ success: z.literal(true), origin: z.string() }),
+  },
+  /**
    * Binds Claw user `clawUserId` to the signed-in user, once (claw-auth, with its service
    * assertion and the user's Claw session token). 403 `sign-in-again`, 409 `bound-to-another-person`.
    */

@@ -637,6 +637,9 @@ export interface Message {
   /** A question whose text this browser doesn't have (`content` is a label for it): it can't be
    *  sent again or edited. */
   textUnavailable?: boolean;
+  /** A turn from history whose text opens only once this browser is approved: the chat shows one
+   *  card for all of them (LockedChatCard) in place of the turns. */
+  locked?: boolean;
   /**
    * Stable React key that does NOT change when the message's `id` is swapped
    * from a client temp id (`bot-<ts>`) to the server id at completion. Keying

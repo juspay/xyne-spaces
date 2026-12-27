@@ -30,6 +30,14 @@ const uploadResult = z.union([
   z.object({ fileName: z.string(), itemId: z.string(), status: z.string(), size: z.number(), mimeType: z.string() }),
 ]);
 
+const uploadAnswer = z.object({
+  success: z.boolean(),
+  uploaded: z.number(),
+  failed: z.number(),
+  results: z.array(uploadResult),
+  errors: z.array(z.object({ fileName: z.string(), error: z.string() })).optional(),
+});
+
 // Multipart / JSON fields: the handler validates them itself (uploadFilesSchema) and answers its own 400.
 const uploadFields = {
   duplicateStrategy: z.unknown().optional(),
@@ -65,13 +73,18 @@ export const collections = route('/collections', {
     path: '/:collectionId/upload',
     params: collectionId,
     body: z.object({ ...uploadFields, paths: z.unknown().optional() }),
-    response: z.object({
-      success: z.boolean(),
-      uploaded: z.number(),
-      failed: z.number(),
-      results: z.array(uploadResult),
-      errors: z.array(z.object({ fileName: z.string(), error: z.string() })).optional(),
-    }),
+    response: uploadAnswer,
+  },
+  /**
+   * Uploads .txt and .md files (at most 1 MB each) into the caller's own Brain, under sources/uploads; anything else is refused and
+   * named in `errors`. A route of its own because the browser encrypts its files (`upload` is one of PLAINTEXT_FILE_ROUTES).
+   */
+  uploadToBrain: {
+    method: 'POST',
+    path: '/:collectionId/brain-upload',
+    params: collectionId,
+    body: z.object({ ...uploadFields, paths: z.unknown().optional() }),
+    response: uploadAnswer,
   },
   /** Starts a background Google Drive import (202 with a sessionId; 200 with a null one when there is nothing to import). */
   uploadDriveLink: {

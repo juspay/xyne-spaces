@@ -8,14 +8,22 @@
  * Every result stays in the conversation for the rest of the run, so results are kept short: long
  * generated sections are trimmed, and a search lists (never reopens) the pages the agent says it
  * has already read (`seen`).
+ *
+ * Pages and sources of the user's own Brain are Knowledge Base files: the backend answers each
+ * one's KB location (`kb`), and these tools cite it as a `collection-item` (an inline
+ * `[clf-__TOOL_CALL_ID__#N]` token plus a citation in `_meta.citations`, as the KB tools do), so a
+ * citation in the answer opens the file.
  */
+import { PAGE_ID_RE, parsePage, SLUG_RE } from "@xyne/brain-core";
+import type { Citation } from "../../types/citation.js";
 import { spacesFetch } from "../xyne-spaces-client.js";
 import { errMsg } from "../errors.js";
 import type { ToolDef } from "./xyne-spaces-tools.js";
 
 type ToolResult = Awaited<ReturnType<ToolDef["handler"]>>;
 
-const ok = (text: string): ToolResult => ({ content: [{ type: "text", text }] });
+const ok = (text: string, citations: Citation[] = []): ToolResult =>
+  citations.length ? { content: [{ type: "text", text }], _meta: { citations } } : { content: [{ type: "text", text }] };
 const err = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
 
 const BASE = "/api/vespaSearch/claw/brain";
@@ -23,7 +31,7 @@ const DOC_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:~-]{0,199}$/;
 const SOURCE_ID_RE = /^s_[0-9a-f]{12}$/;
 
 /** A brain route's answer; a refusal keeps the backend's own message. */
-async function brainFetch<T>(path: string, body?: unknown): Promise<T> {
+export async function brainFetch<T>(path: string, body?: unknown): Promise<T> {
   try {
     const init = body === undefined ? undefined : { method: "POST", body: JSON.stringify(body) };
     return (await spacesFetch(`${BASE}${path}`, init, undefined, { sessionFallback: false })) as T;
@@ -41,7 +49,46 @@ async function brainFetch<T>(path: string, body?: unknown): Promise<T> {
 
 const notFound = (e: unknown): boolean => (e as { status?: unknown } | null)?.status === 404;
 
+/** A file's text as a write sends it: base64, sealed on the way, which the encryption service makes a stored file of. */
+export const fileText = (text: string): string => Buffer.from(text, "utf8").toString("base64");
+
+/** A page or task of the user's own brain as saved, with its version. */
+export interface BrainFile {
+  /** A page's slug (as its file says), or the task's id. */
+  id: string;
+  type: "thing" | "event" | "task";
+  version: number;
+  markdown: string;
+}
+
+/** Read a page (slug or docId) or task (t_…) from its saved file, to change it; null when there is none. */
+export async function brainFile(id: string): Promise<BrainFile | null> {
+  try {
+    const file = await brainFetch<BrainFile>("/file/read", { id });
+    // The backend answers with the page's docId: only the file has its slug.
+    return file.type === "task" ? file : { ...file, id: parsePage(`${file.type}/${file.id}.md`, file.markdown).page?.slug || file.id };
+  } catch (e) {
+    if (notFound(e)) return null;
+    throw e;
+  }
+}
+
 // ── Shapes ───────────────────────────────────────────────────────────────────
+
+/** Where a page or source of the user's own Brain sits in the Knowledge Base (absent for the channel wiki). */
+export interface Kb {
+  collectionItemId: string;
+  /** The Brain root collection. */
+  collectionId: string;
+  folderId?: string;
+  fileId?: string;
+  versionNumber?: number;
+  isLatestVersion?: boolean;
+  /** The file's name, with its extension. */
+  fileName?: string;
+  /** The KB file viewer's path (`/<workspaceId>/knowledge-base/…`). */
+  url?: string;
+}
 
 interface PageHit {
   docId?: string;
@@ -57,6 +104,7 @@ interface PageHit {
   /** epoch ms of the last change */
   updatedAt?: number;
   status?: string;
+  kb?: Kb;
 }
 
 /** A page's references are docIds; a list may arrive as one string. */
@@ -64,6 +112,10 @@ type Refs = string | string[];
 
 interface Page extends PageHit {
   body?: string;
+  /** The generated sections (Timeline, Logbook, Tracks …), built when the page is opened. */
+  generated?: string;
+  /** They could not be built this time: missing, not empty. */
+  generatedFailed?: true;
   aliases?: Refs;
   identifiers?: Refs;
   /** number -> docId; behind the encryption gateway it arrives as the JSON of that map */
@@ -92,20 +144,71 @@ interface PageRead {
   page: Page;
   linkedFrom: PageRef[];
   linkedFromTotal: number;
+  /** The files of the sources its footnotes cite, by sourceId (own Brain only). */
+  sourceLinks?: Record<string, Kb>;
 }
 
 interface SourceHit {
   sourceId?: string;
   title?: string;
   chunks?: { text: string; span: string }[];
+  kb?: Kb;
 }
 
 interface SourceRead {
-  source: { sourceId?: string; title?: string; synopsis?: string; origin?: string; url?: string; ingestedAt?: number };
+  source: { sourceId?: string; title?: string; synopsis?: string; origin?: string; url?: string; ingestedAt?: number; kb?: Kb };
   chunks: { text: string; span: string }[];
   from: number;
   to: number;
   total: number;
+}
+
+// ── Citations ────────────────────────────────────────────────────────────────
+
+/**
+ * The citations of one tool result, numbered from 1 in the order they are first shown: each file
+ * once, so a page listed and then opened has one number. `token` answers the inline token to put
+ * next to the cited text, or "" when there is nothing to cite (no KB location).
+ */
+export class Cites {
+  readonly list: Citation[] = [];
+  private readonly byItem = new Map<string, number>();
+
+  token(kb: Kb | undefined, label: string | undefined): string {
+    if (!kb?.collectionItemId || !kb.collectionId) return "";
+    let n = this.byItem.get(kb.collectionItemId);
+    if (n === undefined) {
+      n = this.list.length + 1;
+      this.byItem.set(kb.collectionItemId, n);
+      const fileName = kb.fileName || label || kb.collectionItemId;
+      this.list.push({
+        kind: "collection-item",
+        collectionItemId: kb.collectionItemId,
+        collectionId: kb.collectionId,
+        fileName,
+        label: label || fileName,
+        ...(kb.url ? { url: kb.url } : {}),
+        chunkIndex: n,
+      });
+    }
+    return ` [clf-__TOOL_CALL_ID__#${n}]`;
+  }
+}
+
+/** A footnote definition line: `[^n]: s_<12 hex> …`. */
+const FOOTNOTE_RE = /^(\s*\[\^\d+\]:\s*)(s_[0-9a-f]{12})\b/;
+
+/** Footnote lines with the cite token of the source they name, when its file is known. */
+function citeFootnotes(text: string, sourceLinks: Record<string, Kb> | undefined, cites: Cites | undefined): string {
+  if (!cites || !sourceLinks) return text;
+  return text
+    .split("\n")
+    .map((line) => {
+      const m = FOOTNOTE_RE.exec(line);
+      const kb = m ? sourceLinks[m[2]!] : undefined;
+      return kb ? `${line}${cites.token(kb, kb.fileName)}` : line;
+    })
+    .join("\n");
 }
 
 // ── Formatting ───────────────────────────────────────────────────────────────
@@ -142,8 +245,9 @@ export function compactBody(body: string, full: boolean): string {
   let items = 0;
   let rows = 0;
   let hidden = 0;
-  const flush = () => {
-    if (hidden) out.push(`- … ${hidden} older not shown (spaces-brain-read-page with full=true lists all)`);
+  /** `more`: the section itself says that it leaves older ones out, so full=true doesn't list all either. */
+  const flush = (more = false) => {
+    if (hidden) out.push(`- … ${hidden} older not shown (spaces-brain-read-page with full=true lists ${more ? "them" : "all"})`);
     hidden = 0;
   };
   for (const raw of body.split("\n")) {
@@ -168,6 +272,10 @@ export function compactBody(body: string, full: boolean): string {
       items = 0;
       rows = 0;
       out.push(raw);
+    } else if (line.startsWith("- … ")) {
+      // How many the section leaves out: never hidden, and not one of its items.
+      flush(true);
+      out.push(raw);
     } else if (line.startsWith("- ")) {
       if (full || items < GENERATED_ITEMS) out.push(wikiLink(full ? raw : raw.replace(/\]\]\s+—\s+.*$/, "]]")));
       else hidden++;
@@ -180,6 +288,25 @@ export function compactBody(body: string, full: boolean): string {
   }
   flush();
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/**
+ * A page's text: its prose (`body`), then its generated sections (`generated`), placed before the
+ * reference and footnote definitions that end the prose, as they sit in the page file. A body that
+ * still carries its generated sections (indexed before they were stored apart) is shown as it is.
+ */
+export function pageText(page: Pick<Page, "body" | "generated" | "generatedFailed">): string {
+  const body = page.body ?? "";
+  const generated = page.generatedFailed
+    ? "(This page's Timeline, Tracks and task tables could not be built just now. They are missing here, not empty: open the page again before saying there are none.)"
+    : (page.generated?.trim() ?? "");
+  if (!generated || body.includes("<!-- generated")) return body;
+  const lines = body.split("\n");
+  let cut = lines.length;
+  while (cut > 0 && (/^\[\^?\d+\]:/.test(lines[cut - 1]!.trim()) || lines[cut - 1]!.trim() === "")) cut--;
+  const prose = lines.slice(0, cut).join("\n").trimEnd();
+  const definitions = lines.slice(cut).join("\n").trim();
+  return [prose, generated, definitions].filter(Boolean).join("\n\n");
 }
 
 /** A page's link map, from the plain map or from its JSON (how it arrives behind the gateway). */
@@ -241,7 +368,7 @@ function refLine(name: string, ids: string[], titles: Titles): string[] {
  * A page as the model reads it: what it is, its prose with footnotes and trimmed generated
  * sections, then everything it refers to (by title and docId) and the pages linking to it.
  */
-export function renderPage(read: PageRead, full: boolean, titles: Titles = new Map()): string {
+export function renderPage(read: PageRead, full: boolean, titles: Titles = new Map(), cites?: Cites): string {
   const { page } = read;
   const links = Object.entries(linksOf(page.links))
     .sort(([a], [b]) => Number(a) - Number(b))
@@ -252,13 +379,13 @@ export function renderPage(read: PageRead, full: boolean, titles: Titles = new M
   const identifiers = refList(page.identifiers);
   // Footnotes ([^n]: s_… L… · date) already name every source span, so no separate Sources list.
   return [
-    `# ${page.title ?? page.docId} (${label(page)})`,
+    `# ${page.title ?? page.docId} (${label(page)})${cites ? cites.token(page.kb, page.title) : ""}`,
     page.oneLiner ?? "",
     ...(page.channelId ? [`From the channel wiki (channel ${page.channelId}).`] : []),
     ...(aliases.length ? [`Also called: ${aliases.join(", ")}`] : []),
     ...(identifiers.length ? [`Identifiers: ${identifiers.join(", ")}`] : []),
     "",
-    compactBody(page.body ?? "", full),
+    citeFootnotes(compactBody(pageText(page), full), read.sourceLinks, cites),
     "",
     `Links: ${links.length ? links.join(", ") : "none"}`,
     ...refLine("Part of", refList(page.partOf), titles),
@@ -337,7 +464,7 @@ export const spacesBrainSearch: ToolDef = {
     "If the opened pages don't answer it, open the listed page whose summary names the exact thing asked with spaces-brain-read-page, or follow a link from an opened page, before searching again: a narrower follow-up search often misses what those pages already link to.",
     "Pass the docIds of the pages you have already read as `seen`: they are listed, not opened again.",
     "The wiki is built from older sources forward, so recent calls may exist only as raw sources: when the answer is in a source passage and no page covers it, read that source with spaces-brain-read-source.",
-    "When you answer from it, cite the page titles, and the source spans for exact facts.",
+    "When you answer from it, cite the page titles, and the source spans for exact facts. Pages, passages and footnotes of the user's own brain carry a [clf-…] token: put it after the fact it supports, so the citation opens the file.",
   ].join("\n"),
   inputSchema: {
     type: "object",
@@ -351,6 +478,10 @@ export const spacesBrainSearch: ToolDef = {
         description: "One full sentence of what you are looking for, matched by meaning, e.g. 'why the team replaced Zero with its own sync engine and when'.",
       },
       folder: { type: "string", description: "Optional: only this folder and its subfolders, by folder docId or path. See spaces-brain-folders." },
+      exact: {
+        type: "boolean",
+        description: "Optional: exact search, like grep. Only pages and sources containing `keywords` as an exact phrase (case-insensitive); meaning is ignored. Use it for an exact name, error string or quote; combine with folder to search one folder.",
+      },
       limit: { type: "number", description: "Max pages to return (default 6, max 20)." },
       offset: { type: "number", description: "Skip this many pages (paging; sources come with the first page only)." },
       open: { type: "number", description: `How many of the top pages to open in full in this same call (default ${OPEN_DEFAULT}, max 5, 0 for the list only).` },
@@ -375,6 +506,7 @@ export const spacesBrainSearch: ToolDef = {
         keywords: keywords.slice(0, 500),
         ...(meaning && meaning !== keywords ? { meaning: meaning.slice(0, 2000) } : {}),
         ...(folder ? { folder } : {}),
+        ...(args["exact"] === true ? { exact: true } : {}),
         ...(limit !== undefined ? { limit: Math.min(Math.max(limit, 1), 20) } : {}),
         ...(offset !== undefined ? { offset: Math.min(Math.max(offset, 0), 200) } : {}),
         ...(open !== undefined ? { open: Math.min(Math.max(open, 0), 5) } : {}),
@@ -386,12 +518,14 @@ export const spacesBrainSearch: ToolDef = {
       const openedIds = new Set(opened.map((o) => o.page.docId));
       const seenIds = new Set(seen.map((s) => s.toLowerCase()));
       const lines: string[] = [];
+      const cites = new Cites();
       if (pages.length) {
         lines.push("Wiki pages:");
         for (const h of pages) {
-          if (openedIds.has(h.docId)) lines.push(`- ${h.docId} — ${h.title} (${label(h)}): opened below`);
-          else if (seenIds.has((h.docId ?? "").toLowerCase())) lines.push(`- ${h.docId} (already read)`);
-          else lines.push(`- ${h.docId} — ${h.title} (${label(h)}): ${h.oneLiner ?? ""}`);
+          const cite = cites.token(h.kb, h.title);
+          if (openedIds.has(h.docId)) lines.push(`- ${h.docId} — ${h.title} (${label(h)})${cite}: opened below`);
+          else if (seenIds.has((h.docId ?? "").toLowerCase())) lines.push(`- ${h.docId} (already read)${cite}`);
+          else lines.push(`- ${h.docId} — ${h.title} (${label(h)})${cite}: ${h.oneLiner ?? ""}`);
         }
         const next = (offset ?? 0) + pages.length;
         if (next < res.totalCount) lines.push(`(more pages: call again with offset=${next})`);
@@ -399,17 +533,21 @@ export const spacesBrainSearch: ToolDef = {
       const passages = sources.flatMap((s) => (s.chunks ?? []).map((c) => ({ s, c })));
       if (passages.length) {
         lines.push("", "Source passages (raw sources; read one in full with spaces-brain-read-source):");
-        for (const { s, c } of passages) lines.push(`- ${s.title ?? s.sourceId} [${s.sourceId} ${c.span}]:\n${passage(c.text)}`);
+        for (const { s, c } of passages) lines.push(`- ${s.title ?? s.sourceId} [${s.sourceId} ${c.span}]${cites.token(s.kb, s.title)}:\n${passage(c.text)}`);
       }
       const titles = await titlesFor(opened.map((o) => o.page), scope);
-      for (const o of opened) lines.push("", `=== Opened page: ${o.page.docId} ===`, renderPage(o, false, titles));
+      const texts = opened.map((o) => renderPage(o, false, titles, cites));
+      opened.forEach((o, i) => lines.push("", `=== Opened page: ${o.page.docId} ===`, texts[i]!));
+      const leavesOut = texts.some((text) => /^- … /m.test(text));
       lines.push(
         "",
         opened.length
-          ? "The opened pages are complete: answer from them. Call spaces-brain-read-page only for another listed page or a linked page you still need."
+          ? leavesOut
+            ? "Answer from the opened pages. A list with a \"- …\" line has more than it shows: open that page with full=true, or search by date, before you say what it holds in all. Call spaces-brain-read-page also for another listed page or a linked page you still need."
+            : "The opened pages are complete: answer from them. Call spaces-brain-read-page only for another listed page or a linked page you still need."
           : "Call spaces-brain-read-page with a page docId, or spaces-brain-read-source with a source id (s_…), to read it in full.",
       );
-      return ok(lines.join("\n"));
+      return ok(lines.join("\n"), cites.list);
     } catch (e) {
       if (notFound(e) && folder) return err(`${errMsg(e)}`);
       return err(`Second brain search failed: ${errMsg(e)}`);
@@ -433,6 +571,7 @@ export const spacesBrainReadPage: ToolDef = {
     type: "object",
     properties: {
       docId: { type: "string", description: "Page docId, e.g. 'self-attention'." },
+      edit: { type: "boolean", description: "Building the brain only: return the page's saved file and its version, to change it with spaces-brain-write-page (default false)." },
       full: { type: "boolean", description: "List every Timeline/Logbook entry with its summary, and every backlink (default false)." },
       scope: SCOPE_PROPERTY,
     },
@@ -445,15 +584,36 @@ export const spacesBrainReadPage: ToolDef = {
     if (SOURCE_ID_RE.test(docId)) return err(`"${docId}" is a source id, not a page: read it with spaces-brain-read-source.`);
     if (!DOC_ID_RE.test(docId)) return err(`"${docId}" is not a valid page docId.`);
     try {
+      if (args["edit"] === true || args["edit"] === "true") {
+        const file = await brainFile(docId);
+        if (!file || file.type === "task") return err(`The user's second brain has no page "${docId}".`);
+        return ok(`slug: ${file.id}\ntype: ${file.type}\nversion: ${file.version}\n\n${file.markdown}`);
+      }
       const scope = scopeArg(args);
-      const read = await brainFetch<PageRead>(`/page?docId=${encodeURIComponent(docId)}${full ? "&full=true" : ""}${scope ? `&scope=${scope}` : ""}`);
-      return ok(renderPage(read, full, await titlesFor([read.page], scope)));
+      const read = await readPage(docId, { ...(full ? { full } : {}), ...(scope ? { scope } : {}) });
+      const cites = new Cites();
+      return ok(renderPage(read, full, await titlesFor([read.page], scope), cites), cites.list);
     } catch (e) {
       if (notFound(e)) return err(`The user's second brain has no page "${docId}".`);
       return err(`Second brain read failed: ${errMsg(e)}`);
     }
   },
 };
+
+/**
+ * A page by docId or slug. A slug can name a person or a deal, so it is asked for sealed (`name`), in the user's own Brain. Only
+ * when there is no such page there is it taken for a channel wiki page, whose docId is its slug.
+ */
+async function readPage(docId: string, options: { full?: true; scope?: string }): Promise<PageRead> {
+  const byDocId = (): Promise<PageRead> => brainFetch<PageRead>("/page/read", { docId, ...options });
+  if (PAGE_ID_RE.test(docId) || !SLUG_RE.test(docId) || options.scope === "channels") return byDocId();
+  try {
+    return await brainFetch<PageRead>("/page/read", { name: docId, ...options });
+  } catch (e) {
+    if (!notFound(e) || options.scope === "calls") throw e;
+    return byDocId();
+  }
+}
 
 export const spacesBrainReadSource: ToolDef = {
   name: "spaces-brain-read-source",
@@ -488,8 +648,9 @@ export const spacesBrainReadSource: ToolDef = {
     try {
       const read = await brainFetch<SourceRead>(`/source?${qs.toString()}`);
       const { source } = read;
+      const cites = new Cites();
       const out = [
-        `# ${source.title ?? source.sourceId}`,
+        `# ${source.title ?? source.sourceId}${cites.token(source.kb, source.title)}`,
         [source.origin, day(source.ingestedAt), source.url].filter(Boolean).join(" · "),
         ...(source.synopsis ? [`Summary: ${source.synopsis}`] : []),
         `Lines ${read.from}-${read.to} of ${read.total}:`,
@@ -497,7 +658,7 @@ export const spacesBrainReadSource: ToolDef = {
         ...sourceLines(read),
         ...(read.to < read.total ? ["", `(more: call spaces-brain-read-source with from=${read.to + 1})`] : []),
       ];
-      return ok(out.join("\n"));
+      return ok(out.join("\n"), cites.list);
     } catch (e) {
       if (notFound(e)) return err(`The user's second brain has no source "${sourceId}".`);
       return err(`Second brain read failed: ${errMsg(e)}`);

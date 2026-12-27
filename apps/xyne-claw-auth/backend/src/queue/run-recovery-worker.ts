@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Queue, Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
+import { OWN_RUN_NOTE_REFUSED } from "../lib/approval-retry.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { postAgentMessage } from "../surfaces/spaces/post-message.js";
@@ -12,7 +13,10 @@ import { isRunWaitingInQueue } from "./run-execution-queue.js";
 import type { BotRef } from "../lib/spaces-bot.js";
 import type { SpacesHistoryRequest } from "../lib/data-plane.js";
 import { withRunMarkers } from "../lib/session-context.js";
+import type { CardClick } from "../lib/transit.js";
 import { runFor } from "../lib/run-control.js";
+import { brainBuildRunEnded } from "../lib/brain-card.js";
+import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { runAs, type Principal } from "../acl/principal.js";
 import { agentPrincipal, userPrincipal } from "../acl/identity.js";
@@ -115,6 +119,8 @@ export interface RecoverySessionContext {
   /** The sender's approval and what it names, for a run put back in the queue (session-context.ts). */
   runApproval?: string;
   runMessage?: string;
+  /** The click on `runMessage`'s card that started the run, when one did. */
+  runCard?: CardClick;
   spacesAgent?: string;
   senderSpacesUserId?: string;
   /** Posts as the agent's bot (fresh token per call). */
@@ -377,6 +383,7 @@ async function enqueueLockContentionRun(state: RunRecoveryState): Promise<boolea
     ...(sessionContext.resolveMentions ? { resolveMentions: sessionContext.resolveMentions } : {}),
     ...(sessionContext.runApproval ? { runApproval: sessionContext.runApproval } : {}),
     ...(sessionContext.runMessage ? { runMessage: sessionContext.runMessage } : {}),
+    ...(sessionContext.runCard ? { runCard: sessionContext.runCard } : {}),
     ...(sessionContext.spacesAgent ? { spacesAgent: sessionContext.spacesAgent } : {}),
     ...(sessionContext.runMessage && sessionContext.senderSpacesUserId ? { spacesUserId: sessionContext.senderSpacesUserId } : {}),
     // Keep the experiment context across the queue hop, or the drained run comes
@@ -550,6 +557,12 @@ async function markExhausted(state: RunRecoveryState, reason: string): Promise<v
   await saveState(state);
   await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
 
+  // Recovery gave up, so no result will come: a Brain build run ends here (R17), and Spaces stops
+  // the batch it left unfinished (brain-card.ts checks it is the conversation's current build run).
+  if (state.sessionContext.agentSlug === BRAIN_BUILDER_AGENT_SLUG) {
+    await brainBuildRunEnded(state.sessionContext.conversationId, [state.rootSessionId, state.activeSessionId], { completed: false }).catch(() => false);
+  }
+
   // If any attempt actually answered, the user already has what they asked for
   // and a "recovery exhausted" card just tells them the service is broken while
   // its output sits above it. Record it, don't announce it.
@@ -614,8 +627,14 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
       conversationId: retry.conversationId,
       ...(state.sessionContext.responseMode !== "conversation" ? { __skipUserMessagePersist: true } : {}),
     };
+    const { runApproval, runMessage, runCard, spacesAgent } = state.sessionContext;
     const started = await runFor(redispatchBody, {
       userId: redispatchBody.userId ? String(redispatchBody.userId) : undefined,
+      // The person's approval of the original run, as it was given: the data plane decides whether it still starts one.
+      ...(runApproval
+        ? { browser: { deviceSignature: runApproval, ...(runMessage ? { signed: { message: runMessage, ...(runCard ? { card: runCard } : {}), ...(spacesAgent ? { spacesAgent } : {}) } } : {}) } }
+        : {}),
+      spacesAgent,
       // The retry's row holds its own run's marker, not the copied one (its conversation may differ).
       ...(retryRow ? { onTask: async (marker: string) => void (await agentRunRepository.setTask(retry.sessionId, marker)) } : {}),
     });
@@ -652,7 +671,7 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
         await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
         return;
       }
-      if (state.retriesUsed >= state.maxRetries) {
+      if (state.retriesUsed >= state.maxRetries || err === OWN_RUN_NOTE_REFUSED) {
         await markExhausted(state, `retry dispatch failed: ${err}`);
         return;
       }

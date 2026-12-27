@@ -1,6 +1,7 @@
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
+import { config } from '@/config/env';
 import { agentBotDirectoryUser, agentBotFindUsers, agentBotGroupsByAlias, findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from '@/claw/passkeyVouch';
 import { ClawAgentError, mintAgentAppToken } from '@/claw/agentApps';
@@ -24,6 +25,7 @@ import { BOT_NOTE_HEADER, personBotNote, readBotNote } from '@/claw/botNote';
  *
  * User routes (Spaces session):
  *   POST /passkey-vouch                              vouch for my first Claw passkey { challenge, passkey }
+ *   GET  /web-origin                                 the website's origin, where passkeys are used
  *
  * claw-auth for a user (`claw-session` login: its assertion and that user's Claw session token):
  *   POST /claw-user-binding                          bind the user's Claw user id to them { clawUserId }
@@ -141,6 +143,14 @@ export const clawAgentPasskeyVouch = controller(api.clawAgents.passkeyVouch, asy
     logger.info('[ClawAgents] passkey vouch issued', { userId: user!.id });
     return { success: true as const, spacesVouch: out.spacesVouch };
   }),
+);
+
+/**
+ * GET /api/claw-agents/web-origin: the website's origin, from config and never from the request's
+ * host: the desktop app asks from its own host.
+ */
+export const clawAgentWebOrigin = controller(api.clawAgents.webOrigin, async () =>
+  answering(async () => ({ success: true as const, origin: new URL(config.frontendUrl).origin })),
 );
 
 /**

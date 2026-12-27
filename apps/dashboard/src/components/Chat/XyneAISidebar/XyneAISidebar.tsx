@@ -1,4 +1,6 @@
 import type { XyneAiSendTrigger } from '../../../services/Analytics/xyneAiTracking';
+import { LockedTurns } from '../../ClawDeviceApproval/LockedChatCard';
+import { lockedTurnView } from '../../ClawDeviceApproval/lockedTurns';
 import { logger, Event as LogEvent } from '../../../utils/logger';
 import {
   Fragment,
@@ -2822,6 +2824,9 @@ const XyneAISidebar = ({
                                 );
                               }
                               const index = serverIndexById.get(message.id) ?? -1;
+                              const lockedView = lockedTurnView(displayMessages, index);
+                              if (lockedView)
+                                return <LockedTurns key={message.id} view={lockedView} />;
                               const isLatestBotMessage =
                                 message.type === 'bot' && index === lastBotIndex;
                               const isLatestUserMessage =

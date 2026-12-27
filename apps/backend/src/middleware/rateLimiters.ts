@@ -236,3 +236,22 @@ export const ttsLimiter: RateLimitRequestHandler = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
 });
+
+const brainLimiterFor = (max: number): RateLimitRequestHandler =>
+  rateLimit({
+    windowMs: 60 * 1000,
+    max,
+    keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
+    message: { success: false, error: 'Too many requests to your Brain. Please slow down and try again shortly.' },
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
+/** Per-user limiter for the Brain's searches and reads: each search is up to 18 Vespa queries. Far above what an answer needs. */
+export const brainReadLimiter = brainLimiterFor(120);
+
+/** Per-user limiter for a build's calls: a batch reads and writes many pages, one at a time. */
+export const brainBuildLimiter = brainLimiterFor(600);
+
+/** Per-user limiter for uploads into a Brain (up to 50 files each). */
+export const brainUploadLimiter = brainLimiterFor(30);

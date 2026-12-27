@@ -100,7 +100,7 @@ export class LiveKitWebhookController {
 
     logger.info('[LiveKit Webhook] webhook_received', { body_bytes: body.length });
 
-    // The gateway checks the signature. An event nobody could check is refused as unavailable, not as
+    // The encryption service checks the signature. An event nobody could check is refused as unavailable, not as
     // forged, and never handled.
     let signed = false;
     if (authorization) {

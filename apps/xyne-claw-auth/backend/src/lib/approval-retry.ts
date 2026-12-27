@@ -19,6 +19,8 @@ import type { SessionContext } from "./session-context.js";
 
 /** start-run's error when the data plane refused the run for want of the user's approval. */
 export const RUN_APPROVAL_REQUIRED = "approval-required";
+/** start-run's error when the data plane refused Spaces' note for an agent's own run: no retry changes that. */
+export const OWN_RUN_NOTE_REFUSED = "Spaces' note for this agent run is missing or no longer valid";
 
 const PREFIX = "approval-retry:";
 /** Long enough to set up a passkey later in the day; the signature itself is made at the click. */

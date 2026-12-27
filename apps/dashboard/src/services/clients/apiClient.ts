@@ -1,4 +1,10 @@
-import axios, { AxiosInstance, InternalAxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
+import axios, {
+  AxiosInstance,
+  InternalAxiosRequestConfig,
+  AxiosRequestConfig,
+  AxiosResponse,
+  AxiosError,
+} from 'axios';
 import { v4 as uuidv4 } from 'uuid';
 import { reactNativeBridge } from '../../utils/reactNativeBridge';
 import { API_BASE_URL, isExternalApp } from '../../config';
@@ -26,8 +32,11 @@ import {
   fileEncryptionResponseInterceptor,
 } from '../fileEncryptionInterceptors';
 import {
+  encryptRequestBody,
   encryptionRequestInterceptor,
   encryptionResponseInterceptor,
+  isStaleClientManifest,
+  refreshStaleClientManifest,
   retryOnStaleClientManifest,
 } from '../encryptionInterceptors';
 
@@ -113,7 +122,7 @@ apiConfig.interceptors.request.use(
             ? localStorage.getItem(`lastActiveWorkspaceId_${userEmail}`) || undefined
             : undefined);
       }
-      if (workspaceId && workspaceId !== 'auth' && workspaceId !== 'sdk-sso') {
+      if (workspaceId && !['auth', 'sdk-sso', 'approve-device'].includes(workspaceId)) {
         config.headers['x-workspace-id'] = workspaceId;
       }
 
@@ -434,7 +443,8 @@ export const apiInstance: AxiosInstance = apiConfig;
  *
  * Event streams (`Accept: text/event-stream`) are the one exception: their readers need
  * `res.body.getReader()`, which axios cannot provide in the browser, so they use fetch with the
- * session cookie. The backend writes streams outside its response encryption.
+ * session cookie. Their JSON body is still encrypted as the request interceptor encrypts any other
+ * (encryptRequestBody); their events are the caller's to read.
  */
 export async function apiFetch(
   input: RequestInfo | URL,
@@ -442,27 +452,84 @@ export async function apiFetch(
 ): Promise<Response> {
   const url = input instanceof Request ? input.url : input.toString();
   const headers = new Headers(init.headers);
-
-  if ((headers.get('accept') ?? '').includes('text/event-stream')) {
-    // eslint-disable-next-line local-rules/no-fetch-use-axios
-    return globalThis.fetch(url, { ...init, credentials: 'include' });
-  }
-
   // apiInstance adds BASE_URL itself, and the encryption manifest matches the path below it.
   const path = url.startsWith(BASE_URL) ? url.slice(BASE_URL.length) : url;
   const isJsonBody =
     typeof init.body === 'string' &&
     (headers.get('content-type') ?? '').includes('application/json');
 
+  if ((headers.get('accept') ?? '').includes('text/event-stream'))
+    return fetchEventStream(url, path, init, isJsonBody);
+
+  return requestAsResponse({
+    url: path,
+    method: init.method ?? 'GET',
+    headers: Object.fromEntries(headers.entries()),
+    // A parsed body, so the request interceptor can encrypt it like any other call's.
+    data: isJsonBody ? (JSON.parse(init.body as string) as unknown) : init.body,
+    ...(init.signal ? { signal: init.signal } : {}),
+  });
+}
+
+/**
+ * An event stream, read with `res.body.getReader()`, so not through axios: what apiInstance does
+ * for any request, done here. The session refreshed ahead of its expiry, the JSON body encrypted
+ * by the request interceptor's rule (encryptRequestBody), and sent again once, encrypted afresh
+ * from the caller's body, when the backend rejects it for a stale client manifest.
+ */
+async function fetchEventStream(
+  url: string,
+  path: string,
+  init: RequestInit,
+  isJsonBody: boolean,
+  retried = false,
+): Promise<Response> {
+  await ensureFreshSession();
+  const sent = isJsonBody
+    ? {
+        ...init,
+        body: JSON.stringify(
+          await encryptRequestBody(init.method ?? 'GET', path, JSON.parse(init.body as string)),
+        ),
+      }
+    : init;
+  // eslint-disable-next-line local-rules/no-fetch-use-axios
+  const response = await globalThis.fetch(url, { ...sent, credentials: 'include' });
+  if (retried || !isJsonBody || response.status !== 409) return response;
+  const data: unknown = await response
+    .clone()
+    .json()
+    .catch(() => undefined);
+  if (
+    !isStaleClientManifest(response.status, data) ||
+    !(await refreshStaleClientManifest(path, data))
+  )
+    return response;
+  return fetchEventStream(url, path, init, isJsonBody, true);
+}
+
+/**
+ * A file download through `apiInstance`, as a fetch `Response` holding its bytes: like `apiFetch`,
+ * but read as a blob, so the file encryption interceptors can ask for it as a transit container and
+ * open it, and the bytes are never read as text.
+ */
+export async function apiFetchFile(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+): Promise<Response> {
+  const url = input instanceof Request ? input.url : input.toString();
+  return requestAsResponse({
+    url: url.startsWith(BASE_URL) ? url.slice(BASE_URL.length) : url,
+    method: 'GET',
+    responseType: 'blob',
+    ...(init.signal ? { signal: init.signal } : {}),
+  });
+}
+
+/** `config` sent through `apiInstance`, its answer as a fetch `Response`; an HTTP error keeps its status and body. */
+async function requestAsResponse(config: AxiosRequestConfig): Promise<Response> {
   try {
-    const response = await apiConfig.request<unknown>({
-      url: path,
-      method: init.method ?? 'GET',
-      headers: Object.fromEntries(headers.entries()),
-      // A parsed body, so the request interceptor can encrypt it like any other call's.
-      data: isJsonBody ? (JSON.parse(init.body as string) as unknown) : init.body,
-      ...(init.signal ? { signal: init.signal } : {}),
-    });
+    const response = await apiConfig.request<unknown>(config);
     return toFetchResponse(response.status, response.data, response);
   } catch (error) {
     // The response interceptor rejects HTTP errors as an Error carrying `status` (and
@@ -489,7 +556,8 @@ function toFetchResponse(status: number, data: unknown, source?: AxiosResponse<u
   const empty =
     status === 204 || status === 304 || data === undefined || data === null || data === '';
   if (empty) return new Response(null, { status, statusText, headers });
-  if (typeof data === 'string') return new Response(data, { status, statusText, headers });
+  if (typeof data === 'string' || data instanceof Blob)
+    return new Response(data, { status, statusText, headers });
   headers.set('content-type', 'application/json');
   return new Response(JSON.stringify(data), { status, statusText, headers });
 }

@@ -1247,8 +1247,9 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
     ...(impl.rawBody
       ? rawBodyParser(impl.rawBody.limit ?? '10mb')
       : impl.keepRawBody || auth === 'claw-user'
-        // A Claw user call's door digest covers the JSON body's bytes as sent.
-        ? keepRawBodyParser(impl.keepRawBody ?? { jsonLimit: '10mb', urlencodedLimit: '10mb' })
+        // A Claw user call's door digest covers the JSON body's bytes as sent. It is read, and sent to the encryption
+        // service, before the call's login: a route that takes little sets its bodyLimit.
+        ? keepRawBodyParser(impl.keepRawBody ?? { jsonLimit: impl.bodyLimit ?? '10mb', urlencodedLimit: impl.bodyLimit ?? '10mb' })
         : impl.bodyLimit
         ? [express.json({ limit: impl.bodyLimit }), express.urlencoded({ extended: true, limit: impl.bodyLimit })]
         : parseBody),
@@ -1281,7 +1282,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
 /**
  * The answer to an error a typed route did not decide (anything not a ContractError). A
  * deliberate client error keeps the app's answer (errorHandler): an AppError, an upload the client
- * got wrong (uploadClientError), or a body-parser error that is safe to show (bad JSON, a body over
+ * got wrong (bodyClientError), or a body-parser error that is safe to show (bad JSON, a body over
  * the limit). Anything else is logged in full
  * and answers a fixed message, in the app's error shape: an exception's own text (a database
  * error, an internal check) never reaches the client.
@@ -1290,11 +1291,13 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
 const MALFORMED_MULTIPART = new Set(['Unexpected end of form', 'Malformed part header', 'Multipart: Boundary not found']);
 
 /**
- * An upload step's error that the caller caused, as the AppError to answer with: a multer limit or
+ * A body the caller sent wrong, as the AppError to answer with: one over the route's size limit (413), a multer limit or
  * field error (413 for a file over the size limit, else 400) or a broken multipart body (400), with
  * the error's own message. Undefined for anything else (a storage failure stays a 500).
  */
-function uploadClientError(err: unknown): AppError | undefined {
+function bodyClientError(err: unknown): AppError | undefined {
+  // body-parser's; errorHandler knows only an AppError's status.
+  if ((err as { type?: unknown } | null)?.type === 'entity.too.large') return new AppError((err as Error).message, 413);
   if (err instanceof multer.MulterError) {
     // The client went away mid-upload: nobody is left to answer.
     // (multer 2 adds this code; its type definitions do not list it yet.)
@@ -1306,9 +1309,9 @@ function uploadClientError(err: unknown): AppError | undefined {
 }
 
 function typedRouteErrors(err: unknown, req: Request, res: Response, next: NextFunction): void {
-  const uploadError = uploadClientError(err);
-  if (uploadError) {
-    errorHandler(uploadError, req, res, next);
+  const bodyError = bodyClientError(err);
+  if (bodyError) {
+    errorHandler(bodyError, req, res, next);
     return;
   }
   const status = (err as { status?: unknown; statusCode?: unknown } | null)?.status ?? (err as { statusCode?: unknown } | null)?.statusCode;

@@ -69,6 +69,11 @@ export function isBuiltInProfile(config: RepoSetupConfig): boolean {
   return !config.workspaceId;
 }
 
+/** Whether the vault signs a list for this profile: a built-in the run was given, or a workspace's own that claw-auth says is listed. */
+export function getsSandbox(config: RepoSetupConfig): boolean {
+  return isBuiltInProfile(config) || config.listed === true;
+}
+
 /** A built-in's template in code, whatever the org's edit says; undefined for any other key. */
 export function builtInTemplate(key: string): string | undefined {
   return Object.hasOwn(REPO_CONFIGS, key) ? REPO_CONFIGS[key]?.template : undefined;

@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../core/unreadable-string.js';
 
 // ─── Workflows (/workflows-v2/...): analytics, schema metadata, credentials. Session ──────────────
 // The dashboard's workflow engine (@xyne/workflow-sdk's router, read through its client). The engine
@@ -344,8 +345,9 @@ export const workflowsV2Schema = route('/schema', {
 
 // ── Credentials ──
 //
-// A credential's values are write-only: they are sent in plaintext (over TLS) on create and
-// replace, stored encrypted at rest, and never answered. Every answer below is a strict object, so
+// A credential's values are write-only. Its secret fields (a token, a password, a key) are
+// unreadable: the client encrypts them, and the handler stores the ciphertext it is handed. The
+// rest (a username, a header's name, an address) are plain. Nothing is ever answered. Every answer below is a strict object, so
 // a secret that leaked into an answer is a contract violation (500, not sent), not a stripped field.
 
 /** The package's CredentialSummary: never the values. Times are epoch milliseconds. */
@@ -390,12 +392,12 @@ export const credentialListItem = z.strictObject({
 
 /** The package's AuthSpecificValues: one auth type's values (the server checks them against the type's). */
 export const credentialValues = z.union([
-  z.strictObject({ token: z.string() }),
-  z.strictObject({ username: z.string(), password: z.string() }),
-  z.strictObject({ name: z.string(), value: z.string() }),
-  z.strictObject({ tokenUrl: z.string(), clientId: z.string(), clientSecret: z.string() }),
-  z.strictObject({ value: z.string() }),
-  z.strictObject({ endpoint: z.string(), apiKey: z.string() }),
+  z.strictObject({ token: unreadableString() }),
+  z.strictObject({ username: z.string(), password: unreadableString() }),
+  z.strictObject({ name: z.string(), value: unreadableString() }),
+  z.strictObject({ tokenUrl: z.string(), clientId: z.string(), clientSecret: unreadableString() }),
+  z.strictObject({ value: unreadableString() }),
+  z.strictObject({ endpoint: z.string(), apiKey: unreadableString() }),
 ]);
 
 const credentialName = z.object({ name: z.string() });
@@ -433,6 +435,39 @@ export const workflowsV2Credentials = route('/credentials', {
     path: '/:name/revoke',
     params: credentialName,
     response: credentialSummary,
+  },
+});
+
+// ── Maintenance (a workspace owner or admin, once per workspace) ──
+
+/** What a backfill did to the rows it read. `next` is where to go on from; null when there are no more. */
+export const backfillResult = z.strictObject({
+  scanned: z.number(),
+  changed: z.number(),
+  /** Left alone: already in the stored form, or a run that is still going. */
+  skipped: z.number(),
+  failed: z.number(),
+  next: z.string().nullable(),
+});
+
+/**
+ * Rows written before run data and credentials were stored encrypted, brought to the form new
+ * rows have, for the caller's workspace. Each call may be repeated: a row already in that form is
+ * skipped. 403 for anyone but an owner or admin; 409 where stored data is not encrypted.
+ */
+export const workflowsV2Maintenance = route('/maintenance', {
+  /** Every credential of the workspace: each secret field as workspace ciphertext. */
+  backfillCredentials: {
+    method: 'POST',
+    path: '/backfill-credentials',
+    response: backfillResult,
+  },
+  /** One page of the workspace's runs, oldest first, with their steps: `after` is the last answer's `next`. */
+  backfillRuns: {
+    method: 'POST',
+    path: '/backfill-runs',
+    query: z.object({ after: z.string().optional(), limit: z.string().regex(/^\d+$/).optional() }),
+    response: backfillResult,
   },
 });
 

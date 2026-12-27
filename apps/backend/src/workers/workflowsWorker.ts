@@ -27,6 +27,7 @@ import {
 import { initWorkflows, persistence } from '@/workflowsV2/runtime';
 import { BullSchedulerAdapter } from '@/workflowsV2/adapters/scheduler';
 import { DEFAULT_CRON_TIMEZONE } from '@/workflowsV2/constants';
+import { assertWorkflowTransitConfigured } from '@/workflowsV2/encryption/workflowTransit';
 
 const CONCURRENCY = config.workflows.workerConcurrency;
 
@@ -43,6 +44,9 @@ class WorkflowsWorker {
 
   async start(): Promise<void> {
     if (this.isStarted) return;
+
+    // A worker that cannot seal what it writes must not take jobs.
+    assertWorkflowTransitConfigured();
 
     await initWorkflows();
 
@@ -107,6 +111,9 @@ class WorkflowsWorker {
       );
     }
 
+    // Sealed columns reach the run as ciphertext (read as UnreadableString, never decrypted); steps
+    // seal what they write on the worker's own lane (workflowTransit.ts) or through compose. No
+    // plaintext to or from batch-decrypt/batch-encrypt.
     const result = await runExecutionUnderServiceActor(executionId, workspaceId);
     logger.info(
       `[WORKFLOWS-WORKER] execution ${executionId} → ${result.status}` +

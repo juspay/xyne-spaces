@@ -25,6 +25,8 @@ import { agentRepository, agentShareRepository, agentRequestRepository, userRepo
 import { validateSubagentInput, ValidationError as SubagentValidationError } from "../lib/subagent-resolver.js";
 import { parseToolsConfig, getSubagentDefinition, buildCloneApprovalFlow, isAgentInvocableBy, normalizeAgentPrivacy, parseAgentPrivacy, OPTIMIZATION_GROUPS, OPTIMIZATION_TIER_DEFAULTS, optimizationCatalog } from "xyne-claw-shared";
 import { draftSpecFromCreateAgentParams, createAgentQueueError, createAgentNotGranted } from "../lib/agent-draft-card.js";
+import { isBuiltInAgent } from "../lib/built-in-agents.js";
+import { builtInAgentConfig } from "../lib/provision-org-agents.js";
 import { createAgentDraftRequest } from "../lib/agent-card-render.js";
 import { spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
 import { postAgentMessage } from "../surfaces/spaces/post-message.js";
@@ -683,6 +685,7 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     if (owner?.orgId !== createOrgId) throw notFound("Owner not found");
   }
 
+  if (isBuiltInAgent(slug)) throw conflict(`Handle "${slug.trim()}" is reserved.`, "SLUG_TAKEN");
   const slugCollision = await agentRepository.findBySlug(slug.trim(), createOrgId);
   if (slugCollision) {
     throw conflict(`Handle "${slug.trim()}" is already taken.`, "SLUG_TAKEN");
@@ -923,6 +926,16 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       else delete config["privacy"];
     }
 
+    // A built-in agent takes its model settings only; the rest is the code's (lib/built-in-agents.ts).
+    if (isBuiltInAgent(existing.slug)) {
+      const saved = await prisma.agent.update({
+        where: { id: existing.id },
+        data: { ...(modelId !== undefined ? { modelId } : {}), ...(config ? { config: builtInAgentConfig(config) } : {}) },
+      });
+      ok(res, sanitizeAgent(saved as unknown as Record<string, unknown>));
+      return;
+    }
+
     const data: Prisma.AgentUpdateInput = {};
 
     // Slug rename — owner/admin-only on the route ACL above. Validate
@@ -937,6 +950,10 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
             error: "Invalid handle. Use 2-64 lowercase letters, digits, or hyphens. No leading or trailing hyphen.",
             code: "INVALID_SLUG",
           });
+          return;
+        }
+        if (isBuiltInAgent(trimmedSlug)) {
+          res.status(409).json({ success: false, error: `Handle "${trimmedSlug}" can't be used here: it is a built-in agent's.`, code: "SLUG_TAKEN" });
           return;
         }
         const collision = await agentRepository.findBySlug(trimmedSlug, orgId);

@@ -13,6 +13,7 @@ const m = vi.hoisted(() => ({
   forwarded: [] as Array<{ url: string; body: Record<string, unknown> }>,
   as: [] as unknown[],
   redisDown: false,
+  waiting: [] as string[],
   dispatched: [] as Array<{ body: Record<string, unknown>; who: Record<string, unknown> }>,
   startAnswer: null as null | { ok: false; status: number; error: string },
 }));
@@ -48,7 +49,13 @@ vi.mock("../redis.js", () => ({
         return "OK";
       },
       del: async (k: string) => (m.redis.delete(k), 1),
-      eval: async () => null,
+      eval: async () => m.waiting.shift() ?? null,
+      smembers: async () => ["org-1:helper"],
+      zrange: async () => [],
+      zrem: async () => 1,
+      zcard: async () => 0,
+      llen: async () => m.waiting.length,
+      srem: async () => 1,
     }),
   },
 }));
@@ -123,6 +130,7 @@ vi.mock("../services/storageService.js", () => ({ gcsService: {} }));
 
 
 const { drainNextQueued } = await import("./webhook.js");
+const { drainAgentRunQueues } = await import("../lib/agent-run-queue.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { agentRunConversationId } = await import("../lib/agent-owned-run.js");
 
@@ -142,7 +150,7 @@ const drain = () =>
   runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" }, () => drainNextQueued(THREAD, "helper"));
 
 beforeEach(() => {
-  Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], dispatched: [], as: [], startAnswer: null });
+  Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], waiting: [], dispatched: [], as: [], startAnswer: null });
   // The started run, whose marker the session keeps as its task.
   m.redis.set("claw:data-plane-run:sess-new", JSON.stringify({ runId: "run_1", task: { ref: "r_000000000000000000000001", facts: { chars: 1, tokens: 1, empty: false } } }));
 });
@@ -180,12 +188,32 @@ describe("a mention that waited", () => {
   });
 });
 
+describe("an automation that waited for the agent's other runs", () => {
+  it("tells its caller when it can't start", async () => {
+    m.startAnswer = { ok: false, status: 403, error: "refused" };
+    m.waiting = [JSON.stringify({
+      sessionId: "auto-sess", agentSlug: "helper", orgId: "org-1", enqueuedAt: 1, attempts: 0,
+      body: { sessionId: "auto-sess", runAs: "agent", task: "⟦ref:r_000000000000000000000002⟧", workspaceId: "ws-1", callbackUrl: CALLBACK, clawRunAgent: "spaces-note" },
+    })];
+    await drainAgentRunQueues();
+    await vi.waitFor(() => expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed", error: "refused" }) }]));
+  });
+});
+
 describe("an agent's own automation that waited", () => {
   it("starts as the agent, in the conversation its text is sealed in and its workspace", async () => {
     m.queue = [automation()];
     await drain();
     expect(m.as).toEqual([expect.objectContaining({ kind: "run", userId: "agent", agentSlug: "helper", workspaceId: "ws-1" })]);
     expect(m.dispatched[0]!.body).toMatchObject({ conversationId: agentRunConversationId("auto-sess"), task: "⟦ref:r_000000000000000000000002⟧", workspaceId: "ws-1", eventType: "automation" });
+  });
+
+  it("starts with Spaces' note for it, kept for a retry", async () => {
+    m.queue = [automation({ spacesAgent: "spaces-note" })];
+    await drain();
+    expect(m.dispatched[0]!.who).toMatchObject({ userId: "agent", spacesAgent: "spaces-note" });
+    expect(m.dispatched[0]!.who).not.toHaveProperty("browser");
+    expect(JSON.parse(m.redis.get("session:sess-new")!).spacesAgent).toBe("spaces-note");
   });
 
   it("is told to its workflow as failed, not started in the thread, when it names no conversation of its own", async () => {

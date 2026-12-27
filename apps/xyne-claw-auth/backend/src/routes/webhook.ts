@@ -594,6 +594,8 @@ import { postOwnCallback } from "../lib/run-callbacks.js";
 import { deskCanvasOf } from "../lib/callback-binding.js";
 import { callerService, requireRuntime, requireSpacesService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
+import { brainBuildRunEnded } from "../lib/brain-card.js";
+import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
 import { BrowserRun } from "../lib/transit.js";
 
 /** Owner display name + id for an agent's card chin ("Created by @x"). */
@@ -2144,6 +2146,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     ...(msg.runApproval && !msg.runCard
       ? { runApproval: msg.runApproval, runMessage: msg.runMessage ?? msg.eventId, ...(msg.spacesAgent ? { spacesAgent: msg.spacesAgent } : {}) }
       : {}),
+    ...(own && msg.spacesAgent ? { spacesAgent: msg.spacesAgent } : {}),
   };
   const res = await runFor({
     userId: msg.userId,
@@ -2174,6 +2177,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     fastMode: fastModeEnabled,
   }, {
     userId: msg.userId,
+    spacesAgent: msg.spacesAgent,
     ...(own && deskCanvasOf(msg.conversationId) ? { canvasConversationId: msg.conversationId } : {}),
     // The sender's approval for this message (it names the message, eventId, or the card it
     // clicked and the click); without it the data plane refuses the run, as it would have
@@ -2336,6 +2340,14 @@ setAutomationRunDispatcher(async (run) => {
   const mockReq = { body: replayBody, headers: {} } as unknown as Request;
   await handleAutomationWebhook(mockReq, mockRes, run.agentSlug, run.orgId, { queuedRunAdmitted: true });
   return { status, body };
+}, async (run, error) => {
+  const { callbackUrl, callbackSecretEnc } = run.body;
+  if (typeof callbackUrl !== "string" || !callbackUrl) return;
+  if (typeof callbackSecretEnc === "string") {
+    await sendStoredExternalResultCallback({ url: callbackUrl, encryptedSecret: callbackSecretEnc }, { sessionId: run.sessionId, status: "failed", result: "", error });
+  } else {
+    await forwardResult(callbackUrl, { sessionId: run.sessionId, status: "failed", error }, "");
+  }
 });
 
 export async function handleAutomationWebhook(
@@ -2380,12 +2392,16 @@ async function handleAutomationWebhookAs(
     sdlcContext?: Record<string, unknown>;
     /** "agent": the run is the agent's own, no person in it (POST /automation, lib/agent-owned-run.ts). */
     runAs?: "agent";
+    /** Spaces' note for the run, which the data plane checks. */
+    clawRunAgent?: string;
   };
 
   // A Spaces automation fires on events nobody triggered: its run is the agent's own.
   const { sessionId, callbackUrl, callbackSecret } = payload;
   let { context } = payload;
   let task = payload.task;
+  // Goes with the run through every queue and retry.
+  const runNote = typeof payload.clawRunAgent === "string" && payload.clawRunAgent ? { spacesAgent: payload.clawRunAgent } : {};
   const agentSlug = pathAgentSlug;
   if (payload.agentSlug && payload.agentSlug !== pathAgentSlug) {
     res
@@ -2565,6 +2581,7 @@ async function handleAutomationWebhookAs(
         task: task!,
         eventType: "automation",
         runConversationId,
+        ...runNote,
         ...(context ? { context } : {}),
         resultForwardUrl: callbackUrl!,
         resolveMentions: true,
@@ -2591,6 +2608,7 @@ async function handleAutomationWebhookAs(
     const sessionContext: SessionContext = {
       mentionedUserId: automationBotUserId,
       senderId: AGENT_RUN_USER,
+      ...runNote,
       senderName: "Automation",
       // conversationId/channelId may be absent for new-conversation automations.
       // The resolve-and-forward path doesn't read them; default to "" so the
@@ -2793,7 +2811,7 @@ async function handleAutomationWebhookAs(
       },
       // A desk canvas's run: its row binds the canvas (acl/policies/runtime.ts canvasRun), since an
       // agent's own run is moved to a conversation of its own above.
-      { userId: AGENT_RUN_USER, ...(deskCanvasOf(payload.conversationId) ? { canvasConversationId: payload.conversationId! } : {}) },
+      { userId: AGENT_RUN_USER, ...runNote, ...(deskCanvasOf(payload.conversationId) ? { canvasConversationId: payload.conversationId! } : {}) },
     );
   } catch (err) {
     clog.error(
@@ -2871,6 +2889,7 @@ async function handleAutomationWebhookAs(
     const recoveryCtx: RecoverySessionContext = {
       mentionedUserId: automationBotUserId,
       senderId: AGENT_RUN_USER,
+      ...runNote,
       senderName: "Automation",
       channelId: payload.channelId ?? "",
       channelName: payload.channelName ?? payload.channelId ?? "",
@@ -3312,6 +3331,11 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   let goalContinues = false;
   let experimentContinues = false;
   let skipQueueDrain = false;
+  // The run goes on under a retry (recovery queued another attempt, or it was requeued behind a
+  // session lock): it has not ended, so a Brain build's end is not reported for it (R17).
+  let runContinues = false;
+  // The run was stopped (/stop, or superseded): its end is reported, but no next brain batch follows it.
+  let runStopped = false;
   // Recovery continuations execute under fresh physical AgentRun ids, while
   // external callers (including SDLC Wiki) remain bound to the original
   // logical run id. Capture the root returned by recovery settlement and use
@@ -3503,6 +3527,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     return "untracked" as const;
   });
   if (recoveryCallbackDisposition === "stale") {
+    runStopped = true;
     clog.info(`[webhook/result] Ignoring callback from superseded or settled session=${sessionId}`);
     // The callback is superseded, but the PILL is not: this is the path a
     // /stop-cancelled run takes (reconcileStoppedRuns calls cancelRunRecovery
@@ -3628,6 +3653,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     } else {
       clog.info(`[webhook/result] Session ${sessionId}: session locked; queued via run recovery without user-facing failure`);
     }
+    runContinues = sessionLockRecovered;
     if (!sessionLockRecovered) {
       // Recovery was absent/exhausted and the FIFO did not accept the run, so
       // this branch is terminal. Do not fail callbacks for deferred/requeued runs.
@@ -3677,6 +3703,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     }
 
     if (recoveryFailure?.retried) {
+      runContinues = true;
       clog.info(`[webhook/result] Session ${sessionId}: retry queued (${recoveryFailure.retriesUsed}/${recoveryFailure.maxRetries})`);
       return;
     }
@@ -4699,6 +4726,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       });
       externalCallbackSessionId = recoveryEmptyResult?.rootSessionId ?? sessionId;
       if (recoveryEmptyResult?.stale || recoveryEmptyResult?.retried) {
+        runContinues = recoveryEmptyResult?.retried === true;
         log.info(
           `[webhook/result] Empty result suppressed while recovery continues session=${sessionId} root=${externalCallbackSessionId}`
         );
@@ -5597,7 +5625,16 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         // Best-effort cleanup; the ingress key also has a TTL.
       }
     }
-    if (resultConversationId && resultAgentSlug && !goalContinues && !experimentContinues && !skipQueueDrain) {
+    // A Brain build run that ended (R17): Spaces stops the batch it left unfinished, so the card
+    // shows Continue at once; a batch that completed while more waits starts the next batch, which
+    // then keeps the conversation's slot. Only the conversation's current build run counts (brain-card.ts).
+    let brainContinues = false;
+    if (resultAgentSlug === BRAIN_BUILDER_AGENT_SLUG && resultConversationId && !runContinues) {
+      brainContinues = await brainBuildRunEnded(resultConversationId, [sessionId, externalCallbackSessionId], {
+        completed: payload.status === "completed" && !runStopped,
+      }).catch(() => false);
+    }
+    if (resultConversationId && resultAgentSlug && !goalContinues && !experimentContinues && !skipQueueDrain && !brainContinues) {
       await drainNextQueued(resultConversationId, resultAgentSlug, undefined, resultUserScope || undefined).catch(() => {});
     }
     scheduleAgentRunQueueDrain();

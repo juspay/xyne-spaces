@@ -7,6 +7,8 @@
  * MissingDeviceKeyError; callers answer it with `respondDeviceKeyRequired`.
  */
 
+import { config } from '@/config/env';
+import { ensureBrainCollection } from '@/bypassAcl/brainServices';
 import type { Response } from 'express';
 import type { CookieWriter } from '@/framework/api';
 import type { CookieRequest } from '@/utils/publicUrls';
@@ -81,6 +83,13 @@ export async function completeLogin(req: CookieRequest, res: CookieWriter, input
     platform: toActivityPlatform(resolveDevicePlatform(req)),
     metadata: { authProvider: user.authProvider ?? null },
   });
+
+  // Everyone has a brain by default (brain-ingest-flow.md): it appears in their Knowledge Base from their first sign-in.
+  if (config.vespa.brainIngestEnabled) {
+    void ensureBrainCollection(user.id, user.workspaceId).catch((error: unknown) =>
+      logger.warn('[brain] could not create the Brain at sign-in', { userId: user.id, error: error instanceof Error ? error.message : String(error) }),
+    );
+  }
 
   return { ...issued, accessToken };
 }

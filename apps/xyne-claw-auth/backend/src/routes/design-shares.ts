@@ -437,9 +437,10 @@ publicDesignSharesRouter.get("/content", guard({ who: ["user"] }), publicShareLi
     res.setHeader(
       "Content-Security-Policy",
       "sandbox allow-scripts allow-forms allow-modals allow-popups; " +
-        "default-src 'none'; img-src data: blob: https:; media-src data: blob: https:; " +
-        "style-src 'unsafe-inline' https:; font-src data: https:; " +
-        "script-src 'unsafe-inline' 'unsafe-eval' https:; connect-src https:; frame-src https:",
+        // A design is one self-contained file: the same policy as its preview (frontend lib/previewHtml.ts).
+        "default-src 'none'; img-src data: blob:; media-src data: blob:; " +
+        "style-src 'unsafe-inline' https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; " +
+        "script-src 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net/npm/mermaid@11/ https://cdn.jsdelivr.net/npm/mermaid@10/ https://cdn.jsdelivr.net/npm/mermaid/; base-uri 'none'; form-action 'none'",
     );
 
     const stream = gcsService.createReadStream(share.attachment.url);

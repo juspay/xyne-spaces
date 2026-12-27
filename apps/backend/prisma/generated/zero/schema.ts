@@ -32,19 +32,6 @@ export const agentTable = table("agents")
   })
   .primaryKey("id");
 
-export const modelTable = table("models")
-  .columns({
-    id: string(),
-    userDefinedId: string(),
-    workspaceId: string(),
-    name: string(),
-    provider: string(),
-    credentials: string(),
-    createdAt: number(),
-    updatedAt: number(),
-  })
-  .primaryKey("id");
-
 export const toolTable = table("tools")
   .columns({
     id: string(),
@@ -3394,15 +3381,68 @@ export const clawUserBindingTable = table("claw_user_bindings")
   })
   .primaryKey("clawUserId");
 
+export const brainInboxItemTable = table("brain_inbox")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    ownerUserId: string(),
+    itemKey: string(),
+    kind: string(),
+    fileId: string().optional(),
+    versionNumber: number().optional(),
+    sourceId: string().optional(),
+    callId: string().optional(),
+    status: string(),
+    runId: string().optional(),
+    attempts: number(),
+    error: string().optional(),
+    createdAt: number(),
+    updatedAt: number(),
+  })
+  .primaryKey("id");
+
+export const brainPageTable = table("brain_pages")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    ownerUserId: string(),
+    pageId: string(),
+    pageSlug: string().optional(),
+    fileId: string(),
+    fileVersion: number(),
+    type: string(),
+    kind: string(),
+    date: string().optional(),
+    partOf: string().optional(),
+    affects: json<string[]>(),
+    causedBy: json<string[]>(),
+    supersedes: json<string[]>(),
+    links: json<string[]>(),
+    sourceIds: json<string[]>(),
+    personKeys: json<string[]>(),
+    title: string().optional(),
+    oneLiner: string().optional(),
+    taskText: string().optional(),
+    state: string().optional(),
+    ownerLabel: string().optional(),
+    ownerKey: string().optional(),
+    taskForLabel: string().optional(),
+    taskForKey: string().optional(),
+    pageUpdatedAt: string().optional(),
+    ticketKey: string().optional(),
+    due: string().optional(),
+    createdFrom: string().optional(),
+    firstSourceId: string().optional(),
+    lastDate: string().optional(),
+    createdAt: number(),
+    updatedAt: number(),
+  })
+  .primaryKey("id");
+
 
 // Define relationships
 
 export const agentTableRelationships = relationships(agentTable, ({ one, many }) => ({
-  model: one({
-    sourceField: ["modelId"],
-    destField: ["id"],
-    destSchema: modelTable,
-  }),
   workspace: one({
     sourceField: ["workspaceId"],
     destField: ["id"],
@@ -3417,19 +3457,6 @@ export const agentTableRelationships = relationships(agentTable, ({ one, many })
     sourceField: ["id"],
     destField: ["agentId"],
     destSchema: agentStepTable,
-  })
-}));
-
-export const modelTableRelationships = relationships(modelTable, ({ one, many }) => ({
-  agents: many({
-    sourceField: ["id"],
-    destField: ["modelId"],
-    destSchema: agentTable,
-  }),
-  workspace: one({
-    sourceField: ["workspaceId"],
-    destField: ["id"],
-    destSchema: workspaceTable,
   })
 }));
 
@@ -4395,11 +4422,6 @@ export const workspaceTableRelationships = relationships(workspaceTable, ({ one,
     destField: ["workspaceId"],
     destSchema: agentTable,
   }),
-  models: many({
-    sourceField: ["id"],
-    destField: ["workspaceId"],
-    destSchema: modelTable,
-  }),
   tools: many({
     sourceField: ["id"],
     destField: ["workspaceId"],
@@ -4766,11 +4788,16 @@ export const conversationParticipantTableRelationships = relationships(conversat
   })
 }));
 
-export const emailTableRelationships = relationships(emailTable, ({ one }) => ({
+export const emailTableRelationships = relationships(emailTable, ({ one, many }) => ({
   channel: one({
     sourceField: ["channelId"],
     destField: ["id"],
     destSchema: channelTable,
+  }),
+  tags: many({
+    sourceField: ["id"],
+    destField: ["sourceId"],
+    destSchema: tagTable,
   })
 }));
 
@@ -5238,6 +5265,11 @@ export const collectionItemTableRelationships = relationships(collectionItemTabl
     sourceField: ["collectionId"],
     destField: ["id"],
     destSchema: collectionTable,
+  }),
+  doclingFile: one({
+    sourceField: ["fileId"],
+    destField: ["fileId"],
+    destSchema: doclingAsyncFileTable,
   })
 }));
 
@@ -5557,11 +5589,24 @@ export const installedAppPermissionTableRelationships = relationships(installedA
   })
 }));
 
+export const tagTableRelationships = relationships(tagTable, ({ one }) => ({
+  email: one({
+    sourceField: ["sourceId"],
+    destField: ["id"],
+    destSchema: emailTable,
+  })
+}));
+
 export const doclingAsyncFileTableRelationships = relationships(doclingAsyncFileTable, ({ many }) => ({
   parts: many({
     sourceField: ["fileId"],
     destField: ["fileId"],
     destSchema: doclingAsyncPartTable,
+  }),
+  collectionItems: many({
+    sourceField: ["fileId"],
+    destField: ["fileId"],
+    destSchema: collectionItemTable,
   })
 }));
 
@@ -5595,7 +5640,6 @@ export const schema = createSchema(
   {
     tables: [
       agentTable,
-      modelTable,
       toolTable,
       agentToolsMappingTable,
       ticketTable,
@@ -5795,10 +5839,11 @@ export const schema = createSchema(
       agentProactivityXorCallTable,
       agentProactivityXorQuestionTable,
       clawUserBindingTable,
+      brainInboxItemTable,
+      brainPageTable,
     ],
     relationships: [
       agentTableRelationships,
-      modelTableRelationships,
       toolTableRelationships,
       agentToolsMappingTableRelationships,
       ticketTableRelationships,
@@ -5917,6 +5962,7 @@ export const schema = createSchema(
       availableAppPermissionTableRelationships,
       appPermissionTableRelationships,
       installedAppPermissionTableRelationships,
+      tagTableRelationships,
       doclingAsyncFileTableRelationships,
       doclingAsyncPartTableRelationships,
       entityTableRelationships,
@@ -5928,7 +5974,6 @@ export const schema = createSchema(
 // Define types
 export type Schema = typeof schema;
 export type Agent = Row<typeof schema.tables.agents>;
-export type Model = Row<typeof schema.tables.models>;
 export type Tool = Row<typeof schema.tables.tools>;
 export type AgentToolsMapping = Row<typeof schema.tables.agent_tools_mappings>;
 export type Ticket = Row<typeof schema.tables.tickets>;
@@ -6128,3 +6173,5 @@ export type AgentProactivityDecision = Row<typeof schema.tables.agent_proactivit
 export type AgentProactivityXorCall = Row<typeof schema.tables.agent_proactivity_xor_calls>;
 export type AgentProactivityXorQuestion = Row<typeof schema.tables.agent_proactivity_xor_questions>;
 export type ClawUserBinding = Row<typeof schema.tables.claw_user_bindings>;
+export type BrainInboxItem = Row<typeof schema.tables.brain_inbox>;
+export type BrainPage = Row<typeof schema.tables.brain_pages>;

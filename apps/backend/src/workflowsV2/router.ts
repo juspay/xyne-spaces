@@ -8,6 +8,7 @@ import {
   type RouteResponse,
 } from '@xyne/workflow-sdk';
 import { logger } from '@/utils/logger';
+import { framesForCaller } from '@/framework/answerEncryption';
 import { ShareableEntityType } from '@xyne/shared';
 import { appResourceAccessService } from '@/services/appResourceAccessService';
 import { persistence, workflowRuntime } from './runtime';
@@ -216,7 +217,8 @@ export const buildRouteRequest = (parts: RouteRequestParts, rawBodyRoute: boolea
 
 /**
  * A route's server-sent events (`response.stream`): its own headers (the conversation routes'
- * `X-Accel-Buffering: no`), the event-stream ones, then every frame as the package framed it.
+ * `X-Accel-Buffering: no`), the event-stream ones, then every frame as the package framed it, its
+ * stored ciphertext re-encrypted for the caller as a JSON answer's is (framesForCaller).
  */
 export const writeRouteStream = async (
   res: Response,
@@ -229,7 +231,7 @@ export const writeRouteStream = async (
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders();
-  for await (const chunk of response.stream) res.write(chunk);
+  for await (const chunk of framesForCaller(res.req, response.stream)) res.write(chunk);
   res.end();
 };
 

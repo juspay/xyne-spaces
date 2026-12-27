@@ -3,21 +3,28 @@
  * loopback), then pi-ai's own clients calling the run's shim, as resolveModel sets them up.
  */
 import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { completeSimple, type Model } from "@earendil-works/pi-ai";
 import { refOf, sliceOutsideMarkers } from "../src/markers.js";
 
-vi.mock("../src/service-assertion.js", () => ({
+vi.mock("../src/service-assertion.js", async (original) => ({
+  ...(await original<object>()),
   serviceAuthHeaders: (method: string, path: string, opts: { aud?: string } = {}) => ({ "x-service-assertion": `${opts.aud ?? "xyne-claw-auth"} ${method} ${path}` }),
   signerFor: () => () => ({}),
   signSandboxCall: () => ({}),
 }));
-vi.mock("../src/storage.js", () => ({ gcsUploadSessionFile: async () => undefined }));
-vi.mock("../src/run-credentials.js", () => ({
+// Every export stubbed: nothing here reaches a bucket.
+vi.mock("../src/storage.js", async (original) => Object.fromEntries(Object.keys(await original<object>()).map((name) => [name, async () => undefined])));
+vi.mock("../src/run-credentials.js", async (original) => ({
+  ...(await original<object>()),
   clawAuthHeaders: (_m: string, _u: string, token?: string) => ({ "x-session-token": token ?? "" }),
   withRunSessionToken: (_token: string, fn: () => unknown) => fn(),
+  currentRunSessionToken: () => undefined,
 }));
 
 type Seen = { path: string; headers: IncomingMessage["headers"]; body: string };
@@ -26,18 +33,23 @@ let seen: Seen[] = [];
 const savedFiles = new Map<string, string>();
 let podKey: KeyObject | undefined;
 let llmReply: (body: Record<string, unknown>) => { status: number; type: string; body: string };
-let toolReply: (body: Record<string, unknown>) => { status: number; type: string; body: string } = () => ({ status: 500, type: "application/json", body: "{}" });
+let toolReply: (body: Record<string, unknown>) => { status: number; type: string; body: string } | Promise<{ status: number; type: string; body: string }> = () => ({ status: 500, type: "application/json", body: "{}" });
 
+/** The answer to a release, and to a ticket request when not the usual one. */
+let releaseReply = () => json(200, { ok: true });
+let ticketReply: (() => { status: number; type: string; body: string }) | undefined;
+/** The MCP servers a run is given. */
+let mcpServers: unknown[] = [];
 let sandboxReply: (path: string) => { status: number; type: string; body: string } = () => json(500, {});
 
-function listen(handler: (req: IncomingMessage, body: string) => { status: number; type: string; body: string }): Promise<Server> {
+function listen(handler: (req: IncomingMessage, body: string) => { status: number; type: string; body: string } | Promise<{ status: number; type: string; body: string }>): Promise<Server> {
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
-    req.on("end", () => {
+    req.on("end", async () => {
       const body = Buffer.concat(chunks).toString("utf8");
       seen.push({ path: req.url ?? "", headers: req.headers, body });
-      const out = handler(req, body);
+      const out = await handler(req, body);
       res.writeHead(out.status, { "content-type": out.type }).end(out.body);
     });
   });
@@ -73,6 +85,7 @@ beforeAll(async () => {
     checkProof(req, String(req.headers["x-claw-sandbox-file"] ?? body));
     if (req.url === "/v1/sandbox/file") return json(200, { inline: { ref: "r_file", marker: "⟦ref:r_file⟧", facts: { chars: body.length, tokens: 1, empty: false } }, chars: body.length });
     if (req.url === "/v1/runs/end") return json(200, { ok: true });
+    if (req.url === "/v1/runs/release") return releaseReply();
     if (req.url === "/v1/decide") return json(200, { answers: { multiStep: { type: "noul", noul: 0.91 } } });
     if (req.url === "/v1/refs/seal") {
       const items = (JSON.parse(body).items as Array<{ text: string }>).map((it, i) => {
@@ -105,8 +118,9 @@ beforeAll(async () => {
     if (req.url === "/v1/texts/blob") return JSON.parse(body).id === TEXT ? json(200, { id: TEXT, version: 1, data: Buffer.from("#!/bin/sh\necho hi\n").toString("base64") }) : json(403, { error: "text-not-allowed" });
     return llmReply(JSON.parse(body));
   });
-  auth = await listen(() =>
-    json(200, { success: true, data: { runId: "run_1", claimTicket: "t1", platformCredentialRef: "r_platform", classifierCredentialRef: "r_classifier", task: { ref: "r_000000000000000000000task", facts: { chars: 12, tokens: 3, empty: false }, command: "/spec" } } }),
+  auth = await listen((req) =>
+    req.url?.includes("/mcp/") ? json(200, { success: true, data: mcpServers }) :
+    ticketReply?.() ?? json(200, { success: true, data: { runId: "run_1", claimTicket: "t1", platformCredentialRef: "r_platform", classifierCredentialRef: "r_classifier", task: { ref: "r_000000000000000000000task", facts: { chars: 12, tokens: 3, empty: false }, command: "/spec" } } }),
   );
   process.env["CLAW_DATA_PLANE_URL"] = `http://127.0.0.1:${(plane.address() as AddressInfo).port}`;
   process.env["XYNE_CLAW_AUTH_URL"] = `http://127.0.0.1:${(auth.address() as AddressInfo).port}`;
@@ -141,6 +155,44 @@ function model(api: "anthropic-messages" | "openai-completions", baseUrl: string
   } as Model<typeof api>;
 }
 
+describe("a run waiting on something other than the data plane", () => {
+  it("makes a call every 30 seconds until it ends; a refused one doesn't fail it", async () => {
+    const beats = () => seen.filter((c) => c.path === "/v1/sandbox/may-push").length;
+    const every = vi.spyOn(globalThis, "setInterval");
+    const stop = vi.spyOn(globalThis, "clearInterval");
+    try {
+      await dp.withDataPlaneRun("sess-wait", "tok", async () => {
+        const at = every.mock.calls.findIndex(([, ms]) => ms === 30_000);
+        const tick = every.mock.calls[at]![0] as () => void;
+        const timer = every.mock.results[at]!.value;
+        for (const [n, reply] of [json(200, { mayPush: false }), json(503, { error: "unavailable" }), json(200, { mayPush: false })].entries()) {
+          sandboxReply = () => reply;
+          tick();
+          await vi.waitFor(() => expect(beats()).toBe(n + 1));
+        }
+        expect(stop).not.toHaveBeenCalledWith(timer);
+      });
+      expect(stop).toHaveBeenCalledWith(every.mock.results[every.mock.calls.findIndex(([, ms]) => ms === 30_000)]!.value);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
+
+/** A kubeconfig whose only cluster refuses connections. */
+function kubeconfigToNowhere(): string {
+  const file = join(mkdtempSync(join(tmpdir(), "kube-")), "config");
+  writeFileSync(file, JSON.stringify({
+    apiVersion: "v1",
+    kind: "Config",
+    "current-context": "none",
+    clusters: [{ name: "none", cluster: { server: "https://127.0.0.1:1" } }],
+    users: [{ name: "none", user: {} }],
+    contexts: [{ name: "none", context: { cluster: "none", user: "none" } }],
+  }));
+  return file;
+}
+
 describe("a sandbox's git list", () => {
   const request = { profileKey: "team", ns: "n", claim: "c", tpl: "t", exp: 1_900_000_000 };
 
@@ -170,6 +222,8 @@ describe("a sandbox's git list", () => {
     const { loadCustomTools } = await import("../src/custom-tools.js");
     const { withRunSessionToken } = await import("../src/run-credentials.js");
     vi.stubEnv("KATA_ROUTER_URL", "http://127.0.0.1:1");
+    // Never this machine's own cluster login.
+    vi.stubEnv("KUBECONFIG", kubeconfigToNowhere());
     try {
       await dp.withDataPlaneRun("sess-sbx", "tok", () =>
         withRunSessionToken("callee-token", async () => {
@@ -263,6 +317,72 @@ describe("data-plane shim", () => {
     });
     expect(request["reply"]).toEqual({ step: 7 });
     expect((request["headers"] as Record<string, string>)[dp.REPLY_STEP_HEADER]).toBeUndefined();
+  });
+
+  it("tells the call's watcher that output is arriving, and keeps the client's connection busy with it", async () => {
+    llmReply = () => {
+      const reply = sse([
+        ["message_start", { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", content: [], model: "m", usage: { input_tokens: 3, output_tokens: 0 } } }],
+        ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
+        ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: MARKER } }],
+        ["content_block_stop", { type: "content_block_stop", index: 0 }],
+        ["message_stop", { type: "message_stop" }],
+      ]);
+      return { ...reply, body: reply.body.replace("event: content_block_delta", ": claw_progress\n\n: claw_progress\n\nevent: content_block_delta") };
+    };
+    await dp.withDataPlaneRun("sess-progress", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      const [mine, other] = [vi.fn(), vi.fn()];
+      const [watch, unused] = [dp.watchModelProgress(mine), dp.watchModelProgress(other)];
+      const call = (id: string) =>
+        fetch(`${run.baseUrl}/v1/messages`, { method: "POST", headers: { "x-api-key": "r_x", [dp.PROGRESS_HEADER]: id }, body: "{}" }).then((r) => r.text());
+      const out = await call(watch.id);
+      expect(mine).toHaveBeenCalledTimes(2);
+      expect(other).not.toHaveBeenCalled();
+      expect(out).toContain(MARKER);
+      expect(out.split(": claw_progress\n\n")).toHaveLength(3);
+      expect(JSON.parse(seen.at(-1)!.body).headers[dp.PROGRESS_HEADER]).toBeUndefined();
+      watch.stop();
+      unused.stop();
+      await call(watch.id);
+      expect(mine).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("the data plane's comment is nothing to pi-ai's clients when it reaches them", async () => {
+    const { createServer: serve } = await import("node:http");
+    const chunk = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+    const message = [
+      ["message_start", { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", content: [], model: "m", usage: { input_tokens: 3, output_tokens: 0 } } }],
+      ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
+      ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } }],
+      ["content_block_stop", { type: "content_block_stop", index: 0 }],
+      ["message_stop", { type: "message_stop" }],
+    ].map(([e, d]) => `event: ${e as string}\ndata: ${JSON.stringify(d)}\n\n`);
+    const item = { id: "m1", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "ok", annotations: [] }] };
+    const responses = [
+      { type: "response.created", response: { id: "r1" } },
+      { type: "response.output_item.added", output_index: 0, item: { ...item, content: [] } },
+      { type: "response.content_part.added", item_id: "m1", output_index: 0, content_index: 0, part: { type: "output_text", text: "", annotations: [] } },
+      { type: "response.output_text.delta", item_id: "m1", output_index: 0, content_index: 0, delta: "ok" },
+      { type: "response.output_item.done", output_index: 0, item },
+      { type: "response.completed", response: { id: "r1", status: "completed", output: [item], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } },
+    ].map((d) => `event: ${d.type}\ndata: ${JSON.stringify(d)}\n\n`);
+    const claims = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acc" } })).toString("base64url");
+    const server = serve((req, res) => {
+      const frames = req.url?.endsWith("/messages") ? message : req.url?.endsWith("/responses") ? responses : [chunk({ content: "ok" }, null), chunk({}, "stop"), "data: [DONE]\n\n"];
+      res.writeHead(200, { "content-type": "text/event-stream" }).end(frames.map((f) => `: claw_progress\n\n${f}`).join(""));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      for (const api of ["anthropic-messages", "openai-completions", "openai-responses", "openai-codex-responses"] as const) {
+        const msg = await completeSimple(model(api as "openai-completions", url), { messages: [{ role: "user", content: "hi", timestamp: 0 }] }, { apiKey: `h.${claims}.s`, transport: "sse" });
+        expect(msg.content).toEqual([expect.objectContaining({ type: "text", text: "ok" })]);
+      }
+    } finally {
+      server.close();
+    }
   });
 
   it("turns a context overflow into the error pi-ai compacts on", async () => {
@@ -501,6 +621,24 @@ describe("MCP results held at the data plane", () => {
     expect(JSON.parse(seen.find((x) => x.path === "/v1/tool")!.body)).toMatchObject({ sessionToken: "session-token", toolCallId: "call_1", call: { serverType: "jira", tool: "search" } });
   });
 
+  it("callTool waits past undici's own limit for a reply's headers", async () => {
+    const { Agent, getGlobalDispatcher, setGlobalDispatcher } = await import("undici");
+    const before = getGlobalDispatcher();
+    setGlobalDispatcher(new Agent({ headersTimeout: 100 }));
+    toolReply = async () => {
+      await new Promise((r) => setTimeout(r, 1_500));
+      return json(200, { inline: ref("r_0000000000000000000000c1", 12) });
+    };
+    try {
+      await dp.withDataPlaneRun("sess-slow", "tok", async () => {
+        const out = await dp.callTool(dp.requireRun(), { sessionToken: "s", toolCallId: "call_1", cap: 100, previewBytes: 10, cite: false, sift: false, call: {} });
+        expect(out.inline?.ref).toBe("r_0000000000000000000000c1");
+      });
+    } finally {
+      setGlobalDispatcher(before);
+    }
+  });
+
   it("a custom write tool's action is sealed as an action like an MCP one, its ids plain", async () => {
     const action = { serverType: "skills", tool: "create-skill", params: { body: "# My skill" }, userId: "u1", queuedBy: "helper", signature: "s1" };
     const sealed = await dp.withDataPlaneRun("sess-17", "tok", () => dp.sealPendingAction(action));
@@ -541,6 +679,130 @@ describe("follow-up suggestions", () => {
     release();
     await vi.waitFor(() => expect(seen.some((s) => s.path === "/v1/runs/end")).toBe(true));
   });
+});
+
+describe("a run handed over to another pod", () => {
+  const paths = () => seen.map((s) => s.path).filter((p) => p.startsWith("/v1/runs/") && p !== "/v1/runs/claim");
+
+  it("is released, not ended, once its held work is done", async () => {
+    let settle!: () => void;
+    const late = new Promise<void>((resolve) => (settle = resolve));
+    const done = dp.withDataPlaneRun("sess-over", "tok", async () => dp.holdDataPlaneRun(late), undefined, () => true);
+    await vi.waitFor(() => expect(seen.some((s) => s.path === "/v1/runs/claim")).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(paths()).toEqual([]);
+    settle();
+    await done;
+    expect(paths()).toEqual(["/v1/runs/release"]);
+  });
+
+  it("is still handed over when the release fails: its lease lapses by itself", async () => {
+    releaseReply = () => json(404, { error: "Not found" });
+    try {
+      await expect(dp.withDataPlaneRun("sess-over", "tok", async () => "out", undefined, () => true)).resolves.toBe("out");
+      expect(paths()).toEqual(["/v1/runs/release"]);
+    } finally {
+      releaseReply = () => json(200, { ok: true });
+    }
+  });
+
+  it("tells a run a pod still holds from one that has ended", async () => {
+    try {
+      for (const [code, held] of [["lease-held", true], [undefined, false]] as const) {
+        ticketReply = () => json(409, { success: false, error: "run is held by another pod or has ended", code });
+        await expect(dp.withDataPlaneRun("sess-over", "tok", async () => "out")).rejects.toMatchObject({ refused: true, held });
+      }
+    } finally {
+      ticketReply = undefined;
+    }
+  });
+});
+
+describe("a run whose pod drains", () => {
+  const chunk = (delta: unknown, finish: string | null = null): [null, unknown] => [null, { id: "c", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] }];
+  const answer = (text: string) => sse([chunk({ role: "assistant", content: text }), chunk({}, "stop"), [null, "[DONE]"]]);
+  const callTool = (name = "work") => sse([chunk({ role: "assistant", tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name, arguments: "{}" } }] }), chunk({}, "tool_calls"), [null, "[DONE]"]]);
+
+  /** A run that calls the tool, then answers; the drain begins at `at`. */
+  async function run(at: "tool" | "answer", background?: Promise<never>) {
+    const { runTask } = await import("../src/agent.js");
+    const { createChildTaskRegistry, track } = await import("../src/child-tasks.js");
+    const registry = createChildTaskRegistry();
+    const cancel = vi.fn();
+    let draining = false;
+    let calls = 0;
+    llmReply = () => {
+      if (++calls === 1) return callTool();
+      if (at === "answer") draining = true;
+      return answer("all done");
+    };
+    const work = {
+      name: "work", label: "work", description: "works", parameters: { type: "object", properties: {} },
+      execute: async () => {
+        if (background) track(registry, { taskId: "bg", kind: "subagent", name: "research", question: "q", startedAt: 1, promise: background, cancel });
+        if (at === "tool") draining = true;
+        return { content: [{ type: "text", text: "ok" }], details: {} };
+      },
+    };
+    const outcome = await dp.withDataPlaneRun("sess-drain", "tok", () => runTask({
+      userId: "u", task: "do it", sessionId: "sess-drain", customTools: [work], backgroundRegistry: registry,
+      handoff: { isRequested: () => draining, isCapAborted: () => false, isUserCancelled: () => false, onTurnBoundary: () => {} },
+    } as never)).catch((err: unknown) => err);
+    return { outcome, calls, cancel };
+  }
+
+  it("is handed over after its tool call, its background tasks stopped and named", async () => {
+    const { outcome, calls, cancel } = await run("tool", new Promise<never>(() => {}));
+    expect(outcome).toMatchObject({ name: "RunHandoffError", begun: true, stoppedTasks: ["research"] });
+    expect(calls).toBe(1);
+    expect(cancel).toHaveBeenCalledOnce();
+  }, 30_000);
+
+  it("tells its user when the end of the drain cuts it", async () => {
+    const { cancelActiveRunsForDrain } = await import("../src/routes/run.js");
+    const { executeRunFromPayload } = await import("../src/run-execution.js");
+    llmReply = () => {
+      cancelActiveRunsForDrain();
+      return answer("half of it");
+    };
+    // Not from the queue: no hooks.
+    await executeRunFromPayload({ sessionId: "sess-cut", sessionToken: "tok", userId: "u", task: "do it", callbackUrl: `${process.env["XYNE_CLAW_AUTH_URL"]}/claw/api/v1/webhook/result` } as never);
+    
+    const result = seen.filter((s) => s.path.endsWith("/webhook/result")).map((s) => JSON.parse(s.body));
+    expect(result).toEqual([expect.objectContaining({ status: "failed", error: expect.stringMatching(/^run_interrupted: /) })]);
+  }, 30_000);
+
+  it.each([["answers", false], ["is cut by the end of the drain", true]])("isn't handed over while a card waits for its end; it %s and delivers it", async (_how, cut) => {
+    const { cancelActiveRunsForDrain, requestActiveRunHandoffs } = await import("../src/routes/run.js");
+    const { executeRunFromPayload } = await import("../src/run-execution.js");
+    mcpServers = [{ serverType: "jira", serverName: "jira", tools: [{ name: "send", description: "sends", inputSchema: { type: "object", properties: {} } }] }];
+    toolReply = () => {
+      requestActiveRunHandoffs(60_000);
+      return json(200, { inline: { ref: REF, marker: MARKER, facts: { chars: 12, tokens: 3, empty: false } }, chars: 12, citationTokens: 0, clfTokens: [], pendingAction: { sealedJson: "⟦ref:r_0000000000000000000000c3⟧", tool: "send", signature: "s1" } });
+    };
+    ticketReply = () => json(200, { success: true, data: { runId: "run_1", claimTicket: "t1", platformCredentialRef: "r_platform", classifierCredentialRef: "r_classifier" } });
+    let calls = 0;
+    llmReply = () => {
+      if (++calls === 1) return callTool("jira__send");
+      if (cut) cancelActiveRunsForDrain();
+      return answer("sent for approval");
+    };
+    const onDrainRequested = vi.fn(async () => "reschedule" as const);
+    try {
+      await executeRunFromPayload({ sessionId: "sess-card", sessionToken: "tok", userId: "u", task: "do it", agentConfig: { tools: { direct: ["jira__send"] } }, callbackUrl: `${process.env["XYNE_CLAW_AUTH_URL"]}/claw/api/v1/webhook/result` } as never, { onDrainRequested });
+    } finally {
+      mcpServers = [];
+      ticketReply = undefined;
+    }
+    expect(onDrainRequested).not.toHaveBeenCalled();
+    const result = seen.filter((s) => s.path.endsWith("/webhook/result")).map((s) => JSON.parse(s.body));
+    expect(result).toEqual([expect.objectContaining({ status: "completed", pendingActions: [expect.objectContaining({ tool: "send" })] })]);
+    if (cut) expect(result[0].result).toContain("restarted before I finished");
+  }, 30_000);
+
+  it("ends here when it had finished its answer", async () => {
+    expect((await run("answer")).outcome).toMatchObject({ text: "all done" });
+  }, 30_000);
 });
 
 describe("one-off model calls", () => {

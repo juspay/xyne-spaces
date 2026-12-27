@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { CustomObjectsApi, KubeConfig } from "@kubernetes/client-node";
-import { Session } from "./session.js";
-import type { CreateSessionOptions, ExecResult, KataClientOptions, SandboxCallSigner } from "./types.js";
+import { DEFAULT_IDLE_TIMEOUT_MS, Session } from "./session.js";
+import type { CreateSessionOptions, ExecResult, FoundSession, KataClientOptions, SandboxCallSigner, SessionConstructorOptions } from "./types.js";
 
 const GROUP = "extensions.agents.x-k8s.io";
 const SANDBOXES_GROUP = "agents.x-k8s.io";
@@ -12,7 +12,9 @@ const DEFAULT_NAMESPACE = "xyne-apps";
 const DEFAULT_TEMPLATE = "kata-workspace-template";
 const DEFAULT_SESSION_TIMEOUT_MS = 60 * 60 * 1000;
 const DEFAULT_READY_TIMEOUT_MS = 120 * 1000;
-const ONE_SHOT_SESSION_TIMEOUT_MS = 60 * 1000;
+const ONE_SHOT_COMMAND_TIMEOUT_MS = 60 * 1000;
+/** Past the ready wait and the command, so the claim's shutdownTime never cuts a one-shot short. */
+export const LIFETIME_SLACK_MS = 5 * 60 * 1000;
 // Minimum spacing between SandboxClaim creations on one client instance.
 // SandboxClaims CoW-clone off the template's source VolumeSnapshot; GCP
 // throttles per-source-snapshot CreateVolume ops, so bursts trip a
@@ -20,6 +22,11 @@ const ONE_SHOT_SESSION_TIMEOUT_MS = 60 * 1000;
 const DEFAULT_MIN_CREATE_SPACING_MS = 10_000;
 /** Claim annotation that carries the signed list of repositories the sandbox may use through the git-gateway. */
 export const GIT_SCOPE_ANNOTATION = "xyne.ai/git-scope";
+/** Labels on the claim of a sandbox made for an owner (CreateSessionOptions.owner). */
+const OWNER_LABEL = "xyne.ai/sandbox-owner";
+const IDLE_LABEL = "xyne.ai/sandbox-idle-ms";
+/** Claims with an owner this process made or found: findSessions gives only others. */
+const ownedClaims = new Set<string>();
 
 function sleep(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -120,7 +127,8 @@ export class KataClient {
 
     // The claim's end time is worked out the same way with or without a list.
     // A claim without a list keeps exactly the body it always had.
-    const endTime = new Date(Date.now() + timeoutMs);
+    const createdAt = Date.now();
+    const endTime = new Date(createdAt + timeoutMs);
     const shutdownTime = endTime.toISOString();
     let annotations: Record<string, string> | undefined;
     if (options.gitScope) {
@@ -136,6 +144,11 @@ export class KataClient {
       annotations = { [GIT_SCOPE_ANNOTATION]: token };
     }
 
+    const labels = options.owner
+      ? { ...options.labels?.(), [OWNER_LABEL]: options.owner, [IDLE_LABEL]: String(options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS) }
+      : undefined;
+    if (labels) ownedClaims.add(claimName);
+
     await this.k8sClient.createNamespacedCustomObject({
       group: GROUP,
       version: VERSION,
@@ -149,6 +162,7 @@ export class KataClient {
           namespace,
           // only a claim with a list gets the annotation
           ...(annotations ? { annotations } : {}),
+          ...(labels ? { labels } : {}),
         },
         spec: {
           sandboxTemplateRef: {
@@ -179,22 +193,95 @@ export class KataClient {
       k8sClient: this.k8sClient,
       ...(this.signCall && { signCall: this.signCall }),
       ...(options.idleTimeoutMs !== undefined && { idleTimeoutMs: options.idleTimeoutMs }),
+      ...(options.owner && { kept: true }),
+      createdAt,
+      endsAt: endTime.getTime(),
     });
+  }
+
+  /** The live sandboxes with an owner (`owner`, or any) that this process neither made nor found. */
+  private async otherSandboxes(owner?: string): Promise<{ claimName: string; labels: Record<string, string>; createdAt: number; claim: unknown; options: SessionConstructorOptions }[]> {
+    const namespace = this.namespace;
+    const list: unknown = await this.k8sClient.listNamespacedCustomObject({
+      group: GROUP,
+      version: VERSION,
+      namespace,
+      plural: SANDBOX_CLAIMS_PLURAL,
+      labelSelector: owner === undefined ? OWNER_LABEL : `${OWNER_LABEL}=${owner}`,
+    });
+    const items = isRecord(list) && Array.isArray(list["items"]) ? (list["items"] as unknown[]) : [];
+    return items.flatMap((claim) => {
+      const claimName = getNestedString(claim, ["metadata", "name"]);
+      const sandboxId = getNestedString(claim, ["status", "sandbox", "name"]);
+      const createdAt = Date.parse(getNestedString(claim, ["metadata", "creationTimestamp"]) ?? "");
+      const endsAt = Date.parse(getNestedString(claim, ["spec", "lifecycle", "shutdownTime"]) ?? "");
+      const labels = (claim as { metadata?: { labels?: Record<string, string> } }).metadata?.labels ?? {};
+      const idleTimeoutMs = Number(labels[IDLE_LABEL]);
+      if (!claimName || !sandboxId || !createdAt || !(endsAt > Date.now()) || !(idleTimeoutMs > 0)) return [];
+      if (ownedClaims.has(claimName) || getNestedString(claim, ["metadata", "deletionTimestamp"])) return [];
+      if (owner !== undefined && labels[OWNER_LABEL] !== owner) return [];
+      return [{
+        claimName, labels, createdAt, claim,
+        options: {
+          sandboxId, claimName, namespace, idleTimeoutMs, createdAt, endsAt, kept: true,
+          routerUrl: this.routerUrl,
+          k8sClient: this.k8sClient,
+          ...(this.signCall && { signCall: this.signCall }),
+        },
+      }];
+    });
+  }
+
+  /**
+   * The live sandboxes other processes made for `owner`, oldest first; each is given once. Each
+   * stays as it was made: its claim, signed list and shutdownTime don't change.
+   */
+  async findSessions(owner: string): Promise<FoundSession[]> {
+    const found = (await this.otherSandboxes(owner)).map(({ claimName, labels, createdAt, claim, options }): FoundSession => {
+      ownedClaims.add(claimName);
+      const gitScope = getNestedString(claim, ["metadata", "annotations", GIT_SCOPE_ANNOTATION]);
+      return {
+        session: new Session(options),
+        template: getNestedString(claim, ["spec", "sandboxTemplateRef", "name"]) ?? "",
+        ...(gitScope !== undefined && { gitScope }),
+        labels,
+        createdAt,
+      };
+    });
+    return found.sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  /**
+   * Delete the sandboxes with an owner that no process has used for their idle timeout, such as
+   * those of a process that stopped. One whose last use can't be read now is left for the next time.
+   */
+  async removeIdleSessions(): Promise<string[]> {
+    const removed: string[] = [];
+    for (const { claimName, options } of await this.otherSandboxes()) {
+      const session = new Session({ ...options, untimed: true });
+      const leftMs = await session.idleLeftMs();
+      // taken up by this process while that was asked: its own timer looks after it
+      if (leftMs === undefined || leftMs > 0 || ownedClaims.has(claimName)) continue;
+      await session.destroy();
+      removed.push(claimName);
+    }
+    return removed;
   }
 
   async exec(cmd: string, options: CreateSessionOptions = {}): Promise<ExecResult> {
-    return this.withSession(options, (session) => session.commands.run(cmd, options.timeoutMs ?? ONE_SHOT_SESSION_TIMEOUT_MS));
+    return this.withSession(options, (session) => session.commands.run(cmd, options.timeoutMs ?? ONE_SHOT_COMMAND_TIMEOUT_MS));
   }
 
-  /** `use` a sandbox made for it, destroyed after. */
+  /** `use` a sandbox made for it, destroyed after. `timeoutMs` is what `use` needs once the sandbox is ready. */
   async withSession<T>(options: CreateSessionOptions, use: (session: Session) => Promise<T>): Promise<T> {
+    const readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
     const session = await this.createSession({
       ...options,
-      timeoutMs: ONE_SHOT_SESSION_TIMEOUT_MS,
+      timeoutMs: readyTimeoutMs + (options.timeoutMs ?? ONE_SHOT_COMMAND_TIMEOUT_MS) + LIFETIME_SLACK_MS,
     });
 
     try {
-      await session.waitUntilReady(options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
+      await session.waitUntilReady(readyTimeoutMs);
       return await use(session);
     } finally {
       await session.destroy();

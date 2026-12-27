@@ -150,6 +150,7 @@ const SERVICE_RIGHTS = [
   "PendingBatchReview: scheduler write",
   "SandboxRepoConfig: xyne-spaces read",
   "ScheduledJob: scheduler read",
+  "SharedProviderCredential: scheduler read",
   "SharedProviderCredential: xyne-claw-data-plane write",
   "Skill: xyne-spaces write",
   "SubagentDefinition: xyne-claw-data-plane read",

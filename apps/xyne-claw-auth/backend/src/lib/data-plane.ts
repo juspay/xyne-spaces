@@ -22,6 +22,7 @@
 import { isAgentRunUser } from "./agent-owned-run.js";
 import { internalFetch } from "./safe-fetch.js";
 import { createHash, randomUUID } from "node:crypto";
+import { Agent } from "undici";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { CONFIG } from "../config.js";
@@ -116,7 +117,9 @@ type TaskMeta = z.infer<typeof TaskMeta>;
  *   (plane/loops.rs). claw-auth only decides which turn comes next, and may lower the loop's turn
  *   limit to the goal's own (`maxTurns`), never raise it.
  */
-export const GoalTurnKind = z.enum(["goal-next", "goal-audit", "goal-audit-fix"]);
+// "brain-next-batch": the next batch of a brain build (lib/brain-card.ts); the data plane allows it
+// only after a Build all click, and the goal turns never after one (turns.rs allowed_after).
+export const GoalTurnKind = z.enum(["goal-next", "goal-audit", "goal-audit-fix", "brain-next-batch"]);
 export type GoalTurnKind = z.infer<typeof GoalTurnKind>;
 const GoalTurn = z.object({ turn: GoalTurnKind, maxTurns: z.number().int().positive().optional() });
 export type GoalTurn = z.infer<typeof GoalTurn>;
@@ -124,6 +127,8 @@ const RunApproval = z.union([
   z.object({ deviceSignature: z.string(), message: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).optional(), card: CardClick.optional(), spacesAgent: z.string().optional() }),
   z.object({ delegation: z.object({ job: z.string() }) }),
   GoalTurn.extend({ continues: z.string() }),
+  // A run the agent owns: Spaces' word that one of its events started it.
+  z.object({ spacesAgent: z.string() }),
 ]);
 export type RunApproval = z.infer<typeof RunApproval>;
 
@@ -189,6 +194,10 @@ export function sealedTaskRefusal(err: unknown): { status: number; error: string
 /** History opens carry up to 500 texts. */
 const MAX_REPLY_BYTES = 64 * 1024 * 1024;
 
+/** `timeoutMs` is each call's deadline: undici's own five-minute wait for a reply's headers is shorter than MCP_TIMEOUT_MS. */
+let slow: Agent | undefined;
+const slowReplies = (): Agent => (slow ??= new Agent({ headersTimeout: 0 }));
+
 const AnyObject = z.record(z.string(), z.unknown());
 const ErrorReply = z.object({ error: z.string() });
 
@@ -209,7 +218,8 @@ async function call<S extends z.ZodType>(
         method: "POST",
         headers: { "content-type": "application/json", ...serviceAuthHeaders("xyne-claw-data-plane", "POST", path), ...headers },
         body: JSON.stringify(body),
-      },
+        dispatcher: slowReplies(),
+      } as unknown as RequestInit,
       { timeoutMs, maxResponseBytes: MAX_REPLY_BYTES },
     );
   } catch (err) {
@@ -350,6 +360,16 @@ export async function deviceCall(op: string, user: { orgId: string; userId: stri
   // These two email the user before they answer.
   const timeoutMs = op === "register" || op === "register-resend" ? START_TIMEOUT_MS : TIMEOUT_MS;
   return call(`/v1/devices/${op}`, { ...body, org: user.orgId, user: user.userId }, AnyObject, {}, timeoutMs);
+}
+
+const SandboxProfiles = z.object({ profiles: z.array(z.object({ profile: z.string(), template: z.string(), repos: z.array(z.string()) })) });
+
+/** Under the runtime's own wait for a run's profiles (apps/xyne-claw/src/sandbox-repo-configs.ts), which then still gets the others. */
+const PROFILES_TIMEOUT_MS = 3_000;
+
+/** The sandbox profiles that list repos the org's admins added (POST /devices/sandbox-repos-change). */
+export async function orgSandboxProfiles(orgId: string): Promise<z.infer<typeof SandboxProfiles>["profiles"]> {
+  return (await call("/v1/orgs/sandbox-profiles", { org: orgId }, SandboxProfiles, {}, PROFILES_TIMEOUT_MS)).profiles;
 }
 
 const PasskeyList = z.object({ passkeys: z.array(z.unknown()) });
@@ -608,7 +628,7 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
       ...(transit ? { transitKeys: [transit.key] } : {}),
       ...(input.client ? { client: input.client } : {}),
       ...(input.attached?.length && input.approval && "deviceSignature" in input.approval && !input.approval.message ? { attached: input.attached } : {}),
-      // None for a run the agent owns (lib/agent-owned-run.ts): no person to approve it.
+      // For a run the agent owns (lib/agent-owned-run.ts), Spaces' note: no person approves it.
       ...(input.approval ?? {}),
     },
     StartReply,

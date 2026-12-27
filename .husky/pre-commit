@@ -141,6 +141,11 @@ bash scripts/validate-no-raw-sql.sh || exit 1
 echo "Running unreadable boundary guard..."
 bash scripts/validate-unreadable-boundaries.sh || exit 1
 
+# WebSocket workspace gate: every send to a socket names its workspace and goes through
+# apps/backend/src/services/websocketWorkspaceGate.ts. The backend build runs it too (prebuild).
+echo "Running websocket workspace gate guard..."
+bash scripts/validate-socket-workspace-gate.sh || exit 1
+
 # Every mutator has its contract in @xyne/spec, and no new Express route (one without a contract) is added.
 echo "Running mutator and API contracts checks..."
 node scripts/validate-mutator-contracts.mjs || exit 1

@@ -43,7 +43,7 @@ import { mintSessionToken } from "./session-tokens.js";
 import { runEncryptionScopeToken, runScopeOwner } from "./encryption-scope-token.js";
 import type { BrowserRun, RunSigned } from "./transit.js";
 import { runFiles } from "./run-files.js";
-import { approvedRunIn, cancelDataPlaneRun, handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, sealedTaskRefusal, SpacesHistoryRequest, type AttachedRef, type DataPlaneRun, type GoalTurn, type RunApproval, type RunTokenScope } from "./data-plane.js";
+import { approvedRunIn, cancelDataPlaneRun, handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, sealedTaskRefusal, SpacesHistoryRequest, type ApprovedRun, type AttachedRef, type DataPlaneRun, type GoalTurn, type RunApproval, type RunTokenScope } from "./data-plane.js";
 import { resolveCanonicalUserIdOrSelf, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "./users-jit.js";
 import {
   resolveAgentProviderConfigs,
@@ -51,6 +51,7 @@ import {
   type ProviderConfig,
 } from "./agent-provider-config.js";
 import { resolveFastMode } from "./fast-mode.js";
+import { withoutMissingPin } from "./sandbox-repo-configs.js";
 import { redisService } from "../redis.js";
 import { getDmChannelForUserAndAgent, getWorkspaceIdForUser } from "./spaces-db.js";
 import {
@@ -66,7 +67,7 @@ import { toolUsageRankFor, wantsToolUsageRank } from "./tool-usage-rank.js";
 import { runMemoryFields } from "./run-memory.js";
 import { createLogger } from "../logger.js";
 import type { SessionContext } from "../routes/webhook.js";
-import { RUN_APPROVAL_REQUIRED } from "./approval-retry.js";
+import { OWN_RUN_NOTE_REFUSED, RUN_APPROVAL_REQUIRED } from "./approval-retry.js";
 import { getAgentBotAuth, type BotRef } from "./spaces-bot.js";
 
 const log = createLogger("run");
@@ -420,10 +421,18 @@ export interface StartRunInput {
    * its records; it is not sent. Never for a message a person sent.
    */
   goalTurn?: GoalTurn | undefined;
+  /**
+   * With `goalTurn`: the approved run to continue, when the caller kept it (a brain build's batches
+   * continue the Build all click's run). Without it, the conversation's latest approved run.
+   */
+  continuesRun?: ApprovedRun | undefined;
   /** The command the runtime expands for this run when the task doesn't start with it (autoGoal). */
   taskCommand?: string | undefined;
   /** The thread message a mention run replies to: the runtime reads it before the first turn. */
   replyToMessage?: string | undefined;
+  /** For a run the agent owns: Spaces' signed word that an event of its own started it (Spaces'
+   *  claw/events.ts mintOwnRunToken). The data plane starts no such run without it. */
+  spacesAgent?: string | undefined;
   authenticatedUserId?: string | undefined;
   headerOrgId?: string | undefined;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
@@ -1218,7 +1227,9 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     // A /goal loop turn: the run the user approved in this conversation, if there is one. Its
     // reply goes to that run's browser key, which the data plane requires of a continuation.
     const approvedRun =
-      !deviceSignature && input.goalTurn && conversationId ? await approvedRunIn(resolved.userId, conversationId) : undefined;
+      !deviceSignature && input.goalTurn && conversationId
+        ? (input.continuesRun ?? (await approvedRunIn(resolved.userId, conversationId)))
+        : undefined;
     const continues = approvedRun && input.goalTurn ? { continues: approvedRun.runId, ...input.goalTurn } : undefined;
     const transitKey = approvedRun ? approvedRun.transitKey : input.browser?.transitKey;
     // A scheduled job's fire runs under the delegation its owner signed for it (the worker names it).
@@ -1269,9 +1280,9 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         spacesHistory: SpacesHistoryRequest.safeParse((body as { spacesHistory?: unknown }).spacesHistory).data,
         // The user's approval: their browser's device signature; or, for a scheduled job's fire,
         // the delegation they signed for that job (the data plane checks its task, context and
-        // conversation). A run the agent owns needs none (lib/agent-owned-run.ts). Without
-        // either, the data plane refuses the run.
-        ...(isAgentRunUser(resolved.userId) ? {} : runApprovalFor({ deviceSignature, signed, scheduledJobId, continues })),
+        // conversation); or, for a run the agent owns, Spaces' note (lib/agent-owned-run.ts).
+        // Without one, the data plane refuses the run.
+        ...runApprovalFor(isAgentRunUser(resolved.userId) ? { ownRunNote: input.spacesAgent } : { deviceSignature, signed, scheduledJobId, continues }),
       });
       sealedCallableAgents = callableAgentsWithSession.map((spec, i) => {
         const configs = callableConfigs[i];
@@ -1287,6 +1298,9 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       }
       if (/\/v1\/runs\/start 403: (no-delegation|delegation-expired)/.test(errMsg(err))) {
         return { ok: false, status: 403, error: JOB_APPROVAL_ENDED };
+      }
+      if (/\/v1\/runs\/start 403: own-run-note/.test(errMsg(err))) {
+        return { ok: false, status: 403, error: OWN_RUN_NOTE_REFUSED };
       }
       return { ok: false, status: 503, error: "Could not start the run" };
     }
@@ -1456,6 +1470,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         : [];
     const { toolUsageRank: _suppliedToolUsageRank, ...agentConfigWithoutRank } = mergedAgentConfig;
     mergedAgentConfig = toolUsageRank.length > 0 ? { ...agentConfigWithoutRank, toolUsageRank } : agentConfigWithoutRank;
+    mergedAgentConfig = await withoutMissingPin(agent.orgId, mergedAgentConfig);
     // Sandbox tools see built-in profiles plus this workspace's own. Set last so a caller can't pick another.
     const { workspaceId: _suppliedWorkspaceId, spacesUserId: _suppliedSpacesUserId, ...agentConfigWithoutWorkspace } = mergedAgentConfig;
     const runSpacesUserId = runWorkspaceId
@@ -1605,14 +1620,15 @@ const SCOPING_KINDS = new Set(["channel", "ticket", "call"]);
 
 /**
  * The user's approval runs/start gets: the browser's device signature (with the message and the
- * card click it names), a scheduled job's delegation, or the approved run a /goal loop turn
- * continues.
+ * card click it names), a scheduled job's delegation, the approved run a /goal loop turn
+ * continues, or Spaces' note for a run the agent owns.
  */
 export function runApprovalFor(a: {
   deviceSignature?: string | undefined;
   signed?: RunSigned | undefined;
   scheduledJobId?: string | undefined;
   continues?: (GoalTurn & { continues: string }) | undefined;
+  ownRunNote?: string | undefined;
 }): { approval?: RunApproval } {
   if (a.deviceSignature) {
     const message = a.signed && "message" in a.signed ? a.signed : undefined;
@@ -1629,49 +1645,58 @@ export function runApprovalFor(a: {
   }
   if (a.scheduledJobId) return { approval: { delegation: { job: a.scheduledJobId } } };
   if (a.continues) return { approval: a.continues };
+  if (a.ownRunNote) return { approval: { spacesAgent: a.ownRunNote } };
   return {};
 }
 
 export async function startRun(input: StartRunInput): Promise<StartRunResult> {
+  let prepared: PreparedRun | undefined;
+  let started: StartRunResult;
   try {
     const preparation = await prepareRun(input);
     if (!preparation.ok) return preparation;
-    const prepared = preparation.prepared;
-
-    // A desk canvas's run: its row binds the canvas (acl/policies/runtime.ts canvasRun), so it is
-    // written before the run can call back. No row, no run.
-    if (prepared.canvasConversationId) {
-      try {
-        await agentRunRepository.start(runRow(prepared, prepared.sessionId));
-      } catch (err) {
-        log.error(`[run] could not record desk canvas run session=${prepared.sessionId}: ${errMsg(err)}`);
-        return { ok: false, status: 503, error: "try again" };
-      }
-    }
-
-    const dispatched = await dispatchRun(prepared.forwardBody, {
-      onEnqueued: async () => {
-        if (prepared.detached) await persistDetachedRunStart(prepared);
-        else await persistRunStart(prepared);
-      },
-    });
-
-    if (!dispatched.success || !dispatched.sessionId) {
-      return {
-        ok: false,
-        status: dispatched.status,
-        error: dispatched.error ?? "Failed to reach agent service",
-      };
-    }
-    return {
-      ok: true,
-      sessionId: dispatched.sessionId,
-      task: prepared.task,
-      ...(dispatched.queued ? { queued: true } : {}),
-      ...(typeof dispatched.queuePosition === "number" ? { queuePosition: dispatched.queuePosition } : {}),
-    };
+    prepared = preparation.prepared;
+    started = await startPrepared(prepared);
   } catch (err) {
-    log.error("[run] Error forwarding to xyne-claw:", err);
-    return { ok: false, status: 502, error: "Failed to reach agent service" };
+    log.error("[run] Error starting the run:", err);
+    started = { ok: false, status: 502, error: "Failed to reach agent service" };
   }
+  // Spaces' note has one live run at a time: this one would hold back its retry.
+  if (!started.ok && prepared && isAgentRunUser(input.body["userId"] as string | undefined)) await cancelDataPlaneRun(prepared.sessionId);
+  return started;
+}
+
+async function startPrepared(prepared: PreparedRun): Promise<StartRunResult> {
+  // A desk canvas's run: its row binds the canvas (acl/policies/runtime.ts canvasRun), so it is
+  // written before the run can call back. No row, no run.
+  if (prepared.canvasConversationId) {
+    try {
+      await agentRunRepository.start(runRow(prepared, prepared.sessionId));
+    } catch (err) {
+      log.error(`[run] could not record desk canvas run session=${prepared.sessionId}: ${errMsg(err)}`);
+      return { ok: false, status: 503, error: "try again" };
+    }
+  }
+
+  const dispatched = await dispatchRun(prepared.forwardBody, {
+    onEnqueued: async () => {
+      if (prepared.detached) await persistDetachedRunStart(prepared);
+      else await persistRunStart(prepared);
+    },
+  });
+
+  if (!dispatched.success || !dispatched.sessionId) {
+    return {
+      ok: false,
+      status: dispatched.status,
+      error: dispatched.error ?? "Failed to reach agent service",
+    };
+  }
+  return {
+    ok: true,
+    sessionId: dispatched.sessionId,
+    task: prepared.task,
+    ...(dispatched.queued ? { queued: true } : {}),
+    ...(typeof dispatched.queuePosition === "number" ? { queuePosition: dispatched.queuePosition } : {}),
+  };
 }

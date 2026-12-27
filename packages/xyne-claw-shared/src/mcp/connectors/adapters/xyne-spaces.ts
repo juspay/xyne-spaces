@@ -1,10 +1,18 @@
 import { BUILTIN_SERVER_CMD } from "../../protocol.js";
 import type { StdioMcpAdapter } from "../types.js";
+import { SPACES_BRAIN_BUILD_TOOL_NAMES } from "../../spaces-tool-names.js";
+
+/** Brain build tools that only read. */
+const BRAIN_BUILD_READ_TOOLS: readonly string[] = ["spaces-brain-find-task", "spaces-brain-check-pages"];
 
 export const xyneSpacesAdapter: StdioMcpAdapter = {
   transport: "stdio",
   type: "xyne-spaces",
   // Tools that run without approval. Every other tool, including any the server adds later, asks.
+  // The second brain's build tools: they write only into the caller's own private Brain (the
+  // backend refuses any other target), so a build approved once runs without a card per page. Taken
+  // from the tool list, so a new build tool can't fall back to approval; the two that only read are below.
+  selfScopedWrites: SPACES_BRAIN_BUILD_TOOL_NAMES.filter((name) => !BRAIN_BUILD_READ_TOOLS.includes(name)),
   readTools: [
     "spaces-whoami",
     "spaces-vespa-search",
@@ -14,6 +22,7 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
     "spaces-brain-read-page",
     "spaces-brain-read-source",
     "spaces-brain-folders",
+    ...BRAIN_BUILD_READ_TOOLS,
     "spaces-my-items",
     "spaces-saved-views",
     "spaces-workflow-stats",

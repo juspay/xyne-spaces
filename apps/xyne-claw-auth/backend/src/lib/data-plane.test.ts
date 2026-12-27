@@ -435,6 +435,14 @@ describe("run approvals", () => {
     }
   });
 
+  it("a run the agent owns starts with Spaces' note for it", async () => {
+    fakePlane();
+    await prepareDataPlaneRun({
+      sessionId: "s-own", scopeToken: "t", tokenScope: convScope(), task: "triage", context: undefined, providerConfigs: undefined, approval: { spacesAgent: "spaces-note" },
+    });
+    expect(calls[0]!.body).toEqual({ task: "triage", spacesAgent: "spaces-note" });
+  });
+
   it("a thread message's run names the message", async () => {
     fakePlane();
     await prepareDataPlaneRun({
@@ -640,6 +648,27 @@ describe("connectors through the data plane", () => {
       { path: "/v1/mcp/sessions/close", token: undefined, body: { scopedKeys: ["u1:slack"] } },
       { path: "/v1/mcp/issued", token: "scope-agent-0-creds", body: { dispatch: { tool: "send", action: "list" } } },
     ]);
+  });
+});
+
+describe("a call that takes long to answer", () => {
+  it("waits past undici's own limit for a reply's headers, up to the call's timeout", async () => {
+    const { createServer } = await import("node:http");
+    const { Agent, getGlobalDispatcher, setGlobalDispatcher } = await import("undici");
+    const server = createServer((_req, res) => void setTimeout(() => res.writeHead(200, { "content-type": "application/json" }).end('{"closed":2}'), 1_500));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as { port: number }).port;
+    const [before, send] = [getGlobalDispatcher(), globalThis.fetch];
+    setGlobalDispatcher(new Agent({ headersTimeout: 100 }));
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => send(url.replace("http://plane", `http://127.0.0.1:${port}`), init));
+    try {
+      const { closeMcpSessions } = await import("./data-plane.js");
+      expect(await closeMcpSessions({ scopedKeys: ["u1:slack"] })).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+      setGlobalDispatcher(before);
+      server.close();
+    }
   });
 });
 

@@ -28,6 +28,8 @@ import { startTelemetry, stopTelemetry } from "./telemetry.js";
 import { stopRunControlSubscriber } from "./run-control.js";
 import { createLogger } from "./logger.js";
 import { installSandboxRepoConfigLoader } from "./sandbox-repo-configs.js";
+import { startIdleSandboxSweep } from "xyne-claw-shared";
+import { signSandboxCall } from "./service-assertion.js";
 import { startPodAddressPublisher } from "./run-ownership.js";
 import { installGlobalHttpDispatcher } from "./http-dispatcher.js";
 import { flushLlmUsage, usageScopeMiddleware } from "./llm-usage.js";
@@ -36,7 +38,8 @@ const log = createLogger("main");
 
 log.info(`[startup] global HTTP dispatcher capped at ${installGlobalHttpDispatcher()} connections per origin`);
 
-const DRAIN_TIMEOUT_MS = Number(process.env["DRAIN_TIMEOUT"] ?? 900) * 1_000;
+// The pod has 300 s from SIGTERM: this, then up to 30 s each for cancelled runs to stop, sessions to be saved and usage to be sent.
+const DRAIN_TIMEOUT_MS = Number(process.env["DRAIN_TIMEOUT"] ?? 180) * 1_000;
 const FATAL_FLUSH_TIMEOUT_MS = Number(process.env["FATAL_FLUSH_TIMEOUT_MS"] ?? 30_000);
 const HANDOFF_TURN_CAP_MS = Number(process.env["XYNE_HANDOFF_TURN_CAP_MS"] ?? 120_000);
 
@@ -81,6 +84,7 @@ startTelemetry({
 });
 initStore();
 installSandboxRepoConfigLoader();
+startIdleSandboxSweep(signSandboxCall);
 startSessionCleanup();
 const runQueueWorker = startRunQueueWorker();
 

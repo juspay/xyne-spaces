@@ -35,7 +35,7 @@ vi.mock("../lib/session-tokens.js", () => ({ mintSessionToken: m.mint, verifySes
 vi.mock("../lib/data-plane.js", () => ({
   addRunCredentials: vi.fn(async (_sessionId: string, configs: unknown) => configs),
   claimTicketFor: m.ticket,
-  DataPlaneError: class extends Error { constructor(readonly status: number, message: string) { super(message); } },
+  DataPlaneError: class extends Error { constructor(readonly status: number, message: string, readonly reason?: string) { super(message); } },
 }));
 vi.mock("../lib/run-ended.js", () => ({ runFinished: m.finished }));
 vi.mock("../lib/data-plane-reply.js", () => ({ ReplyDelta: {} }));
@@ -225,6 +225,14 @@ describe("POST /internal/data-plane/ticket", () => {
     m.finished.mockResolvedValueOnce(true);
     expect((await ask()).status).toBe(409);
     expect(m.ticket).not.toHaveBeenCalled();
+  });
+
+  it("says when a pod still holds the run", async () => {
+    const { DataPlaneError } = await import("../lib/data-plane.js");
+    m.ticket.mockRejectedValueOnce(new DataPlaneError(409, "held", "lease-held"));
+    expect(await ask()).toMatchObject({ status: 409, body: { code: "lease-held" } });
+    m.ticket.mockRejectedValueOnce(new DataPlaneError(409, "ended", "run-ended"));
+    expect((await ask()).body).not.toHaveProperty("code");
   });
 
   it("answers 503 when it can't tell", async () => {

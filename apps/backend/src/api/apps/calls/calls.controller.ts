@@ -235,7 +235,7 @@ export const getCallSummary = controller(
       const canvasGrants = summary.canvasRefs
         ? await Promise.all(
             summary.canvasRefs.refs.map(async (ref) => {
-              const grant = await getEncryptionProvider().grantCanvasKeyToIngress({ workspaceId: ref.workspaceId, canvasId: ref.canvasId, version: proxyClient!.version });
+              const grant = await getEncryptionProvider().grantCanvasKey({ workspaceId: ref.workspaceId, canvasId: ref.canvasId, role: 'ingress', version: proxyClient!.version });
               if (!grant) throw new Error(`Summary canvas ${ref.canvasId} is encrypted but has no key`);
               return grant;
             }),

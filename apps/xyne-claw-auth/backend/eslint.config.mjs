@@ -197,6 +197,8 @@ export default [
       // Workers that sweep rows across people, with the rights acl/models/* lists for "scheduler".
       "src/lib/agent-run-queue.ts",
       "src/agent-proactivity/card.ts",
+      // Private: the usage poll lists every org's shared sign-ins.
+      "src/extensions/provider-accounts/service.ts",
       "src/otel/daily-brief-metrics.ts",
       "src/queue/fast-drift-sweeper.ts",
       "src/queue/scheduled-jobs-worker.ts",
