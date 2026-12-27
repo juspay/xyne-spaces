@@ -146,6 +146,30 @@ it("an archive whose reader is ended keeps the entries read before", async () =>
   await expect(readFile("zip", "all.zip", Buffer.from("x"))).rejects.toThrow("it may be damaged");
 });
 
+it("a file that came whole before the output limit is kept", async () => {
+  const entry = JSON.stringify({ entry: { path: "a.txt", bytes: 5, status: "extracted", outputPath: "a.txt" }, file: { path: "a.txt", content: "river" } });
+  readersRun(`process.stdout.write(Buffer.concat([Buffer.from(${JSON.stringify(`entry0 ${entry.length}\n${entry}entry1 ${30 * 1024 * 1024}\n`)}), Buffer.alloc(${30 * 1024 * 1024}, 97)]))`);
+  const { files } = await readFile("zip", "all.zip", Buffer.from("x"));
+  expect(files.map((f) => f.path)).toEqual(["_MANIFEST.md", "a.txt"]);
+  expect(files[0]!.content).toContain("too much text");
+});
+
+it("an archive of thousands of files nobody can read is listed to its end", async () => {
+  const zip = new JSZip();
+  for (let i = 0; i < 8_000; i++) zip.file(`${"d".repeat(1_000)}${i}.bin`, "");
+  readersRun();
+  const { files, manifest } = await readFile("zip", "all.zip", await zip.generateAsync({ type: "nodebuffer" }));
+  expect(manifest).toHaveLength(8_000);
+  expect(files[0]!.content).not.toContain("Not read to the end");
+}, 60_000);
+
+it("a damaged archive says so", async () => {
+  readersRun();
+  const { files } = await readFile("zip", "all.zip", Buffer.from("not an archive"));
+  expect(files).toHaveLength(1);
+  expect(files[0]!.content).toContain("Failed to open");
+});
+
 it("an archive read to its end has its list and every file once", async () => {
   const zip = new JSZip();
   for (const name of ["a.txt", "b.txt"]) zip.file(name, `in ${name}`);

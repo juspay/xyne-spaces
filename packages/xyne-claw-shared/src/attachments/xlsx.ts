@@ -124,9 +124,12 @@ function loadedToMarkdown(allSheets: ExcelJS.Worksheet[]): string[] {
     let totalRows = 0;
     let totalCols = 0;
     ws.eachRow((row, number) => {
-      firstRow ||= number;
-      totalRows = number;
-      row.eachCell((_cell, col) => void (totalCols = Math.max(totalCols, col)));
+      row.eachCell((cell, col) => {
+        if (cell.value === null || cell.value === undefined) return;
+        firstRow ||= number;
+        totalRows = number;
+        totalCols = Math.max(totalCols, col);
+      });
     });
     out.push(`## Sheet: ${ws.name} (${totalRows} rows × ${totalCols} cols)`);
     out.push("");

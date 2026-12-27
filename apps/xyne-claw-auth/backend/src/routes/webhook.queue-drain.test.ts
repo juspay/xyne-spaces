@@ -169,13 +169,13 @@ describe("a mention that waited", () => {
   });
 
   it("asks its sender to approve it again when the approval ran out, and starts the next one", async () => {
-    m.queue = [mention(), mention({ eventId: "msg-2", userId: "user-c" })];
+    m.queue = [mention({ alreadyPersisted: true }), mention({ eventId: "msg-2", userId: "user-c" })];
     m.startAnswer = { ok: false, status: 403, error: "approval-required" };
     await drain();
     expect(m.posted).toHaveLength(1);
     expect(m.posted[0]!.metadata!["clawApproval"]).toMatchObject({ userId: "spaces-b", messageId: "msg-1", agent: "app-1", passkey: true });
     const kept = JSON.parse(m.redis.get(`approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`)!);
-    expect(kept.retry).toMatchObject({ userId: "user-b", message: "msg-1", workspaceId: "ws-1" });
+    expect(kept.retry).toMatchObject({ userId: "user-b", message: "msg-1", workspaceId: "ws-1", alreadyPersisted: true });
     expect(m.dispatched.map((d) => d.body["userId"])).toEqual(["user-b", "user-c"]);
     expect(m.released).toBe(0);
   });

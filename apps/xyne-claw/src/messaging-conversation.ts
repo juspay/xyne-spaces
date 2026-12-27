@@ -4,5 +4,7 @@
  * task in it. A Spaces thread's id (a cuid or a UUID) and a chat's (`chat-<uuid>`) never are.
  */
 export function isMessagingConversationId(id: string): boolean {
-  return /^whatsapp(?:-cloud)?-acct_[0-9a-f]{24}-[A-Za-z0-9_-]+-[A-Za-z0-9_-]+$/.test(id);
+  const rest = /^whatsapp(?:-cloud)?-acct_[0-9a-f]{24}-([A-Za-z0-9_-]+)$/.exec(id)?.[1];
+  // An agent and a chat: a dash with something on both sides.
+  return !!rest && rest.slice(1, -1).includes("-");
 }

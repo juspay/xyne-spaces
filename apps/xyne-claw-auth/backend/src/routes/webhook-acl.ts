@@ -7,7 +7,7 @@ import type { SpacesEvent } from "../lib/spaces-delegation.js";
 import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { agentPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { prisma } from "../db.js";
-import { contextFromRow, getSession, setSession, type SessionContext } from "../lib/session-context.js";
+import { contextFromRow, getSession, keepContext, type SessionContext } from "../lib/session-context.js";
 import { getRecoveryContextForSession } from "../queue/run-recovery-worker.js";
 import type { Request, Response } from "express";
 import { currentPrincipal, principalOf, runAs, type Principal } from "../acl/principal.js";
@@ -43,9 +43,7 @@ export async function resolveResultContext(sessionId: string): Promise<SessionCo
     log.warn(`[webhook/result] no context for session ${sessionId}: not registered and no run row of the token's run`);
     return null;
   }
-  // Under its session only: it must not stand in for the conversation's live context.
-  await setSession(sessionId, ctx, { skipConversationIndex: true });
-  return ctx;
+  return keepContext(sessionId, ctx);
 }
 
 /**

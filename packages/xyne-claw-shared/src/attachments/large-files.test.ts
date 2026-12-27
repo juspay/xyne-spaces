@@ -50,6 +50,7 @@ it("a sheet whose first cells are far down says so, and one with a gap shows all
   const gap = wb.addWorksheet("Gap");
   gap.getCell("A1").value = "top";
   gap.getCell("C5").value = "corner";
+  gap.mergeCells("AX1001:AY1001");
   const md = await xlsxBufferToMarkdown(Buffer.from(await wb.xlsx.writeBuffer()), "plan.xlsx");
   expect(md).toMatch(/## Sheet: Low \(1500 rows × 1 cols\)\n\n_\(nothing in the first 1000 rows/);
   expect(md).toContain("## Sheet: Gap (5 rows × 3 cols)");

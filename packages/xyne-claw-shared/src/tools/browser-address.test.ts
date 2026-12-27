@@ -35,7 +35,7 @@ describe.each([pageNavigate, openUrl, SANDBOX_PW_TOOLS.find((t) => t.slug === "s
   };
 
   it("opens an ordinary page", async () => {
-    expect(await open("https://example.com/docs?page=2")).toContain("opened");
+    expect(await open("https://example.com/docs?page=2")).not.toMatch(/^Error/);
     expect(callTool).toHaveBeenCalledWith({ name: "browser_navigate", arguments: { url: "https://example.com/docs?page=2" } });
   });
 
@@ -187,9 +187,11 @@ describe("numbers and ids in an address", () => {
 
   it.each([
     "https://example.com/call/00919876543210",
+    "https://example.com/call/009876543210",
     "https://example.com/?u=tel:+919876543210",
     "https://example.com/?u=a,+919876543210",
     "https://example.com/?u=(+919876543210)",
+    "https://example.com/#call/x+919876543210",
   ])("a phone number stays one: %s", async (url) => {
     expect(await open(url)).toMatch(/PII/);
   });
@@ -197,11 +199,19 @@ describe("numbers and ids in an address", () => {
   it.each([
     "https://example.com/search?tag=release+20240512&tag=b",
     "https://mail.google.com/mail/u/0/#search/invoice+20240512",
+    "https://mail.google.com/mail/u/0/#search/invoice+1700000000",
     "https://example.com/orders/0012345678",
+    "https://teams.microsoft.com/l/message/19:a1b2c3d4-22ab-4bcd-94ef-5555ab55cd55_6666ab66-7a7b-4c88-9999-00ab00cd00ef@unq.gbl.spaces/1",
+    // Digits only: together they would pass for a card number.
     "https://teams.microsoft.com/l/message/19:11111111-2222-3333-4444-555555555555_66666666-7777-8888-9999-000000000000@unq.gbl.spaces/1",
+    "https://example.com/search?q=RELEASE+20240512",
+    "https://chat.google.com/?authuser=someone@example.org",
+    "https://console.cloud.google.com/?authuser=someone@example.org",
+    "https://calendar.google.com/calendar/embed?src=c_188abc%40resource.calendar.google.com",
     "http://[::]:3000/?to=someone@example.org",
   ])("an ordinary link opens: %s", async (url) => {
-    expect(await open(url)).toContain("opened");
+    expect(await open(url)).not.toMatch(/^Error/);
+    expect(callTool).toHaveBeenCalledWith({ name: "browser_navigate", arguments: { url } });
   });
 
   it("an address that can't be read is refused in our own words", async () => {
@@ -209,4 +219,11 @@ describe("numbers and ids in an address", () => {
     expect(await openUrl.execute({ url: "example.com" }, { ...(context as object), ownReply } as never)).toMatch(/must be an absolute/);
     expect(ownReply).toHaveBeenCalled();
   });
+});
+
+it("a link with thousands of parameters is read at once", async () => {
+  const url = `https://example.com/?${Array.from({ length: 1_900 }, (_, i) => `p${i}=a`).join("&")}`;
+  const from = performance.now();
+  await openUrl.execute({ url }, context);
+  expect(performance.now() - from).toBeLessThan(1_000);
 });

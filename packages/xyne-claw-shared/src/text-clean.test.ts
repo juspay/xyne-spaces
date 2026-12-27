@@ -42,3 +42,7 @@ it("takes time that grows with the text's length", () => {
   expect(links(`<a ${"href='x ".repeat(n)}>`)).toHaveLength(8 * n + 4);
   expect(performance.now() - start).toBeLessThan(3000);
 }, 60_000);
+
+it("puts what it is given in place of an element", () => {
+  expect(dropElement("a<style>x</style>b", "style", " ")).toBe("a b");
+});

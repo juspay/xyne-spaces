@@ -4091,6 +4091,10 @@ router.post(
 
       res.json({ success: true, data: { sharedCredentialId: sharedId, results } });
     } catch (err) {
+      if (err instanceof DataPlaneError && err.reason === "shared-changed") {
+        res.status(409).json({ success: false, error: "This credential changed meanwhile. Try again." });
+        return;
+      }
       log.error("[agents] share provider-credential error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }

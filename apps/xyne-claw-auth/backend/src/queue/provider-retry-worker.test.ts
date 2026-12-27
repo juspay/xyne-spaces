@@ -205,3 +205,10 @@ describe("the retry card", () => {
     expect(seen).toEqual([expect.objectContaining({ userId: "claw-user-1" }), expect.objectContaining({ userId: "claw-user-1" }), expect.objectContaining({ userId: "claw-user-1" })]);
   });
 });
+
+it("a message that is in the conversation already isn't stored again", async () => {
+  mocks.runFor.mockReset().mockResolvedValue({ ok: true, sessionId: "s" });
+  await rerun({ ...redispatch, alreadyPersisted: true }, undefined);
+  await rerun(redispatch, undefined);
+  expect(mocks.runFor.mock.calls.map(([body]) => (body as Record<string, unknown>)["__skipUserMessagePersist"])).toEqual([true, undefined]);
+});

@@ -147,6 +147,26 @@ type AttemptResult =
       salvage?: UserMemoryCandidatePayload[];
     };
 
+const GARBLED_KEY = /^candidates(?:<\/arg_key>)?\s*<tool_call>\s*emit_user_candidates\s*<arg_key>/;
+
+/**
+ * The answer's list of candidates. glm-latest at times runs its own tool-call marks into the key's
+ * name (`candidates<tool_call>…<arg_key>`) and gives the list as a JSON string: taken when it is the only such key.
+ */
+function candidateList(answer: unknown): unknown[] | null {
+  if (!answer || typeof answer !== "object") return null;
+  const { candidates } = answer as { candidates?: unknown };
+  if (Array.isArray(candidates)) return candidates;
+  const [garbled, ...more] = Object.entries(answer).filter(([key]) => GARBLED_KEY.test(key));
+  if (candidates !== undefined || !garbled || more.length || typeof garbled[1] !== "string") return null;
+  try {
+    const list: unknown = JSON.parse(garbled[1]);
+    return Array.isArray(list) ? list : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Parse the model's tool-call arguments and apply the server-side filter
  *  (empty → bad-subsystem → low-signal → ungrounded). Returns an AttemptResult
  *  so the retry loop can decide whether to try again. */
@@ -156,7 +176,7 @@ function parseCandidates(
   userId: string,
   meta: AttemptMeta,
 ): AttemptResult {
-  let parsed: { candidates?: unknown };
+  let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
@@ -164,7 +184,8 @@ function parseCandidates(
     return { ok: false, error: "bad-json", retryable: true, rawResponse: raw, meta };
   }
 
-  if (!Array.isArray(parsed.candidates)) {
+  const list = candidateList(parsed);
+  if (!list) {
     log.warn(`[user-memory-curator] malformed candidates field userId=${userId}`);
     return { ok: false, error: "malformed-candidates", retryable: true, rawResponse: raw, meta };
   }
@@ -179,12 +200,12 @@ function parseCandidates(
    *  batch-level-grounding fallback (groundedOnIds is filled in there). */
   const salvage: UserMemoryCandidatePayload[] = [];
 
-  if (parsed.candidates.length > MAX_CANDIDATES_PER_BATCH) {
+  if (list.length > MAX_CANDIDATES_PER_BATCH) {
     log.warn(
-      `[user-memory-curator] candidate output truncated ${parsed.candidates.length} → ${MAX_CANDIDATES_PER_BATCH} userId=${userId}`,
+      `[user-memory-curator] candidate output truncated ${list.length} → ${MAX_CANDIDATES_PER_BATCH} userId=${userId}`,
     );
   }
-  for (const c of parsed.candidates.slice(0, MAX_CANDIDATES_PER_BATCH)) {
+  for (const c of list.slice(0, MAX_CANDIDATES_PER_BATCH)) {
     // malformed = the entry isn't an object; we can't report its fields.
     if (!c || typeof c !== "object") {
       emitted.push({ text: "", verdict: "dropped", dropReason: "malformed" });

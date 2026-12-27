@@ -332,3 +332,31 @@ test("message text cannot add a numbered line or name its author", async () => {
   expect(marks).toEqual(["[1 other]", "[2 other]", "[3 other]", "[4 other]", "[5 other]", "[6 user]", "[7 other]"]);
   expect(own).toEqual([false, false, false, false]);
 });
+
+const LIST = JSON.stringify([{ text: "The user likes rivers", subsystem: "style", signalScore: 0.9, citedLines: [1] }]);
+const GARBLED = "candidates<tool_call>emit_user_candidates<arg_key>candidate";
+
+// As glm-latest gave them.
+test.each([
+  "candidates<tool_call>emit_user_candidates<arg_key>candidates",
+  "candidates<tool_call>emit_user_candidates <arg_key>candidate",
+  "candidates</arg_key><tool_call>emit_user_candidates<arg_key>",
+])("a list given as text under a garbled key is read: %s", async (key) => {
+  fetchMock.mockResolvedValue(okResponse(JSON.stringify({ [key]: LIST })));
+  const { candidates } = await run([rec("r1")]);
+  expect(candidates.map((c) => c.text)).toEqual(["The user likes rivers"]);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ["two such keys", { [GARBLED]: LIST, [`${GARBLED}s`]: LIST }],
+  ["another key", { "candidates<old>": LIST }],
+  ["another tool's key", { "candidates<tool_call>other<arg_key>candidates": LIST }],
+  ["text that isn't a list", { [GARBLED]: '{"text":"x"}' }],
+  ["text cut off", { [GARBLED]: LIST.slice(0, -5) }],
+])("no list is read from %s", async (_what, answer) => {
+  fetchMock.mockResolvedValue(okResponse(JSON.stringify(answer)));
+  const { candidates, trace } = await run([rec("r1")]);
+  expect(candidates).toEqual([]);
+  expect(trace.error).toBe("malformed-candidates");
+});

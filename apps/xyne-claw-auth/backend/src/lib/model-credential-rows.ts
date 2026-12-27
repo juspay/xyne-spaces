@@ -18,7 +18,7 @@ export interface ScopeClaim {
   path: string;
 }
 
-/** How to write the row a scope names (false when it isn't that scope's any more); null when there is no such row with its own key. */
+/** How to write the row a scope names (false when it changed owner or became a binding meanwhile); null when there is no such row with its own key. */
 export async function rowWriter(scope: ScopeClaim): Promise<((data: Columns) => Promise<boolean>) | null> {
   const [creds, kind, name, ...rest] = scope.path.split("/");
   if (creds !== "creds" || !name || rest.length) return null;
@@ -27,19 +27,18 @@ export async function rowWriter(scope: ScopeClaim): Promise<((data: Columns) => 
       if (scope.agt) return null;
       const row = await prisma.userProviderCredentials.findUnique({ where: { userId_provider: { userId: scope.sub, provider: name } }, include: { user: { select: { orgId: true } } } });
       if (!row || row.sharedCredentialId || row.user.orgId !== scope.org) return null;
-      return async (data) => !!(await prisma.userProviderCredentials.update({ where: { userId_provider: { userId: scope.sub, provider: name } }, data }));
+      return async (data) => (await prisma.userProviderCredentials.updateMany({ where: { userId: scope.sub, provider: name, sharedCredentialId: null }, data })).count === 1;
     }
     case "agent": {
       if (scope.sub !== "agent" || !scope.agt) return null;
       const row = await prisma.agentProviderCredentials.findUnique({ where: { agentId_provider: { agentId: scope.agt, provider: name } }, include: { agent: { select: { orgId: true } } } });
       if (!row || row.sharedCredentialId || row.agent.orgId !== scope.org) return null;
-      return async (data) => !!(await prisma.agentProviderCredentials.update({ where: { agentId_provider: { agentId: scope.agt!, provider: name } }, data }));
+      return async (data) => (await prisma.agentProviderCredentials.updateMany({ where: { agentId: scope.agt!, provider: name, sharedCredentialId: null }, data })).count === 1;
     }
     case "shared": {
       if (scope.agt) return null;
       const row = await prisma.sharedProviderCredential.findUnique({ where: { id: name } });
       if (!row || row.orgId !== scope.org || row.ownerUserId !== scope.sub) return null;
-      // Its owner may change before the write (replaceKey): the key is sealed for this one.
       return async (data) => (await prisma.sharedProviderCredential.updateMany({ where: { id: name, orgId: scope.org, ownerUserId: scope.sub }, data })).count === 1;
     }
     default:

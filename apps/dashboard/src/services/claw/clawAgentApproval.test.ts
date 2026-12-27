@@ -6,7 +6,9 @@ const { messageRunSignature, clawRequest } = vi.hoisted(() => ({
   messageRunSignature: vi.fn((..._args: unknown[]) => Promise.resolve('signature')),
   clawRequest: vi.fn((..._args: unknown[]) => Promise.resolve({})),
 }));
-vi.mock('../../../../../packages/xyne-claw-shared/browser/device', () => ({
+vi.mock('./clawDevice', () => ({ isDesktopApp: () => false }));
+vi.mock('../../../../../packages/xyne-claw-shared/browser/device', async importOriginal => ({
+  ...(await importOriginal<object>()),
   currentDevice: vi.fn(),
   messageRunSignature,
 }));
@@ -17,6 +19,7 @@ vi.mock('./clawRequest', () => ({
 vi.mock('../../zero/queries', () => ({ queries: { messagesByIds: (args: unknown) => args } }));
 vi.mock('../../utils/logger', () => ({ logger: {}, Event: {} }));
 
+import { afterApproval } from '../../components/ClawDeviceApproval/ClawDeviceApproval.utils';
 import { commandIn, NotStarted, startAfterApproval } from './clawAgentApproval';
 import { ClawApiError } from './clawRequest';
 
@@ -81,6 +84,20 @@ describe('startAfterApproval', () => {
     );
     clawRequest.mockRejectedValueOnce(new Error('offline'));
     await expect(startAfterApproval(zeroWith(mine), request)).rejects.toThrow('offline');
+  });
+
+  it('offers the button again only where pressing it again can work', async () => {
+    const refusals = { 'queue-full': true, 'command-failed': true, 'not-found': false };
+    for (const [reason, canRetry] of Object.entries(refusals)) {
+      clawRequest.mockRejectedValueOnce(
+        new (ClawApiError as unknown as new (m: string) => Error)(reason),
+      );
+      const err: unknown = await startAfterApproval(zeroWith(mine), request).catch(
+        (e: unknown) => e,
+      );
+      expect(afterApproval(err).canRetry, reason).toBe(canRetry);
+    }
+    expect(afterApproval(new Error('offline')).canRetry).toBe(true);
   });
 
   it("signs nothing but the person's own message in this conversation, once it can be read", async () => {

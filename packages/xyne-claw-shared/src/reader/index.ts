@@ -120,13 +120,10 @@ const stopped = (signal: AbortSignal | undefined): string =>
 
 /** An archive from the entries its reader sent: all of them, or those before it was ended (`failure`). */
 function zipContents(name: string, result: Buffer | undefined, entries: { entry: ZipManifestEntry; file?: DerivedZipFile }[], failure: string): ZipContents {
-  const files = entries.flatMap((e) => (e.file ? [e.file] : []));
-  if (result) {
-    const whole = JSON.parse(result.toString("utf8")) as ZipContents;
-    return { files: [...whole.files, ...files], manifest: whole.manifest };
-  }
+  if (result && !entries.length) return JSON.parse(result.toString("utf8")) as ZipContents;
   const manifest = entries.map((e) => e.entry);
-  return { files: [{ path: "_MANIFEST.md", content: buildManifestMd(name, manifest, failure) }, ...files], manifest };
+  const list = { path: "_MANIFEST.md", content: buildManifestMd(name, manifest, result ? undefined : failure) };
+  return { files: [list, ...entries.flatMap((e) => (e.file ? [e.file] : []))], manifest };
 }
 
 export async function readFile<K extends keyof FileResults>(kind: K, name: string, bytes: Buffer): Promise<FileResults[K]> {
@@ -266,9 +263,10 @@ async function run(
         done();
       });
       child.stdout?.on("data", (chunk: Buffer) => {
+        // The part up to the limit is kept: whole parts may be in it.
+        if (size < limits.outputBytes) out.push(chunk.subarray(0, limits.outputBytes - size));
         size += chunk.length;
         if (size > limits.outputBytes) stop("it has too much text");
-        else out.push(chunk);
       });
       if (setup.sandbox) {
         (child.stdio[3] as Readable).on("error", () => undefined).on("data", (chunk: Buffer) => {

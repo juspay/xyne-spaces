@@ -18,7 +18,9 @@ const GOOGLE_SIGN_IN = "https://accounts.google.com";
 /** Google's own pages that take the account to open them with (`authuser`). */
 const GOOGLE_APPS = new Set(["accounts", "calendar", "chat", "console.cloud", "docs", "drive", "mail", "meet"].map((app) => `https://${app}.google.com`));
 /** Ids with an "@" in them, on the pages of the service that made them: Teams conversations and Google's shared calendars. */
-const TEAMS_ID = /(19(?::|%3A)[\w-]+)(?:@|%40)(thread\.(?:tacv2|v2|skype)|unq\.gbl\.spaces)(?![\w.-])/gi;
+const TEAMS_ID = /(19(?::|%3A)[\w-]+)(?:@|%40)(thread\.(?:tacv2|v2|skype))(?![\w.-])/gi;
+/** A Teams chat of two people, named by their two ids: digits in them can pass for a card or phone number. */
+const TEAMS_CHAT_ID = /19(?::|%3A)[0-9a-f-]{36}_[0-9a-f-]{36}(?:@|%40)(unq\.gbl\.spaces)(?![\w.-])/gi;
 const GOOGLE_CALENDAR_ID = /(?<![\w.#%-])([\w.#%-]+)(?:@|%40)((?:group(?:\.v)?|resource)\.calendar\.google\.com)(?![\w.-])/gi;
 const SERVICE_IDS = new Map([
   ["https://teams.microsoft.com", TEAMS_ID],
@@ -56,11 +58,12 @@ function asPatternsRead(parsed: URL): URL {
     return read === null ? spaced(pair) : `${name}=${encodeURIComponent(read)}`;
   });
   const ids = SERVICE_IDS.get(parsed.origin);
-  const inTwo = (text: string) => (ids ? text.replace(ids, "$1%20$2") : text);
+  const inTwo = (text: string) => (ids ? (ids === TEAMS_ID ? text.replace(TEAMS_CHAT_ID, "$1") : text).replace(ids, "$1%20$2") : text);
   const url = new URL(parsed);
   url.pathname = inTwo(parsed.pathname.replace(/(?<=\/)00+(?=\d{1,9}(?:\/|$))/g, ""));
   url.search = inTwo(query.join("&"));
-  url.hash = spaced(parsed.hash);
+  // In the part after "#" a "+" may be a plus: before a phone number with its country it stays.
+  url.hash = parsed.hash.replace(/(?<=[a-z0-9])\+(?!\d{11})/gi, "%20");
   return url;
 }
 

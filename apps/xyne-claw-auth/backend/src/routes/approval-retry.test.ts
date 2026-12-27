@@ -85,7 +85,7 @@ describe("POST /approval-retry", () => {
 
   it("starts the run in its own sender's context, as their own message", async () => {
     const context = { senderId: "u1", senderSpacesUserId: "s-u1", task: "Reply to message msg" };
-    const own = { retry: { ...kept.retry, startedByPerson: true }, context };
+    const own = { retry: { ...kept.retry, startedByPerson: true, alreadyPersisted: true }, context };
     m.takeApprovalRetry.mockResolvedValueOnce(own);
     await approve();
     expect(m.rerun).toHaveBeenCalledWith(own.retry, expect.any(String));
@@ -93,7 +93,7 @@ describe("POST /approval-retry", () => {
     m.takeApprovalRetry.mockResolvedValueOnce(own);
     m.claimOrQueue.mockResolvedValueOnce({ kind: "queued", accepted: true, interrupted: false, enq: {} });
     await approve();
-    expect(m.claimOrQueue).toHaveBeenLastCalledWith(expect.objectContaining({ message: expect.objectContaining({ spacesUserId: "s-u1", startedByPerson: true }) }));
+    expect(m.claimOrQueue).toHaveBeenLastCalledWith(expect.objectContaining({ message: expect.objectContaining({ spacesUserId: "s-u1", startedByPerson: true, alreadyPersisted: true }) }));
   });
 
   it("starts nothing for anyone but the sender", async () => {

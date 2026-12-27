@@ -22,7 +22,7 @@ vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
 vi.mock("../lib/session-context.js", async (importOriginal) => ({
   contextFromRow: (await importOriginal<typeof import("../lib/session-context.js")>()).contextFromRow,
   getSession: vi.fn(async (sid: string) => state.sessions.get(sid) ?? null),
-  setSession: vi.fn(async (sid: string) => { state.setSession.push(sid); }),
+  keepContext: vi.fn(async (sid: string, ctx: unknown) => { state.setSession.push(sid); return ctx; }),
 }));
 vi.mock("../queue/run-recovery-worker.js", () => ({ getRecoveryContextForSession: vi.fn(async () => null) }));
 vi.mock("../lib/conversation-access.js", () => ({
@@ -82,6 +82,8 @@ describe("/webhook/result for a session that was never registered", () => {
     expect(await runAs(runOf("alice", "org-a", "sess-none"), () => resolveResultContext("sess-none"))).toBeNull();
     expect(await runAs(runOf("bob", "org-a"), () => resolveResultContext("sess-new"))).toBeNull();
     expect(await runAs(runOf("carol", "org-c"), () => resolveResultContext("sess-new"))).toBeNull();
+    // The same person's other id, in another org.
+    expect(await runAs({ ...runOf("carol", "org-c"), ids: ["carol", "alice"] } as Principal, () => resolveResultContext("sess-new"))).toBeNull();
     expect(await runAs(runOf("alice", "org-a", "sess-other"), () => resolveResultContext("sess-new"))).toBeNull();
     expect(state.setSession).toEqual([]);
   });

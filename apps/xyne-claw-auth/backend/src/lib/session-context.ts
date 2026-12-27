@@ -21,6 +21,8 @@ import { isRefsOnly } from "xyne-claw-shared/text-refs";
 
 
 export interface SessionContext {
+  /** Built from the run's row (contextFromRow): never the conversation's latest, whoever saves it again. */
+  fromRow?: true;
   mentionedUserId: string;
   /**
    * The sender's device signature that approved this run (tagged from the Spaces dashboard),
@@ -395,10 +397,18 @@ export async function setSession(
   options: { skipConversationIndex?: boolean } = {},
 ): Promise<void> {
   const redis = redisService.getConnection();
+  if (ctx.fromRow) {
+    // The run's own may have been saved since this was read: it stays, with what is new here (a card's id).
+    const own = await getSession(sessionId);
+    if (own && !own.fromRow) {
+      const { fromRow: _, ...built } = ctx;
+      ctx = { ...built, ...own };
+    }
+  }
   ctx = await withRunMarkers(sessionId, ctx);
   const json = JSON.stringify(ctx);
   await redis.set(`${SESSION_PREFIX}${sessionId}`, json, "EX", SESSION_TTL);
-  if (!options.skipConversationIndex && ctx.conversationId && ctx.agentSlug) {
+  if (!options.skipConversationIndex && !ctx.fromRow && ctx.conversationId && ctx.agentSlug) {
     await redis.set(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId), json, "EX", SESSION_TTL);
   }
 }
@@ -431,7 +441,10 @@ export function contextOwner(ctx: SessionContext): string {
   return ctx.targetUserId ?? (ctx.responseMode === "approval" ? ctx.mentionedUserId : ctx.senderId);
 }
 
-/** A run's context from its own row: its person, agent, conversation and channel. Null without a row or a conversation. */
+/**
+ * A run's context from its own row: its person, agent, conversation and channel. Null without a row or a
+ * conversation. A twin's is a draft for its person, as all its answers are.
+ */
 export async function contextFromRow(sessionId: string): Promise<SessionContext | null> {
   const run = await prisma.agentRun.findUnique({
     where: { sessionId },
@@ -443,6 +456,8 @@ export async function contextFromRow(sessionId: string): Promise<SessionContext 
     select: { id: true, spacesAppId: true, spacesAppUserId: true },
   });
   return {
+    fromRow: true,
+    // What a twin's slot and queue go by, too.
     mentionedUserId: run.userId,
     senderId: run.userId,
     targetUserId: run.userId,
@@ -454,12 +469,19 @@ export async function contextFromRow(sessionId: string): Promise<SessionContext 
     agentSlug: run.agentSlug,
     agentOrgId: run.orgId,
     ...(agent ? { agentId: agent.id } : {}),
-    responseMode: "conversation",
+    responseMode: run.agentSlug === "digital-twin" ? "approval" : "conversation",
     bot: { clawAgentId: agent?.id ?? "", workspaceId: run.workspaceId },
     spacesAppId: agent?.spacesAppId ?? "",
     spacesAppUserId: agent?.spacesAppUserId ?? "",
     ...(run.workspaceId ? { workspaceId: run.workspaceId } : {}),
   };
+}
+
+/** Keep `ctx` for a session that has none; the one to use, which is the run's own when that was saved meanwhile. */
+export async function keepContext(sessionId: string, ctx: SessionContext): Promise<SessionContext> {
+  const json = JSON.stringify(await withRunMarkers(sessionId, ctx));
+  const kept = await redisService.getConnection().set(`${SESSION_PREFIX}${sessionId}`, json, "EX", SESSION_TTL, "NX");
+  return kept ? ctx : ((await getSession(sessionId)) ?? ctx);
 }
 
 /**
@@ -487,12 +509,9 @@ export async function resolveSessionContext(
     ctx = await getSessionByConv(conversationId, agentSlug, twinUserScopeId ?? undefined);
     if (ctx && sessionId) {
       const own = await contextFromRow(sessionId);
-      if (own?.senderId === contextOwner(ctx)) await setSession(sessionId, ctx);
+      if (own?.senderId === contextOwner(ctx)) ctx = await keepContext(sessionId, ctx);
       else {
-        // A twin's answers go to its person alone, which its row doesn't say.
-        ctx = own?.agentSlug === "digital-twin" ? null : own;
-        // Under its session only: it must not stand in for the conversation's live context.
-        if (ctx) await setSession(sessionId, ctx, { skipConversationIndex: true });
+        ctx = own && (await keepContext(sessionId, own));
       }
     }
   }
@@ -518,7 +537,8 @@ export async function deleteSession(sessionId: string): Promise<void> {
   if (raw) {
     try {
       const ctx = JSON.parse(raw) as SessionContext;
-      if (ctx.conversationId && ctx.agentSlug) {
+      // One built from its row never was the conversation's.
+      if (!ctx.fromRow && ctx.conversationId && ctx.agentSlug) {
         // Use the SAME per-user key setSession wrote, so completing user A's
         // twin run doesn't drop user B's conv index for the same thread.
         await redis.del(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId));

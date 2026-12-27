@@ -19,11 +19,11 @@ const readers: { [K in keyof FileResults]: (bytes: Buffer, name: string) => Prom
   docx: async (b, name) => (await import("../attachments/docx.js")).docxBufferToMarkdown(b, name),
   pptx: async (b, name) => (await import("../attachments/pptx.js")).pptxBufferToMarkdown(b, name),
   pdf: async (b, name) => (await import("../attachments/pdf.js")).pdfBufferToMarkdown(b, name),
-  // Each entry goes out as it is done; what is left to say at the end is the list of them.
+  // Each entry goes out as it is done; index.ts makes the list of them. Without any, the archive's own text goes.
   zip: async (b, name) => {
     let n = 0;
     const { files, manifest } = await (await import("../attachments/zip.js")).zipBufferToContextFiles(b, name, (entry, file) => send(`entry${n++}`, JSON.stringify({ entry, file })));
-    return { files: files.slice(0, 1), manifest };
+    return { files: manifest.length ? [] : files, manifest: [] };
   },
   "kb-xlsx": async (b, name) => (await import("../mcp/spaces-tools/knowledge-base/xlsx.js")).extractXlsxText(b, name),
   "xlsx-text": async (b) => optional((await import("../tools/google/office.js")).xlsxToText(b)),
