@@ -19,9 +19,19 @@ export const MCP_REQUEST_TIMEOUT_MS = 600_000;
 export const MCP_SERVICE_PATHS = {
   /** A tool call or tool listing on a connection (DispatchRequest). */
   dispatch: "/v1/tools/dispatch",
+  /** A file a run was given, as text (FileToRead): the body is the file, its hash the assertion's `bh`. */
+  fileText: "/v1/files/text",
   evict: "/v1/sessions/evict",
   restart: "/v1/sessions/restart",
 } as const;
+
+/** What the body of `fileText` is: the assertion's `file` claim. */
+export interface FileToRead {
+  name: string;
+  mimeType: string;
+  /** Who it is read for: one file at a time per person. */
+  person: string;
+}
 
 /** Command of a builtin server launch: `{ cmd: BUILTIN_SERVER_CMD, args: [<name>] }`. */
 export const BUILTIN_SERVER_CMD = "xyne-mcp-server";

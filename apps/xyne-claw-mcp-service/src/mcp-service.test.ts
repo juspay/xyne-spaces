@@ -579,3 +579,34 @@ describe("AssertionVerifier", () => {
     expect(callerKeysFromEnv({ CLAW_DATA_PLANE_PUBLIC_KEYS: keys, MCP_ALLOWED_CALLERS: "someone-else" }).size).toBe(0);
   });
 });
+
+describe("a run's file as text", () => {
+  const ABOUT = { name: "Q3 plan.csv", mimeType: "text/csv", person: "user-1" };
+  const read = async (bytes: string, claims: Record<string, unknown> = {}, key = ENC_PRIVATE_PEM, caller?: { iss: string; kid: string }) => {
+    const header = assertion({ htu: MCP_SERVICE_PATHS.fileText, bh: bodyHash(bytes), file: ABOUT, ...claims }, key, caller);
+    return rawPostJson(MCP_SERVICE_PATHS.fileText, bytes, { [SERVICE_ASSERTION_HEADER]: header, "content-type": "application/octet-stream" });
+  };
+
+  it("gives a file's text under the name the data plane saves it by", async () => {
+    expect(await read("a,b\n1,2")).toEqual({ status: 200, json: { ok: true, result: { files: [{ name: "Q3_plan.csv", text: "a,b\n1,2" }] } } });
+  });
+
+  it("says in the text when a document can't be read", async () => {
+    const { json } = await read("not a pdf", { file: { ...ABOUT, name: "plan.pdf", mimeType: "application/pdf" } });
+    const files = (json["result"] as { files: Array<{ name: string; text: string }> }).files;
+    expect(files).toEqual([{ name: "plan.pdf.md", text: expect.stringContaining("Failed to extract PDF text") }]);
+  });
+
+  it("reads only the bytes and the name that were signed for", async () => {
+    expect((await read("other bytes", { bh: bodyHash("a,b") })).status).toBe(401);
+    expect((await read("a,b", { file: undefined })).status).toBe(400);
+    expect((await read("a,b", { htu: MCP_SERVICE_PATHS.dispatch })).status).toBe(401);
+    expect((await read("a,b", {}, PRIVATE_PEM, { iss: "xyne-claw-auth", kid: "claw-1" })).status).toBe(401);
+  });
+
+  it("takes a signed file once", async () => {
+    const claims = { jti: randomUUID() };
+    expect((await read("a", claims)).status).toBe(200);
+    expect((await read("a", claims)).status).toBe(401);
+  });
+});

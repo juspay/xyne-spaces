@@ -32,7 +32,7 @@ import { collectRefMarkers, isRefsOnly, isTextId, isTextMarker, parseTextMarker,
 import { configTexts } from "xyne-claw-shared/agent-config-texts";
 import { CardClick, DeviceSignature, INTAKE_KEY_CHANGED, TASK_SEAL_REFUSED, TransitKey, type RunClient, type SealedTask } from "./transit.js";
 import { createLogger } from "../logger.js";
-import type { RunFile } from "./run-files.js";
+import type { RunFile } from "xyne-claw-shared/attachments";
 import { errMsg } from "./errors.js";
 import type { PasskeyProof } from "./passkey-proof.js";
 import { serviceAuthHeaders } from "./service-assertion.js";

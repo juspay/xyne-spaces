@@ -86,6 +86,8 @@ export function callerKeysFromEnv(env: NodeJS.ProcessEnv = process.env): Map<str
 export interface CheckedAssertion {
   caller: string;
   bodyHash: unknown;
+  /** What the body is, for a file to read (protocol.ts FileToRead). */
+  file: unknown;
   jti: string;
   exp: number;
 }
@@ -137,7 +139,7 @@ export class AssertionVerifier {
     }
     const jti = payload["jti"];
     if (typeof jti !== "string" || !jti) return "malformed";
-    return { caller: iss, bodyHash: payload["bh"], jti, exp };
+    return { caller: iss, bodyHash: payload["bh"], file: payload["file"], jti, exp };
   }
 
   /** Takes a checked assertion for its body, once. Null when it is taken. */

@@ -38,6 +38,8 @@ import { WEBFETCH_SERVER_TYPE } from "xyne-claw-shared/mcp/webfetch-tools";
 import { buildUpstreamBitbucketCitation } from "xyne-claw-mcp-common/connector-tools/bitbucket";
 import { buildUpstreamGrafanaCitation, inlineCitationToken } from "xyne-claw-mcp-common/connector-tools/grafana";
 import { isGrafanaFamilyType } from "xyne-claw-shared/mcp/connector-tools/index";
+import { convertAttachments, fileNameFor, withinLimits } from "xyne-claw-shared/attachments";
+import { inMemory } from "xyne-claw-shared/mcp/spaces-tools/attachment-text";
 import { withReaderCall } from "xyne-claw-shared/reader";
 import { parseLane } from "xyne-claw-shared/mcp/spaces-transit-lane";
 import {
@@ -47,6 +49,7 @@ import {
   type DispatchFlags,
   type LaunchSpec,
   type EvictRequest,
+  type FileToRead,
   type RestartRequest,
   type ServiceResponse,
   type SessionTarget,
@@ -124,7 +127,7 @@ function launchFingerprint(launch: LaunchSpec): string {
 
 /** The routes each caller may use. */
 const CALLER_ROUTES: Record<string, ReadonlySet<string>> = {
-  [DATA_PLANE]: new Set([MCP_SERVICE_PATHS.dispatch, MCP_SERVICE_PATHS.evict, MCP_SERVICE_PATHS.restart]),
+  [DATA_PLANE]: new Set([MCP_SERVICE_PATHS.dispatch, MCP_SERVICE_PATHS.fileText, MCP_SERVICE_PATHS.evict, MCP_SERVICE_PATHS.restart]),
 };
 
 function parseFlags(v: unknown): DispatchFlags | null {
@@ -246,6 +249,20 @@ async function launchRefused(res: Response, req: Request, target: SessionTarget,
 const closeSessions = (message: CloseMessage): Promise<number> =>
   "evict" in message ? poolEvict(message.evict) : poolRestart(message.restart.serverType);
 
+/** Aborted when the caller ends the connection: it waits for nothing any more, so its call ends too. */
+function leaving(req: Request, res: Response): AbortSignal {
+  const gone = new AbortController();
+  const leave = () => void (res.writableEnded || gone.abort());
+  res.on("close", leave);
+  // It may have left already, while the assertion was checked.
+  if (req.socket.destroyed) leave();
+  return gone.signal;
+}
+
+/** The largest file read for a run. */
+const MAX_FILE = "50mb";
+const rawFile = express.raw({ type: () => true, limit: MAX_FILE });
+
 export function createMcpServiceApp(
   verifier: AssertionVerifier,
   policy: LaunchPolicy = policyFromEnv(),
@@ -279,6 +296,7 @@ export function createMcpServiceApp(
     (req as RawRequest).assertion = assertion;
     next();
   });
+  app.post(MCP_SERVICE_PATHS.fileText, (req: Request, res: Response, next: NextFunction) => void readRunFile(req, res).catch(next));
   app.use(express.raw({ type: () => true, limit: process.env["MCP_SERVICE_BODY_LIMIT"] ?? "25mb" }));
   app.use((req: Request, res: Response, next: NextFunction) => {
     const { assertion } = req as RawRequest;
@@ -293,6 +311,37 @@ export function createMcpServiceApp(
       next();
     }).catch(next);
   });
+
+  /**
+   * A file a run was given, as its text files. The body is the file; what it is and who it is for
+   * are in the assertion. It is read in a process of its own, and a file that can't be read is a text
+   * that says so.
+   */
+  async function readRunFile(req: Request, res: Response): Promise<void> {
+    const { assertion } = req as RawRequest;
+    const file = assertion?.file;
+    if (!assertion || !isRecord(file) || typeof file["name"] !== "string" || typeof file["mimeType"] !== "string" || typeof file["person"] !== "string") {
+      return send(res.set("connection", "close"), 400, { ok: false, code: "bad-request", error: "the assertion must say what the file is" });
+    }
+    const { name: fileName, mimeType, person } = file as unknown as FileToRead;
+    const signal = leaving(req, res);
+    let release: () => void;
+    try {
+      release = await inMemory.take(person, signal);
+    } catch (err) {
+      return send(res.set("connection", "close"), 429, { ok: false, code: "unavailable", error: errMsg(err) });
+    }
+    try {
+      await new Promise<void>((resolve, reject) => rawFile(req, res, (err?: unknown) => (err ? reject(err as Error) : resolve())));
+      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const error = await verifier.take(assertion, body);
+      if (error) return refuse(req, res, error);
+      const read = await withReaderCall({ person, signal }, () => convertAttachments([{ fileName, mimeType, data: body.toString("base64") }], () => {}));
+      send(res, 200, { ok: true, result: { files: withinLimits(read.derivedContextFiles.map((f) => ({ name: fileNameFor(f.path), text: f.content }))) } });
+    } finally {
+      release();
+    }
+  }
 
   // A call or listing: the launch is built here from the connector and its credentials (opened
   // by the data plane, or issued by claw-auth); a call's result is shaped by the dispatch's flags.
@@ -324,17 +373,12 @@ export function createMcpServiceApp(
       return send(res, 400, { ok: false, code: "bad-request", error: "spaces is only for the data plane's Spaces calls" });
     }
     const args = (rawArgs as Record<string, unknown> | undefined) ?? {};
-    // A caller that ends the connection waits for nothing any more: its call ends too.
-    const gone = new AbortController();
-    const leave = () => void (res.writableEnded || gone.abort());
-    res.on("close", leave);
-    // It may have left while the assertion was checked.
-    if (req.socket.destroyed) leave();
+    const gone = leaving(req, res);
     if (connector.serverType === WEBFETCH_SERVER_TYPE) {
       if (action === "list") return send(res, 200, { ok: true, result: { tools: listWebfetchTools() } });
       if (caller !== DATA_PLANE) return send(res, 403, { ok: false, code: "unauthorized", error: "webfetch runs only for the data plane" });
       try {
-        const result = await callWebfetchTool(tool, args, gone.signal);
+        const result = await callWebfetchTool(tool, args, gone);
         send(res, 200, { ok: true, result: shapeCallResult(result, { tool, serverType: WEBFETCH_SERVER_TYPE, forwardFiles: false }, () => {}) });
       } catch {
         // The error can name the URL: only that it failed.
@@ -369,7 +413,7 @@ export function createMcpServiceApp(
       const spaces = parseSpaces(body["spaces"]);
       if (!spaces) return send(res, 400, { ok: false, code: "bad-request", error: "invalid spaces call record" });
       try {
-        const round = await withReaderCall({ person: personOf(session.key), signal: gone.signal }, () => callSpacesTool(serverType, launch, tool, args, meta, spaces));
+        const round = await withReaderCall({ person: personOf(session.key), signal: gone }, () => callSpacesTool(serverType, launch, tool, args, meta, spaces));
         const reply: SpacesDispatchReply =
           "needs" in round
             ? { ok: true, needs: round.needs }
@@ -392,7 +436,7 @@ export function createMcpServiceApp(
     if (await launchRefused(res, req, target, policy, check, hide)) return;
     if (action === "list") {
       try {
-        send(res, 200, { ok: true, result: { tools: await poolListTools(target, caller, gone.signal) } });
+        send(res, 200, { ok: true, result: { tools: await poolListTools(target, caller, gone) } });
       } catch (err) {
         handleError(res, err, `list ${target.serverType}`, hide);
       }
@@ -400,7 +444,7 @@ export function createMcpServiceApp(
     }
     const call = async () =>
       shapeCallResult(
-        await poolCallTool(target, caller, tool, args, meta, gone.signal),
+        await poolCallTool(target, caller, tool, args, meta, gone),
         { tool, serverType: target.serverType, forwardFiles: flags.forwardFiles === true },
         (names) => log.warn(`[mcp-service] dropped ${names.length} binary file(s) from ${target.serverType}/${tool}: forwardFiles is off`),
       );

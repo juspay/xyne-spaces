@@ -17,7 +17,7 @@ export type AttachmentSource = { url: string } | { data: string };
 
 const log = createLogger("spaces-attachment");
 /** Whole files are in this process's memory, so few at once, and one per person. */
-const inMemory = new Places({ what: "files", atOnce: 2, waitMs: 30_000 });
+export const inMemory = new Places({ what: "files", atOnce: 2, waitMs: 30_000 });
 
 /** `raw`, when it is on a storage host. The errors name the host, never the link: whoever has the link can read the file. */
 function storageUrl(raw: string): string {
