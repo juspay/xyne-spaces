@@ -46,7 +46,7 @@ import { dispatchLocalHarnessRun, pinnedModelForProvider, resolveLocalHarnessTar
 import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/mcp/mention-transform";
 import { type RunDispatchResult } from "../lib/dispatch-run.js";
 import { startRun, type StartRunResult } from "../lib/start-run.js";
-import { sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
+import { ANSWER_NOT_SEALED, sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
 import { dataPlaneRunFor, hasPasskey, heldOwnerOfRun, runInputMarkers, sealHeld, signedCommand, type SignedCommand } from "../lib/data-plane.js";
 import { rememberRunClawUserToken, takeEventClawUserToken } from "../lib/spaces-request-auth.js";
 import { keepApprovalRetry, RUN_APPROVAL_REQUIRED, runApprovalNotice, type ApprovalRetry } from "../lib/approval-retry.js";
@@ -94,6 +94,7 @@ import {
 } from "../queue/run-recovery-worker.js";
 import { appendCitations, buildThreadCitationMeta } from "../lib/citations.js";
 import { cleanSpacesAnswer, friendlyRunError, stripWorkingNote } from "../lib/answer-cleanup.js";
+import { widgetErrorContent } from "../lib/chat-run-record.js";
 import { runErrorClass } from "../lib/run-error-class.js";
 import { htmlToPlainText } from "../lib/html-to-text.js";
 import {
@@ -3468,7 +3469,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       includeCitations,
       ...(ctx?.channelId ? { defaultChannelId: ctx.channelId } : {}),
     }, llmCitations)
-    : payload.result ?? "";
+    : payload.error === ANSWER_NOT_SEALED ? ANSWER_NOT_SEALED : payload.result ?? "";
 
   if (ctx?.replyPrefix && resultWithCitations.trim()) {
     // {provider}/{model} resolve from the RESULT, not from dispatch: a run that
@@ -4137,7 +4138,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
           ? refused
         : isQuota
           ? "I couldn't respond — the provider configured for this agent is out of quota / rate-limited right now. Please retry shortly, or switch the agent's provider in its settings."
-          : "I couldn't complete this request due to an internal error. Please try again.";
+          : widgetErrorContent(rawErr, "I couldn't complete this request due to an internal error. Please try again.");
       await postAgentMessage(
         ctx.bot,
         {

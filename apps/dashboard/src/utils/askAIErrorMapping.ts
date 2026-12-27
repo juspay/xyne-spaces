@@ -140,6 +140,15 @@ const ERROR_CLASS_MAPPINGS: ErrorClassMapping[] = [
     retryable: false,
   },
   {
+    // xyne-claw-shared text-refs.ts ANSWER_NOT_SEALED: the run did its work, so it isn't offered again.
+    keywords: ['my answer could not be sent'],
+    code: 'ANSWER_NOT_SENT',
+    title: 'The answer could not be sent',
+    message:
+      "I finished this, but my answer could not be sent. I won't run it again, so nothing is done twice.",
+    retryable: false,
+  },
+  {
     keywords: ['contextexceedederror', 'contextwindowexceedederror'],
     code: 'CONTEXT_LIMIT_EXCEEDED',
     title: 'Context too large',

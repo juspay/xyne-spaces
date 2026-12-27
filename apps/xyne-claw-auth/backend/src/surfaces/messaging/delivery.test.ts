@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { ANSWER_NOT_SEALED } from "xyne-claw-shared/text-refs";
 
 vi.mock("../../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
 vi.mock("./commands.js", () => ({ forgetActiveRun: vi.fn() }));
@@ -24,6 +25,12 @@ describe("sendOutbound", () => {
     const p = plugin();
     await sendOutbound(p, {}, { kind: "result", chatId: "919", status: "completed", result: "**3** PRs failing [clf-toolu_01x#2]." });
     expect((p as unknown as { sendText: ReturnType<typeof vi.fn> }).sendText.mock.calls[0]?.[2]).toBe("*3* PRs failing.");
+  });
+
+  it("says that the answer of a finished run could not be sent, and asks to try again for any other failure", async () => {
+    const p = plugin();
+    for (const result of [ANSWER_NOT_SEALED, "boom"]) await sendOutbound(p, {}, { kind: "result", chatId: "919", status: "failed", result });
+    expect((p as unknown as { sendText: ReturnType<typeof vi.fn> }).sendText.mock.calls.map((c) => c[2])).toEqual([ANSWER_NOT_SEALED, "The agent couldn't complete this request. Please try again."]);
   });
 
   it("falls back to the template when the reply window is closed", async () => {

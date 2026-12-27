@@ -235,8 +235,8 @@ import { ingestAttachments } from "../attachment-ingest.js";
 import { metric } from "../metrics.js";
 import { decidePlanTracking, isShortFollowUp, previousAgentReply } from "../plan-gate.js";
 import { producedNothingVisible, runWithProviderFallback } from "../provider-fallback.js";
-import { ANSWER_NOT_KEPT, FILES_ONLY_ANSWER } from "xyne-claw-shared/text-refs";
-import { ANSWER_NOT_SEALED, recordedAnswer, sealedAnswer } from "../result-record.js";
+import { ANSWER_NOT_KEPT, ANSWER_NOT_SEALED, FILES_ONLY_ANSWER } from "xyne-claw-shared/text-refs";
+import { recordedAnswer, sealedAnswer } from "../result-record.js";
 import { isDraining } from "../drain.js";
 import {
   buildDesignSystemPromptInjection,

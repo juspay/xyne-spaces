@@ -13,6 +13,7 @@ import type { Redis } from "ioredis";
 import { redisService } from "../../redis.js";
 import { createLogger } from "../../logger.js";
 import { errKind, errMsg } from "../../lib/errors.js";
+import { ANSWER_NOT_SEALED } from "xyne-claw-shared/text-refs";
 import { DONE_REACTION, EMPTY_RESULT_TEXT, ERROR_REACTION, FAILURE_TEXT, OUTBOX_TTL_S, REDIS_PREFIX, TYPING_COUNT_TTL_S } from "./const.js";
 import { forgetActiveRun } from "./commands.js";
 import { mapSentMessage } from "./threads/registry.js";
@@ -354,7 +355,7 @@ async function sendItem(
       // Files with no words are still an answer — saying "I didn't come back
       // with anything" over the top of them would be wrong.
       const silentWithFiles = completed && !item.result.trim() && !!item.attachments?.length;
-      const body = completed ? item.result.trim() || EMPTY_RESULT_TEXT : FAILURE_TEXT;
+      const body = completed ? item.result.trim() || EMPTY_RESULT_TEXT : item.result === ANSWER_NOT_SEALED ? ANSWER_NOT_SEALED : FAILURE_TEXT;
       // Citation markup goes first, so it is neither counted nor sent.
       const clean = stripCitationMarkup(body);
       const reply = completed ? await shapeLongAnswer(plugin, clean) : null;

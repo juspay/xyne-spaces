@@ -16,7 +16,7 @@
 import type { Request } from "express";
 import { z } from "zod";
 import { chatCommand } from "xyne-claw-shared/task-command-names";
-import { ANSWER_NOT_KEPT, FILES_ONLY_ANSWER } from "xyne-claw-shared/text-refs";
+import { ANSWER_NOT_KEPT, ANSWER_NOT_SEALED, FILES_ONLY_ANSWER } from "xyne-claw-shared/text-refs";
 
 const TRANSIT_KEY_HEADER = "x-claw-transit-key";
 /**
@@ -113,8 +113,9 @@ export const PLATFORM_TEXT = Object.freeze({
   delegationCancelled: "Delegation cancelled.",
   runFailed: "This run failed. Please try again.",
   briefTask: "Generate my daily brief for today.",
-  // The runtime's own two answers in place of a text it couldn't seal or open.
+  // The runtime's own answers in place of a text it couldn't seal or open.
   answerNotKept: ANSWER_NOT_KEPT,
+  answerNotSealed: ANSWER_NOT_SEALED,
   filesOnly: FILES_ONLY_ANSWER,
   /** The result a sweep gives a tool call whose end event never came (repositories/agentRunRepository.ts finalize). */
   toolEndDropped: "(no result — tool end event was not received)",

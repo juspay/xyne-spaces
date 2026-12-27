@@ -20,8 +20,8 @@ vi.mock("../src/custom-tools.js", async (original) => {
 
 const { SERVER } = await import("../src/config.js");
 const { executeRunFromPayload } = await import("../src/run-execution.js");
-const { ANSWER_NOT_KEPT, FILES_ONLY_ANSWER } = await import("xyne-claw-shared/text-refs");
-const { ANSWER_NOT_SEALED, recordedAnswer } = await import("../src/result-record.js");
+const { ANSWER_NOT_KEPT, ANSWER_NOT_SEALED, FILES_ONLY_ANSWER } = await import("xyne-claw-shared/text-refs");
+const { recordedAnswer } = await import("../src/result-record.js");
 
 const reply = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status });
 const ref = (n: number) => `⟦ref:r_${String(n).padStart(24, "0")}⟧`;

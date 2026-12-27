@@ -4,9 +4,6 @@ import { createLogger } from "./logger.js";
 
 const log = createLogger("result-record");
 
-/** How a run ends whose answer can't be sealed; claw-auth doesn't start one again that says so (run-recovery-worker.ts isNonRetryableFailure). */
-export const ANSWER_NOT_SEALED = "I finished this, but my answer could not be sent; refusing to run again so nothing is done twice.";
-
 /** Split by it, a text's odd pieces are its markers. */
 const MARKERS = /(⟦(?:ref:r_[0-9a-f]{24}|text:t_[0-9a-f]{24}(?:@\d+)?)⟧)/;
 

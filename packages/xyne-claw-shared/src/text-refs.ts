@@ -100,6 +100,9 @@ export const TWIN_TEXTS_CONVERSATION = "twin-memory";
 export const ANSWER_NOT_KEPT =
   "I finished this, but my answer was lost before I could send it. What I did is done, so please ask me for the result instead of sending the request again.";
 
+/** How a run ends whose answer can't be sealed, as its error and as what the person reads. The run isn't started again. */
+export const ANSWER_NOT_SEALED = "I finished this, but my answer could not be sent. I won't run it again, so nothing is done twice.";
+
 /** The answer of a run that only delivered files, when its own words can't be sealed. */
 export const FILES_ONLY_ANSWER = "Here you go.";
 
