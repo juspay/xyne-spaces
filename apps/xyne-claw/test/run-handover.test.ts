@@ -30,7 +30,7 @@ vi.mock("../src/routes/run.js", () => ({
   processTask: m.processTask,
   sendCallback: m.sendCallback,
 }));
-vi.mock("../src/drain.js", () => ({ isDraining: () => m.draining }));
+vi.mock("../src/drain.js", () => ({ isDraining: () => m.draining, isDrainOver: () => false, holdDrain: (work: () => unknown) => work() }));
 vi.mock("../src/storage.js", () => ({ gcsDownloadResultMarker: vi.fn(async () => null) }));
 vi.mock("../src/run-ownership.js", () => ({
   claimOwnership: async () => true, createOwnerToken: () => "pod:1", currentOwnerPod: async () => null, fenceSession: vi.fn(),

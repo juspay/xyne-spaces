@@ -20,6 +20,16 @@ export async function raceRunDeadline<T>(run: Promise<T>, ms: number): Promise<T
   }
 }
 
+const NEVER_CONNECTED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"]);
+
+/** Whether a fetch failed before it had a connection: the other side saw nothing of the request. */
+export function neverConnected(err: unknown): boolean {
+  const cause = (err as { cause?: { errors?: unknown[] } } | undefined)?.cause;
+  // A name with several addresses fails with one error for each.
+  const errors = (cause?.errors?.length ? cause.errors : [cause]) as Array<{ code?: string; syscall?: string } | undefined>;
+  return errors.every((e) => e?.syscall === "connect" || NEVER_CONNECTED.has(e?.code ?? ""));
+}
+
 export function describeFetchError(err: unknown): string {
   if (!(err instanceof Error)) return String(err);
   const cause = (err as { cause?: unknown }).cause;

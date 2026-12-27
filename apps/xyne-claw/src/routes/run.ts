@@ -54,7 +54,7 @@ import { parseReplyFormat,
 import { SessionLockedError } from "../session-lock.js";
 import { runDelegation } from "../subagent-followup.js";
 import { matchesDirectPick } from "../tool-resolution.js";
-import { describeFetchError } from "../run-deadline.js";
+import { describeFetchError, neverConnected } from "../run-deadline.js";
 import { SandboxUnavailableError } from "../sandbox-unavailable.js";
 import { isSafeId } from "../safe-id.js";
 import { TurnParts } from "../turn-parts.js";
@@ -236,7 +236,7 @@ import { ingestAttachments } from "../attachment-ingest.js";
 import { metric } from "../metrics.js";
 import { decidePlanTracking, isShortFollowUp, previousAgentReply } from "../plan-gate.js";
 import { producedNothingVisible, runWithProviderFallback } from "../provider-fallback.js";
-import { isDraining } from "../drain.js";
+import { holdDrain, isDrainOver, isDraining } from "../drain.js";
 import {
   buildDesignSystemPromptInjection,
   expandedCommandTask,
@@ -301,6 +301,8 @@ export interface ActiveRunControl {
   drainCancelled?: boolean;
   /** This pod gave the run up (lost ownership, or its time limit): someone else answers for it. */
   abandoned?: boolean;
+  /** Its completed result is in the result marker: the run is not reported as timed out any more. */
+  resultSaved?: boolean;
 }
 
 const activeRuns = new Map<string, ActiveRunControl>();
@@ -4616,7 +4618,7 @@ async function processBoundTask(
     // idempotencyKey (recovery rootSessionId) when present, else this run's
     // sessionId (= rootSessionId for the original dispatch). Best-effort: a
     // failed marker write just means a re-dispatch would re-run (current behavior).
-    await gcsUploadResultMarker(
+    const resultSaved = await gcsUploadResultMarker(
       idempotencyKey ?? sessionId,
       Buffer.from(
         JSON.stringify({
@@ -4633,7 +4635,9 @@ async function processBoundTask(
         }),
         "utf8",
       ),
-    ).catch(() => {});
+    ).catch(() => false);
+    const savedRun = activeRuns.get(sessionId);
+    if (savedRun) savedRun.resultSaved = resultSaved;
 
     // If the run delivered nothing user-visible AND we fell back between
     // providers, the blank is a provider failure (429/quota, a transient
@@ -4699,7 +4703,7 @@ async function processBoundTask(
     clog.info(
       `[follow-ups] callback sessionId=${sessionId} pendingQuestions=${pendingQuestions.length} followUpCount=${pendingQuestions.find((question) => question.purpose === "follow_up_suggestions")?.options?.length ?? 0}`,
     );
-    await sendCallback(callbackUrl, sessionToken, {
+    const answered = await sendCallback(callbackUrl, sessionToken, {
       sessionId,
       userId,
       conversationId: conversationId ?? null,
@@ -4782,9 +4786,10 @@ async function processBoundTask(
       provider: completedProvider,
       model: completedModel,
     });
-    if (followUpOutcome === "parallel_pending" && followUpPromise && lateFollowUpDeliveryUrl) {
-      // Attached only after the main result callback above has been sent, so
-      // claw-auth always sees the answer before its follow-up suggestions.
+    // Not for an answer that wasn't taken, or that a stop replaced.
+    if (answered && activeRuns.get(sessionId)?.userCancelled !== true && followUpOutcome === "parallel_pending" && followUpPromise && lateFollowUpDeliveryUrl) {
+      // Attached only after the main result callback above, so that claw-auth has the answer first
+      // (over a broken SSE stream the answer's own callback may still be on its way).
       const lateCallbackUrl = lateFollowUpDeliveryUrl;
       void followUpPromise
         .then(async ({ generation, completedAt }) => {
@@ -5292,16 +5297,28 @@ function buildLateFollowUpCallbackUrl(callbackUrl: string): string | undefined {
   }
 }
 
-/** How long a result is offered again while claw-auth can't check who is calling, and how often. */
-const CALLBACK_UNAVAILABLE_WAIT_MS = 5 * 60_000;
+/**
+ * How long a result is offered again while claw-auth can't be reached or can't check who is calling, and how often.
+ * With the last tries it stays under 5 minutes from the result marker, which is written just before: claw-auth
+ * delivers the marker's text itself once that is 6 minutes old, and this copy, with cards and files, has to come first.
+ */
+const CALLBACK_UNAVAILABLE_WAIT_MS = 4 * 60_000;
 const CALLBACK_UNAVAILABLE_GAP_MS = 5_000;
 
-/** claw-auth's 503 from its auth gates (middleware/require-auth.ts): nothing of the call was done. */
+/**
+ * A 503 for a call nothing was done of: from claw-auth's auth gates (middleware/require-auth.ts), or
+ * from the mesh's proxy (Envoy) when it has no connection to claw-auth.
+ */
 function refusedBeforeWork(status: number, body: string): boolean {
-  return status === 503 && /service authentication unavailable|authentication service unavailable/i.test(body);
+  return status === 503 && /service authentication unavailable|authentication service unavailable|no healthy upstream|reset reason: (?:(?:local |remote )?connection failure|connection timeout)/i.test(body);
 }
 
-export async function sendCallback(
+/** Counted by a shutdown's drain, also when the run is no longer active. */
+export function sendCallback(...args: Parameters<typeof offerResult>): Promise<boolean> {
+  return holdDrain(() => offerResult(...args));
+}
+
+async function offerResult(
   callbackUrl: ProgressDest,
   sessionToken: string,
   payload: Record<string, unknown>,
@@ -5350,9 +5367,10 @@ export async function sendCallback(
   const active = activeRuns.get(sid);
   const abandonedBefore = active?.abandoned === true;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    let notLookedAt = false;
     // Waiting can outlast this pod's hold on the run, or the run's time limit: the new owner, or
-    // the time limit's own notice, is then the answer.
-    if (isFencedSession(fencedSid) || (active?.abandoned === true && !abandonedBefore)) {
+    // the time limit's own notice, is then the answer. No such notice comes for a saved result.
+    if (isFencedSession(fencedSid) || (active?.abandoned === true && !abandonedBefore && !active.resultSaved)) {
       clog.warn(`[run] no longer offering the result: this pod gave the run up session=${sid}`);
       metric.count("run_stale_result_suppressed", { session: sid });
       return false;
@@ -5385,17 +5403,8 @@ export async function sendCallback(
       clog.error(
         `[run] Callback ${res.status} from ${url} (session=${sid}, attempt=${attempt}, bytes=${body.length}, retryable=${retryable}): ${text.slice(0, 300)}`,
       );
-      if (refusedBeforeWork(res.status, text) && Date.now() < unavailableUntil) {
-        attempt--; // not one of the attempts: the result was never looked at
-        await new Promise((resolve) => setTimeout(resolve, CALLBACK_UNAVAILABLE_GAP_MS));
-        // Stopped by the user meanwhile: the stop is the answer, as when it comes before the result.
-        if (active?.userCancelled === true && payload["status"] === "completed") {
-          const { sessionId, userId, conversationId, agentSlug, fastMode } = payload;
-          body = JSON.stringify({ sessionId, userId, conversationId, agentSlug, fastMode, status: "cancelled" });
-        }
-        continue;
-      }
-      if (!retryable || attempt === maxAttempts) return false;
+      if (!retryable) return false;
+      notLookedAt = refusedBeforeWork(res.status, text);
       lastErr = new Error(`HTTP ${res.status}`);
     } catch (err) {
       lastErr = err;
@@ -5404,8 +5413,20 @@ export async function sendCallback(
       );
       // A target the runtime may not call stays refused; sending the result again won't change it.
       if (err instanceof SafeFetchError) return false;
-      if (attempt === maxAttempts) return false;
+      notLookedAt = neverConnected(err);
     }
+    // Not one of the attempts. Once a shutdown's drain is over, only those are left: the pod has to end in time.
+    if (notLookedAt && Date.now() < unavailableUntil && !isDrainOver()) {
+      attempt--;
+      await new Promise((resolve) => setTimeout(resolve, CALLBACK_UNAVAILABLE_GAP_MS));
+      // Stopped by the user meanwhile: the stop is the answer, as when it comes before the result.
+      if (active?.userCancelled === true && payload["status"] === "completed") {
+        const { sessionId, userId, conversationId, agentSlug, fastMode } = payload;
+        body = JSON.stringify({ sessionId, userId, conversationId, agentSlug, fastMode, status: "cancelled" });
+      }
+      continue;
+    }
+    if (attempt === maxAttempts) return false;
     const wait = backoffsMs[attempt - 1] ?? 3000;
     await new Promise((resolve) => setTimeout(resolve, wait));
   }
