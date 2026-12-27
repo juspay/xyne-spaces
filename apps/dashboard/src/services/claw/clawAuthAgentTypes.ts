@@ -106,6 +106,8 @@ export interface PromptVersion {
   readonly agentId: string;
   readonly version: number;
   readonly systemPrompt: string;
+  /** The stored text shown (`t_…@n`), which a rollback signs for. */
+  readonly textKey?: string;
   readonly note: string | null;
   readonly createdByUserId: string | null;
   readonly createdAt: string;

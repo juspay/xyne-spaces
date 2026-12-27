@@ -83,12 +83,12 @@ export function PromptVersionHistory({
     if (open) void load();
   }, [open, load, activeVersion]);
 
-  const handleActivate = async (version: number) => {
+  const handleActivate = async (row: PromptVersion) => {
     if (readOnly) return;
-    setActivating(version);
+    setActivating(row.version);
     setError(null);
     try {
-      const updated = await activatePromptVersion({ id: agentId, slug: agentSlug }, version);
+      const updated = await activatePromptVersion({ id: agentId, slug: agentSlug }, row);
       await load();
       onActivated?.(updated);
     } catch (err) {
@@ -244,7 +244,7 @@ export function PromptVersionHistory({
                       <button
                         type="button"
                         disabled={activating !== null}
-                        onClick={() => void handleActivate(v.version)}
+                        onClick={() => void handleActivate(v)}
                         className="shrink-0 rounded border border-zinc-700 px-1.5 py-0.5 text-[11px] text-cyan-300 hover:border-cyan-600 hover:bg-cyan-950/30 disabled:opacity-50"
                       >
                         {activating === v.version ? "Activating…" : "Restore"}

@@ -49,7 +49,7 @@ import { frontendConfig } from "./config";
 import { hasAnyMarker, isTextMarker, openSealedTexts, parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
 import { visibleText } from "../../../../../packages/xyne-claw-shared/src/flow/job-approval";
 import { validateDecideQuestions } from "../../../../../packages/xyne-claw-shared/src/tools/xor/questions";
-import { sealAgentConfig, sealAgentSave, type AgentPrompt, type ConfigSealing } from "../../../../../packages/xyne-claw-shared/browser/agent-config";
+import { restoredText, saveAgent, sealAgentConfig, withTextKeys, type AgentPrompt, type ConfigSealing } from "../../../../../packages/xyne-claw-shared/browser/agent-config";
 
 const BACKEND_URL = frontendConfig.spacesAuthBaseUrl;
 const AUTH_API_URL = frontendConfig.clawApiBaseUrl;
@@ -960,21 +960,21 @@ function configSealing(slug: string): ConfigSealing {
   };
 }
 
-/** Saves an agent. With a `systemPrompt`, `loaded` is the agent the page was filled from (sealAgentSave). */
+/** Saves an agent. With a `systemPrompt`, `loaded` is the agent the page was filled from (saveAgent). */
 export async function updateAgent(
   slug: string,
   payload: { slug?: string; enabled?: boolean; name?: string; description?: string; systemPrompt?: string; promptNote?: string; color?: string; modelId?: string; config?: Record<string, unknown>; skills?: string[]; knowledgeBase?: Array<{ collectionId: string; fileId?: string | null }>; kbScope?: "COLLECTIONS" | "USER" },
   loaded?: AgentPrompt,
 ): Promise<Agent> {
-  const body = await sealAgentSave(slug, payload, loaded, () => storedAgent(slug), {
+  return saveAgent(slug, payload, loaded, {
     ...configSealing(slug),
     sealPrompt: (text, slot) => sealedText("agent-prompt", { agentSlug: slug }, text, undefined, slot),
+    read: () => storedAgent(slug),
+    put: async (body) => {
+      const data = await request<{ success: boolean; data: Agent }>(`${AUTH_API_URL}/api/v1/agents/${slug}`, { method: "PUT", body: JSON.stringify(body) });
+      return openStoredTexts(data.data, "agent");
+    },
   });
-  const data = await request<{ success: boolean; data: Agent }>(
-    `${AUTH_API_URL}/api/v1/agents/${slug}`,
-    { method: "PUT", body: JSON.stringify(body) },
-  );
-  return openStoredTexts(data.data, "agent");
 }
 
 /** Starts rewriting the card Spaces routes unprompted questions by; it lands on the agent's config. */
@@ -1004,6 +1004,8 @@ export interface PromptVersion {
   agentId: string;
   version: number;
   systemPrompt: string;
+  /** The stored text shown (`t_…@n`), which a rollback signs for. */
+  textKey?: string;
   note: string | null;
   createdByUserId: string | null;
   createdAt: string;
@@ -1015,16 +1017,16 @@ export async function getPromptVersions(
   const data = await request<{ success: boolean; data: { activeVersion: number | null; versions: PromptVersion[] } }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/prompt-versions`,
   );
-  return openStoredTexts(data.data, "promptVersions");
+  return openStoredTexts({ ...data.data, versions: withTextKeys(data.data.versions) }, "promptVersions");
 }
 
 /** Roll back to / re-activate a specific prompt version. Returns the updated agent. */
-export async function activatePromptVersion({ id: agentId, slug }: Pick<Agent, "id" | "slug">, version: number): Promise<Agent> {
-  // The data plane activates it on this device's text-activate signature over the prompt's text, in this agent's slot.
-  const id = parseTextMarker((await storedAgent(slug)).systemPrompt)?.id;
-  const deviceSignature = id ? await signForOrg((org) => textActivateSignature(org, { id, kind: "agent-prompt", slot: textSlot.agentPrompt(agentId) }, version, "activate")) : undefined;
+export async function activatePromptVersion({ id: agentId, slug }: Pick<Agent, "id" | "slug">, row: PromptVersion): Promise<Agent> {
+  // The data plane activates it on this device's text-activate signature over the text the row shows, in this agent's slot.
+  const text = restoredText(row);
+  const deviceSignature = text ? await signForOrg((org) => textActivateSignature(org, { id: text.id, kind: "agent-prompt", slot: textSlot.agentPrompt(agentId) }, text.version, "activate")) : undefined;
   const data = await request<{ success: boolean; data: Agent }>(
-    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/prompt-versions/${version}/activate`,
+    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/prompt-versions/${row.version}/activate`,
     { method: "POST", body: JSON.stringify({ deviceSignature }) },
   );
   return openStoredTexts(data.data, "agent");
@@ -8912,10 +8914,8 @@ export async function listLoopCommandVersions(id: string): Promise<LoopCommandVe
   return data.data;
 }
 
-export async function rollbackLoopCommand(id: string, version: number): Promise<LoopCommandRow> {
-  // Each text the snapshot pins (`⟦text:t_…@n⟧`) becomes active on this device's text-activate signature.
-  const versions = await listLoopCommandVersions(id);
-  const snapshot = versions.find((v) => v.version === version)?.snapshot ?? {};
+export async function rollbackLoopCommand(id: string, { version, snapshot }: LoopCommandVersionInfo): Promise<LoopCommandRow> {
+  // Each text the listed version pins (`⟦text:t_…@n⟧`) becomes active on this device's text-activate signature.
   const deviceSignatures: Record<string, string> = {};
   for (const [marker, part] of [[snapshot.instruction, "instruction"], [snapshot.judgeQuestion, "judge"]] as const) {
     const ref = parseTextMarker(marker);

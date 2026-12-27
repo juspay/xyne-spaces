@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfigEntryIdError, configTexts, emptyConfigTexts, isConfigTextKey, outputTemplateFor } from "../src/agent-config-texts";
-import { CONFIG_CHANGED, configWithSubagent, loadedAfterSave, rememberConfigs, sealAgentConfig, sealAgentSave } from "./agent-config";
+import { CONFIG_CHANGED, configWithSubagent, loadedAfterSave, rememberConfigs, restoredText, saveAgent, sealAgentConfig, sealAgentSave, withTextKeys } from "./agent-config";
 import type { NamedText } from "./device";
 
 const id = (c: string) => `t_${c.repeat(24)}`;
@@ -197,6 +197,47 @@ describe("sealAgentSave", () => {
     await expect(saveAgent({ systemPrompt: "Help more.", config: opened(stored) })).rejects.toThrow(CONFIG_CHANGED);
     expect(sealPrompt).not.toHaveBeenCalled();
     nothingSigned();
+  });
+});
+
+describe("saveAgent", () => {
+  const read = async () => ({ id: "agent-1", config: stored });
+  const next = { ...opened(stored), planTracking: false, promptInjections: [{ label: "", content: "Be brief.", enabled: true }] };
+  /** Saves `next`; the reply is what was sent, stored at r2 and opened, with `change` made to it. */
+  const saved = (change: (config: Record<string, unknown>) => Record<string, unknown>) =>
+    saveAgent<{ config: Record<string, unknown> }, { name: string; config: Record<string, unknown> }>("helper", { config: next }, undefined, {
+      ...io,
+      sealPrompt: vi.fn(),
+      read,
+      put: async (body) => {
+        const sent = JSON.parse(JSON.stringify((body as { config: unknown }).config), (_k, v) => (v?.sealed ? v.sealed.replace(/^[^=]*=/, "") : v)) as Record<string, unknown>;
+        return { name: "Now", config: change({ ...opened(sent), revision: "r2" }) };
+      },
+    });
+
+  it("goes on from the reply when it holds the settings sent, its new entries named and its routing card newer", async () => {
+    const { config } = await saved((c) => ({ ...c, proactivity: { generated: { text: "Card." } } }));
+    expect(config).toMatchObject({ revision: "r2", planTracking: false, promptInjections: [{ id: expect.any(String), content: "Be brief." }] });
+  });
+
+  it("keeps what it sent, at its own revision, when the reply holds another setting or text", async () => {
+    for (const other of [{ planTracking: true }, { planModePrompt: "Skip the plan." }, { model: "x" }, { skillTriggers: [] }]) {
+      expect(await saved((c) => ({ ...c, ...other }))).toMatchObject({ name: "Now", config: { ...next, revision: "r1" } });
+    }
+  });
+});
+
+describe("restoring a prompt version", () => {
+  const row = (version: number, at: number) => ({ version, systemPrompt: `⟦text:${id("d")}@${at}⟧` });
+
+  it("signs for the text the row came with, at the row's version", () => {
+    const [shown] = withTextKeys([row(2, 2)]);
+    expect(restoredText({ ...shown!, systemPrompt: "Help." })).toEqual({ id: id("d"), version: 2 });
+    expect(() => restoredText(withTextKeys([row(2, 3)])[0]!)).toThrow(CONFIG_CHANGED);
+  });
+
+  it("takes no key but the row's own", () => {
+    expect(restoredText(withTextKeys([{ version: 2, systemPrompt: "Help.", textKey: `${id("d")}@2` }])[0]!)).toBeUndefined();
   });
 });
 

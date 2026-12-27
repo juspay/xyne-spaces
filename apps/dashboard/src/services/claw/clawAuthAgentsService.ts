@@ -11,9 +11,10 @@ import type {
 } from './clawAuthAgentTypes';
 import { sealedNote } from './clawAdminService';
 import { clawApiRequest, clawRequest, openClawTextIds, openClawTexts } from './clawRequest';
-import { parseTextMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import {
-  sealAgentSave,
+  restoredText,
+  saveAgent,
+  withTextKeys,
   type AgentPrompt,
 } from '../../../../../packages/xyne-claw-shared/browser/agent-config';
 import { textSlot } from '../../../../../packages/xyne-claw-shared/browser/device';
@@ -46,24 +47,26 @@ const storedAgent = (slug: string): Promise<Agent> =>
 /**
  * Patches an agent (`PUT /agents/{slug}`). Send only changed fields. Returns the
  * updated agent. Requires edit permission server-side (throws 403 otherwise). With a
- * `systemPrompt`, `loaded` is the agent the page was filled from (sealAgentSave).
+ * `systemPrompt`, `loaded` is the agent the page was filled from (saveAgent).
  */
 export async function updateClawAgent(
   slug: string,
   payload: UpdateAgentPayload,
   loaded?: AgentPrompt,
 ): Promise<Agent> {
-  const body = await sealAgentSave(slug, payload, loaded, () => storedAgent(slug), {
+  return saveAgent(slug, payload, loaded, {
+    read: () => storedAgent(slug),
+    put: body =>
+      clawApiRequest<Agent>(`/agents/${encodeURIComponent(slug)}`, {
+        texts: 'agent',
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
     open: openClawTextIds,
     seal: (key, text, slot) =>
       sealClawText('agent-setting', { agentSlug: slug, settingKey: key }, text, { slot }),
     sealPrompt: (text, slot) => sealClawText('agent-prompt', { agentSlug: slug }, text, { slot }),
     signDelete: clawTextDelete,
-  });
-  return clawApiRequest<Agent>(`/agents/${encodeURIComponent(slug)}`, {
-    texts: 'agent',
-    method: 'PUT',
-    body: JSON.stringify(body),
   });
 }
 
@@ -216,25 +219,35 @@ export async function rejectCloneRequest(
   });
 }
 
-export function getPromptVersions(
+export async function getPromptVersions(
   slug: string,
 ): Promise<{ activeVersion: number | null; versions: PromptVersion[] }> {
-  return clawApiRequest(`/agents/${encodeURIComponent(slug)}/prompt-versions`);
+  const { activeVersion, versions } = await clawApiRequest<{
+    activeVersion: number | null;
+    versions: PromptVersion[];
+  }>(`/agents/${encodeURIComponent(slug)}/prompt-versions`);
+  return openClawTexts({ activeVersion, versions: withTextKeys(versions) }, 'promptVersions');
 }
 
 export async function activatePromptVersion(
   { id: agentId, slug }: Pick<Agent, 'id' | 'slug'>,
-  version: number,
+  row: PromptVersion,
 ): Promise<Agent> {
-  // The data plane activates it on this device's text-activate signature over the prompt's text, in this agent's slot.
-  const id = parseTextMarker((await storedAgent(slug)).systemPrompt)?.id;
-  const text = { kind: 'agent-prompt', slot: textSlot.agentPrompt(agentId) };
-  const deviceSignature = id
-    ? await clawTextActivateSignature(`${id}@${version}`, text, 'activate')
+  // The data plane activates it on this device's text-activate signature over the text the row shows, in this agent's slot.
+  const text = restoredText(row);
+  const deviceSignature = text
+    ? await clawTextActivateSignature(
+        `${text.id}@${text.version}`,
+        { kind: 'agent-prompt', slot: textSlot.agentPrompt(agentId) },
+        'activate',
+      )
     : undefined;
-  return clawApiRequest(`/agents/${encodeURIComponent(slug)}/prompt-versions/${version}/activate`, {
-    texts: 'agent',
-    method: 'POST',
-    body: JSON.stringify({ deviceSignature }),
-  });
+  return clawApiRequest(
+    `/agents/${encodeURIComponent(slug)}/prompt-versions/${row.version}/activate`,
+    {
+      texts: 'agent',
+      method: 'POST',
+      body: JSON.stringify({ deviceSignature }),
+    },
+  );
 }

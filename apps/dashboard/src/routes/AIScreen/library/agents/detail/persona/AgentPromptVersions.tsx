@@ -92,17 +92,17 @@ export function AgentPromptVersions({
 
   const diffStats = useMemo(() => (diff ? lineDiffStats(diff) : null), [diff]);
 
-  const restore = async (version: number): Promise<void> => {
+  const restore = async (version: PromptVersion): Promise<void> => {
     try {
       const updated = await activate.mutateAsync(version);
       onRestored(updated);
-      toast.success(`Restored v${version}`);
+      toast.success(`Restored v${version.version}`);
     } catch (error) {
       toast.error(clawErrorText(error, 'Could not restore that version'));
     }
   };
 
-  const restoring = activate.isPending ? activate.variables : null;
+  const restoring = activate.isPending ? activate.variables.version : null;
 
   return (
     <DetailSection
@@ -268,7 +268,7 @@ export function AgentPromptVersions({
                         {canRestore && !isActive && (
                           <button
                             type='button'
-                            onClick={() => void restore(entry.version)}
+                            onClick={() => void restore(entry)}
                             disabled={activate.isPending}
                             data-track-category='Claw Agents'
                             data-track-name='Agent detail v2: restore prompt version'

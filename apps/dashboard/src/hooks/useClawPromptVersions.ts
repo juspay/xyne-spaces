@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { activatePromptVersion, getPromptVersions } from '../services/claw/clawAuthAgentsService';
-import type { Agent } from '../services/claw/clawAuthAgentTypes';
+import type { Agent, PromptVersion } from '../services/claw/clawAuthAgentTypes';
 import { clawAgentDetailKey } from './useClawAgentDetail';
 
 /** Query key for an agent's prompt versions — exported so a prompt save can invalidate it. */
@@ -23,7 +23,7 @@ export const useClawPromptVersions = (
     staleTime: 30 * 1000,
   });
   const activate = useMutation({
-    mutationFn: (version: number) => activatePromptVersion(agent, version),
+    mutationFn: (version: PromptVersion) => activatePromptVersion(agent, version),
     onSuccess: updated => {
       queryClient.setQueryData(clawAgentDetailKey(agentSlug), updated);
       void queryClient.invalidateQueries({ queryKey: key });

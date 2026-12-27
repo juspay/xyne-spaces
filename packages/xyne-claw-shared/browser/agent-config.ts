@@ -5,7 +5,7 @@
  * changed is told from the config as this browser loaded it, never from claw-auth's word at the save.
  */
 import { configRevision, configTexts, withEntryIds } from "../src/agent-config-texts";
-import { hasAnyMarker, isTextMarker, parseTextMarker } from "../src/text-refs";
+import { collectTextMarkers, hasAnyMarker, isTextMarker, parseTextMarker } from "../src/text-refs";
 import { assertSealable, canonicalJson, textSlot, type NamedText, type SignedTextDelete } from "./device";
 
 type Json = Record<string, unknown>;
@@ -120,6 +120,41 @@ export async function sealAgentSave<P extends { config?: Json | undefined; syste
   return { ...rest, ...sealed, ...(prompt !== undefined ? { systemPrompt: prompt && (await io.sealPrompt(prompt, textSlot.agentPrompt(loaded!.id))) } : {}) };
 }
 
+/**
+ * Saves an agent: `put` sends the sealed body and gives claw-auth's reply, its texts opened. The
+ * page goes on from the reply's config only when it holds the settings sent; else from the ones it
+ * sent, at the revision they were made on, so that its next save is refused.
+ */
+export async function saveAgent<P extends { config?: Json | undefined; systemPrompt?: string | undefined }, A extends { config: Json }>(
+  slug: string,
+  payload: P,
+  loaded: AgentPrompt | undefined,
+  io: Parameters<typeof sealAgentSave>[4] & { read: Parameters<typeof sealAgentSave>[3]; put: (body: object) => Promise<A> },
+): Promise<A> {
+  // Named here, so that the reply's entries can be told from the ones sent.
+  const config = payload.config && withEntryIds(payload.config, () => crypto.randomUUID());
+  const saved = await io.put(await sealAgentSave(slug, config ? { ...payload, config } : payload, loaded, io.read, io));
+  return config && settings(saved.config) !== settings(config) ? { ...saved, config } : saved;
+}
+
+/** A config's settings to compare: not its revision, nor the routing card claw-auth writes. */
+const settings = (config: Json): string => canonicalJson({ ...config, revision: null, proactivity: { ...(config["proactivity"] as Json | undefined), generated: null } });
+
+/** A row of an agent's prompt history. `textKey` (`t_…@n`): the text it shows, kept beside the opened one. */
+export type PromptVersionRow = { version: number; systemPrompt: string; textKey?: string };
+
+/** The rows as they came, before their texts are opened, each with the key of its own text and no other. */
+export const withTextKeys = <R extends PromptVersionRow>(rows: R[]): R[] =>
+  rows.map(({ textKey: _, ...row }) => ({ ...row, ...(isTextMarker(row.systemPrompt) ? { textKey: collectTextMarkers(row.systemPrompt)[0]! } : {}) }) as R);
+
+/** The text restoring `row` signs for: the one the row shows, at the row's version. None for a row without a stored text. */
+export function restoredText(row: PromptVersionRow): { id: string; version: number } | undefined {
+  if (!row.textKey) return undefined;
+  const text = parseTextMarker(`⟦text:${row.textKey}⟧`);
+  if (text?.version !== row.version) throw new Error(CONFIG_CHANGED);
+  return { id: text.id, version: row.version };
+}
+
 /** What a page goes on from after its save: the agent as `saved`, but the prompt it `loaded` when the saved one isn't the page's `draft`. */
 export function loadedAfterSave<A extends AgentPrompt>(saved: A, loaded: AgentPrompt, draft: string): A {
   if (saved.systemPrompt?.trim() === draft.trim()) return saved;
@@ -133,7 +168,6 @@ export function loadedAfterSave<A extends AgentPrompt>(saved: A, loaded: AgentPr
 export function configWithSubagent(loaded: Json, now: Json, subagent: string): Json {
   const tools = (loaded["tools"] ?? {}) as { subagents?: string[] };
   const expected = { ...loaded, tools: { ...tools, subagents: [...new Set([...(tools.subagents ?? []), subagent])] } };
-  const settings = (config: Json) => canonicalJson({ ...config, revision: null, proactivity: { ...(config["proactivity"] as Json | undefined), generated: null } });
   return settings(expected) === settings(now) ? now : loaded;
 }
 

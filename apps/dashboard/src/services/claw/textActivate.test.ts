@@ -4,19 +4,45 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const sign = vi.hoisted(() => vi.fn(() => Promise.resolve('a.b.c')));
 const api = vi.hoisted(() => vi.fn());
 vi.mock('./clawDevice', () => ({ clawTextActivateSignature: sign }));
-vi.mock('./clawRequest', () => ({ clawApiRequest: api }));
+vi.mock('./clawRequest', () => ({
+  clawApiRequest: api,
+  openClawTexts: (value: unknown) =>
+    Promise.resolve(JSON.parse(JSON.stringify(value).replace(/⟦text:[^⟧]*⟧/g, 'Help.'))),
+}));
 
 import { resolveSkillUpdateRequest } from './clawAdminService';
-import { activatePromptVersion } from './clawAuthAgentsService';
+import { activatePromptVersion, getPromptVersions } from './clawAuthAgentsService';
+import type { PromptVersion } from './clawAuthAgentTypes';
 
 const id = `t_${'a'.repeat(24)}`;
 beforeEach(() => vi.clearAllMocks());
 
-it("signs a rollback for the agent's own prompt", async () => {
-  api.mockResolvedValue({ id: 'another', systemPrompt: `⟦text:${id}⟧` });
-  await activatePromptVersion({ id: 'a1', slug: 'helper' }, 2);
+const listed = async (at: number): Promise<PromptVersion> => {
+  api.mockResolvedValueOnce({
+    activeVersion: 3,
+    versions: [{ version: 2, systemPrompt: `⟦text:${id}@${at}⟧` }],
+  });
+  return (await getPromptVersions('helper')).versions[0]!;
+};
+
+it('signs a rollback for the text the row shows, without reading the agent again', async () => {
+  const row = await listed(2);
+  expect(row.systemPrompt).toBe('Help.');
+  await activatePromptVersion({ id: 'a1', slug: 'helper' }, row);
   const text = { kind: 'agent-prompt', slot: 'agents/a1/prompt' };
   expect(sign).toHaveBeenCalledWith(`${id}@2`, text, 'activate');
+  expect(api.mock.calls.map(([path]) => path as string)).toEqual([
+    '/agents/helper/prompt-versions',
+    '/agents/helper/prompt-versions/2/activate',
+  ]);
+});
+
+it("signs nothing for a row whose text isn't at the row's version", async () => {
+  const row = await listed(3);
+  await expect(activatePromptVersion({ id: 'a1', slug: 'helper' }, row)).rejects.toThrow(
+    /changed since/,
+  );
+  expect(sign).not.toHaveBeenCalled();
 });
 
 it.each([

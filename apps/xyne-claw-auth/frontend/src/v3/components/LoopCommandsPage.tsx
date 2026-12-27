@@ -143,11 +143,11 @@ export function LoopCommandsPage() {
     if (draft?.id) void listLoopCommandVersions(draft.id).then(setVersions).catch(() => setVersions([]));
   }, [draft?.id]);
 
-  const rollback = async (version: number) => {
+  const rollback = async (version: LoopCommandVersionInfo) => {
     if (!draft?.id || !catalogue) return;
     try {
       const row = await rollbackLoopCommand(draft.id, version);
-      showSnackbar({ variant: "success", title: `Restored v${version} as v${row.version}` });
+      showSnackbar({ variant: "success", title: `Restored v${version.version} as v${row.version}` });
       setDraft(draftFrom(row, catalogue.templates));
       setVersions(await listLoopCommandVersions(row.id));
       await load();
@@ -484,7 +484,7 @@ export function LoopCommandsPage() {
                     {v.current ? (
                       <span className="text-[11px] text-xyne-fg-muted">current</span>
                     ) : (
-                      <Button size="sm" variant="ghost" onClick={() => void rollback(v.version)}>Restore</Button>
+                      <Button size="sm" variant="ghost" onClick={() => void rollback(v)}>Restore</Button>
                     )}
                   </div>
                 ))}
