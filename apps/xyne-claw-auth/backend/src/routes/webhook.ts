@@ -955,6 +955,13 @@ export function isSendersMessage({ eventType, payload }: Pick<WebhookEvent, "eve
     && !(payload as { metadata?: Record<string, unknown> }).metadata?.["resultForwardUrl"];
 }
 
+/**
+ * The Digital Twin doesn't act on a mention for now: its run is the mentioned person's, and the data plane
+ * starts none without their approval (plane/devices.rs check_run_start). False once its owner can give that
+ * once, for all its runs, with their passkey.
+ */
+const TWIN_AWAITS_OWNER_APPROVAL: boolean = true;
+
 async function handleWebhook(req: Request, res: Response, clawUserToken?: string): Promise<void> {
   const traceId = createTraceId();
   const log = createLogger("webhook", traceId);
@@ -1046,6 +1053,11 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
 
   // Acknowledge immediately
   res.json({ success: true });
+
+  if (runAsTwin && TWIN_AWAITS_OWNER_APPROVAL) {
+    log.info("Twin: a mention starts no run until a twin's owner can approve it");
+    return;
+  }
 
   // Spaces sends only a fixed preview ("Sent a message") in cleanContent: the content is sealed. A mention
   // names its message instead, as the data plane's message-bound task does, so every path reads it.
