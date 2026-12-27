@@ -25,9 +25,11 @@
         channel.port1.onmessage = function (message) {
           channel.port1.close();
           document.open();
-          // The file stays in view: a link is followed only within it. Its own click handlers still run.
+          // The file stays in view: a link is followed only within it. Its own click handlers still run,
+          // but a router that skips a prevented click skips these links too.
           window.addEventListener("click", function (event) {
-            var link = event.target instanceof Element && event.target.closest("a, area");
+            var target = event.composedPath()[0]; // Inside a web component too.
+            var link = target instanceof Element && target.closest("a, area");
             // In an SVG, href is an object that holds the address as written.
             var href = link && (link.href.baseVal === undefined ? link.href : link.href.baseVal);
             if (!href || /^\s*javascript:/i.test(href)) return;
