@@ -3,6 +3,8 @@ import { ToolResultError } from "xyne-claw-shared/mcp/shape";
 
 const runApprovedMcpWrite = vi.fn(async (_write: Record<string, unknown>) => ({ result: { content: "created #8" } }));
 
+const applyAgentToolAction = vi.fn();
+
 vi.mock("../db.js", () => ({ prisma: {} }));
 vi.mock("../config.js", () => ({ CONFIG: {} }));
 vi.mock("./credentials-loader.js", () => ({ AMBIENT_USER_CREDENTIAL_SERVER_TYPES: new Set(["xyne-spaces"]) }));
@@ -16,7 +18,7 @@ vi.mock("../routes/mcp.js", () => ({
     ...(a.subagentId ? { subagentId: a.subagentId } : {}),
   }),
 }));
-vi.mock("./agent-tools-apply.js", () => ({ AGENT_TOOL_SLUGS: new Set(), applyAgentToolAction: vi.fn() }));
+vi.mock("./agent-tools-apply.js", () => ({ AGENT_TOOL_SLUGS: new Set(["update-agent"]), applyAgentToolAction }));
 vi.mock("./skill-apply.js", () => ({ isCreateSkillAction: () => false, applyCreateSkill: vi.fn() }));
 vi.mock("./artifact-app-apply.js", () => ({ isArtifactAppAction: () => false, applyArtifactAppAction: vi.fn() }));
 vi.mock("../mcp/runner.js", () => ({ callTool: vi.fn() }));
@@ -49,5 +51,14 @@ describe("executeWriteAction", () => {
     expect(result.error).toBeTruthy();
     expect(result.error).not.toContain("Bad credentials");
     expect(result.error).not.toContain("data plane");
+  });
+
+  it("hands an agent change the approver's signature with what it names, and tells the reason of a refusal", async () => {
+    applyAgentToolAction.mockResolvedValueOnce({ ok: false, error: "Approve it again.", reason: "device-unknown" });
+    const change = { serverType: "agent-tools", tool: "update-agent", params: { slug: "triage" }, userId: "claw-user-1", signature: "s" };
+    const claims = { conversation: "conv-1", agent: "triage" };
+    const result = await executeWriteAction(change, {}, { proof: { deviceSignature: "sig" }, claims });
+    expect(applyAgentToolAction).toHaveBeenCalledWith("update-agent", change.params, "claw-user-1", { ...claims, deviceSignature: "sig" });
+    expect(result).toMatchObject({ ok: false, error: "Approve it again.", reason: "device-unknown" });
   });
 });

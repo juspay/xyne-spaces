@@ -148,6 +148,9 @@ export class BotNotInChannelError extends Error {
   override name = "BotNotInChannelError";
 }
 
+/** A 401. An action of several calls may have done some of them, so it doesn't say nothing happened. */
+const NOT_SIGNED_IN = "The service didn't accept the sign-in for this action, so it wasn't finished.";
+
 /** The service failed or didn't answer. The error can't show that nothing was written, so it never says a retry is safe. */
 const MAYBE_DONE = "The service reported a problem, but this may have gone through. Check before you try again, so it doesn't happen twice.";
 
@@ -164,6 +167,7 @@ export function classifyToolError(err: unknown, ctx: ClassifyToolErrorContext): 
   }
   const raw = errMsg(err);
   const status = extractErrorStatus(err);
+  if (status === 401) return flowActionError("PERMISSION_DENIED", NOT_SIGNED_IN);
   let code: FlowActionErrorCode;
   if (status !== undefined && status !== 0) {
     code = flowActionErrorCodeFromStatus(status);

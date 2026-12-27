@@ -114,13 +114,13 @@ describe("deliverChannelWidget", () => {
 describe("deliverChannelConnectorCards", () => {
   const suggestions = { serverTypes: ["google"] };
 
-  it("sends one Connect button straight to the sign-in for a single connector", async () => {
+  it("offers a dashboard link for a single connector", async () => {
     resolveSuggestedConnectors.mockResolvedValue({ listAll: false, connectors: [{ serverType: "google", name: "Google", description: "Gmail and Calendar", connected: false }] });
     await deliverChannelConnectorCards({ target, userId: "u1", agentSlug: "assistant", suggestions });
-    expect(mintConnectLink).toHaveBeenCalledWith(expect.objectContaining({ userId: "u1", serverType: "google", agentSlug: "assistant", target }));
+    expect(mintConnectLink).toHaveBeenCalledWith(expect.objectContaining({ userId: "u1", serverType: "google", target: { channel: target.channel } }));
     expect(enqueueOutbound.mock.calls[0]?.[1]).toMatchObject({
       kind: "card",
-      card: { kind: "cta", label: "Connect", url: "https://claw.test/connect/google" },
+      card: { kind: "cta", label: "Connect", footer: expect.stringContaining("then reply here"), url: "https://claw.test/connect/google" },
     });
   });
 

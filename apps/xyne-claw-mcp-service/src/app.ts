@@ -147,7 +147,7 @@ function parseConnector(v: unknown, caller: string | undefined): ConnectorSpec |
   const creds = v["credentials"];
   if (creds["sealed"] !== undefined) return null;
   if (creds["opened"] !== undefined && caller !== DATA_PLANE) return null;
-  for (const k of ["opened", "inline", "defaults"]) if (creds[k] !== undefined && !isRecord(creds[k])) return null;
+  for (const k of ["opened", "inline"]) if (creds[k] !== undefined && !isRecord(creds[k])) return null;
   const t = v["httpTemplate"];
   if (t !== undefined && !(isRecord(t) && typeof t["url"] === "string" && typeof t["fallbackUrl"] === "string" && isRecord(t["headers"]) && Object.values(t["headers"]).every((h) => typeof h === "string"))) {
     return null;

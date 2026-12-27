@@ -1,5 +1,6 @@
 import { clawApiRequest } from './clawRequest';
-import { sealedClawCreate, withSealedClawTexts } from './clawDevice';
+import { removedFileTexts } from '../../../../../packages/xyne-claw-shared/browser/device';
+import { clawTextDeleteSignature, sealedClawCreate, withSealedClawTexts } from './clawDevice';
 import type { Skill, SkillFileMeta } from './clawSkillsTypes';
 
 /**
@@ -94,10 +95,12 @@ export async function replaceSkillFiles(
       }),
     ),
   );
+  const removed = removedFileTexts(await listSkillFiles(slug), files);
+  const deleteSignature = removed.length ? await clawTextDeleteSignature(removed) : undefined;
   return clawApiRequest<void>(`/skills/${encodeURIComponent(slug)}/files`, {
     method: 'PUT',
     userId,
-    body: JSON.stringify({ files: sealed }),
+    body: JSON.stringify({ files: sealed, deleteSignature }),
   });
 }
 

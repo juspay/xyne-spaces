@@ -29,8 +29,6 @@ export interface ConnectorSpec {
     opened?: Record<string, unknown>;
     /** Credentials claw-auth issued for this call (Spaces agent tokens, bot tokens); win over stored ones. */
     inline?: Record<string, unknown>;
-    /** Values used where the stored credentials leave a field empty (e.g. the deployment's Bitbucket URL). */
-    defaults?: Record<string, unknown>;
   };
 }
 
@@ -44,13 +42,9 @@ export function applyTemplate(template: string, credentials: Record<string, unkn
   });
 }
 
-/** The credentials a dispatched call runs with: stored (opened), then issued, then defaults for empty fields. */
+/** The credentials a dispatched call runs with: the stored ones (opened) or those claw-auth issued. */
 export function connectorCredentials(spec: ConnectorSpec): Record<string, unknown> {
-  const credentials: Record<string, unknown> = { ...(spec.credentials.opened ?? {}), ...(spec.credentials.inline ?? {}) };
-  for (const [k, v] of Object.entries(spec.credentials.defaults ?? {})) {
-    if (credentials[k] === undefined || credentials[k] === null || credentials[k] === "") credentials[k] = v;
-  }
-  return credentials;
+  return { ...(spec.credentials.opened ?? {}), ...(spec.credentials.inline ?? {}) };
 }
 
 /** Launch for a connection; throws when the connector has no adapter. */
