@@ -955,7 +955,7 @@ async function storedAgent(slug: string): Promise<Agent> {
 function configSealing(slug: string): ConfigSealing {
   return {
     open: (ids) => openTexts(`${AUTH_API_URL}/api/v1`, {}, ids).catch(() => new Map<string, string>()),
-    seal: (key, text, slot) => sealedText("agent-setting", { agentSlug: slug, settingKey: key }, text, undefined, slot),
+    seal: (key, text, slot, base) => sealedText("agent-setting", { agentSlug: slug, settingKey: key }, text, undefined, slot, base),
     signDelete: (texts) => signForOrg((org) => signedTextDelete(org, texts)),
   };
 }
@@ -968,7 +968,7 @@ export async function updateAgent(
 ): Promise<Agent> {
   return saveAgent(slug, payload, loaded, {
     ...configSealing(slug),
-    sealPrompt: (text, slot) => sealedText("agent-prompt", { agentSlug: slug }, text, undefined, slot),
+    sealPrompt: (text, slot, base) => sealedText("agent-prompt", { agentSlug: slug }, text, undefined, slot, base),
     read: () => storedAgent(slug),
     put: async (body) => {
       const data = await request<{ success: boolean; data: Agent }>(`${AUTH_API_URL}/api/v1/agents/${slug}`, { method: "PUT", body: JSON.stringify(body) });
@@ -3367,12 +3367,12 @@ export type SealedText = { box: { keyId: string; epk: string; sealed: string }; 
  * `text` sealed here for stored text `kind` of the row `target` names (POST /texts/intake gives the
  * intake key, the slot and the version it edits) and signed by this device: claw-auth never sees it.
  */
-async function sealedText(kind: string, target: Record<string, unknown>, text: string, newRow?: NewTextRow, slot?: string): Promise<SealedText> {
+async function sealedText(kind: string, target: Record<string, unknown>, text: string, newRow?: NewTextRow, slot?: string, base?: number | null): Promise<SealedText> {
   const { data: named } = await request<{ success: boolean; data: TextIntake }>(`${AUTH_API_URL}/api/v1/texts/intake`, {
     method: "POST",
     body: JSON.stringify({ kind, for: target, ...(newRow ? { create: true } : {}) }),
   });
-  const intake = intakeFor(named, kind, slot, newRow);
+  const intake = intakeFor(named, kind, slot, newRow, base);
   const box = await sealText(intake, text);
   const deviceSignature = await signApproved(() => textSignature({ org: intake.org, kind: intake.kind, slot: intake.slot, box: box.sealed, base: intake.base, activate: true }));
   return { box, deviceSignature, ...(intake.base ? { base: intake.base } : {}) };

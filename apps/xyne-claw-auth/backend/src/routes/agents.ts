@@ -27,6 +27,7 @@ import { parseToolsConfig, getSubagentDefinition, buildCloneApprovalFlow, isAgen
 import { draftSpecFromCreateAgentParams, createAgentQueueError, createAgentNotGranted } from "../lib/agent-draft-card.js";
 import { isBuiltInAgent } from "../lib/built-in-agents.js";
 import { builtInAgentConfig } from "../lib/provision-org-agents.js";
+import { parseTextMarker } from "xyne-claw-shared/text-refs";
 import { assertRevision, configChanged, editAgentConfig, sameSettings } from "../lib/agent-config.js";
 import { createAgentDraftRequest } from "../lib/agent-card-render.js";
 import { spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
@@ -940,6 +941,8 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     }
     // A legacy client resends an unchanged legacy prompt with every save: no new version for it.
     const prompt = promptInput?.success && promptInput.data !== existing.systemPrompt ? textSource(req, promptInput.data) : undefined;
+    // A box is sealed on the version its page loaded: one that names none was made when there was no prompt.
+    if (prompt && "box" in prompt.source && !prompt.base && parseTextMarker(existing.systemPrompt)) throw configChanged();
     const noteInput = !prompt || promptNote === undefined || promptNote === "" ? undefined : TextInput.safeParse(promptNote);
     const noteSource = noteInput?.success ? textSource(req, noteInput.data).source : undefined;
 

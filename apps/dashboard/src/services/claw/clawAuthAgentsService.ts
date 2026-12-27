@@ -63,9 +63,10 @@ export async function updateClawAgent(
         body: JSON.stringify(body),
       }),
     open: openClawTextIds,
-    seal: (key, text, slot) =>
-      sealClawText('agent-setting', { agentSlug: slug, settingKey: key }, text, { slot }),
-    sealPrompt: (text, slot) => sealClawText('agent-prompt', { agentSlug: slug }, text, { slot }),
+    seal: (key, text, slot, base) =>
+      sealClawText('agent-setting', { agentSlug: slug, settingKey: key }, text, { slot, base }),
+    sealPrompt: (text, slot, base) =>
+      sealClawText('agent-prompt', { agentSlug: slug }, text, { slot, base }),
     signDelete: clawTextDelete,
   });
 }

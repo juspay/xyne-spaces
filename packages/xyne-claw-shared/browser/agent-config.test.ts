@@ -16,7 +16,7 @@ const stored = {
     { id: "two", toolName: "spaces", skillSlug: "Cite", when: "after", prompt: "" },
   ],
 };
-const TEXTS: Record<string, string> = { [m("a")]: "Plan first.", [m("b")]: "# Title", [m("c")]: "Cite it.", [m("d")]: "The prompt.", [m("e")]: "A skill.", [m("f")]: "Be polite." };
+const TEXTS: Record<string, string> = { [m("a")]: "Plan first.", [m("b")]: "# Title", [m("c")]: "Cite it.", [m("d")]: "The prompt.", [m("e")]: "A skill.", [m("f")]: "Be polite.", [m("9")]: "Help." };
 const opened = <T>(value: T) => JSON.parse(JSON.stringify(value), (_k, v) => (typeof v === "string" ? (TEXTS[v] ?? v) : v)) as T;
 
 const slotOf = (key: string) => `agents/agent-1/setting/${key}`;
@@ -163,9 +163,9 @@ describe("sealAgentConfig", () => {
 
 describe("sealAgentSave", () => {
   const loaded = { id: "agent-1", systemPrompt: "Help.", activePromptVersion: 3 };
-  const now = { id: "agent-1", systemPrompt: m("d"), activePromptVersion: 3, config: stored };
+  const now = { id: "agent-1", systemPrompt: m("9"), activePromptVersion: 3, config: stored };
   const read = vi.fn(async () => now);
-  const sealPrompt = vi.fn(async (text: string, slot: string) => ({ sealed: text, slot }));
+  const sealPrompt = vi.fn(async (text: string, slot: string, base: number | null) => ({ sealed: text, slot, base }));
   const saveAgent = (payload: { name?: string; systemPrompt?: string; config?: Record<string, unknown> }, from: typeof loaded | undefined = loaded) => sealAgentSave("helper", payload, from, read, { ...io, sealPrompt });
   beforeEach(() => read.mockResolvedValue(now));
 
@@ -178,7 +178,16 @@ describe("sealAgentSave", () => {
   });
 
   it("seals a changed prompt for the page's agent while the loaded version is the active one", async () => {
-    expect(await saveAgent({ systemPrompt: "Help more." })).toEqual({ systemPrompt: { sealed: "Help more.", slot: "agents/agent-1/prompt" } });
+    expect(await saveAgent({ systemPrompt: "Help more." })).toEqual({ systemPrompt: { sealed: "Help more.", slot: "agents/agent-1/prompt", base: 3 } });
+  });
+
+  it("seals on no version when the page loaded no prompt, and refuses when the active text isn't the loaded one", async () => {
+    const none = { id: "agent-1", systemPrompt: "", activePromptVersion: null };
+    read.mockResolvedValue({ ...now, ...none } as never);
+    expect(await saveAgent({ systemPrompt: "Help." }, none as never)).toEqual({ systemPrompt: { sealed: "Help.", slot: "agents/agent-1/prompt", base: null } });
+    read.mockResolvedValue({ ...now, systemPrompt: m("d") });
+    await expect(saveAgent({ systemPrompt: "Help more." })).rejects.toThrow(CONFIG_CHANGED);
+    expect(sealPrompt).toHaveBeenCalledTimes(1);
   });
 
   it("refuses it when another version is active, for another agent, and without the agent the page loaded", async () => {

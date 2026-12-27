@@ -23,7 +23,7 @@ import {
   textCopySignature,
   signedTextDelete,
   removedFileTexts,
-  intakeFor,
+  CONFIG_CHANGED, intakeFor,
   withSealedTexts,
   textSlot,
   textEditSignature,
@@ -360,6 +360,14 @@ describe("agent texts", () => {
     expect(intakeFor(intake, "agent-prompt", intake.slot)).toBe(intake);
     expect(() => intakeFor(intake, "agent-setting")).toThrow(/another text/);
     expect(() => intakeFor(intake, "agent-prompt", "agents/cm2/prompt")).toThrow(/another text/);
+  });
+
+  it("seals only on the version the page loaded, or on none when it loaded none", () => {
+    const at = { ...intake, base: 2 };
+    const { base: _b, ...first } = at;
+    expect(intakeFor(at, "agent-prompt", undefined, undefined, 2)).toBe(at);
+    expect(intakeFor(first, "agent-prompt", undefined, undefined, null)).toBe(first);
+    for (const base of [1, null]) expect(() => intakeFor(at, "agent-prompt", undefined, undefined, base)).toThrow(CONFIG_CHANGED);
   });
 
   it("refuses to sign without an approved device", async () => {

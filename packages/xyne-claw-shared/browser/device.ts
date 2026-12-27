@@ -1183,9 +1183,15 @@ export function assertSealable(kind: string, text: unknown, key?: string): void 
   if (max && text.length > max) throw new Error(`This text is too long: ${text.length.toLocaleString("en-US")} characters, at most ${max.toLocaleString("en-US")}.`);
 }
 
-/** claw-auth's intake, once it is for the text asked for: `kind`, in `slot` when the browser knows it, aimed at `newRow` on a create. */
-export function intakeFor(intake: TextIntake, kind: string, slot?: string, newRow?: NewTextRow): TextIntake {
+export const CONFIG_CHANGED = "These settings changed since you opened them. Reload the page and try again.";
+
+/**
+ * claw-auth's intake, once it is for the text asked for: `kind`, in `slot` when the browser knows it, aimed at
+ * `newRow` on a create. `base`: the version the page loaded, null for none; the text is refused when another one is active.
+ */
+export function intakeFor(intake: TextIntake, kind: string, slot?: string, newRow?: NewTextRow, base?: number | null): TextIntake {
   if (intake.kind !== kind || (slot && intake.slot !== slot)) throw new Error("Claw answered for another text. Reload the page and try again.");
+  if (base !== undefined && (intake.base ?? null) !== base) throw new Error(CONFIG_CHANGED);
   return newRow ? aimAtRow(intake, newRow) : intake;
 }
 

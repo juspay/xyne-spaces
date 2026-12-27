@@ -231,6 +231,15 @@ describe("PUT /agents/:slug", () => {
     expect(m.version).toHaveBeenLastCalledWith(expect.objectContaining({ put, note: null }));
   });
 
+  it("refuses a prompt sealed on no version while there is one", async () => {
+    const { base: _b, ...first } = sealed;
+    expect(await call("PUT", "/helper", { systemPrompt: first })).toMatchObject(CHANGED);
+    expect(m.storeText).not.toHaveBeenCalled();
+    m.agent["systemPrompt"] = "";
+    m.storeText.mockResolvedValueOnce({ marker: marker("d"), changed: true, version: 1 });
+    expect((await call("PUT", "/helper", { systemPrompt: first })).status).toBe(200);
+  });
+
   it("stores no text of a save that is refused for another reason", async () => {
     const reminder = { id: "r-1", label: "", content: sealed, enabled: true };
     for (const other of [{ systemPrompt: "" }, { systemPrompt: "   " }, { systemPrompt: "Readable." }, { systemPrompt: sealed, promptNote: "Readable." }, { config: { ...config, promptInjections: [reminder], notes: "a" } }]) {

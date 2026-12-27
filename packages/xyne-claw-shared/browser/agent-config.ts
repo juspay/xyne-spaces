@@ -6,19 +6,19 @@
  */
 import { configRevision, configTexts, withEntryIds } from "../src/agent-config-texts";
 import { collectTextMarkers, hasAnyMarker, isTextMarker, parseTextMarker } from "../src/text-refs";
-import { assertSealable, canonicalJson, textSlot, type NamedText, type SignedTextDelete } from "./device";
+import { assertSealable, canonicalJson, CONFIG_CHANGED, textSlot, type NamedText, type SignedTextDelete } from "./device";
 
 type Json = Record<string, unknown>;
 
-export const CONFIG_CHANGED = "These settings changed since you opened them. Reload the page and try again.";
+export { CONFIG_CHANGED };
 
 const MARKER_ELSEWHERE = "A stored text can't be used in another setting. Reload the page and try again.";
 
 export interface ConfigSealing {
   /** The stored texts by id, and by `t_…@n` for the version they are at; one this browser can't open is missing. */
   open: (ids: string[]) => Promise<ReadonlyMap<string, string>>;
-  /** `text` sealed for the agent's setting `key`, whose slot is `slot`. */
-  seal: (key: string, text: string, slot: string) => Promise<unknown>;
+  /** `text` sealed for the agent's setting `key`, whose slot is `slot`, on version `base` (null: its first). */
+  seal: (key: string, text: string, slot: string, base: number | null | undefined) => Promise<unknown>;
   /** These texts with the device signature that deletes them. */
   signDelete: (texts: NamedText[]) => Promise<SignedTextDelete>;
 }
@@ -87,7 +87,7 @@ export async function sealAgentConfig(slug: string, next: Json, stored: unknown,
     // A marker: this browser couldn't open it, so the page never changed it.
     if (typeof text !== "string" || isTextMarker(text)) continue;
     const id = ids.get(key);
-    holder[field] = id && opened.get(id) === text ? `⟦text:${id}⟧` : await io.seal(key, text, slot(key));
+    holder[field] = id && opened.get(id) === text ? `⟦text:${id}⟧` : await io.seal(key, text, slot(key), id ? versionOf(opened, id) : null);
   }
   const kept = new Set(texts.map((t) => t.key));
   const removed: NamedText[] = [];
@@ -103,7 +103,7 @@ export type AgentPrompt = { id: string; systemPrompt?: string | null | undefined
 
 /**
  * A save's body with its prompt and config sealed. The prompt goes only when it differs from the one
- * the page `loaded`, and only while that version is still the active one. Whether the save stands is
+ * the page `loaded`, and only while that one is still active, by its version here and its text at the data plane. Whether the save stands is
  * checked for both before either is sealed.
  */
 export async function sealAgentSave<P extends { config?: Json | undefined; systemPrompt?: string | undefined }>(
@@ -111,18 +111,26 @@ export async function sealAgentSave<P extends { config?: Json | undefined; syste
   payload: P,
   loaded: AgentPrompt | undefined,
   read: () => Promise<AgentPrompt & { config: unknown }>,
-  io: ConfigSealing & { sealPrompt: (text: string, slot: string) => Promise<unknown> },
+  io: ConfigSealing & { sealPrompt: (text: string, slot: string, base: number | null) => Promise<unknown> },
 ): Promise<Omit<P, "config" | "systemPrompt"> & { config?: Json; systemPrompt?: unknown; textDelete?: SignedTextDelete }> {
   const { config, systemPrompt: text, ...rest } = payload;
   const prompt = text !== undefined && text.trim() !== loaded?.systemPrompt?.trim() ? text : undefined;
   if (!config && prompt === undefined) return rest;
   const stored = await read();
+  let base: number | null = null;
   if (prompt !== undefined) {
     if (!loaded || stored.id !== loaded.id || (stored.activePromptVersion ?? null) !== (loaded.activePromptVersion ?? null)) throw new Error(CONFIG_CHANGED);
     assertSealable("agent-prompt", prompt);
+    const id = parseTextMarker(stored.systemPrompt)?.id;
+    if (id) {
+      const opened = await io.open([id]);
+      const version = versionOf(opened, id);
+      if (version === undefined || opened.get(id)!.trim() !== loaded.systemPrompt?.trim()) throw new Error(CONFIG_CHANGED);
+      base = version;
+    }
   }
   const sealed = config ? await sealAgentConfig(slug, config, stored.config, io) : {};
-  return { ...rest, ...sealed, ...(prompt !== undefined ? { systemPrompt: prompt && (await io.sealPrompt(prompt, textSlot.agentPrompt(loaded!.id))) } : {}) };
+  return { ...rest, ...sealed, ...(prompt !== undefined ? { systemPrompt: prompt && (await io.sealPrompt(prompt, textSlot.agentPrompt(loaded!.id), base)) } : {}) };
 }
 
 /**

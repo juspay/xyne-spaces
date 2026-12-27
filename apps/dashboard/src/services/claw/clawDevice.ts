@@ -453,14 +453,22 @@ export async function sealClawText(
   kind: string,
   target: Record<string, unknown>,
   text: string,
-  { newRow, slot }: { newRow?: NewTextRow | undefined; slot?: string | undefined } = {},
+  {
+    newRow,
+    slot,
+    base,
+  }: {
+    newRow?: NewTextRow | undefined;
+    slot?: string | undefined;
+    base?: number | null | undefined;
+  } = {},
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<SealedClawText> {
   const named = await clawApiRequest<TextIntake>('/texts/intake', {
     method: 'POST',
     body: JSON.stringify({ kind, for: target, ...(newRow ? { create: true } : {}) }),
   });
-  const intake = intakeFor(named, kind, slot, newRow);
+  const intake = intakeFor(named, kind, slot, newRow, base);
   const box = await sealText(intake, text);
   const deviceSignature = await signWithClawDevice(
     () =>
