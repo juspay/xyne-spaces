@@ -988,16 +988,16 @@ export interface RunToolsEntry extends ConnectionTarget {
 
 const RunToolsList = z.union([
   z.object({ key: z.string(), tools: z.array(ToolDescriptorShape) }),
-  z.object({ key: z.string(), error: z.string() }),
+  z.object({ key: z.string(), error: z.string(), busy: z.boolean().optional() }),
 ]);
 
 /**
  * A run's tool listing for its stored connections (POST /v1/runs/tools). Each credential must
  * already be listed in the run's token (listRunCredential). Keyed by entry key; a server that
- * failed to list comes back as an error string.
+ * failed to list comes back as an error string, with `busy` when the MCP service had no place for it.
  */
-export async function runTools(sessionId: string, entries: RunToolsEntry[]): Promise<Map<string, DataPlaneToolDescriptor[] | { error: string }>> {
-  const out = new Map<string, DataPlaneToolDescriptor[] | { error: string }>();
+export async function runTools(sessionId: string, entries: RunToolsEntry[]): Promise<Map<string, DataPlaneToolDescriptor[] | { error: string; busy?: true }>> {
+  const out = new Map<string, DataPlaneToolDescriptor[] | { error: string; busy?: true }>();
   if (entries.length === 0) return out;
   const runId = await dataPlaneRunFor(sessionId);
   if (!runId) throw new DataPlaneError(409, "no data-plane run for this session");
@@ -1006,7 +1006,7 @@ export async function runTools(sessionId: string, entries: RunToolsEntry[]): Pro
     entries: entries.map((e) => ({ key: e.key, credential: credentialClaim(e.credential), connector: e.connector, session: e.session })),
   };
   const { lists } = await call("/v1/runs/tools", body, z.object({ lists: z.array(RunToolsList) }), {}, MCP_TIMEOUT_MS);
-  for (const list of lists) out.set(list.key, "tools" in list ? list.tools : { error: list.error });
+  for (const list of lists) out.set(list.key, "tools" in list ? list.tools : { error: list.error, ...(list.busy ? { busy: true } : {}) });
   return out;
 }
 
