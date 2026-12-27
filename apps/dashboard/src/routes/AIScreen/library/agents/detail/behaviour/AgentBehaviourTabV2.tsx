@@ -4,9 +4,7 @@ import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button/index';
 import { MultiSelect } from '@/components/ui/MultiSelect';
-import { clawAgentDetailKey } from '@/hooks/useClawAgentDetail';
 import { useClawResearchAgentOptions } from '@/hooks/useClawResearchAgentOptions';
-import { updateClawAgent } from '@/services/claw/clawAuthAgentsService';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import {
   applyBehaviour,
@@ -43,6 +41,7 @@ import {
   UPDATE_AGENT_TOOL,
   type AgentBuildingTool,
 } from './agentBuildingConfig';
+import { saveAgentConfig } from '../saveAgentConfig';
 import { ActingOnItsOwnSection, OptimizationsSection } from './ActingOnItsOwn';
 import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
 import { CONFIG_CHANGED } from '../../../../../../../../../packages/xyne-claw-shared/browser/agent-config';
@@ -90,16 +89,12 @@ export function AgentBehaviourTabV2({
   const persist = async (config: Record<string, unknown>, message: string): Promise<boolean> => {
     if (saving) return false;
     setSaving(true);
-    const previous = agent;
-    queryClient.setQueryData(clawAgentDetailKey(agent.slug), { ...agent, config });
     try {
-      const updated = await updateClawAgent(agent.slug, { config });
-      queryClient.setQueryData(clawAgentDetailKey(agent.slug), updated);
+      await saveAgentConfig(queryClient, agent, config);
       void queryClient.invalidateQueries({ queryKey: ['claw-auth-agents'] });
       toast.success(message);
       return true;
     } catch (err) {
-      queryClient.setQueryData(clawAgentDetailKey(agent.slug), previous);
       toast.error(clawErrorText(err, 'Could not update this agent'));
       return false;
     } finally {

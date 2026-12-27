@@ -47,6 +47,14 @@ export function PrivacyTab({ agent, userId, canEdit, onAgentChange }: Props) {
   const [searching, setSearching] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  // What is saved shows whenever no save of this tab's is pending: one may finish after the tab was left and opened again.
+  useEffect(() => {
+    if (saving) return;
+    const stored = readPrivacy(agent.config);
+    setMode(stored.mode);
+    setWhitelist(stored.whitelist);
+  }, [agent.config, saving]);
+
   // Debounced directory search (min 2 chars).
   useEffect(() => {
     const q = query.trim();
@@ -100,9 +108,6 @@ export function PrivacyTab({ agent, userId, canEdit, onAgentChange }: Props) {
         onAgentChange((a) => ({ ...a, config: updated.config }));
         showSnackbar({ variant: "success", title: "Privacy saved" });
       } catch {
-        const stored = readPrivacy(agent.config);
-        setMode(stored.mode);
-        setWhitelist(stored.whitelist);
         showSnackbar({ variant: "error", title: "Failed to save privacy settings" });
       } finally {
         setSaving(false);

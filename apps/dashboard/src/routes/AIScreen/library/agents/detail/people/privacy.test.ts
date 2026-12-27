@@ -15,10 +15,13 @@ const cached = (): { config: Record<string, unknown> } | undefined =>
 let client: QueryClient;
 beforeEach(() => {
   client = new QueryClient();
-  client.setQueryData(['agent', 'helper'], { config: { revision: 'r1', ...privacy('a', 'b') } });
+  client.setQueryData(['agent', 'helper'], {
+    slug: 'helper',
+    config: { revision: 'r1', ...privacy('a', 'b') },
+  });
   update.mockReset();
   update.mockImplementation((_slug: string, { config }: { config: object }) =>
-    Promise.resolve({ config: { ...config, revision: 'r2' } }),
+    Promise.resolve({ slug: 'helper', config: { ...config, revision: 'r2' } }),
   );
 });
 
@@ -29,7 +32,7 @@ it('saves on the agent as the cache has it, so an undo follows the save before i
     config: { revision: 'r2', ...privacy('a', 'b') },
   });
   await saveWhitelist(client, 'helper', null);
-  expect(cached()).toEqual({ config: { revision: 'r2' } });
+  expect(cached()).toEqual({ slug: 'helper', config: { revision: 'r2' } });
 });
 
 it('takes a failed save back, but never puts an older agent in place of a newer one', async () => {
