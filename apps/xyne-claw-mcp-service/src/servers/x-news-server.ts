@@ -2,18 +2,18 @@
 /**
  * X (Twitter) news — stdio MCP server, READ-ONLY, via a third-party data API.
  *
- * Reads public X posts through TwitterAPI.io (https://twitterapi.io) — a
- * third-party service that scrapes X on its own infra and exposes a REST API.
- * This needs NO X account, NO X developer app, and is pay-per-use (~$0.15 per
- * 1,000 tweets). Only the TwitterAPI.io key is required.
+ * Reads public X posts through xdataapi.io (https://xdataapi.io) — a
+ * third-party service that reads X on its own infra and exposes a REST API.
+ * This needs NO X account, NO X developer app, and is pay-per-use. Only the
+ * xdataapi.io key is required.
  *
  * Spawned via `node --import tsx/esm <this-file>`; see src/mcp/adapters/x-news.ts.
  *
  * Tools:
- *   get_user_tweets  → GET /twitter/user/last_tweets   (scrape one handle)
- *   search_tweets    → GET /twitter/tweet/advanced_search
+ *   get_user_tweets  → GET /v1/users/{handle}/tweets   (scrape one handle)
+ *   search_tweets    → GET /v1/tweets/search
  *
- * Env: TWITTERAPI_IO_KEY (required) — your TwitterAPI.io API key.
+ * Env: XDATAAPI_KEY (required) — your xdataapi.io API key.
  *
  * NOTE: this is third-party scraping of X (ToS gray area) and reliability
  * depends on the vendor. It exists so an AI-news agent can read specific
@@ -31,8 +31,8 @@ import {
   type CallToolResult,
 } from "@modelcontextprotocol/sdk/types.js";
 
-const API_KEY = process.env["TWITTERAPI_IO_KEY"];
-const BASE = "https://api.twitterapi.io";
+const API_KEY = process.env["XDATAAPI_KEY"];
+const BASE = "https://api.xdataapi.io";
 const REQUEST_TIMEOUT_MS = 30_000;
 
 function logErr(msg: string): void {
@@ -40,7 +40,7 @@ function logErr(msg: string): void {
 }
 
 if (!API_KEY) {
-  logErr("TWITTERAPI_IO_KEY must be set — exiting");
+  logErr("XDATAAPI_KEY must be set — exiting");
   process.exit(1);
 }
 
@@ -48,13 +48,13 @@ interface RawTweet {
   id?: string;
   text?: string;
   url?: string;
-  createdAt?: string;
-  likeCount?: number;
-  retweetCount?: number;
-  replyCount?: number;
-  quoteCount?: number;
-  viewCount?: number;
-  author?: { userName?: string; name?: string };
+  created_at?: string;
+  likes?: number;
+  retweets?: number;
+  replies?: number;
+  quotes?: number;
+  views?: number;
+  author?: { handle?: string; name?: string };
 }
 
 async function apiGet(path: string, params: Record<string, string | undefined>): Promise<Record<string, unknown>> {
@@ -68,31 +68,30 @@ async function apiGet(path: string, params: Record<string, string | undefined>):
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok) throw new Error(`TwitterAPI.io ${res.status}: ${JSON.stringify(json).slice(0, 300)}`);
+  if (!res.ok) {
+    // Errors are {"error": {"code", "message"}}; the code is stable, the message is for people.
+    const err = (json["error"] ?? {}) as { code?: string; message?: string };
+    throw new Error(`xdataapi.io ${res.status}${err.code ? ` ${err.code}` : ""}: ${err.message ?? JSON.stringify(json).slice(0, 300)}`);
+  }
   return json;
 }
 
-// The API has shipped both top-level `tweets` and nested `data.tweets`; handle both.
+// A page always has its items in `data`.
 function extractTweets(json: Record<string, unknown>): RawTweet[] {
-  if (Array.isArray(json["tweets"])) return json["tweets"] as RawTweet[];
   const data = json["data"];
-  if (data && typeof data === "object" && Array.isArray((data as Record<string, unknown>)["tweets"])) {
-    return (data as Record<string, unknown>)["tweets"] as RawTweet[];
-  }
-  if (Array.isArray(data)) return data as RawTweet[];
-  return [];
+  return Array.isArray(data) ? (data as RawTweet[]) : [];
 }
 
 function slim(t: RawTweet, fallbackHandle?: string) {
   return {
     id: t.id,
     text: t.text,
-    url: t.url ?? (t.id ? `https://x.com/${t.author?.userName ?? fallbackHandle ?? "i"}/status/${t.id}` : undefined),
-    author: t.author?.userName ?? fallbackHandle,
-    createdAt: t.createdAt,
-    likes: t.likeCount ?? 0,
-    retweets: t.retweetCount ?? 0,
-    views: t.viewCount ?? 0,
+    url: t.url ?? (t.id ? `https://x.com/${t.author?.handle ?? fallbackHandle ?? "i"}/status/${t.id}` : undefined),
+    author: t.author?.handle ?? fallbackHandle,
+    createdAt: t.created_at,
+    likes: t.likes ?? 0,
+    retweets: t.retweets ?? 0,
+    views: t.views ?? 0,
   };
 }
 
@@ -122,7 +121,12 @@ const TOOLS: Tool[] = [
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Search query (X search operators supported)." },
+        query: {
+          type: "string",
+          description:
+            "Search query (X search operators supported). Search is rate-limited: join keywords with OR in one query " +
+            "rather than one call per keyword.",
+        },
         count: { type: "number", description: "Max results, 1–50 (default 20)." },
       },
       required: ["query"],
@@ -141,9 +145,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
       const username = (args?.["username"] as string | undefined)?.trim().replace(/^@/, "");
       if (!username) throw new Error("get_user_tweets: `username` is required");
       const count = clamp(args?.["count"], 20, 50);
-      const json = await apiGet("/twitter/user/last_tweets", {
-        userName: username,
-        includeReplies: args?.["includeReplies"] === true ? "true" : "false",
+      const json = await apiGet(`/v1/users/${encodeURIComponent(username)}/tweets`, {
+        count: String(count),
+        replies: args?.["includeReplies"] === true ? "true" : undefined,
       });
       const tweets = extractTweets(json).slice(0, count).map((t) => slim(t, username));
       return { content: [{ type: "text", text: JSON.stringify({ username, count: tweets.length, tweets }) }] };
@@ -152,7 +156,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
       const query = (args?.["query"] as string | undefined)?.trim();
       if (!query) throw new Error("search_tweets: `query` is required");
       const count = clamp(args?.["count"], 20, 50);
-      const json = await apiGet("/twitter/tweet/advanced_search", { query, queryType: "Latest" });
+      const json = await apiGet("/v1/tweets/search", { q: query, product: "Latest", count: String(count) });
       const tweets = extractTweets(json).slice(0, count).map((t) => slim(t));
       return { content: [{ type: "text", text: JSON.stringify({ query, count: tweets.length, tweets }) }] };
     }
