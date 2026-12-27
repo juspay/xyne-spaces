@@ -1514,22 +1514,6 @@ function RunCard({ run, expanded, onToggle }: { run: ScheduledJobRun; expanded: 
   );
 }
 
-// ── Well-known tool names for deterministic chain conditions ──────────
-
-const WELL_KNOWN_TOOLS = [
-  { value: "Bitbucket__create_pull_request", label: "PR Created (Bitbucket)" },
-  { value: "Bitbucket__merge_pull_request", label: "PR Merged (Bitbucket)" },
-  { value: "Bitbucket__add_comment", label: "PR Comment Added (Bitbucket)" },
-  { value: "Xyne_Spaces__spaces-create-ticket", label: "Ticket Created (Spaces)" },
-  { value: "Xyne_Spaces__spaces-send-message", label: "Message Sent (Spaces)" },
-  { value: "Xyne_Spaces__spaces-schedule-call", label: "Call Scheduled (Spaces)" },
-  { value: "Xyne_Spaces__spaces-trigger-agent", label: "Agent Triggered (Spaces)" },
-  { value: "Bitbucket__upload-pr-screenshot", label: "Screenshot Uploaded (Bitbucket)" },
-  { value: "edit", label: "File Edited" },
-  { value: "write", label: "File Written" },
-  { value: "bash", label: "Shell Command Ran" },
-];
-
 interface ChainEditorProps {
   agent: Agent;
   userId: string;
@@ -1538,18 +1522,10 @@ interface ChainEditorProps {
   loadConfig: () => Promise<Record<string, unknown> | null>;
 }
 
-function ChainEditor({ agent, userId, allAgents, onSave, loadConfig }: ChainEditorProps) {
-  const [triggerAgent, setTriggerAgent] = useState<string>("");
-  const [taskTemplate, setTaskTemplate] = useState<string>("");
-  const [toolsMustInclude, setToolsMustInclude] = useState<string[]>([]);
-  const [toolsMustExclude, setToolsMustExclude] = useState<string[]>([]);
-  const [customTool, setCustomTool] = useState("");
-  const [customExcludeTool, setCustomExcludeTool] = useState("");
+/** What happens in this person's chat when a run of the agent fails. */
+function ChainEditor({ allAgents, onSave, loadConfig }: ChainEditorProps) {
   const [failureTriggerAgent, setFailureTriggerAgent] = useState<string>("");
   const [escalate, setEscalate] = useState<boolean>(false);
-  const [maxRetries, setMaxRetries] = useState<number>(3);
-  const [judgeContext, setJudgeContext] = useState<string>("");
-  const [chainMode, setChainMode] = useState<"deterministic" | "non-deterministic">("deterministic");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [loadingConfig, setLoadingConfig] = useState(true);
@@ -1557,76 +1533,23 @@ function ChainEditor({ agent, userId, allAgents, onSave, loadConfig }: ChainEdit
   // Load user-level chain config on mount
   useEffect(() => {
     loadConfig().then((data) => {
-      if (data) {
-        const onComplete = (data.onComplete ?? {}) as Record<string, unknown>;
-        const onFailure = (data.onFailure ?? {}) as Record<string, unknown>;
-        const conditions = (onComplete.conditions ?? {}) as Record<string, unknown>;
-        setTriggerAgent((onComplete.triggerAgent as string) ?? "");
-        setTaskTemplate((onComplete.task as string) ?? "");
-        setToolsMustInclude((conditions.toolsMustInclude as string[]) ?? []);
-        setToolsMustExclude((conditions.toolsMustExclude as string[]) ?? []);
-        setFailureTriggerAgent((onFailure.triggerAgent as string) ?? "");
-        setEscalate((onFailure.escalate as boolean) ?? false);
-        setMaxRetries((data.maxDepth as number) ?? 3);
-        setChainMode((data.mode as "deterministic" | "non-deterministic") ?? "deterministic");
-        setJudgeContext((onComplete.judgeContext as string) ?? "");
-      }
+      const onFailure = (data?.onFailure ?? {}) as { triggerAgent?: string; escalate?: boolean };
+      setFailureTriggerAgent(onFailure.triggerAgent ?? "");
+      setEscalate(onFailure.escalate ?? false);
       setLoadingConfig(false);
     }).catch(() => setLoadingConfig(false));
   }, [loadConfig]);
-
-  const hasChain = triggerAgent.length > 0;
 
   const handleSave = async () => {
     setSaving(true);
     setSaved(false);
     try {
-      if (!hasChain) {
-        await onSave(null);
-      } else {
-        const chain: Record<string, unknown> = { mode: chainMode };
-
-        const onComplete: Record<string, unknown> = {
-          triggerAgent,
-          task: taskTemplate,
-        };
-        if (chainMode === "deterministic") {
-          const conditions: Record<string, unknown> = {};
-          if (toolsMustInclude.length > 0) conditions.toolsMustInclude = toolsMustInclude;
-          if (toolsMustExclude.length > 0) conditions.toolsMustExclude = toolsMustExclude;
-          if (Object.keys(conditions).length > 0) onComplete.conditions = conditions;
-        } else if (judgeContext.trim()) {
-          onComplete.judgeContext = judgeContext.trim();
-        }
-        chain.onComplete = onComplete;
-
-        if (failureTriggerAgent || escalate) {
-          const onFailure: Record<string, unknown> = {};
-          if (failureTriggerAgent) onFailure.triggerAgent = failureTriggerAgent;
-          if (escalate) onFailure.escalate = true;
-          chain.onFailure = onFailure;
-        }
-
-        if (maxRetries > 0) chain.maxDepth = maxRetries;
-
-        await onSave(chain);
-      }
+      const onFailure = { ...(failureTriggerAgent ? { triggerAgent: failureTriggerAgent } : {}), ...(escalate ? { escalate } : {}) };
+      await onSave(Object.keys(onFailure).length > 0 ? { onFailure } : null);
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } finally {
       setSaving(false);
-    }
-  };
-
-  const addIncludeTool = (tool: string) => {
-    if (tool && !toolsMustInclude.includes(tool)) {
-      setToolsMustInclude([...toolsMustInclude, tool]);
-    }
-  };
-
-  const addExcludeTool = (tool: string) => {
-    if (tool && !toolsMustExclude.includes(tool)) {
-      setToolsMustExclude([...toolsMustExclude, tool]);
     }
   };
 
@@ -1635,159 +1558,6 @@ function ChainEditor({ agent, userId, allAgents, onSave, loadConfig }: ChainEdit
   return (
     <div className="space-y-6">
       <p className="text-xs text-zinc-500">This chain config is saved per-user. Other users have their own chain settings.</p>
-      {/* On Complete */}
-      <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-5">
-        <h3 className="mb-4 text-sm font-semibold text-zinc-200">On Complete — Trigger Next Agent</h3>
-
-        <div className="space-y-4">
-          {/* Target agent select */}
-          <div>
-            <label className="mb-1 block text-xs text-zinc-400">Trigger Agent</label>
-            <select
-              value={triggerAgent}
-              onChange={(e) => setTriggerAgent(e.target.value)}
-              className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-200 focus:border-zinc-500 focus:outline-none"
-            >
-              <option value="">— None (no chaining) —</option>
-              {allAgents.map((a) => (
-                <option key={a.slug} value={a.slug}>{a.name} ({a.slug})</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Task template */}
-          {hasChain && (
-            <div>
-              <label className="mb-1 block text-xs text-zinc-400">
-                Task Template
-                <span className="ml-2 text-zinc-600">
-                  Variables: {"{{result}}"} {"{{agentSlug}}"} {"{{channelId}}"} {"{{conversationId}}"}
-                </span>
-              </label>
-              <textarea
-                value={taskTemplate}
-                onChange={(e) => setTaskTemplate(e.target.value)}
-                rows={3}
-                placeholder="Review the PR created by {{agentSlug}}. Context: {{result}}"
-                className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-600 focus:border-zinc-500 focus:outline-none"
-              />
-            </div>
-          )}
-
-          {/* Chain Mode Selector */}
-          {hasChain && (
-            <div>
-              <label className="mb-2 block text-xs text-zinc-400">Chain Mode</label>
-              <div className="flex gap-3">
-                <label className={`flex-1 cursor-pointer rounded-lg border p-3 text-sm transition ${chainMode === "deterministic" ? "border-blue-500 bg-blue-950/30 text-blue-300" : "border-zinc-700 bg-zinc-800 text-zinc-400 hover:border-zinc-600"}`}>
-                  <input type="radio" name="chainMode" value="deterministic" checked={chainMode === "deterministic"} onChange={() => setChainMode("deterministic")} className="sr-only" />
-                  <div className="font-medium">Deterministic</div>
-                  <div className="mt-1 text-xs opacity-70">Chain fires based on which tools the agent called. Fast, no extra LLM call.</div>
-                </label>
-                <label className={`flex-1 cursor-pointer rounded-lg border p-3 text-sm transition ${chainMode === "non-deterministic" ? "border-purple-500 bg-purple-950/30 text-purple-300" : "border-zinc-700 bg-zinc-800 text-zinc-400 hover:border-zinc-600"}`}>
-                  <input type="radio" name="chainMode" value="non-deterministic" checked={chainMode === "non-deterministic"} onChange={() => { setChainMode("non-deterministic"); setToolsMustInclude([]); setToolsMustExclude([]); }} className="sr-only" />
-                  <div className="font-medium">LLM Judge</div>
-                  <div className="mt-1 text-xs opacity-70">An LLM reads the agent's output and decides if the chain should continue or stop.</div>
-                </label>
-              </div>
-            </div>
-          )}
-
-          {/* Deterministic conditions — only shown in deterministic mode */}
-          {hasChain && chainMode === "deterministic" && (
-            <div>
-              <label className="mb-2 block text-xs text-zinc-400">
-                Conditions — Tools that MUST have been called
-              </label>
-              <div className="mb-2 flex flex-wrap gap-2">
-                {toolsMustInclude.map((tool) => (
-                  <span key={tool} className="inline-flex items-center gap-1 rounded-md bg-green-950 px-2 py-1 text-xs text-green-300">
-                    {WELL_KNOWN_TOOLS.find((t) => t.value === tool)?.label ?? tool}
-                    <button onClick={() => setToolsMustInclude(toolsMustInclude.filter((t) => t !== tool))} className="text-green-500 hover:text-green-200"><X size={12} /></button>
-                  </span>
-                ))}
-              </div>
-              <div className="flex gap-2">
-                <select
-                  onChange={(e) => { addIncludeTool(e.target.value); e.target.value = ""; }}
-                  defaultValue=""
-                  className="flex-1 rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 focus:border-zinc-500 focus:outline-none"
-                >
-                  <option value="">+ Add from common tools…</option>
-                  {WELL_KNOWN_TOOLS.filter((t) => !toolsMustInclude.includes(t.value)).map((t) => (
-                    <option key={t.value} value={t.value}>{t.label}</option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={customTool}
-                  onChange={(e) => setCustomTool(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter" && customTool) { addIncludeTool(customTool); setCustomTool(""); } }}
-                  placeholder="Custom tool name…"
-                  className="flex-1 rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-600 focus:border-zinc-500 focus:outline-none"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Exclude conditions — only shown in deterministic mode */}
-          {hasChain && chainMode === "deterministic" && (
-            <div>
-              <label className="mb-2 block text-xs text-zinc-400">
-                Exclude Conditions — Tools that must NOT have been called
-              </label>
-              <div className="mb-2 flex flex-wrap gap-2">
-                {toolsMustExclude.map((tool) => (
-                  <span key={tool} className="inline-flex items-center gap-1 rounded-md bg-red-950 px-2 py-1 text-xs text-red-300">
-                    {WELL_KNOWN_TOOLS.find((t) => t.value === tool)?.label ?? tool}
-                    <button onClick={() => setToolsMustExclude(toolsMustExclude.filter((t) => t !== tool))} className="text-red-500 hover:text-red-200"><X size={12} /></button>
-                  </span>
-                ))}
-              </div>
-              <div className="flex gap-2">
-                <select
-                  onChange={(e) => { addExcludeTool(e.target.value); e.target.value = ""; }}
-                  defaultValue=""
-                  className="flex-1 rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 focus:border-zinc-500 focus:outline-none"
-                >
-                  <option value="">+ Add from common tools…</option>
-                  {WELL_KNOWN_TOOLS.filter((t) => !toolsMustExclude.includes(t.value)).map((t) => (
-                    <option key={t.value} value={t.value}>{t.label}</option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={customExcludeTool}
-                  onChange={(e) => setCustomExcludeTool(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter" && customExcludeTool) { addExcludeTool(customExcludeTool); setCustomExcludeTool(""); } }}
-                  placeholder="Custom tool name…"
-                  className="flex-1 rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-600 focus:border-zinc-500 focus:outline-none"
-                />
-              </div>
-            </div>
-          )}
-          {/* LLM Judge context — only shown in non-deterministic mode */}
-          {hasChain && chainMode === "non-deterministic" && (
-            <div className="space-y-3">
-              <div>
-                <label className="mb-1 block text-xs text-zinc-400">
-                  Judge Instructions <span className="text-zinc-600">(tell the LLM when to CONTINUE vs STOP)</span>
-                </label>
-                <textarea
-                  value={judgeContext}
-                  onChange={(e) => setJudgeContext(e.target.value)}
-                  rows={3}
-                  placeholder="e.g. CONTINUE if the agent found code issues or bugs that need fixing. STOP if the agent asked the user a question, or if the review is complete with no issues."
-                  className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 font-mono text-sm text-zinc-200 placeholder-zinc-600 focus:border-purple-500 focus:outline-none"
-                />
-              </div>
-              <div className="rounded-md border border-purple-800/50 bg-purple-950/20 p-3">
-                <p className="text-xs text-purple-400">The LLM judge will read the agent's output plus your instructions above to decide CONTINUE or STOP after each step. Max depth ({maxRetries || 3}) is the hard safety limit.</p>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
 
       {/* On Failure */}
       <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-5">
@@ -1819,55 +1589,6 @@ function ChainEditor({ agent, userId, allAgents, onSave, loadConfig }: ChainEdit
 
         </div>
       </div>
-
-      {/* Max Chain Depth */}
-      {hasChain && (
-        <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-5">
-          <label className="mb-1 block text-sm font-semibold text-zinc-200">Max Chain Depth (max 3)</label>
-          <input
-            type="number"
-            min={1}
-            max={3}
-            value={maxRetries}
-            onChange={(e) => setMaxRetries(Math.min(Number(e.target.value), 3))}
-            className="w-24 rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-200 focus:border-zinc-500 focus:outline-none"
-          />
-          <p className="mt-1 text-xs text-zinc-500">How many times the chain can loop back. Hard limit is 3.</p>
-        </div>
-      )}
-
-      {/* Preview JSON */}
-      {hasChain && (
-        <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-5">
-          <h3 className="mb-2 text-sm font-semibold text-zinc-200">Config Preview</h3>
-          <pre className="max-h-48 overflow-auto rounded bg-zinc-950 p-3 text-xs text-zinc-400">
-            {JSON.stringify({
-              mode: chainMode,
-              onComplete: {
-                triggerAgent,
-                task: taskTemplate,
-                ...(chainMode === "deterministic" && (toolsMustInclude.length > 0 || toolsMustExclude.length > 0)
-                  ? {
-                      conditions: {
-                        ...(toolsMustInclude.length > 0 ? { toolsMustInclude } : {}),
-                        ...(toolsMustExclude.length > 0 ? { toolsMustExclude } : {}),
-                      },
-                    }
-                  : {}),
-              },
-              ...(failureTriggerAgent || escalate
-                ? {
-                    onFailure: {
-                      ...(failureTriggerAgent ? { triggerAgent: failureTriggerAgent } : {}),
-                      ...(escalate ? { escalate: true } : {}),
-                    },
-                  }
-                : {}),
-              ...(maxRetries > 0 ? { maxDepth: maxRetries } : {}),
-            }, null, 2)}
-          </pre>
-        </div>
-      )}
 
       {/* Save button */}
       <div className="flex items-center gap-3">

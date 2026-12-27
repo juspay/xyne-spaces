@@ -304,24 +304,6 @@ const router = Router();
 
 // ── Agent Chain Config Types ────────────────────────────────────────
 
-interface ChainConditions {
-  /** Tools that MUST have been called for the chain to trigger */
-  toolsMustInclude?: string[];
-  /** Tools that must NOT have been called (e.g. skip chain if error-related tool ran) */
-  toolsMustExclude?: string[];
-}
-
-interface ChainOnComplete {
-  /** Slug of the agent to trigger next */
-  triggerAgent: string;
-  /** Task template for the next agent. Supports {{result}} and {{agentSlug}} */
-  task: string;
-  /** Instructions for the LLM judge on when to CONTINUE vs STOP */
-  judgeContext?: string;
-  /** Deterministic conditions that must pass before triggering */
-  conditions?: ChainConditions;
-}
-
 interface ChainOnFailure {
   /** Agent to trigger on failure, or null to do nothing */
   triggerAgent?: string | null;
@@ -330,11 +312,7 @@ interface ChainOnFailure {
 }
 
 interface ChainConfig {
-  onComplete?: ChainOnComplete;
   onFailure?: ChainOnFailure;
-  maxRetries?: number;
-  /** Max times the chain can loop back (for bidirectional chains like doctor↔RCA). Default 1 (no loops). */
-  maxDepth?: number;
 }
 
 /**
