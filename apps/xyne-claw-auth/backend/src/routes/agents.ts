@@ -122,6 +122,20 @@ function sanitizeAgent<T extends Record<string, unknown>>(agent: T): T {
   } as unknown as T;
 }
 
+/**
+ * An agent row as the person asking gets it. Someone who can't edit it sees that a list of who may
+ * run it is set, with only their own ids on it; every other setting is shown read-only in the clients.
+ */
+async function agentForViewer<T extends Record<string, unknown>>(req: Request, agent: T) {
+  const row = sanitizeAgent(agent);
+  const config = agent["config"] as Record<string, unknown> | null | undefined;
+  const privacy = parseAgentPrivacy(config);
+  if (privacy.mode === "everyone") return row;
+  const p = principalOf(req)!;
+  if (isSelf(p, agent["ownerUserId"] as string | null) || (await edit(p, agent["slug"] as string))) return row;
+  return { ...row, config: { ...config, privacy: { mode: privacy.mode, whitelist: privacy.whitelist.filter((id) => isSelf(p, id)) } } };
+}
+
 function lightAgentProjection(agent: Record<string, unknown>, orgNames?: Map<string, string>): Record<string, unknown> {
   const owner = agent["owner"] as { id?: string; name?: string; email?: string } | null | undefined;
   const orgId = typeof agent["orgId"] === "string" ? agent["orgId"] : null;
@@ -433,7 +447,7 @@ router.get("/", guard({ who: ["user"], check: member }), asyncHandler(async (req
   const orgNames = adminScope.allOrgs ? await getOrgNameMap(agents.map((a) => a.orgId)) : new Map();
 
   const view = req.query["view"] === "full" ? "full" : "light";
-  const sanitized = agents.map((a: typeof agents[number]) => {
+  const sanitized = await Promise.all(agents.map(async (a: typeof agents[number]) => {
     if (view === "light") {
       return {
         ...lightAgentProjection(a as unknown as Record<string, unknown>, adminScope.allOrgs ? orgNames : undefined),
@@ -441,9 +455,9 @@ router.get("/", guard({ who: ["user"], check: member }), asyncHandler(async (req
         ...(scopeUserId ? { ownedByScopeUser: !!a.ownerUserId && visibilityUserIds.includes(a.ownerUserId) } : {}),
       };
     }
-    const row = sanitizeAgent(a as unknown as Record<string, unknown>);
+    const row = await agentForViewer(req, a);
     return adminScope.allOrgs ? { ...row, ...withOrgLabel({ orgId: a.orgId }, orgNames) } : row;
-  });
+  }));
 
   ok(res, sanitized);
 }));
@@ -594,12 +608,11 @@ router.get("/:slug", guard({ who: ["user"], params: { slug: see } }), asyncHandl
     throw notFound("Agent not found");
   }
 
-  const record = agent as unknown as Record<string, unknown>;
   // The guard let only those who may see it through (acl/policies/agent.ts see). Its owner edits
   // it (the row says so); anyone else as acl/policies/agent.ts edit decides.
   const p = principalOf(req)!;
   const canEdit = isSelf(p, agent.ownerUserId) || (await edit(p, req.params.slug));
-  ok(res, { ...sanitizeAgent(record), canEdit });
+  ok(res, { ...(await agentForViewer(req, agent)), canEdit });
 }));
 
 router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
@@ -1133,7 +1146,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
 
     res.json({
       success: true,
-      data: sanitizeAgent(agent as unknown as Record<string, unknown>),
+      data: await agentForViewer(req, agent),
       ...(rejectedKb.length > 0 ? { rejectedKnowledgeBase: rejectedKb } : {}),
     });
   } catch (err) {
@@ -1181,7 +1194,7 @@ router.post(
     await activateText({ orgId: agent.orgId, userId: getRequesterId(req)! }, { id: text.id, version, deviceSignature });
     await withRetry(() => agentRepository.activatePromptVersion(agent.id, version), "prompt version pointer");
     const updated = await agentRepository.findBySlugWithRelations(req.params.slug, getOrgId(req));
-    ok(res, sanitizeAgent(updated as unknown as Record<string, unknown>));
+    ok(res, updated && await agentForViewer(req, updated));
   }),
 );
 
@@ -2380,7 +2393,7 @@ router.post("/:slug/promote", guard({ who: ["user"], params: { slug: see }, chec
     });
 
     log.info(`[agents] ${req.params.slug} promoted to global by ${requesterId}`);
-    res.json({ success: true, data: sanitizeAgent(updated as unknown as Record<string, unknown>) });
+    res.json({ success: true, data: await agentForViewer(req, updated) });
   } catch (err) {
     log.error("[agents] promote error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
@@ -2413,7 +2426,7 @@ router.post("/:slug/demote", guard({ who: ["user"], params: { slug: see }, check
     });
 
     log.info(`[agents] ${req.params.slug} demoted from global by ${requesterId}`);
-    res.json({ success: true, data: sanitizeAgent(updated as unknown as Record<string, unknown>) });
+    res.json({ success: true, data: await agentForViewer(req, updated) });
   } catch (err) {
     log.error("[agents] demote error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });

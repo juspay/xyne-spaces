@@ -275,9 +275,9 @@ export function AgentDetailRightColumn({
   // Invocation privacy (config.privacy) — mirrors isAgentInvocableBy.
   const privacyRaw = (agent.config?.["privacy"] as { mode?: unknown; whitelist?: unknown } | undefined);
   const privacyWhitelisted = privacyRaw?.mode === "whitelist";
-  const privacyCount = privacyWhitelisted && Array.isArray(privacyRaw?.whitelist) ? privacyRaw.whitelist.length : 0;
+  const privacyCount = permissions.canEdit && privacyWhitelisted && Array.isArray(privacyRaw?.whitelist) ? privacyRaw.whitelist.length : 0;
   const privacyStatus = privacyWhitelisted
-    ? `Whitelist · ${privacyCount} ${privacyCount === 1 ? "person" : "people"}`
+    ? permissions.canEdit ? `Whitelist · ${privacyCount} ${privacyCount === 1 ? "person" : "people"}` : "Only chosen people can call it"
     : "Everyone can call it";
   const proactivityStatus = summarizeProactivity(readProactivity(agent.config));
   const pendingRequestCount = cloneRequests.length + delegationRequests.length;
