@@ -1,4 +1,4 @@
-import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
+import { conversationAgents, deleteNotedKey, noteKeyDeletions } from "../lib/vault-shred.js";
 import { isBotSend } from "../lib/bot-send.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
@@ -4004,13 +4004,12 @@ router.delete("/:slug/chat/:convId", guard(READ_CHAT), async (req: Request<{ slu
     // For a chat that never switched this deletes exactly the same rows.
     const allAgents = isDirectChatConversation(req.params.convId);
     const agents = allAgents ? await conversationAgents(userAliases, req.params.convId) : [req.params.slug];
+    // Its keys go too (lib/vault-shred.ts), so the sealed history never opens again: noted first, so none is forgotten.
+    const keys = await noteKeyDeletions(await resolveCanonicalUserIdOrSelf(userAliases[0]!), getOrgId(req), req.params.convId, agents);
     const count = allAgents
       ? await chatMessageRepository.deleteConversationAllAgents(userAliases, req.params.convId)
       : await chatMessageRepository.deleteConversation(userAliases, req.params.slug, req.params.convId);
-    // Its keys go too (lib/vault-shred.ts), so the sealed history never opens again.
-    if (count > 0) {
-      void shredConversation(await resolveCanonicalUserIdOrSelf(userAliases[0]!), getOrgId(req), req.params.convId, agents);
-    }
+    void Promise.all(keys.map(deleteNotedKey));
     res.json({ success: true, data: { deleted: count } });
   } catch (err) {
     log.error("[agent-chat] delete conversation error:", err);
