@@ -39,7 +39,7 @@ import {
   cancelCronJob,
   type ScheduledJobData,
 } from "../queue/scheduled-jobs-queue.js";
-import { cancelRunRecovery, handleRunCompletion } from "../queue/run-recovery-worker.js";
+import { cancelRunRecovery, handleRunCompletion, isReplacedRun } from "../queue/run-recovery-worker.js";
 import { anyRunStopped } from "../lib/brain-run-stops.js";
 import { deliverToJobThread } from "../lib/scheduled-job-card.js";
 import { buildScheduledJobApprovalFlow, withSpacesAppId } from "xyne-claw-shared";
@@ -1276,6 +1276,12 @@ export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "s
 }
 
 async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultPayload, payload: ScheduledJobResultPayload): Promise<void> {
+  // A slow run that recovery replaced: the other one's result and cards are the job's. Before its rows
+  // are written: recovery delivers this run's saved result if the other one brings none.
+  if (payload.sessionId && (await isReplacedRun(payload.sessionId).catch(() => false))) {
+    log.info(`[scheduled-jobs/result] Job ${id}: ignoring the result of replaced run ${payload.sessionId}`);
+    return;
+  }
   const errorClass = payload.error ? runErrorClass(payload.error) : null;
 
   // Finalize AgentRun + save assistant ChatMessage (fire-and-forget)
