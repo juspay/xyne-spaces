@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const dataDir = await mkdtemp(join(tmpdir(), "sealed-transfer-"));
 const runtimeKey = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 process.env["XYNE_CLAW_DATA_DIR"] = dataDir;
+process.env["GCS_BUCKET_NAME"] = ""; // no object storage
 process.env["CLAW_RUNTIME_PRIVATE_KEY"] = runtimeKey.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
 process.env["CLAW_ENCRYPTION_URL"] = "http://xyne-claw-encryption:3010";
 process.env["CLAW_DATA_PLANE_URL"] = "http://xyne-claw-data-plane:3011";
@@ -80,6 +81,7 @@ const user = (text: string) => ({ role: "user", content: text, timestamp: Date.n
 const SOURCE = { sub: "alice", agt: "agent-1", conv: "thread-1" };
 const TARGET = { sub: "alice", agt: "agent-1", conv: "thread-2" };
 const SIGNED = "dev.payload.sig";
+const noRefs = async () => {};
 
 beforeAll(() => vi.stubGlobal("fetch", fakeService));
 afterAll(async () => {
@@ -120,7 +122,7 @@ const sessions = async () => (await readdir(join(dataDir, "sessions"))).sort();
 
 describe("forkSession", () => {
   it("re-seals the transcript through the data plane, with the user's signature, so the target opens it", async () => {
-    expect(await forkSession(srcKey, dstKey, transferToken(SOURCE, TARGET), SIGNED)).toBe(true);
+    expect(await forkSession(srcKey, dstKey, transferToken(SOURCE, TARGET), SIGNED, noRefs)).toBe(true);
     expect(resealCalls.length).toBeGreaterThan(0);
     for (const c of resealCalls) expect(c).toEqual({ url: "http://xyne-claw-data-plane:3011/v1/sessions/fork", deviceSignature: SIGNED });
     const texts = await asTarget(async (sid) => {
@@ -131,9 +133,28 @@ describe("forkSession", () => {
     expect((await sessions()).filter((d) => d.includes("resealing"))).toEqual([]);
   });
 
+  it("makes nothing when its references can't be copied", async () => {
+    const refuse = async () => {
+      throw new Error("socket hang up");
+    };
+    expect(await forkSession(srcKey, dstKey, transferToken(SOURCE, TARGET), SIGNED, refuse)).toBe(false);
+    expect((await sessions()).filter((d) => d.startsWith(dstKey))).toEqual([]);
+  });
+
+  it("names the target's transcript as new", async () => {
+    await new Promise((r) => setTimeout(r, 5));
+    const started = new Date().toISOString().replace(/[:.]/g, "-");
+    expect(await forkSession(srcKey, dstKey, transferToken(SOURCE, TARGET), SIGNED, noRefs)).toBe(true);
+    const [source, target] = [await readdir(sessionDir(srcKey)), await readdir(sessionDir(dstKey))];
+    expect(target).toHaveLength(source.length);
+    const createdAt = (name: string) => name.split("_")[0]!;
+    expect(createdAt(target[0]!) >= started).toBe(true);
+    expect(createdAt(source[0]!) < started).toBe(true);
+  });
+
   it("leaves nothing behind when the token doesn't match the source", async () => {
     const wrong = transferToken({ ...SOURCE, sub: "someone-else" }, TARGET);
-    expect(await forkSession(srcKey, dstKey, wrong, SIGNED)).toBe(false);
+    expect(await forkSession(srcKey, dstKey, wrong, SIGNED, noRefs)).toBe(false);
     expect(existsSync(sessionDir(dstKey))).toBe(false);
     expect((await sessions()).filter((d) => d.includes("resealing"))).toEqual([]);
   });

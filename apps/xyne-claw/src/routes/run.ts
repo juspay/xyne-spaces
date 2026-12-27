@@ -230,7 +230,7 @@ import {
   writeWorkspaceBinaryFiles,
 } from "../workspace.js";
 import { forkRefs } from "../encryption-client.js";
-import { toolOutputBaseDir, deleteSession, branchSession, forkSession, sessionDir, sessionExistsAnywhere, sessionRefIds } from "../session-store.js";
+import { toolOutputBaseDir, deleteSession, dropClearedCopy, branchSession, forkSession, sessionDir, sessionExistsAnywhere, sessionRefIds } from "../session-store.js";
 import { gcsUploadResultMarker } from "../storage.js";
 import { finishedResult, markerRun } from "../result-marker.js";
 import { takeLlmCitations } from "xyne-claw-shared";
@@ -1191,7 +1191,8 @@ function replyNotChecked(res: Response, route: string, err: unknown): void {
 // starts fresh (the agent forgets all prior context). Keyed the same way runs
 // resume: `buildSandboxStoreKey(userId, conversationId, agentSlug)` →
 // `<conversationId>_<agentSlug>`. S2S-only; claw-auth calls this when a user
-// types `/clear`. Idempotent — deleting a non-existent session is a no-op.
+// types `/clear`. Can be repeated; clearing a session that isn't here still
+// marks it cleared, so that no other pod's copy of it comes back.
 // Typed in Spaces, the session cleared is the one the data plane answers with, from the message's
 // device signature (`signed`). A WhatsApp chat has no browser to sign it: only a conversation id of
 // that form is cleared without.
@@ -1432,23 +1433,16 @@ router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(c
       res.json({ success: await branchSession(sourceConversationId, targetConversationId) });
       return;
     }
-    const success = await forkSession(sourceConversationId, targetConversationId, fork.transferToken, signed.deviceSignature);
     // A fork also needs the references its history points at, and the saved results with their
-    // names: copied here, under the same proof as the transcript. Without them the copy is
-    // dropped: every model call in it would fail.
-    if (success) {
-      try {
-        const refs = [...new Set([...(await sessionRefIds(targetConversationId)), ...(rowRefs ?? [])])];
-        const copied = await forkRefs(fork.transferToken, signed.deviceSignature, refs);
-        if (copied.missing > 0) clog.warn(`[clone-session] ${targetConversationId}: ${copied.missing} of ${refs.length} references not found for the source`);
-      } catch (err) {
-        await deleteSession(targetConversationId).catch(() => {});
-        clog.warn(`[clone-session] ${sourceConversationId} → ${targetConversationId}: references not copied, clone dropped: ${err instanceof Error ? err.message : String(err)}`);
-        res.json({ success: false, error: "The history's references could not be copied; the clone was dropped" });
-        return;
-      }
-    }
-    res.json({ success });
+    // names: copied under the same proof as the transcript. Without them there is no fork: every
+    // model call in it would fail.
+    const copyRefs = async (sessionName: string): Promise<void> => {
+      const refs = [...new Set([...(await sessionRefIds(sessionName)), ...(rowRefs ?? [])])];
+      const copied = await forkRefs(fork.transferToken, signed.deviceSignature, refs);
+      if (copied.missing > 0) clog.warn(`[clone-session] ${targetConversationId}: ${copied.missing} of ${refs.length} references not found for the source`);
+    };
+    const success = await forkSession(sourceConversationId, targetConversationId, fork.transferToken, signed.deviceSignature, copyRefs);
+    res.json(success ? { success } : { success, error: "The session could not be copied" });
   } catch (err) {
     clog.error(
       `[clone-session] ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
@@ -1805,17 +1799,10 @@ async function processBoundTask(
       !isPlanMode &&
       !isDailyBrief &&
       !isProactivity;
+    const planGateSession = buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ?? (piSessionConversationId || conversationId);
     const planGatePreviousReply =
-      planGateEligible && isShortFollowUp(requireRun().task?.facts.chars ?? Number.POSITIVE_INFINITY)
-        ? previousAgentReply(
-            sessionDir(
-              buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ??
-                piSessionConversationId ??
-                conversationId ??
-                "",
-            ),
-            sessionId,
-          )
+      planGateSession && planGateEligible && isShortFollowUp(requireRun().task?.facts.chars ?? Number.POSITIVE_INFINITY)
+        ? dropClearedCopy(planGateSession).then((good) => (good ? previousAgentReply(sessionDir(planGateSession), sessionId) : undefined))
         : Promise.resolve(undefined);
     const planGateDecision = planGateEligible
       ? planGatePreviousReply.then((previous) => decidePlanTracking(task, agentConfig, {}, previous)).catch(() => null)
