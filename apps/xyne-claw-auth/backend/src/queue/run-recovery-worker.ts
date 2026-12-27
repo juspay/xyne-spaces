@@ -129,7 +129,6 @@ export interface RecoverySessionContext {
   spacesAppUserId: string;
   traceId?: string;
   provider?: string;
-  chainDepth?: number;
   progressMessageId?: string;
   /** Automation/workflow result-forward target. MUST be carried here (not only
    *  in the Redis session) because xyne-claw calls back with its OWN sessionId,

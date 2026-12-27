@@ -37,7 +37,7 @@ import {
   type TokenUsage,
 } from "../agent.js";
 import { mergeLlmCallSeries, type LlmCallStat } from "../llm-turn-stats.js";
-import { parseReplyFormat,
+import {
   frameSseEvent,
   KEEPALIVE_FRAME,
   type ClawStreamEvent,
@@ -57,7 +57,6 @@ import { matchesDirectPick } from "../tool-resolution.js";
 import { describeFetchError } from "../run-deadline.js";
 import { SandboxUnavailableError } from "../sandbox-unavailable.js";
 import { isSafeId } from "../safe-id.js";
-import { isMessagingConversationId } from "../messaging-conversation.js";
 import { TurnParts } from "../turn-parts.js";
 import { requireClawAuthService } from "../middleware/auth.js";
 import { transientProviderCallback } from "../transient-provider-callback.js";
@@ -98,7 +97,6 @@ import {
 } from "../run-execution.js";
 import { reportUndeclaredBodyKeys, validate } from "./schema/common.js";
 import {
-  chainJudgeSchema,
   clearSessionSchema,
   cloneSessionSchema,
   generateOutputFormatSchema,
@@ -108,7 +106,6 @@ import {
   providerProbeSchema,
   runSessionParamsSchema,
   suggestToolsSchema,
-  type ChainJudgeBody,
   type ClearSessionBody,
   type CloneSessionBody,
   type GenerateOutputFormatBody,
@@ -202,7 +199,6 @@ import {
   branchPrefix,
 } from "xyne-claw-shared";
 import { SERVER, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../config.js";
-import { judgeChainContinuation, type ChainJudgeToolInvocation } from "../chain-judge.js";
 import type { ProbeProviderConfig } from "../provider-probe.js";
 import { buildTaxonomyInjection, listSubsystemTaxonomy } from "../twin-memory-taxonomy.js";
 import { buildMemorySearchTool, runMemoryBankId } from "../memory-search.js";
@@ -1192,24 +1188,21 @@ function replyNotChecked(res: Response, route: string, err: unknown): void {
 // `<conversationId>_<agentSlug>`. S2S-only; claw-auth calls this when a user
 // types `/clear`. Idempotent — deleting a non-existent session is a no-op.
 // Typed in Spaces, the session cleared is the one the data plane answers with, from the message's
-// device signature (`signed`). A WhatsApp chat has no browser to sign it: only a conversation id of
-// that form is cleared without.
+// device signature (`signed`); without one nothing is cleared.
 router.post("/clear-session", requireClawAuthService, reportUndeclaredBodyKeys(clearSessionSchema, "clear-session"), validate({ body: clearSessionSchema }), async (req, res: Response) => {
-  const { signed, ...named } = req.body as ClearSessionBody;
-  let session: { userId?: string | undefined; conversationId: string; agentSlug?: string | undefined } = named;
-  if (signed) {
-    try {
-      const checked = await checkCommand("/clear", signed);
-      session = { userId: checked.user, conversationId: checked.conversation, agentSlug: checked.agent };
-    } catch (err) {
-      replyNotChecked(res, "/clear-session", err);
-      return;
-    }
-  } else if (!isMessagingConversationId(named.conversationId)) {
+  const { signed } = req.body as ClearSessionBody;
+  if (!signed) {
     res.status(403).json({ success: false, error: "device-signature-required" });
     return;
   }
-  const { userId, conversationId, agentSlug } = session;
+  let session: { user: string; conversation: string; agent: string };
+  try {
+    session = await checkCommand("/clear", signed);
+  } catch (err) {
+    replyNotChecked(res, "/clear-session", err);
+    return;
+  }
+  const { user: userId, conversation: conversationId, agent: agentSlug } = session;
   const sessionKey = buildSandboxStoreKey(userId, conversationId, agentSlug) ?? conversationId;
   // NOT redundant with clearSessionSchema, and must not be removed: this guards
   // the DERIVED key, which is what reaches path.join and then a recursive rm in
@@ -3160,8 +3153,6 @@ async function processBoundTask(
     // casual chat (rhetorical questions, no verifiable deliverable), so the
     // GLOBAL default skips Twin agents; an explicit per-agent `true` still
     // honors them. Always yields to structured output (it owns delivery).
-    const replyFormat = parseReplyFormat(agentConfig?.["replyFormat"]);
-    if (replyFormat) log(`replyFormat enabled — ≤${replyFormat.maxSections} sections of ≤${replyFormat.maxWords} words`);
     const verifyAllDefault =
       (process.env["RESPONSE_VERIFY_ALL"] ?? "off").toLowerCase() === "on";
     const verifyCfg = agentConfig?.["verifyResponses"] as boolean | undefined;
@@ -3200,7 +3191,6 @@ async function processBoundTask(
           evidenceRef,
           agentSlug,
           ...(verifyResponseCriteria ? { criteria: verifyResponseCriteria } : {}),
-          ...(replyFormat ? { replyFormat } : {}),
         }),
       );
       log(
@@ -4133,12 +4123,11 @@ async function processBoundTask(
         // this ref so the tool can check drafts against gathered tool results.
         ...(verifyResponses ? { verifyResponsesRef: evidenceRef } : {}),
         citationReflection: answerFromContext ? false : citationReflection,
-        replyFormat,
         autoToolCitations,
         // Thread invocations (Spaces/Slack replies — channelId present) keep a
         // clean posted reply = the last 2 assistant turns; ask-ai and every other
         // surface keep ALL turns so the stored answer matches the streamed one.
-        finalAnswerMaxTurns: channelId ? (optEnabled("interim_messages") ? 1 : 2) : undefined,
+        finalAnswerMaxTurns: channelId ? 2 : undefined,
         ...(isRegenerate ? { isRegenerate: true } : {}),
         backgroundRegistry: childTaskRegistry,
         parentDebug: parentDebugHandle,
@@ -4426,9 +4415,6 @@ async function processBoundTask(
     callbackModel = completedModel;
 
     // Flatten: parent's top-level tools + nested MCP tools run inside subagents.
-    // Chain conditions evaluate against this combined list so users can match
-    // on specific inner tools (Bitbucket__create_pull_request) in addition to
-    // subagent wrappers (bitbucket).
     const combinedToolsUsed = [...result.toolsUsed, ...subagentInnerTools];
     if (nestedInvocations.length > 0) {
       result.toolInvocations.push(...nestedInvocations);
@@ -4702,7 +4688,7 @@ async function processBoundTask(
       result: callbackResultText,
       ...(emptyReason ? { emptyReason } : {}),
       ...(emptyReasonDetail ? { emptyReasonDetail } : {}),
-      // Raw JSON for machine consumers (chain-workflows/triggers). Present only
+      // Raw JSON for machine consumers. Present only
       // for type "json" structured output; the chat `result` above may be the
       // template-rendered markdown instead.
       ...(structuredOutputPayload !== undefined
@@ -5409,31 +5395,6 @@ export async function sendCallback(
   }
   return false;
 }
-
-// ── Chain judge endpoint (called by xyne-claw-auth webhook) ──────────────
-
-router.post("/chain-judge", requireClawAuthService, reportUndeclaredBodyKeys(chainJudgeSchema, "chain-judge"), validate({ body: chainJudgeSchema }), async (req, res: Response) => {
-  const {
-    agentResult,
-    sourceAgent,
-    targetAgent,
-    taskTemplate,
-    judgeContext,
-    toolInvocations,
-  } = req.body as ChainJudgeBody;
-
-  const decision = await judgeChainContinuation(
-    agentResult,
-    sourceAgent,
-    targetAgent,
-    taskTemplate,
-    judgeContext,
-    // Same values, two dialects: zod renders optionals as `T | undefined`,
-    // which exactOptionalPropertyTypes refuses against ChainJudgeToolInvocation.
-    toolInvocations as ChainJudgeToolInvocation[] | undefined,
-  );
-  res.json({ success: true, data: decision });
-});
 
 // ── Provider availability penny-drop (called by claw-auth's retry poller) ──
 // A run that died on provider capacity can't be retried blindly — claw-auth

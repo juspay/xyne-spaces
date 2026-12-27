@@ -69,7 +69,7 @@ function fieldMapEntries(value: unknown): Array<[string, string]> {
     .filter(([, text]) => text.trim() !== "");
 }
 
-/** The same 12-field cap as the WhatsApp card, with the same honest marker:
+/** At most 12 fields, with an honest marker:
  *  a silently shortened list reads as the whole list. */
 function fieldMapLines(value: unknown): string[] {
   const entries = fieldMapEntries(value);

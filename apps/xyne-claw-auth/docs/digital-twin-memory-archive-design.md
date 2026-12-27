@@ -18,7 +18,7 @@ Duplicate handling is deliberately conservative. Exact match on a normalized con
 
 The security constraint drives the import contract: the memories list route derives *scope* from tags (`shared`, `user:<id>`), so an attacker-supplied archive with a forged `user:<victim>` tag would cross the privacy boundary that `routes/memory.ts:589-601` exists to defend. Import therefore drops every tag from the file and rebuilds the tag set server-side from a whitelist.
 
-Scale is handled with the machinery already in the repo — `makeJobQueue()` from `queue/job-queue.ts` (the same factory behind eval-import), Redis-staged artifacts with TTL, and a cursor in `job.progress` so a pod restart resumes rather than double-writes.
+Scale is handled with the machinery already in the repo — `makeJobQueue()` from `queue/job-queue.ts`, Redis-staged artifacts with TTL, and a cursor in `job.progress` so a pod restart resumes rather than double-writes.
 
 
 ## Design
@@ -732,7 +732,7 @@ POST /memories/imports/:archiveId/undo                                       →
   source = `import:<archiveId>`. Progress reported through the same job-status route.
 ```
 
-**Job status shape** is `JobStatus<TProgress>` straight out of `queue/job-queue.ts` — `{ jobId, state, progress, failedReason? }` — so the routes are three-liners like `routes/evals/import.ts:181-193`.
+**Job status shape** is `JobStatus<TProgress>` straight out of `queue/job-queue.ts` — `{ jobId, state, progress, failedReason? }` — so the routes are three-liners like `routes/search-evals/runs.ts`.
 
 ---
 
@@ -894,7 +894,7 @@ The **join** that recovers event timestamps, inside `buildArchive`:
 3. Match candidate → memory first by `pipelineEventId`, and where an event produced several candidates, disambiguate by `contentHash(candidate.editedText ?? candidate.text) === contentHash(cleanMemoryText(memory.content))`.
 4. Event time = `pickEventTimestamp(candidate.sourceRefs)` (already exported from `services/userMemoryCuratorClient.ts:84`). Unjoined memories fall back to `memory.createdAt` and increment `counts.unjoined`.
 
-**`apps/xyne-claw-auth/backend/src/queue/twin-archive-queue.ts`** — two thin `makeJobQueue` wrappers, exactly like `queue/eval-import-queue.ts`:
+**`apps/xyne-claw-auth/backend/src/queue/twin-archive-queue.ts`** — two thin `makeJobQueue` wrappers, exactly like `queue/search-eval-run-queue.ts`:
 ```ts
 const exportQ = makeJobQueue<TwinExportJobData, TwinExportProgress>("twin-export", { attempts: 1 });
 const importQ = makeJobQueue<TwinImportJobData, TwinImportProgress>("twin-import", { attempts: 2 });

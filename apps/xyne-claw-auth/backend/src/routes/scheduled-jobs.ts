@@ -8,7 +8,7 @@
  * POST   /scheduled-jobs/:id/result — callback from xyne-claw after scheduled run
  */
 
-import { answerWithFiles, type RunAttachment } from "../lib/delivered-files.js";
+import { type RunAttachment } from "../lib/delivered-files.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { prisma } from "../db.js";
@@ -52,9 +52,7 @@ import cronParser from "cron-parser";
 import { asyncHandler, ok, badRequest, conflict, forbidden, notFound, HttpError } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
-import { notifyUser } from "../surfaces/messaging/agent-tools.js";
-import { WHATSAPP_REPLY_MODE } from "../surfaces/messaging/const.js";
-import { channelOfConversationId } from "../surfaces/messaging/ids.js";
+import { isRetiredReplyMode } from "../lib/retired-delivery.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { revealAnswerKeepFiles } from "../lib/reveal-answer.js";
 import { sealCard } from "../lib/card-signing.js";
@@ -260,13 +258,6 @@ async function postScheduledFailureNotice(row: {
   status: string;
   label: string | null;
 }, error: string | null | undefined): Promise<void> {
-  if (row.replyMode === WHATSAPP_REPLY_MODE) {
-    const next = nextFireText(row);
-    const text = [`Your scheduled task didn't go through: ${friendlyRunError(error)}`, ...(next ? [`I'll try again ${next}.`] : [])].join(" ");
-    const sent = await notifyUser({ userId: row.userId, orgId: row.orgId, text });
-    if (!sent.ok) log.warn(`[scheduled-jobs/result] Job ${row.id}: WhatsApp failure notice not sent: ${sent.error}`);
-    return;
-  }
   const agent = await prisma.agent.findFirst({
     where: { slug: row.agentSlug, orgId: row.orgId },
   });
@@ -559,13 +550,7 @@ router.post("/", guard({
   // shared channel. It must never be armed silently — gate it behind an explicit
   // approval card. When there is no channel to post into, there is nothing to
   // broadcast, so the normal (thread/DM) path applies.
-  //
-  // A job set up from a WhatsApp chat reports back to that person on WhatsApp:
-  // the run's channelId is a phone chat, not a Spaces channel, so the Spaces
-  // delivery below could never reach it — and a broadcast makes no sense there.
-  const fromChat = channelOfConversationId(conversationId) !== null;
-  const effectiveReplyMode = fromChat ? WHATSAPP_REPLY_MODE : (replyMode ?? "thread");
-  const isChannelBroadcast = !fromChat && (replyMode === "channel") && !!channelId;
+  const isChannelBroadcast = (replyMode === "channel") && !!channelId;
   // A job an agent sets up waits for a person too.
   const needsApproval = isChannelBroadcast || p.kind === "run";
 
@@ -599,7 +584,7 @@ router.post("/", guard({
       nextRunAt,
       label: texts.label ?? null,
       workspaceId: workspaceId ?? null,
-      replyMode: effectiveReplyMode,
+      replyMode: replyMode ?? "thread",
       // Armed only after the card posted below is approved; until then it sits inert
       // (the worker skips non-active rows).
       ...(needsApproval ? { status: "pending_approval" } : {}),
@@ -618,7 +603,7 @@ router.post("/", guard({
   // Not enqueued: approving the card arms it (routes/flow-action.ts).
   if (needsApproval) {
     const ist = (at: Date): string => `${at.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST`;
-    const thread = !fromChat && channelId && conversationId ? { channelId, conversationId } : null;
+    const thread = channelId && conversationId ? { channelId, conversationId } : null;
     try {
       await postScheduledJobApprovalCard({
         // The words as sent: the row holds their markers.
@@ -626,7 +611,7 @@ router.post("/", guard({
         thread,
         postsTo: isChannelBroadcast
           ? `a new message in <channelid:${channelId}>, visible to everyone in that channel`
-          : fromChat ? "a WhatsApp message to you" : thread ? "a reply in this thread" : "a direct message to you",
+          : thread ? "a reply in this thread" : "a direct message to you",
         scheduleSummary: nextRunAt
           ? `Once, ${ist(nextRunAt)}, or right away if approved after that`
           : `Recurring, \`${normalizedCron}\` (IST)${row.maxRuns ? `, ${row.maxRuns} times at most` : ""}`,
@@ -1403,6 +1388,11 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
   const finalizedStatus = payload.status === "completed" ? "completed" : "failed";
   log.info(`[metric] name=scheduled_run_outcome status=${finalizedStatus} agent=${row.agentSlug} job=${id}`);
 
+  if (isRetiredReplyMode(row.replyMode)) {
+    log.warn(`[scheduled-jobs/result] Job ${id}: result not sent, the chat it answers in is no longer supported`);
+    return;
+  }
+
   if (payload.status !== "completed") {
     // Genuine failure (recovery exhausted or not retryable) — tell the thread.
     await postScheduledFailureNotice(row, payload.error ?? payload.status).catch((err) => {
@@ -1416,23 +1406,6 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
     log.info(`[scheduled-jobs/result] Job ${id}: completed with empty result — nothing to post`);
     return;
   }
-
-  if (row.replyMode === WHATSAPP_REPLY_MODE && (payload.result?.trim() || payload.attachments?.length)) {
-    const answer = await answerWithFiles({ result: payload.result?.trim() || "Here's what you asked for.", attachments: payload.attachments ?? [] });
-    const sent = await notifyUser({
-      userId: row.userId,
-      orgId: row.orgId,
-      text: answer.result,
-      ...(answer.attachments.length ? { attachments: answer.attachments } : {}),
-    });
-    if (sent.ok) {
-      log.info(`[scheduled-jobs/result] Job ${id}: delivered on WhatsApp${sent.viaTemplate ? " (template)" : ""}`);
-    } else {
-      log.warn(`[scheduled-jobs/result] Job ${id}: WhatsApp delivery failed: ${sent.error}`);
-    }
-  }
-  // Its approval cards go to the person's Spaces DM, below.
-  if (row.replyMode === WHATSAPP_REPLY_MODE && !hasCards) return;
 
   // Resolve agent's Spaces app token scoped to the job's org.
   const agent = await prisma.agent.findFirst({
@@ -1495,9 +1468,7 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
 
     // Where the result went: its approval cards follow it. Empty: the person's DM.
     let cardsIn = { channelId: "", conversationId: "" };
-    if (row.replyMode === WHATSAPP_REPLY_MODE) {
-      // Already delivered above.
-    } else if (row.replyMode === "channel" && (row.targetChannelId || row.channelId)) {
+    if (row.replyMode === "channel" && (row.targetChannelId || row.channelId)) {
       const postChannelId = row.targetChannelId ?? row.channelId!;
       const { conversationId } = await deliverToJobThread(
         {
@@ -1551,7 +1522,7 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
       log.info(`[scheduled-jobs/result] DM'd result to user ${row.userId}`);
     }
     if (hasCards) {
-      const { approvalCardsNote, postRunApprovalCards } = await import("./webhook.js");
+      const { postRunApprovalCards } = await import("./webhook.js");
       const sent = await postRunApprovalCards(
         payload.pendingActions,
         {
@@ -1566,10 +1537,7 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
         bot,
       );
       const total = (payload.pendingActions as unknown[]).length;
-      if (row.replyMode === WHATSAPP_REPLY_MODE) {
-        const told = await notifyUser({ userId: row.userId, orgId: row.orgId, text: approvalCardsNote(sent, total) });
-        if (!told.ok) log.warn(`[scheduled-jobs/result] Job ${id}: WhatsApp approval note failed: ${told.error}`);
-      } else if (sent < total && cardsIn.channelId) {
+      if (sent < total && cardsIn.channelId) {
         await postAgentMessage(bot, {
           channelId: cardsIn.channelId,
           conversationId: cardsIn.conversationId,

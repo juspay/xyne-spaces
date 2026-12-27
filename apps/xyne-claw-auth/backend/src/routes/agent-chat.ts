@@ -1044,8 +1044,8 @@ router.get("/:slug/litellm-models", guard({ who: ["user"], params: { slug: agent
 
 // POST /agents/:slug/chat — send a message, stream progress via SSE, return result
 
-function evalRunSwitches(req: Request, optimizations: unknown): { optimizations?: string } {
-  // Only a verified service (e.g. the eval harness) may switch optimizations.
+function serviceRunSwitches(req: Request, optimizations: unknown): { optimizations?: string } {
+  // Only a verified service may switch optimizations.
   if (!callerService(req)) return {};
   return typeof optimizations === "string" && /^[a-z0-9_,+\-]{1,400}$/i.test(optimizations) ? { optimizations } : {};
 }
@@ -1238,7 +1238,7 @@ router.post(
       return;
     }
 
-    // Eval runs pin the generation LLM per request. Validate up-front (clean
+    // A run may pin its LLM per request. Validate up-front (clean
     // 400) — once the SSE stream opens we can only fail mid-stream.
     const OVERRIDABLE = new Set(["spaces", "copilot", "claude", "codex", "litellm"]);
     const harnessPinned = providerOverride?.provider === "local-harness";
@@ -1705,10 +1705,10 @@ router.post(
       ? agentProviderOrder
       : (resolvedParentProvider ? [resolvedParentProvider] : []);
 
-    // Apply the eval provider/model pin. "spaces" rides claw's per-agent
+    // Apply the provider/model pin. "spaces" rides claw's per-agent
     // modelSettings override (agent-model-settings.ts); personal providers pin
     // their config's model. providerOrder is cleared so a quota fallback can't
-    // silently swap providers mid-eval.
+    // silently swap providers mid-run.
     let runAgentConfig = agent?.config as Record<string, unknown> | undefined;
     if (sdlcResolution.repository) {
       runAgentConfig = {
@@ -1850,7 +1850,7 @@ router.post(
       fastMode: fastModeEnabled,
       // /compact shrinks the session before answering, not just summarises it.
       ...(studioMode !== "design" && aiScreenCommand.compactBeforeRun ? { compactBeforeRun: true } : {}),
-      ...evalRunSwitches(req, requestedOptimizations),
+      ...serviceRunSwitches(req, requestedOptimizations),
     };
 
     const forwardedTask = sealedTask ? commandText : typeof forwardBody["task"] === "string" ? forwardBody["task"] as string : "";
@@ -2490,7 +2490,7 @@ export async function handleAgentChatCallback(sid: string, at: AgentChatCallback
 
 /**
  * The turn's answer: its result, else a copilot agent's answers (submit-response, an empty
- * result) joined, so chat consumers (incl. eval replays) see the real answer.
+ * result) joined, so chat consumers see the real answer.
  */
 function turnAnswer(body: Record<string, unknown>): string | undefined {
   const { result, pendingResponses } = body as { result?: string; pendingResponses?: Array<{ responseId?: string; message?: string }> };

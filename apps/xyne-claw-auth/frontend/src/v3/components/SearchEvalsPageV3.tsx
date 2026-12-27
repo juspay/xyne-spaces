@@ -1191,9 +1191,8 @@ export function SearchEvalsPageV3({ userId }: SearchEvalsPageV3Props) {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [runsRefreshKey, setRunsRefreshKey] = useState(0);
 
-  // Left-docked, resizable sidebar — width persists across visits (own
-  // localStorage key so it doesn't collide with the similar resizers in
-  // EvalsPageV3.tsx). Dragging right grows it (unlike a right-docked panel,
+  // Left-docked, resizable sidebar — width persists across visits.
+  // Dragging right grows it (unlike a right-docked panel,
   // where growing is dragging left) since the sidebar is pinned to the left edge.
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     try { const s = localStorage.getItem("search-evals-sidebar-width"); return s ? parseInt(s, 10) : 320; } catch { return 320; }

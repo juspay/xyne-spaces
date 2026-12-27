@@ -54,7 +54,6 @@ export {};
 //   ...mount('/agent-chat'),
 //   ...mount('/scheduled-jobs'),
 //   ...mount('/conversation-artifacts'),
-//   ...mount('/chain-workflows'),
 //
 //   // The caller's own account: identity, connections, connector sign-in.
 //   rule('/users/me', ['GET']),
@@ -88,7 +87,6 @@ export {};
 //   // Service-to-service routes that sit inside otherwise user-facing mounts.
 //   rule('/runs/by-agent/**'),
 //   rule('/scheduled-jobs/:id/result'),
-//   rule('/chain-workflows/:id/trigger'),
 //   rule('/memory/recall-hits'),
 //
 //   // Admin-only, kept out of the SDK by design (claw-auth would refuse a
@@ -109,9 +107,6 @@ export {};
 //   rule('/servers/edit-requests', ['GET']),
 //   rule('/servers/edit-requests/:id/approve'),
 //   rule('/servers/edit-requests/:id/reject'),
-//   rule('/chain-workflows/global-requests', ['GET']),
-//   rule('/chain-workflows/global-requests/:id/approve'),
-//   rule('/chain-workflows/global-requests/:id/reject'),
 //   rule('/sandbox/repos/:key'),
 //
 //   // A connector's raw OAuth token is for the agent pod, never for a caller.

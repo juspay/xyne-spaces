@@ -4,9 +4,8 @@ import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
 import { interruptViaClaw } from "./claw-client.js";
 import { PROACTIVE, proactiveMode, type ProactiveMode } from "./config.js";
-import { deliverNudge } from "./deliver.js";
 import { mapPool } from "./pool.js";
-import { buildInterruptState, fallbackDecision, finalDecision, nudgeTask, type Decision, type LoopFacts } from "./policy.js";
+import { buildInterruptState, fallbackDecision, finalDecision, type Decision, type LoopFacts } from "./policy.js";
 import { loadPrefs } from "./prefs.js";
 import { adjustWeight, quietHoldUntil } from "./schedule.js";
 import { enqueueStaleSources, renewExpiringWatches } from "./sources.js";
@@ -131,28 +130,17 @@ export async function evaluateLoop(id: string, mode: ProactiveMode, now: Date = 
   }
 
   const nextDue = new Date(now.getTime() + Math.max(prefs.replySlaHours, 4) * HOUR);
-  if (mode === "live") {
-    const delivery = await deliverNudge({
+  // Nothing delivers a nudge yet: the decision is only recorded.
+  await prisma.nudgeLog.create({
+    data: {
       userId: loop.userId,
+      loopId: loop.id,
       agentId: prefs.agentId,
-      task: nudgeTask({ loop: facts, thread: threadFacts, threadExternalId: thread?.externalId ?? null, now }),
-      idempotencyKey: `proactive-${loop.id}-${loop.nudgeCount + 1}`,
-      now,
-    });
-    await prisma.nudgeLog.create({
-      data: {
-        userId: loop.userId,
-        loopId: loop.id,
-        agentId: prefs.agentId,
-        decision,
-        reason: delivery.ok ? reason : `${reason}; not sent: ${delivery.reason}`,
-        shadow: !delivery.ok,
-        ...(delivery.ok ? { channel: delivery.channel, runId: delivery.sessionId, sentAt: now } : {}),
-      },
-    });
-  } else {
-    await prisma.nudgeLog.create({ data: { userId: loop.userId, loopId: loop.id, agentId: prefs.agentId, decision, reason, shadow: true } });
-  }
+      decision,
+      reason: mode === "live" ? `${reason}; not sent: no_channel` : reason,
+      shadow: true,
+    },
+  });
   await prisma.openLoop.update({
     where: { id: loop.id },
     data: { status: "nudged", nudgeCount: { increment: 1 }, lastNudgedAt: now, dueAt: nextDue },

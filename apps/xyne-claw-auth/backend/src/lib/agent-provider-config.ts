@@ -202,8 +202,7 @@ export async function buildProviderConfig(provider: string, row: CredRow): Promi
     return null;
   }
   try {
-    // Keep in sync with defaultModelForProvider() in services/providerCredentials.ts,
-    // which documents the measured ok-rates behind these choices. A stale id here
+    // A stale id here
     // fails silently — ~300ms error, read as an empty completion, fallback to
     // spaces, no ERROR logged.
     const defaultModel =

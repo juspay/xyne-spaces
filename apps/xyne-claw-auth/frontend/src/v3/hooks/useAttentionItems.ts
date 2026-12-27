@@ -9,7 +9,7 @@
  *   - agent_approval ← clone/delegation requests for agents I administer
  *   - outlier   ← dashboard30d.agentTable (success-rate threshold)
  *   - dt_review ← (no API yet — emitted empty)
- *   - workflow  ← (no signal on ChainWorkflow yet — emitted empty)
+ *   - scheduled_failure ← failedScheduledRunsToday
  *   - ack       ← (no signal yet — emitted empty)
  */
 
@@ -56,8 +56,8 @@ export interface DtReviewAttentionItem extends AttentionBase {
   pendingCount: number;
 }
 
-export interface WorkflowAttentionItem extends AttentionBase {
-  kind: "workflow";
+export interface ScheduledFailureAttentionItem extends AttentionBase {
+  kind: "scheduled_failure";
   failedCount: number;
 }
 
@@ -74,7 +74,7 @@ export type AttentionItem =
   | AgentApprovalAttentionItem
   | OutlierAttentionItem
   | DtReviewAttentionItem
-  | WorkflowAttentionItem
+  | ScheduledFailureAttentionItem
   | AckAttentionItem;
 
 const SEVERITY_RANK: Record<AttentionSeverity, number> = {
@@ -192,11 +192,11 @@ export function deriveAttentionItems(data: HomeData): UseAttentionItemsResult {
     });
   }
 
-  // ── Workflow failures: scheduled runs that failed today ─────────
+  // ── Scheduled runs that failed today ─────────
   if (data.failedScheduledRunsToday > 0) {
     items.push({
-      kind: "workflow",
-      id: "workflow_failures",
+      kind: "scheduled_failure",
+      id: "scheduled_failures",
       severity: "high",
       occurredAt: new Date().toISOString(),
       dismissible: true,

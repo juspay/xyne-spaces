@@ -19,12 +19,7 @@ interface Toggle {
 }
 
 const TOGGLES: readonly Toggle[] = [
-  // Disabled: WhatsApp and the Gmail inbox are off.
-  // {
-  //   feature: 'whatsapp',
-  //   label: 'Allow on WhatsApp',
-  //   hint: 'Writes you approve from WhatsApp can use this connection.',
-  // },
+  // Disabled: the Gmail inbox is off.
   // {
   //   feature: 'gmail-inbox',
   //   label: 'Allow for the Gmail inbox',

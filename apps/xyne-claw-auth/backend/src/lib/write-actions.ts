@@ -28,7 +28,7 @@ import { createLogger } from "../logger.js";
 
 const log = createLogger("write-actions");
 
-export interface SignedWriteAction {
+interface SignedWriteAction {
   serverType: string;
   tool: string;
   params: Record<string, unknown>;

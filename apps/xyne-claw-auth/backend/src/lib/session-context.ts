@@ -12,8 +12,6 @@ import { redisService } from "../redis.js";
 import { getRecoveryContextForSession } from "../queue/run-recovery-worker.js";
 import type { ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
 import type { SlackDeliveryTarget } from "../surfaces/slack/delivery.js";
-import type { ChannelDeliveryTarget, MessagingChannelKey } from "../surfaces/messaging/plugin.js";
-import type { RootAttachmentRef } from "./workflow-handoff.js";
 import { twinScopedKey } from "./twin-scope.js";
 import type { BotRef } from "./spaces-bot.js";
 import { runInputMarkers } from "./data-plane.js";
@@ -65,25 +63,12 @@ export interface SessionContext {
    *  "react" action targets THIS message. */
   sourceMessageId?: string;
   task: string;
-  /**
-   * The ORIGINAL user request that kicked off this run/chain. For a first-touch
-   * run this equals `task`; across chain hops `task` becomes the interpolated
-   * hand-off prompt while `rootTask` stays the human's actual ask. The chain
-   * judge is fed this (not the stale interpolated task) so it can reason about
-   * whether the user's request is satisfied.
-   */
-  rootTask?: string;
-  rootAttachments?: RootAttachmentRef[];
   agentId?: string;
   agentOrgId?: string | null;
   agentSlug?: string | undefined;
   /** Display name shown in Spaces transient progress surfaces. */
   agentName?: string | undefined;
   responseMode: "conversation" | "approval";
-  /** Prepended to this run's delivered reply. Set when several runs answer the
-   *  same thread and the reader needs to tell them apart — /eval fans one
-   *  question out across providers, so each answer says which one produced it. */
-  replyPrefix?: string;
   /**
    * Suppress the thread reply for this run entirely.
    *
@@ -101,20 +86,12 @@ export interface SessionContext {
   spacesAppUserId: string;
   traceId?: string;
   provider?: string;
-  /** Current chain depth — incremented each time a chain fires. Used with maxDepth. */
-  chainDepth?: number;
-  /** Entry-point agent for this chain run. Used to resolve channel-level workflow binding. */
+  /** The agent the run began with: another one when it is that agent's failure agent. */
   rootAgentSlug?: string;
-  /** Resolved workflow ID for this chain run (if any). */
-  workflowId?: string;
   /**
    * True when this run is an /experiment or /understanding epoch (or its
    * checker). Experiment epochs run dozens of times back-to-back and their
-   * output is a proof artifact, not a user turn — so they must NOT trigger the
-   * channel's agent-chain workflow. Without this, every epoch hands off to the
-   * next agent in the chain, which for euler-doctor meant euler-reviewer
-   * refusing "I only handle PR reviews" once per epoch (40+ noise replies in a
-   * single run).
+   * output is a proof artifact, not a user turn.
    */
   isExperiment?: boolean;
   /**
@@ -151,12 +128,9 @@ export interface SessionContext {
   externalResultCallback?: ExternalResultCallbackConfig;
   /** Terminal result target for a run dispatched from a per-agent Slack app. */
   slackDelivery?: SlackDeliveryTarget;
-  /** Terminal result target for a run dispatched from a messaging channel
-   *  account (WhatsApp, Telegram, …) — see surfaces/messaging. */
-  channelDelivery?: ChannelDeliveryTarget;
   /** Surface that dispatched this run. Used by MCP tool filtering to apply
    *  surface-scoped default tools without mutating the stored agent config. */
-  triggerSource?: "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "proactivity" | MessagingChannelKey;
+  triggerSource?: "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "proactivity";
   /**
    * When true, the result-forward branch resolves the agent's plain `@Name`
    * mentions into clickable/notifying Spaces mentions (name→userId via
@@ -360,16 +334,16 @@ export async function clearPlanExecMeta(conversationId: string, agentSlug: strin
 }
 
 /**
- * `ctx` with its `task`, `rootTask` and `context` as markers: a plain one becomes the run's own marker.
+ * `ctx` with its `task` and `context` as markers: a plain one becomes the run's own marker.
  * Throws when one is plain and the session has no stored run to take a marker from.
  */
-export async function withRunMarkers<T extends { task?: string | undefined; rootTask?: string | undefined; context?: string }>(sessionId: string, ctx: T): Promise<T> {
+export async function withRunMarkers<T extends { task?: string | undefined; context?: string }>(sessionId: string, ctx: T): Promise<T> {
   const plain = (t: string | undefined) => t !== undefined && !isRefsOnly(t);
-  if (![ctx.task, ctx.rootTask, ctx.context].some(plain)) return ctx;
+  if (![ctx.task, ctx.context].some(plain)) return ctx;
   const markers = await runInputMarkers(sessionId);
   if (!markers) throw new Error(`session ${sessionId} has plain text and no stored run to take its markers from`);
   const { task, context } = markers;
-  const marked = { ...ctx, ...(plain(ctx.task) ? { task } : {}), ...(plain(ctx.rootTask) ? { rootTask: task } : {}), ...(plain(ctx.context) && context ? { context } : {}) };
+  const marked = { ...ctx, ...(plain(ctx.task) ? { task } : {}), ...(plain(ctx.context) && context ? { context } : {}) };
   if (plain(marked.context)) delete marked.context;
   return marked;
 }
@@ -379,7 +353,7 @@ export async function withRunMarkers<T extends { task?: string | undefined; root
  *   1. `session:<sessionId>` — the original per-run key. Hot path; expires
  *      naturally with the run.
  *   2. `session-by-conv:<conversationId>:<agentSlug>` — durable index that
- *      survives sessionId churn across /goal turns, chain hops, run-recovery
+ *      survives sessionId churn across /goal turns, run-recovery
  *      refires, and scheduled-job re-triggers. Catches the case where a
  *      refire path (e.g. goalRelooper's `void fetch(...)`) doesn't register
  *      the freshly-minted sessionId back to claw-auth, leaving Turn 2's
@@ -500,7 +474,7 @@ export async function keepContext(sessionId: string, ctx: SessionContext): Promi
  *   2. the durable run-recovery row   — survives a claw-auth restart
  *   3. the (conversationId, agentSlug) index — survives a claw refire that
  *      minted a brand-new sessionId claw-auth never registered (goal turns,
- *      chain hops, run-recovery, scheduled re-triggers). It is the conversation's
+ *      run-recovery, scheduled re-triggers). It is the conversation's
  *      latest run's, so it counts only when that run is the same person's; another person's
  *      run in the conversation gets one from its own row.
  * On a conv-index hit we backfill the sessionId index so subsequent callbacks

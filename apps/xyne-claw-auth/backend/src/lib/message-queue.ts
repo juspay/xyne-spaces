@@ -139,11 +139,11 @@ export interface QueuedMessage {
    */
   twinUserScopeId?: string;
   /**
-   * Byte-identical replay blobs for twin tags and messaging-channel messages.
+   * Byte-identical replay blobs for twin tags.
    * Unlike conversation-mode messages — which carry a thin task and re-derive
    * context on drain — these are enqueued BEFORE they ever dispatch, so the
-   * full /internal/run body and the SessionContext (approval mode / channel
-   * delivery preserved) are stored here and replayed verbatim on drain. NOTE: the
+   * full /internal/run body and the SessionContext (approval mode
+   * preserved) are stored here and replayed verbatim on drain. NOTE: the
    * sessionContext carries a decrypted appToken (parity with RunRecoveryState,
    * which already persists the same in Redis) — never log this blob.
    */

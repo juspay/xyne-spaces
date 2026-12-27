@@ -21,7 +21,6 @@ export { chatAttachmentRepository } from "./chatAttachmentRepository.js";
 export { designSystemRepository, DESIGN_SYSTEM_SOURCES } from "./designSystemRepository.js";
 export type { DesignSystemSource, DesignSystemOrigin, ResolvedDesignSystem, DesignSystemInput, DesignSystemUpdate } from "./designSystemRepository.js";
 export { agentRunRepository } from "./agentRunRepository.js";
-export { agentChainWorkflowRepository } from "./agentChainWorkflowRepository.js";
 export { userAgentConfigRepository } from "./userAgentConfigRepository.js";
 export { userAgentInstructionRepository } from "./userAgentInstructionRepository.js";
 export { generatedContentRepository, DAILY_BRIEF_KIND } from "./generatedContentRepository.js";
@@ -36,8 +35,6 @@ export { subagentDefinitionRepository } from "./subagentDefinitionRepository.js"
 export { subagentShareRepository } from "./subagentShareRepository.js";
 export { activeGoalRepository } from "./activeGoalRepository.js";
 export { experimentRepository } from "./experimentRepository.js";
-export { evalRepository } from "./evalRepository.js";
-export type { EvalTurnInput, ImportConversationInput } from "./evalRepository.js";
 export { searchEvalRepository, computeSearchEvalSummary, toTopResults, toMetricsSummary } from "./searchEvalRepository.js";
 export type { SearchEvalQueryInput, SearchEvalTopResult, SearchEvalRunSummary } from "./searchEvalRepository.js";
 export { sandboxRepoConfigRepository } from "./sandboxRepoConfigRepository.js";

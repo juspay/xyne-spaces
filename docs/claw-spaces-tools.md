@@ -100,7 +100,7 @@ sequenceDiagram
 - Only the approver's own Claw user token can run the write. Without it, claw-auth refuses first
   (`This Spaces action runs only as the person who approves it…`), and the data plane answers 403
   `spaces-user-token-required`. There is no fallback to the agent. Paths that have no such token
-  fail by design: claw v3 and AI-screen chat approvals, WhatsApp, a card approved by someone other
+  fail by design: claw v3 and AI-screen chat approvals, a card approved by someone other
   than the write's owner, and Spaces connector health checks.
 - The data plane returns `{ isError?, httpStatus?, facts? }` and never the result's text. Facts are
   the keys `id`, `xyneId`, `url`, `kind` and `count`, each a short string (512 at most). The

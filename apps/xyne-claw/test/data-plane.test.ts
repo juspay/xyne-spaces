@@ -105,9 +105,6 @@ beforeAll(async () => {
     if (req.url === "/v1/grep") {
       return json(200, { output: { ref: "r_0000000000000000000000ab", marker: "⟦ref:r_0000000000000000000000ab⟧", facts: { chars: 40, tokens: 10, empty: false } }, matches: 3, truncated: false, clipped: false });
     }
-    if (req.url === "/v1/measure" && JSON.parse(body).format) {
-      return json(200, { items: [{ chars: 900, tokens: 225, empty: false, format: { words: 160, sections: [20, 130, 10] } }] });
-    }
     if (req.url === "/v1/measure" && JSON.parse(body).texts) {
       // The second text is one the run may not open.
       return json(200, { items: [], texts: (JSON.parse(body).texts as string[]).map((_, i) => (i === 0 ? { chars: 20_000, tokens: 5000, empty: false } : null)) });
@@ -479,23 +476,6 @@ describe("measure", () => {
     expect(refOf(" ⟦ref:r_0123456789abcdef01234567⟧ ")).toBe("r_0123456789abcdef01234567");
     expect(refOf("⟦ref:r_0123456789abcdef0123456⟧")).toBeUndefined();
     expect(refOf("see ⟦ref:r_0123456789abcdef01234567⟧")).toBeUndefined();
-  });
-});
-
-describe("the chat format of an answer claw holds as references", () => {
-  it("is counted at the data plane: claw gets numbers and names sections by number", async () => {
-    await dp.withDataPlaneRun("sess-fmt", "tok", async () => {
-      const limits = { maxWords: 100, maxSections: 2 };
-      const check = await dp.checkReplyFormatAnywhere(`  ${MARKER} `, limits);
-      expect(check).toEqual({ ok: false, problems: ["3 sections (max 2)", "section 2 has 130 words (max 100)"] });
-      const sent = JSON.parse(seen.filter((s) => s.path === "/v1/measure").at(-1)!.body);
-      expect(sent).toEqual({ refs: [REF], format: true });
-      // Text around markers is folded into one reference first.
-      await dp.checkReplyFormatAnywhere(`Intro ${MARKER}`, limits);
-      expect(JSON.parse(seen.filter((s) => s.path === "/v1/refs/seal").at(-1)!.body).items[0]).toEqual({ text: `Intro ${MARKER}`, expand: true });
-    });
-    // Plain text outside a run is checked locally, as before.
-    expect(await dp.checkReplyFormatAnywhere("short", { maxWords: 100, maxSections: 2 })).toEqual({ ok: true, problems: [] });
   });
 });
 

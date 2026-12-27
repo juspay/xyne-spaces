@@ -64,8 +64,6 @@ export function configOrigins(): string[] {
       CONFIG.researchAgentBaseUrl,
       CONFIG.vespaFeedEndpoint,
       CONFIG.bitbucketDashboardBaseUrl,
-      // The python agent's /transcribe-audio (surfaces/messaging/transcribe.ts).
-      CONFIG.pythonAgentUrl,
     ]),
   ];
 }

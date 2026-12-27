@@ -1,8 +1,7 @@
 /**
  * Generic BullMQ job-queue factory.
  *
- * The eval import/run/judge queues are the same machine with different type
- * params: state in Redis (job.data + updateProgress), a cancel flag the worker
+ * A queue of long jobs a person starts and watches: state in Redis (job.data + updateProgress), a cancel flag the worker
  * polls between work units, and a status snapshot the UI polls. This factory is
  * that machine once; each queue module is a thin typed wrapper around it.
  */

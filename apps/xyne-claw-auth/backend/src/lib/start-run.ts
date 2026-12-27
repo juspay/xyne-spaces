@@ -1,8 +1,6 @@
 import { sanitizeAgentHandoff } from "./multi-agent-chat.js";
 import { AGENT_RUN_USER, isAgentRunUser } from "./agent-owned-run.js";
-import { scopeReplyFormat } from "./reply-format-scope.js";
 import { randomUUID } from "crypto";
-import { isMessagingChannelKey, type MessagingChannelKey } from "../surfaces/messaging/plugin.js";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
@@ -229,11 +227,10 @@ function isExperimentContext(value: unknown): boolean {
     typeof obj["deadlineAt"] === "string" && obj["deadlineAt"].trim() !== "";
 }
 
-export type AgentRunTriggerSource = "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "proactivity" | MessagingChannelKey;
+export type AgentRunTriggerSource = "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "proactivity";
 
 function triggerSourceForEventType(eventType: unknown, requested: unknown): AgentRunTriggerSource {
   if (requested === "slack") return "slack";
-  if (isMessagingChannelKey(requested)) return requested;
   if (eventType === "automation") return "automation";
   if (eventType === "scheduled_job") return "scheduled";
   return "spaces";
@@ -573,7 +570,7 @@ export async function persistUserMessage(prepared: PreparedRun): Promise<void> {
 export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult> {
   const body = input.body;
   {
-    const { task: bodyTask, context, conversationId, piSessionConversationId, agentSlug, callbackUrl, callbackSecret, channelId, deliverTo, projectId, projectName, cwd, eventType, triggerSource, slackDelivery, channelDelivery, traceId, provider, providerOrder, providerOverride, subagentProviders, subagentProviderMode, providerConfigs, progressUrl, attachments, recordingRefs, contextFiles, skills: bodySkills, attachedContext, ticketIds, canvasIds, callIds, idempotencyKey: requestedIdempotencyKey, isRegenerate, detached, fastMode, resumedFromHandoff, optimizations, generateFollowUpSuggestions } = body as {
+    const { task: bodyTask, context, conversationId, piSessionConversationId, agentSlug, callbackUrl, callbackSecret, channelId, deliverTo, projectId, projectName, cwd, eventType, triggerSource, slackDelivery, traceId, provider, providerOrder, providerOverride, subagentProviders, subagentProviderMode, providerConfigs, progressUrl, attachments, recordingRefs, contextFiles, skills: bodySkills, attachedContext, ticketIds, canvasIds, callIds, idempotencyKey: requestedIdempotencyKey, isRegenerate, detached, fastMode, resumedFromHandoff, optimizations, generateFollowUpSuggestions } = body as {
       task?: string;
       context?: string;
       conversationId?: string;
@@ -593,7 +590,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       eventType?: string;
       triggerSource?: string;
       slackDelivery?: SessionContext["slackDelivery"];
-      channelDelivery?: SessionContext["channelDelivery"];
       traceId?: string;
       provider?: string;
       providerOrder?: string[];
@@ -962,11 +958,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ...storedAgentConfig
     } = agent.agentConfig;
     let mergedAgentConfig = stripPlatformConfigKeys(
-      scopeReplyFormat(
-        storedAgentConfig,
-        (body as { agentConfig?: Record<string, unknown> }).agentConfig,
-        channelDelivery !== undefined,
-      ),
+      { ...storedAgentConfig, ...(body as { agentConfig?: Record<string, unknown> }).agentConfig },
     );
     if (!isInternalRun) {
       const {
@@ -1187,8 +1179,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         // drop to the platform default).
         // Resolve the agent's own configs when the request did not carry one for
         // this provider. Without this the pin is silently dropped and the run
-        // lands on the platform default — /eval saw all four arms report
-        // "spaces" while each claimed a different pin.
+        // lands on the platform default.
         let cfg = effectiveProviderConfigs?.[runOverride.provider];
         if (!cfg) {
           const fromAgent = await resolveAgentProviderConfigs({ id: agent.id, config: agent.config })
@@ -1353,31 +1344,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ? injectedCallbackUrl
       : (callbackUrl ?? injectedCallbackUrl);
 
-    // Same two-gate rule for the WhatsApp notify tool (routes/mcp.ts lists and
-    // gates it; claw would strip it from a stored selection that lacks it —
-    // and a virtual server's tool survives claw's gate only as a direct pick).
-    // An agent with no selection gets an empty one in claw unless it is an
-    // orchestrator, which is unrestricted: inventing a selection there would
-    // restrict it to this one tool, so it is left alone.
-    const storedTools = mergedAgentConfig["tools"];
-    const selection =
-      storedTools && typeof storedTools === "object" && !Array.isArray(storedTools)
-        ? (storedTools as Record<string, unknown>)
-        : agent.delegationTier === "orchestrator"
-          ? null
-          : {};
-    if (selection) {
-      const { canNotifyOnWhatsApp } = await import("../routes/mcp.js");
-      const { NOTIFY_TOOL_NAME } = await import("../surfaces/messaging/agent-tools.js");
-      if (await canNotifyOnWhatsApp(resolved.userId, { channelDelivery, agentOrgId: agent.orgId })) {
-        const tools = selection;
-        const direct = Array.isArray(tools["direct"]) ? tools["direct"].filter((v): v is string => typeof v === "string") : [];
-        if (!direct.includes(NOTIFY_TOOL_NAME)) {
-          mergedAgentConfig = { ...mergedAgentConfig, tools: { ...tools, direct: [...direct, NOTIFY_TOOL_NAME] } };
-        }
-      }
-    }
-
     if (injectedCallbackUrl) {
       try {
         const bot = runBotRef(agent.id, body);
@@ -1402,7 +1368,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
           ...(traceId ? { traceId } : {}),
           ...(externalResultCallback ? { externalResultCallback } : {}),
           ...(defaultTriggerSource === "slack" && slackDelivery ? { slackDelivery } : {}),
-          ...(isMessagingChannelKey(defaultTriggerSource) && channelDelivery ? { channelDelivery } : {}),
         };
         const { setSession } = await import("../routes/webhook.js");
         await setSession(

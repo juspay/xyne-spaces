@@ -105,8 +105,6 @@ vi.mock("./texts.js", async () => {
 });
 vi.mock("./design-shares.js", () => ({ designShareUrl: vi.fn() }));
 vi.mock("../lib/scheduled-job-card.js", async (importOriginal) => ({ ...(await importOriginal<object>()), deliverToJobThread: vi.fn() }));
-vi.mock("../surfaces/messaging/agent-tools.js", () => ({ notifyUser: vi.fn() }));
-vi.mock("../surfaces/messaging/ids.js", () => ({ channelOfConversationId: (id?: string) => (id === "wa-conv" ? "whatsapp" : null) }));
 vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: vi.fn(async () => ({ botUserId: "bot-1" })) }));
 vi.mock("../lib/session-context.js", () => ({ resolveSessionContext: vi.fn(async (id: string) => state.sessions[id] ?? null) }));
 vi.mock("../lib/card-signing.js", () => ({ sealCard: (flow: unknown) => flow }));
@@ -283,8 +281,8 @@ describe("POST /scheduled-jobs from a run", () => {
 
   beforeEach(() => {
     state.tables["AgentRun"] = [
-      // A WhatsApp run: its channel is the phone chat, and it has no workspace.
-      { id: "ar-wa", sessionId: "sess-wa", userId: "user-a", orgId: ORG1, agentSlug: "helper", channelId: "wa-chat", conversationId: "wa-conv" },
+      // A Slack run: its channel is Slack's, and it has no workspace.
+      { id: "ar-slack", sessionId: "sess-slack", userId: "user-a", orgId: ORG1, agentSlug: "helper", channelId: "slack-chan", conversationId: "slack-conv" },
       { id: "ar-ask", sessionId: "sess-ask", userId: "user-a", orgId: ORG1, agentSlug: "helper", channelId: "chan-ask", conversationId: "chat-ask" },
       // Another person's run in a channel A's runs are not in.
       { id: "ar-b", sessionId: "sess-b", userId: "user-b", orgId: ORG1, agentSlug: "helper", channelId: "chan-b", conversationId: "chat-b" },
@@ -293,11 +291,9 @@ describe("POST /scheduled-jobs from a run", () => {
 
   it("schedules into its own run's channel and conversation without a workspace", async () => {
     state.homeWorkspace = "ws-home";
-    const res = await call(runOf("sess-wa"), "POST", "/", asked({ channelId: "wa-chat", conversationId: "wa-conv" }));
+    const res = await call(runOf("sess-slack"), "POST", "/", asked({ channelId: "slack-chan", conversationId: "slack-conv" }));
     expect(res.status).toBe(200);
-    expect(jobs()[1]).toMatchObject({ userId: "user-a", channelId: "wa-chat", conversationId: "wa-conv", workspaceId: "ws-home" });
-    // The card can't go to a phone chat: it is a Spaces DM.
-    expect(state.cards[0]).toMatchObject({ channelId: "dm-1" });
+    expect(jobs()[1]).toMatchObject({ userId: "user-a", channelId: "slack-chan", conversationId: "slack-conv", workspaceId: "ws-home" });
   });
 
   it("needs its recorded workspace and the Spaces check for any other channel", async () => {

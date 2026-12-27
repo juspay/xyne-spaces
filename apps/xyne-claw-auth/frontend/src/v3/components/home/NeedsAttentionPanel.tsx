@@ -63,9 +63,6 @@ export function NeedsAttentionPanel({
             navigate("/v3/dashboard");
           }
           return;
-        case "open-workflow":
-          navigate("/v3/workflows");
-          return;
         case "ack-view":
           navigate("/v3/agents");
           return;

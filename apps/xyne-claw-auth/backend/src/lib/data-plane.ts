@@ -819,10 +819,10 @@ export async function heldOwnerOfRun(run: { orgId: string; userId: string; agent
 
 /**
  * What a person signed a standing grant for (devices.rs `delegate-connection`). Disabled: the data
- * plane no longer accepts "whatsapp" or "gmail-inbox" (both features are off); kept in the type for
- * the switched-off code that still names them.
+ * plane no longer accepts "gmail-inbox" (the feature is off); kept in the type for
+ * the switched-off code that still names it.
  */
-export const CONNECTION_FEATURES = ["whatsapp", "gmail-inbox", "app-connectors", "automation-approve"] as const;
+export const CONNECTION_FEATURES = ["gmail-inbox", "app-connectors", "automation-approve"] as const;
 export type ConnectionFeature = (typeof CONNECTION_FEATURES)[number];
 
 /** The person's approval for one use of a connection. */

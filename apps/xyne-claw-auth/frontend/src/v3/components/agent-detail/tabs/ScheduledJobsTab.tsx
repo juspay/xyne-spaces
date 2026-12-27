@@ -715,11 +715,11 @@ function JobCard({
       <div className="flex flex-col gap-1.5 pl-11">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[12px] text-xyne-fg-tertiary">output:</span>
-          {/* A job set up from WhatsApp texts its owner back there; there is no
-              Spaces thread or channel to switch it to. */}
+          {/* A job set up from a chat Claw no longer answers in has no Spaces
+              thread or channel to switch it to. */}
           {replyMode === "whatsapp" ? (
             <span className="rounded-lg border border-xyne-border bg-xyne-surface px-2.5 py-1 text-[12px] text-xyne-fg-primary">
-              WhatsApp message to you
+              not sent: this chat is no longer supported
             </span>
           ) : (
           <div className="inline-flex overflow-hidden rounded-lg border border-xyne-border bg-xyne-surface">

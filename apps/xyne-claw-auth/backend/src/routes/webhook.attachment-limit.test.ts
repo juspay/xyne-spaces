@@ -52,7 +52,7 @@ vi.mock("../repositories/index.js", () => {
     agentRepository: { findBySlug: agent, findBySlugWithRelations: agent },
     userRepository: { findById: async (id: string) => ({ id, orgId: "org-1" }) },
     userAgentConfigRepository: {}, userProviderCredentialsRepository: {}, agentProviderCredentialsRepository: {},
-    agentShareRepository: {}, agentRunRepository: {}, chatMessageRepository: {}, agentChainWorkflowRepository: {},
+    agentShareRepository: {}, agentRunRepository: {}, chatMessageRepository: {},
     activeGoalRepository: {}, experimentRepository: {}, agentRequestRepository: {},
   };
 });

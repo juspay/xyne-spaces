@@ -32,7 +32,6 @@ import type {
   McpGlobalCredsDetail,
   McpPublishRequest,
   PlatformAdmin,
-  WorkflowGlobalRequest,
 } from './clawAdminTypes';
 
 const scopeQuery = (scope: AdminOrgScope): string => (scope === 'all' ? '?orgScope=all' : '');
@@ -244,37 +243,6 @@ export async function rejectServerPublish(
 ): Promise<void> {
   await clawApiRequest<unknown>(
     `/servers/publish-requests/${encodeURIComponent(serverId)}/reject`,
-    { userId, method: 'POST', body: JSON.stringify(note ? { note } : {}) },
-  );
-}
-
-export async function listWorkflowGlobalRequests(
-  userId: string,
-  scope: AdminOrgScope,
-): Promise<WorkflowGlobalRequest[]> {
-  return clawApiRequest<WorkflowGlobalRequest[]>(
-    `/chain-workflows/global-requests${scopeQuery(scope)}`,
-    { userId },
-  );
-}
-
-export async function approveWorkflowGlobalRequest(
-  userId: string,
-  requestId: string,
-): Promise<void> {
-  await clawApiRequest<unknown>(
-    `/chain-workflows/global-requests/${encodeURIComponent(requestId)}/approve`,
-    { userId, method: 'POST' },
-  );
-}
-
-export async function rejectWorkflowGlobalRequest(
-  userId: string,
-  requestId: string,
-  note?: string,
-): Promise<void> {
-  await clawApiRequest<unknown>(
-    `/chain-workflows/global-requests/${encodeURIComponent(requestId)}/reject`,
     { userId, method: 'POST', body: JSON.stringify(note ? { note } : {}) },
   );
 }
