@@ -6,6 +6,8 @@ import { SDLC_AGENT_SLUG, getAllCustomTools } from "xyne-claw-shared";
 import { sdlcAgentDesiredState } from "../src/lib/sdlc-agent-sync.js";
 import { TEXT_AGENT, isPersonsText, storeText, type PutTextResult } from "../src/lib/data-plane.js";
 import { agentRepository } from "../src/repositories/index.js";
+import { runAs } from "../src/acl/principal.js";
+import { agentPrincipal } from "../src/acl/identity.js";
 
 const prisma = new PrismaClient();
 
@@ -25,16 +27,19 @@ async function keepingPersons(what: string, put: Promise<PutTextResult>): Promis
 
 /**
  * Seeded texts live at the data plane (G4): each seed run puts the code's text with reason
- * `seed`, a new version only when it changed, and the column holds the marker.
+ * `seed`, a new version only when it changed, and the column holds the marker. Written as a run
+ * of the agent's own, in its org.
  */
 async function seedPrompt<T extends { id: string; orgId: string; slug: string }>(agent: T, prompt: string): Promise<T> {
-  const put = await keepingPersons(`agent ${agent.slug}`, storeText({ orgId: agent.orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId: agent.orgId, agentId: agent.id }, { plain: prompt, reason: "seed" }, { ifChanged: true }));
-  if (put?.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put });
-  return agent;
+  return runAs(agentPrincipal(agent.orgId, agent.slug, "seed"), async () => {
+    const put = await keepingPersons(`agent ${agent.slug}`, storeText({ orgId: agent.orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId: agent.orgId, agentId: agent.id }, { plain: prompt, reason: "seed" }, { ifChanged: true }));
+    if (put?.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put });
+    return agent;
+  });
 }
 
 async function seedSkill(skill: { id: string; orgId: string; slug: string }, content: string): Promise<void> {
-  const put = await keepingPersons(`skill ${skill.slug}`, storeText({ orgId: skill.orgId, userId: TEXT_AGENT }, "skill-body", { orgId: skill.orgId, skillId: skill.id }, { plain: content, reason: "seed" }, { ifChanged: true }));
+  const put = await keepingPersons(`skill ${skill.slug}`, runAs(agentPrincipal(skill.orgId, "seed", "seed"), () => storeText({ orgId: skill.orgId, userId: TEXT_AGENT }, "skill-body", { orgId: skill.orgId, skillId: skill.id }, { plain: content, reason: "seed" }, { ifChanged: true })));
   if (put) await prisma.skill.update({ where: { id: skill.id }, data: { content: put.marker } });
 }
 const SKILLS_DIR = join(SEED_DIR, "..", "..", "..", "xyne-claw", "skills");

@@ -163,7 +163,7 @@ export const skillRepository = {
     // The files are saved either way: a refused text stays, and a file put back continues it.
     await deleteTexts({ orgId: skill.orgId, userId: actor.userId }, removed, deleteSignature).catch((err: unknown) => {
       if (!(err instanceof DataPlaneError && err.status === 403)) throw err;
-      log.warn(`[skills] ${skill.id}: ${removed.length} removed files' texts stay (${err.reason ?? "refused"})`);
+      log.warn(`[skills] ${skill.id}: removed files' texts stay: ${removed.join(", ")} (${err.reason ?? "refused"})`);
     });
   },
 };
