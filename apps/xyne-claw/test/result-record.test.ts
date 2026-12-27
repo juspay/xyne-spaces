@@ -20,7 +20,7 @@ vi.mock("../src/custom-tools.js", async (original) => {
 
 const { SERVER } = await import("../src/config.js");
 const { executeRunFromPayload } = await import("../src/run-execution.js");
-const { ANSWER_NOT_KEPT, recordedAnswer } = await import("../src/result-record.js");
+const { ANSWER_NOT_KEPT, ANSWER_NOT_SEALED, recordedAnswer } = await import("../src/result-record.js");
 
 const reply = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status });
 const ref = (n: number) => `⟦ref:r_${String(n).padStart(24, "0")}⟧`;
@@ -116,7 +116,7 @@ describe("the record of a finished run", () => {
 it("a result carries its answer once, as `result`", async () => {
   const value = { invoices: 42 };
   const [sent] = await deliver({ ...formatted({ type: "json", schema: { type: "object" } }, value), eventType: "automation" });
-  expect(JSON.parse(sent!["result"] as string)).toEqual(value);
+  expect(JSON.parse(opened(sent!["result"] as string))).toEqual(value);
   const { result: _result, ...rest } = sent!;
   expect(JSON.stringify(rest)).not.toContain("invoices");
 });
@@ -151,6 +151,19 @@ describe("a finished run delivered again", () => {
     await crashBeforeResult(more);
     expect(JSON.parse(record())).toMatchObject({ status: "completed" });
     expect(record()).not.toContain("42 invoices");
+    expect(await deliver(more)).toEqual([expect.objectContaining({ status: "completed", result: ANSWER_NOT_KEPT })]);
+    expect(m.runTask).not.toHaveBeenCalled();
+  });
+
+  it("ends in an error when a JSON answer can't be sealed, and does not start again", async () => {
+    m.sealing = false;
+    const more = formatted({ type: "json", schema: { type: "object" } }, { title: ref(1), note: READABLE });
+    const [failed] = await deliver(more);
+    expect(failed).toMatchObject({ status: "failed", error: ANSWER_NOT_SEALED });
+    expect(failed).not.toHaveProperty("result");
+    expect(failed).not.toHaveProperty("emptyReason");
+    expect(JSON.stringify(m.callbackFetch.mock.calls) + record()).not.toContain("42 invoices");
+    m.runTask.mockClear();
     expect(await deliver(more)).toEqual([expect.objectContaining({ status: "completed", result: ANSWER_NOT_KEPT })]);
     expect(m.runTask).not.toHaveBeenCalled();
   });

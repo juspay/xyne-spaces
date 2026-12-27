@@ -178,18 +178,28 @@ const ticket = { title: 'The "blue" otter\nswims', priority: "high", due: "2030-
 const as = (schema: object, template?: string) => ({ type: "json", schema, ...(template ? { template } : {}) });
 
 describe("the answer of an agent with a JSON format", () => {
-  it("holds markers for its free texts only, and opens to the same JSON", async () => {
+  it("keeps its keys, numbers and booleans, holds markers for its texts, and opens to the same JSON", async () => {
     const [sent] = await answer(as(TICKET), ticket);
-    const { title, steps, tags, ...facts } = JSON.parse(sent!["result"] as string) as typeof ticket;
-    expect(facts).toEqual({ priority: "high", due: "2030-01-02", code: "T-1", kind: "ticket", points: 3, done: false });
-    for (const text of [title, steps[0]!.note, ...tags]) expect(text).toMatch(/^⟦ref:r_\d{24}⟧$/);
+    const marker = expect.stringMatching(/^⟦ref:r_\d{24}⟧$/);
+    expect(JSON.parse(sent!["result"] as string)).toEqual({ title: marker, priority: marker, due: marker, code: marker, kind: marker, points: 3, done: false, steps: [{ note: marker }], tags: [marker, marker] });
     expect(JSON.parse(delivered(sent)["result"] as string)).toEqual(ticket);
+    expect(leftTheRun()).not.toMatch(/otter|river/i);
+  });
+
+  it.each([
+    ["behind a $ref", { type: "object", properties: { a: { $ref: "#/$defs/t" } }, $defs: { t: { type: "string" } } }, { a: "otter" }],
+    ["under free-form keys", { type: "object", additionalProperties: { type: "string" } }, { first: "otter", second: "river" }],
+    ["past the 64th field", { type: "object", properties: Object.fromEntries(Array.from({ length: 70 }, (_, i) => [`f${i}`, { type: "string" }])) }, Object.fromEntries(Array.from({ length: 70 }, (_, i) => [`f${i}`, `otter ${i}`]))],
+    ["with a length limit", { type: "object", properties: { a: { type: "string", maxLength: 10 }, n: { type: "integer" } } }, { a: "otter", n: 1 }],
+  ])("holds no readable text %s", async (_name, schema, value) => {
+    const [sent] = await answer(as(schema), value);
+    expect(JSON.parse(delivered(sent)["result"] as string)).toEqual(value);
     expect(leftTheRun()).not.toMatch(/otter|river/i);
   });
 
   it("is rendered by its template with markers", async () => {
     const [sent] = await answer(as(TICKET, "**{{title}}** ({{priority}})\n{{#each steps}}- {{note}}\n{{/each}}{{tags}}"), ticket);
-    expect(sent!["result"]).toMatch(/^\*\*⟦ref:r_\d{24}⟧\*\* \(high\)\n- ⟦/);
+    expect(sent!["result"]).toMatch(/^(⟦ref:r_\d{24}⟧|\s)+$/);
     expect(delivered(sent)["result"]).toBe('**The "blue" otter\nswims** (high)\n- Feed the otter\notter, river');
     expect(leftTheRun()).not.toMatch(/otter|river/i);
   });
@@ -198,7 +208,7 @@ describe("the answer of an agent with a JSON format", () => {
     const [sent] = await answer(as({ type: "string" }), { result: 'An "otter"' });
     expect(sent!["result"]).toMatch(/^⟦ref:r_\d{24}⟧$/);
     expect(delivered(sent)["result"]).toBe('An "otter"');
-    expect((await answer(as({ type: "string", enum: ["yes", "no"] }), { result: "yes" }))[0]!["result"]).toBe("yes");
+    expect(delivered((await answer(as({ type: "string", enum: ["yes", "no"] }), { result: "yes" }))[0])["result"]).toBe("yes");
   });
 
   it.each([

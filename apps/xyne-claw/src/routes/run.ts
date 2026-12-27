@@ -230,7 +230,7 @@ import { ingestAttachments } from "../attachment-ingest.js";
 import { metric } from "../metrics.js";
 import { decidePlanTracking, isShortFollowUp, previousAgentReply } from "../plan-gate.js";
 import { producedNothingVisible, runWithProviderFallback } from "../provider-fallback.js";
-import { ANSWER_NOT_KEPT, recordedAnswer } from "../result-record.js";
+import { ANSWER_NOT_KEPT, ANSWER_NOT_SEALED, recordedAnswer, sealedAnswer } from "../result-record.js";
 import { isDraining } from "../drain.js";
 import {
   buildDesignSystemPromptInjection,
@@ -4528,7 +4528,7 @@ async function processBoundTask(
     const explainerVideoAttached =
       taskCommand?.command === "/explainer" &&
       resultAttachments.some((attachment) => "mimeType" in attachment && attachment.mimeType === "video/mp4");
-    const callbackResultText = explainerVideoAttached ? "" : defaultCallbackResultText;
+    let callbackResultText = explainerVideoAttached ? "" : defaultCallbackResultText;
 
     // Honor an explicit user stop even when generation FINISHED before the abort
     // could interrupt it. Non-copilot agents (codex/spaces) deliver their final
@@ -4548,6 +4548,37 @@ async function processBoundTask(
         status: "cancelled",
       });
       return;
+    }
+
+    const recordFinished = (answer: { result?: string }) => gcsUploadResultMarker(
+      idempotencyKey ?? sessionId,
+      Buffer.from(
+        JSON.stringify({
+          idempotencyKey: idempotencyKey ?? sessionId,
+          sessionId,
+          status: "completed",
+          completedAt: new Date().toISOString(),
+          ...answer,
+          toolsUsed: combinedToolsUsed,
+          // Outbox-growth fields — not consumed yet; let this marker become the
+          // reconciler's record for idempotent delivery/ack later.
+          deliveredToUser: false,
+          recoveryAcked: false,
+        }),
+        "utf8",
+      ),
+    ).catch(() => {});
+
+    // The data plane sealed the texts submit-result lists; the rest of a JSON answer is sealed
+    // here. Without that the run ends in an error, recorded as finished so it isn't started again.
+    if (answerFromJson) {
+      try {
+        callbackResultText = await sealedAnswer(callbackResultText);
+      } catch (err) {
+        logErr("the answer could not be sealed:", err);
+        await recordFinished({});
+        throw new Error(ANSWER_NOT_SEALED);
+      }
     }
 
     if (activeRuns.get(sessionId)?.gracefulInterruptRequested === true) {
@@ -4584,25 +4615,7 @@ async function processBoundTask(
     // sessionId (= rootSessionId for the original dispatch). Best-effort: a
     // failed marker write just means a re-dispatch would re-run (current behavior).
     // Its answer is markers; one that can't be sealed is left out (result-record.ts).
-    const recorded = await recordedAnswer(callbackResultText);
-    await gcsUploadResultMarker(
-      idempotencyKey ?? sessionId,
-      Buffer.from(
-        JSON.stringify({
-          idempotencyKey: idempotencyKey ?? sessionId,
-          sessionId,
-          status: "completed",
-          completedAt: new Date().toISOString(),
-          ...recorded,
-          toolsUsed: combinedToolsUsed,
-          // Outbox-growth fields — not consumed yet; let this marker become the
-          // reconciler's record for idempotent delivery/ack later.
-          deliveredToUser: false,
-          recoveryAcked: false,
-        }),
-        "utf8",
-      ),
-    ).catch(() => {});
+    await recordFinished(await recordedAnswer(callbackResultText));
 
     // If the run delivered nothing user-visible AND we fell back between
     // providers, the blank is a provider failure (429/quota, a transient
