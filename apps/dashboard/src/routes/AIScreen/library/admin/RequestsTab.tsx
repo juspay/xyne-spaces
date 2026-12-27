@@ -746,6 +746,7 @@ export function RequestsTab({
                         variant='ghost'
                         size='icon'
                         aria-label={row.approveLabel}
+                        aria-expanded={row.approveDetail ? approvingKey === row.key : undefined}
                         disabled={busy || row.approveDisabled}
                         onClick={() => {
                           if (!row.approveDetail) return row.onApprove();

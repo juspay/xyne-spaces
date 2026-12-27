@@ -58,3 +58,8 @@ connectRouter.get("/connect/:token", oauthLimiter, async (req: Request, res: Res
   const workspaceId = await getWorkspaceIdForUser(grant.userId);
   res.redirect(302, connectorDashboard(grant.serverType, workspaceId));
 });
+
+/** Where a sign-in started from an older link still returns. Remove a release after signed connecting is live. */
+connectRouter.get("/connect/:token/done", (_req: Request, res: Response) => {
+  htmlPage(res, 200, "Head back to the chat", "If you finished signing in, ask again there. If not, ask for a new link.");
+});

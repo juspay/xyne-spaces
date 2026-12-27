@@ -43,7 +43,7 @@ export function connectorBox(body: unknown): TypedKeyBox | undefined {
 }
 
 /** A connection asked for without a browser's signature: an app that can't sign, or a page from before it did. */
-export const notSigned = () => new HttpError(403, "Connect from Xyne Spaces in your browser. If you're there already, reload the page and try again.");
+export const notSigned = () => new HttpError(409, "Connect from Xyne Spaces in your browser. If you're there already, reload the page and try again.");
 
 /** Have the data plane try and seal a connector's typed credentials: the row's columns. Throws HttpError with what to tell the person. */
 export async function sealTypedConnector(input: {

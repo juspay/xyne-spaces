@@ -45,7 +45,9 @@ describe("connect links", () => {
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("https://spaces.test/ws/ai/library/mcp/google");
     expect(getWorkspaceIdForUser).toHaveBeenCalledWith("u1");
-    expect((await fetch(`${local(url)}/done`)).status).toBe(404);
+    const done = await fetch(`${local(url)}/done`);
+    expect(done.status).toBe(200);
+    expect(await done.text()).toContain("Head back to the chat");
   });
 
   it("opens the connector list when no workspace is available", async () => {
