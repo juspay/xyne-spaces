@@ -55,8 +55,9 @@ function sessionsRoot(): string {
   return path.join(PATHS.dataDir, "sessions");
 }
 
-/** Get the session directory for a conversationId */
+/** Get the session directory for a conversationId: one folder right under the sessions root. */
 export function sessionDir(conversationId: string): string {
+  if (/[/\\\0]|^\.\.?$/.test(conversationId)) throw new Error("not a session's name");
   return path.join(sessionsRoot(), conversationId);
 }
 
@@ -480,9 +481,9 @@ async function restoreBareSpillFromPvcFallback(storeKey: string): Promise<void> 
 
 async function restoreFromPvcFallback(conversationId: string, keepExisting: boolean): Promise<boolean> {
   if (!SESSIONS_PVC_FALLBACK) return false;
-  const source = path.join(SESSIONS_PVC_FALLBACK_DIR, conversationId);
-  if (!existsSync(source)) return false;
   const local = sessionDir(conversationId);
+  const source = path.join(SESSIONS_PVC_FALLBACK_DIR, path.basename(local));
+  if (!existsSync(source)) return false;
   const tmp = `${local}.pvc-${Date.now()}`;
   try {
     await rm(tmp, { recursive: true, force: true }).catch(() => {});

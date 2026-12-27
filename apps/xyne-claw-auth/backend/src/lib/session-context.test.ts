@@ -8,7 +8,7 @@ vi.mock("../redis.js", () => ({
 vi.mock("../queue/run-recovery-worker.js", () => ({ getRecoveryContextForSession: async () => null }));
 vi.mock("./data-plane.js", () => ({ runInputMarkers: async () => undefined }));
 
-const { contextFromRow, contextOwner, deleteSession, getSession, getSessionByConv, keepContext, resolveSessionContext, setSession } = await import("./session-context.js");
+const { answersAsBefore, contextFromRow, contextOwner, deleteSession, getSession, getSessionByConv, keepContext, resolveSessionContext, setSession } = await import("./session-context.js");
 type Ctx = Parameters<typeof setSession>[1];
 const ctxOf = (senderId: string, more: Partial<Ctx> = {}) =>
   ({ mentionedUserId: "bot", senderId, senderName: senderId, channelId: "ch", channelName: "ch", conversationId: "conv", task: "", agentSlug: "helper", responseMode: "conversation", bot: { clawAgentId: "a", workspaceId: "w" }, spacesAppId: "app", spacesAppUserId: "bot", ...more }) as Ctx;
@@ -63,6 +63,7 @@ it("a card saved on a context from the row leaves the run's own in place", async
   await setSession("run-b", { ...built, planMessageId: "card" });
   const kept = await getSession("run-b");
   expect(kept).toMatchObject({ senderName: "registered", planMessageId: "card" });
+  expect((await getSessionByConv("conv", "helper"))?.planMessageId).toBeUndefined();
   expect(kept).not.toHaveProperty("fromRow");
 });
 
@@ -91,4 +92,14 @@ it("a run outside a conversation has no context to build, and one inside keeps i
   expect(await contextFromRow("run-b")).toBeNull();
   m.run = rowOf("b");
   expect(await contextFromRow("run-b")).toMatchObject({ workspaceId: "w", channelId: "ch" });
+});
+
+it("a twin that answered in the conversation does so in the run that goes on for it, and only then", async () => {
+  m.run = rowOf("b", "digital-twin");
+  await answersAsBefore("next", { agentSlug: "digital-twin", responseMode: "conversation" });
+  expect(await getSession("next")).toMatchObject({ responseMode: "conversation", senderId: "b" });
+  await answersAsBefore("drafts", { agentSlug: "digital-twin", responseMode: "approval" });
+  await answersAsBefore("other", { agentSlug: "helper", responseMode: "conversation" });
+  expect(await getSession("drafts")).toBeNull();
+  expect(await getSession("other")).toBeNull();
 });

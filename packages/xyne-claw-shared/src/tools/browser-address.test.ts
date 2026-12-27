@@ -192,6 +192,7 @@ describe("numbers and ids in an address", () => {
     "https://example.com/?u=a,+919876543210",
     "https://example.com/?u=(+919876543210)",
     "https://example.com/#call/x+919876543210",
+    "https://example.com/#call/x+6591234567",
   ])("a phone number stays one: %s", async (url) => {
     expect(await open(url)).toMatch(/PII/);
   });

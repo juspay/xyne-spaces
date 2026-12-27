@@ -135,6 +135,7 @@ import { sendInterimMessage } from "../surfaces/messaging/interim.js";
 import { claimOrQueue } from "../lib/conversation-gate.js";
 import { buildHandoffContext, downloadRootAttachments, mergeHandoffAttachments, toRootAttachmentRefs } from "../lib/workflow-handoff.js";
 import {
+  answersAsBefore,
   getActivePlanCard,
   setActivePlanCard,
   clearActivePlanCard,
@@ -260,6 +261,7 @@ async function scheduleCapacityRetryIfNeeded(
     ...(ctx.resultForwardUrl ? { resultForwardUrl: ctx.resultForwardUrl } : {}),
     ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
     ...(payload.sessionId ? { fromSessionId: payload.sessionId } : {}),
+    responseMode: ctx.responseMode,
   };
 
   let card: { messageId: string; spacesAppId?: string } | undefined;
@@ -3395,9 +3397,9 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     ctx = await ensureSessionContextOrg(ctx, sessionId);
     resultConversationId = ctx?.conversationId ?? resultConversationId;
     resultAgentSlug = ctx?.agentSlug ?? resultAgentSlug;
-    // Twin runs are drained per-owner (mentionedUserId = the twin owner). Only
-    // digital-twin uses a user-scoped queue; everything else stays unscoped.
-    resultUserScope = ctx?.agentSlug === "digital-twin" ? (ctx?.mentionedUserId ?? "") : "";
+    // A mentioned twin's runs are drained per-owner (mentionedUserId = the twin owner), as its
+    // slot was taken; everything else, a twin that is written to included, stays unscoped.
+    resultUserScope = ctx?.agentSlug === "digital-twin" && ctx.responseMode === "approval" ? (ctx?.mentionedUserId ?? "") : "";
     dedupReleaseConversationId = ctx?.conversationId ?? "";
     dedupReleaseAgentSlug = ctx?.agentSlug ?? "";
 
@@ -5496,6 +5498,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
               : { ok: false as const, status: 400, error: "the goal names no user or org" };
             if (next.ok) {
               goalContinues = true;
+              await answersAsBefore(next.sessionId, ctx);
               log.info(`[goal] continuing for conv ${ctx.conversationId}`);
             } else {
               // Left active, the person's next message would be judged as this turn.

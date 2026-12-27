@@ -63,7 +63,7 @@ function asPatternsRead(parsed: URL): URL {
   url.pathname = inTwo(parsed.pathname.replace(/(?<=\/)00+(?=\d{1,9}(?:\/|$))/g, ""));
   url.search = inTwo(query.join("&"));
   // In the part after "#" a "+" may be a plus: before a phone number with its country it stays.
-  url.hash = parsed.hash.replace(/(?<=[a-z0-9])\+(?!\d{11})/gi, "%20");
+  url.hash = parsed.hash.replace(/(?<=[a-z0-9])\+(?!\d{11}|[2-9]\d{9}(?!\d))/gi, "%20");
   return url;
 }
 

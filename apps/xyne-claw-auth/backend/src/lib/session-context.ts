@@ -397,7 +397,8 @@ export async function setSession(
   options: { skipConversationIndex?: boolean } = {},
 ): Promise<void> {
   const redis = redisService.getConnection();
-  if (ctx.fromRow) {
+  const { fromRow } = ctx;
+  if (fromRow) {
     // The run's own may have been saved since this was read: it stays, with what is new here (a card's id).
     const own = await getSession(sessionId);
     if (own && !own.fromRow) {
@@ -408,7 +409,7 @@ export async function setSession(
   ctx = await withRunMarkers(sessionId, ctx);
   const json = JSON.stringify(ctx);
   await redis.set(`${SESSION_PREFIX}${sessionId}`, json, "EX", SESSION_TTL);
-  if (!options.skipConversationIndex && !ctx.fromRow && ctx.conversationId && ctx.agentSlug) {
+  if (!options.skipConversationIndex && !fromRow && ctx.conversationId && ctx.agentSlug) {
     await redis.set(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId), json, "EX", SESSION_TTL);
   }
 }
@@ -443,7 +444,8 @@ export function contextOwner(ctx: SessionContext): string {
 
 /**
  * A run's context from its own row: its person, agent, conversation and channel. Null without a row or a
- * conversation. A twin's is a draft for its person, as all its answers are.
+ * conversation. A twin's is a draft for its person: whether it was
+ * mentioned or written to isn't in its row (answersAsBefore).
  */
 export async function contextFromRow(sessionId: string): Promise<SessionContext | null> {
   const run = await prisma.agentRun.findUnique({
@@ -475,6 +477,13 @@ export async function contextFromRow(sessionId: string): Promise<SessionContext 
     spacesAppUserId: agent?.spacesAppUserId ?? "",
     ...(run.workspaceId ? { workspaceId: run.workspaceId } : {}),
   };
+}
+
+/** `sessionId` goes on for the run of `before`: a twin that answered in the conversation does so again. */
+export async function answersAsBefore(sessionId: string, before: Pick<SessionContext, "agentSlug" | "responseMode">): Promise<void> {
+  if (before.agentSlug !== "digital-twin" || before.responseMode !== "conversation") return;
+  const own = await contextFromRow(sessionId);
+  if (own) await keepContext(sessionId, { ...own, responseMode: "conversation" });
 }
 
 /** Keep `ctx` for a session that has none; the one to use, which is the run's own when that was saved meanwhile. */

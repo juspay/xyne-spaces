@@ -19,6 +19,7 @@ import { Queue, Worker, type Job } from "bullmq";
 import { currentPrincipal, runAs, type Principal } from "../acl/principal.js";
 import { agentPrincipal, userPrincipal } from "../acl/identity.js";
 import { errMsg } from "../lib/errors.js";
+import { answersAsBefore, type SessionContext } from "../lib/session-context.js";
 import { redisService } from "../redis.js";
 import { CONFIG } from "../config.js";
 import { agentRepository, agentRunRepository } from "../repositories/index.js";
@@ -89,6 +90,8 @@ export interface RetryRedispatch {
   startedByPerson?: boolean;
   /** The message is in the conversation already (message-queue.ts QueuedMessage.alreadyPersisted). */
   alreadyPersisted?: boolean;
+  /** How the run answered (SessionContext.responseMode). */
+  responseMode?: SessionContext["responseMode"];
   /** The run being retried: its row's binding (job, desk canvas, workspace) is copied to the retry's. */
   fromSessionId?: string;
 }
@@ -307,6 +310,11 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
     throw err;
   }
   if (!started.ok) await failRow(started.error);
+  else if (r.responseMode) {
+    await answersAsBefore(started.sessionId, { agentSlug: r.agentSlug, responseMode: r.responseMode }).catch((err: unknown) =>
+      log.warn(`[provider-retry] how ${started.sessionId} answers wasn't kept: ${errMsg(err)}`),
+    );
+  }
   return started;
 }
 
