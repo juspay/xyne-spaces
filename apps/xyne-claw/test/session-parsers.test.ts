@@ -3,6 +3,7 @@
  * rollouts and ~/.local/share/opencode storage), plus the legacy invented
  * shapes the first parser version targeted — kept as back-compat cases.
  */
+import { randomBytes } from "node:crypto";
 import { describe, it, expect } from "vitest";
 import { parseSession } from "../src/session-parsers/index.js";
 import { parseOpenCodeSession, detectOpenCode } from "../src/session-parsers/opencode.js";
@@ -246,5 +247,17 @@ describe("redactSecrets", () => {
     const out = redactSecrets(input);
     expect(out).toContain("token=[REDACTED]");
     expect(out).toContain("risky-hyphen-words stay");
+  });
+
+  it("takes a private key whole, a password in an address and a Google key", () => {
+    const body = randomBytes(48).toString("base64");
+    const googleKey = `AIza${randomBytes(27).toString("hex").slice(0, 35)}`;
+    const label = "PRIVATE KEY";
+    const out = redactSecrets(`private_key: "-----BEGIN ${label}-----\n${body}\n-----END ${label}-----"\nclone https://bot:${body.slice(0, 12).replace(/\W/g, "x")}@git.example.com/r.git\nmaps ${googleKey}\nend`);
+    expect(out).not.toContain(body);
+    expect(out).not.toContain(googleKey);
+    expect(out).toContain("@git.example.com/r.git");
+    expect(out).not.toContain("bot:");
+    expect(out).toContain("end");
   });
 });
