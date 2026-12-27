@@ -5,6 +5,7 @@ describe('framedHtml', () => {
   it("keeps a page's own base, and gives one to a page without", () => {
     const saved = '<head><base target="_blank" href="https://example.com/dir/"></head>';
     expect(framedHtml(saved)).toBe(saved);
+    expect(framedHtml('<base href="//example.com/">')).toBe('<base href="//example.com/">');
     for (const none of [`<!-- ${saved} -->`, '<base href="/">', '<base href=./>'])
       expect(framedHtml(none)).toBe(`<base href="about:srcdoc">${none}`);
     expect(framedHtml('<a href="#x">x</a>')).toBe('<base href="about:srcdoc"><a href="#x">x</a>');

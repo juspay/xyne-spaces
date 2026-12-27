@@ -1,6 +1,6 @@
 /** `html` for an iframe's srcdoc. A page without an absolute base of its own gets one that keeps its #links inside it. */
 export const framedHtml = (html: string): string =>
-  /<base\s[^>]*href\s*=\s*["']?\s*https?:/i.test(html.replace(/<!--[\s\S]*?-->/g, ''))
+  /<base\s[^>]*href\s*=\s*["']?\s*(?:https?:)?\/\//i.test(html.replace(/<!--[\s\S]*?-->/g, ''))
     ? html
     : `<base href="about:srcdoc">${html}`;
 

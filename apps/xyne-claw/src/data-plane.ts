@@ -231,7 +231,7 @@ export function currentDataPlaneRun(): DataPlaneRun | undefined {
 
 const subagentCall = new AsyncLocalStorage<string>();
 
-/** Runs a subagent whose tool calls are kept apart from its parent's and its siblings' (callKey). */
+/** Runs a subagent or a delegated agent whose tool calls are kept apart from its parent's and its siblings' (callKey). */
 export const withOwnToolCalls = <T>(fn: () => T): T => subagentCall.run(randomUUID(), fn);
 
 /** What a tool call's card, citations and debug are kept under in its run: some models number the calls of each conversation from 0. */

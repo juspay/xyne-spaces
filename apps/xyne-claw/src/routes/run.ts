@@ -1,7 +1,7 @@
 import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
 import type { SealedJson } from "xyne-claw-shared";
 import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
-import { checkCommand, checkCopy, SignatureRefusedError, platformProviderConfig, holdDataPlaneRun, requireRun, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun } from "../data-plane.js";
+import { checkCommand, checkCopy, SignatureRefusedError, platformProviderConfig, holdDataPlaneRun, requireRun, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun, withOwnToolCalls } from "../data-plane.js";
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
@@ -2488,9 +2488,9 @@ async function processBoundTask(
       });
     };
 
-    // The callee's own token for its calls to claw-auth (clawAuthHeaders), not its caller's.
+    // The callee's own token for its calls to claw-auth (clawAuthHeaders), not its caller's; its tool calls are its own too.
     const buildNestedRunner = (): NestedAgentRunner => (args) =>
-      withRunSessionToken(args.spec.sessionToken ?? sessionToken, () => runNested(args));
+      withRunSessionToken(args.spec.sessionToken ?? sessionToken, () => withOwnToolCalls(() => runNested(args)));
     const runNested: NestedAgentRunner = async ({ spec, question, childGovernor, toolCallId, followUpId, signal, onProgress }) => {
       const calleeSessionToken = currentRunSessionToken() ?? sessionToken;
       const label = spec.progressLabels?.[0] ?? `Delegating to ${spec.name}...`;
