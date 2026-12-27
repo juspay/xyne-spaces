@@ -1116,12 +1116,13 @@ const orgs = new Map<string, Promise<string | undefined>>();
 
 /**
  * The org this browser's session acts in, which every text signature names, from claw-auth at
- * `baseUrl` (`…/api/v1`). Kept until forgetClawOrg; undefined when claw-auth doesn't say.
+ * `baseUrl` (`…/api/v1`), in the workspace `headers` name if any. Kept until forgetClawOrg; undefined when claw-auth doesn't say.
  */
 export function clawOrg(baseUrl: string, headers: Record<string, string> = {}): Promise<string | undefined> {
-  const known = orgs.get(baseUrl) ?? fetchData(`${baseUrl}/users/me`, Me, undefined, headers).then((me) => me.orgId);
-  orgs.set(baseUrl, known);
-  known.catch(() => orgs.delete(baseUrl));
+  const key = `${baseUrl} ${headers["x-workspace-id"] ?? ""}`;
+  const known = orgs.get(key) ?? fetchData(`${baseUrl}/users/me`, Me, undefined, headers).then((me) => me.orgId);
+  orgs.set(key, known);
+  known.catch(() => orgs.delete(key));
   return known;
 }
 

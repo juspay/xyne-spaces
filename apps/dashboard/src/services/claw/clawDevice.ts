@@ -41,7 +41,7 @@ import {
   withSealedTexts,
 } from '../../../../../packages/xyne-claw-shared/browser/device';
 import type { JobOnCard } from '../../../../../packages/xyne-claw-shared/src/flow/job-approval';
-import { apiInstance } from '../clients/apiClient';
+import { apiInstance, tabWorkspaceId } from '../clients/apiClient';
 import { queryClient } from '../clients/queryClient';
 import { authActor } from '../../machines/authMachine';
 import { logger, Event as LogEvent } from '../../utils/logger';
@@ -297,7 +297,13 @@ export function clawToolSignature(
   call: ToolCall,
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
-  return signForClawOrg(org => toolSignature({ ...call, org }), user);
+  // Its approval is sent through Spaces' client, which names this tab's workspace.
+  const workspaceId = tabWorkspaceId();
+  return signForClawOrg(
+    org => toolSignature({ ...call, org }),
+    user,
+    workspaceId ? { 'x-workspace-id': workspaceId } : {},
+  );
 }
 
 /**
@@ -476,9 +482,13 @@ export function clawTextDeleteSignature(ids: readonly string[]): Promise<string>
 function signForClawOrg(
   sign: (org: string | undefined) => Promise<string>,
   user: ClawPasskeyUser = signedInPasskeyUser(),
+  headers: Record<string, string> = {},
 ): Promise<string> {
   forgetClawOrg();
-  return signWithClawDevice(async () => sign(await clawOrg(`${CLAW_API_BASE}/api/v1`)), user);
+  return signWithClawDevice(
+    async () => sign(await clawOrg(`${CLAW_API_BASE}/api/v1`, headers)),
+    user,
+  );
 }
 
 /** What to sign to finish connecting an account, as claw-auth's start reply names it. */

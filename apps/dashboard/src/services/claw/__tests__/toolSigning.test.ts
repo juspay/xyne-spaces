@@ -7,7 +7,7 @@ vi.mock('../../../../../../packages/xyne-claw-shared/browser/device', async orig
   clawOrg: mocks.org,
 }));
 
-vi.mock('../../clients/apiClient', () => ({ apiInstance: {} }));
+vi.mock('../../clients/apiClient', () => ({ apiInstance: {}, tabWorkspaceId: () => 'ws-1' }));
 vi.mock('../../clients/queryClient', () => ({ queryClient: {} }));
 vi.mock('../../../machines/authMachine', () => ({ authActor: {} }));
 vi.mock('../../../utils/logger', () => ({ logger: {}, Event: {} }));
@@ -27,11 +27,12 @@ beforeEach(() => {
 
 const user = { name: 'U', email: 'u@example.com' };
 
-it('signs a tool call in the org this session acts in', async () => {
+it("signs a tool call in the org of this tab's workspace", async () => {
   mocks.org.mockResolvedValue('org-1');
   const call = { server: 'github', tool: 'create_issue', params: { title: 'x' } };
   expect(await clawToolSignature(call, user)).toBe('signed');
   expect(mocks.sign).toHaveBeenCalledWith({ ...call, org: 'org-1' });
+  expect(mocks.org).toHaveBeenCalledWith(expect.any(String), { 'x-workspace-id': 'ws-1' });
 });
 
 it("shows a signing failure's own message, and copy for a refusal by its reason", () => {
