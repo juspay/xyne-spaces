@@ -442,7 +442,7 @@ export function getActiveRunCount(): number {
   return activeRuns.size;
 }
 
-/** Ownership fencing (run-queue path only): this pod lost the run-owner key to
+/** Ownership fencing: this pod lost the run-owner key to
  *  a stalled-job takeover, so its in-flight copy must stop producing output. */
 export function abortRunForOwnershipLoss(sessionId: string): boolean {
   const active = activeRuns.get(sessionId);
@@ -782,7 +782,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     hasCallbackUrl: typeof callbackUrl === "string" && !!callbackUrl.trim(),
   };
   activeRuns.set(sessionId, activeRun);
-  const runOwnerToken = await advertiseRunOwner(sessionId);
+  const runOwnerToken = await advertiseRunOwner(sessionId, () => abortRunForOwnershipLoss(sessionId));
 
   if (detached === true) {
     clog.info(`[run] detached dispatch accepted (sessionId=${sessionId}, eventType=${eventType ?? ""})`);

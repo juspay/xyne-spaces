@@ -320,7 +320,7 @@ describe("direct run owner advertisement", () => {
     const { stub, store } = memoryRedis();
     __setOwnershipClientForTests(stub);
 
-    const token = await advertiseRunOwner("chat-1");
+    const token = await advertiseRunOwner("chat-1", () => {});
     expect(token?.startsWith("pod-direct:")).toBe(true);
     expect(await currentOwnerPod("chat-1")).toBe("pod-direct");
 
@@ -334,15 +334,30 @@ describe("direct run owner advertisement", () => {
     __setOwnershipClientForTests(stub);
     await claimOwnership("chat-1", "pod-queue:11111111-1111-4111-8111-111111111111");
 
-    expect(await advertiseRunOwner("chat-1")).toBeNull();
+    expect(await advertiseRunOwner("chat-1", () => {})).toBeNull();
     await withdrawRunOwner("chat-1", null);
     expect(store.get("claw:run-owner:chat-1")?.value).toBe("pod-queue:11111111-1111-4111-8111-111111111111");
   });
 
   it("never blocks a run when Redis is down", async () => {
     __setOwnershipClientForTests(throwingRedis());
-    const token = await advertiseRunOwner("chat-1");
+    const token = await advertiseRunOwner("chat-1", () => {});
     expect(token).not.toBeNull();
+  it("fences a direct run and stops it once another runner holds its session, until it has ended", async () => {
+    const { stub } = memoryRedis();
+    __setOwnershipClientForTests(stub);
+    const onLost = vi.fn();
+    const token = await advertiseRunOwner("chat-1", onLost);
+    expect(isFencedSession("chat-1")).toBe(false);
+
+    handleOwnershipLoss("chat-1", token!);
+    expect(onLost).toHaveBeenCalledTimes(1);
+    expect(isFencedSession("chat-1")).toBe(true);
+
+    await withdrawRunOwner("chat-1", token);
+    expect(isFencedSession("chat-1")).toBe(false);
+  });
+
     await expect(withdrawRunOwner("chat-1", token)).resolves.toBeUndefined();
   });
 });

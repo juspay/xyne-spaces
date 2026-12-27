@@ -123,7 +123,7 @@ function warnFailOpen(op: string, err: unknown): void {
   if (warnedOnce) return;
   warnedOnce = true;
   clog.warn(
-    `[run-ownership] ${op} failed — failing open (ownership fencing disabled until Redis recovers): ${err instanceof Error ? err.message : String(err)}`,
+    `[run-ownership] ${op} failed — failing open (no ownership fencing until Redis recovers; one pod per run is up to the data plane's lease): ${err instanceof Error ? err.message : String(err)}`,
   );
 }
 
@@ -373,10 +373,14 @@ export function unregisterOwnedSession(sessionId: string): void {
   }
 }
 
-export async function advertiseRunOwner(sessionId: string): Promise<string | null> {
+/** Hold a direct run's session. Once another runner holds it, its outputs here are fenced and `onLost` stops it. */
+export async function advertiseRunOwner(sessionId: string, onLost: () => void): Promise<string | null> {
   const ownerToken = createOwnerToken();
   if (!(await claimOwnership(sessionId, ownerToken))) return null;
-  registerOwnedSession(sessionId, ownerToken, () => {});
+  registerOwnedSession(sessionId, ownerToken, () => {
+    fenceSession(sessionId);
+    onLost();
+  });
   return ownerToken;
 }
 
@@ -384,6 +388,7 @@ export async function withdrawRunOwner(sessionId: string, ownerToken: string | n
   if (!ownerToken) return;
   if (ownedSessions.get(sessionId)?.ownerToken === ownerToken) unregisterOwnedSession(sessionId);
   await releaseOwnership(sessionId, ownerToken).catch(() => false);
+  unfenceSession(sessionId);
 }
 
 const fencedSessions = new Set<string>();
