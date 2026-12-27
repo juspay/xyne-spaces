@@ -48,12 +48,13 @@
  *     "pause → wait for result → resume" the feature asks for.
  *
  * This module has NO runtime dependency on the pi packages so it stays unit-
- * testable in isolation. `CallableAgentTool` is structurally compatible with
+ * testable in isolation (outside a run it just doesn't seal the task). `CallableAgentTool` is structurally compatible with
  * pi's `ToolDefinition` (name/label/description/parameters/execute), so the
  * factory output drops straight into the parent tool array.
  */
 
 import { track, type ChildTaskRegistry } from "./child-tasks.js";
+import { currentDataPlaneRun, sealArgsFor } from "./data-plane.js";
 import { isValidFollowUpHandle } from "./subagent-followup.js";
 
 // ── Structural tool shape (compatible with pi ToolDefinition) ──────────────
@@ -423,6 +424,11 @@ const paramSchema = (spec: CallableAgentSpec, withBackground: boolean): unknown 
   },
 });
 
+/** The task the model writes for a callee arrives as a marker, which the callee's own model call fills. */
+function sealTask(tool: string, paramName: string): void {
+  if (currentDataPlaneRun()) sealArgsFor(tool, { type: "object", properties: { [paramName]: { type: "string" } } });
+}
+
 /** Reads the two control params shared by both delegation tool shapes. A
  *  malformed handle starts a fresh session rather than failing the call. */
 function readDelegationControls(
@@ -590,8 +596,10 @@ export function buildCallableAgentTools(
 
   return specs.map((spec) => {
     const paramName = spec.paramName ?? "task";
+    const name = `ask_${spec.slug.replace(/[^a-zA-Z0-9_]/g, "_")}`;
+    sealTask(name, paramName);
     return {
-      name: `ask_${spec.slug.replace(/[^a-zA-Z0-9_]/g, "_")}`,
+      name,
       label: spec.name,
       description: callableAgentDescription(spec),
       progressLabels: spec.progressLabels ?? [`Delegating to ${spec.name}…`],
@@ -625,6 +633,7 @@ export function buildOrchestratorCallableAgentTool(
 
   const bySlug = new Map(specs.map((spec) => [spec.slug, spec]));
   const available = specs.map((spec) => spec.slug).sort();
+  sealTask("call-agent", "task");
   return [{
     name: "call-agent",
     label: "Call Agent",

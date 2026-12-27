@@ -712,7 +712,8 @@ export function sealToolResults<T extends { execute: ToolExecute; name: string; 
         const failed = { content: [{ type: "text", text: errorText(err) }] };
         const { card } = await sealToolEnd(run, tool, toolCallId, args[1], failed, true);
         if (toolCallId) run.cards.set(callKey(toolCallId), card);
-        throw err;
+        // pi puts this message into the history: the same marker the card holds.
+        throw new Error((card.result.content[0] as { text: string }).text);
       }
       const { history, card } = await sealToolEnd(run, tool, toolCallId, args[1], result);
       if (toolCallId) run.cards.set(callKey(toolCallId), card);

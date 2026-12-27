@@ -542,6 +542,19 @@ describe("tool results", () => {
   });
 });
 
+describe("a tool call that fails", () => {
+  it("reaches the history and its card as the same marker, with the class in the facts", async () => {
+    const [tool] = dp.sealToolResults([{ name: "lookup", execute: async (_id: string, _args: unknown) => { throw new Error("404 not found: Asha's salary file"); } }]);
+    await dp.withDataPlaneRun("sess-failed", "tok", async () => {
+      const err = (await tool!.execute("call-f", {}).then(() => undefined, (e: unknown) => e)) as Error;
+      const card = dp.takeToolCard("call-f")!;
+      expect(refOf(err.message)).toBeDefined();
+      expect(card.result.content).toEqual([{ type: "text", text: err.message }]);
+      expect(card.facts).toMatchObject({ notFound: true });
+    });
+  });
+});
+
 describe("text from outside in a tool result", () => {
   const REF = "⟦ref:r_0000000000000000000000a1⟧";
   const MARKED = (inside: string) => new RegExp(`^<outside-text id="([0-9a-f]{12})">\\n${inside}\\n</outside-text id="\\1">$`);
@@ -968,6 +981,38 @@ describe("tool arguments", () => {
       },
     };
     expect(dp.freeTextPointers(schema).sort()).toEqual(["/a~1b", "/comments/*/body", "/either", "/query"]);
+  });
+
+  it("our own tools that take the model's text register it, and leave readable what they act on here", async () => {
+    const { AgentDelegationGovernor, buildCallableAgentTools, buildOrchestratorCallableAgentTool } = await import("../src/agent-delegation.js");
+    const { buildXorDecideTool } = await import("../src/xor-decide-tool.js");
+    const { buildSuggestGoalTool } = await import("../src/suggest-goal-tool.js");
+    const { buildSuggestConnectorsTool } = await import("../src/suggest-connectors.js");
+    const { buildSuggestProvidersTool } = await import("../src/suggest-providers.js");
+    const asked: string[] = [];
+    const callee = { slug: "infra-doctor", name: "Infra Doctor", description: "", systemPrompt: "" };
+    const runner = async ({ question }: { question: string }) => (asked.push(question), { text: "ok" });
+    await dp.withDataPlaneRun("sess-own-args", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      const governor = new AgentDelegationGovernor();
+      const [ask] = buildCallableAgentTools([{ ...callee, paramName: "issue" }], governor, runner);
+      buildOrchestratorCallableAgentTool([callee], governor, async () => callee, runner);
+      buildXorDecideTool({});
+      buildSuggestGoalTool(() => {});
+      buildSuggestConnectorsTool({});
+      buildSuggestProvidersTool({});
+      expect(Object.fromEntries(run.sealArgs)).toEqual({
+        ask_infra_doctor: ["/issue"],
+        "call-agent": ["/task"],
+        "xor-decide": ["/items/*/text", "/context"],
+        "suggest-goal": ["/condition", "/rationale"],
+        "suggest-connectors": ["/title"],
+        "suggest-providers": ["/title"],
+      });
+      expect([...run.replyArgs]).toEqual(["suggest-goal", "suggest-connectors", "suggest-providers"]);
+      await ask!.execute("c1", { issue: MARKER });
+      expect(asked).toEqual([MARKER]);
+    });
   });
 
   it("the shim sends the run's registered fields with each model call", async () => {
