@@ -18,6 +18,7 @@
  */
 
 import { errMsg } from "./errors.js";
+import { WRITE_ACTION_EXPIRED, writeActionExpired, writeActionTerms } from "./write-action-terms.js";
 import { CONFIG } from "../config.js";
 import { AMBIENT_USER_CREDENTIAL_SERVER_TYPES } from "./credentials-loader.js";
 import type { ConnectionProof } from "./data-plane.js";
@@ -87,6 +88,7 @@ export async function executeWriteAction(
   if (!verifyActionSignature(actionCore, signature)) {
     return { ok: false, content: "", error: "Signature verification failed — action may have been tampered with." };
   }
+  if (writeActionExpired(signature)) return { ok: false, content: "", error: WRITE_ACTION_EXPIRED };
 
   try {
     // 2a. Agent-authoring writes (agents, subagents, MCP servers) — no MCP
@@ -179,6 +181,7 @@ export async function executeWriteAction(
       agentSlug: agentContext.agentSlug,
       agentOrgId: agentContext.agentOrgId,
       subagentId: actionCore.subagentId,
+      connection: writeActionTerms(signature)?.connection,
       proof: approval.proof,
       claims: approval.claims,
     });

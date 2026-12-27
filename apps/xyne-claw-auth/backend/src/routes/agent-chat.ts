@@ -1,4 +1,5 @@
 import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
+import { WRITE_ACTION_TTL_SEC, writeActionTerms, writeClaimKey } from "../lib/write-action-terms.js";
 import { isBotSend } from "../lib/bot-send.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
@@ -4428,8 +4429,9 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
 
     // A second click must not run it again: one approval at a time, and none once it ran.
     const redis = redisService.getConnection();
-    const claimKey = `agent-chat:approve:${callerUserId}:${approvedConversationId ?? ""}:${action.signature}`;
-    const claimed = (await redis.set(claimKey, "1", "EX", 24 * 60 * 60, "NX")) === "OK";
+    const writeId = writeActionTerms(action.signature)?.id;
+    const claimKey = writeId ? writeClaimKey(writeId) : `agent-chat:approve:${callerUserId}:${approvedConversationId ?? ""}:${action.signature}`;
+    const claimed = (await redis.set(claimKey, "1", "EX", writeId ? WRITE_ACTION_TTL_SEC : 24 * 60 * 60, "NX")) === "OK";
     // After it ran the claim stays: the stored answer may not have been saved.
     const release = () => redis.del(claimKey).catch((err: unknown) => log.warn(`[agent-chat] approval not released: ${errMsg(err)}`));
     const answered = claimed && approvedConversationId && conversationOwned

@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
+import { encodedTerms, newWriteActionTerms } from "../lib/write-action-terms.js";
 import { isBotSend } from "../lib/bot-send.js";
 import { errMsg } from "../lib/errors.js";
 import { sdlcRunChannelId, withSdlcRunTools } from "../lib/sdlc-run-tools.js";
@@ -275,8 +276,10 @@ function hmac(key: string | Buffer, payload: string): string {
   return crypto.createHmac("sha256", key).update(payload).digest("hex");
 }
 
-export function signAction(action: Record<string, unknown>): string {
-  return hmac(CONFIG.actionSigningKey, canonicalActionPayload(action));
+/** `terms` (lib/write-action-terms.ts): signed with the action and carried in the signature. */
+export function signAction(action: Record<string, unknown>, terms = ""): string {
+  const signature = hmac(CONFIG.actionSigningKey, canonicalActionPayload(terms ? { ...action, terms } : action));
+  return terms ? `${signature}.${terms}` : signature;
 }
 
 /** The fields an agent-call proposal card's HMAC covers (minted in postAgentCallProposal, checked by flow-action). */
@@ -336,8 +339,12 @@ function candidateSignatures(action: Record<string, unknown>): string[] {
 }
 
 function matchesAny(action: Record<string, unknown>, signature: string): boolean {
-  const given = Buffer.from(signature, "hex");
-  return candidateSignatures(action).some((candidate) => {
+  const [mac = ""] = signature.split(".");
+  const terms = encodedTerms(signature);
+  // One spelling per signature: a use is remembered by its text.
+  if (!/^[0-9a-f]{64}$/.test(mac) || signature !== (terms ? `${mac}.${terms}` : mac)) return false;
+  const given = Buffer.from(mac, "hex");
+  return candidateSignatures(terms ? { ...action, terms } : action).some((candidate) => {
     const current = Buffer.from(candidate, "hex");
     return current.length === given.length && crypto.timingSafeEqual(current, given);
   });
@@ -1985,7 +1992,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         subagentId: effective.viaSubagent,
         queuedBy: req.session!.callee ? agentSlug : undefined,
       });
-      const signature = signAction(action);
+      const signature = signAction(action, newWriteActionTerms(req.params.sessionId, canonicalActionPayload(action), effective.sealed && effective.connectionId));
       res.json({
         success: true,
         data: { content: queuedForApproval(tool), pendingAction: { ...action, signature } },
@@ -2095,6 +2102,9 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
     // fresh signature binds whatever the resolver reports below.
     let subagentId = body.subagentId;
     let signedSubagentId: string | undefined;
+    // A re-sign keeps the terms the action was queued with.
+    let terms = "";
+    let connection: string | undefined;
     let queuedBy: string | undefined = req.session!.callee ? req.session!.agentSlug : undefined;
 
     if (body.pendingAction && typeof body.pendingAction === "object") {
@@ -2123,6 +2133,7 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
         res.status(400).json({ success: false, error: "Invalid pendingAction signature" });
         return;
       }
+      terms = encodedTerms(signature);
       subagentId = action.subagentId;
       signedSubagentId = action.subagentId;
       queuedBy = action.queuedBy;
@@ -2207,6 +2218,7 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
         return;
       }
       if (!body.pendingAction) signedSubagentId = effective.viaSubagent;
+      connection = effective.sealed && effective.connectionId;
       const validationError = await validateWriteAction(serverType, tool, actionParams, {
         ...validatorCredentials(serverType, effective.credentials),
         userId,
@@ -2218,7 +2230,7 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
     }
 
     const signedAction = writeActionPayload({ serverType, tool, params: actionParams, userId, subagentId: signedSubagentId, queuedBy });
-    const signedSignature = signAction(signedAction);
+    const signedSignature = signAction(signedAction, terms || newWriteActionTerms(req.params.sessionId, canonicalActionPayload(signedAction), connection));
 
     log.info(`[actions/sign] Signed write action: user=${userId} server=${serverType} tool=${tool}`);
 

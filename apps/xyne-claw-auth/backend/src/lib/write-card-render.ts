@@ -4,6 +4,7 @@ import { createLogger } from "../logger.js";
 import { buildAgentUpdateCardFlow } from "./agent-update-card.js";
 import { isAgentRunUser } from "./agent-owned-run.js";
 import { errMsg } from "./errors.js";
+import { encodedTerms } from "./write-action-terms.js";
 import { postFlowCard, type XyneAiCardTarget } from "./flow-card-delivery.js";
 import { mentionShorthandToText } from "xyne-claw-shared/mcp/mention-transform";
 import { looksLikeMemberIdList } from "./spaces-post-target.js";
@@ -315,7 +316,7 @@ export async function mintWriteCardAction(
   const cardId = randomUUID();
   return {
     ...pendingActionPayload,
-    signature: signAction({ ...pendingActionPayload, ...writeCardBinding({ ...id, cardId }) }),
+    signature: signAction({ ...pendingActionPayload, ...writeCardBinding({ ...id, cardId }) }, encodedTerms(action.signature)),
     agentSlug: id.agentSlug,
     cardId,
     ...(id.channelId !== undefined ? { channelId: id.channelId } : {}),

@@ -19,6 +19,7 @@
  */
 
 import { contextOwner } from "../lib/session-context.js";
+import { WRITE_ACTION_EXPIRED, WRITE_ACTION_TTL_SEC, writeActionExpired, writeActionTerms, writeClaimKey } from "../lib/write-action-terms.js";
 import { randomUUID } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
@@ -158,8 +159,8 @@ async function consumeLegacyWriteCard(messageId: string, actionId: string): Prom
 
 /** One approval of a write card at a time, and none after it ran: a second click must not send it
  *  again. Released when the write failed, so Retry works. */
-const WRITE_CARD_CLAIM_TTL_SEC = 30 * 24 * 60 * 60;
-const writeCardKey = (card: string): string => `flow-action:write:${card}`;
+const WRITE_CARD_CLAIM_TTL_SEC = WRITE_ACTION_TTL_SEC;
+const writeCardKey = writeClaimKey;
 
 async function claimWriteCard(card: string): Promise<boolean> {
   return (await redisService.getConnection().set(writeCardKey(card), "1", "EX", WRITE_CARD_CLAIM_TTL_SEC, "NX")) === "OK";
@@ -1027,13 +1028,17 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         res.status(403).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
         return;
       }
+      if (actionId !== "decline-write" && writeActionExpired(signature)) {
+        res.status(409).json({ type: "error", message: WRITE_ACTION_EXPIRED } satisfies AppActionResponse);
+        return;
+      }
       if (legacyWriteCard && !(await consumeLegacyWriteCard(messageId, actionId))) {
         res.status(409).json({ type: "error", message: "This approval card was already used" } satisfies AppActionResponse);
         return;
       }
 
       // A card posted before cards had an id: the same action can be on two of them.
-      const writeCard = cardId ?? `${messageId}:${signature}`;
+      const writeCard = writeActionTerms(signature)?.id ?? cardId ?? `${messageId}:${signature}`;
       if (!(await claimWriteCard(writeCard))) {
         res.status(409).json({ type: "error", message: "This action was already approved or declined." } satisfies AppActionResponse);
         return;
@@ -1310,7 +1315,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // MCP-based tools (Google and Microsoft included: their servers serve the tools)
       const { hasConnectorDefinition } = await import("../mcp/connector-definitions.js");
       const { isPrivateUserCredential } = await import("../lib/credentials-loader.js");
-      const { agentOrgIdForSpacesApp, DeviceSignatureRequiredError, NoConnectionError, runApprovedMcpWrite } = await import("../lib/mcp-connection-relay.js");
+      const { agentOrgIdForSpacesApp, ConnectionChangedError, DeviceSignatureRequiredError, NoConnectionError, runApprovedMcpWrite } = await import("../lib/mcp-connection-relay.js");
       const { DataPlaneError } = await import("../lib/data-plane.js");
       if (!(await hasConnectorDefinition(serverType, writeUser.orgId))) {
         log.error(`[flow-action] No adapter for ${serverType}`);
@@ -1344,6 +1349,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           agentSlug: runAgentSlug,
           agentOrgId: await agentOrgIdForSpacesApp(spacesAppId),
           subagentId,
+          connection: writeActionTerms(signature)?.connection,
           proof: !approvedByOwner && !agentCard
             ? { delegation: { feature: "automation-approve" } }
             : deviceSignature
@@ -1359,7 +1365,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       } catch (err) {
         if (err instanceof NoConnectionError) {
           log.warn(`[flow-action] No connection for user ${writeClawUserId} / ${serverType}`);
-          res.json(flowActionError("CONNECTION_REQUIRED", `You haven't connected ${serverType} yet, or the connection expired. Connect it and try again.`) satisfies AppActionResponse);
+          res.json(flowActionError("CONNECTION_REQUIRED", err instanceof ConnectionChangedError ? err.message : `You haven't connected ${serverType} yet, or the connection expired. Connect it and try again.`) satisfies AppActionResponse);
           return;
         }
         // No usable proof: the browser signs again (or approves this device), or the owner
