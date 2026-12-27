@@ -12,6 +12,7 @@ import { oauthLimiter } from "../../middleware/rate-limiters.js";
 import { redisService } from "../../redis.js";
 import { connectorDashboard } from "../../lib/oauth-token-endpoint.js";
 import { REDIS_PREFIX } from "./const.js";
+import { readNote, signNote } from "../../lib/session-note.js";
 
 const CONNECT_TTL_S = 24 * 60 * 60;
 
@@ -22,7 +23,7 @@ export interface ConnectGrant {
 }
 
 function grantKey(token: string): string {
-  return `${REDIS_PREFIX}:connect:${token}`;
+  return `sealed:${REDIS_PREFIX}:connect:${token}`;
 }
 
 function routeBase(channel: string, token: string): string {
@@ -32,15 +33,14 @@ function routeBase(channel: string, token: string): string {
 /** A link to the requested connector. */
 export async function mintConnectLink(grant: ConnectGrant): Promise<string> {
   const token = randomBytes(16).toString("base64url");
-  await redisService.getConnection().set(grantKey(token), JSON.stringify(grant), "EX", CONNECT_TTL_S);
+  await redisService.getConnection().set(grantKey(token), signNote(grantKey(token), grant), "EX", CONNECT_TTL_S);
   return routeBase(grant.target.channel, token);
 }
 
 async function readGrant(token: string): Promise<ConnectGrant | null> {
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
   try {
-    const raw = await redisService.getConnection().get(grantKey(token));
-    return raw ? (JSON.parse(raw) as ConnectGrant) : null;
+    return readNote<ConnectGrant>(grantKey(token), await redisService.getConnection().get(grantKey(token)));
   } catch {
     return null;
   }

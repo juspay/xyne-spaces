@@ -13,6 +13,7 @@ import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { redisService } from "../redis.js";
+import { eventReader, sealEvent } from "./channel-events.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { clawMetricsFields } from "../repositories/agentRunRepository.js";
 import { runAs } from "../acl/principal.js";
@@ -70,7 +71,7 @@ const Target = z.object({
 const TurnBody = Target.extend({ message: z.string().trim().min(1).max(8000), context: z.string().max(60_000).optional(), clawRunAgent: z.string().max(8192).optional() });
 const ToolFrame = z.object({ toolName: z.string(), status: z.enum(["running", "completed"]).catch("completed"), isError: z.boolean().optional() });
 
-const progressChannel = (sessionId: string) => `claw:agent-conv:${sessionId}`;
+const progressChannel = (sessionId: string) => `sealed:claw:agent-conv:${sessionId}`;
 /** The newest turn of the conversation: an older one still waiting for the slot gives up. */
 const latestKey = (conversationId: string, agentSlug: string) => `claw:agent-conv:latest:${conversationId}:${agentSlug}`;
 /** When Stop/Reset last ran: a turn that arrived before it and is still waiting must not start. */
@@ -205,7 +206,13 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
       await attachSlotSession(conversationId, agent.slug, sessionId);
       // Subscribed before the run starts so no reply text is missed, whichever pod the data plane posts to.
       const early: string[] = [];
-      sub.on("message", (_channel: string, delta: string) => (open ? send("text", { delta }) : early.push(delta)));
+      const readEvent = eventReader();
+      sub.on("message", (channel: string, raw: string) => {
+        const delta = readEvent<string>(channel, raw);
+        if (delta === undefined) return;
+        if (open) send("text", { delta });
+        else early.push(delta);
+      });
       try {
         await sub.subscribe(progressChannel(sessionId));
       } catch (err) {
@@ -370,7 +377,7 @@ export async function relayAgentConversationProgress(sessionId: string, body: un
   if (typeof delta === "string" && delta) {
     // Awaited, so the data plane's next post can't overtake this one through another pod.
     await redis()
-      .publish(progressChannel(sessionId), delta)
+      .publish(progressChannel(sessionId), sealEvent(progressChannel(sessionId), delta))
       .catch((err) => log.warn(`[agent-conversation] relay publish failed session=${sessionId}: ${errMsg(err)}`));
   }
 }

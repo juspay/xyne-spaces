@@ -18,7 +18,7 @@ const redisStore = new Map<string, string>();
 const overheard = { lines: [] as string[] };
 
 vi.mock("../../lib/run-control.js", () => ({ runFor: vi.fn(), cancelRun: vi.fn(), clearSession: vi.fn() }));
-vi.mock("../../config.js", () => ({ CONFIG: { internalUrl: "http://localhost" } }));
+vi.mock("../../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32), internalUrl: "http://localhost" } }));
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../../redis.js", () => ({
   redisService: {
@@ -95,7 +95,8 @@ const sendConnectorLink = vi.fn(async (..._args: unknown[]) => undefined);
 vi.mock("./widgets.js", () => ({ sendConnectorLink }));
 
 const { handleInbound, menuChoiceOf } = await import("./inbound.js");
-const { APPROVE_IN_BROWSER_TEXT } = await import("./const.js");
+const { APPROVE_IN_BROWSER_TEXT, REDIS_PREFIX } = await import("./const.js");
+const { signNote } = await import("../../lib/session-note.js");
 
 const account = {
   id: "acc-1",
@@ -305,7 +306,7 @@ describe("handleInbound", () => {
     await settle();
     await handleInbound(openGroups, inGroup());
     await settle();
-    overheard.lines = [JSON.stringify({ senderId: "920", senderName: "Asha", text: "ship it on Friday", at: Date.now() })];
+    overheard.lines = [signNote(`sealed:${REDIS_PREFIX}:group-ctx:acc-1:g@g.us`, { senderId: "920", senderName: "Asha", text: "ship it on Friday", at: Date.now() })];
     await handleInbound(openGroups, inGroup());
     await settle();
     overheard.lines = [];

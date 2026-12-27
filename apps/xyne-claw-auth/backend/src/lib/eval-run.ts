@@ -7,6 +7,7 @@ import { resolveProvidersForDispatch } from "./provider-resolution.js";
 import type { ChannelDeliveryTarget } from "../surfaces/messaging/plugin.js";
 import type { BotRef } from "./spaces-bot.js";
 import { runFor } from "./run-control.js";
+import { readNote, signNote } from "./session-note.js";
 
 export const EVAL_DEADLINE_MS = Math.max(60_000, Number(process.env["EVAL_DEADLINE_MS"]) || 900_000);
 export const EVAL_MAX_PROVIDERS = Math.max(1, Number(process.env["EVAL_MAX_PROVIDERS"]) || 6);
@@ -94,13 +95,13 @@ export interface EvalState {
   channelDelivery?: ChannelDeliveryTarget;
 }
 
-const EVAL_STATE_PREFIX = "eval:pending:";
-const EVAL_STATE_SET = "eval:pending";
+const EVAL_STATE_PREFIX = "sealed:eval:pending:";
+const EVAL_STATE_SET = "sealed:eval:pending";
 const EVAL_STATE_TTL = 24 * 60 * 60;
 
 export async function saveEvalState(state: EvalState): Promise<void> {
   const redis = redisService.getConnection();
-  await redis.set(`${EVAL_STATE_PREFIX}${state.id}`, JSON.stringify(state), "EX", EVAL_STATE_TTL);
+  await redis.set(`${EVAL_STATE_PREFIX}${state.id}`, signNote(`${EVAL_STATE_PREFIX}${state.id}`, state), "EX", EVAL_STATE_TTL);
   await redis.sadd(EVAL_STATE_SET, state.id);
 }
 
@@ -109,16 +110,12 @@ export async function listPendingEvals(): Promise<EvalState[]> {
   const ids = await redis.smembers(EVAL_STATE_SET).catch(() => [] as string[]);
   const out: EvalState[] = [];
   for (const id of ids) {
-    const raw = await redis.get(`${EVAL_STATE_PREFIX}${id}`).catch(() => null);
-    if (!raw) {
-      await redis.srem(EVAL_STATE_SET, id).catch(() => 0);
-      continue;
-    }
-    try {
-      out.push(JSON.parse(raw) as EvalState);
-    } catch {
-      await redis.srem(EVAL_STATE_SET, id).catch(() => 0);
-    }
+    // Not read this time: it stays listed for the next sweep.
+    const raw = await redis.get(`${EVAL_STATE_PREFIX}${id}`).catch(() => undefined);
+    if (raw === undefined) continue;
+    const state = readNote<EvalState>(`${EVAL_STATE_PREFIX}${id}`, raw);
+    if (state) out.push(state);
+    else await redis.srem(EVAL_STATE_SET, id).catch(() => 0);
   }
   return out;
 }

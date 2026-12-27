@@ -23,7 +23,7 @@ describe("twin slot release scope", () => {
   });
 
   it("goes by the owner only for a mentioned twin: one that is written to took the conversation's slot", () => {
-    expect(webhookSrc).toContain('resultUserScope = ctx?.agentSlug === "digital-twin" && ctx.responseMode === "approval" ?');
+    expect(webhookSrc).toContain("resultUserScope = ctx ? draftOwnerScope(ctx)");
   });
 
   it("never releases a twin-reachable slot with the bare 2-arg form", () => {

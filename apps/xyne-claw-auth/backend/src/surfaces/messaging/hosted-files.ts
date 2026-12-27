@@ -22,6 +22,7 @@ import { gcsService } from "../../services/storageService.js";
 import { REDIS_PREFIX } from "./const.js";
 import { enqueueOutbound } from "./delivery.js";
 import { getChannel, type ChannelDeliveryTarget, type MessagingChannelKey } from "./plugin.js";
+import { readNote, signNote } from "../../lib/session-note.js";
 
 const log = createLogger("channel-hosted-files");
 
@@ -36,7 +37,7 @@ interface HostedFile {
 }
 
 function fileKey(token: string): string {
-  return `${REDIS_PREFIX}:file:${token}`;
+  return `sealed:${REDIS_PREFIX}:file:${token}`;
 }
 
 function safeName(fileName: string): string {
@@ -54,7 +55,7 @@ export async function hostFile(input: {
   const path = `${STORAGE_PREFIX}/${token}/${safeName(input.fileName)}`;
   await gcsService.uploadFile(input.data, path, input.mimeType);
   const record: HostedFile = { path, fileName: input.fileName, mimeType: input.mimeType };
-  await redisService.getConnection().set(fileKey(token), JSON.stringify(record), "EX", HOSTED_TTL_S);
+  await redisService.getConnection().set(fileKey(token), signNote(fileKey(token), record), "EX", HOSTED_TTL_S);
   return `${CONFIG.selfUrl.replace(/\/+$/, "")}/claw/api/v1/surfaces/${input.channel}/files/${token}`;
 }
 
@@ -95,11 +96,11 @@ hostedFilesRouter.get("/files/:token", async (req: Request, res: Response) => {
   const raw = /^[A-Za-z0-9_-]{20,64}$/.test(token)
     ? await redisService.getConnection().get(fileKey(token)).catch(() => null)
     : null;
-  if (!raw) {
+  const file = readNote<HostedFile>(fileKey(token), raw);
+  if (!file) {
     res.status(410).type("text/plain").send("This link has expired. Ask again in the chat for a fresh one.");
     return;
   }
-  const file = JSON.parse(raw) as HostedFile;
   try {
     const data = await gcsService.getFileBuffer(file.path);
     res

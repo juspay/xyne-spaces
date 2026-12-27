@@ -30,6 +30,7 @@ const redis = {
   },
 };
 
+vi.mock("../../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../../redis.js", () => ({ redisService: { getConnection: () => redis } }));
 
 const { parkOptions, consumeOption, peekOption, fitCard } = await import("./cards.js");

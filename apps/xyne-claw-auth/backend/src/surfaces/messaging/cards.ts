@@ -23,6 +23,7 @@ import { createLogger } from "../../logger.js";
 import { REDIS_PREFIX } from "./const.js";
 import type { SignedWriteAction } from "../../lib/approved-write.js";
 import type { InteractiveCard, InteractiveLimits } from "./plugin.js";
+import { readNote, signNote } from "../../lib/session-note.js";
 
 const log = createLogger("channel-cards");
 
@@ -72,11 +73,11 @@ function redis() {
 }
 
 function optionKey(accountId: string, token: string): string {
-  return `${REDIS_PREFIX}:card:${accountId}:${token}`;
+  return `sealed:${REDIS_PREFIX}:card:${accountId}:${token}`;
 }
 
 function menuKey(accountId: string, chatId: string): string {
-  return `${REDIS_PREFIX}:cardmenu:${accountId}:${chatId}`;
+  return `sealed:${REDIS_PREFIX}:cardmenu:${accountId}:${chatId}`;
 }
 
 export function newCardToken(): string {
@@ -96,14 +97,14 @@ export async function parkOptions(
   for (const { token, option } of options) {
     const siblings = options.map((o) => o.token).filter((t) => t !== token);
     const stored: ParkedOption = { ...option, ...(siblings.length ? { siblings } : {}) };
-    pipe.set(optionKey(accountId, token), JSON.stringify(stored), "EX", CARD_TTL_S);
+    pipe.set(optionKey(accountId, token), signNote(optionKey(accountId, token), stored), "EX", CARD_TTL_S);
   }
   // The numbered fallback: "1" means the first token of the newest menu. The
   // sender is stored with it because a group's numbered menu is visible to
   // everyone, and a bystander's "1" must not be read as an answer to it.
   const chatId = options[0]!.option.chatId;
   const menu: StoredMenu = { tokens: options.map((o) => o.token), senderId: options[0]!.option.senderId };
-  pipe.set(menuKey(accountId, chatId), JSON.stringify(menu), "EX", CARD_MENU_TTL_S);
+  pipe.set(menuKey(accountId, chatId), signNote(menuKey(accountId, chatId), menu), "EX", CARD_MENU_TTL_S);
   await pipe.exec();
 }
 
@@ -114,8 +115,7 @@ export async function parkOptions(
  */
 export async function peekOption(accountId: string, token: string): Promise<ParkedOption | null> {
   try {
-    const raw = await redis().get(optionKey(accountId, token));
-    return raw ? (JSON.parse(raw) as ParkedOption) : null;
+    return readNote<ParkedOption>(optionKey(accountId, token), await redis().get(optionKey(accountId, token)));
   } catch (err) {
     log.warn(`[cards] option lookup failed account=${accountId}: ${String(err)}`);
     return null;
@@ -143,7 +143,7 @@ export async function consumeOption(accountId: string, token: string): Promise<P
     const parked = await peekOption(accountId, token);
     const keys = [optionKey(accountId, token), ...(parked?.siblings ?? []).map((t) => optionKey(accountId, t))];
     const raw = (await redis().eval(CLAIM_LUA, keys.length, ...keys)) as string | null;
-    return raw ? (JSON.parse(raw) as ParkedOption) : null;
+    return readNote<ParkedOption>(optionKey(accountId, token), raw);
   } catch (err) {
     log.warn(`[cards] option claim failed account=${accountId}: ${String(err)}`);
     return null;
@@ -167,13 +167,8 @@ export async function tokenForMenuChoice(
   senderId: string,
 ): Promise<string | null> {
   try {
-    const raw = await redis().get(menuKey(accountId, chatId));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredMenu | string[];
-    // Menus parked before this field existed carry no owner; treat them as
-    // anyone's rather than breaking a card that is already on someone's screen.
-    const menu: StoredMenu = Array.isArray(parsed) ? { tokens: parsed, senderId } : parsed;
-    if (menu.senderId && menu.senderId !== senderId) return null;
+    const menu = readNote<StoredMenu>(menuKey(accountId, chatId), await redis().get(menuKey(accountId, chatId)));
+    if (!menu || menu.senderId !== senderId) return null;
     return menu.tokens[choice - 1] ?? null;
   } catch {
     return null;

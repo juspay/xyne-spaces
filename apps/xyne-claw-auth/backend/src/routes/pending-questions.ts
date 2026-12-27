@@ -21,6 +21,7 @@ import type { UserQuestion } from "xyne-claw-shared";
 import { PENDING_QUESTION_PREFIX, PENDING_QUESTION_TTL, getQuestion, type StoredQuestion } from "../lib/pending-questions.js";
 
 import { createLogger } from "../logger.js";
+import { signNote } from "../lib/session-note.js";
 const log = createLogger("pending-questions");
 
 const router = Router();
@@ -53,7 +54,7 @@ router.post("/", requireRuntime, requireAgentRun, guard({ who: ["run"], body: { 
 
   const redis = redisService.getConnection();
   const key = `${PENDING_QUESTION_PREFIX}${questionId}`;
-  const value = JSON.stringify(data);
+  const value = signNote(key, data);
   // An id already in use is stored again only for the person it was asked to: a run can't replace another's.
   if ((await redis.set(key, value, "EX", PENDING_QUESTION_TTL, "NX")) !== "OK") {
     if (!(await ownQuestion(principalOf(req)!, questionId))) throw notFound("Not found");

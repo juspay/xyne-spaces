@@ -13,6 +13,7 @@ const redis = {
     return Promise.resolve(keys.length);
   },
 };
+vi.mock("../../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../../redis.js", () => ({ redisService: { getConnection: () => redis } }));
 
 const enqueueOutbound = vi.fn(async (..._args: unknown[]) => undefined);

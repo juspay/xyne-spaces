@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../config.js", () => ({
   CONFIG: {
+    sessionSigningKey: randomBytes(32),
     encryptionKey: randomBytes(32),
     spacesAppUrl: "https://dashboard.test/",
     selfUrl: "http://localhost:3003",

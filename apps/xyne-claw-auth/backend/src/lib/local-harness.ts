@@ -20,6 +20,7 @@ import { sessionMcpTools } from "./run-callbacks.js";
 import { runFor } from "./run-control.js";
 import { BrowserRun } from "./transit.js";
 import { z } from "zod";
+import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("local-harness");
 
@@ -32,7 +33,7 @@ export interface StreamAttachment {
   metadata?: Record<string, unknown>;
 }
 
-const DELIVER_KEY_PREFIX = "local-harness-deliver:";
+const DELIVER_KEY_PREFIX = "sealed:local-harness-deliver:";
 const DELIVER_TTL_SECONDS = 2 * 60 * 60;
 
 function deliverKey(runId: string): string {
@@ -40,21 +41,16 @@ function deliverKey(runId: string): string {
 }
 
 export async function stashDeliveredFiles(runId: string, files: StreamAttachment[]): Promise<number> {
-  const existing = await readDeliveredFiles(runId);
+  // A failed read refuses the delivery: going on would drop the files already kept.
+  const existing = readNote<StreamAttachment[]>(deliverKey(runId), await redisService.getConnection().get(deliverKey(runId))) ?? [];
   const merged = [...existing, ...files];
-  await redisService.getConnection().set(deliverKey(runId), JSON.stringify(merged), "EX", DELIVER_TTL_SECONDS);
+  await redisService.getConnection().set(deliverKey(runId), signNote(deliverKey(runId), merged), "EX", DELIVER_TTL_SECONDS);
   return merged.length;
 }
 
 export async function readDeliveredFiles(runId: string): Promise<StreamAttachment[]> {
   const raw = await redisService.getConnection().get(deliverKey(runId)).catch(() => null);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as StreamAttachment[]) : [];
-  } catch {
-    return [];
-  }
+  return readNote<StreamAttachment[]>(deliverKey(runId), raw) ?? [];
 }
 
 export async function clearDeliveredFiles(runId: string): Promise<void> {
@@ -287,7 +283,7 @@ export async function dispatchLocalHarnessRun(args: {
   return { sessionId, runId: run.id };
 }
 
-const FALLBACK_KEY_PREFIX = "local-harness-fallback:";
+const FALLBACK_KEY_PREFIX = "sealed:local-harness-fallback:";
 
 function fallbackKey(runId: string): string {
   return `${FALLBACK_KEY_PREFIX}${runId}`;
@@ -339,7 +335,7 @@ async function rememberServerFallback(runId: string, fallback: ServerFallback): 
   const ttlSeconds = Math.ceil(CONFIG.localHarnessRunTimeoutMs / 1000) + 600;
   await redisService
     .getConnection()
-    .set(fallbackKey(runId), JSON.stringify(fallback), "EX", ttlSeconds)
+    .set(fallbackKey(runId), signNote(fallbackKey(runId), fallback), "EX", ttlSeconds)
     .catch((err: unknown) => {
       log.warn(`[local-harness] could not stash server fallback for run=${runId}: ${err instanceof Error ? err.message : String(err)}`);
     });
@@ -347,12 +343,7 @@ async function rememberServerFallback(runId: string, fallback: ServerFallback): 
 
 export async function readServerFallback(runId: string): Promise<ServerFallback | null> {
   const raw = await redisService.getConnection().get(fallbackKey(runId)).catch(() => null);
-  if (!raw) return null;
-  try {
-    return ServerFallback.safeParse(JSON.parse(raw)).data ?? null;
-  } catch {
-    return null;
-  }
+  return ServerFallback.safeParse(readNote(fallbackKey(runId), raw)).data ?? null;
 }
 
 export async function failOverToServerRun(run: LocalHarnessRun, reason: string): Promise<boolean> {

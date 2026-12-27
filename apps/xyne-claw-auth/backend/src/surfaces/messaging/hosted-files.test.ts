@@ -15,7 +15,7 @@ vi.mock("../../redis.js", () => ({
     }),
   },
 }));
-vi.mock("../../config.js", () => ({ CONFIG: { selfUrl: "https://claw.test" } }));
+vi.mock("../../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32), selfUrl: "https://claw.test" } }));
 const objects = new Map<string, Buffer>();
 vi.mock("../../services/storageService.js", () => ({
   gcsService: {

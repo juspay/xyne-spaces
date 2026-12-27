@@ -15,11 +15,16 @@ const state = vi.hoisted(() => ({
   cancels: [] as Array<{ sessionId: string; principal: unknown }>,
   signal: undefined as AbortSignal | undefined,
   answer: undefined as Record<string, unknown> | undefined,
+  /** Every pod's subscription, by channel. */
+  subs: [] as Array<{ channel: string; on: import("node:events").EventEmitter }>,
+  sent: [] as Array<{ channel: string; raw: string }>,
+  finish: undefined as ((answer: Record<string, unknown>) => void) | undefined,
 }));
+const deliver = (channel: string, raw: string) => state.subs.filter((s) => s.channel === channel).forEach((s) => s.on.emit("message", channel, raw));
 
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("xyne-claw-shared", () => ({ isAgentInvocableBy: () => true }));
-vi.mock("../config.js", () => ({ CONFIG: { internalUrl: "http://auth.invalid" } }));
+vi.mock("../config.js", async () => ({ CONFIG: { internalUrl: "http://auth.invalid", sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../db.js", () => ({
   prisma: {
     agent: {
@@ -35,7 +40,11 @@ vi.mock("../redis.js", () => ({
     getConnection: () => ({
       get: vi.fn(async () => null),
       set: vi.fn(async () => "OK"),
-      duplicate: () => Object.assign(new EventEmitter(), { subscribe: vi.fn(async () => 1), disconnect: vi.fn() }),
+      publish: async (channel: string, raw: string) => (state.sent.push({ channel, raw }), deliver(channel, raw), 1),
+      duplicate: () => {
+        const on = new EventEmitter();
+        return Object.assign(on, { subscribe: async (channel: string) => state.subs.push({ channel, on }), disconnect: vi.fn() });
+      },
     }),
   },
 }));
@@ -67,7 +76,10 @@ vi.mock("./run-control.js", () => ({
 }));
 // The run streams until the caller leaves, or ends with state.answer.
 vi.mock("./consume-claw-stream.js", () => ({
-  consumeAlreadyOpenStream: vi.fn(() => state.answer ? Promise.resolve({ result: state.answer }) : new Promise((resolve) => state.signal?.addEventListener("abort", () => resolve({ result: undefined })))),
+  consumeAlreadyOpenStream: vi.fn(() => state.answer ? Promise.resolve({ result: state.answer }) : new Promise((resolve) => {
+    state.finish = (answer) => resolve({ result: answer });
+    state.signal?.addEventListener("abort", () => resolve({ result: undefined }));
+  })),
 }));
 vi.mock("./reveal-answer.js", () => ({
   storedAnswer: async (_sid: string, p: unknown) => p,
@@ -77,7 +89,7 @@ vi.mock("./reveal-answer.js", () => ({
   },
 }));
 
-const { handleAgentConversationTurn } = await import("./agent-conversation.js");
+const { handleAgentConversationTurn, relayAgentConversationProgress } = await import("./agent-conversation.js");
 const { agentRunRepository, chatMessageRepository } = await import("../repositories/index.js");
 const { sealHeld } = await import("./data-plane.js");
 const { setSession } = await import("./session-context.js");
@@ -120,6 +132,31 @@ describe("POST /agent-conversation: the caller leaves mid-turn", () => {
     expect(sealHeld).toHaveBeenCalledWith(expect.objectContaining({ userId: "agent", agentId: "agent-1", conversationId: expect.stringMatching(/^agent-/) }), ["hi"], "held");
     expect(setSession).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ task: "⟦ref:r_held⟧" }));
     expect(openRunStream).toHaveBeenCalledWith(expect.objectContaining({ task: "⟦ref:r_held⟧" }), expect.anything());
+  });
+});
+
+describe("POST /agent-conversation: the turn's text as it is written", () => {
+  it("reaches the stream from whichever pod got it, before the run opened and after, once and in order", async () => {
+    vi.mocked(openRunStream).mockImplementationOnce(async (body: unknown) => {
+      await relayAgentConversationProgress(String((body as { sessionId: string }).sessionId), { textDelta: "The plan " });
+      return { ok: true, stream: {} } as never;
+    });
+    state.sent.length = 0;
+    const res = await fetch(`${base}/agent-conversation`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ agentSlug: "colleague", workspaceId: "ws-1", conversationKey: "call-9", message: "hi" }),
+    });
+    await vi.waitFor(() => expect(state.finish).toBeDefined());
+    const { channel, raw } = state.sent[0]!;
+    expect(channel).toMatch(/^sealed:claw:agent-conv:conv-/);
+    expect(raw).not.toContain("plan");
+    deliver(channel, raw);
+    deliver(channel, "plain");
+    await relayAgentConversationProgress(channel.slice("sealed:claw:agent-conv:".length), { textDelta: "is ready" });
+    state.finish!({ status: "completed", result: "⟦ref:r_answer⟧" });
+    const deltas = [...(await res.text()).matchAll(/event: text\ndata: (.*)/g)].map((m) => JSON.parse(m[1]!).delta);
+    expect(deltas).toEqual(["The plan ", "is ready"]);
   });
 });
 
