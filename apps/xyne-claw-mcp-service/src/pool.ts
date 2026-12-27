@@ -225,10 +225,23 @@ idleSweepTimer.unref();
  */
 const httpFetch = createStreamingFetch({ allowHosts: policyFromEnv().httpHosts, quietMs: MCP_REQUEST_TIMEOUT_MS + 60_000 });
 
-/** Where the last whole event of a stream ends in `chunk`, or -1. */
-function lastEventEnd(chunk: Uint8Array): number {
-  const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-  return Math.max(...["\n\n", "\r\n\r\n"].map((end) => (bytes.includes(end) ? bytes.lastIndexOf(end) + end.length : -1)));
+/** Counts a stream's bytes per event, also over its chunks: whether one event is over MAX_MESSAGE_BYTES. */
+function eventCounter(): (chunk: Uint8Array) => boolean {
+  let before = 0;
+  let tail = "";
+  return (chunk) => {
+    // The end of an event may be split over two chunks.
+    const text = tail + Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).toString("latin1");
+    let from = 0;
+    for (const end of text.matchAll(/\r?\n\r?\n/g)) {
+      if (before + end.index - from > MAX_MESSAGE_BYTES) return true;
+      before = 0;
+      from = end.index + end[0].length;
+    }
+    tail = text.slice(Math.max(from, text.length - 3));
+    before += text.length - from - tail.length;
+    return before > MAX_MESSAGE_BYTES;
+  };
 }
 
 /** httpFetch, with `tooLarge` called once a reply, or one event of a stream, is over MAX_MESSAGE_BYTES. */
@@ -238,11 +251,10 @@ function limitedFetch(tooLarge: () => void): typeof fetch {
     if (!res.body || (res.status >= 300 && res.status < 400)) return res;
     const events = (res.headers.get("content-type") ?? "").includes("event-stream");
     let bytes = 0;
+    const over = events ? eventCounter() : (chunk: Uint8Array) => (bytes += chunk.byteLength) > MAX_MESSAGE_BYTES;
     const counted = new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
-        const end = events ? lastEventEnd(chunk) : -1;
-        bytes = end < 0 ? bytes + chunk.byteLength : chunk.byteLength - end;
-        if (bytes <= MAX_MESSAGE_BYTES) return controller.enqueue(chunk);
+        if (!over(chunk)) return controller.enqueue(chunk);
         controller.error(new Error(TOO_LARGE));
         tooLarge();
       },
@@ -431,7 +443,8 @@ async function getSession(target: PoolTarget, owner: string, gone?: AbortSignal)
 async function withSession<T>(target: PoolTarget, owner: string, gone: AbortSignal | undefined, use: (client: Client) => Promise<T>): Promise<T> {
   const session = await getSession(target, owner, gone);
   try {
-    return await use(session.client);
+    // A task's next poll may be a while off: a caller that left doesn't wait for it.
+    return await unlessGone(use(session.client), gone);
   } catch (err) {
     // An HTTP server that no longer knows the session: the next call starts a new one.
     if (err instanceof StreamableHTTPError && err.code === 404) retire(session);

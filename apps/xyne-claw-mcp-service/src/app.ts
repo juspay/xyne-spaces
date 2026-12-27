@@ -382,7 +382,10 @@ export function createMcpServiceApp(
     }
     // A caller that ends the connection waits for nothing any more: its call ends too.
     const gone = new AbortController();
-    res.on("close", () => gone.abort());
+    const leave = () => void (res.writableEnded || gone.abort());
+    res.on("close", leave);
+    // It may have left while the assertion was checked.
+    if (req.socket.destroyed) leave();
     const target: PoolTarget = { ...session, fingerprint: launchFingerprint(launch), launch, hide };
     if (await launchRefused(res, req, target, policy, check, hide)) return;
     if (action === "list") {

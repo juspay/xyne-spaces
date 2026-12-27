@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { logger } from "xyne-claw-shared";
@@ -212,14 +213,23 @@ it("says that an HTTP server's reply is too large, as JSON and as a stream, and 
     let body = "";
     req.on("data", (chunk) => (body += String(chunk)));
     req.on("end", () => {
-      const { id, method, params } = JSON.parse(body || "{}") as { id?: number; method?: string; params?: { arguments: { stream: boolean; events: number; size: number } } };
+      const { id, method, params } = JSON.parse(body || "{}") as { id?: number; method?: string; params?: { arguments: { stream: boolean; events: number; size: number; split?: boolean } } };
       const result = (value: unknown) => JSON.stringify({ jsonrpc: "2.0", id, result: value });
       if (method === "initialize") return res.writeHead(200, { "content-type": "application/json" }).end(result({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "h", version: "1" } }));
       if (method !== "tools/call") return res.writeHead(req.method === "GET" ? 405 : 202).end();
-      const { stream, events, size } = params!.arguments;
+      const { stream, events, size, split } = params!.arguments;
       const answer = result({ content: [{ type: "text", text: "x".repeat(size * MB) }] });
       if (!stream) return res.writeHead(200, { "content-type": "application/json" }).end(answer);
       res.writeHead(200, { "content-type": "text/event-stream" });
+      // Two events that are over the limit only together, their ends split over two chunks.
+      if (split) {
+        const half = `data: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: "x".repeat(12 * MB) } })}\n`;
+        res.write(half);
+        return setTimeout(() => {
+          res.write(`\n${half}`);
+          setTimeout(() => res.end(`\ndata: ${answer}\n\n`), 100);
+        }, 100);
+      }
       const note = JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: "x".repeat(4 * MB) } });
       for (let i = 0; i < events; i++) res.write(`data: ${note}\n\n`);
       res.end(`data: ${answer}\n\n`);
@@ -232,6 +242,8 @@ it("says that an HTTP server's reply is too large, as JSON and as a stream, and 
     for (const stream of [false, true]) await expect(ask({ stream, events: 0, size: 21 }), String(stream)).rejects.toThrow(/larger than 20 MB/);
     expect(poolStats().sessions).toBe(0);
     expect((await ask({ stream: true, events: 8, size: 1 })).content).toHaveLength(1);
+    expect((await ask({ stream: true, events: 0, size: 1, split: true })).content).toHaveLength(1);
+    await expect(ask({ stream: true, events: 0, size: 20 })).rejects.toThrow(/larger than 20 MB/);
   } finally {
     await poolCloseAll();
     server.closeAllConnections();
@@ -261,6 +273,18 @@ it("gives back the places of callers that left, while they waited, joined a star
   other.abort();
   await quits;
   expect(await stays).toBeGreaterThan(0);
+});
+
+it("gives back the place of a caller that left while its task waits for the next poll", async () => {
+  const left = new AbortController();
+  const work = vi.spyOn(Client.prototype, "callTool").mockReturnValueOnce(new Promise(() => {}));
+  const target = { key: "a", serverType: "slow", fingerprint: "f", launch: { transport: "stdio" as const, cmd: process.execPath, args: [FIXTURE], env: {} }, hide: (text: string) => text };
+  const quits = expect(poolCallTool(target, "data-plane", "wait", {}, undefined, left.signal)).rejects.toThrow();
+  await vi.waitFor(() => expect(work).toHaveBeenCalled());
+  left.abort();
+  await quits;
+  work.mockRestore();
+  expect(await Promise.all([call("b"), call("c")])).toHaveLength(2);
 });
 
 it("frees the place of a server that doesn't start", async () => {

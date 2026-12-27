@@ -425,6 +425,10 @@ describe("xyne-claw-mcp service", () => {
     left.abort();
     await gone;
     await vi.waitFor(() => expect(signal!.aborted).toBe(true));
+    // One that was answered is not ended afterwards.
+    expect((await rawPost(d, body, signedBy({ iss: "xyne-claw-data-plane", kid: "dp-1" }, ENC_PRIVATE_PEM, d, body)))).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(callTool.mock.lastCall![2]!.signal!.aborted).toBe(false);
     callTool.mockRestore();
   });
 
