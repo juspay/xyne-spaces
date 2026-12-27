@@ -872,6 +872,33 @@ describe("tool arguments", () => {
   });
 });
 
+describe("the answer checker's verdict", () => {
+  it("has its quotes sealed; the runtime counts them and hands them back as references", async () => {
+    const { buildVerifiedResponseTool } = await import("../src/verified-response.js");
+    const verdict = { ok: false, errors: [{ claim: MARKER, check: MARKER, found: MARKER }, { claim: MARKER, check: MARKER, found: MARKER }] };
+    llmReply = () => json(200, { id: "c1", object: "chat.completion", created: 1, model: "m", choices: [{ index: 0, finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: [{ id: "t1", type: "function", function: { name: "verdict", arguments: JSON.stringify(verdict) } }] } }] });
+    const lines: string[] = [];
+    // winston's console transport writes here.
+    const out = vi.spyOn((console as unknown as { _stdout: NodeJS.WriteStream })._stdout, "write").mockImplementation((chunk) => (lines.push(String(chunk)), true));
+    try {
+      await dp.withDataPlaneRun("sess-verdict", "tok", async () => {
+        const pending: never[] = [];
+        const tool = buildVerifiedResponseTool({ getPendingResponses: () => pending, task: "How many?", evidenceRef: { getDigest: () => "27" } });
+        const result = (await tool.execute("t0", { message: MARKER } as never, undefined as never, undefined as never, undefined as never)) as { content: Array<{ text: string }> };
+        expect(JSON.parse(result.content[0]!.text)).toMatchObject({ delivered: false, errors: verdict.errors });
+        expect(pending).toEqual([]);
+      });
+    } finally {
+      out.mockRestore();
+    }
+    const llm = JSON.parse(seen.find((s) => s.path === "/v1/llm")!.body);
+    expect(llm.sealArgs.verdict.sort()).toEqual(["/errors", "/errors/*/check", "/errors/*/claim", "/errors/*/found"]);
+    const line = lines.find((l) => l.includes("rejected draft"));
+    expect(line).toContain("claims=2");
+    expect(line).not.toContain("⟦ref:");
+  });
+});
+
 describe("a drafted agent's sealed prompt", () => {
   it("is measured at the data plane, and goes on as its reference", async () => {
     const { buildProposeAgentTool } = await import("../src/propose-agent.js");
