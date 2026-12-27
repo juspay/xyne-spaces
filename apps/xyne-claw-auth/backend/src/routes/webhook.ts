@@ -72,6 +72,7 @@ import {
   queueDepth,
   type QueuedMessage,
   isSlotBusy,
+  getSlotOwner,
 } from "../lib/message-queue.js";
 import { createTraceId, createLogger, type Logger } from "../logger.js";
 import { prisma } from "../db.js";
@@ -3439,18 +3440,33 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       }
     }
 
-    let ctx = await resolveResultContext(sessionId);
-    ctx = await ensureSessionContextOrg(ctx, sessionId);
-    resultConversationId = ctx?.conversationId ?? resultConversationId;
-    resultAgentSlug = ctx?.agentSlug ?? resultAgentSlug;
-    // A twin's drafts are drained per owner (mentionedUserId = the twin owner). A twin that was
-    // itself mentioned or messaged waits as any agent does (conversation-gate.ts), unscoped.
-    resultUserScope = ctx ? draftOwnerScope(ctx) ?? "" : "";
+    const resolved = await resolveResultContext(sessionId).catch(async (error) => {
+      // Without a context, the run's own row names the queue to drain below.
+      const run = await prisma.agentRun.findUnique({
+        where: { sessionId },
+        select: { conversationId: true, agentSlug: true, userId: true },
+      }).catch(() => null);
+      resultConversationId = run?.conversationId ?? "";
+      resultAgentSlug = run?.agentSlug ?? "";
+      // A twin that was written to took the conversation's own slot, which names its session.
+      if (resultAgentSlug === "digital-twin" && (await getSlotOwner(resultConversationId, resultAgentSlug))?.sessionId !== sessionId) {
+        resultUserScope = run?.userId ?? "";
+      }
+      throw error;
+    });
+    if (resolved) {
+      resultConversationId = resolved.conversationId ?? "";
+      resultAgentSlug = resolved.agentSlug ?? "";
+      // A twin's drafts are drained per owner (mentionedUserId = the twin owner). A twin that was
+      // itself mentioned or messaged waits as any agent does (conversation-gate.ts), unscoped.
+      resultUserScope = draftOwnerScope(resolved) ?? "";
+      dedupReleaseConversationId = resolved.conversationId ?? "";
+      dedupReleaseAgentSlug = resolved.agentSlug ?? "";
+    }
+    const ctx = await ensureSessionContextOrg(resolved, sessionId);
     if (ctx?.bot && ctx.agentSlug && ctx.channelId && ctx.responseMode === "conversation" && !ctx.channelDelivery && !ctx.resultForwardUrl) {
       droppedTarget = { conversationId: ctx.conversationId, agentSlug: ctx.agentSlug, channelId: ctx.channelId, orgId: ctx.agentOrgId, spacesAppUserId: ctx.spacesAppUserId ?? "", bot: ctx.bot };
     }
-    dedupReleaseConversationId = ctx?.conversationId ?? "";
-    dedupReleaseAgentSlug = ctx?.agentSlug ?? "";
 
   // ── Digital Twin mention flow (approval) ───────────────────────────────────
   // The run delivered a STRUCTURED proposal via the mandatory twin_deliver tool.
@@ -3997,8 +4013,8 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   // cancelled run too — those are exactly the ones that die mid-step.
   await reconcileStalePlanTodos(
     sessionId,
-    ctx?.conversationId ?? payload.conversationId ?? null,
-    ctx?.agentSlug ?? payload.agentSlug ?? null,
+    ctx?.conversationId ?? null,
+    ctx?.agentSlug ?? null,
   ).catch((err) =>
     clog.warn(
       "[webhook/result] plan todo reconcile failed (non-fatal):",
@@ -5599,8 +5615,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     // config.suggestGoal=true. Renders a one-button FlowUI card — tapping
     // hits /claw/api/v1/flow/action with actionType="start-goal" which
     // dispatches the same flow as a user typing /goal <condition>.
-    // Condition rides in flowJSON.data (not the rendered rationale) so
-    // multi-paragraph goals don't bloat the user-visible message. The card
+    // The card shows the signed condition in a scrollable section and
     // collapses to a confirmation line after tap via replaceFlowCardWithText.
     // No card to start a /goal while it is paused.
     const goalSuggestion = G4_PAUSED ? undefined : payload.pendingGoalSuggestion;
@@ -6664,7 +6679,7 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
   // prevents a long run from TTL-expiring its slot and letting a second message
   // acquire concurrently (and a late finalizer from releasing the wrong slot).
   if (conversationId && agentSlug) {
-    // A twin's busy marker is PER-USER, so a plain refreshSlot(conv, agent) would
+    // A mentioned twin's busy marker is PER-USER (one that is written to has the conversation's), so a plain refreshSlot(conv, agent) would
     // PEXPIRE the wrong (unscoped) key and let the real per-user marker TTL-expire
     // → a queued same-owner tag could then SET NX its way in as a second
     // concurrent run (the exact slot-theft this closes). Resolve the owner from

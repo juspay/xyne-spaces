@@ -75,3 +75,76 @@ describe('MessagesACL.canDelete', () => {
     );
   });
 });
+
+jest.mock('@xyne/spec', () => ({ api: { attachments: { claw: {} } } }));
+jest.mock('@/framework/api', () => ({
+  controller: (_route: unknown, _options: unknown, handler: unknown) => handler,
+}));
+jest.mock('@/api/clawReader', () => ({
+  clawReader: jest.fn(),
+  readEach: (rows: unknown[], read: (row: unknown) => unknown) => Promise.all(rows.map(read)),
+}));
+jest.mock('@/services/attachmentAccessService', () => ({ assertAttachmentAccess: jest.fn() }));
+
+describe('Claw message attachment visibility', () => {
+  const { clawAttachments } = jest.requireActual('@/api/attachments/claw/claw.controller');
+  const { clawReader } = jest.requireMock('@/api/clawReader');
+  const { assertAttachmentAccess } = jest.requireMock('@/services/attachmentAccessService');
+
+  const readable = { channel: { id: 'readable' } };
+
+  async function page(role: string, owners: object[] = [], selector: object = { ids: ['file'] }, messages: object[] = []) {
+    const groupBy = jest.fn().mockResolvedValue(owners);
+    const findMany = jest.fn().mockResolvedValue([]);
+    const count = jest.fn().mockResolvedValue(4);
+    const scope = role === 'GUEST' ? { conversation: { channelId: { in: ['shared'] } } } : {};
+    const message = { findMany: jest.fn().mockResolvedValue(messages) };
+    const scopeOf = async (model: string) => (model === 'conversation' ? readable : scope);
+    clawReader.mockReturnValue({ db: { message, messageAttachment: { groupBy, findMany, count } }, scope: scopeOf });
+    const result = await clawAttachments({
+      user: { id: context.userID, workspaceId: context.workspaceId, role },
+      query: { ...selector, sort: 'desc', limit: 2, offset: 4 },
+    });
+    expect(groupBy).toHaveBeenCalledWith(expect.objectContaining({ by: ['entityType', 'entityId'] }));
+    expect(result).toEqual({ attachments: [], total: 4 });
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 2, skip: 4 }));
+    const { where } = findMany.mock.calls[0][0];
+    expect(count).toHaveBeenCalledWith({ where });
+    expect(where).toMatchObject({ workspaceId: context.workspaceId, isDeleted: false });
+    const [own, scoped] = where.AND[0].OR;
+    expect(own).toEqual({ entityType: 'CHAT', createdBy: context.userID });
+    expect(scoped.AND[0]).toEqual(scope);
+    return scoped.AND[1].OR;
+  }
+
+  it.each(['MEMBER', 'GUEST'])('includes chat files of the conversations a %s can read', async (role) => {
+    const rules = await page(role);
+    expect(rules).toContainEqual({ entityType: 'CHAT', conversation: readable });
+    expect(assertAttachmentAccess).not.toHaveBeenCalled();
+  });
+
+  it('includes files without a conversation on messages the caller can read', async () => {
+    const rules = await page('MEMBER', [], { entityId: ['read', 'other'] }, [{ messageId: 'read' }]);
+    expect(rules).toContainEqual({ entityType: 'CHAT', conversationId: null, entityId: { in: ['read'] } });
+  });
+
+  it('requires membership for conversation-linked ticket and email files', async () => {
+    const rules = await page('MEMBER');
+    const linked = rules.find((rule: { entityType: { notIn?: string[] } }) => rule.entityType.notIn);
+    expect(linked.entityType.notIn).not.toContain('TICKET');
+    expect(linked.entityType.notIn).not.toContain('EMAIL');
+    expect(linked.OR).toEqual([
+      { conversationId: null },
+      { conversation: { channel: { participants: { some: { userId: context.userID } } } } },
+    ]);
+  });
+
+  it('includes only approved canvas owners', async () => {
+    assertAttachmentAccess.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false });
+    const rules = await page('MEMBER', ['first', 'second'].map(entityId => ({
+      entityType: 'CANVAS', entityId, _min: { id: 'file', createdBy: 'author' },
+    })));
+    expect(rules).toContainEqual({ entityType: 'CANVAS', entityId: 'first' });
+    expect(rules).not.toContainEqual({ entityType: 'CANVAS', entityId: 'second' });
+  });
+});

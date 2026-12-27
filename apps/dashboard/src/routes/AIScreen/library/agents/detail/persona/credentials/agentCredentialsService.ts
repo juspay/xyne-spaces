@@ -1,4 +1,5 @@
 import { clawApiRequest } from '@/services/claw/clawRequest';
+import { providerLink } from '../../../../../../../../../../packages/xyne-claw-shared/browser/links';
 import type { CredentialHealth } from '@/services/claw/clawSettingsService';
 import {
   clawConnect,
@@ -145,7 +146,7 @@ export async function startAgentCopilotLogin(
     reply,
     credentialPlace.agentKey(agent.id, 'copilot', 'oauth_token'),
   );
-  return reply;
+  return { ...reply, verificationUri: providerLink('github', reply.verificationUri) };
 }
 
 /** Each poll is signed by this device (silently once it is approved). */
@@ -172,7 +173,7 @@ export async function startAgentOauth(
     { method: 'POST', body: JSON.stringify({}) },
   );
   rememberConnect(reply.state, reply, credentialPlace.agentKey(agent.id, provider, 'oauth_token'));
-  return reply;
+  return { ...reply, url: providerLink(provider === 'codex' ? 'openai' : provider, reply.url) };
 }
 
 export async function exchangeAgentOauth(

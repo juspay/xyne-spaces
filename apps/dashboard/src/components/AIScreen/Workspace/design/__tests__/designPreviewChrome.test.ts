@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import {
   canvasBackgroundStyle,
@@ -20,7 +21,9 @@ describe('canvas background', () => {
 });
 
 describe('sandboxed new-tab page', () => {
-  const page = sandboxedPreviewPage('blob:http://localhost:5173/abc', 'Bean There');
+  const design = '<h1 class="big">Hi & bye</h1><script>go()</script>';
+  const page = sandboxedPreviewPage(design, 'Bean There');
+  const parsed = new DOMParser().parseFromString(page, 'text/html');
 
   it('runs the design in a sandbox with no same-origin access', () => {
     expect(page).toContain('sandbox="allow-scripts allow-forms allow-modals"');
@@ -28,24 +31,20 @@ describe('sandboxed new-tab page', () => {
     expect(page).not.toContain('allow-top-navigation');
   });
 
-  it('locks the outer page down to framing a blob and nothing else', () => {
-    expect(page).toContain(
-      `content="default-src 'none'; frame-src blob:; style-src 'unsafe-inline'"`,
-    );
-    expect(page).not.toMatch(/<script/i);
+  it('holds the design in the frame itself, without an address', () => {
+    const frame = parsed.querySelector('iframe');
+    expect(frame?.hasAttribute('src')).toBe(false);
+    expect(frame?.getAttribute('srcdoc')).toBe(`<base href="about:srcdoc">${design}`);
+    expect(page).not.toContain('blob:');
   });
 
-  it('points the frame at the design blob', () => {
-    expect(page).toContain('src="blob:http://localhost:5173/abc"');
-  });
-
-  it('escapes the title and URL', () => {
-    const hostile = sandboxedPreviewPage(
-      'blob:x"><script>alert(1)</script>',
-      '</title><script>x</script>',
+  it('runs no script in the outer page, whatever the title and design hold', () => {
+    const other = new DOMParser().parseFromString(
+      sandboxedPreviewPage('"></iframe><script>x</script>', '</title><script>x</script>'),
+      'text/html',
     );
-    expect(hostile).not.toMatch(/<script/i);
-    expect(hostile).toContain('&lt;/title&gt;&lt;script&gt;');
-    expect(hostile).toContain('src="blob:x&quot;&gt;&lt;script&gt;');
+    expect(parsed.querySelector('script')).toBeNull();
+    expect(other.querySelector('script')).toBeNull();
+    expect(other.title).toBe('</title><script>x</script>');
   });
 });

@@ -904,7 +904,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       const tool = data["tool"] as string;
       const paramsStr = data["params"] as string;
       const writeUserId = data["userId"] as string;
-      const signature = data["signature"] as string;
+      const signature = /^[0-9a-f]{64}$/i.exec(String(data["signature"]))?.[0] ?? "";
       const agentSlug = data["agentSlug"] as string | undefined;
       const spacesAppId = data["spacesAppId"] as string | undefined;
       // Present when a subagent's own credential decided the call. Covered by
@@ -1373,7 +1373,9 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           log.warn(`[flow-action] write ${tool} refused for lack of proof: ${proofReason} approver=${callerUserId}`);
           const message = proofReason === "delegation-missing"
             ? "The automation's owner hasn't allowed others to approve this connector's actions. Ask them to approve it, or to allow approvals by others."
-            : "Approve this action from a browser that can sign it.";
+            : proofReason === "delegation-not-allowed"
+              ? "Only the automation's owner can approve this action. Ask them to approve it."
+              : "Approve this action from a browser that can sign it.";
           res.status(403).json({ type: "error", code: proofReason, message } satisfies AppActionResponse);
           return;
         }
@@ -3064,8 +3066,8 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             // that SAME card in place (robust even if priorCtx was dropped/missing,
             // which would otherwise post a duplicate card).
             const planMessageIdField = messageId ? { planMessageId: messageId } : {};
-            // Someone else may have run the agent here since the plan was made.
-            if (priorCtx && contextOwner(priorCtx) === planUserId) {
+            // Someone else may have run the agent here since the plan was made, or written to it for them.
+            if (priorCtx && priorCtx.senderId === planUserId && contextOwner(priorCtx) === planUserId) {
               await setSession(run.sessionId, {
                 ...priorCtx,
                 task,
@@ -3077,7 +3079,9 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
               await setSession(run.sessionId, {
                 mentionedUserId: botUserId,
                 senderId: planUserId,
-                senderName: "",
+                targetUserId: planUserId,
+                senderName: approverName,
+                ...(rawCallerUserId ? { senderSpacesUserId: rawCallerUserId } : {}),
                 channelId: planChannelId ?? "",
                 channelName: planChannelId ?? "",
                 conversationId: planConversationId,

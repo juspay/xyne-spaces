@@ -6,7 +6,8 @@
  * This file provides the execution factory (pi-coding-agent session spawning).
  */
 
-import { sealCardlessEnd, sealToolResults, takeToolCard } from "./data-plane.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { sealCardlessEnd, sealToolResults, takeToolCard, withOwnToolCalls } from "./data-plane.js";
 import { OUTSIDE_TEXT_RULE } from "./outside-text.js";
 import { Type } from "@sinclair/typebox";
 import {
@@ -593,6 +594,8 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         : {}),
     }),
     async execute(_toolCallId: string, params: unknown) {
+      // This call is the parent's: what the subagent records for it goes there.
+      const asParent = AsyncLocalStorage.snapshot();
       const question = (params as Record<string, string>)[def.paramName] ?? "";
       // Optional follow-up handle: resume the SAME child session (full prior
       // context) instead of a fresh one. Only honoured when the def opts in,
@@ -666,7 +669,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
       // The body below — extracted as a closure so the cache wrapper can call
       // it once and share the resulting promise. No behaviour change inside.
       function doExecute(): Promise<SubagentExecResult> {
-        return runWithSubagentMcpId(subagentDbId, doExecuteInner);
+        return withOwnToolCalls(() => runWithSubagentMcpId(subagentDbId, doExecuteInner));
       }
       async function doExecuteInner(): Promise<SubagentExecResult> {
 
@@ -1213,7 +1216,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
             // these and attach them to the wrapper ToolInvocation it emits.
             const childCitations = takeCitations(event.toolCallId);
             if (childCitations) {
-              recordCitations(_toolCallId, childCitations);
+              asParent(() => recordCitations(_toolCallId, childCitations));
             }
             // The child's own debug (sift counts, review samples); an MCP tool's is sealed.
             const held = takeDebug(event.toolCallId);
@@ -1625,7 +1628,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         if (stickyTimer) clearInterval(stickyTimer);
         stickyLabel = null;
         if (def.fast || def.delegationPreferred) {
-          recordDebug(_toolCallId, {
+          asParent(() => recordDebug(_toolCallId, {
             fastSubagent: {
               fast: Boolean(def.fast),
               model: childModelId,
@@ -1638,7 +1641,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
               xor: xorAgg,
               ...(reviewSamples.length ? { review: reviewSamples.slice(0, 6) } : {}),
             },
-          });
+          }));
         }
         // Dispose the child session even on the error path — the success path
         // already disposed it (dispose() is idempotent), but the catch path

@@ -2374,6 +2374,7 @@ export const AIChatThread = forwardRef<AIChatThreadHandle, AIChatThreadProps>(fu
         });
       }
 
+      designStudio?.noteSend();
       await submitQuery(
         text,
         messageAttachments,

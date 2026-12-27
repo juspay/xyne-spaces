@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 
 // The typed Spaces reads the tools make (../spaces-api/*).
 const api = vi.hoisted(() => ({
+  listClawAttachments: vi.fn(),
   listSpacesProjects: vi.fn(),
   listSpacesBoards: vi.fn(),
   listSpacesTickets: vi.fn(),
@@ -28,6 +29,7 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock("../xyne-spaces-client.js", () => mocks);
+vi.mock("../spaces-api/messages.js", () => api);
 vi.mock("../spaces-api/tickets.js", () => api);
 vi.mock("../spaces-api/channels.js", () => api);
 vi.mock("../spaces-api/users.js", () => api);
@@ -1049,6 +1051,13 @@ describe("spaces-create-ticket custom fields", () => {
     const body = JSON.parse((mocks.spacesFetch.mock.calls[0]?.[1] as { body: string }).body);
     expect(body.dynamicFields).toBeUndefined();
   });
+});
+
+it("describes empty attachment results in terms of access", async () => {
+  api.listClawAttachments.mockResolvedValue({ attachments: [], total: 0 });
+  const tool = await loadTool("spaces-thread-attachments");
+  const result = await tool.handler({ conversationId: "conv-1" }, ctx);
+  expect(result.content[0]?.text).toBe("No attachments you can open in conversation conv-1.");
 });
 
 describe("spaces-send-ticket-email", () => {

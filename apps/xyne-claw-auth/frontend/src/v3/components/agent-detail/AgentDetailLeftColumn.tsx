@@ -333,7 +333,6 @@ interface Props {
   onAddDelegationGrant: (calleeSlug: string, identityMode: DelegationIdentityMode, requestReason?: string) => Promise<void>;
   onDeleteDelegationGrant: (grant: AgentDelegationGrant) => Promise<void>;
   onAddDelegationConfigEntry: (calleeSlug: string) => Promise<void>;
-  onCreateDelegationGrantForConfig: (calleeSlug: string) => Promise<void>;
   onRemoveDelegationConfigEntry: (calleeSlug: string) => Promise<void>;
 
   // Skills
@@ -600,7 +599,6 @@ export function AgentDetailLeftColumn({
   onAddDelegationGrant,
   onDeleteDelegationGrant,
   onAddDelegationConfigEntry,
-  onCreateDelegationGrantForConfig,
   onRemoveDelegationConfigEntry,
   draftSkillIds,
   onToggleSkill,
@@ -1038,6 +1036,7 @@ export function AgentDetailLeftColumn({
           delegatedAgents={permissions.role === "owner" ? {
             currentAgentSlug: agent.slug,
             currentUserId,
+            currentAgentOwnerId: agent.ownerUserId ?? null,
             isOrchestratorTier: agent.delegationTier === "orchestrator",
             agents: allAgents,
             grants: delegationGrants,
@@ -1046,7 +1045,6 @@ export function AgentDetailLeftColumn({
             onAddGrant: onAddDelegationGrant,
             onDeleteGrant: onDeleteDelegationGrant,
             onAddConfigEntry: onAddDelegationConfigEntry,
-            onCreateGrantForConfig: onCreateDelegationGrantForConfig,
             onRemoveConfigEntry: onRemoveDelegationConfigEntry,
           } : undefined}
         />
