@@ -189,6 +189,15 @@ describe("a mention that waited", () => {
     expect(m.released).toBe(0);
   });
 
+  it("plans first when it was queued so, also once approved again", async () => {
+    m.queue = [mention({ mode: "plan" }), mention()];
+    m.startAnswer = { ok: false, status: 403, error: "approval-required" };
+    await drain();
+    expect(m.dispatched.map((d) => d.body["mode"])).toEqual(["plan", undefined]);
+    const kept = read(`sealed:approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`);
+    expect([kept.retry.mode, kept.context.mode]).toEqual(["plan", "plan"]);
+  });
+
   it("starts as the sender's own message only when it was queued as one", async () => {
     m.queue = [mention({ startedByPerson: true })];
     await drain();

@@ -134,6 +134,8 @@ export interface QueuedMessage {
   alreadyPersisted?: boolean;
   /** The message is `userId`'s own (start-run.ts StartRunInput.startedByPerson). */
   startedByPerson?: boolean;
+  /** How the run works (SessionContext.mode), as decided when the message came. */
+  mode?: "plan" | "auto";
   /**
    * Digital-Twin FIFO scope (= mentionedUserId / twin owner). Drives per-user
    * key selection in enqueueMessage; the matching drain must pass the same

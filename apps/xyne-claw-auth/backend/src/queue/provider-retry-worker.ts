@@ -27,7 +27,8 @@ import { buildCapacityRetryFlow } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth } from "../lib/spaces-bot.js";
 import { spacesBot } from "../surfaces/spaces/client.js";
-import { runFor } from "../lib/run-control.js";
+import { cancelRun, runFor } from "../lib/run-control.js";
+import { cancelRunRecovery } from "./run-recovery-worker.js";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { internalFetch } from "../lib/safe-fetch.js";
@@ -93,6 +94,8 @@ export interface RetryRedispatch {
   alreadyPersisted?: boolean;
   /** How the run answered (SessionContext.responseMode). */
   responseMode?: SessionContext["responseMode"];
+  /** How the run works (SessionContext.mode). */
+  mode?: SessionContext["mode"];
   /** The run being retried: its row's binding (job, desk canvas, workspace) is copied to the retry's. */
   fromSessionId?: string;
 }
@@ -125,6 +128,10 @@ function getQueue(): Queue<QueuedRetry> {
 
 const jobId = (token: string, attempt: number): string => `capacity-retry:${token}:${attempt}`;
 const cancelKey = (token: string): string => `${CANCEL_PREFIX}${token}`;
+/** What `cancelKey` holds after /stop: a restart already on its way is stopped too. */
+const STOPPED = "stopped";
+/** The tokens of the retries that wait for `agentSlug` in a conversation. */
+const waitingKey = (conversationId: string, agentSlug: string): string => `capacity-retry-waiting:${agentSlug}:${conversationId}`;
 const ctxKey = (token: string): string => `${CTX_PREFIX}${token}`;
 
 /** The full job minus attempt bookkeeping — enough to dispatch on demand. */
@@ -148,6 +155,8 @@ export async function scheduleProviderRetry(params: {
   automation: boolean;
   redispatch: RetryRedispatch;
   card?: { messageId: string; spacesAppId?: string };
+  /** The conversation where /stop ends it. */
+  stoppedIn: string;
 }): Promise<void> {
   const job: ProviderRetryJob = {
     retryToken: params.retryToken,
@@ -169,6 +178,9 @@ export async function scheduleProviderRetry(params: {
   };
   const key = ctxKey(params.retryToken);
   await redisService.getConnection().set(key, signNote(key, ctx), "EX", CTX_TTL_SECONDS);
+  const waiting = waitingKey(params.stoppedIn, job.redispatch.agentSlug);
+  await redisService.getConnection().sadd(waiting, params.retryToken);
+  await redisService.getConnection().expire(waiting, CTX_TTL_SECONDS);
   await addProbe(job);
   log.info(`[capacity-retry] scheduled token=${params.retryToken} provider=${params.provider} automation=${params.automation}`);
 }
@@ -207,6 +219,21 @@ export async function cancelProviderRetry(retryToken: string): Promise<void> {
   await redisService.getConnection().set(cancelKey(retryToken), "1", "EX", CANCEL_TTL_SECONDS);
   log.info(`[capacity-retry] cancelled token=${retryToken}`);
 }
+
+/** /stop: the agent's retries that wait in this conversation don't start any more. How many still waited. */
+export async function stopProviderRetries(conversationId: string, agentSlug: string): Promise<number> {
+  const redis = redisService.getConnection();
+  const key = waitingKey(conversationId, agentSlug);
+  let waited = 0;
+  for (const token of await redis.smembers(key)) {
+    if (!(await isCancelled(token))) waited++;
+    await redis.set(cancelKey(token), STOPPED, "EX", CANCEL_TTL_SECONDS);
+    await redis.srem(key, token);
+  }
+  return waited;
+}
+
+const isStopped = async (retryToken: string): Promise<boolean> => (await redisService.getConnection().get(cancelKey(retryToken))) === STOPPED;
 
 async function isCancelled(retryToken: string): Promise<boolean> {
   return (await redisService.getConnection().get(cancelKey(retryToken))) !== null;
@@ -263,6 +290,12 @@ async function redispatch(job: ProviderRetryJob): Promise<RetryStart> {
       log.warn(`[capacity-retry] redispatch refused token=${job.retryToken}: ${started.error}`);
       return started.error === RUN_APPROVAL_REQUIRED || started.error === OWN_RUN_NOTE_REFUSED ? "ended" : "failed";
     }
+    // /stop came while it started, before its row could be found there.
+    if (await isStopped(job.retryToken).catch(() => false)) {
+      await cancelRunRecovery(started.sessionId).catch(() => false);
+      await cancelRun(started.sessionId, job.redispatch.userId).catch((err: unknown) => log.warn(`[capacity-retry] stopped, but ${started.sessionId} not cancelled: ${errMsg(err)}`));
+      return "ended";
+    }
     // Started once: a card that couldn't be updated must not start it again.
     await redisService.getConnection().del(ctxKey(job.retryToken)).catch(() => 0);
     return "started";
@@ -303,6 +336,7 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
         ...(r.resultForwardUrl ? { resultForwardUrl: r.resultForwardUrl } : {}),
         ...(r.experiment ? { experiment: r.experiment } : {}),
         ...(r.alreadyPersisted ? { __skipUserMessagePersist: true } : {}),
+        ...(r.mode ? { mode: r.mode } : {}),
       },
       {
         userId: r.userId || undefined,
@@ -328,6 +362,8 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
 
 /** Update the interactive card in place. No-op for automation / no card. */
 async function updateCard(job: ProviderRetryJob, phase: "retrying" | "exhausted" | "cancelled"): Promise<void> {
+  // Over: /stop has nothing to end here any more.
+  if (phase === "exhausted") await cancelProviderRetry(job.retryToken);
   const card = job.card;
   if (!card?.messageId) return;
   const principal = await retryPrincipal(job.redispatch).catch(() => null);
@@ -375,10 +411,13 @@ async function processRetryJob(bullJob: Job<QueuedRetry>): Promise<void> {
   }
   if (await isCancelled(job.retryToken)) {
     log.info(`[capacity-retry] token=${job.retryToken} cancelled — dropping`);
+    if (await isStopped(job.retryToken)) await updateCard(job, "cancelled");
     return;
   }
 
   const state = await probe(job);
+  // Stopped during the probe.
+  if (await isStopped(job.retryToken)) return updateCard(job, "cancelled");
 
   if (state === "available") {
     const outcome = await redispatch(job);

@@ -22,7 +22,7 @@ export async function handleStop(ctx: WebhookCommandCtx): Promise<void> {
   }
   const stopResult = convId
     ? await ctx.reconcileStoppedRuns(convId, agent.slug)
-    : { stopped: 0, cleaned: 0, queued: 0, hadRunningRows: false };
+    : { stopped: 0, cleaned: 0, queued: 0, retries: 0, hadRunningRows: false };
 
   await ctx.reply(formatStopReply(agent.slug, stopResult, goalWasActive), "Failed to post /stop reply");
 }
@@ -39,10 +39,10 @@ export async function handleStop(ctx: WebhookCommandCtx): Promise<void> {
  */
 export function formatStopReply(
   agentSlug: string,
-  result: { stopped: number; cleaned: number; queued: number; hadRunningRows: boolean },
+  result: { stopped: number; cleaned: number; queued: number; retries?: number; hadRunningRows: boolean },
   goalWasActive: boolean,
 ): string {
-  const didSomething = result.hadRunningRows || goalWasActive || result.queued > 0;
+  const didSomething = result.hadRunningRows || goalWasActive || result.queued > 0 || !!result.retries;
   if (!didSomething) {
     return systemNote(`Nothing is running for ${agentSlug} in this thread right now.`);
   }
@@ -50,6 +50,7 @@ export function formatStopReply(
   const parts: string[] = [];
   if (result.stopped > 0) parts.push(`cancelled ${pluralize(result.stopped, "run")}`);
   if (result.queued > 0) parts.push(`dropped ${pluralize(result.queued, "queued message")}`);
+  if (result.retries) parts.push(`dropped ${pluralize(result.retries, "run")} waiting for the model provider`);
   if (result.cleaned > 0) parts.push(`cleaned up ${pluralize(result.cleaned, "stale run")}`);
   if (goalWasActive) parts.push("cleared the active goal");
 

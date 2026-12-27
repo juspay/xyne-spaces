@@ -144,6 +144,8 @@ export interface RecoverySessionContext {
    *  never gets its result and the run is retried pointlessly. */
   resultForwardUrl?: string;
   resolveMentions?: boolean;
+  /** SessionContext.mode. */
+  mode?: "plan" | "auto";
   /** Mirrors SessionContext.isAutomation — see src/lib/session-context.ts.
    *  Carried through recovery so a replayed automation run still gets the
    *  app-mode Spaces MCP swap even when it has neither externalResultCallback
@@ -400,6 +402,7 @@ async function enqueueLockContentionRun(state: RunRecoveryState): Promise<boolea
     ...(dispatchPayload.spacesHistory ? { spacesHistory: dispatchPayload.spacesHistory } : {}),
     ...(sessionContext.resultForwardUrl ? { resultForwardUrl: sessionContext.resultForwardUrl } : {}),
     ...(sessionContext.resolveMentions ? { resolveMentions: sessionContext.resolveMentions } : {}),
+    ...(sessionContext.mode ? { mode: sessionContext.mode } : {}),
     ...(sessionContext.runApproval ? { runApproval: sessionContext.runApproval } : {}),
     ...(sessionContext.runMessage ? { runMessage: sessionContext.runMessage } : {}),
     ...(sessionContext.runCard ? { runCard: sessionContext.runCard } : {}),

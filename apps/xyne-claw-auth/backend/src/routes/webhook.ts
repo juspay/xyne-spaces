@@ -171,7 +171,7 @@ import {
   isUiWidget,
   withSpacesAppId,
 } from "xyne-claw-shared";
-import { scheduleProviderRetry } from "../queue/provider-retry-worker.js";
+import { scheduleProviderRetry, stopProviderRetries } from "../queue/provider-retry-worker.js";
 import type { TwinDelivery, UiWidget, PrProvider, PrStatus, FlowDefinition } from "xyne-claw-shared";
 import { isAgentInvocableBy } from "xyne-claw-shared";
 import { isSupportedInboundAttachment } from "xyne-claw-shared";
@@ -268,6 +268,7 @@ async function scheduleCapacityRetryIfNeeded(
     ...(payload.sessionId ? { fromSessionId: payload.sessionId } : {}),
     // A result that is forwarded isn't an answer in the conversation.
     ...(ctx.resultForwardUrl ? {} : { responseMode: ctx.responseMode }),
+    ...(ctx.mode ? { mode: ctx.mode } : {}),
   };
 
   let card: { messageId: string; spacesAppId?: string } | undefined;
@@ -303,6 +304,7 @@ async function scheduleCapacityRetryIfNeeded(
     automation: !!ctx.resultForwardUrl,
     redispatch,
     ...(card ? { card } : {}),
+    stoppedIn: ctx.conversationId,
   });
   clog.info(`[capacity-retry] scheduled token=${retryToken} interactive=${interactive} automation=${!!ctx.resultForwardUrl} conv=${ctx.conversationId}`);
   return true;
@@ -1102,12 +1104,15 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     });
   }
   const startedByPerson = isSendersMessage(event);
+  // Decided here for every start of this message: at once, after it waited, once approved, or again
+  // (they carry it). A twin never plans. start-run.ts honors it only for an agent that has it on.
+  const planFirst = planModeEnabled && !immediateTaskCommand && eventType !== "USER_MENTIONED" ? { mode: "plan" as const } : {};
   // The agent's reply that asks the sender to approve this message; its button starts it.
   const askApproval = (message: string) =>
     postRunRefusal({
       refusal: RUN_APPROVAL_REQUIRED,
       agent: { slug: agent.slug, spacesAppId: agent.spacesAppId, bot: agent.bot },
-      retry: { userId: clawSenderId, task: userText, agentSlug: agent.slug, orgId: agent.orgId, conversationId: payload.conversationId, channelId: payload.channelId, eventType, workspaceId: spacesEventWorkspaceId, message, startedByPerson },
+      retry: { userId: clawSenderId, task: userText, agentSlug: agent.slug, orgId: agent.orgId, conversationId: payload.conversationId, channelId: payload.channelId, eventType, workspaceId: spacesEventWorkspaceId, message, startedByPerson, ...planFirst },
       spacesUserId: payload.userId,
       context: {
         mentionedUserId: agent.spacesAppUserId,
@@ -1132,6 +1137,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         rootAgentSlug: agent.slug,
         triggerSource: "spaces",
         ...(spacesEventWorkspaceId ? { workspaceId: spacesEventWorkspaceId } : {}),
+        ...planFirst,
       },
     });
   if (command && clawRunApproval && payload.messageId && isControlCommand(command)) {
@@ -1217,6 +1223,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         ...(clawRunAgent ? { spacesAgent: clawRunAgent } : {}),
         spacesUserId: payload.userId,
         startedByPerson,
+        ...planFirst,
       },
       explicitQueueOnly,
     });
@@ -1508,9 +1515,6 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     const resultForwardUrl =
       ((payload as { metadata?: Record<string, unknown> }).metadata?.["resultForwardUrl"] as string | undefined) || undefined;
 
-    // Plan mode: interactive non-twin mentions only (twin never plans).
-    const planModeSpread = planModeEnabled && !immediateTaskCommand && eventType !== "USER_MENTIONED" ? { mode: "plan" as const } : {};
-
     // Built once pre-dispatch so a queued twin tag can replay it verbatim on drain.
     const dispatchPayload = {
       userId: targetUserId,
@@ -1541,7 +1545,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       ...(agentRow?.config ? { agentConfig: agentRow.config as Record<string, unknown> } : {}),
       fastMode: fastModeEnabled,
       ...(compactBeforeRun ? { compactBeforeRun: true } : {}),
-      ...planModeSpread,
+      ...planFirst,
     };
 
     const rootAttachmentRefs = toRootAttachmentRefs(payload.attachments);
@@ -1577,7 +1581,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
       ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
       ...(resultForwardUrl ? { resultForwardUrl } : {}),
-      ...planModeSpread,
+      ...planFirst,
     };
 
     // Per-user twin FIFO: same-owner tags serialize; queued tags replay the
@@ -1993,6 +1997,8 @@ interface StopReconcileSummary {
   stopped: number;
   cleaned: number;
   queued: number;
+  /** Runs that waited for the model provider to have room again. */
+  retries: number;
   hadRunningRows: boolean;
 }
 
@@ -2011,6 +2017,7 @@ export async function reconcileStoppedRuns(conversationId: string, targetAgentSl
     stopped: 0,
     cleaned: 0,
     queued,
+    retries: await stopProviderRetries(conversationId, targetAgentSlug),
     hadRunningRows: runningRuns.length > 0,
   };
   if (runningRuns.length === 0) return summary;
@@ -2227,6 +2234,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
       ? { runApproval: msg.runApproval, runMessage: msg.runMessage ?? msg.eventId, ...(msg.spacesAgent ? { spacesAgent: msg.spacesAgent } : {}) }
       : {}),
     ...(own && msg.spacesAgent ? { spacesAgent: msg.spacesAgent } : {}),
+    ...(msg.mode ? { mode: msg.mode } : {}),
   };
   const res = await runFor({
     userId: msg.userId,
@@ -2245,6 +2253,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     // Experiment epochs re-dispatched from the queue must keep their context,
     // else claw injects no experiment-ledger/-review tools on the retry.
     ...(msg.experiment ? { experiment: msg.experiment } : {}),
+    ...(msg.mode ? { mode: msg.mode } : {}),
     // /record-skill refs must survive the hop too — /run re-binds them in
     // Redis under the fresh sessionId; without this the retried run's
     // analyze-skill-recording finds no registered recordings (404).
@@ -2286,6 +2295,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
           ...(workspaceId ? { workspaceId } : {}),
           ...(msg.startedByPerson ? { startedByPerson: true } : {}),
           ...(msg.alreadyPersisted ? { alreadyPersisted: true } : {}),
+          ...(msg.mode ? { mode: msg.mode } : {}),
         },
         spacesUserId: msg.spacesUserId,
         context: queuedContext,
@@ -3708,6 +3718,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         ...(ctx.runMessage && ctx.senderSpacesUserId ? { spacesUserId: ctx.senderSpacesUserId } : {}),
         ...(ctx.resultForwardUrl ? { resultForwardUrl: ctx.resultForwardUrl } : {}),
         ...(ctx.resolveMentions ? { resolveMentions: ctx.resolveMentions } : {}),
+        ...(ctx.mode ? { mode: ctx.mode } : {}),
         startedByPerson: await agentRunRepository.startedByPerson(sessionId, ctx.senderId).catch(() => false),
         // Its first dispatch kept the user's message.
         alreadyPersisted: true,
