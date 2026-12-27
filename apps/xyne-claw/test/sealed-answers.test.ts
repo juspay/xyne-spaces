@@ -220,15 +220,27 @@ describe("the answer of an agent with a JSON format", () => {
     expect(delivered(sent)["result"]).toBe("Done.");
   });
 
+  const again = { conversationId: "c1", agentConfig: { outputFormat: as(TICKET) } };
+
   it("is delivered again from its record as the same JSON, without a new run", async () => {
     m.callbackFetch.mockImplementation(async () => reply(400));
-    await answer(as(TICKET), ticket);
+    m.calls = [{ name: "submit-result", args: ticket }];
+    await results(again);
     m.callbackFetch.mockImplementation(async () => reply(200));
     const asked = m.requests.length;
-    const sent = await results({ agentConfig: { outputFormat: as(TICKET) } });
+    const sent = await results(again);
     expect(m.requests).toHaveLength(asked);
     expect(sent).toHaveLength(1);
     expect(JSON.parse(delivered(sent[0])["result"] as string)).toEqual(ticket);
     expect(leftTheRun()).not.toMatch(/otter|river/i);
+  });
+
+  it.each([{ userId: "u2" }, { conversationId: "c2" }, { agentSlug: "other" }])("is not delivered to a run with $userId$conversationId$agentSlug", async (other) => {
+    m.calls = [{ name: "submit-result", args: ticket }];
+    const [first] = await results(again);
+    const asked = m.requests.length;
+    const sent = await results({ ...again, ...other });
+    expect(m.requests.length).toBeGreaterThan(asked);
+    expect(sent.map((body) => body["result"])).not.toContain(first!["result"]);
   });
 });
