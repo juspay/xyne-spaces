@@ -84,7 +84,6 @@
     "@radix-ui/react-separator": "1.1.15",
     "@radix-ui/react-slot": "1.3.3",
     "@radix-ui/react-toggle-group": "1.1.19",
-    "@radix-ui/react-tooltip": "1.2.16",
     "@rocicorp/zero": "1.9.0",
     "@rocicorp/zero-virtual": "0.4.2",
     "@tanstack/react-form": "1.27.7",
