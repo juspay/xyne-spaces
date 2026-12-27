@@ -277,7 +277,7 @@ describe("deviceClient: what needs a passkey", () => {
     if (purpose === "register") return [200, { challenge: "cmVnaXN0ZXI" }];
     if (!passkeys.length) return [409, "no-passkey"];
     const bound = body["passkey"] ?? (body["target"] ? undefined : await sha256Hex(canonicalJson(body["delegation"] ?? body["share"])));
-    const approved = bound ? [bound as string] : purpose === "revoke" ? [body["target"] as string] : ["org-1", ...(purpose === "org-admin" ? [body["action"] as string] : []), body["target"] as string];
+    const approved = bound ? [bound as string] : purpose === "revoke" ? [body["target"] as string] : ["org-1", ...(body["action"] ? [body["action"] as string] : []), body["target"] as string];
     return [200, { challenge: await boundChallenge(purpose as "add-passkey", approved, "n"), nonce: "n", credentialIds: passkeys }];
   };
   beforeEach(() => {
@@ -379,6 +379,17 @@ describe("deviceClient: what needs a passkey", () => {
       await boundChallenge("org-admin", ["org-1", "sandbox-repo-add", target], "n"),
       await boundChallenge("org-admin", ["org-1", "sandbox-repo-remove", "app"], "n"),
     ]);
+  });
+
+  it("a connector's address, for the org the admin approves it in", async () => {
+    const target = "acme https://mcp.acme.example";
+    const header = await client().connectorAddressPasskey(user, "org-1", target);
+    expect(sent("challenge")).toEqual([{ purpose: "org-address", action: "mcp-connector-approve", target }]);
+    expect(signed).toEqual([await boundChallenge("org-address", ["org-1", "mcp-connector-approve", target], "n")]);
+    expect(JSON.parse(Buffer.from(header, "base64url").toString())).toMatchObject({ challenge: signed[0], assertion: { id: "b2xk" } });
+    // The data plane's challenge names org-1, so for another org nothing is signed.
+    await expect(client().connectorAddressPasskey(user, "org-2", target)).rejects.toMatchObject({ reason: "challenge-not-bound" });
+    expect(signed).toHaveLength(1);
   });
 
   it("each revoke names the one thing it ends", async () => {

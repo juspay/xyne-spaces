@@ -28,8 +28,7 @@ messagingRouter.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 messagingRouter.use(webhookRouter);
-// Connector sign-in links sent into a chat: opened from a phone browser with
-// no session, so the link's own token is the credential (connect.ts).
+// Chat links redirect to the dashboard, which handles sign-in.
 messagingRouter.use(connectRouter);
 // Files the messenger would not carry (HTML, oversized), behind the link's
 // own token (hosted-files.ts).

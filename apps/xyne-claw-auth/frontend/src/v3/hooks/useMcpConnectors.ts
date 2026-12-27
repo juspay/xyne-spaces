@@ -79,6 +79,7 @@ export function useMcpConnectors(userId: string): UseMcpConnectorsReturn {
         window.location.href = await connectOAuth(userId, server.type);
       } else {
         await createConnection(userId, { server, credentials: {} });
+        setConnectingId(null);
         reload();
       }
     } catch (err) {

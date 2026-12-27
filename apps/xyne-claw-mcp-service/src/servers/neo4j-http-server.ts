@@ -30,6 +30,8 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { safeFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { hideValues } from "../hide-values.js";
+import { numberSetting } from "../number-setting.js";
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -42,8 +44,9 @@ const RAW_BASE = (process.env["NEO4J_HTTP_URL"] ?? "").trim().replace(/\/+$/, ""
 const DATABASE = (process.env["NEO4J_DATABASE"] ?? "neo4j").trim();
 const USERNAME = (process.env["NEO4J_USERNAME"] ?? "neo4j").trim();
 const PASSWORD = process.env["NEO4J_PASSWORD"] ?? "";
+const hide = hideValues({ password: PASSWORD, basic: Buffer.from(`${USERNAME}:${PASSWORD}`).toString("base64") });
 const READ_ONLY = (process.env["NEO4J_READ_ONLY"] ?? "true").trim().toLowerCase() !== "false";
-const REQUEST_TIMEOUT_MS = Number(process.env["NEO4J_HTTP_TIMEOUT_MS"] ?? 60_000);
+const REQUEST_TIMEOUT_MS = numberSetting("NEO4J_HTTP_TIMEOUT_MS", 60_000);
 
 function logErr(msg: string): void {
   // stdout is the MCP transport; logs MUST go to stderr.
@@ -102,7 +105,7 @@ async function runCypher(
   try {
     body = text ? (JSON.parse(text) as QueryApiV2Response) : {};
   } catch {
-    throw new Error(`Query API ${res.status} returned non-JSON (first 200 chars): ${text.slice(0, 200)}`);
+    throw new Error(`Query API ${res.status} returned non-JSON (first 200 chars): ${hide(text).slice(0, 200)}`);
   }
 
   // Neo4j surfaces cypher/auth errors in an `errors[]` array, sometimes with a
@@ -112,7 +115,7 @@ async function runCypher(
     throw new Error(`Neo4j error${e?.code ? ` [${e.code}]` : ""}: ${e?.message ?? "unknown"}`);
   }
   if (!res.ok) {
-    throw new Error(`Query API ${res.status} ${res.statusText}: ${text.slice(0, 300)}`);
+    throw new Error(`Query API ${res.status} ${res.statusText}: ${hide(text).slice(0, 300)}`);
   }
 
   const fields = body.data?.fields ?? [];

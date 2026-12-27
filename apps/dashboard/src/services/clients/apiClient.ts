@@ -84,6 +84,28 @@ apiConfig.interceptors.request.use(encryptionRequestInterceptor);
 // Files to and from the client-file-encryption routes travel as transit containers.
 apiConfig.interceptors.request.use(fileEncryptionRequestInterceptor);
 
+/**
+ * The workspace this tab is in, which every request names (x-workspace-id). Main routes are
+ * /:workspaceId/...; standalone /newWindow/* windows carry it as a query param (then fall back to
+ * lastActiveWorkspaceId).
+ */
+export function tabWorkspaceId(): string | undefined {
+  const firstPathSegment = window.location.pathname.match(/^\/([^/]+)/)?.[1];
+  let workspaceId: string | undefined = firstPathSegment;
+  if (firstPathSegment === 'newWindow') {
+    const search = new URLSearchParams(window.location.search);
+    const userEmail = logger.emailId || localStorage.getItem('user_email');
+    workspaceId =
+      search.get('workspaceId') ||
+      (userEmail
+        ? localStorage.getItem(`lastActiveWorkspaceId_${userEmail}`) || undefined
+        : undefined);
+  }
+  return workspaceId && !['auth', 'sdk-sso', 'approve-device'].includes(workspaceId)
+    ? workspaceId
+    : undefined;
+}
+
 // Add a request interceptor
 apiConfig.interceptors.request.use(
   async (config: InternalAxiosRequestConfig) => {
@@ -109,22 +131,8 @@ apiConfig.interceptors.request.use(
       config.headers['Access-Control-Allow-Credentials'] = 'true';
       config.headers['x-request-id'] = requestId;
 
-      // X-Workspace-Id for multi-workspace. Main routes are /:workspaceId/...; standalone
-      // /newWindow/* windows carry it as a query param (then fall back to lastActiveWorkspaceId).
-      const firstPathSegment = window.location.pathname.match(/^\/([^/]+)/)?.[1];
-      let workspaceId: string | undefined = firstPathSegment;
-      if (firstPathSegment === 'newWindow') {
-        const search = new URLSearchParams(window.location.search);
-        const userEmail = logger.emailId || localStorage.getItem('user_email');
-        workspaceId =
-          search.get('workspaceId') ||
-          (userEmail
-            ? localStorage.getItem(`lastActiveWorkspaceId_${userEmail}`) || undefined
-            : undefined);
-      }
-      if (workspaceId && !['auth', 'sdk-sso', 'approve-device'].includes(workspaceId)) {
-        config.headers['x-workspace-id'] = workspaceId;
-      }
+      const workspaceId = tabWorkspaceId();
+      if (workspaceId) config.headers['x-workspace-id'] = workspaceId;
 
       const zeroClientId = logger.zeroClientId;
       if (zeroClientId) {
