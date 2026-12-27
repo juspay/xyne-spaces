@@ -18,7 +18,7 @@ import crypto from "node:crypto";
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { replyFormatNudge, type PendingResponse, type ResultSectionLimits } from "xyne-claw-shared";
-import { checkReplyFormatAnywhere, sealArgsFor } from "./data-plane.js";
+import { checkReplyFormatAnywhere, isBlankArg, sealArgsFor } from "./data-plane.js";
 import { verifyResponse, renderRejection, sealVerdictText } from "./verify-response.js";
 import { metric } from "./metrics.js";
 
@@ -122,7 +122,7 @@ export function buildVerifiedResponseTool(opts: VerifiedResponseToolOpts): ToolD
     parameters,
     async execute(_toolCallId: string, params: unknown) {
       const message = String((params as Record<string, unknown> | undefined)?.["message"] ?? "");
-      if (!message.trim()) {
+      if (isBlankArg(message)) {
         return { content: [{ type: "text" as const, text: "Error: message is required." }], details: {} };
       }
 

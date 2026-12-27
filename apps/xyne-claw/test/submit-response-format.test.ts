@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 
 const verifyResponse = vi.fn(async () => ({ ok: true, errors: [] }));
 vi.mock("../src/verify-response.js", () => ({ verifyResponse, renderRejection: () => "rejected", sealVerdictText: () => {} }));
-// Runs as inside a data-plane run; drafts here hold no markers.
-vi.mock("../src/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), sealArgsFor: () => {} }));
+// Runs as inside a data-plane run; `blank` are the markers whose text is blank there.
+const blank = new Set<string>();
+vi.mock("../src/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), sealArgsFor: () => {}, isBlankArg: (text: string) => blank.has(text) || !text.trim() }));
 
 const { buildVerifiedResponseTool } = await import("../src/verified-response.js");
 
@@ -51,6 +52,17 @@ describe("submit-response format gate", () => {
     await submit(fits);
     expect(verifyResponse).toHaveBeenCalledTimes(1);
     expect(pending[0]?.message).toBe(fits);
+  });
+
+  it("asks for a message when it is a marker of a blank text", async () => {
+    const marker = `⟦ref:r_${"0".repeat(24)}⟧`;
+    const { pending, submit } = tool(false);
+    blank.add(marker);
+    expect(await submit(marker)).toBe("Error: message is required.");
+    expect(pending).toHaveLength(0);
+    blank.delete(marker);
+    await submit(marker);
+    expect(pending[0]?.message).toBe(marker);
   });
 
   it("skips the format check when the channel has no reply format", async () => {
