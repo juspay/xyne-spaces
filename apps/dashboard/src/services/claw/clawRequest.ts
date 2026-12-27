@@ -9,6 +9,7 @@
 import {
   openRows,
   openTextMarkers,
+  openTwinTexts,
   TransitReader,
   type RunTextRow,
 } from '../../../../../packages/xyne-claw-shared/browser/transit';
@@ -65,6 +66,10 @@ export function openClawTexts<T>(value: T): Promise<T> {
 /** Listed runs or chats with their run text (`⟦ref⟧`: task, answer, title, cards) opened for this browser. */
 export const openClawRuns = <R extends RunTextRow>(rows: R[]): Promise<R[]> =>
   openRows(`${CLAW_API_BASE}/api/v1`, rows);
+
+/** The signed-in person's proposed memories opened for this browser; as they came when it can't. */
+export const openClawTwinTexts = <T>(value: T): Promise<T> =>
+  openTwinTexts(`${CLAW_API_BASE}/api/v1`, value);
 
 /** `value`'s run text opened in conversation `conv` of agent `slug`; as it came without one. */
 export function openClawRunText<T>(

@@ -13,6 +13,8 @@ const h = vi.hoisted(() => {
     mode: "ok" as "ok" | "reject" | "throw" | "noid" | "noobject",
     calls: [] as Array<[string, any]>,
     warns: [] as Array<[string, unknown]>,
+    sealed: [] as unknown[],
+    sealFails: false,
   };
   // Plain functions (not vi.fn) so a lost `this` binding on the delegate is caught.
   const delegate: Record<string, (this: unknown, args: unknown) => Promise<unknown>> = {};
@@ -33,6 +35,13 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("../db.js", () => ({ prisma: { digitalTwinPipelineEvent: h.delegate } }));
+// A sealed value is `{ sealedJson: marker }`; the marker's id is its place in h.state.sealed.
+vi.mock("../lib/twin-texts.js", () => ({
+  sealTwinJson: async (value: unknown) => {
+    if (h.state.sealFails) throw new Error("no data plane");
+    return { sealedJson: `⟦ref:r_${(h.state.sealed.push(value) - 1).toString(16).padStart(24, "0")}⟧` };
+  },
+}));
 vi.mock("../logger.js", () => ({
   createTraceId: () => "trace",
   createLogger: () => ({
@@ -60,7 +69,16 @@ const PREFIX = "[digital-twin-pipeline-events]";
 const setMode = (mode: Mode) => {
   h.state.mode = mode;
 };
-const calls = (name?: string) => h.state.calls.filter(([n]) => !name || n === name).map(([, args]) => args);
+/** The prisma args as they were given. */
+const stored = (name?: string) => h.state.calls.filter(([n]) => !name || n === name).map(([, args]) => args);
+const opened = (v: any) => (v?.sealedJson ? h.state.sealed[parseInt(v.sealedJson.slice(7, -1), 16)] : v);
+/** The same with the sealed columns opened. */
+const calls = (name?: string) =>
+  stored(name).map((args) =>
+    args?.data
+      ? { ...args, data: Object.fromEntries(Object.entries(args.data).map(([k, v]) => [k, k === "records" || k === "trace" ? opened(v) : v])) }
+      : args,
+  );
 const warns = () => h.state.warns;
 const metaJson = (i = 0) => JSON.stringify(h.state.warns[i]?.[1]);
 
@@ -103,6 +121,8 @@ beforeEach(() => {
   h.state.mode = "ok";
   h.state.calls.length = 0;
   h.state.warns.length = 0;
+  h.state.sealed.length = 0;
+  h.state.sealFails = false;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
 });
@@ -412,13 +432,13 @@ describe("updateCuratorBatchAttempt", () => {
     expect(Object.keys(args.data.trace)).toEqual(["kind", "running", "attempt", "maxAttempts", "lastError"]);
   });
 
-  it("attempt 1 -> running status, lastError null", async () => {
+  it("attempt 1 -> running status, no lastError", async () => {
     await updateCuratorBatchAttempt("e2", 1, 3);
     expect(calls("update")[0]).toStrictEqual({
       where: { id: "e2" },
       data: {
         status: "running",
-        trace: { kind: "curate", running: true, attempt: 1, maxAttempts: 3, lastError: null },
+        trace: { kind: "curate", running: true, attempt: 1, maxAttempts: 3 },
       },
     });
   });
@@ -653,6 +673,44 @@ describe("recordGateEvent", () => {
     await expect(recordGateEvent(full)).resolves.toBeNull();
     expect(warns()).toEqual([[`${PREFIX} recordGateEvent failed`, { userId: "u1", err: "boom create" }]]);
     expect(metaJson()).toBe('{"userId":"u1","err":"boom create"}');
+  });
+});
+
+describe("stored rows", () => {
+  const gate = {
+    userId: "u1",
+    incoming: "lunch at noon?",
+    senderName: "bob",
+    decision: { respond: true, confidence: 0.8, reason: "asks you", source: "llm" },
+    llm: { systemPrompt: "s", userPrompt: "u", response: "r", model: "m" },
+    durationMs: 1,
+  };
+  const marker = expect.stringMatching(/^⟦ref:r_[0-9a-f]{24}⟧$/);
+
+  it("hold a gate's texts sealed, with only its decision beside them", async () => {
+    await recordGateEvent(gate);
+    const { data } = stored("create")[0];
+    expect(data.records).toEqual({ sealedJson: marker });
+    expect(data.trace).toEqual({ kind: "gate", respond: true, confidence: 0.8, decisionSource: "llm", sealedJson: marker });
+    expect(JSON.stringify(stored())).not.toMatch(/lunch|bob|asks you/);
+  });
+
+  it("hold a batch's records, trace and last error sealed", async () => {
+    await finishCuratorBatchEvent("e1", FULL);
+    await updateCuratorBatchAttempt("e1", 2, 3, "bad");
+    expect(stored("update").map((c) => [c.data.records, c.data.trace])).toEqual([
+      [{ sealedJson: marker }, { sealedJson: marker }],
+      [undefined, { kind: "curate", running: true, attempt: 2, maxAttempts: 3, sealedJson: marker }],
+    ]);
+  });
+
+  it("are written without their texts when those can't be sealed", async () => {
+    h.state.sealFails = true;
+    await expect(recordGateEvent(gate)).resolves.toBe("evt1");
+    const { data } = stored("create")[0];
+    expect(data.records).toBeUndefined();
+    expect(data.trace).toEqual({ kind: "gate", respond: true, confidence: 0.8, decisionSource: "llm" });
+    expect(warns().map(([m]) => m)).toEqual([`${PREFIX} records not stored: sealing failed`, `${PREFIX} trace not stored: sealing failed`]);
   });
 });
 

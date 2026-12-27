@@ -16,7 +16,7 @@
  * with `iv || ct || tag`. Anything not encrypted passes through unchanged.
  */
 import { sanitizeCitations } from "../src/citation-sanitizer";
-import { collectRefMarkers, collectTextMarkers, fillRefMarkers, fillSealedJson, fillTextMarkers } from "../src/text-refs";
+import { collectRefMarkers, collectTextMarkers, fillRefMarkers, fillSealedJson, fillTextMarkers, TWIN_TEXTS_CONVERSATION } from "../src/text-refs";
 import { openSignature, textOpenSignature } from "./device";
 import { z } from "zod";
 import { b64url, BytesSchema, CryptoKeySchema, fetchData, keySlot, randomB64url, unb64url } from "./util";
@@ -184,6 +184,13 @@ export class TransitReader {
     return again && collectRefMarkers(opened).some((id) => !asked.has(id)) ? this.openMarkers(convId, opened, false) : opened;
   }
 }
+
+/**
+ * The signed-in person's Digital Twin rows (proposed memories, pipeline events) opened for this
+ * browser, through `{apiBase}/digital-twin`; as they came when it can't open them.
+ */
+export const openTwinTexts = <T>(apiBase: string, value: T, headers: Record<string, string> = {}): Promise<T> =>
+  new TransitReader(`${apiBase}/digital-twin`, headers).openMarkers(TWIN_TEXTS_CONVERSATION, value).catch(() => value);
 
 /** A chat list's row, as claw-auth lists it: its title is text or one marker (the made title, else the first message). */
 export interface ListedChat {

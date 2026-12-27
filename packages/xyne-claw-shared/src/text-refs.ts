@@ -83,6 +83,12 @@ const REF_WHOLE_RE = new RegExp(`^${REF_PATTERN}$`);
 const REF_ID_RE = new RegExp(`^${REF_ID}$`);
 const ANY_MARKER_RE = new RegExp(`${REF_PATTERN}|${TEXT_PATTERN}`, "g");
 
+/**
+ * The conversation id a person's Digital Twin rows are sealed under (proposed memories, pipeline
+ * events). No chat has it: the owner opens them with POST /digital-twin/twin-memory/open.
+ */
+export const TWIN_TEXTS_CONVERSATION = "twin-memory";
+
 export const isRefId = (v: unknown): v is string => typeof v === "string" && REF_ID_RE.test(v);
 
 /** The id when `v` is exactly one reference marker (no whitespace around it), else undefined. */

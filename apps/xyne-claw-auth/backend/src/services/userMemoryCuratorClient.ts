@@ -37,6 +37,7 @@ import { ensureTwinBank, retainTwinMemory, subsystemOfTags } from "./twinMemoryB
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
 import { usageHeaders } from "../lib/http.js";
 import { internalFetch } from "../lib/safe-fetch.js";
+import { sealTwinTexts } from "../lib/twin-texts.js";
 
 const logger = createLogger("user-memory-curator-client", createTraceId());
 // claw's /distill runs its OWN retry ladder internally: up to
@@ -336,6 +337,15 @@ export async function curateAndPersistBatch(args: {
     return 0;
   }
 
+  // Sealed before anything is recorded or retained: a row is never written with its text.
+  let markers: string[];
+  try {
+    markers = await sealTwinTexts(writable.map((r) => r.text));
+  } catch (err) {
+    await finish("error", 0, "The proposed memories could not be encrypted");
+    throw err;
+  }
+
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
@@ -368,7 +378,8 @@ export async function curateAndPersistBatch(args: {
   const jevScoreByText = new Map(
     candidates.filter((c) => typeof c.jevScore === "number").map((c) => [c.text, c.jevScore as number]),
   );
-  for (const row of writable) {
+  for (const [i, row] of writable.entries()) {
+    const sealedRow = { ...row, text: markers[i]! };
     const jevScore = jevScoreByText.get(row.text as string);
     if (autoApproveEnabled && row.signalScore >= minScore && (jevScore === undefined || jevScore >= 0.5)) {
       try {
@@ -380,7 +391,7 @@ export async function curateAndPersistBatch(args: {
           pipelineEventId,
         });
         rows.push({
-          ...row,
+          ...sealedRow,
           status: "approved",
           approvedAt: now,
           hindsightMemoryId,
@@ -405,7 +416,7 @@ export async function curateAndPersistBatch(args: {
       }
     }
 
-    rows.push({ ...row, status: "pending", pipelineEventId });
+    rows.push({ ...sealedRow, status: "pending", pipelineEventId });
   }
 
   const result = await (prisma.userMemoryCandidate.createMany as any)({ data: rows });

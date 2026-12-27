@@ -6,11 +6,16 @@
  * can show the LLM exchange, the fed records, and per-run counts without
  * re-running anything. All writes are best-effort: a failed insert must never
  * break the pipeline it is observing.
+ *
+ * `records` and `trace` hold what people wrote and what the model said about it, so they are
+ * stored sealed for the twin's owner (lib/twin-texts.ts). A trace keeps beside it only what the
+ * server itself reads: the kind, the attempt and a gate's decision.
  */
 
 import type { ClassifierExchange, MemoryUpdateCheck, SynthesizeFileTrace, UserMemoryCuratorTrace } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
+import { sealTwinJson } from "../lib/twin-texts.js";
 import { createLogger, createTraceId } from "../logger.js";
 
 const logger = createLogger("digital-twin-pipeline-events", createTraceId());
@@ -137,15 +142,42 @@ async function bestEffort<T>(msg: string, ctx: Record<string, unknown>, fallback
   }
 }
 
+/** A trace's fields that stay readable beside its sealed whole (db.ts twinTrace). */
+const TRACE_FACTS = ["kind", "running", "attempt", "maxAttempts", "respond", "confidence", "decisionSource"] as const;
+
+function traceFacts(trace: object): Record<string, unknown> {
+  const t = trace as Record<string, unknown>;
+  return Object.fromEntries(TRACE_FACTS.flatMap((k) => (t[k] === undefined ? [] : [[k, t[k]]])));
+}
+
+/** The row with its texts sealed. When they can't be, the event is stored without them. */
+async function sealedColumns(data: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const seal = async (field: "records" | "trace"): Promise<Record<string, unknown>> => {
+    const value = data[field];
+    if (value === undefined || value === null) return {};
+    const facts = field === "trace" ? traceFacts(value) : undefined;
+    // An attempt in flight says nothing but its facts.
+    if (facts && Object.entries(value).every(([k, v]) => v === null || v === undefined || k in facts)) return { trace: facts };
+    try {
+      return { [field]: { ...facts, ...(await sealTwinJson(value)) } };
+    } catch (err) {
+      logger.warn(`[digital-twin-pipeline-events] ${field} not stored: sealing failed`, { err: errMsg(err) });
+      return { [field]: facts };
+    }
+  };
+  const [records, trace] = await Promise.all([seal("records"), seal("trace")]);
+  return { ...data, ...records, ...trace };
+}
+
 // `trace` / `records` are typed interfaces, not Prisma.InputJsonValue, so the
 // delegate is called through `any` (call form kept so `this` stays bound).
 async function insertEvent(data: Record<string, unknown>): Promise<string | null> {
-  const created = await (prisma.digitalTwinPipelineEvent.create as any)({ data, select: { id: true } });
+  const created = await (prisma.digitalTwinPipelineEvent.create as any)({ data: await sealedColumns(data), select: { id: true } });
   return (created?.id as string | undefined) ?? null;
 }
 
 async function updateEvent(id: string, data: Record<string, unknown>): Promise<void> {
-  await (prisma.digitalTwinPipelineEvent.update as any)({ where: { id }, data });
+  await (prisma.digitalTwinPipelineEvent.update as any)({ where: { id }, data: await sealedColumns(data) });
 }
 
 /** Row identity derived from the source string: who, which run type/kind, which window. */

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { currentPasskeyAccount } from "./identity";
-import { checkCitations, checkedAnswers, LiveDeltaChunks, openRows, openStoredTexts, TransitAnswer, TransitReader, transitHeaders, type RunTextRow } from "./transit";
+import { checkCitations, checkedAnswers, LiveDeltaChunks, openRows, openStoredTexts, openTwinTexts, TransitAnswer, TransitReader, transitHeaders, type RunTextRow } from "./transit";
 import {
   connectionSignatureHeaders,
   credentialSignature,
@@ -41,6 +41,17 @@ const AUTH_API_URL = frontendConfig.clawApiBaseUrl;
 
 /** Listed runs or chats with their run text (`⟦ref⟧`: task, answer, title, cards) and rating comment (`⟦text⟧`) opened for this browser. */
 const openRuns = async <R extends RunTextRow>(rows: R[]): Promise<R[]> => openRows(`${AUTH_API_URL}/api/v1`, await openStoredTexts(rows));
+
+/** A trace the viewer can show; null (shown as not captured) when it is still sealed, or was stored without its texts. */
+function shownTrace(trace: PipelineEventDetail["trace"]): PipelineEventDetail["trace"] {
+  if (!trace || "sealedJson" in trace) return null;
+  const kind = "kind" in trace ? trace.kind : undefined;
+  if ((kind === "gate" && !("incoming" in trace)) || (kind === "synthesize" && !("files" in trace))) return null;
+  return trace;
+}
+
+/** The signed-in person's proposed memories and pipeline events opened for this browser. */
+const openTwin = <T,>(value: T): Promise<T> => openTwinTexts(`${AUTH_API_URL}/api/v1`, value);
 
 /** `value`'s run text opened in conversation `conv` of agent `slug`; as it came without one. */
 async function openRunText<T>(slug: string, conv: string | null | undefined, value: T): Promise<T> {
@@ -5768,7 +5779,8 @@ export async function getDigitalTwinPipelineEvent(
     `${AUTH_API_URL}/api/v1/digital-twin/pipeline/events/${encodeURIComponent(id)}`,
     { headers: { "x-user-id": userId } },
   );
-  return data.data;
+  const event = await openTwin(data.data);
+  return { ...event, records: Array.isArray(event.records) ? event.records : null, trace: shownTrace(event.trace) };
 }
 
 /** Re-run one pipeline event's window. 202 — the work continues server-side and
@@ -5872,7 +5884,7 @@ export async function listDigitalTwinClusters(userId: string): Promise<{ cluster
     `${AUTH_API_URL}/api/v1/digital-twin/clusters`,
     { headers: { "x-user-id": userId } },
   );
-  return data.data;
+  return openTwin(data.data);
 }
 
 /** Memory constellation graph from Hindsight — nodes = memories (id === the
@@ -5911,7 +5923,7 @@ export async function getDigitalTwinCluster(
     `${AUTH_API_URL}/api/v1/digital-twin/clusters/${encodeURIComponent(subsystem)}`,
     { headers: { "x-user-id": userId } },
   );
-  return data.data;
+  return openTwin(data.data);
 }
 
 export async function approveDigitalTwinCluster(

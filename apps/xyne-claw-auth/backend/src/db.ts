@@ -112,6 +112,17 @@ const contextItem: Rule = (v) =>
 /** A plan's texts are markers. Another binding's data (a pull request's) is written by id and stays as it is. */
 const planData: Rule = (v) => !isObject(v) || !Array.isArray(v["todos"]) || (v["todos"].every((t) => isObject(t) && refs(t["title"])) && refs(v["title"]) && refs(v["desc"]) && refs(v["document"]));
 
+/** What a twin event's trace says besides its sealed JSON: which run, how far, and a gate's decision. */
+const twinTrace: Rule = (v) =>
+  nothing(v) ||
+  (isObject(v) &&
+    Object.entries(v).every(([k, x]) =>
+      k === "sealedJson" ? refIdOf(x) !== undefined
+      : k === "kind" ? x === "curate" || x === "synthesize" || x === "gate"
+      : k === "decisionSource" ? typeof x === "string" && /^[a-z-]{1,40}$/.test(x)
+      : k === "running" || k === "respond" ? typeof x === "boolean"
+      : (k === "attempt" || k === "maxAttempts" || k === "confidence") && typeof x === "number"));
+
 export const RUN_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, Rule>>>> = {
   AgentRun: { task: refs, result: refs, reasoning: refs, ratingComment: refs, toolInvocations: each(invocation) },
   ChatMessage: {
@@ -127,6 +138,8 @@ export const RUN_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, R
   GeneratedContent: { content: refs, data: sealedJson() },
   ArtifactAppAgentRun: { prompt: refs },
   AgentWidgetBinding: { data: planData },
+  UserMemoryCandidate: { text: refs, editedText: refs },
+  DigitalTwinPipelineEvent: { records: sealedJson(), trace: twinTrace },
   TwinResponseFeedback: { incomingTask: refs, draftMessage: refs, finalMessage: refs },
   ArtifactComment: { body: refs, anchor: (v) => nothing(v) || (isObject(v) && refs(v["quote"])) },
 };
