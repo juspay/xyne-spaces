@@ -77,6 +77,12 @@ describe("adapter launches vs the MCP service launch policy", () => {
     expect(refusal(type, credentials, policyFromEnv({ MCP_ALLOWED_HTTP_HOSTS: "example.com" }))).toBe(reason);
   });
 
+  it("takes a listed ClickHouse host only as a plain host name", () => {
+    const listed = policyFromEnv({ MCP_ALLOWED_HTTP_HOSTS: "example.com" });
+    expect(refusal("clickhouse", { host: "db.example.com", secure: "false" }, listed)).toBeNull();
+    expect(refusal("clickhouse", { host: "other.example.net/.example.com", secure: "false" }, listed)).toMatch(/^address: /);
+  });
+
   it.each([
     ["grafana", { url: "https://grafana.example.com/path" }],
     ["databricks", { host: "dbc.example.com" }],

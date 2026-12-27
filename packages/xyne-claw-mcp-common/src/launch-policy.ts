@@ -216,9 +216,10 @@ function checkMongoTls(value: string, policy: LaunchPolicy): string | null {
 
 /** Why ClickHouse's settings may not be used: its server takes any value but "true" as off. */
 function checkClickHouseTls(env: Record<string, string>, policy: LaunchPolicy): string | null {
-  if (hostAllowed(env["CLICKHOUSE_HOST"] ?? "", policy.httpHosts)) return null;
+  const host = env["CLICKHOUSE_HOST"] ?? "";
+  if (/^[\w.-]+$/.test(host) && hostAllowed(host, policy.httpHosts)) return null;
   const off = ["CLICKHOUSE_SECURE", "CLICKHOUSE_VERIFY"].some((key) => env[key] !== undefined && String(env[key]).toLowerCase() !== "true");
-  return off ? "address: ClickHouse is reached only over TLS with its certificate checked (secure and verify must be true)" : null;
+  return off ? "address: ClickHouse is reached only over TLS with its certificate checked. Connect it again to use them" : null;
 }
 
 /** Why an address among a stdio launch's env and arguments may not be used. */

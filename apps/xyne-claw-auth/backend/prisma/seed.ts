@@ -50,7 +50,7 @@ const SERVERS = [
     type: "grafana",
     name: "Grafana",
     url: "",
-    description: "Grafana instance for metrics and alerting dashboards",
+    description: "Grafana metrics, logs and alerts. Its SQL data sources need a read-only database user.",
     transport: "stdio",
   },
   {
