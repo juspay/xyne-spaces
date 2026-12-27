@@ -8,11 +8,12 @@
  *
  * Plain-text/markdown answers are not JSON objects, so we preserve the old
  * behaviour of wrapping them as `{"result":"<text>"}`. Downstream steps can
- * still access the text as `output.result`.
+ * still access the text as `output.result`. An answer the runtime names a text (`isText`) is
+ * wrapped too when it reads like an object.
  */
-export function coerceAutomationForwardResult(text: string): string {
+export function coerceAutomationForwardResult(text: string, isText = false): string {
   const trimmed = text.trim();
-  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+  if (!isText && trimmed.startsWith("{") && trimmed.endsWith("}")) {
     try {
       const parsed = JSON.parse(trimmed);
       if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {

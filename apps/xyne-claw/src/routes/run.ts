@@ -1654,6 +1654,7 @@ async function processBoundTask(
           fastMode: fastModeForCallback,
           status: marker.status === "failed" ? "failed" : "completed",
           ...(marker.status === "failed" ? {} : { result: marker.result ?? ANSWER_NOT_KEPT, answerSession: marker.sessionId }),
+          ...(marker.answerIsText ? { answerIsText: true } : {}),
           ...(marker.toolsUsed ? { toolsUsed: marker.toolsUsed } : {}),
         });
         return;
@@ -4479,6 +4480,7 @@ async function processBoundTask(
     //   - json+template → the template rendered to markdown.
     //   - json          → pretty-printed JSON (no template); a single string as it is.
     let answerFromJson = false;
+    let answerIsText = false;
     if (
       structuredOutputActive &&
       outputFormat &&
@@ -4502,6 +4504,7 @@ async function processBoundTask(
             );
           }
         } else {
+          answerIsText = typeof v === "string";
           finalResultText = typeof v === "string" ? v : JSON.stringify(v, null, 2);
         }
       }
@@ -4595,6 +4598,7 @@ async function processBoundTask(
           status: "completed",
           completedAt: new Date().toISOString(),
           ...answer,
+          ...(answerIsText ? { answerIsText } : {}),
           toolsUsed: combinedToolsUsed,
           // Outbox-growth fields — not consumed yet; let this marker become the
           // reconciler's record for idempotent delivery/ack later.
@@ -4725,6 +4729,7 @@ async function processBoundTask(
       fastMode: fastModeForCallback,
       status: "completed",
       result: callbackResultText,
+      ...(answerIsText ? { answerIsText } : {}),
       ...(emptyReason ? { emptyReason } : {}),
       ...(emptyReasonDetail ? { emptyReasonDetail } : {}),
       // Digital Twin mention flow: the structured delivery claw-auth executes

@@ -21,4 +21,10 @@ export function withoutTexts<T extends object>(value: T): T {
   ) as T;
 }
 
-export const storedEvent = (e: DebugEventV2): DebugEventV2 => (e.data ? { ...e, data: withoutTexts(e.data) } : e);
+export function storedEvent(e: DebugEventV2): DebugEventV2 {
+  if (!e.data) return e;
+  const data = withoutTexts(e.data);
+  // A switch to another model says why in the provider's words; any other event's reason is our own.
+  if (e.kind === "model_fallback" && typeof data["reason"] === "string") data["reason"] = errorClass(data["reason"]);
+  return { ...e, data };
+}

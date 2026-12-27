@@ -22,6 +22,7 @@ vi.mock("@earendil-works/pi-coding-agent", async (original) => ({
 }));
 
 import { BlobIndex, RunStore, packRun, readRun, toV1Snapshot, unpackRun, type RunHeader } from "../src/debug/index.js";
+import { storedEvent } from "../src/debug/stored.js";
 import { subagentFromChildRun } from "../src/routes/debug.js";
 import { salvageDebugRuns } from "../src/session-store.js";
 import { buildSubagentTools } from "../src/subagent-tools.js";
@@ -75,6 +76,12 @@ describe("a stored trace", () => {
       expect(text).toContain('"lastRetryReason":"rate-limit"');
     }
     expect(snapshot).toMatchObject({ conversationId: IDS.conversationId, sessionId: "s1", agentSlug: "ask-ai", userId: "u1" });
+  });
+
+  it("keeps the class of the error that made a subagent switch models, and another event's own reason", () => {
+    const event = (kind: string, reason: string) => storedEvent({ seq: 1, at: "", kind, data: { from: "a", to: "b", reason } });
+    expect(event("model_fallback", REASON).data).toEqual({ from: "a", to: "b", reason: "rate-limit" });
+    expect(event("mode_switch", "plan_approved").data["reason"]).toBe("plan_approved");
   });
 
   it("starts with an object that holds no texts", () => {

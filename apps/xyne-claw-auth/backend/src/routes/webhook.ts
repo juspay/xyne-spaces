@@ -3033,6 +3033,7 @@ export async function forwardResult(
     error?: string;
     attachments?: OutgoingAttachment[];
     toolsUsed?: string[];
+    answerIsText?: boolean;
   },
   result: string,
 ): Promise<void> {
@@ -3048,7 +3049,7 @@ export async function forwardResult(
   // (Spaces auto-draft) keep the raw text so they don't suddenly receive
   // escaped JSON.
   const isAutomationCallback = url.includes("/automations/claw-callback/");
-  const resultField = isAutomationCallback ? coerceAutomationForwardResult(result) : result;
+  const resultField = isAutomationCallback ? coerceAutomationForwardResult(result, payload.answerIsText) : result;
   const forwardToInternal = isInternalCallbackOrigin(url);
   // Origin only — the full URL can carry a secret path segment.
   const targetOrigin = (() => { try { return new URL(url).origin; } catch { return "(unparseable)"; } })();
@@ -3269,6 +3270,8 @@ export interface RunResultPayload {
   userId?: string;
   status?: string;
   result?: string;
+  /** The answer is one text, also when it reads like JSON. */
+  answerIsText?: boolean;
   reasoning?: string;
   error?: string;
   toolsUsed?: string[];

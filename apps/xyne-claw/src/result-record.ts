@@ -18,16 +18,24 @@ function jsonWithMarkers(answer: string): object | undefined {
   }
 }
 
+/** Each text's markers as they are and what stands between them sealed, in one call. */
+async function sealedTexts(texts: string[]): Promise<string[]> {
+  const split = texts.map((text) => text.split(MARKERS));
+  const sealed = await sealReplyTexts(split.map((pieces) => pieces.filter((_, i) => i % 2 === 0)));
+  return split.map((pieces, n) => pieces.map((piece, i) => (i % 2 === 0 ? sealed[n]![i / 2] : piece)).join(""));
+}
+
 /**
- * The answer's markers as they are and the text between them sealed, so it reveals to the same
- * answer; JSON stays JSON, with its texts sealed one by one. Throws when it can't be sealed.
+ * The answer with its markers as they are and its other text sealed, so it reveals to the same
+ * answer; JSON stays JSON, with each of its texts sealed so. Throws when it can't be sealed.
  */
 export async function sealedAnswer(answer: string): Promise<string> {
   const json = jsonWithMarkers(answer);
-  if (json) return JSON.stringify(await sealReplyTexts(json), null, 2);
-  const pieces = answer.split(MARKERS);
-  const texts = await sealReplyTexts(pieces.filter((_, i) => i % 2 === 0));
-  return pieces.map((piece, i) => (i % 2 === 0 ? texts[i / 2] : piece)).join("");
+  if (!json) return (await sealedTexts([answer]))[0]!;
+  const texts: string[] = [];
+  JSON.stringify(json, (_key, v: unknown) => (typeof v === "string" && texts.push(v), v));
+  const sealed = await sealedTexts(texts);
+  return JSON.stringify(json, (_key, v: unknown) => (typeof v === "string" ? sealed.shift() : v), 2);
 }
 
 /** The record's `result`; left out when it can't be sealed: the record still says the run finished. */

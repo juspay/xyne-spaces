@@ -20,7 +20,7 @@ vi.mock("../src/custom-tools.js", async (original) => {
 
 const { SERVER } = await import("../src/config.js");
 const { executeRunFromPayload } = await import("../src/run-execution.js");
-const { ANSWER_NOT_KEPT, ANSWER_NOT_SEALED, FILES_ONLY_ANSWER } = await import("xyne-claw-shared/text-refs");
+const { ANSWER_NOT_KEPT, ANSWER_NOT_SEALED, FILES_ONLY_ANSWER, fillRefMarkers } = await import("xyne-claw-shared/text-refs");
 const { recordedAnswer } = await import("../src/result-record.js");
 
 const reply = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status });
@@ -115,6 +115,20 @@ describe("the record of a finished run", () => {
     expect(JSON.parse(opened(JSON.stringify(kept)))).toEqual(value);
   });
 
+  it("seals the words around a marker inside a JSON answer's text, from a template too", async () => {
+    const value = { status: `Status: ${ref(1)}, see ${ref(2)}`, title: ref(1), note: "", points: 3, list: [`${ref(2)} "quoted"`] };
+    await deliver(formatted({ type: "json", schema: { type: "object" } }, value));
+    const kept = JSON.parse(JSON.parse(record()).result);
+    expect([...m.sealed.values()]).toEqual(["Status: ", ", see ", ' "quoted"']);
+    expect(kept).toMatchObject({ status: expect.stringMatching(/^(⟦ref:r_[0-9a-f]{24}⟧){4}$/), title: ref(1), note: "", points: 3 });
+    const texts = new Map([...m.sealed].map(([marker, text]) => [marker.slice(5, -1), text]));
+    expect(JSON.parse(fillRefMarkers(JSON.stringify(kept), texts))).toEqual(value);
+
+    m.records.clear();
+    await deliver(formatted({ type: "json", schema: { type: "object" }, template: '{"msg":"Status: {{status}}"}' }, { status: ref(1) }));
+    expect(JSON.parse(opened(JSON.parse(record()).result))).toEqual({ msg: `Status: ${ref(1)}` });
+  });
+
   it("has no answer outside a data-plane run", async () => {
     expect(await recordedAnswer(READABLE)).toEqual({});
   });
@@ -144,6 +158,17 @@ describe("a finished run delivered again", () => {
     expect(m.runTask).not.toHaveBeenCalled();
     expect(sent).toEqual([expect.objectContaining({ sessionId: "s1", status: "completed", toolsUsed: ["send-mail"] })]);
     expect(opened(sent[0]!["result"] as string)).toBe(READABLE);
+  });
+
+  it("says also then that a JSON format's answer is one text", async () => {
+    const more = formatted({ type: "json", schema: { type: "string" } }, '{"name":"x"}');
+    const [first] = await deliver(more);
+    expect(first).toMatchObject({ status: "completed", answerIsText: true });
+    m.records.clear();
+    await crashBeforeResult(more);
+    expect(await deliver(more)).toEqual([expect.objectContaining({ status: "completed", answerIsText: true })]);
+    m.records.clear();
+    expect((await deliver(formatted({ type: "json", schema: { type: "object" } }, { name: "x" })))[0]).not.toHaveProperty("answerIsText");
   });
 
   it("sends the answer of a record that holds it as text", async () => {
