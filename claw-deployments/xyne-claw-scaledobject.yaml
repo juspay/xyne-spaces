@@ -51,8 +51,9 @@ spec:
               value: 1
               periodSeconds: 120
   triggers:
-    # Utilisation: scale out when average in-flight runs per pod exceed 30
-    # (per-pod cap is RUN_QUEUE_CONCURRENCY=40, so 30 ~= 75% busy).
+    # Utilisation: scale out when average in-flight runs per pod exceed 22. A pod takes
+    # RUN_QUEUE_CONCURRENCY=40 runs, of them at most 30 automations; the ones over that wait in
+    # `delayed`, unseen here, so this must stay well below 30 for them to add pods.
     - type: redis
       metricType: AverageValue
       authenticationRef:
@@ -61,7 +62,7 @@ spec:
         address: 10.33.193.3:6378
         enableTLS: "true"
         listName: bull:run-execution:active
-        listLength: "30"
+        listLength: "22"
     # Backlog: scale out when runs are waiting to be claimed.
     - type: redis
       metricType: AverageValue
