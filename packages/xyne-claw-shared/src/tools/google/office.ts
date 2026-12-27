@@ -143,35 +143,45 @@ function excelSerialToDate(serial: number, date1904 = false): string {
   return time === "00:00" ? iso.slice(0, 10) : `${iso.slice(0, 10)} ${time}`;
 }
 
+/** A length of time (a serial counts days) as h:mm, or h:mm:ss when there are seconds: 1.5 is 36:00. */
+function excelSerialToDuration(serial: number): string {
+  const seconds = Math.round(Math.abs(serial) * 86_400);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const rest = seconds % 60 ? `:${two(seconds % 60)}` : "";
+  return `${serial < 0 && seconds ? "-" : ""}${Math.floor(seconds / 3600)}:${two(Math.floor(seconds / 60) % 60)}${rest}`;
+}
+
 // Builtin numFmt ids that are date/time formats (ECMA-376 §18.8.30).
 const BUILTIN_DATE_FMTS = new Set([
   14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56,
   57, 58,
 ]);
 
-/** Does a custom number-format code denote a date/time? (y/m/d/h/s tokens.) */
-function isDateFormatCode(code: string): boolean {
+type DateKind = "date" | "duration" | undefined;
+
+/** What a custom number-format code shows: a date/time (y/m/d/h/s tokens), or a length of time ([h], [m], [s]). */
+function dateKindOf(code: string): DateKind {
   // Strip literals in quotes, escaped chars, [colors]/[conditions], and the
   // currency/locale bracket, then look for date tokens.
   const stripped = code
     .replace(/"[^"]*"/g, "")
-    .replace(/\\./g, "")
-    .replace(/\[[^\]]*\]/g, "");
-  return /[ymdhs]/i.test(stripped);
+    .replace(/\\./g, "");
+  if (/\[(h+|m+|s+)\]/i.test(stripped)) return "duration";
+  return /[ymdhs]/i.test(stripped.replace(/\[[^\]]*\]/g, "")) ? "date" : undefined;
 }
 
 /**
- * From styles.xml, build a predicate: does cell style index `s` format a date?
+ * From styles.xml, build a lookup: does cell style index `s` format a date or a length of time?
  * Maps cellXfs[s].numFmtId → builtin/custom date detection.
  */
-function buildDateStyleTest(stylesXml: string | undefined): (styleIdx: number | undefined) => boolean {
-  if (!stylesXml) return () => false;
+function buildDateStyleLookup(stylesXml: string | undefined): (styleIdx: number | undefined) => DateKind {
+  if (!stylesXml) return () => undefined;
 
   // Custom numFmts: id → format code.
-  const customDate = new Map<number, boolean>();
+  const customDate = new Map<number, DateKind>();
   const numFmtsBlock = stylesXml.match(/<numFmts[\s\S]*?<\/numFmts>/)?.[0] ?? "";
   for (const [tag] of numFmtsBlock.matchAll(/<numFmt\b[^>]*>/g)) {
-    customDate.set(parseInt(attr.numFmtId(tag) ?? "", 10), isDateFormatCode(attr.formatCode(tag) ?? ""));
+    customDate.set(parseInt(attr.numFmtId(tag) ?? "", 10), dateKindOf(attr.formatCode(tag) ?? ""));
   }
 
   // cellXfs: ordered list of numFmtId per style index.
@@ -180,11 +190,10 @@ function buildDateStyleTest(stylesXml: string | undefined): (styleIdx: number | 
   for (const [tag] of xfBlock.matchAll(/<xf\b[^>]*>/g)) numFmtIds.push(parseInt(attr.numFmtId(tag) ?? "0", 10));
 
   return (styleIdx) => {
-    if (styleIdx == null) return false;
-    const numFmtId = numFmtIds[styleIdx];
-    if (numFmtId == null) return false;
-    if (BUILTIN_DATE_FMTS.has(numFmtId)) return true;
-    return customDate.get(numFmtId) ?? false;
+    const numFmtId = styleIdx == null ? undefined : numFmtIds[styleIdx];
+    if (numFmtId == null) return undefined;
+    if (numFmtId === 46) return "duration"; // [h]:mm:ss
+    return BUILTIN_DATE_FMTS.has(numFmtId) ? "date" : customDate.get(numFmtId);
   };
 }
 
@@ -221,7 +230,7 @@ interface CellValue {
 function parseSheet(
   xml: string,
   sharedStrings: string[],
-  isDateStyle: (s: number | undefined) => boolean,
+  dateStyle: (s: number | undefined) => DateKind,
   date1904: boolean,
 ): string[][] {
   const rowsOut: string[][] = [];
@@ -264,9 +273,10 @@ function parseSheet(
       } else {
         // numeric (t absent or "n"), or error ("e")
         const raw = decodeXmlEntities(inner.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? "");
-        if (raw !== "" && type !== "e" && isDateStyle(s)) {
+        const kind = raw !== "" && type !== "e" ? dateStyle(s) : undefined;
+        if (kind) {
           const num = Number(raw);
-          text = Number.isFinite(num) ? excelSerialToDate(num, date1904) : raw;
+          text = !Number.isFinite(num) ? raw : kind === "duration" ? excelSerialToDuration(num) : excelSerialToDate(num, date1904);
         } else {
           text = raw;
         }
@@ -304,7 +314,7 @@ function parseXlsx(buffer: Buffer): XlsxSheet[] | undefined {
 
   const sharedStrings = parseSharedStrings(zip.get("xl/sharedStrings.xml")?.toString("utf-8"));
   const stylesXml = zip.get("xl/styles.xml")?.toString("utf-8");
-  const isDateStyle = buildDateStyleTest(stylesXml);
+  const dateStyle = buildDateStyleLookup(stylesXml);
 
   const workbookXml = zip.get("xl/workbook.xml")?.toString("utf-8") ?? "";
   const date1904 = /^(1|true)$/i.test(attr.date1904(workbookXml.match(/<workbookPr\b[^>]*>/)?.[0] ?? "") ?? "");
@@ -339,7 +349,7 @@ function parseXlsx(buffer: Buffer): XlsxSheet[] | undefined {
   const sheets: XlsxSheet[] = [];
   for (const { name, path } of ordered) {
     const sheetXml = zip.get(path)?.toString("utf-8");
-    sheets.push({ name, rows: sheetXml ? parseSheet(sheetXml, sharedStrings, isDateStyle, date1904) : undefined });
+    sheets.push({ name, rows: sheetXml ? parseSheet(sheetXml, sharedStrings, dateStyle, date1904) : undefined });
   }
   return sheets.some((s) => s.rows) ? sheets : undefined;
 }

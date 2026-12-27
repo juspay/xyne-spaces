@@ -29,6 +29,20 @@ it.each([
   expect(xlsxToText(await zip.generateAsync({ type: "nodebuffer" }))).toBe(`--- Sheet: Plan ---\n${text}`);
 });
 
+it.each([
+  ["built in", '<cellXfs><xf numFmtId="46"/></cellXfs>', 1.5, "36:00"],
+  ["custom", '<numFmts><numFmt numFmtId="164" formatCode="[h]:mm"/></numFmts><cellXfs><xf numFmtId="164"/></cellXfs>', 2 + 61 / 86_400, "48:01:01"],
+  ["below a day", '<cellXfs><xf numFmtId="46"/></cellXfs>', 0.25, "6:00"],
+  ["a colour, not a length", '<numFmts><numFmt numFmtId="164" formatCode="[Red]yyyy-mm-dd"/></numFmts><cellXfs><xf numFmtId="164"/></cellXfs>', 45_292, "2024-01-01"],
+])("shows a length of time in hours (%s)", async (_what, styles, serial, text) => {
+  const zip = new JSZip();
+  zip.file("xl/workbook.xml", '<workbook><sheets><sheet name="Plan" sheetId="1" r:id="rId1"/></sheets></workbook>');
+  zip.file("xl/_rels/workbook.xml.rels", '<Relationships><Relationship Id="rId1" Type="t" Target="worksheets/data.xml"/></Relationships>');
+  zip.file("xl/styles.xml", `<styleSheet>${styles}</styleSheet>`);
+  zip.file("xl/worksheets/data.xml", `<worksheet><sheetData><row r="1"><c r="A1" s="0"><v>${serial}</v></c></row></sheetData></worksheet>`);
+  expect(xlsxToText(await zip.generateAsync({ type: "nodebuffer" }))).toBe(`--- Sheet: Plan ---\n${text}`);
+});
+
 const sheet = (value: number) => `<worksheet><sheetData><row r='1'><c r='B1'><v>${value}</v></c></row></sheetData></worksheet>`;
 const twoSheets = (second: string) => {
   const zip = new JSZip();

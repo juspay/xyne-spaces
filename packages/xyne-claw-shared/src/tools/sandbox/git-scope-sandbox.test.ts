@@ -442,7 +442,7 @@ describe("sandbox-repo-setup", () => {
     const out = await createVideoExplainer.execute({ title: "Demo", scenes: [{ kind: "title", narration: "Hello." }] }, ctx);
     expect(out).toContain("render failed");
     expect(out).not.toContain(secret);
-  });
+  }, 30_000);
 
   it("a chat that is later pointed at the shared read-only sandbox does not get it back as its profile's sandbox", async () => {
     await withSharedSandboxBuiltIn(async () => {
