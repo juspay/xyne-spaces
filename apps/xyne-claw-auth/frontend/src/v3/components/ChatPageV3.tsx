@@ -78,7 +78,8 @@ import { DebugDrawer } from "../../components/DebugDrawer";
 import { MessageRatingButtons } from "../../components/MessageRatingButtons";
 import type { AgentLight } from "../../lib/types";
 import { useChatTitles } from "../../lib/useChatTitles";
-import { openFileInNewTab, openHtmlInNewTab, previewBlob } from "../../lib/previewHtml";
+import { openFileInNewTab, openHtmlInNewTab } from "../../lib/previewHtml";
+import { HtmlPreviewFrame } from "./HtmlPreviewFrame";
 import { Avatar, nameToHsl } from "./ui/Avatar";
 import { ReadonlyContextPills, iconForType } from "./ReadonlyContextPills";
 import { Dialog } from "./ui/Dialog";
@@ -4285,7 +4286,7 @@ function DesignPreviewPanel({
   onEditedHtmlChange: (html: string | null) => void;
   onOpenDesignSystem: () => void;
 }) {
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ html: string; version: number } | null>(null);
   const [rawHtml, setRawHtml] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadVersion, setReloadVersion] = useState(0);
@@ -4315,7 +4316,7 @@ function DesignPreviewPanel({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       if (!source) {
-        setPreviewUrl(null);
+        setPreview(null);
         setRawHtml(null);
         setError(null);
         return;
@@ -4340,7 +4341,7 @@ function DesignPreviewPanel({
           setError(null);
         } catch (err) {
           if (cancelled || (err instanceof DOMException && err.name === "AbortError")) return;
-          setPreviewUrl(null);
+          setPreview(null);
           setRawHtml(null);
           setError(err instanceof Error ? err.message : "Unable to load this design");
         }
@@ -4357,12 +4358,10 @@ function DesignPreviewPanel({
 
   useEffect(() => {
     if (!editedHtml) {
-      setPreviewUrl(null);
+      setPreview(null);
       return;
     }
-    const objectUrl = URL.createObjectURL(previewBlob(withDesignInspector(editedHtml)));
-    setPreviewUrl(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
+    setPreview((current) => ({ html: withDesignInspector(editedHtml), version: (current?.version ?? 0) + 1 }));
   }, [editedHtml]);
 
   useEffect(() => {
@@ -4410,7 +4409,7 @@ function DesignPreviewPanel({
 
   useEffect(() => {
     syncInspectorMode();
-  }, [syncInspectorMode, previewUrl, reloadVersion]);
+  }, [syncInspectorMode, preview, reloadVersion]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -4759,7 +4758,7 @@ function DesignPreviewPanel({
           <button
             type="button"
             data-id="design-inspector-toggle"
-            disabled={!previewUrl || viewSource}
+            disabled={!preview || viewSource}
             aria-pressed={inspecting}
             onClick={() => setInspecting((value) => !value)}
             className={inspecting
@@ -4883,23 +4882,19 @@ function DesignPreviewPanel({
               <code>{editedHtml}</code>
             </pre>
           </div>
-        ) : previewUrl ? (
+        ) : preview ? (
           presetWidth ? (
             <div
               data-id="design-device-frame"
               className="relative shrink-0"
               style={{ width: presetWidth * previewScale, height: scaledPreviewHeight }}
             >
-              <iframe
-                ref={iframeRef}
-                key={`${previewUrl}:${reloadVersion}`}
-                src={previewUrl}
+              <HtmlPreviewFrame
+                frameRef={iframeRef}
+                key={`${preview.version}:${reloadVersion}`}
+                html={preview.html}
                 onLoad={syncInspectorMode}
                 title="Design preview"
-                // Deliberately omit allow-same-origin: generated scripts execute
-                // in an opaque origin and cannot access Claw's cookies or DOM.
-                sandbox="allow-scripts allow-forms allow-modals"
-                referrerPolicy="no-referrer"
                 className="absolute left-1/2 top-0 rounded-[14px] border-[5px] border-black/20 bg-white shadow-[0_18px_55px_rgba(0,0,0,0.24)]"
                 style={{
                   width: presetWidth,
@@ -4916,16 +4911,12 @@ function DesignPreviewPanel({
               </span>
             </div>
           ) : (
-            <iframe
-              ref={iframeRef}
-              key={`${previewUrl}:${reloadVersion}`}
-              src={previewUrl}
+            <HtmlPreviewFrame
+              frameRef={iframeRef}
+              key={`${preview.version}:${reloadVersion}`}
+              html={preview.html}
               onLoad={syncInspectorMode}
               title="Design preview"
-              // Deliberately omit allow-same-origin: generated scripts execute
-              // in an opaque origin and cannot access Claw's cookies or DOM.
-              sandbox="allow-scripts allow-forms allow-modals"
-              referrerPolicy="no-referrer"
               className="h-full w-full rounded-lg border border-black/10 bg-white shadow-[0_18px_55px_rgba(0,0,0,0.16)]"
             />
           )
