@@ -1193,7 +1193,7 @@ export const TEXT_KINDS = [
   "agent-prompt", "prompt-note", "subagent-prompt", "subagent-samples", "subagent-eval", "skill-body", "skill-file",
   "user-instructions", "project-instructions", "memory-file", "loop-instruction", "loop-judge", "draft", "request-note",
   "schedule-task", "schedule-context", "schedule-label", "rating-comment",
-  "agent-setting", "design-system", "design-tokens", "connector-note",
+  "agent-setting", "design-system", "design-tokens", "connector-note", "delegation-reason",
 ] as const;
 export type TextKind = (typeof TEXT_KINDS)[number];
 
@@ -1228,6 +1228,8 @@ export interface TextRows {
   "design-tokens": { orgId: string; designSystemId: string };
   /** An org admin's note to a custom connector's owner. */
   "connector-note": { orgId: string; serverId: string };
+  /** Why one agent asks to call another: the two agents' owners, org admins and its writer read it. */
+  "delegation-reason": { orgId: string; callerAgentId: string; calleeAgentId: string };
 }
 
 export type TextTarget = { kind: TextKind; slot: string; owner: { org: string; user: string; agent?: string } };
@@ -1272,6 +1274,7 @@ const SLOTS: { [K in TextKind]: (r: TextRows[K]) => [parts: string[], user: stri
   "design-system": (r) => [["design_systems", r.designSystemId, "design"], TEXT_ORG],
   "design-tokens": (r) => [["design_systems", r.designSystemId, "tokens"], TEXT_ORG],
   "connector-note": (r) => [["custom_connectors", r.serverId, "note"], TEXT_ORG],
+  "delegation-reason": (r) => [["agent_delegation_grants", r.callerAgentId, r.calleeAgentId, "reason"], TEXT_ORG],
 };
 
 /**
@@ -1485,7 +1488,7 @@ function legacyOf(value: unknown, json = false): { ref: TextRef | undefined } | 
 type ColumnKind =
   | "subagent-prompt" | "subagent-samples" | "subagent-eval" | "skill-body" | "skill-file" | "user-instructions" | "project-instructions" | "memory-file"
   | "request-note" | "schedule-task" | "schedule-context" | "schedule-label" | "rating-comment"
-  | "design-system" | "design-tokens" | "connector-note";
+  | "design-system" | "design-tokens" | "connector-note" | "delegation-reason";
 type Column<K extends ColumnKind> = { model: string; column: string; json?: true; where: (r: TextRows[K]) => Record<string, unknown> };
 const subagentRow = (r: { orgId: string; subagentId: string }) => ({ id: r.subagentId, orgId: r.orgId });
 const jobRow = (r: { orgId: string; jobId: string }) => ({ id: r.jobId, orgId: r.orgId });
@@ -1507,6 +1510,7 @@ const COLUMNS: { [K in ColumnKind]: Column<K> } = {
   "design-system": { model: "designSystem", column: "designMd", where: designRow },
   "design-tokens": { model: "designSystem", column: "tokensCss", where: designRow },
   "connector-note": { model: "customConnector", column: "reviewNote", where: (r) => ({ mcpServerId: r.serverId, orgId: r.orgId }) },
+  "delegation-reason": { model: "agentDelegationGrant", column: "requestReason", where: (r) => r },
 };
 type Delegate = { findFirst(a: object): Promise<Record<string, unknown> | null>; updateMany(a: object): Promise<{ count: number }> };
 const delegate = (db: unknown, model: string) => (db as Record<string, Delegate>)[model]!;

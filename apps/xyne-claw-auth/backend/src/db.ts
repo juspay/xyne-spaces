@@ -35,6 +35,7 @@ export const SEALED_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ScheduledJob: ["task", "context", "label"],
   DesignSystem: ["designMd", "tokensCss"],
   CustomConnector: ["reviewNote"],
+  AgentDelegationGrant: ["requestReason"],
 };
 
 export class SealedColumnError extends HttpError {

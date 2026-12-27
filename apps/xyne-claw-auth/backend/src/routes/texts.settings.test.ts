@@ -1,4 +1,4 @@
-/** POST /texts/intake for the texts of an agent's config, a design system and a connector's review. */
+/** POST /texts/intake for the texts of an agent's config, a design system, a connector's review and a delegation request. */
 import type { Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -21,6 +21,7 @@ vi.mock("../middleware/agent-acl.js", async (original) => ({
   isOrgAdmin: async () => m.orgAdmin,
 }));
 vi.mock("../middleware/pin-user-id-param.js", async (original) => ({ ...(await original<object>()), getRequesterAliases: () => [m.person] }));
+vi.mock("../repositories/index.js", async (original) => ({ ...(await original<object>()), agentRepository: { findBySlug: async (slug: string) => (slug === "ledger" ? { id: "agent-2" } : null) } }));
 vi.mock("../db.js", () => ({
   prisma: {
     designSystem: { findFirst: async ({ where }: { where: { id: string } }) => (where.id === "ds-1" ? { id: "ds-1", createdBy: "user-1", designMd: MARKER, tokensCss: "" } : null) },
@@ -71,5 +72,15 @@ describe("POST /texts/intake", () => {
     m.orgAdmin = true;
     expect((await intake("connector-note", { connectorId: "srv-1" })).data).toMatchObject({ slot: expect.stringContaining("srv-1") });
     expect((await intake("connector-note", { connectorId: "srv-2" })).status).toBe(404);
+  });
+
+  it("names a delegation reason's slot, for the calling agent's editors and agent admins, without reading the one in use", async () => {
+    const reason = { agentSlug: "helper", calleeSlug: "ledger" };
+    const { data } = await intake("delegation-reason", reason);
+    expect(data).toMatchObject({ slot: "agent_delegation_grants/agent-1/agent-2/reason" });
+    expect(data).not.toHaveProperty("base");
+    expect((await intake("delegation-reason", { ...reason, calleeSlug: "none" })).status).toBe(404);
+    m.canEdit = false;
+    expect((await intake("delegation-reason", reason)).status).toBe(403);
   });
 });

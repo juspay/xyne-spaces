@@ -1,8 +1,8 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { sealedMcpCredential } from "../lib/mcp-credential-vault.js";
-import { DataPlaneError, TEXT_AGENT, activateText, copyStoredText, deviceCall, ensureText, storeText, type ConnectionActor, type TextSource } from "../lib/data-plane.js";
+import { DataPlaneError, TEXT_AGENT, activateText, copyStoredText, deleteNamedTexts, deviceCall, ensureText, storeText, type ConnectionActor, type TextSource } from "../lib/data-plane.js";
 import { DeviceSignature } from "../lib/transit.js";
-import { TextInput, textSource } from "./texts.js";
+import { SealedTextInput, TextInput, textSource } from "./texts.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { recordServerTools } from "../tool-sync.js";
 import { mayPruneCatalog } from "../lib/catalog-prune.js";
@@ -1143,7 +1143,7 @@ async function postDelegationDmWithCalleeIdentity(args: {
 
 async function notifyOwnerOfDelegationRequestInSpaces(args: {
   caller: { slug: string; name: string; ownerUserId: string | null };
-  requestReason?: string | null;
+  hasReason: boolean;
   callee: {
     id: string;
     slug: string;
@@ -1151,8 +1151,8 @@ async function notifyOwnerOfDelegationRequestInSpaces(args: {
     ownerUserId: string | null;
   };
 }): Promise<void> {
-  const { caller, callee, requestReason } = args;
-  const reasonLine = requestReason?.trim() ? `\n\nReason: ${requestReason.trim()}` : "";
+  const { caller, callee, hasReason } = args;
+  const reasonLine = hasReason ? "\n\nThey gave a reason: you can read it on the agent's page." : "";
   const owner = caller.ownerUserId ? await userRepository.findById(caller.ownerUserId).catch(() => null) : null;
   const ownerName = owner?.name ?? owner?.email ?? caller.ownerUserId ?? "unknown owner";
   const dashboardLink = `${CONFIG.spacesAppUrl.replace(/\/+$/, "")}/claw/v3/agents/${encodeURIComponent(callee.slug)}`;
@@ -1294,10 +1294,11 @@ router.post(
       const { calleeSlug, identityMode, requestReason } = (req.body ?? {}) as {
         calleeSlug?: string;
         identityMode?: string;
-        requestReason?: string;
+        requestReason?: unknown;
       };
       const calleeHandle = typeof calleeSlug === "string" ? calleeSlug.trim() : "";
-      const reason = typeof requestReason === "string" ? requestReason.trim() : "";
+      const reason = requestReason ? SealedTextInput.safeParse(requestReason) : undefined;
+      if (reason && !reason.success) throw badRequest("Seal this reason in the browser", "seal-in-browser");
       if (!calleeHandle) {
         res.status(400).json({ success: false, error: "calleeSlug is required" });
         return;
@@ -1341,12 +1342,8 @@ router.post(
       // credentials/quota, so the callee owner is always consulted, even for
       // grants created by org admins.
       const autoApprove = !!caller.ownerUserId && caller.ownerUserId === callee.ownerUserId;
-      if (!autoApprove && reason.length < 3) {
+      if (!autoApprove && !reason) {
         res.status(400).json({ success: false, error: "requestReason is required when delegating to an agent owned by someone else" });
-        return;
-      }
-      if (reason.length > 1000) {
-        res.status(400).json({ success: false, error: "requestReason must be 1000 characters or less" });
         return;
       }
       const existingGrant = await prisma.agentDelegationGrant.findUnique({
@@ -1368,6 +1365,10 @@ router.post(
         : status === "approved"
           ? existingGrant?.approvedAt ?? null
           : null;
+      const from = reason && textSource(req, reason.data);
+      const put = from && await storeText({ orgId: caller.orgId, userId: requesterId! }, "delegation-reason", { orgId: caller.orgId, callerAgentId: caller.id, calleeAgentId: callee.id }, from.source, { base: from.base }).catch((err: unknown) => {
+        throw err instanceof DataPlaneError && err.status === 413 ? badRequest("requestReason must be 1000 characters or less", "text-too-long") : err;
+      });
       const grant = await prisma.agentDelegationGrant.upsert({
         where: {
           callerAgentId_calleeAgentId: {
@@ -1385,7 +1386,7 @@ router.post(
           approvedByUserId,
           approvedAt,
           createdByUserId: requesterId ?? null,
-          requestReason: reason || null,
+          requestReason: put?.marker ?? null,
         },
         update: {
           identityMode: mode,
@@ -1393,13 +1394,13 @@ router.post(
           status,
           approvedByUserId,
           approvedAt,
-          requestReason: reason || existingGrant?.requestReason || null,
+          requestReason: put?.marker ?? existingGrant?.requestReason ?? null,
         },
       });
       if (grant.status === "pending" && existingGrant?.status !== "pending") {
         void notifyOwnerOfDelegationRequestInSpaces({
           caller: { slug: caller.slug, name: caller.name, ownerUserId: caller.ownerUserId },
-          requestReason: grant.requestReason,
+          hasReason: !!grant.requestReason,
           callee,
         }).catch((err) => {
           log.warn("[agents/delegation] request DM failed:", errMsg(err));
@@ -1422,6 +1423,7 @@ router.post(
         },
       });
     } catch (err) {
+      if (err instanceof HttpError || refusalStatus(err)) { errorMiddleware(err, req, res, () => undefined); return; }
       log.error("[agents] create delegation grant error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
@@ -1651,16 +1653,14 @@ router.delete(
   async (req: Request<{ slug: string; grantId: string }>, res: Response) => {
     try {
       const caller = req.agentContext!.agent;
-      const deleted = await prisma.agentDelegationGrant.deleteMany({
-        where: {
-          id: req.params.grantId,
-          callerAgentId: caller.id,
-        },
-      });
+      const where = { id: req.params.grantId, callerAgentId: caller.id };
+      const grant = await prisma.agentDelegationGrant.findFirst({ where, select: { requestReason: true } });
+      const deleted = await prisma.agentDelegationGrant.deleteMany({ where });
       if (deleted.count === 0) {
         res.status(404).json({ success: false, error: "Delegation grant not found" });
         return;
       }
+      await deleteNamedTexts({ orgId: caller.orgId, userId: TEXT_AGENT }, [grant?.requestReason]).catch((err: unknown) => log.warn(`[agents/delegation] reason not deleted: ${errMsg(err)}`));
       res.json({ success: true });
     } catch (err) {
       log.error("[agents] delete delegation grant error:", err);

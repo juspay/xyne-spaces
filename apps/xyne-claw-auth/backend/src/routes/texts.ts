@@ -86,6 +86,8 @@ const IntakeBody = z
         designSystemId: Id.optional(),
         /** connector-note: the custom connector under review. */
         connectorId: Id.optional(),
+        /** delegation-reason: the agent `agentSlug` asks to call. */
+        calleeSlug: Id.optional(),
       })
       .strict()
       .default({}),
@@ -205,6 +207,14 @@ async function resolveIntake(body: IntakeBody, orgId: string, userId: string, al
       const row = await prisma.customConnector.findFirst({ where: { mcpServerId: need(f.connectorId, "connectorId", kind), orgId }, select: { mcpServerId: true, reviewNote: true } });
       if (!row) throw notFound("Server not found");
       return { target: textTarget(kind, { orgId, serverId: row.mcpServerId }), current: row.reviewNote };
+    }
+    case "delegation-reason": {
+      const access = await getAgentEditAccess(userId, need(f.agentSlug, "agentSlug", kind), orgId);
+      const callee = access && await agentRepository.findBySlug(need(f.calleeSlug, "calleeSlug", kind), orgId);
+      if (!callee) throw notFound("Agent not found");
+      if (!access.canEdit && !(await isAgentAdmin(userId, orgId))) throw forbidden("Only the agent's owner, its editors or an agent admin can ask for it");
+      // No `current`: an editor may write a new reason without reading the one in use.
+      return { target: textTarget(kind, { orgId, callerAgentId: access.agent.id, calleeAgentId: callee.id }) };
     }
     case "schedule-task":
     case "schedule-context":

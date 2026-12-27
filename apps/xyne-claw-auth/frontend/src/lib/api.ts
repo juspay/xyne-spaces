@@ -39,7 +39,7 @@ import {
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
 import { frontendConfig } from "./config";
-import { hasAnyMarker, parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
+import { hasAnyMarker, isTextMarker, parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
 import { validateDecideQuestions } from "../../../../../packages/xyne-claw-shared/src/tools/xor/questions";
 import { sealAgentConfig } from "../../../../../packages/xyne-claw-shared/browser/agent-config";
 
@@ -750,22 +750,30 @@ export interface AgentDelegationPendingRequest extends AgentDelegationRequest {
   callee: Pick<AgentLight, "id" | "slug" | "name" | "description" | "enabled" | "ownerUserId"> | null;
 }
 
+/** Requests with their reasons opened: the two agents' owners, org admins and the person who asked can. */
+async function openReasons<T extends { requestReason: string | null } | Array<{ requestReason: string | null }>>(value: T): Promise<T> {
+  const opened = await openStoredTexts(value);
+  for (const grant of [opened].flat()) if (isTextMarker(grant.requestReason)) grant.requestReason = "This reason can't be opened here.";
+  return opened;
+}
+
 export async function listDelegationGrants(slug: string): Promise<AgentDelegationGrant[]> {
   const data = await request<{ success: boolean; data: AgentDelegationGrant[] }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/delegation-grants`,
   );
-  return data.data;
+  return openReasons(data.data);
 }
 
 export async function createDelegationGrant(
   slug: string,
   payload: { calleeSlug: string; identityMode?: DelegationIdentityMode; requestReason?: string },
 ): Promise<AgentDelegationGrant> {
+  const body = await withSealed(payload, { requestReason: ["delegation-reason", { agentSlug: slug, calleeSlug: payload.calleeSlug }] });
   const data = await request<{ success: boolean; data: AgentDelegationGrant }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/delegation-grants`,
-    { method: "POST", body: JSON.stringify(payload) },
+    { method: "POST", body: JSON.stringify(body) },
   );
-  return data.data;
+  return openReasons(data.data);
 }
 
 export async function deleteDelegationGrant(slug: string, grantId: string): Promise<void> {
@@ -779,7 +787,7 @@ export async function listDelegationRequests(slug: string): Promise<AgentDelegat
   const data = await request<{ success: boolean; data: AgentDelegationRequest[] }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/delegation-requests`,
   );
-  return data.data;
+  return openReasons(data.data);
 }
 
 export async function listPendingDelegationRequestsForMe(userId: string): Promise<AgentDelegationPendingRequest[]> {
@@ -787,7 +795,7 @@ export async function listPendingDelegationRequestsForMe(userId: string): Promis
     `${AUTH_API_URL}/api/v1/agents/delegation-requests/pending-for-me`,
     { headers: { "x-user-id": userId } },
   );
-  return data.data;
+  return openReasons(data.data);
 }
 
 export async function decideDelegationRequest(
@@ -799,7 +807,7 @@ export async function decideDelegationRequest(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/delegation-requests/${encodeURIComponent(grantId)}/decision`,
     { method: "POST", body: JSON.stringify({ approve }) },
   );
-  return data.data;
+  return openReasons(data.data);
 }
 
 export type RunSource = "automation" | "scheduled" | "people" | "workflow" | "delegated" | "awakening";
@@ -917,7 +925,7 @@ export async function revokeDelegationRequest(slug: string, grantId: string): Pr
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/delegation-requests/${encodeURIComponent(grantId)}/revoke`,
     { method: "POST" },
   );
-  return data.data;
+  return openReasons(data.data);
 }
 
 /** A save's `config` with its texts sealed (sealAgentConfig), against what the agent holds now. */
