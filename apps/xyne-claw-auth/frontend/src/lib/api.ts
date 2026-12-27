@@ -91,7 +91,7 @@ export async function publishDesignArtifact(input: {
   attachmentId: string;
   conversationId: string;
   title: string;
-  expiresInDays?: 1 | 7 | 30 | 90 | null;
+  expiresInDays?: 1 | 7 | 30 | 90;
 }): Promise<DesignArtifactShare> {
   const result = await request<{ success: true; data: DesignArtifactShare }>(
     `${AUTH_API_URL}/api/v1/design-shares`,

@@ -180,7 +180,7 @@ export interface FakeRouter {
   /** What a failed repository's failed mark holds: the last line git printed. */
   sharedRepoFailReason: string;
   /** When set, a detached job gets this answer while it is polled (default: done, with the job's exit code). */
-  jobStatus: ((job: RouterJob) => { done: boolean; exitCode: number | null } | undefined) | null;
+  jobStatus: ((job: RouterJob) => { done: boolean; exitCode: number | null; stdout?: string } | undefined) | null;
   /** When set and it returns a result, a command is REALLY run by the test (stdout, stderr, exit code). */
   execute: ((sandbox: string, command: string) => { stdout: string; stderr: string; exit_code: number } | undefined) | null;
   /** The text files in a sandbox, by path. */
@@ -207,8 +207,8 @@ export async function startFakeRouter(): Promise<FakeRouter> {
       return res.end("could not connect to the backend sandbox");
     }
     if (req.method === "GET" && path === "/") return send({ ok: true });
-    if (req.method === "GET" && path.startsWith("/read?")) {
-      const content = router.files[new URL(req.url ?? "", "http://sandbox.test").searchParams.get("path") ?? ""];
+    if (req.method === "POST" && path === "/read") {
+      const content = router.files[(JSON.parse(raw) as { path: string }).path];
       if (content !== undefined) return send({ content: Buffer.from(content).toString("base64"), encoding: "base64" });
     }
     if (req.method === "POST" && path === "/write") {
@@ -253,7 +253,7 @@ export async function startFakeRouter(): Promise<FakeRouter> {
     if (req.method === "GET" && job) {
       const j = jobs[Number(job[1])]!;
       const status = router.jobStatus?.(j);
-      return send({ done: status?.done ?? true, stdout: "", stderr: j.stderr, exitCode: status ? status.exitCode : j.exitCode });
+      return send({ done: status?.done ?? true, stdout: status?.stdout ?? "", stderr: j.stderr, exitCode: status ? status.exitCode : j.exitCode });
     }
     res.writeHead(404);
     res.end("not found");

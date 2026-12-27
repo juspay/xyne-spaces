@@ -3,10 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({
   startRun: vi.fn(),
   prepareRun: vi.fn(),
-  persistRunStart: vi.fn(async () => undefined),
+  persistRunStart: vi.fn(async () => true),
+  failRunStart: vi.fn(async () => undefined),
+  persistUserMessage: vi.fn(async () => undefined),
   fetchClawRunWithRetry: vi.fn(),
   internalFetch: vi.fn(),
-  cancelDataPlaneRun: vi.fn(async () => undefined),
+  cancelDataPlaneRun: vi.fn(async (_sessionId: string, _owners?: readonly string[]) => true),
   findFirst: vi.fn(),
   claim: vi.fn(async (_c: unknown) => true),
   armHeadlessFinalizeCheck: vi.fn(),
@@ -21,7 +23,7 @@ vi.mock("../acl/identity.js", () => ({
   userPrincipal: async (userId: string) => ({ kind: "user", userId, ids: [userId], orgId: "org-1" }),
 }));
 vi.mock("../acl/policies/conversation.js", () => ({ claimAtCreation: m.claim, ownerOf: (p: { userId: string; ids: string[]; orgId: string; agentSlug?: string }) => ({ userId: p.userId, ids: p.ids, orgId: p.orgId, agentSlug: p.agentSlug }) }));
-vi.mock("./start-run.js", () => ({ startRun: m.startRun, prepareRun: m.prepareRun, persistRunStart: m.persistRunStart }));
+vi.mock("./start-run.js", () => ({ startRun: m.startRun, prepareRun: m.prepareRun, persistRunStart: m.persistRunStart, failRunStart: m.failRunStart, persistUserMessage: m.persistUserMessage }));
 vi.mock("./claw-fetch.js", () => ({ fetchClawRunWithRetry: m.fetchClawRunWithRetry }));
 vi.mock("./safe-fetch.js", () => ({ internalFetch: m.internalFetch }));
 vi.mock("./service-assertion.js", () => ({ serviceAuthHeaders: () => ({ "x-service-assertion": "a" }) }));
@@ -155,6 +157,9 @@ describe("run-control", () => {
     if (!opened.ok) throw new Error("expected ok");
     expect(await drain(opened.stream)).toContain("event: done");
     expect(m.persistRunStart).toHaveBeenCalledOnce();
+    expect(m.persistRunStart.mock.invocationCallOrder[0]!).toBeLessThan(m.fetchClawRunWithRetry.mock.invocationCallOrder[0]!);
+    expect(m.persistUserMessage).toHaveBeenCalledOnce();
+    expect(m.failRunStart).not.toHaveBeenCalled();
     expect(m.armHeadlessFinalizeCheck).not.toHaveBeenCalled();
     expect(m.postBrokenSseTerminalCallback).not.toHaveBeenCalled();
   });
@@ -177,11 +182,45 @@ describe("run-control", () => {
     expect(m.postBrokenSseTerminalCallback).toHaveBeenCalledOnce();
   });
 
-  it("openRunStream reports the runtime's refusal without recording the run", async () => {
+  it("openRunStream closes the run's row when the runtime refuses or can't be reached", async () => {
     m.prepareRun.mockResolvedValue(prepared());
     m.fetchClawRunWithRetry.mockResolvedValue(new Response("busy", { status: 503 }));
     await expect(openRunStream({ task: "hi" })).resolves.toEqual({ ok: false, status: 503, error: "busy" });
+    expect(m.failRunStart).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: "s1" }), "busy");
+    expect(m.persistUserMessage).not.toHaveBeenCalled();
+    expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
+  });
+
+  it("openRunStream ends the run at the data plane when the runtime can't be reached", async () => {
+    m.prepareRun.mockResolvedValue(prepared());
+    m.fetchClawRunWithRetry.mockRejectedValue(Object.assign(new Error("refused"), { code: "ECONNREFUSED" }));
+    await expect(openRunStream({ task: "hi" })).resolves.toMatchObject({ ok: false, status: 502 });
+    expect(m.failRunStart).toHaveBeenCalledOnce();
+    expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
+  });
+
+  it("openRunStream ends a run whose caller cancelled while it was prepared, without a row or sending it", async () => {
+    m.prepareRun.mockResolvedValue(prepared());
+    await expect(openRunStream({ task: "hi" }, { signal: AbortSignal.abort() })).resolves.toMatchObject({ ok: false, status: 502 });
     expect(m.persistRunStart).not.toHaveBeenCalled();
+    expect(m.fetchClawRunWithRetry).not.toHaveBeenCalled();
+    expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
+  });
+
+  it("openRunStream starts nothing when the run's row can't be written", async () => {
+    m.prepareRun.mockResolvedValue(prepared());
+    m.persistRunStart.mockResolvedValueOnce(false);
+    await expect(openRunStream({ task: "hi" })).resolves.toMatchObject({ ok: false, status: 503 });
+    expect(m.fetchClawRunWithRetry).not.toHaveBeenCalled();
+    expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
+  });
+
+  it("openRunStream ends the run when the connection was lost after it was sent", async () => {
+    m.prepareRun.mockResolvedValue(prepared());
+    m.fetchClawRunWithRetry.mockRejectedValue(new Error("socket hang up"));
+    await expect(openRunStream({ task: "hi" })).resolves.toMatchObject({ ok: false, status: 502 });
+    expect(m.failRunStart).toHaveBeenCalledOnce();
+    expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
   });
 
   it("cancelRun stops the data-plane run only for its owner", async () => {
@@ -192,8 +231,17 @@ describe("run-control", () => {
     expect(m.cancelDataPlaneRun).toHaveBeenCalledWith("s1");
 
     m.findFirst.mockResolvedValueOnce(null);
-    await cancelRun("s2", "u9");
-    expect(m.cancelDataPlaneRun).toHaveBeenCalledOnce();
+    // No row: only a run whose token names the caller.
+    await cancelRun("s2", "u9", ["u9", "u9-alias"]);
+    expect(m.cancelDataPlaneRun).toHaveBeenLastCalledWith("s2", ["u9", "u9-alias"]);
+  });
+
+  it("cancelRun succeeds when the runtime can't be reached and the data plane ended the run", async () => {
+    m.internalFetch.mockRejectedValue(new Error("refused"));
+    m.findFirst.mockResolvedValue({ sessionId: "s1" });
+    m.cancelDataPlaneRun.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await expect(cancelRun("s1", "u1")).resolves.toEqual({ status: 200, body: { success: true, sessionId: "s1" } });
+    await expect(cancelRun("s1", "u1")).resolves.toMatchObject({ status: 502 });
   });
 
   it("cancelRun without a user is refused before reaching the runtime", async () => {

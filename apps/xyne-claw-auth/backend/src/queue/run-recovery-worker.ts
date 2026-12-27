@@ -626,6 +626,8 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
       ...dispatchPayload,
       sessionId: retry.sessionId,
       conversationId: retry.conversationId,
+      // With no root row to copy, the run start writes the retry's own.
+      ...(retryRow ? {} : { __persistedByCaller: false, __skipUserMessagePersist: true }),
       ...(state.sessionContext.responseMode !== "conversation" ? { __skipUserMessagePersist: true } : {}),
     };
     const { runApproval, runMessage, runCard, spacesAgent } = state.sessionContext;

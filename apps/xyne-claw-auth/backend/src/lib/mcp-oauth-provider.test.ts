@@ -6,6 +6,7 @@ vi.mock("../config.js", () => ({
     encryptionKey: randomBytes(32),
     spacesAppUrl: "https://dashboard.test/",
     selfUrl: "http://localhost:3003",
+    frontendUrl: "http://localhost:5174/claw/",
   },
 }));
 const db = vi.hoisted(() => ({

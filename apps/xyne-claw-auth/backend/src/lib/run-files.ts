@@ -8,6 +8,7 @@
  * Images and videos still go to claw as attachments: images become the model's image blocks,
  * and /record-skill hands a video to the sandbox.
  */
+import { MAX_OPENED_BYTES } from "./delivered-files.js";
 import { convertAttachments, type AttachmentInput, type ResolvedAttachment } from "xyne-claw-shared/attachments";
 import { withReaderCall } from "xyne-claw-shared/reader";
 
@@ -56,10 +57,31 @@ export function fileNameFor(path: string): string {
 
 // The images a model takes as an image block; any other image (SVG) is converted here.
 const MODEL_IMAGES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
-const isImageOrVideo = (a: AttachmentInput) => {
-  const mime = a.mimeType.split(";")[0]!.trim().toLowerCase();
+const isImageOrVideo = (a: { mimeType?: string | undefined }) => {
+  const mime = (a.mimeType ?? "").split(";")[0]!.trim().toLowerCase();
   return MODEL_IMAGES.has(mime) || mime.startsWith("video/");
 };
+
+/** Of one run's uploads together, as claw-auth holds them while it converts them: a full chat upload. */
+const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
+
+/** The room left for one run's uploads. Images and videos not in storage go to claw in one body (MAX_OPENED_BYTES). */
+export class UploadBudget {
+  private all = MAX_UPLOAD_BYTES;
+  private inline = MAX_OPENED_BYTES;
+
+  room(mimeType: string | undefined, stored = false): number {
+    return isImageOrVideo({ mimeType }) && !stored ? Math.min(this.all, this.inline) : this.all;
+  }
+
+  /** Counts a file in; false when there is no room for it. */
+  add(mimeType: string | undefined, bytes: number, stored = false): boolean {
+    if (bytes > this.room(mimeType, stored)) return false;
+    this.all -= bytes;
+    if (isImageOrVideo({ mimeType }) && !stored) this.inline -= bytes;
+    return true;
+  }
+}
 
 /** Each attachment with its bytes: inline `data`, or fetched by `gcsRef`; one that can't be is dropped. */
 async function resolve(attachments: AttachmentInput[], log: (m: string) => void): Promise<ResolvedAttachment[]> {
@@ -73,7 +95,7 @@ async function resolve(attachments: AttachmentInput[], log: (m: string) => void)
     const store = a.gcsRef ? await import("./run-attachment-store.js") : undefined;
     const buf = a.gcsRef && store ? await store.readRunAttachment(a.gcsRef) : null;
     if (!buf) {
-      log(`attachment ${a.fileName} could not be fetched; dropped`);
+      log(`attachment ${attachments.indexOf(a)} could not be fetched; dropped`);
       continue;
     }
     out.push({ ...a, data: buf.toString("base64") });

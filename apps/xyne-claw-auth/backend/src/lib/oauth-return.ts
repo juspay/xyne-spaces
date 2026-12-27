@@ -55,7 +55,7 @@ function isDevLoopback(origin: string): boolean {
 
 /** The default target — exactly what every callback did before `returnTo`. */
 export function defaultOAuthReturn(): string {
-  return process.env["FRONTEND_URL"] ?? "http://localhost:5174/claw/";
+  return CONFIG.frontendUrl;
 }
 
 /**

@@ -61,7 +61,7 @@ vi.mock("./store.js", () => ({
 }));
 vi.mock("xyne-claw-shared", () => ({
   isAgentInvocableBy: () => true,
-  IMMEDIATE_TASK_COMMAND_RE: /^\/(?:explainer|record-skill|design|dashboard|spec|review|learn)(?:\s|$)/i,
+  IMMEDIATE_TASK_COMMAND_RE: /^\/(?:explainer|record-skill|design|spec|review|learn)(?:\s|$)/i,
 }));
 vi.mock("./shared-number.js", () => ({ accountForSender: async (ctx: { account: unknown }) => ctx.account }));
 type Outcome = { kind: "next" } | { kind: "done"; task: string; agentSlug?: string } | { kind: "stale" };

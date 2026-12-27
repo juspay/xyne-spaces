@@ -230,7 +230,7 @@ function normalizeHeaders(source: RequestInit["headers"]): Record<string, string
 function stripSensitiveHeaders(headers: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(headers).filter(([name]) => {
     const lower = name.toLowerCase();
-    return !SENSITIVE_HEADERS.has(lower) && !lower.startsWith("x-auth-") && !lower.includes("api-key");
+    return !SENSITIVE_HEADERS.has(lower) && !/^x-(auth|claw|xyne-claw|usage)-/.test(lower) && !lower.includes("api-key");
   }));
 }
 
@@ -297,7 +297,7 @@ export async function readCapped(response: Response, maxBytes: number, url: stri
  * re-checks every resolved address, then connects to the pinned address so the
  * name cannot be re-resolved to a private target between check and connect.
  * Redirects are followed manually and re-validated per hop; sensitive headers
- * are dropped on any origin change. `maxRedirects: 0` returns the redirect
+ * are dropped on any origin change. `maxRedirects: 0` (or `redirect: "manual"`) returns the redirect
  * response instead of following it.
  */
 export async function safeFetch(
@@ -305,7 +305,7 @@ export async function safeFetch(
   init: RequestInit = {},
   opts: SafeFetchOptions = {},
 ): Promise<Response> {
-  const maxRedirects = opts.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
+  const maxRedirects = init.redirect === "manual" ? 0 : (opts.maxRedirects ?? DEFAULT_MAX_REDIRECTS);
   const maxBytes = opts.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
   // The caller's own signal sets the deadline; opts.timeoutMs (or the default, when
   // there is no signal) adds one.

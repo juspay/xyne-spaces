@@ -2031,8 +2031,7 @@ async function notifyOwnerOfCloneRequestInSpaces(args: {
   if (!agent.ownerUserId) return;
   try {
     // openDm requires the owner's own workspace. Resolve from the Spaces user
-    // row (or the claw SurfaceTenantLink fallback inside getWorkspaceIdForUser);
-    // never pin a per-user DM to the deployment-wide default workspace.
+    // row; never pin a per-user DM to the deployment-wide default workspace.
     const workspaceId = (await getWorkspaceIdForUser(agent.ownerUserId, "clone-owner-dm")) ?? "";
     if (!workspaceId) {
       log.warn(`[agents/clone] owner DM skipped for ${agent.slug}: no workspaceId for owner ${agent.ownerUserId}`);

@@ -699,7 +699,7 @@ digitalTwinRouter.get("/graph", requireUserAuth, guard({ who: ["user"] }), guard
   const graph = await memory.getMemoryGraph(DIGITAL_TWIN_BANK_ID, { tags: [userTag], limit: 2000 });
   const nodeIds = new Set<string>();
   const nodes = graph.nodes
-    .filter((n) => !n.tags || n.tags.includes(userTag))
+    .filter((n) => n.tags?.includes(userTag))
     .map((n) => {
       nodeIds.add(n.id);
       return {

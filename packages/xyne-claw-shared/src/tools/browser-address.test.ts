@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const callTool = vi.hoisted(() => vi.fn());
 vi.mock("./sandbox-pw/client.js", () => ({
-  getSandboxPwClient: async () => ({ ok: true, client: { callTool }, sessionId: "box-1" }),
+  getSandboxPwClient: async () => ({ ok: true, client: { callTool }, session: { id: "box-1", callStarted: () => () => undefined } }),
   evictSandboxPwClient: vi.fn(),
 }));
 vi.mock("./claw-auth-url.js", () => ({ clawAuthUrl: () => "http://claw-auth" }));

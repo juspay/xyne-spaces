@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 const getFileBuffer = vi.hoisted(() => vi.fn(async (path: string) => Buffer.from(path)));
 vi.mock("../services/storageService.js", () => ({ gcsService: { getFileBuffer } }));
 vi.mock("../config.js", () => ({ CONFIG: {} }));
-const { fileNameFor, runFiles, withinLimits } = await import("./run-files.js");
+const { fileNameFor, runFiles, UploadBudget, withinLimits } = await import("./run-files.js");
 
 const b64 = (s: string) => Buffer.from(s).toString("base64");
 
@@ -36,6 +36,18 @@ describe("runFiles", () => {
     expect(fileNameFor(".context/Juspay ecomm (Q3).xlsx.md")).toBe("Juspay_ecomm__Q3_.xlsx.md");
     expect(fileNameFor("../../.hidden")).toBe("hidden");
     expect(fileNameFor("")).toBe("attached");
+  });
+});
+
+describe("UploadBudget", () => {
+  const MB = 1024 * 1024;
+  it("holds images not in storage to 35 MB, and everything to 250 MB", () => {
+    const budget = new UploadBudget();
+    expect(budget.add("image/png", 40 * MB)).toBe(false);
+    expect(budget.add("image/png", 40 * MB, true)).toBe(true);
+    expect(budget.add("image/png", 35 * MB)).toBe(true);
+    expect(budget.add("application/pdf", 175 * MB)).toBe(true);
+    expect(budget.add("application/pdf", 1)).toBe(false);
   });
 });
 

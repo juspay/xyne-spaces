@@ -861,26 +861,29 @@ export function buildSetupOrchestratorScript(config: RepoSetupConfig): string {
   lines.push("  exit 0");
   lines.push("}");
 
-  lines.push("PREBAKE_DEADLINE=$(( $(date +%s) + 2700 ))");
-  lines.push("PREBAKE_START=$(date +%s)");
-  lines.push("FATAL_GRACE=90");
-  lines.push("CRASH_GRACE=480");
-  lines.push("PREBAKE_DONE=0");
-  lines.push(`while [ "$(date +%s)" -lt "$PREBAKE_DEADLINE" ]; do`);
-  lines.push("  if [ -f /tmp/prebake-done ]; then PREBAKE_DONE=1; break; fi");
-  lines.push("  WAITED=$(( $(date +%s) - PREBAKE_START ))");
-  lines.push(`  if [ "$WAITED" -gt "$FATAL_GRACE" ] && [ "$WAITED" -le "$CRASH_GRACE" ]; then`);
-  lines.push(`    FATAL=$(grep -iE 'Config validation error|must not be the published|is required' /tmp/prebake-backend-dev.log 2>/dev/null | tail -4)`);
-  lines.push(`    if [ -n "$FATAL" ]; then fail "$FATAL"; fi`);
-  lines.push("  fi");
-  lines.push(`  if [ "$WAITED" -gt "$CRASH_GRACE" ]; then`);
-  lines.push("    if ! nc -z 127.0.0.1 3001 >/dev/null 2>&1; then");
-  lines.push(`      CRASH=$(grep -iE 'Config validation error|is required|Error:|Cannot find|is not a function|EADDRINUSE' /tmp/prebake-backend-dev.log 2>/dev/null | tail -6)`);
-  lines.push(`      if [ -n "$CRASH" ]; then fail "$CRASH"; fi`);
-  lines.push("    fi");
-  lines.push("  fi");
-  lines.push("  sleep 5");
-  lines.push("done");
+  // A template without the repository on its disk prebakes nothing, so there is nothing to wait for.
+  if (!config.skipBakedCloneWait) {
+    lines.push("PREBAKE_DEADLINE=$(( $(date +%s) + 2700 ))");
+    lines.push("PREBAKE_START=$(date +%s)");
+    lines.push("FATAL_GRACE=90");
+    lines.push("CRASH_GRACE=480");
+    lines.push("PREBAKE_DONE=0");
+    lines.push(`while [ "$(date +%s)" -lt "$PREBAKE_DEADLINE" ]; do`);
+    lines.push("  if [ -f /tmp/prebake-done ]; then PREBAKE_DONE=1; break; fi");
+    lines.push("  WAITED=$(( $(date +%s) - PREBAKE_START ))");
+    lines.push(`  if [ "$WAITED" -gt "$FATAL_GRACE" ] && [ "$WAITED" -le "$CRASH_GRACE" ]; then`);
+    lines.push(`    FATAL=$(grep -iE 'Config validation error|must not be the published|is required' /tmp/prebake-backend-dev.log 2>/dev/null | tail -4)`);
+    lines.push(`    if [ -n "$FATAL" ]; then fail "$FATAL"; fi`);
+    lines.push("  fi");
+    lines.push(`  if [ "$WAITED" -gt "$CRASH_GRACE" ]; then`);
+    lines.push("    if ! nc -z 127.0.0.1 3001 >/dev/null 2>&1; then");
+    lines.push(`      CRASH=$(grep -iE 'Config validation error|is required|Error:|Cannot find|is not a function|EADDRINUSE' /tmp/prebake-backend-dev.log 2>/dev/null | tail -6)`);
+    lines.push(`      if [ -n "$CRASH" ]; then fail "$CRASH"; fi`);
+    lines.push("    fi");
+    lines.push("  fi");
+    lines.push("  sleep 5");
+    lines.push("done");
+  }
 
   let stepIndex = 0;
   for (const step of config.steps) {
@@ -1089,13 +1092,16 @@ function makeClient(context: Pick<ToolExecutionContext, "config" | "signSandboxC
   const { config, signSandboxCall } = context;
   const routerUrl = config["KATA_ROUTER_URL"];
   if (!routerUrl) throw new Error("KATA_ROUTER_URL is required");
+  // Precedence: explicit override (e.g. a UI-pinned repo's template) >
+  // agent-config KATA_TEMPLATE > the previous default. Browser/repo sandboxes
+  // come through the pin (templateOverride).
+  const template = templateOverride || config["KATA_TEMPLATE"] || "kata-workspace-template";
   return new KataClient({
     routerUrl,
     namespace: config["KATA_NAMESPACE"] || "xyne-apps",
-    // Precedence: explicit override (e.g. a UI-pinned repo's template) >
-    // agent-config KATA_TEMPLATE > the previous default. Browser/repo sandboxes
-    // come through the pin (templateOverride).
-    template: templateOverride || config["KATA_TEMPLATE"] || "kata-workspace-template",
+    template,
+    // a template without code clones no snapshot, so its sandboxes needn't be spaced
+    ...(isNoCodeTemplate(template) ? { minCreateSpacingMs: 0 } : {}),
     ...(signSandboxCall ? { signCall: signSandboxCall } : {}),
   });
 }
@@ -2522,26 +2528,33 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // (or its default). Idempotent: if the branch is already current,
       // git fetch + checkout -B is a no-op on the worktree. Failures are
       // logged but don't abort setup — the image's baked default branch
-      // is still usable.
+      // is still usable. A repo with nothing checked out yet gets the time
+      // of a clone, and the answer's note says when it isn't there after it.
       const checkoutAuxBranches = async (session: Session): Promise<string[]> => {
         const notes: string[] = [];
         if (!config.auxRepos?.length) return notes;
         for (const aux of config.auxRepos) {
           const branch = auxBranches[aux.name] ?? aux.defaultBranch;
+          let empty = false;
+          let problem = "";
           try {
             log.push(`Aux ${aux.name}: fetching ${branch}...`);
             const jobId = await session.commands.runDetached(
+              `git -C ${aux.workDir} rev-parse -q --verify HEAD >/dev/null 2>&1 || echo empty; ` +
               checkoutAgainCommand(aux.workDir, branch, branch, aux.defaultBranch),
             );
-            const deadline = Date.now() + 60_000;
+            const started = Date.now();
+            const waitMs = () => (empty ? config.cloneTimeoutMs ?? 5 * 60_000 : 60_000);
             let done = false;
-            while (Date.now() < deadline) {
+            while (Date.now() - started < waitMs()) {
               await new Promise((r) => setTimeout(r, 2_000));
               const status = await session.commands.pollJob(jobId);
+              empty = /^empty$/m.test(status.stdout ?? "");
               if (status.done) {
                 done = true;
                 if (status.exitCode !== null && status.exitCode !== 0) {
-                  log.push(`Aux ${aux.name}: WARN ${branch} checkout failed (exit ${status.exitCode}); leaving on baked default.`);
+                  if (empty) problem = `fetching ${branch} failed (exit ${status.exitCode})`;
+                  else log.push(`Aux ${aux.name}: WARN ${branch} checkout failed (exit ${status.exitCode}); leaving on baked default.`);
                 } else {
                   log.push(`Aux ${aux.name}: on ${branch}`);
                   const said = checkoutNotes(status.stdout, aux.workDir);
@@ -2551,9 +2564,16 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
                 break;
               }
             }
-            if (!done) log.push(`Aux ${aux.name}: checkout still running after 60s; continuing.`);
+            if (!done && empty) problem = `fetching ${branch} is still running after ${Math.round(waitMs() / 1000)}s`;
+            else if (!done) log.push(`Aux ${aux.name}: checkout still running after 60s; continuing.`);
           } catch (err) {
-            log.push(`Aux ${aux.name}: WARN error — ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
+            const said = redactSecrets(err instanceof Error ? err.message : String(err));
+            if (empty) problem = said;
+            else log.push(`Aux ${aux.name}: WARN error — ${said}`);
+          }
+          if (problem) {
+            log.push(`Aux ${aux.name}: WARN not in the sandbox: ${problem}.`);
+            notes.push(`Repository ${aux.name} is not in this sandbox: ${aux.workDir} has no files, because ${problem}. Call this tool again to retry, or work without it.`);
           }
         }
         return notes;
@@ -2942,7 +2962,8 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // prebake clones these alongside the primary; here we just refresh
       // them to the agent's requested branch. No-op when config has no
       // auxRepos (xyne-spaces and any other single-repo template).
-      await checkoutAuxBranches(session);
+      const auxNotes = await checkoutAuxBranches(session);
+      if (auxNotes.length > 0) lost = { note: [lost.note, ...auxNotes].filter(Boolean).join(" ") };
 
       // Author every commit as the human who triggered this run, with
       // Xyne Spaces as committer. Runs across primary + aux workdirs.
@@ -3302,7 +3323,16 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
 function isSandboxProvisioningFailure(result: string): boolean {
   if (!result.startsWith("Error")) return false;
   if (/timed out waiting for sandbox .* to reach running/i.test(result)) return true;
+  if (/timed out waiting for sandboxclaim .* to bind/i.test(result)) return true;
+  if (/making sandboxclaim .* took too long/i.test(result)) return true;
+  // kata-sdk's queue of sandboxes to start is full
+  if (/too many sandboxes are starting/i.test(result)) return true;
   return isStaleSessionError(new Error(result));
+}
+
+/** A failed result's first line. */
+function provisioningFailure(result: string): string {
+  return result.split("\n")[0]?.replace(/^Error:\s*/i, "").slice(0, 160) ?? "provisioning failed";
 }
 
 export const sandboxRepoSetup: ToolDefinition = {
@@ -3376,15 +3406,13 @@ export const sandboxRepoSetup: ToolDefinition = {
     const allowWriteInReadOnlyJob = context.meta?.["allowWriteInReadOnlyJob"] === "true";
     const profile = pinnedRepo ? repoConfigs[pinnedRepo] : undefined;
     if (profile && !profile.repoUrl && context.meta?.["forceReadOnlySandbox"] !== "true") {
-      try {
-        // the pinned repo name is the profile key the signed list is asked for
-        return await makeRepoSetupTool(profile, pinnedRepo!).execute(
-          sessionDurationMs ? { sessionDurationMs } : {},
-          context,
-        );
-      } catch (err) {
-        return sandboxErr(err);
-      }
+      // the pinned repo name is the profile key the signed list is asked for
+      const result = await makeRepoSetupTool(profile, pinnedRepo!)
+        .execute(sessionDurationMs ? { sessionDurationMs } : {}, context)
+        .catch(sandboxErr);
+      // no room for it now: the run is deferred, as for a repository's sandbox below
+      if (isSandboxProvisioningFailure(result) && isSandboxUnavailableDeferEnabled()) return formatSandboxUnavailable(provisioningFailure(result));
+      return result;
     }
     const forcedReadOnly =
       (isReadOnlyJob(context.meta?.["eventType"], context.meta?.["conversationId"]) && !allowWriteInReadOnlyJob) ||
@@ -3468,7 +3496,7 @@ export const sandboxRepoSetup: ToolDefinition = {
     // write/run/build against it. Only genuine provisioning failures trigger this
     // — bad-branch / repo-not-found errors pass through unchanged.
     if (isSandboxProvisioningFailure(result)) {
-      const firstLine = result.split("\n")[0]?.replace(/^Error:\s*/i, "").slice(0, 160) ?? "provisioning failed";
+      const firstLine = provisioningFailure(result);
       // Flag-gated (SANDBOX_UNAVAILABLE_DEFER, default ON; =false restores the
       // old behaviour): instead of silently
       // substituting a read-only session — which lets a write-needing agent
