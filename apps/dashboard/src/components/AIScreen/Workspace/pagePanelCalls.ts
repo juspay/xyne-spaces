@@ -1,5 +1,6 @@
 import { CLAW_API_BASE, ClawApiError, clawApiRequest } from '../../../services/claw/clawRequest';
 import { xyneAIStreamManager } from '../../../services/XyneAI/XyneAIStreamManager';
+import { dropPageActionRequests } from './pageActionGrants';
 import {
   executePageTool,
   hasWorkspacePages,
@@ -203,6 +204,7 @@ export function startPagePanelCalls(): () => void {
   let streamUnsupportedUntil = 0;
   let pausedUntil = 0;
   let retryTimer: number | undefined;
+  let streaming: string[] = [];
 
   const serve = async (
     runIds: readonly string[],
@@ -221,7 +223,10 @@ export function startPagePanelCalls(): () => void {
 
   const refresh = (): void => {
     if (stopped) return;
-    const runs = Date.now() >= pausedUntil ? streamingRunIds().join(',') : '';
+    const before = streaming;
+    streaming = streamingRunIds();
+    before.filter(runId => !streaming.includes(runId)).forEach(dropPageActionRequests);
+    const runs = Date.now() >= pausedUntil ? streaming.join(',') : '';
     const panel = hasWorkspacePages();
     const key = runs && `${runs}|${panel ? 1 : 0}`;
     if (serving?.key === key) return;

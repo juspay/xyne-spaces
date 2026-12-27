@@ -34,6 +34,12 @@ export function subscribeToPageActionRequests(listener: () => void): () => void 
   return () => listeners.delete(listener);
 }
 
+/** `runId` ended: an answer to what it asked would do nothing. */
+export function dropPageActionRequests(runId: string): void {
+  const left = asking.filter(request => !request.key.startsWith(`${runId}|`));
+  if (left.length < asking.length) setAsking(left);
+}
+
 export function answerPageAction(key: string, allow: boolean): void {
   answers.set(key, allow ? 'allowed' : 'declined');
   drop(key);
