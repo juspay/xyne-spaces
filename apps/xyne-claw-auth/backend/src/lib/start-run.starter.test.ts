@@ -33,6 +33,8 @@ describe("the run starts that say the person started the run", () => {
     const marked = [...all].filter(([, calls]) => calls.includes(true)).map(([where]) => where).sort();
     expect(marked).toEqual([
       "lib/chat-run-record.ts beginChatRun",
+      "queue/provider-retry-worker.ts rerun",
+      "routes/approval-retry.ts",
       "routes/webhook.ts handleWebhook",
       "routes/webhook.ts redispatchQueuedMessage",
       "routes/webhook.ts redispatchStoredQueuedMessage",

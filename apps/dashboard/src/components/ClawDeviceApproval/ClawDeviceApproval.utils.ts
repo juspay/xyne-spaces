@@ -1,8 +1,15 @@
 import { PASSKEY_SETUP_FAILURES } from '../../../../../packages/xyne-claw-shared/browser/device';
+import { NotStarted } from '../../services/claw/clawAgentApproval';
 import { isDesktopApp, type PasskeyFailure } from '../../services/claw/clawDevice';
 
 /** What is being approved, in words. */
 export const THIS = isDesktopApp() ? 'app' : 'browser';
+
+/** What to say when it is approved and what comes after failed. */
+export const afterApprovalText = (err: unknown): string =>
+  err instanceof NotStarted
+    ? err.message
+    : `This ${THIS} is approved, but the last step didn't finish. Try again.`;
 
 const setup = (reason: keyof typeof PASSKEY_SETUP_FAILURES): { text: string; canRetry: true } => ({
   text: PASSKEY_SETUP_FAILURES[reason],

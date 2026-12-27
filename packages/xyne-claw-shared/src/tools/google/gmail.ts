@@ -208,7 +208,7 @@ export async function searchEmails(
 
     idx++;
     results.push(
-      `${inlineCitationToken(idx)} [${msg.id}] ${date}${flagTag ? ` ${flagTag}` : ""}\n  From: ${quotedLine(from)}\n  To: ${quotedLine(to)}\n  Subject: ${quotedLine(subject)}\n  ${quotedLine(snippet ?? "")}`,
+      `${inlineCitationToken(idx)} [${msg.id}] ${quotedLine(date)}${flagTag ? ` ${flagTag}` : ""}\n  From: ${quotedLine(from)}\n  To: ${quotedLine(to)}\n  Subject: ${quotedLine(subject)}\n  ${quotedLine(snippet ?? "")}`,
     );
     const c = externalCitation({ app: "gmail", url: gmailUrl(msg.id), chunkIndex: idx, label: `Gmail: ${subject}` });
     if (c) citations.push(c);

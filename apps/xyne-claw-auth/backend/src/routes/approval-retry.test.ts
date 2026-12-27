@@ -9,12 +9,13 @@ const m = vi.hoisted(() => ({
   publishQueueNotice: vi.fn(async () => {}),
   runSignedCommand: vi.fn(async () => {}),
   drainNextQueued: vi.fn(async () => {}),
+  setSession: vi.fn(async () => {}),
   toResolvedAgent: vi.fn(),
 }));
 vi.mock("../lib/approval-retry.js", () => ({ RUN_APPROVAL_REQUIRED: "approval-required", takeApprovalRetry: m.takeApprovalRetry, returnApprovalRetry: m.returnApprovalRetry }));
 vi.mock("../queue/provider-retry-worker.js", () => ({ rerun: m.rerun }));
 vi.mock("../middleware/require-auth.js", () => ({ verifiedUser: () => ({ via: "session" }) }));
-vi.mock("../lib/session-context.js", () => ({ setSession: async () => {} }));
+vi.mock("../lib/session-context.js", () => ({ setSession: m.setSession }));
 vi.mock("../acl/guard.js", () => ({ guard: () => (_req: unknown, _res: unknown, next: () => void) => next() }));
 vi.mock("../acl/principal.js", () => ({ principalOf: () => ({ ids: ["u1"] }) }));
 vi.mock("../lib/data-plane.js", () => ({ signedCommand: (s: string) => (JSON.parse(Buffer.from(s.split(".")[1]!, "base64url").toString()) as { command?: string }).command }));
@@ -69,7 +70,7 @@ describe("POST /approval-retry", () => {
     expect((await approve("/stop")).status).toBe(403);
     expect(m.returnApprovalRetry).toHaveBeenCalledTimes(2);
     m.runSignedCommand.mockRejectedValueOnce(new CommandUsed());
-    expect((await approve("/stop")).status).toBe(200);
+    expect(await approve("/stop")).toEqual({ status: 409, body: { success: false, error: "command-used" } });
     expect(m.returnApprovalRetry).toHaveBeenCalledTimes(2);
   });
 
@@ -80,6 +81,26 @@ describe("POST /approval-retry", () => {
     expect((await approve()).status).toBe(503);
     expect(m.drainNextQueued).toHaveBeenCalledWith("conv", "helper", "slot");
     expect(m.returnApprovalRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts the run in its own sender's context, as their own message", async () => {
+    const context = { senderId: "u1", senderSpacesUserId: "s-u1", task: "Reply to message msg" };
+    const own = { retry: { ...kept.retry, startedByPerson: true }, context };
+    m.takeApprovalRetry.mockResolvedValueOnce(own);
+    await approve();
+    expect(m.rerun).toHaveBeenCalledWith(own.retry, expect.any(String));
+    expect(m.setSession).toHaveBeenCalledWith("s1", expect.objectContaining({ ...context, runMessage: "msg" }));
+    m.takeApprovalRetry.mockResolvedValueOnce(own);
+    m.claimOrQueue.mockResolvedValueOnce({ kind: "queued", accepted: true, interrupted: false, enq: {} });
+    await approve();
+    expect(m.claimOrQueue).toHaveBeenLastCalledWith(expect.objectContaining({ message: expect.objectContaining({ spacesUserId: "s-u1", startedByPerson: true }) }));
+  });
+
+  it("starts nothing for anyone but the sender", async () => {
+    m.takeApprovalRetry.mockResolvedValueOnce(undefined);
+    expect((await approve()).status).toBe(404);
+    expect(m.claimOrQueue).not.toHaveBeenCalled();
+    expect(m.rerun).not.toHaveBeenCalled();
   });
 
   it("queues the message behind a run that is going on, /queue without interrupting it", async () => {

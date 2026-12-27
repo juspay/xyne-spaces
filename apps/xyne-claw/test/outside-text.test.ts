@@ -32,15 +32,15 @@ describe("marks around text from outside", () => {
 
 describe("which results hold text from outside", () => {
   const tools = new Map(getAllCustomTools().map((t) => [t.slug, t]));
-  const part = (slug: string) => outsidePart(tools.get(slug)!);
+  const part = (slug: string) => outsidePart({ ...tools.get(slug)!, name: slug });
 
   it("web, mail, file, page, sandbox and other agents' results do", () => {
-    for (const slug of ["web-search", "google-gmail-read", "google-drive-read", "microsoft-outlook-read", "microsoft-teams-messages", "query-codebase", "open-url", "page-read", "app-snapshot", "sandbox-run", "sandbox-read-file", "sandbox-pw-snapshot", "container-run", "load-cli-session"])
+    for (const slug of ["web-search", "google-gmail-read", "google-drive-read", "microsoft-outlook-read", "microsoft-teams-messages", "query-codebase", "open-url", "page-read", "app-snapshot", "sandbox-run", "sandbox-read-file", "sandbox-pw-snapshot", "container-run", "load-cli-session", "read-app-file"])
       expect([slug, part(slug)]).toEqual([slug, "whole"]);
   });
 
   it("the runtime's own words don't", () => {
-    for (const slug of ["ask-user-question", "todo-write", "schedule-task", "send-attachment", "update-plan", "create-agent", "post-chart", "visualize"])
+    for (const slug of ["ask-user-question", "todo-write", "schedule-task", "send-attachment", "update-plan", "create-agent", "post-chart", "visualize", "create-app", "publish-app"])
       expect([slug, part(slug)]).toEqual([slug, "none"]);
     expect(outsidePart({})).toBe("none");
   });

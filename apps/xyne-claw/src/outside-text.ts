@@ -53,13 +53,16 @@ const OWN_RESULT_SOURCES: ReadonlySet<string> = new Set([
   "custom:workspace-plan",
 ]);
 
+/** Of the sources that aren't: tools that only say what they made. */
+const OWN_RESULT_TOOLS: ReadonlySet<string> = new Set(["create-app", "publish-app"]);
+
 /**
  * What of a tool's result is from outside. An MCP tool's and a saved result's text is a reference,
  * and what the runtime adds around it is plain ("refs"); any other shared tool returns one text
  * ("whole"). The runtime's own tools (no source: subagents, skills, submit and task tools) return
  * our words ("none").
  */
-export function outsidePart(tool: { mcpToolName?: string; source?: string }): "refs" | "whole" | "none" {
+export function outsidePart(tool: { name?: string; mcpToolName?: string; source?: string }): "refs" | "whole" | "none" {
   if (tool.mcpToolName || tool.source === SAVED_RESULT_SOURCE) return "refs";
-  return tool.source && !OWN_RESULT_SOURCES.has(tool.source) ? "whole" : "none";
+  return tool.source && !OWN_RESULT_SOURCES.has(tool.source) && !OWN_RESULT_TOOLS.has(tool.name ?? "") ? "whole" : "none";
 }

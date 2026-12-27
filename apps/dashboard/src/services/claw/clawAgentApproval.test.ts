@@ -10,11 +10,15 @@ vi.mock('../../../../../packages/xyne-claw-shared/browser/device', () => ({
   currentDevice: vi.fn(),
   messageRunSignature,
 }));
-vi.mock('./clawRequest', () => ({ clawRequest }));
+vi.mock('./clawRequest', () => ({
+  clawRequest,
+  ClawApiError: class extends Error {},
+}));
 vi.mock('../../zero/queries', () => ({ queries: { messagesByIds: (args: unknown) => args } }));
 vi.mock('../../utils/logger', () => ({ logger: {}, Event: {} }));
 
-import { commandIn, startAfterApproval } from './clawAgentApproval';
+import { commandIn, NotStarted, startAfterApproval } from './clawAgentApproval';
+import { ClawApiError } from './clawRequest';
 
 const AT = '<span data-mention="" data-user-id="bot">@Agent</span>';
 const GROUP = '<span data-mention="" data-mention-type="group">@team</span>';
@@ -68,13 +72,26 @@ describe('startAfterApproval', () => {
     expect(clawRequest).toHaveBeenCalledTimes(1);
   });
 
+  it('says in words why claw-auth did not start it, and passes other failures on', async () => {
+    clawRequest.mockRejectedValueOnce(
+      new (ClawApiError as unknown as new (m: string) => Error)('command-used'),
+    );
+    await expect(startAfterApproval(zeroWith(mine), request)).rejects.toEqual(
+      new NotStarted('This command was already used. Send it again.'),
+    );
+    clawRequest.mockRejectedValueOnce(new Error('offline'));
+    await expect(startAfterApproval(zeroWith(mine), request)).rejects.toThrow('offline');
+  });
+
   it("signs nothing but the person's own message in this conversation, once it can be read", async () => {
     for (const message of [
       undefined,
       { ...mine, conversationId: 'other' },
       { ...mine, senderId: 'someone' },
     ]) {
-      await expect(startAfterApproval(zeroWith(message), request)).rejects.toThrow('no longer there');
+      await expect(startAfterApproval(zeroWith(message), request)).rejects.toThrow(
+        'no longer there',
+      );
     }
     expect(messageRunSignature).not.toHaveBeenCalled();
   });

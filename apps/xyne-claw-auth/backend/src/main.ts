@@ -28,7 +28,7 @@ encryptionKeys();
 // Canvas hits in Vespa search carry chunks sealed to each canvas's key; open them here (Spaces tools, evals).
 setCanvasChunkOpener((res, workspaceId) => openCanvasChunks(res, workspaceId));
 // Run files are read one at a time here; the runtime and the MCP service read two.
-setUpReader({ filesAtOnce: 1 });
+setUpReader({ filesAtOnce: 1, fileWaitMs: 55_000 });
 
 const app = express();
 // How many reverse proxies sit in front of this process. Without it Express

@@ -65,6 +65,8 @@ const KILL_GRACE_MS = 5_000;
 export interface ReaderSetup {
   /** How many files are read at once here. */
   filesAtOnce?: number;
+  /** How long a file waits for its place: longer than one read, where few are read at once. */
+  fileWaitMs?: number;
   /** The command that starts a reader in a sandbox, which writes `{"child-pid": n}` to fd 3 (bwrap --info-fd). */
   sandbox?: (command: string, args: string[]) => { command: string; args: string[] };
   /** No reader can start here: every file and page is refused, never read in this process or without its sandbox. */
@@ -79,7 +81,7 @@ const pages = new Places({ what: "pages", atOnce: 2, waitMs: 40_000, maxWaiting:
 
 export function setUpReader(next: ReaderSetup): void {
   setup = next;
-  files = new Places({ what: "files", atOnce: next.filesAtOnce ?? 2, waitMs: 30_000 });
+  files = new Places({ what: "files", atOnce: next.filesAtOnce ?? 2, waitMs: next.fileWaitMs ?? 30_000 });
 }
 
 /** A place for one file, for a reader started in another process (the MCP service's servers). */

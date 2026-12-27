@@ -1,7 +1,7 @@
 import type { ToolExecutionContext } from "./types.js";
 import { checkWebEgress, type WebEgressFinding } from "./web-egress-guard.js";
 
-const LOCAL_HOST = /^(?:localhost|.+\.localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
+const LOCAL_HOST = /^(?:localhost|.+\.localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\])$/;
 
 /** Sign-in and dashboard links run to a few thousand characters; Jev reads the whole address. */
 const MAX_ADDRESS_CHARS = 16_000;
@@ -15,6 +15,17 @@ const MICROSOFT_SIGN_IN = new Set([
   "https://login.live.com",
 ]);
 const GOOGLE_SIGN_IN = "https://accounts.google.com";
+/** Google's own pages that take the account to open them with (`authuser`). */
+const GOOGLE_APPS = new Set(["accounts", "calendar", "docs", "drive", "mail", "meet"].map((app) => `https://${app}.google.com`));
+/** Ids with an "@" in them, on the pages of the service that made them: Teams conversations and Google's shared calendars. */
+const TEAMS_ID = /(19(?::|%3A)[\w-]+)(?:@|%40)(thread\.(?:tacv2|v2|skype))(?![\w.-])/gi;
+const GOOGLE_CALENDAR_ID = /([\w.#%-]+)(?:@|%40)(group(?:\.v)?\.calendar\.google\.com)(?![\w.-])/gi;
+const SERVICE_IDS = new Map([
+  ["https://teams.microsoft.com", TEAMS_ID],
+  ["https://teams.cloud.microsoft", TEAMS_ID],
+  ["https://teams.live.com", TEAMS_ID],
+  ["https://calendar.google.com", GOOGLE_CALENDAR_ID],
+]);
 
 const MAIL_ADDRESS = /^([a-z0-9._+-]{1,64})@((?:[a-z0-9-]+\.)+[a-z]{2,})$/i;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -23,24 +34,31 @@ const GOOGLE_CLIENT_ID = /^\d{1,12}(-[a-z0-9_]+\.apps\.googleusercontent\.com)$/
 /** What the patterns read of a sign-in parameter, or null when they read it as it is. */
 function signInValue(parsed: URL, name: string, value: string): string | null {
   // The two sides of the "@" are still read, each by itself.
-  if (name === "login_hint" && parsed.protocol === "https:") return value.match(MAIL_ADDRESS)?.slice(1).join(" ") ?? null;
+  if ((name === "login_hint" && parsed.protocol === "https:") || (name === "authuser" && GOOGLE_APPS.has(parsed.origin))) return value.match(MAIL_ADDRESS)?.slice(1).join(" ") ?? null;
   if (name === "sessionid" && MICROSOFT_SIGN_IN.has(parsed.origin)) return UUID.test(value) ? "" : null;
   // The project number in front can pass for an identity number.
   if (name === "client_id" && parsed.origin === GOOGLE_SIGN_IN) return value.match(GOOGLE_CLIENT_ID)?.[1] ?? null;
   return null;
 }
 
-/** The address as the patterns read it: without what sign-in pages are given in a parameter of theirs, named once. */
-function withoutSignInValues(parsed: URL): URL {
+/**
+ * The address as the patterns read it: without what sign-in pages are given in a parameter of
+ * theirs, named once; a service's own ids in two parts; a "+" between words of the query as the
+ * space it is, and an id's leading zeros in the path left out, as neither starts a phone number.
+ */
+function asPatternsRead(parsed: URL): URL {
   const names = [...parsed.searchParams.keys()].map((name) => name.toLowerCase());
   const query = parsed.search.slice(1).split("&").map((pair) => {
     const [[name, value] = ["", ""]] = [...new URLSearchParams(pair)];
     if (names.filter((n) => n === name.toLowerCase()).length !== 1) return pair;
     const read = signInValue(parsed, name, value);
-    return read === null ? pair : `${name}=${encodeURIComponent(read)}`;
+    return read === null ? pair.replace(/(?<=[^=+])\+/g, "%20") : `${name}=${encodeURIComponent(read)}`;
   });
+  const ids = SERVICE_IDS.get(parsed.origin);
+  const inTwo = (text: string) => (ids ? text.replace(ids, "$1%20$2") : text);
   const url = new URL(parsed);
-  url.search = query.join("&");
+  url.pathname = inTwo(parsed.pathname.replace(/(?<=\/)00+(?=\d+(?:\/|$))/g, ""));
+  url.search = inTwo(query.join("&"));
   return url;
 }
 
@@ -51,11 +69,16 @@ const SECRETS: Record<string, string> = {
   "credential parameter": "a password, key or token in one of its parameters",
 };
 
-/** A link with a secret is one for the person to open: the message says why, never what the secret is. */
-function secretRefusal({ category, rule }: WebEgressFinding): string | null {
-  if (category !== "a secret") return null;
+const THEY_CAN_OPEN_IT = "Tell the user why it was not opened, and that they can open the link themselves";
+
+/** The person may still open the link: the message says why it wasn't, never what was found in it. */
+function linkRefusal({ category, rule }: WebEgressFinding): string {
+  if (category !== "a secret") {
+    return `Blocked: this link appears to contain ${category} (${rule}), which is not sent to an external site from here. ` +
+      `Do not retry it encoded, split or reworded. ${THEY_CAN_OPEN_IT} if they trust it.`;
+  }
   return `Blocked: this link carries ${SECRETS[rule] ?? "what looks like a password, key or token"}. Whoever has the link can use it, so it is not opened from here. ` +
-    "Do not retry it encoded, split or reworded. Tell the user why it was not opened, and that they can open the link themselves.";
+    `Do not retry it encoded, split or reworded. ${THEY_CAN_OPEN_IT}.`;
 }
 
 /**
@@ -67,16 +90,19 @@ function secretRefusal({ category, rule }: WebEgressFinding): string | null {
  */
 export async function refusedAddress(address: unknown, context: ToolExecutionContext | undefined): Promise<string | null> {
   const parsed = typeof address === "string" ? URL.parse(address) : null;
-  if (!parsed || !/^https?:$/.test(parsed.protocol)) return "Error: url must be an absolute http(s) URL (starting with http:// or https://).";
+  // What is said below holds nothing of a page.
+  const said = (why: string) => (context?.ownReply?.(), why);
+  if (!parsed || !/^https?:$/.test(parsed.protocol)) return said("Error: url must be an absolute http(s) URL (starting with http:// or https://).");
   if (LOCAL_HOST.test(parsed.hostname)) return null;
+  if (parsed.href.length > MAX_ADDRESS_CHARS) return said(`Error: the link is ${parsed.href.length} characters long (limit ${MAX_ADDRESS_CHARS}). ${THEY_CAN_OPEN_IT} if they trust it.`);
   const refusal = await checkWebEgress({
     kind: "url",
     texts: [parsed.href],
     parsed,
     judge: context?.judgeWebEgressInRun,
     maxUrlChars: MAX_ADDRESS_CHARS,
-    patternsRead: withoutSignInValues(parsed),
-    refusal: secretRefusal,
+    patternsRead: asPatternsRead(parsed),
+    refusal: linkRefusal,
   });
-  return refusal && `Error: ${refusal}`;
+  return refusal && said(`Error: ${refusal}`);
 }

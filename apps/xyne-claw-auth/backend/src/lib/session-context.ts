@@ -433,7 +433,8 @@ export async function getSessionByConv(
  *   2. the durable run-recovery row   — survives a claw-auth restart
  *   3. the (conversationId, agentSlug) index — survives a claw refire that
  *      minted a brand-new sessionId claw-auth never registered (goal turns,
- *      chain hops, run-recovery, scheduled re-triggers)
+ *      chain hops, run-recovery, scheduled re-triggers). It is the conversation's
+ *      latest run's, so it counts only when that run is the same person's.
  * On a conv-index hit we backfill the sessionId index so subsequent callbacks
  * for the same run resolve via the fast path.
  */
@@ -447,7 +448,12 @@ export async function resolveSessionContext(
   if (!ctx && sessionId) ctx = await getRecoveryContextForSession(sessionId);
   if (!ctx && conversationId && agentSlug) {
     ctx = await getSessionByConv(conversationId, agentSlug, twinUserScopeId ?? undefined);
-    if (ctx && sessionId) await setSession(sessionId, ctx);
+    if (ctx && sessionId) {
+      const run = await prisma.agentRun.findUnique({ where: { sessionId }, select: { userId: true } });
+      const owner = ctx.targetUserId ?? (ctx.responseMode === "approval" ? ctx.mentionedUserId : ctx.senderId);
+      if (run && run.userId !== owner) return null;
+      await setSession(sessionId, ctx);
+    }
   }
   return ctx;
 }

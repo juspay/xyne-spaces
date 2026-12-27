@@ -358,8 +358,10 @@ export function loadCustomTools(
       async execute(_toolCallId: string, params: unknown) {
         // Pass the framework-assigned tool call ID into the context
         // so child tools (like research agent) can nest their invocations under this parent
+        let ownText = false;
         const toolContext: ToolExecutionContext = {
           ...context,
+          ownReply: () => void (ownText = true),
           toolCallId: _toolCallId,
         };
         // Write tools require user approval — don't execute, produce pendingAction
@@ -609,7 +611,7 @@ export function loadCustomTools(
 
         return {
           content: [{ type: "text" as const, text: result }],
-          details: {},
+          details: ownText ? { ownText } : {},
         };
       },
     };

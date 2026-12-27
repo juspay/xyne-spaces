@@ -27,6 +27,7 @@
  * legacy flat `fetchUserMessages` path for rollback or comparison.
  */
 
+import { stripTags } from "xyne-claw-shared/text-clean";
 import { userMemoryText, type UserMemoryChannelType, type UserMemoryRecord, type UserMemoryTextPart, type UserMemoryThreadContext } from "xyne-claw-shared";
 import { errMsg } from "../lib/errors.js";
 import { resolveAuthForUser } from "./userMemoryFetcher.js";
@@ -271,7 +272,7 @@ function cleanContent(raw: string | undefined | null, nameOf: (id: string) => st
   let s = raw;
   s = s.replace(/<userid:([a-zA-Z0-9_-]+)>/g, (_m, id: string) => `@${nameOf(id)}`);
   s = s.replace(/<@([a-zA-Z0-9_-]+)>/g, (_m, id: string) => `@${nameOf(id)}`);
-  s = s.replace(/<[^>]+>/g, " "); // strip HTML (incl. mention spans; inner @Name text is kept)
+  s = stripTags(s, " "); // strip HTML (incl. mention spans; inner @Name text is kept)
   s = s
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")

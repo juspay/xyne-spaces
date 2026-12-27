@@ -1092,13 +1092,38 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       error: errMsg(err),
     });
   }
+  const startedByPerson = isSendersMessage(event);
   // The agent's reply that asks the sender to approve this message; its button starts it.
   const askApproval = (message: string) =>
     postRunRefusal({
       refusal: RUN_APPROVAL_REQUIRED,
       agent: { slug: agent.slug, spacesAppId: agent.spacesAppId, bot: agent.bot },
-      retry: { userId: clawSenderId, task: userText, agentSlug: agent.slug, orgId: agent.orgId, conversationId: payload.conversationId, channelId: payload.channelId, eventType, workspaceId: spacesEventWorkspaceId, message },
+      retry: { userId: clawSenderId, task: userText, agentSlug: agent.slug, orgId: agent.orgId, conversationId: payload.conversationId, channelId: payload.channelId, eventType, workspaceId: spacesEventWorkspaceId, message, startedByPerson },
       spacesUserId: payload.userId,
+      context: {
+        mentionedUserId: agent.spacesAppUserId,
+        senderSpacesUserId: spacesSenderId,
+        targetUserId: clawSenderId,
+        senderId: clawSenderId,
+        senderName: payload.senderName ?? spacesSenderId,
+        channelId: payload.channelId,
+        channelName: payload.channelName ?? payload.channelId,
+        conversationId: payload.conversationId,
+        sourceMessageId: message,
+        task: userText,
+        agentId: agent.id,
+        agentOrgId: agent.orgId,
+        agentSlug: agent.slug,
+        agentName: agent.name,
+        responseMode: "conversation",
+        bot: agent.bot,
+        spacesAppId: agent.spacesAppId,
+        spacesAppUserId: agent.spacesAppUserId,
+        traceId,
+        rootAgentSlug: agent.slug,
+        triggerSource: "spaces",
+        ...(spacesEventWorkspaceId ? { workspaceId: spacesEventWorkspaceId } : {}),
+      },
     });
   if (command && clawRunApproval && payload.messageId && isControlCommand(command)) {
     const place = { conversationId: payload.conversationId, channelId: payload.channelId, userId: clawSenderId };
@@ -1111,8 +1136,8 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     return;
   }
   // Unsigned, the message can't start a run, nor say whether it is a command: with a run going on,
-  // its sender is asked at once and the run goes on.
-  if (!clawRunApproval && payload.messageId && eventType !== "USER_MENTIONED" && (await isSlotBusy(payload.conversationId, agent.slug))) {
+  // its sender is asked at once and the run goes on. An email auto-draft has no sender to ask.
+  if (!clawRunApproval && payload.messageId && startedByPerson && (await isSlotBusy(payload.conversationId, agent.slug))) {
     await askApproval(payload.messageId);
     return;
   }
@@ -1152,8 +1177,6 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         payload.workspaceId,
       ).catch(() => undefined) ?? allMentionedIds[0]!)
     : clawSenderId;
-
-  const startedByPerson = isSendersMessage(event);
 
   const runAgentSlug = agent.slug;
   if (runAsTwin) {
@@ -1795,6 +1818,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
           // What the sender's browser signs at the card (`message`): this message.
           ...(payload.messageId ? { message: payload.messageId } : {}),
           ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
+          startedByPerson,
         },
         spacesUserId: payload.userId,
         context: sessionContext,
@@ -2047,8 +2071,8 @@ async function postRunRefusal(a: {
   retry: ApprovalRetry;
   /** The sender's raw Spaces id: the button is theirs. */
   spacesUserId: string;
-  /** Where the run's answer goes; none for a control command. */
-  context?: SessionContext;
+  /** Where the run's answer goes, and whose it is. */
+  context: SessionContext;
 }): Promise<void> {
   const { refusal, agent, retry } = a;
   const approval = refusal === RUN_APPROVAL_REQUIRED;
@@ -2238,6 +2262,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
           eventType: msg.eventType,
           message: msg.runMessage ?? msg.eventId,
           ...(workspaceId ? { workspaceId } : {}),
+          ...(msg.startedByPerson ? { startedByPerson: true } : {}),
         },
         spacesUserId: msg.spacesUserId,
         context: queuedContext,
@@ -3646,6 +3671,9 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         ...(ctx.runMessage && ctx.senderSpacesUserId ? { spacesUserId: ctx.senderSpacesUserId } : {}),
         ...(ctx.resultForwardUrl ? { resultForwardUrl: ctx.resultForwardUrl } : {}),
         ...(ctx.resolveMentions ? { resolveMentions: ctx.resolveMentions } : {}),
+        startedByPerson: await agentRunRepository.startedByPerson(sessionId, ctx.senderId).catch(() => false),
+        // Its first dispatch kept the user's message.
+        alreadyPersisted: true,
         ts: Date.now(),
       };
       const enq = await enqueueMessage(queuedMsg);

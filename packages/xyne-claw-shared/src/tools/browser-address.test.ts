@@ -71,14 +71,16 @@ describe.each([pageNavigate, openUrl, SANDBOX_PW_TOOLS.find((t) => t.slug === "s
     nothingOpened();
   });
 
-  it("doesn't open one Jev refuses", async () => {
+  it("doesn't open one Jev refuses, and says so in our own words", async () => {
     judge.mockResolvedValue([{ category: "PII", rule: "jev:pii" }]);
-    expect(await open("https://example.com/a-persons-salary")).toMatch(/^Error: Blocked: .*PII/);
+    const ownReply = vi.fn();
+    expect(await tool.execute({ url: "https://example.com/a-persons-salary" }, { ...(context as object), ownReply } as never)).toMatch(/^Error: Blocked: .*PII.*they can open the link themselves/);
+    expect(ownReply).toHaveBeenCalled();
     expect(judge).toHaveBeenCalledWith(["https://example.com/a-persons-salary"], "url", expect.any(Number));
     nothingOpened();
   });
 
-  it.each(["http://localhost:5173", "http://app.localhost:3001", "http://127.0.0.1:3001", "http://[::1]:3000"])("opens %s with any query, unasked", async (origin) => {
+  it.each(["http://localhost:5173", "http://app.localhost:3001", "http://127.0.0.1:3001", "http://[::1]:3000", "http://0.0.0.0:3000"])("opens %s with any query, unasked", async (origin) => {
     expect(await open(`${origin}/login?${"a=b&".repeat(40)}`)).toContain("opened");
     expect(judge).not.toHaveBeenCalled();
   });
@@ -91,6 +93,36 @@ describe.each([pageNavigate, openUrl, SANDBOX_PW_TOOLS.find((t) => t.slug === "s
   it.each([undefined, ["https://example.com"], "Open link", "file:///tmp/a"])("doesn't open %j", async (url) => {
     expect(await open(url)).toMatch(/^Error: /);
     nothingOpened();
+  });
+});
+
+describe("numbers and ids that only look like a person's", () => {
+  const open = (url: string) => pageNavigate.execute({ url }, context);
+
+  it.each([
+    "https://www.google.com/search?q=release+20240512",
+    "https://github.com/org/repo/issues?q=is%3Aissue+1234567",
+    "https://app.example.com/orders/0012345678",
+    "https://teams.microsoft.com/l/channel/19%3Aabcdef0123%40thread.tacv2/General?groupId=5d3f",
+    "https://calendar.google.com/calendar/embed?src=en.indian%23holiday%40group.v.calendar.google.com&ctz=Asia%2FKolkata",
+    "https://mail.google.com/mail/u/?authuser=someone@example.org",
+  ])("opens %s", async (url) => {
+    expect(await open(url)).toContain("opened");
+    expect(callTool).toHaveBeenCalledWith({ name: "browser_navigate", arguments: { url } });
+  });
+
+  it.each([
+    "https://example.com/?to=%2B919876543210",
+    "https://example.com/?to=+919876543210",
+    "https://example.com/?q=call+9876543210",
+    "https://example.com/l/19%3Aabcdef0123%40thread.tacv2",
+    "https://teams.microsoft.com/l/chat/0/0?users=someone%40example.org",
+    "https://teams.microsoft.com/l/19%3Aabc%40thread.tacv2.example.org",
+    "https://calendar.google.com/calendar/embed?src=someone%40example.org",
+    "https://example.com/?authuser=someone@example.org",
+  ])("doesn't open %s", async (url) => {
+    expect(await open(url)).toMatch(/^Error: Blocked: .*PII/);
+    expect(callTool).not.toHaveBeenCalled();
   });
 });
 

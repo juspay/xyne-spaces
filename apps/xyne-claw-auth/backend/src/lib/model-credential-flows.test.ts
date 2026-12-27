@@ -8,14 +8,14 @@ vi.mock("./data-plane.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./data-plane.js")>()),
   copyCredential: plane.copy,
 }));
-vi.mock("../repositories/index.js", () => ({ sharedProviderCredentialRepository: { findById: rows.find } }));
-vi.mock("./model-credential-rows.js", () => ({ writeSealed: rows.write, snapshotKey: vi.fn(), restoreKey: vi.fn() }));
+vi.mock("../repositories/index.js", () => ({ sharedProviderCredentialRepository: { findById: rows.find, replaceKey: rows.write } }));
+vi.mock("./model-credential-rows.js", () => ({ snapshotKey: vi.fn(), restoreKey: vi.fn() }));
 
 const { copyToShared } = await import("./model-credential-flows.js");
 
 const actor = { orgId: "org-1", userId: "u1" };
 const from = { org: "org-1", user: "agent", agent: "agent-5", path: "creds/agent/claude" };
-const row = { id: "sh-1", orgId: "org-1", ownerUserId: "u1" };
+const row = { id: "sh-1", orgId: "org-1", ownerUserId: "u1", provider: "claude" };
 const approval = { challenge: "Y2g", assertion: { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" } };
 const share = { status: "approve", sharedId: "sh-1", share: { from: "creds/agent/claude", fromAgent: "agent-5", to: "creds/shared/sh-1" } };
 
@@ -42,11 +42,30 @@ describe("copyToShared", () => {
     expect(await copyToShared({ actor, from, sharedId: "sh-1", approval, create: async () => row })).toEqual({ status: "copied", sharedId: "sh-1" });
     const to = { org: "org-1", user: "u1", path: "creds/shared/sh-1" };
     expect(plane.copy).toHaveBeenCalledWith(actor, from, to, approval);
-    expect(rows.write).toHaveBeenCalledWith(to, { ciphertext: "ct", facts: {} });
+    expect(rows.write).toHaveBeenCalledWith(row, "u1", { ciphertext: "ct", facts: {} });
   });
 
   it("fills only a shared row the person owns", async () => {
     rows.find.mockResolvedValue({ ...row, ownerUserId: "u2" });
+    await expect(copyToShared({ actor, from, sharedId: "sh-1", approval, create: async () => row })).rejects.toMatchObject({ status: 403 });
+    expect(plane.copy).not.toHaveBeenCalled();
+  });
+
+  it("changes a taken-over row's owner only together with its key", async () => {
+    const theirs = { ...row, ownerUserId: "u2" };
+    rows.find.mockResolvedValue(theirs);
+    const input = { actor, from, sharedId: "sh-1", takesOver: true, create: async () => row };
+    expect(await copyToShared(input)).toEqual(share);
+    plane.copy.mockRejectedValueOnce(new Error("refused"));
+    await expect(copyToShared({ ...input, approval })).rejects.toThrow("refused");
+    expect(rows.write).not.toHaveBeenCalled();
+    await copyToShared({ ...input, approval });
+    expect(plane.copy).toHaveBeenLastCalledWith(actor, from, { org: "org-1", user: "u1", path: "creds/shared/sh-1" }, approval);
+    expect(rows.write).toHaveBeenCalledWith(theirs, "u1", { ciphertext: "ct", facts: {} });
+  });
+
+  it("fills only a row of the same provider", async () => {
+    rows.find.mockResolvedValue({ ...row, provider: "codex" });
     await expect(copyToShared({ actor, from, sharedId: "sh-1", approval, create: async () => row })).rejects.toMatchObject({ status: 403 });
     expect(plane.copy).not.toHaveBeenCalled();
   });

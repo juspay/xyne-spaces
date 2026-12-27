@@ -12,6 +12,7 @@
  *   - MAX_TOTAL_BYTES     200 MB        stop reading after the running total
  *   - MAX_ENTRY_TEXT_BYTES  2 MB        cut each entry's text, as claw-auth would
  *   - MAX_TEXT_BYTES       10 MB        skip entries once their text adds up to it
+ *   - MAX_CONVERT_MS       20 s        skip entries after it, before the reader's own limit
  *   - NO recursion        nested .zip entries are skipped (logged in manifest)
  *
  * Unsupported entry types (binary blobs we can't ingest, images, audio,
@@ -42,6 +43,7 @@ const MAX_PER_ENTRY_BYTES = 50 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
 const MAX_ENTRY_TEXT_BYTES = 2 * 1024 * 1024;
 const MAX_TEXT_BYTES = 10 * 1024 * 1024;
+const MAX_CONVERT_MS = 20_000;
 
 const TEXT_LIKE_EXTENSIONS = TEXT_LIKE_ATTACHMENT.extensions;
 
@@ -73,7 +75,7 @@ export interface DerivedZipFile {
 export interface ZipManifestEntry {
   path: string;
   bytes: number;
-  status: "extracted" | "skipped-binary" | "skipped-nested-zip" | "skipped-oversize" | "skipped-error";
+  status: "extracted" | "skipped-binary" | "skipped-nested-zip" | "skipped-oversize" | "skipped-time" | "skipped-error";
   outputPath?: string;
   reason?: string;
 }
@@ -136,6 +138,7 @@ export async function zipBufferToContextFiles(
   let totalBytes = 0;
   let textBytes = 0;
   let entriesProcessed = 0;
+  const from = performance.now();
 
   // Stable iteration order — sort entries by path.
   const allEntries: { path: string; entry: JSZip.JSZipObject }[] = [];
@@ -174,6 +177,11 @@ export async function zipBufferToContextFiles(
 
     if (textBytes >= MAX_TEXT_BYTES) {
       manifest.push({ path: safe, bytes: 0, status: "skipped-oversize", reason: `text cap (${MAX_TEXT_BYTES.toLocaleString()} bytes) reached` });
+      continue;
+    }
+
+    if (performance.now() - from > MAX_CONVERT_MS) {
+      manifest.push({ path: safe, bytes: 0, status: "skipped-time", reason: `reading the archive took more than ${MAX_CONVERT_MS / 1000} seconds` });
       continue;
     }
 

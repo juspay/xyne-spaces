@@ -16,4 +16,4 @@ export const withoutCitationMarks = (text: string): string => text.replace(CITAT
 export const quotedText = (text: string): string => withoutCitationMarks(text).replace(/\n(?=[^\n])/g, `\n${CONTINUATION_INDENT}`);
 
 /** A name, title or other one-line value. */
-export const quotedLine = (text: string): string => withoutCitationMarks(text).replace(/\s*\n\s*/g, " ");
+export const quotedLine = (text: string): string => withoutCitationMarks(text).replace(/\s+/g, (run) => (run.includes("\n") ? " " : run));

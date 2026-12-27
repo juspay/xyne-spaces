@@ -22,7 +22,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { Citation } from "../../../types/citation.js";
 import { createLogger } from "../../../logger.js";
 import { callEnv } from "../../call-env.js";
-import { withoutCitationMarks } from "../../quoted-text.js";
+import { quotedLine, withoutCitationMarks } from "../../quoted-text.js";
 import { spacesFetch, spacesFetchBuffer } from "../../xyne-spaces-client.js";
 import { fetchAgentKbTree, indexKbTree, type KbCollectionNode } from "./tree.js";
 import { KB_TOOL_NAMES, type KbScope, type KbToolName } from "./tools.js";
@@ -976,25 +976,25 @@ export async function handleKbReadFile(args: {
     // chunkIndex on the citation.
     const citation = fileCitation(ctx, args.fileId, fileMeta.name, fileMeta.collectionId, 0);
     const citeToken = `[clf-__TOOL_CALL_ID__#0]`;
+    const name = quotedLine(fileMeta.name);
+    const header = `## ${name} ${citeToken}\n\n_collection: ${quotedLine(fileMeta.collectionName)}_\n\n---\n\n`;
 
     if (isLikelyBinary) {
       if (isXlsxAttachment(fileMeta.name, contentType.split(";")[0]?.trim())) {
         const body = await readFile("kb-xlsx", fileMeta.name, buffer);
-        const header = `## ${fileMeta.name} ${citeToken}\n\n_collection: ${fileMeta.collectionName}_\n\n---\n\n`;
-        return { content: header + body, citations: [citation] };
+        return { content: header + withoutCitationMarks(body), citations: [citation] };
       }
 
       return {
         content:
-          `File \`${fileMeta.name}\` ${citeToken} is a binary type (PDF / image / office doc). ` +
+          `File \`${name}\` ${citeToken} is a binary type (PDF / image / office doc). ` +
           `Plain text extraction isn't available in v1 — open the file in spaces for a preview.`,
         citations: [citation],
       };
     }
 
-    const header = `## ${fileMeta.name} ${citeToken}\n\n_collection: ${fileMeta.collectionName}_\n\n---\n\n`;
     const body = text.length > 100_000 ? text.slice(0, 100_000) + "\n\n…(truncated to 100k characters)" : text;
-    return { content: header + body, citations: [citation] };
+    return { content: header + withoutCitationMarks(body), citations: [citation] };
   } catch (err) {
     log.warn("[kb-read-file] download failed");
     return { content: `Failed to read file \`${args.fileId}\`: ${err instanceof Error ? err.message : "unknown error"}`, isError: true };

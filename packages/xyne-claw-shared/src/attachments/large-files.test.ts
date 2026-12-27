@@ -2,7 +2,7 @@ import { PassThrough } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { extractXlsxText } from "../mcp/spaces-tools/knowledge-base/xlsx.js";
 import { pdfText } from "./pdf.js";
 import { xlsxBufferToMarkdown } from "./xlsx.js";
@@ -20,6 +20,9 @@ describe("a workbook that unpacks to more than is loaded whole", () => {
     first.commit();
     const second = wb.addWorksheet("Second");
     second.addRow(["last sheet"]).commit();
+    const low = wb.addWorksheet("Low");
+    low.getRow(1_500).getCell(1).value = "far down";
+    low.commit();
     await wb.commit();
     file = await bytes;
   }, 60_000);
@@ -31,6 +34,7 @@ describe("a workbook that unpacks to more than is loaded whole", () => {
     expect(md).toContain("| river 1000 |");
     expect(md).not.toContain("| river 1001 |");
     expect(md).toContain("| last sheet |");
+    expect(md).toMatch(/## Sheet: Low \([^)]*\)\n\n_\(nothing in the first 1000 rows: .*original workbook/);
   }, 60_000);
 
   it("gives a knowledge base file's cells up to its limit", async () => {
@@ -41,6 +45,20 @@ describe("a workbook that unpacks to more than is loaded whole", () => {
 });
 
 describe("an archive", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("keeps what was read when its time is up, and lists the rest", async () => {
+    const zip = new JSZip();
+    for (const name of ["a.txt", "b.txt", "c.txt"]) zip.file(name, name);
+    const bytes = await zip.generateAsync({ type: "nodebuffer" });
+    const now = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValueOnce(1).mockReturnValue(20_001);
+    const { files, manifest } = await zipBufferToContextFiles(bytes, "a.zip");
+    now.mockRestore();
+    expect(files.map((f) => f.path)).toEqual(["_MANIFEST.md", "a.txt"]);
+    expect(manifest.map((m) => m.status)).toEqual(["extracted", "skipped-time", "skipped-time"]);
+    expect(files[0]!.content).toContain("| skipped-time | `b.txt` |");
+  });
+
   it("gives the start of a long entry, and keeps the whole of a short one", async () => {
     const zip = new JSZip();
     zip.file("long.txt", "é".repeat(3 * 1024 * 1024));

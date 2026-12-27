@@ -12,6 +12,8 @@
  * `&lt;`/`&gt;`, so the tag regex only ever matches real tags — decoding the
  * entities afterwards restores the intended characters.
  */
+import { stripTags } from "xyne-claw-shared/text-clean";
+
 export function htmlToPlainText(input: string): string {
   if (!input) return input;
   // Nothing tag- or entity-like → already plain, leave it untouched.
@@ -25,7 +27,7 @@ export function htmlToPlainText(input: string): string {
   s = s.replace(/<\/(p|div|li|h[1-6]|tr|blockquote|section|article)>/gi, "\n");
   s = s.replace(/<\/(ul|ol|table|thead|tbody)>/gi, "\n");
   // Drop every remaining tag.
-  s = s.replace(/<[^>]+>/g, "");
+  s = stripTags(s);
   // Decode common named + numeric entities (&amp; last to avoid double-decode).
   s = decodeHtmlEntities(s);
   // Collapse whitespace: runs of spaces/tabs, trim around newlines, cap blanks.

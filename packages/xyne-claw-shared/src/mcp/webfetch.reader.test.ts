@@ -43,13 +43,19 @@ it("says so when nothing of a page could be read, without its HTML", async () =>
 
 it("reads two pages at once, keeps six waiting and refuses more", async () => {
   readers = [];
-  const stop = new AbortController();
-  const calls = Array.from({ length: 9 }, () => fetchPage(stop.signal));
-  expect(await Promise.race(calls)).toBe("Error: Webfetch failed: too many pages are being read at once, try again in a minute");
-  expect(started).toBe(2);
-  stop.abort();
+  const stops = Array.from({ length: 9 }, () => new AbortController());
+  const answers: Array<string | undefined> = Array<string | undefined>(9).fill(undefined);
+  const calls = stops.map(async (stop, i) => void (answers[i] = await fetchPage(stop.signal)));
+  await Promise.race(calls);
+  await vi.waitFor(() => expect(started).toBe(2));
+  expect(answers.filter((a) => a !== undefined)).toEqual(["Error: Webfetch failed: too many pages are being read at once, try again in a minute"]);
+  // One that waited is read once a reader is done.
+  stops[0]!.abort();
+  await vi.waitFor(() => expect(started).toBe(3));
+  stops.slice(3).forEach((stop) => stop.abort());
+  await vi.waitFor(() => expect(answers.filter((a) => a !== undefined).length).toBeGreaterThanOrEqual(7));
+  stops.forEach((stop) => stop.abort());
   await Promise.all(calls);
-  expect(started).toBe(2);
   // Every place is free again.
   setUpReader({});
   expect(await Promise.all([fetchPage(), fetchPage(), fetchPage()])).toEqual(["raw page", "raw page", "raw page"]);

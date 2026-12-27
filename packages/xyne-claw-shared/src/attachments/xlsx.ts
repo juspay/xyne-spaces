@@ -103,7 +103,7 @@ async function streamedToMarkdown(sheets: AsyncIterable<StreamedSheet>): Promise
     out.push(`## Sheet: ${name} (${size})`, "");
     const colLimit = Math.min(cols, MAX_COLS_PER_SHEET);
     if (last === 0 || colLimit === 0) {
-      out.push("_(empty)_", "");
+      out.push(more ? `_(nothing in the first ${last} rows: this sheet's cells are further down. ${ORIGINAL_FILE_NOTE})_` : "_(empty)_", "");
       continue;
     }
     const byNumber = new Map(shown.map((row) => [row.number, rowCells(row, colLimit)]));

@@ -85,6 +85,8 @@ export interface RetryRedispatch {
   message?: string;
   /** Spaces' signed word for which agent that message went to, or its note for the agent's own run (SessionContext.spacesAgent). */
   spacesAgent?: string;
+  /** The message is `userId`'s own (start-run.ts StartRunInput.startedByPerson); a retry with `fromSessionId` has it in the copied row. */
+  startedByPerson?: boolean;
   /** The run being retried: its row's binding (job, desk canvas, workspace) is copied to the retry's. */
   fromSessionId?: string;
 }
@@ -294,6 +296,7 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
         ...(row ? { onTask: async (marker: string) => void (await agentRunRepository.setTask(retry.sessionId, marker)) } : {}),
         ...(deviceSignature ? { browser: { deviceSignature, ...(r.message ? { signed: { message: r.message, ...(r.spacesAgent ? { spacesAgent: r.spacesAgent } : {}) } } : {}) } } : {}),
         spacesAgent: r.spacesAgent,
+        startedByPerson: r.startedByPerson,
       },
     );
   } catch (err) {

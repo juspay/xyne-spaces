@@ -696,13 +696,13 @@ router.post("/provider-credentials/:id/adopt", guard(CREDENTIAL_AGENT), asyncHan
   if (agent.orgId !== shared.orgId) throw forbidden("Agent and credential belong to different orgs");
   // The data plane copies the agent's key into the shared row on the admin's passkey's
   // approval; claw-auth never opens it. The key is sealed for the row's owner, so the admin
-  // adopting it becomes the owner (as re-connecting it would make them).
-  if (shared.ownerUserId !== requesterId) await sharedProviderCredentialRepository.updateFields(shared.id, { ownerUserId: requesterId });
+  // adopting it becomes the owner with the new key (as re-connecting it would make them).
   const copied = await copyToShared({
     actor: { orgId: agent.orgId, userId: requesterId },
     from: agentCredentialScope(agent.orgId, agentId, shared.provider),
     sharedId: shared.id,
     approval,
+    takesOver: true,
     create: () => Promise.reject(new Error("adopt fills an existing shared credential")),
   });
   if (copied.status === "approve") {

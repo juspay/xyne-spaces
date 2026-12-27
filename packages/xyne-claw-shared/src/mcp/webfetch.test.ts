@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setUpReader } from "../reader/index.js";
 import { longLinks } from "../tools/long-links.fixture.js";
 
 const safeFetch = vi.fn();
@@ -84,7 +85,10 @@ describe("pages are read in a process of their own", () => {
   }, 60_000);
 
   it("a large data file is not parsed at all", async () => {
-    safeFetch.mockResolvedValueOnce(new Response(`{"rows":"${"x".repeat(6_000_000)}"}`, { headers: { "content-type": "application/json" } }));
-    expect(text(await callWebfetchTool("webfetch_high_limit", { url: "https://example.com/data.json" }))).toMatch(/^\{"rows":"x+"\}$/);
+    setUpReader({ unavailable: true });
+    const data = `{ "rows" : "${"x".repeat(6_000_000)}" }`;
+    safeFetch.mockResolvedValueOnce(new Response(data, { headers: { "content-type": "application/json" } }));
+    expect(text(await callWebfetchTool("webfetch_high_limit", { url: "https://example.com/data.json" })) === data).toBe(true);
+    setUpReader({});
   });
 });

@@ -5,13 +5,13 @@ import { Dialog } from '@/components/ui/Dialog';
 import { startDesktopApproval, type DesktopApproval } from '@/services/claw/clawDevice';
 import { useCopyButton } from '@/hooks/useCopyButton';
 import type { ClawDeviceApprovalProps } from './ClawDeviceApproval.types';
+import { afterApprovalText } from './ClawDeviceApproval.utils';
 
-type Step = 'idle' | 'busy' | 'waiting' | 'sent' | 'timed-out' | 'failed' | 'unfinished';
+type Step = 'idle' | 'busy' | 'waiting' | 'sent' | 'timed-out' | 'failed';
 
 const STOPPED: Partial<Record<Step, string>> = {
   'timed-out': "The app wasn't approved in time. Try again to get a new code.",
   failed: "Couldn't approve this app. Try again.",
-  unfinished: "This app is approved, but the last step didn't finish. Try again.",
 };
 
 /**
@@ -26,6 +26,7 @@ export function ApproveInBrowser({
 }: ClawDeviceApprovalProps): ReactElement {
   const [step, setStep] = useState<Step>('idle');
   const [approval, setApproval] = useState<DesktopApproval | null>(null);
+  const [unfinished, setUnfinished] = useState<string | null>(null);
   const { copied, copy } = useCopyButton();
   const waiting = useRef<AbortController | null>(null);
 
@@ -41,6 +42,7 @@ export function ApproveInBrowser({
   const start = async (): Promise<void> => {
     waiting.current?.abort();
     const { signal } = (waiting.current = new AbortController());
+    setUnfinished(null);
     setStep('busy');
     try {
       const pending = await startDesktopApproval();
@@ -62,8 +64,9 @@ export function ApproveInBrowser({
     try {
       await next.current();
       setStep(doneText ? 'sent' : 'idle');
-    } catch {
-      setStep('unfinished');
+    } catch (err) {
+      setUnfinished(afterApprovalText(err));
+      setStep('idle');
     }
   };
 
@@ -80,7 +83,9 @@ export function ApproveInBrowser({
 
   return (
     <div className={cn('mt-2 flex flex-col gap-2', className)}>
-      {STOPPED[step] && <p className='text-xs text-muted-foreground'>{STOPPED[step]}</p>}
+      {(unfinished ?? STOPPED[step]) && (
+        <p className='text-xs text-muted-foreground'>{unfinished ?? STOPPED[step]}</p>
+      )}
       <div>
         <Button
           size='sm'

@@ -67,10 +67,13 @@ router.post("/", guard({ who: ["user"] }), async (req: Request, res: Response): 
     } catch (err) {
       if (err instanceof CommandNotApproved) return refuse(403, RUN_APPROVAL_REQUIRED);
       if (err instanceof CommandFailed) return refuse(502, "command-failed");
-      if (!(err instanceof CommandUsed)) {
-        await giveBack();
-        throw err;
+      if (err instanceof CommandUsed) {
+        // Counted by an earlier press, which may not have carried it out.
+        res.status(409).json({ success: false, error: "command-used" });
+        return;
       }
+      await giveBack();
+      throw err;
     }
     res.json({ success: true });
     return;
@@ -95,6 +98,7 @@ router.post("/", guard({ who: ["user"] }), async (req: Request, res: Response): 
         eventType: retry.eventType ?? "APP_MENTIONED",
         ...(workspaceId ? { workspaceId } : {}),
         ...(context?.senderSpacesUserId ? { spacesUserId: context.senderSpacesUserId } : {}),
+        ...(retry.startedByPerson ? { startedByPerson: true } : {}),
       },
       explicitQueueOnly: command === QUEUE_MESSAGE_COMMAND,
     });

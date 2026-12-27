@@ -290,8 +290,9 @@ function parseXlsx(buffer: Buffer): XlsxSheet[] | undefined {
   // Resolve tab order + names via workbook.xml → rels → worksheet target.
   const relsXml = zip.get("xl/_rels/workbook.xml.rels")?.toString("utf-8") ?? "";
   const relTarget = new Map<string, string>();
-  for (const m of relsXml.matchAll(/<Relationship\b[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"[^>]*\/?>/g)) {
-    relTarget.set(m[1]!, m[2]!.replace(/^\/?xl\//, "").replace(/^\//, ""));
+  for (const [rel] of relsXml.matchAll(/<Relationship\b[^>]*>/g)) {
+    const [id, target] = ["Id", "Target"].map((name) => rel.match(new RegExp(`\\s${name}="([^"]+)"`))?.[1]);
+    if (id && target) relTarget.set(id, target.replace(/^\/?xl\//, "").replace(/^\//, ""));
   }
 
   const ordered: Array<{ name: string; path: string }> = [];

@@ -94,6 +94,8 @@ export interface ToolExecutionContext {
    * service assertion, plus the run's session token). Tools never see a key.
    */
   serviceAuth?: (method: string, url: string) => Record<string, string>;
+  /** Says that what this call returns is our own words, with nothing from outside in them. */
+  ownReply?: () => void;
   /** Whether this run may push from a sandbox, asked once per run; absent = it may not. */
   push?: RunPush;
   /** Asks the data plane, for this run, for a sandbox claim's signed git list; absent = no sandbox for a profile. */

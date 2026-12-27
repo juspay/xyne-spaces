@@ -396,6 +396,7 @@ async function enqueueLockContentionRun(state: RunRecoveryState): Promise<boolea
     // hitting session_locked — the drain re-dispatch must NOT re-persist it, or the
     // retried turn shows up as a duplicate root user row (a branch).
     alreadyPersisted: true,
+    startedByPerson: await agentRunRepository.startedByPerson(state.rootSessionId, dispatchPayload.userId).catch(() => false),
     ts: Date.now(),
   };
   const enq = await enqueueMessage(queuedMsg);

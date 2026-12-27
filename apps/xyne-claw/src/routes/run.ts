@@ -175,12 +175,12 @@ import {
   type CallableAgentSpec,
   type NestedAgentRunner,
 } from "../agent-delegation.js";
+import { readsSandboxOnly, sandboxToolsFor } from "../read-only-sandbox.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
   parseToolsConfig,
   resolveAgentToolsConfig,
   getRepoConfigs,
-  SBX_GIT,
   getRepoConfigsFor,
   getSandboxSession,
   fetchOnlyNote,
@@ -2122,9 +2122,8 @@ async function processBoundTask(
     const pinnedProfile = readOnlyJob && !forceReadOnlySandbox && !restrictedMode && meta["sandboxRepo"]
       ? (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[meta["sandboxRepo"]]
       : undefined;
-    const readOnlySandbox = restrictedMode || forceReadOnlySandbox || (readOnlyJob && (!pinnedProfile || !!pinnedProfile.repoUrl));
-    const sandboxToolAllowed = (tool: ToolDefinition) => !readOnlySandbox || !SBX_GIT.disabledTools.includes(tool.name);
-    const customToolDefs = customToolsResult.tools.filter(sandboxToolAllowed);
+    const readOnlySandbox = readsSandboxOnly({ restricted: restrictedMode, forced: forceReadOnlySandbox, readOnlyJob, pinnedProfile });
+    const customToolDefs = sandboxToolsFor(readOnlySandbox, customToolsResult.tools);
 
     // Extract skill triggers from agent config (needed by both subagent tools and runTask)
     const rawTriggers =
@@ -2539,9 +2538,7 @@ async function processBoundTask(
         });
         calleePendingActions.push(calleeCustom.getPendingActions);
         // Creation and one-shot commands can start without a session.
-        const calleeCustomTools = calleeMeta["forceReadOnlySandbox"] === "true"
-          ? calleeCustom.tools.filter((tool) => !SBX_GIT.disabledTools.includes(tool.name))
-          : calleeCustom.tools;
+        const calleeCustomTools = sandboxToolsFor(calleeMeta["forceReadOnlySandbox"] === "true", calleeCustom.tools);
         const calleeGroupsWithoutKb = calleeMcp.groups.filter((g) => g.serverType !== "knowledge-base");
         const calleeKbTools = calleeMcp.groups.find((g) => g.serverType === "knowledge-base")?.tools ?? [];
         const calleeGroups = calleeGroupsWithoutKb;
@@ -3301,7 +3298,7 @@ async function processBoundTask(
     const openPaletteEnabled = openPaletteMode(agentConfig) !== "off";
     if (readOnlySandbox) {
       const before = allTools.length;
-      allTools = allTools.filter(sandboxToolAllowed);
+      allTools = sandboxToolsFor(readOnlySandbox, allTools);
       if (allTools.length !== before) {
         log(`Read-only ${eventType ?? "scheduled"} run — stripped ${before - allTools.length} mutating sandbox tool(s) (sbx-git read-only)`);
       }

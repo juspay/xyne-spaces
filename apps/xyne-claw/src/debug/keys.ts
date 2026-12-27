@@ -124,8 +124,7 @@ export function childRunIdFor(startedAtMs: number, name: string, toolCallId: str
 
 /**
  * Legacy v1 artifact name. Preserved EXACTLY — `routes/debug.ts`, the webhook
- * `/debug` command, the claw-auth proxy and the loop-watchdog tests all parse
- * this pattern.
+ * `/debug` command and the claw-auth proxy all parse this pattern.
  */
 export function runFileNameFor(runId: string): string {
   return `debug-run-${runId}.json`;

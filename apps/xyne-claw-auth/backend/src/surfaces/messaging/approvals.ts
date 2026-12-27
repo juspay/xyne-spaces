@@ -13,6 +13,7 @@
  * own — it is single-use, chat-bound, and re-checked against the live
  * identity at redemption.
  */
+import { stripTags } from "xyne-claw-shared/text-clean";
 import { asPerson } from "../../lib/act-as.js";
 import { createLogger } from "../../logger.js";
 import { errMsg } from "../../lib/errors.js";
@@ -94,12 +95,11 @@ export function htmlToCardText(html: string): string {
   let previous: string;
   do {
     previous = current;
-    current = current
+    current = stripTags(current
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<\/(p|div|li)>/gi, "\n")
       .replace(/<(b|strong)>([\s\S]*?)<\/\1>/gi, "*$2*")
-      .replace(/<(i|em)>([\s\S]*?)<\/\1>/gi, "_$2_")
-      .replace(/<[^>]+>/g, "")
+      .replace(/<(i|em)>([\s\S]*?)<\/\1>/gi, "_$2_"))
       .replace(/&nbsp;/g, " ")
       .replace(/&lt;/g, "‹")
       .replace(/&gt;/g, "›")
