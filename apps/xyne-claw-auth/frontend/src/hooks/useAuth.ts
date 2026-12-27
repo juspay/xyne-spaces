@@ -88,7 +88,7 @@ export function useAuth() {
       window.alert("Couldn't log out. Check your connection and try again.");
       return;
     }
-    // Logging out ended the person's approved devices: this one's key is no use any more.
+    // Whoever uses this browser next can't sign with the person's key.
     await forgetDevice().catch(() => {});
     if (SIGNS_IN_ON_SPACES) window.location.assign("/");
     else window.location.reload();

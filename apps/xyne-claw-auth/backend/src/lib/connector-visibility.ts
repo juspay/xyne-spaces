@@ -78,3 +78,8 @@ export async function visibleToolsWhere(orgId: string | null) {
   const sources = [...Object.keys(STATIC_ADAPTERS), ...custom.map((server) => server.type)].map((type) => `mcp:${type}`);
   return { AND: [{ OR: [{ NOT: { source: { startsWith: "mcp:" } } }, { source: { in: sources } }] }] };
 }
+
+/** A new custom connector starts without tools: any row left from an earlier one of its type goes. */
+export async function clearConnectorTools(type: string): Promise<void> {
+  await prisma.tool.deleteMany({ where: { source: `mcp:${type}` } });
+}

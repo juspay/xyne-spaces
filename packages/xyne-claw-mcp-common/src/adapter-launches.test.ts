@@ -121,13 +121,14 @@ describe("adapter launches vs the MCP service launch policy", () => {
     const listed = policyFromEnv({ MCP_ALLOWED_HTTP_HOSTS: "corp.internal" });
     expect(refusal("grafana", { url: "http://grafana.corp.internal" })).toMatch(/^address: /);
     expect(refusal("grafana", { url: "http://grafana.corp.internal" }, listed)).toBeNull();
+    expect(refusal("grafana", { url: "https://[fd00::42]:3000" }, policyFromEnv({ MCP_ALLOWED_HTTP_HOSTS: "fd00::42" }))).toBeNull();
   });
 
   const resolved = (type: string, credentials: Record<string, unknown>) => {
     const adapter = STATIC_ADAPTERS[type]!;
     if (adapter.transport !== "stdio") throw new Error(type);
     const addresses: Record<string, string> = { "in.example.com": "10.1.2.3", "out.example.com": "93.184.216.34" };
-    const srv: Record<string, string[]> = { "in-srv.example.com": ["out.example.com", "in.example.com"], "out-srv.example.com": ["out.example.com"] };
+    const srv: Record<string, string[]> = { "in-srv.example.com": ["out.example.com", "in.example.com"], "out-srv.example.com": ["out.example.com"], "half-srv.example.com": ["gone.example.com", "out.example.com"] };
     const find = <T,>(names: Record<string, T>) => async (host: string) => names[host] ?? Promise.reject(new Error("ENOTFOUND"));
     return checkLaunchAddresses({ transport: "stdio", ...adapter.buildCommand({ token: "t", ...credentials }) }, policy, async (host) => [await find(addresses)(host)], find(srv));
   };
@@ -143,7 +144,13 @@ describe("adapter launches vs the MCP service launch policy", () => {
     expect(await resolved(type, external)).toBeNull();
   });
 
-  it("starts nothing for a host that does not resolve", async () => {
-    expect(await resolved("mongodb", { connectionString: "mongodb://out.example.com,gone.example.com/?tls=true" })).toBe("address: cannot resolve gone.example.com");
+  it("starts for a MongoDB list while one of its hosts resolves, and not for an internal one next to it", async () => {
+    const mongo = (hosts: string) => resolved("mongodb", { connectionString: `mongodb://${hosts}/?tls=true` });
+    expect(await mongo("gone.example.com,out.example.com")).toBeNull();
+    expect(await mongo("gone.example.com,in.example.com")).toMatch(/resolves to internal address/);
+    expect(await mongo("gone.example.com,gone-too.example.com")).toBe("address: cannot resolve gone.example.com");
+    expect(await resolved("mongodb", { connectionString: "mongodb+srv://gone-srv.example.com/db" })).toBe("address: cannot resolve gone-srv.example.com");
+    expect(await resolved("mongodb", { connectionString: "mongodb+srv://half-srv.example.com/db" })).toBeNull();
+    expect(await resolved("grafana", { url: "https://gone.example.com" })).toBe("address: cannot resolve gone.example.com");
   });
 });

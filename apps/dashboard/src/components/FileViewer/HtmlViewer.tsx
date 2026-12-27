@@ -1,19 +1,8 @@
 import React, { useEffect, useState, useCallback, memo } from 'react';
 import { BaseViewerProps } from './utils';
 import { inlineAuthenticatedImages } from '../../utils/inlineAuthenticatedImages';
+import { framedHtml, readHtmlFile } from '../../utils/framedHtml';
 import { UnmountWhenCovered } from '../../hooks/usePageCoverage';
-
-/** The file's text, read in the encoding it declares, else as UTF-8. */
-const readHtml = async (file: Blob): Promise<string> => {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 1024));
-  const declared = /<meta[^>]+charset\s*=\s*["']?\s*([\w-]+)/i.exec(head)?.[1];
-  try {
-    return new TextDecoder(declared).decode(bytes);
-  } catch {
-    return new TextDecoder().decode(bytes);
-  }
-};
 
 const HtmlViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
   const [page, setPage] = useState<string | null>(null);
@@ -37,7 +26,7 @@ const HtmlViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
       // its <img> loads send no cookies, so authenticated-origin images would
       // 401 (broken render, and in Electron a session-killing 401). Inline
       // them first.
-      let html = await readHtml(source);
+      let html = await readHtmlFile(source);
       try {
         const inlined = await inlineAuthenticatedImages(html);
         if (inlined.changed) html = inlined.html;
@@ -45,8 +34,8 @@ const HtmlViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
         // Fall back to the original document.
       }
 
-      // Given as srcdoc, so the file has no address of its own; the base keeps its #links inside it.
-      setPage(`<base href="about:srcdoc">${html}`);
+      // Given as srcdoc, so the file has no address of its own.
+      setPage(framedHtml(html));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load HTML file');
     } finally {

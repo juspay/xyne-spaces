@@ -170,7 +170,7 @@ function isInternalHost(host: string): boolean {
 }
 
 function hostAllowed(host: string, allowed: string[]): boolean {
-  const h = host.toLowerCase();
+  const h = host.replace(/^\[|\]$/g, "").toLowerCase(); // An IPv6 address is listed without its brackets.
   return allowed.some((a) => h === a || h.endsWith(`.${a}`));
 }
 
@@ -312,7 +312,7 @@ function launchUrls(spec: LaunchSpec): string[] {
 /**
  * Resolves the hosts a launch connects to and refuses internal addresses.
  * Hosts in MCP_ALLOWED_HTTP_HOSTS and IP literals are not resolved. A mongodb+srv name stands for the
- * hosts its SRV record names.
+ * hosts its SRV record names. One MongoDB host may be gone (the driver starts from the others), not all.
  */
 export async function checkLaunchAddresses(
   spec: LaunchSpec,
@@ -322,7 +322,9 @@ export async function checkLaunchAddresses(
   srvHosts: (host: string) => Promise<string[]> = async (host) => (await resolveSrv(`_mongodb._tcp.${host}`)).map((r) => r.name),
 ): Promise<string | null> {
   const label = spec.transport === "http" ? "http" : "address";
-  for (const raw of launchUrls(spec)) {
+  const urls = launchUrls(spec);
+  const gone: string[] = [];
+  for (const raw of urls) {
     let host: string;
     try {
       host = new URL(raw).hostname.replace(/^\[|\]$/g, "");
@@ -330,15 +332,11 @@ export async function checkLaunchAddresses(
       return `${label}: invalid URL`;
     }
     if (hostAllowed(host, policy.httpHosts) || isIP(host)) continue;
-    let addresses: string[];
-    try {
-      const hosts = raw.startsWith("mongodb+srv:") ? await srvHosts(host) : [host];
-      addresses = (await Promise.all(hosts.map(resolve))).flat();
-    } catch {
-      return `${label}: cannot resolve ${host}`;
-    }
+    const hosts = raw.startsWith("mongodb+srv:") ? await srvHosts(host).catch(() => []) : [host];
+    const addresses = (await Promise.allSettled(hosts.map(resolve))).flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+    if (addresses.length === 0) gone.push(host);
     const blocked = addresses.find((a) => isBlockedAddress(a));
     if (blocked) return `${label}: ${host} resolves to internal address ${blocked}`;
   }
-  return null;
+  return gone.length > 0 && gone.length === urls.length ? `${label}: cannot resolve ${gone[0]}` : null;
 }

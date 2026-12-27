@@ -99,9 +99,12 @@ export async function finishSignIn(authUrl: string, workspaceId: string): Promis
   if (!res.ok) throw new Error(`login-workspace: HTTP ${res.status}`);
 }
 
-/** End this browser's Spaces session, which Claw shares. True once it is over, also when it already was. */
+/**
+ * End this browser's Spaces session, which Claw shares; what the person approved on other devices or for
+ * scheduled jobs and connections stays (the logout body's `signOut` would end it). True once it is over, also when it already was.
+ */
 export async function endSession(authUrl: string): Promise<boolean> {
-  const logout = () => fetch(`${authUrl}/logout`, { method: "POST", credentials: "include", headers: headers(), body: JSON.stringify({ signOut: true }) });
+  const logout = () => fetch(`${authUrl}/logout`, { method: "POST", credentials: "include", headers: headers(), body: "{}" });
   try {
     const first = await logout();
     if (first.status !== 401) return first.ok;

@@ -138,7 +138,10 @@ test("the session counts as ended only when the server says so", async () => {
   ];
   for (const [byPath, over] of cases) {
     answers(structuredClone(byPath));
+    calls = [];
     assert.equal(await endSession("/api/auth"), over, JSON.stringify(byPath));
+    // Without `signOut`: other devices' approvals stay.
+    const logouts = calls.filter(([, url]) => url.endsWith("/logout"));
+    assert.ok(logouts.length > 0 && logouts.every(([, , , body]) => body === "{}"));
   }
-  assert.equal(calls[0][3], JSON.stringify({ signOut: true }));
 });

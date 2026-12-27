@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import { framedHtml } from '../../../../utils/framedHtml';
 
 export const CANVAS_BACKGROUNDS = ['light', 'dark', 'checkerboard'] as const;
 
@@ -39,8 +40,7 @@ function escapeAttribute(value: string): string {
 
 /** A page that frames the design. The design is in it as srcdoc, so it has no address of its own. */
 export function sandboxedPreviewPage(html: string, title: string): string {
-  // The base keeps the design's #links inside it.
-  const srcdoc = escapeAttribute(`<base href="about:srcdoc">${html}`);
+  const srcdoc = escapeAttribute(framedHtml(html));
   return `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeAttribute(title)}</title>
