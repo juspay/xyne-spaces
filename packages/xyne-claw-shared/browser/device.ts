@@ -810,8 +810,9 @@ export async function argsHash(params: unknown): Promise<string> {
   return sha256Hex(canonicalJson(params ?? {}));
 }
 
-/** A write to approve: the tool call as the pending action names it. */
+/** A write to approve: the tool call as the pending action names it, in `org`, the signer's. */
 export type ToolCall = {
+  org?: string | undefined;
   server: string;
   tool: string;
   params: unknown;
@@ -822,12 +823,13 @@ export type ToolCall = {
 
 /**
  * A signature that approves one write: exactly this tool with these arguments (their canonical
- * SHA-256), in `conversation`, for `agent` / `subagent` when the pending action names them. The
+ * SHA-256), in `org`, in `conversation`, for `agent` / `subagent` when the pending action names them. The
  * data plane runs it once; claw-auth can't change the call.
  */
 export async function toolSignature(call: ToolCall): Promise<string> {
   return deviceSignature({
     op: "tool",
+    ...forOrg(call.org),
     server: call.server,
     tool: call.tool,
     args: await argsHash(call.params),

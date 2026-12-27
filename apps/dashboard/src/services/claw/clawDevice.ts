@@ -297,7 +297,7 @@ export function clawToolSignature(
   call: ToolCall,
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
-  return signWithClawDevice(() => toolSignature(call), user);
+  return signForClawOrg(org => toolSignature({ ...call, org }), user);
 }
 
 /**
@@ -573,7 +573,7 @@ export async function clawConnectorAddressPasskeyHeaders(
 const PROOF_ERROR_TEXT: Record<string, string> = {
   'device-signature-required': "Approve in Spaces from a browser you've approved.",
   'device-not-approved': "Approve in Spaces from a browser you've approved.",
-  'device-unknown': "This browser's approval has expired or was revoked.",
+  'device-unknown': "This browser's approval has expired or was revoked. Try again.",
   'delegation-missing': 'Allow this connection on WhatsApp in its settings.',
   'admin-passkey-required': 'Confirm with your passkey to do this.',
   'connector-address-not-approved': 'An org admin needs to approve this connector first.',
@@ -594,6 +594,7 @@ export function clawProofErrorText(reason: unknown): string | null {
 
 /** A passkey refusal or cancel in plain words, else the usual claw error copy. */
 export function clawAdminActionErrorText(error: unknown, fallback: string): string {
+  if (error instanceof ClawDeviceSigningError) return error.message;
   const reason =
     error instanceof Error ? ('reason' in error ? String(error.reason) : error.message) : '';
   return clawProofErrorText(reason) ?? clawErrorText(error, fallback);

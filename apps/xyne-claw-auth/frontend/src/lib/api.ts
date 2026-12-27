@@ -3476,7 +3476,7 @@ export function proofErrorText(reason: string): string {
     case "device-not-approved":
       return "Approve in Spaces from a browser you've approved.";
     case "device-unknown":
-      return "This browser's approval has expired or was revoked.";
+      return "This browser's approval has expired or was revoked. Try again.";
     case "delegation-missing":
       return "Allow this connection on WhatsApp in its settings.";
     default:
@@ -3855,14 +3855,17 @@ export async function approveChatAction(
   // conversation, agent, subagent), asking for the passkey first when it isn't approved. The
   // data plane runs the write only with it.
   await devices.ensure(currentPasskeyAccount(userId));
-  const deviceSignature = await toolSignature({
-    server: pendingAction.serverType,
-    tool: pendingAction.tool,
-    params: pendingAction.params,
-    conversation: conversationId,
-    agent: slug,
-    subagent: pendingAction.subagentId,
-  });
+  const deviceSignature = await signForOrg((org) =>
+    toolSignature({
+      org,
+      server: pendingAction.serverType,
+      tool: pendingAction.tool,
+      params: pendingAction.params,
+      conversation: conversationId,
+      agent: slug,
+      subagent: pendingAction.subagentId,
+    }),
+  );
   const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat/approve-action`, {
     method: "POST",
     credentials: "include",
