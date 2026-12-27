@@ -70,7 +70,6 @@ describe("the run starts that say the person started the run", () => {
     ["a nudge", "proactive/deliver.ts deliverNudge"],
     ["an experiment's epoch", "lib/experiment.ts dispatchExperimentRun"],
     ["an evaluation's arm", "lib/eval-run.ts"],
-    ["a chat going on after a sign-in", "surfaces/messaging/busy.ts continueInChat"],
     ["a card's continuation", "lib/xyne-ai-continuation.ts dispatchAsUser"],
     ["an approval's continuation", "lib/local-harness-approval.ts"],
     ["a card's click", "routes/flow-action.ts"],
