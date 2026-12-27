@@ -140,7 +140,7 @@ describe("gitScopePushEntriesForProfile", () => {
   const LIB = "github.com/example-org/lib";
 
   it("puts each repo's own branches on its entry, and none where the profile names none", () => {
-    const config = { repoUrl: url, pushBranches: { [APP]: ["dev", "fix/*", "dev"] }, auxRepos: [{ url: "git@github.com:example-org/lib.git" }] };
+    const config = { repoUrl: url, defaultBranch: "main", pushBranches: { [APP]: ["dev", "fix/*", "dev"] }, auxRepos: [{ url: "git@github.com:example-org/lib.git", defaultBranch: "main" }] };
     expect(gitScopePushEntriesForProfile(config)).toEqual([
       { repo: APP, access: "rw", push: ["dev", "fix/*"] },
       { repo: LIB, access: "rw" },
