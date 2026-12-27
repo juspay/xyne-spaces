@@ -8,7 +8,7 @@
  * recover the card, thread and agent identity and update the card in place.
  *
  * Generic across widget `kind`:
- *   - 'pr'   → externalKey = normalized PR URL; data = {provider,title,titleTag,ownerUserId,ticketId,url,desc,repo,number}, title and desc as markers
+ *   - 'pr'   → externalKey = normalized PR URL; data = {provider,title,titleTag,descTag,ownerUserId,ticketId,url,desc,repo,number}, title and desc as markers
  *   - 'plan' → externalKey = `<conversationId>:<agentSlug>`; data = {todos,title,desc,document,ownerUserId}
  *
  * For 'plan' the table is more than an index: it is the durable REPLACEMENT for
@@ -135,6 +135,8 @@ export interface PrBindingData {
   title: string;
   /** The title's keyed digest, by which an event is told from one already shown (isPrTitle). */
   titleTag?: string;
+  /** The same for the description (isPrDesc). */
+  descTag?: string;
   ownerUserId?: string;
   url?: string;
   ticketId?: string;
@@ -151,6 +153,7 @@ export function readPrBindingData(row: AgentWidgetBinding): PrBindingData | null
   if (!provider || !title) return null;
   const out: PrBindingData = { provider, title };
   if (typeof d["titleTag"] === "string") out.titleTag = d["titleTag"];
+  if (typeof d["descTag"] === "string") out.descTag = d["descTag"];
   if (typeof d["ownerUserId"] === "string") out.ownerUserId = d["ownerUserId"];
   if (typeof d["url"] === "string") out.url = d["url"] as string;
   if (typeof d["ticketId"] === "string") out.ticketId = d["ticketId"] as string;
@@ -169,12 +172,25 @@ const prTitleTag = (screenId: string, title: string): string =>
 export const isPrTitle = (screenId: string, data: Pick<PrBindingData, "titleTag">, title: string): boolean =>
   data.titleTag === prTitleTag(screenId, title);
 
-/** `data` as its binding stores it: title and description sealed for the PR's owner, with the title's digest. */
+/** As many characters of a description as a git host's event brings (Spaces' prCardStatusForwarder.ts cuts it the same). */
+const MAX_EVENT_DESC = 10_000;
+
+/** A description cut to what an event brings; a character cut in half at the end is left out. */
+export const eventDesc = (desc: string): string => desc.trim().slice(0, MAX_EVENT_DESC).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
+
+const prDescTag = (screenId: string, desc: string): string =>
+  createHmac("sha256", CONFIG.actionSigningKey).update(`pr-desc.v1.${JSON.stringify([screenId, eventDesc(desc)])}`).digest("hex");
+
+/** Whether the card `screenId` last showed `desc`, or a longer text an event would cut to it. */
+export const isPrDesc = (screenId: string, data: Pick<PrBindingData, "descTag">, desc: string): boolean =>
+  data.descTag === prDescTag(screenId, desc);
+
+/** `data` as its binding stores it: title and description sealed for the PR's owner, with their digests. */
 export async function sealedPrData(
   row: { orgId: string; screenId: string; conversationId: string; agentSlug: string | null },
   data: PrBindingData,
 ): Promise<Record<string, unknown>> {
-  const { titleTag: _, ...rest } = data;
+  const { titleTag: _title, descTag: _desc, ...rest } = data;
   const ownerUserId = data.ownerUserId ?? AGENT_RUN_USER;
   const owner = await heldOwnerOfRun({ orgId: row.orgId, userId: ownerUserId, agentSlug: row.agentSlug ?? "", conversationId: row.conversationId });
   const [title, desc] = await sealHeld(owner, [data.title, data.desc ?? ""], "held");
@@ -185,6 +201,7 @@ export async function sealedPrData(
     ...(desc ? { desc } : {}),
     // A title that came as a marker is unknown here: the next event shows its own.
     ...(isRefsOnly(data.title) ? {} : { titleTag: prTitleTag(row.screenId, data.title) }),
+    ...(data.desc && !isRefsOnly(data.desc) ? { descTag: prDescTag(row.screenId, data.desc) } : {}),
   };
 }
 

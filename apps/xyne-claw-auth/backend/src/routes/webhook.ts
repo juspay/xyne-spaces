@@ -488,6 +488,8 @@ import {
   upsertWidgetBinding,
   findPrBindingByUrl,
   readPrBindingData,
+  eventDesc,
+  isPrDesc,
   isPrTitle,
   sealedPrData,
   normalizePrUrl,
@@ -5983,6 +5985,8 @@ interface PrEventInput {
   repo?: string;
   /** Current PR title, which the card shows: the stored one is sealed. An event without one updates nothing. */
   title?: string;
+  /** Current PR description, for the card too. Without one the updated card has none. */
+  desc?: string;
 }
 
 /** The event, or the names of its required fields that are missing or wrong (never their values: the caller logs them). */
@@ -6011,6 +6015,8 @@ function coercePrEventInput(raw: unknown): { event: PrEventInput } | { rejected:
   else if (typeof number === "number" && Number.isFinite(number)) out.number = number;
   const title = o["title"];
   if (typeof title === "string" && title.trim()) out.title = title.trim();
+  const desc = typeof o["description"] === "string" ? eventDesc(o["description"]) : "";
+  if (desc) out.desc = desc;
   return { event: out };
 }
 
@@ -6025,7 +6031,9 @@ export async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcom
   const title = ev.title;
   if (!title) return { outcome: "skipped", reason: "event-has-no-title" };
   const sameTitle = isPrTitle(binding.screenId, cardData, title);
-  if (binding.status === ev.status && sameTitle) {
+  // An event without a description (an empty one, or an older Spaces) is no change by itself.
+  const sameDesc = ev.desc ? isPrDesc(binding.screenId, cardData, ev.desc) : !cardData.desc;
+  if (binding.status === ev.status && sameTitle && (sameDesc || !ev.desc)) {
     return { outcome: "skipped", reason: "dedup-same-status" };
   }
 
@@ -6048,13 +6056,14 @@ export async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcom
   const userId = await botUserIdFor(bot);
   if (!userId) return { outcome: "skipped", reason: "no-bot-user" };
 
-  // The description is sealed in the binding and no event brings it, so the updated card has none.
+  // The stored texts are sealed: the card shows the event's own.
   // The binding's own screenId, so the card reconciles onto the agent's original.
   const flow = buildPrFlow(
     {
       provider: cardData.provider as PrProvider,
       status: ev.status,
       title,
+      ...(ev.desc ? { desc: ev.desc } : {}),
       ...(cardData.url ? { url: cardData.url } : {}),
       ...(cardData.ticketId ? { ticketId: cardData.ticketId } : {}),
     },
@@ -6103,7 +6112,8 @@ export async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcom
   // Best-effort: if this write fails a re-delivery just re-renders the same card,
   // so log rather than swallow, to surface a persistent failure.
   try {
-    const data = sameTitle ? undefined : await sealedPrData(binding, { ...cardData, title });
+    const { desc: _shownBefore, ...kept } = cardData;
+    const data = sameTitle && sameDesc ? undefined : await sealedPrData(binding, { ...kept, title, ...(ev.desc ? { desc: ev.desc } : {}) });
     await setWidgetBindingStatus(binding.id, ev.status, messageId, data);
   } catch (e) {
     clog.warn(

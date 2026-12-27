@@ -11,7 +11,7 @@ import { DatabaseClient } from '@/database/client';
 import { config } from '@/config/env';
 import { prCheckApprovalService } from '@/services/prCheckApprovalService';
 import { runBitbucketWebhook } from '@/bypassAcl/webhookIngestServices';
-import { forwardPrCardStatus } from '@/services/prCardStatusForwarder';
+import { forwardPrCardStatus, prCardDescription } from '@/services/prCardStatusForwarder';
 // Disabled (LLM)
 // import { resolveRadarOnPrMerge } from '@/bypassAcl/radarServices';
 /**
@@ -617,6 +617,7 @@ export class BitbucketWebhookService {
         number: context.prId,
         repo: `${context.projectName}/${context.repoName}`,
         title: context.pr.title,
+        ...prCardDescription(context.pr.description),
       },
       '[Bitbucket-Webhook]',
     );

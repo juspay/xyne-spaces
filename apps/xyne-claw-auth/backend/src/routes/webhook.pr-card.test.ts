@@ -8,6 +8,7 @@ const m = vi.hoisted(() => ({
   sent: [] as Array<{ path: string; body: Record<string, any>; runId?: string | null }>,
   ctx: {} as Record<string, unknown>,
   warned: [] as string[],
+  logged: [] as unknown[],
 }));
 
 vi.hoisted(async () => {
@@ -23,7 +24,7 @@ vi.mock("../config.js", () => ({
   },
 }));
 vi.mock("../logger.js", () => ({
-  createLogger: () => ({ error: vi.fn(), warn: (line: string) => void m.warned.push(line), info: vi.fn(), debug: vi.fn() }),
+  createLogger: () => ({ error: vi.fn(), warn: (...a: unknown[]) => void (m.warned.push(String(a[0])), m.logged.push(a)), info: (...a: unknown[]) => void m.logged.push(a), debug: (...a: unknown[]) => void m.logged.push(a) }),
   createTraceId: () => "trace",
 }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ get: async () => null, set: async () => "OK", del: async () => 1 }) } }));
@@ -78,7 +79,7 @@ const card = () => (m.sent.at(-1)!.body["flowJSON"] ?? m.sent.at(-1)!.body["flow
 
 beforeEach(async () => {
   Object.assign(m, {
-    row: null, sealed: [], sent: [], warned: [],
+    row: null, sealed: [], sent: [], warned: [], logged: [],
     ctx: { responseMode: "conversation", channelId: "ch-1", conversationId: "conv-1", bot: { clawAgentId: "ag-1", workspaceId: "ws-1" }, agentSlug: "coder", agentOrgId: "org-1", senderId: "user-1", spacesAppId: "app-1", spacesAppUserId: "bot-1" },
   });
   await render();
@@ -107,12 +108,33 @@ describe("a git host's event", () => {
     expect(m.sent).toHaveLength(1);
   });
 
-  it("shows a new status with the event's title, and keeps the stored texts", async () => {
+  it("shows a new status with the event's texts, and keeps the stored ones", async () => {
     const before = m.row!["data"];
+    expect(await event({ status: "merged", desc: DESC })).toEqual({ outcome: "updated" });
+    expect(card()).toMatchObject({ title: TITLE, desc: DESC, status: "merged" });
+    expect(m.row).toMatchObject({ status: "merged", data: before });
+    expect(await event({ status: "merged", desc: DESC })).toMatchObject({ outcome: "skipped" });
+  });
+
+  it("shows a new description once, and stores it sealed", async () => {
+    const desc = "Keeps the return address";
+    expect(await event({ desc })).toEqual({ outcome: "updated" });
+    expect(card()).toMatchObject({ title: TITLE, desc });
+    expect(m.sealed.at(-1)).toEqual({ owner: m.sealed[0]!.owner, text: desc });
+    expect(JSON.stringify(m.row)).not.toContain("return address");
+    expect(storedValueOk("AgentWidgetBinding", "data", m.row!["data"])).toBe(true);
+    expect(await event({ desc })).toMatchObject({ outcome: "skipped" });
+  });
+
+  it("updates the card without a description when it brings none", async () => {
     expect(await event({ status: "merged" })).toEqual({ outcome: "updated" });
     expect(card()).toMatchObject({ title: TITLE, status: "merged" });
-    expect(m.row).toMatchObject({ status: "merged", data: before });
+    expect(card()).not.toHaveProperty("desc");
+    expect(m.row!["data"]).not.toHaveProperty("desc");
     expect(await event({ status: "merged" })).toMatchObject({ outcome: "skipped" });
+    // The next event that brings one shows it again.
+    expect(await event({ status: "merged", desc: DESC })).toEqual({ outcome: "updated" });
+    expect(card()["desc"]).toBe(DESC);
   });
 
   it("shows a new title once, and stores it sealed", async () => {
@@ -132,13 +154,32 @@ describe("a git host's event", () => {
   });
 });
 
-describe("an event the route can't read", () => {
+describe("the event route", () => {
   const post = (body: unknown) => {
     const layers = (router as unknown as { stack: Array<{ route?: { path: string; stack: Array<{ handle: (req: unknown, res: unknown) => unknown }> } }> }).stack;
     return layers.find((l) => l.route?.path === "/pr-event")!.route!.stack.at(-1)!.handle({ body }, { json: () => undefined });
   };
 
-  it("is logged by the fields missing or wrong, with no value of it", async () => {
+  it("shows the description of one it can read, cut to 10,000 characters, and logs none of its texts", async () => {
+    const send = async (description?: unknown) => {
+      const before = m.logged.length;
+      await post({ provider: "github", status: "merged", prUrl: URL, title: TITLE, description });
+      await vi.waitFor(() => expect(m.logged.slice(before).some((l) => /→/.test(String(l)))).toBe(true));
+    };
+    await send(`  ${DESC}\n`);
+    expect(card()["desc"]).toBe(DESC);
+    const long = "Keeps it. ".repeat(999) + "12345678";
+    await send(`${long} \u{1F600} and more`);
+    expect(card()["desc"]).toBe(long);
+    const sent = m.sent.length;
+    await send(`${long} \u{1F600} and other words past the cut`);
+    for (const none of ["", "  ", null, 7, undefined]) await send(none);
+    expect(m.sent).toHaveLength(sent);
+    expect(JSON.stringify(m.row)).not.toMatch(/Keeps it|redirect|login page/);
+    expect(JSON.stringify(m.logged)).not.toMatch(/Keeps it|redirect|login page/);
+  });
+
+  it("logs an event it can't read by the fields missing or wrong, with no value of it", async () => {
     await post({ provider: "github", status: "half-open", title: TITLE });
     await post({ provider: 7, status: "merged", prUrl: URL, title: TITLE, desc: DESC });
     await post(undefined);
