@@ -608,7 +608,7 @@ export const TopicsExplorer = ({
       <div className='relative h-full w-full'>
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={onClose}
           className='absolute right-6 top-4 z-20 flex items-center justify-center'
