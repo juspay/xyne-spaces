@@ -75,6 +75,7 @@ beforeEach(() => {
   state.bundle = {
     success: true,
     data: {
+      debugDir: "/sessions/example/debug",
       runs: runs.map(([sessionId, userId]) => ({ fileName: `${sessionId}.json`, data: { sessionId, userId, task: `task ${sessionId}` } })),
       subagents: runs.map(([sessionId]) => ({ fileName: `sub-${sessionId}.json`, data: { parentSessionId: sessionId } })),
       debugSession: { sessionId: "s-other-private", userId: "a" },
@@ -87,6 +88,7 @@ describe("an editor of one agent, in a shared thread", () => {
   it("sees that agent's runs, and nothing of a private run or one whose row they may not read", async () => {
     const { status, body } = await debugAs("b");
     expect(status).toBe(200);
+    expect(body["data"]).not.toHaveProperty("debugDir");
     expect(body["data"].runs.map((r: any) => r.data.sessionId)).toEqual(["s-b", "s-shared"]);
     expect(body["data"].subagents.map((s: any) => s.data.parentSessionId)).toEqual(["s-b", "s-shared"]);
     expect(body["data"].debugSession).toBeNull();

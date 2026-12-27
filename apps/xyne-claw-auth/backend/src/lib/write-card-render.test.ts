@@ -124,6 +124,27 @@ describe("an approval card for a tool with no card of its own", () => {
     expect(text).toContain("**note:** `![](https://attacker.example/x.png)`");
   });
 
+  it.each([
+    ["user-send-message", (text: string) => ({ channelId: "c1", content: text })],
+    ["spaces-create-ticket", (text: string) => ({ title: "t", description: text })],
+    ["spaces-create-ticket", (text: string) => ({ title: text })],
+    ["spaces-send-ticket-email", (text: string) => ({ to: ["a@b.example"], subject: "s", body: text })],
+    ["spaces-create-bulk-tickets", (text: string) => ({ tickets: [{ title: text, description: "d" }, { title: "t", description: text }] })],
+    ["spaces-update-bulk-tickets", (text: string) => ({ tickets: [{ ticketId: "t1", description: text }] })],
+    ["spaces-schedule-call", (text: string) => ({ title: text })],
+    ["create-skill", (text: string) => ({ name: "n", content: text })],
+  ])("shows the whole text of a %s call up to the shared limit", (tool, params) => {
+    const text = "x".repeat(19_990) + " the end";
+    const shown = formatActionDescription(tool, params(text));
+    expect(shown).toContain(text);
+    expect(shown).not.toContain("not shown");
+    expect(formatActionDescription(tool, params(text + "y".repeat(12)))).toContain("_…10 more characters not shown_");
+  });
+
+  it.each([" <https://a.example|label>", "<https://a.example|label> ", " "])("fences a value that starts or ends with a space (%j)", (note) => {
+    expect(formatActionDescription("x.tool", { note })).toContain("**note:**\n```\n" + note + "\n```");
+  });
+
   it("says how much of a very long value is not shown", () => {
     const text = formatActionDescription("x.tool", { blob: "y".repeat(20_010) });
     expect(text).toContain("_…10 more characters not shown_");

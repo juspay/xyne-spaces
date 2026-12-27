@@ -20,6 +20,7 @@ import {
   getSandboxSession,
   probeSession,
 } from "../sandbox/index.js";
+import { readOnlyGuard } from "../sandbox/tools.js";
 import { serviceFetch } from "../../mcp/outbound.js";
 
 const MAX_RECORDING_BYTES = 1024 * 1024 * 1024;
@@ -142,6 +143,8 @@ export const analyzeSkillRecording: ToolDefinition = {
     );
     if (!storeKey) return "Error: No conversation context is available for the sandbox.";
     const session = await getSandboxSession(storeKey, context);
+    const denied = session && readOnlyGuard(session, { run: true });
+    if (denied) return denied;
     if (!session || !(await probeSession(session))) {
       return "Error: No live sandbox exists for this conversation. Call sandbox-create first, then retry.";
     }

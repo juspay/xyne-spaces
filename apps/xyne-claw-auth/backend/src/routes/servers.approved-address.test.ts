@@ -16,11 +16,13 @@ vi.hoisted(() => {
 vi.mock("../db.js", () => ({
   prisma: {
     mcpServer: {
-      findUnique: async () => m.row,
+      findUnique: async () => m.row["id"] ? m.row : null,
+      create: async () => { m.steps.push("create"); return m.row; },
       update: async () => { m.steps.push("update"); return m.row; },
       delete: async () => { m.steps.push("delete"); return m.row; },
       findUniqueOrThrow: async () => m.row,
     },
+    tool: { deleteMany: async ({ where }: { where: { source: string } }) => void m.steps.push(`clear ${where.source}`) },
     customConnector: {
       updateMany: async () => { m.steps.push("approve"); return { count: 1 }; },
       findFirst: async () => ({ ownerUserId: "author" }),
@@ -84,6 +86,12 @@ it("asks nothing for a person who may not change the connector", async () => {
   expect(await call("someone", "DELETE", "/srv-1")).toBe(404);
   expect(await call("someone", "POST", "/", edit)).toBe(403);
   expect(m.forget).not.toHaveBeenCalled();
+});
+
+it("starts a new connector without the tools of an earlier one of its type", async () => {
+  m.row = {};
+  expect(await call("author", "POST", "/", edit)).toBe(201);
+  expect(m.steps).toEqual(["create", "clear mcp:acme-crm"]);
 });
 
 it("saves nothing an admin could never approve", async () => {

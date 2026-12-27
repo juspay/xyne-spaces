@@ -43,6 +43,8 @@ import {
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
 import { frontendConfig } from "./config";
+import { providerLink } from "./links";
+import { startSignIn } from "./signIn";
 import { hasAnyMarker, parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
 
 const BACKEND_URL = frontendConfig.spacesAuthBaseUrl;
@@ -213,8 +215,9 @@ export async function upsertUser(user: User): Promise<void> {
   );
 }
 
+/** The Spaces login, back to this page. From the sign-in click: it notes that this tab signs in. */
 export function getLoginUrl(): string {
-  const redirectTo = window.location.href;
+  const redirectTo = startSignIn();
   if (import.meta.env.DEV) {
     // Same pattern as the Spaces dashboard at localhost:5173 — navigate directly
     // to the Spaces backend on localhost:3001. Cookie lands on origin :3001;
@@ -1061,7 +1064,7 @@ export async function startAgentCodexOauth(
     { method: "POST", body: JSON.stringify({}) },
   );
   rememberConnect(data.data.state, data.data, credentialPlace.agentKey(agent.id, "codex", "oauth_token"));
-  return data.data;
+  return { ...data.data, url: providerLink("openai", data.data.url) };
 }
 
 export async function exchangeAgentCodexOauth(
@@ -1085,7 +1088,7 @@ export async function startAgentClaudeOauth(
     { method: "POST", body: JSON.stringify({}) },
   );
   rememberConnect(data.data.state, data.data, credentialPlace.agentKey(agent.id, "claude", "oauth_token"));
-  return data.data;
+  return { ...data.data, url: providerLink("claude", data.data.url) };
 }
 
 export async function exchangeAgentClaudeOauth(
@@ -1994,7 +1997,7 @@ export async function createSlackAgentApp(
     method: "POST",
     body: JSON.stringify(orgId ? { orgId } : {}),
   });
-  return response.data;
+  return { ...response.data, installUrl: providerLink("slack", response.data.installUrl) };
 }
 
 export async function syncSlackAgentApp(
@@ -2008,7 +2011,7 @@ export async function syncSlackAgentApp(
     method: "POST",
     body: JSON.stringify(orgId ? { orgId } : {}),
   });
-  return response.data;
+  return { ...response.data, installUrl: providerLink("slack", response.data.installUrl) };
 }
 
 export interface SlackAgentStatus {
@@ -4117,7 +4120,6 @@ export function subscribeLiveConversation(
 
 export interface DebugArtifactBundle {
   conversationId: string;
-  debugDir: string | null;
   debugSession: Record<string, unknown> | null;
   debugEvents: Record<string, unknown>[] | null;
   runs: Array<{ fileName: string; data: Record<string, unknown> }>;
@@ -4433,7 +4435,7 @@ export async function initiateCopilotGitHubLogin(userId: string): Promise<GitHub
     { method: "POST", headers: { "x-user-id": userId } },
   );
   rememberConnect(`copilot:${userId}`, data.data, credentialPlace.userKey("copilot", "oauth_token"));
-  return data.data;
+  return { ...data.data, verificationUri: providerLink("github", data.data.verificationUri) };
 }
 
 /** Each poll is signed by this device (silently once it is approved). */
@@ -4468,7 +4470,7 @@ export async function startCodexOauth(userId: string): Promise<{ url: string; st
     { method: "POST", headers: { "x-user-id": userId } },
   );
   rememberConnect(data.data.state, data.data, credentialPlace.userKey("codex", "oauth_token"));
-  return data.data;
+  return { ...data.data, url: providerLink("openai", data.data.url) };
 }
 
 export async function exchangeCodexOauth(userId: string, payload: { code: string; state: string }): Promise<void> {

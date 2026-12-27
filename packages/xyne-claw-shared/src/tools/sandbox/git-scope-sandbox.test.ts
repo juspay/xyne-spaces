@@ -16,8 +16,9 @@ import { setRepoConfigLoader } from "./repo-config-source.js";
 import { SHARED_SANDBOX_PROFILE_KEY } from "./shared-profile-keys.js";
 import { REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
 import { postmanSbxRunCollection } from "../postman-sbx/tools.js";
+import { analyzeSkillRecording } from "../record-skill/tools.js";
 import { createVideoExplainer } from "../video-explainer/tools.js";
-import { sandboxCreate, sandboxListProfiles, sandboxRepoSetup, sandboxRun, type RepoSetupConfig } from "./tools.js";
+import { sandboxCreate, sandboxListProfiles, sandboxRepoSetup, sandboxRun, sandboxWriteFile, type RepoSetupConfig } from "./tools.js";
 import { startFakeK8s, startFakeRouter, fakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
 
 vi.mock("@xyne/kata-sdk", async (importActual) => (await import("./__tests__/unspaced-sdk.js")).unspacedSdk(await importActual()));
@@ -423,15 +424,27 @@ describe("sandbox-repo-setup", () => {
 
   it("keeps a delegated sandbox read-only even when setup asks to write", async () => {
     await withSharedSandboxBuiltIn(async () => {
-      const ctx = chat({ forceReadOnlySandbox: "true" });
+      const ctx = chat({
+        forceReadOnlySandbox: "true",
+        taskCommand: "/record-skill",
+        recordingFiles: JSON.stringify([{ fileName: "clip.mp4", mimeType: "video/mp4", attachmentId: "clip" }]),
+      });
       expect(await setup(ctx, "proj-a")).not.toMatch(/^Error/);
       const before = router.sent.length;
       expect(await postmanSbxRunCollection.execute({ collectionJson: "{}" }, ctx)).toContain("read-only");
+      expect(await analyzeSkillRecording.execute({}, ctx)).toContain("read-only");
       const story = { title: "Demo", scenes: [{ kind: "title", narration: "Hello." }] };
       expect(await createVideoExplainer.execute(story, ctx)).toContain("read-only");
       expect(router.sent).toHaveLength(before);
     });
   });
+
+  it("lets an automation with write access claim its profile sandbox", async () => {
+    const ctx = chat({ eventType: "automation", allowWriteInReadOnlyJob: "true" });
+    const { sessionId } = JSON.parse(await setup(ctx, "proj-a"));
+    const result = await sandboxWriteFile.execute({ sessionId, path: "/workspace/note.txt", content: "hello" }, ctx);
+    expect(JSON.parse(result)).toMatchObject({ written: true });
+  }, 30_000);
 
   it("a failed video render gives its error with secrets masked", async () => {
     const ctx = chat();
