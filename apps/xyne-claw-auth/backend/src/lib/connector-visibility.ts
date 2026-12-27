@@ -71,3 +71,10 @@ export async function userOrgId(userId: string): Promise<string | null> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
   return user?.orgId ?? null;
 }
+
+/** The tool rows `orgId` can see, as a Prisma filter: a connector's tools when it is a built-in or that org's own custom one, and every tool that is no connector's. */
+export async function visibleToolsWhere(orgId: string | null) {
+  const custom = orgId ? await prisma.mcpServer.findMany({ where: { custom: { orgId } }, select: { type: true } }) : [];
+  const sources = [...Object.keys(STATIC_ADAPTERS), ...custom.map((server) => server.type)].map((type) => `mcp:${type}`);
+  return { AND: [{ OR: [{ NOT: { source: { startsWith: "mcp:" } } }, { source: { in: sources } }] }] };
+}

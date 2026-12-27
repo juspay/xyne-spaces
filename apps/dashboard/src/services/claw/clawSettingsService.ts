@@ -1,4 +1,5 @@
 import { clawRequest } from './clawRequest';
+import { providerLink } from '../../../../../packages/xyne-claw-shared/browser/links';
 import {
   clawConnectSignature,
   clawTypedKeyBox,
@@ -100,7 +101,7 @@ export async function initiateCopilotGitHubLogin(userId: string): Promise<GitHub
     headers: { [USER_ID_HEADER]: userId },
   });
   rememberConnect(`copilot:${userId}`, data.data);
-  return data.data;
+  return { ...data.data, verificationUri: providerLink('github', data.data.verificationUri) };
 }
 
 /** Each poll is signed by this device (silently once it is approved). */
@@ -163,7 +164,7 @@ export async function startCodexOauth(userId: string): Promise<CodexOauthStart> 
     headers: { [USER_ID_HEADER]: userId },
   });
   rememberConnect(data.data.state, data.data);
-  return data.data;
+  return { ...data.data, url: providerLink('openai', data.data.url) };
 }
 
 export async function exchangeCodexOauth(
@@ -203,7 +204,7 @@ export async function startClaudeOauth(userId: string): Promise<ClaudeOauthFlow>
     body: JSON.stringify({}),
   });
   rememberConnect(data.data.state, data.data);
-  return data.data;
+  return { ...data.data, url: providerLink('claude', data.data.url) };
 }
 
 /**

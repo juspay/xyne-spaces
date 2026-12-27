@@ -1,3 +1,5 @@
+import { isXyneOrigin } from '../../../utils/browserPanelPartition';
+import { mayActOnPage } from './pageActionGrants';
 import type { ElectronWebviewElement } from '../../../types/electron';
 import { wakePage } from '../../InAppBrowser/BrowserWebview';
 
@@ -275,15 +277,20 @@ function scriptKeyScript(key: string): string {
 /**
  * Presses a key in a page. The tab on screen takes the keyboard to get it, as it
  * always has; one out of sight gets it from its own script, and leaves the
- * reader's keyboard where it is.
+ * reader's keyboard where it is. False when the page has left `site`: nothing was pressed.
  */
-async function pressKey(wv: ElectronWebviewElement, key: string, shown: boolean): Promise<void> {
-  if (!shown) {
-    await wv.executeJavaScript(scriptKeyScript(key));
-    return;
+async function pressKey(
+  wv: ElectronWebviewElement,
+  key: string,
+  shown: boolean,
+  site: string,
+): Promise<boolean> {
+  if ((await runOnSite(wv, site, shown ? 'true' : scriptKeyScript(key))) === 'moved') return false;
+  if (shown) {
+    wv.focus();
+    await sendKey(wv, key);
   }
-  wv.focus();
-  await sendKey(wv, key);
+  return true;
 }
 
 /**
@@ -357,9 +364,70 @@ function listTabs(): PageToolResult {
   };
 }
 
+/** The tools that act on a page, as the person signed in there. */
+const ACTIONS: ReadonlySet<string> = new Set(['page-click', 'page-type', 'page-press']);
+
+function siteOf(wv: ElectronWebviewElement): string {
+  try {
+    return new URL(wv.getURL()).origin;
+  } catch {
+    return '';
+  }
+}
+
+const MOVED_ON: PageToolResult = {
+  ok: false,
+  content: 'The page went to another site meanwhile. Take a fresh page-snapshot.',
+};
+
+/** Runs `script` in the page, only while the page is still on `site`. */
+async function runOnSite<T>(
+  wv: ElectronWebviewElement,
+  site: string,
+  script: string,
+): Promise<T | 'moved'> {
+  return (await wv.executeJavaScript(
+    `location.origin === ${JSON.stringify(site)} ? (${script}) : 'moved'`,
+  )) as T | 'moved';
+}
+
+/** The site `runId` may act on now, the page's own; else why it may not. */
+async function siteToActOn(
+  runId: string,
+  wv: ElectronWebviewElement,
+): Promise<string | PageToolResult> {
+  if (!runId) {
+    return {
+      ok: false,
+      content: 'Clicking and typing needs a newer Xyne app. Ask the user to update it.',
+    };
+  }
+  const site = siteOf(wv);
+  if (!site) return { ok: false, content: 'The page has not loaded yet. Try again.' };
+  if (isXyneOrigin(site)) {
+    return { ok: false, content: 'Clicking and typing is for other sites, not Xyne itself.' };
+  }
+  const answer = await mayActOnPage(runId, site);
+  if (answer === 'declined') {
+    return {
+      ok: false,
+      content: `The user did not allow clicking or typing on ${site}. Nothing was done; do not try again.`,
+    };
+  }
+  if (answer === 'waiting') {
+    return {
+      ok: false,
+      content: `The user is being asked, in the Xyne app, to allow clicking and typing on ${site}. Nothing was done yet: tell them, then try again.`,
+    };
+  }
+  return site;
+}
+
+/** `runId`: whose call it is, for the person's word on acting (pageActionGrants.ts). */
 export async function executePageTool(
   toolName: string,
   args: Record<string, unknown>,
+  runId: string,
   target?: ElectronWebviewElement | null,
 ): Promise<PageToolResult> {
   if (toolName === TABS_TOOL) {
@@ -386,6 +454,12 @@ export async function executePageTool(
   if (!wv) return { ok: false, content: NO_PAGE };
   // A tab out of sight may be frozen; it runs again before it is asked anything.
   await wakePage(wv);
+  let site = '';
+  if (ACTIONS.has(toolName)) {
+    const answer = await siteToActOn(runId, wv);
+    if (typeof answer !== 'string') return answer;
+    site = answer;
+  }
   // On screen: the SDLC browser's page, or the workspace's shown tab.
   const shown = target !== undefined || wv === getWorkspaceWebview();
 
@@ -449,7 +523,8 @@ export async function executePageTool(
       case 'page-click': {
         const ref = typeof args['ref'] === 'string' ? args['ref'] : '';
         if (!ref) return unknownRef('(missing)');
-        const raw = (await wv.executeJavaScript(clickScript(ref))) as { found?: boolean };
+        const raw = await runOnSite<{ found?: boolean }>(wv, site, clickScript(ref));
+        if (raw === 'moved') return MOVED_ON;
         if (!raw?.found) return unknownRef(ref);
         await delay(SETTLE_MS);
         return { ok: true, content: `Clicked ${ref}.\n${describe(wv)}` };
@@ -459,10 +534,11 @@ export async function executePageTool(
         const ref = typeof args['ref'] === 'string' ? args['ref'] : '';
         const text = typeof args['text'] === 'string' ? args['text'] : '';
         if (!ref) return unknownRef('(missing)');
-        const raw = (await wv.executeJavaScript(typeScript(ref, text))) as { found?: boolean };
+        const raw = await runOnSite<{ found?: boolean }>(wv, site, typeScript(ref, text));
+        if (raw === 'moved') return MOVED_ON;
         if (!raw?.found) return unknownRef(ref);
         if (args['submit'] === true) {
-          await pressKey(wv, 'Enter', shown);
+          if (!(await pressKey(wv, 'Enter', shown, site))) return MOVED_ON;
           await delay(SETTLE_MS);
           return { ok: true, content: `Typed into ${ref} and pressed Enter.\n${describe(wv)}` };
         }
@@ -472,7 +548,7 @@ export async function executePageTool(
       case 'page-press': {
         const key = typeof args['key'] === 'string' ? args['key'] : '';
         if (!key) return { ok: false, content: 'page-press needs a key name.' };
-        await pressKey(wv, key, shown);
+        if (!(await pressKey(wv, key, shown, site))) return MOVED_ON;
         await delay(SETTLE_MS);
         return { ok: true, content: `Pressed ${key}.\n${describe(wv)}` };
       }

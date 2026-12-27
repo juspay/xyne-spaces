@@ -117,6 +117,7 @@ export function AppV3() {
                 </svg>
                 Sign in with Google
               </button>
+              {auth.loginError && <p role="alert" className="text-center text-[13px] text-xyne-error">{auth.loginError}</p>}
               </div>
 
             </div>

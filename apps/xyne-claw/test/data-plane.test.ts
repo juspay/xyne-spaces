@@ -893,14 +893,32 @@ describe("citation tokens", () => {
   it("the runtime's own citations are sealed as reply text, beside the result's seal; an MCP one's stays as it came", async () => {
     const { recordCitations, recordDebug } = await import("../src/citations.js");
     const cite = { kind: "ticket" as const, ticketId: "PROJ-2", label: "Ticket PROJ-2" };
-    recordCitations("call_c", [cite, { sealedJson: "⟦ref:r_0000000000000000000000c2⟧" }]);
-    recordDebug("call_c", { yql: "select" });
-    const card = await dp.withDataPlaneRun("sess-18", "tok", async () => (await dp.sealToolEnd(dp.currentDataPlaneRun()!, { name: "kb" }, "call_c", {}, { content: [{ type: "text", text: "found" }] })).card);
+    const card = await dp.withDataPlaneRun("sess-18", "tok", async () => {
+      recordCitations("call_c", [cite, { sealedJson: "⟦ref:r_0000000000000000000000c2⟧" }]);
+      recordDebug("call_c", { yql: "select" });
+      return (await dp.sealToolEnd(dp.currentDataPlaneRun()!, { name: "kb" }, "call_c", {}, { content: [{ type: "text", text: "found" }] })).card;
+    });
     expect(card.citations).toEqual([{ sealedJson: "⟦ref:r_eeeeeeeeeeeeeeeeeeeeeee0⟧" }, { sealedJson: "⟦ref:r_0000000000000000000000c2⟧" }]);
     const puts = seen.filter((x) => x.path === "/v1/refs/seal").map((x) => JSON.parse(x.body).items);
     expect(puts).toHaveLength(2);
     expect(puts).toContainEqual([{ text: JSON.stringify(cite), reply: true }]);
     expect(puts).toContainEqual([{ text: "found", expand: true }, { text: JSON.stringify({ yql: "select" }), expand: true }]);
+  });
+
+  it("a call's citations and debug stay in the run that recorded them", async () => {
+    const { heldFor, recordCitations, recordDebug, takeCitations, takeDebug } = await import("../src/citations.js");
+    const cite = { kind: "ticket" as const, ticketId: "PROJ-3", label: "Ticket PROJ-3" };
+    await dp.withDataPlaneRun("sess-21", "tok", async () => {
+      recordCitations("answer-tickets", [cite]);
+      recordDebug("answer-tickets", { yql: "select" });
+      await dp.withDataPlaneRun("sess-22", "tok", async () => {
+        expect(heldFor(dp.currentDataPlaneRun()!, "answer-tickets")).toEqual({});
+        expect(takeCitations("answer-tickets")).toBeUndefined();
+        expect(takeDebug("answer-tickets")).toBeUndefined();
+      });
+      expect(takeCitations("answer-tickets")).toMatchObject([cite]);
+      expect(takeDebug("answer-tickets")).toEqual({ yql: "select" });
+    });
   });
 
   it("a card-less end is filled in by the time the run's holds settle", async () => {
