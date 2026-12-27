@@ -209,7 +209,7 @@ export async function completeEntityPrompt(
       `[entity-llm] LiteLLM ${res.status} purpose=${purpose ?? "-"}: ${body.slice(0, 300)}`,
     );
     throw new EntityLlmError(
-      `LiteLLM error: ${res.status} ${body.slice(0, 500)}`,
+      `LiteLLM error: ${res.status}`,
       502,
     );
   }
