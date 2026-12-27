@@ -13,6 +13,7 @@ const client = () =>
   new KataClient({
     routerUrl: "http://router.test",
     minCreateSpacingMs: 0,
+    signCall: () => ({}),
     k8sClient: {
       createNamespacedCustomObject: async () => ({}),
       deleteNamespacedCustomObject: async () => ({}),

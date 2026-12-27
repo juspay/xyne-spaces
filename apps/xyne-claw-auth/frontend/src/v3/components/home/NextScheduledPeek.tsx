@@ -2,8 +2,8 @@
  * NextScheduledPeek — single-line peek at the soonest upcoming scheduled job.
  *
  * If no upcoming job exists, the card collapses to a quiet "no upcoming runs"
- * line. Click anywhere on the card to navigate to /v3/workflows for the full
- * scheduled list.
+ * line. Click anywhere on the card to open its agent, whose Scheduled
+ * panel has the full list.
  */
 
 import { useNavigate } from "react-router-dom";
@@ -49,7 +49,7 @@ export function NextScheduledPeek({
   return (
     <button
       type="button"
-      onClick={() => navigate("/v3/workflows")}
+      onClick={() => navigate(`/v3/agents/${encodeURIComponent(job.agentSlug)}`)}
       className="group bg-xyne-surface border border-xyne-border rounded-[14px] px-[16px] py-[12px] flex items-center gap-[12px] hover:border-xyne-border-strong transition-colors text-left"
     >
       <div className="w-[24px] h-[24px] rounded-full bg-xyne-surface-sunken border border-xyne-border flex items-center justify-center text-xyne-fg-tertiary flex-shrink-0">

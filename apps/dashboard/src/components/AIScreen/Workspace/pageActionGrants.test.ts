@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { answerPageAction, mayActOnPage, pageActionRequests } from './pageActionGrants';
+import {
+  answerPageAction,
+  dropPageActionRequests,
+  mayActOnPage,
+  pageActionRequests,
+} from './pageActionGrants';
 
 const SITE = 'https://bank.example.com';
 
@@ -35,6 +40,14 @@ describe('mayActOnPage', () => {
     expect(pageActionRequests()).toHaveLength(1);
     answerPageAction(`run-3|${SITE}`, true);
     expect(await mayActOnPage('run-3', SITE)).toBe('allowed');
+  });
+
+  it("a run's questions go away when it ends, and another run's stay", async () => {
+    void mayActOnPage('run-5', SITE);
+    void mayActOnPage('run-55', SITE);
+    dropPageActionRequests('run-5');
+    expect(pageActionRequests().map(request => request.key)).toEqual([`run-55|${SITE}`]);
+    await vi.runAllTimersAsync();
   });
 
   it('a question nobody answers goes away', async () => {

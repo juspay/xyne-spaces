@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildWriteResultFlow } from "xyne-claw-shared";
 
 // Real HMAC round-trips (routes/mcp.ts signing), so the subagent binding is
 // checked against the same keys and canonical payload production uses.
 const { signAction, verifyActionSignature, writeActionPayload } = await import("../routes/mcp.js");
+const { newWriteActionTerms, writeActionExpired, writeActionTerms } = await import("./write-action-terms.js");
 const { buildWriteApprovalCardFlow, formatActionDescription, mintWriteCardAction, readPendingWriteAction, writeCardBinding } = await import("./write-card-render.js");
 
 const base = {
@@ -37,6 +38,46 @@ describe("write action signing — subagent binding", () => {
     expect(verifyActionSignature(writeActionPayload(action), action.signature)).toBe(true);
     expect(verifyActionSignature({ ...base }, action.signature)).toBe(false);
     expect(verifyActionSignature(writeActionPayload({ ...action, subagentId: "sub-b" }), action.signature)).toBe(false);
+  });
+});
+
+describe("write action terms", () => {
+  const core = writeActionPayload({ ...base });
+
+  it("are covered by the signature, and the card keeps the ones the write was queued with", async () => {
+    const signature = signAction(core, newWriteActionTerms("run-1", "write", "conn-1"));
+    expect(writeActionTerms(signature)).toMatchObject({ connection: "conn-1", exp: expect.any(Number) });
+    expect(verifyActionSignature(core, signature)).toBe(true);
+
+    const [mac] = signature.split(".");
+    expect(verifyActionSignature(core, mac!)).toBe(false);
+    expect(verifyActionSignature(core, `${mac}.${newWriteActionTerms("run-1", "write", "conn-2")}`)).toBe(false);
+
+    const card = await mintWriteCardAction({ ...core, signature }, identity);
+    expect(writeActionTerms(card.signature)).toEqual(writeActionTerms(signature));
+    expect(verifyActionSignature({ ...writeActionPayload(card), ...writeCardBinding({ ...identity, cardId: card.cardId }) }, card.signature)).toBe(true);
+  });
+
+  it("are the same for the same write in one run, so it is one card", () => {
+    const id = (run: string, write: string) => writeActionTerms(`s.${newWriteActionTerms(run, write)}`)!.id;
+    vi.useFakeTimers({ now: new Date("2030-01-01T10:00:00Z"), toFake: ["Date"] });
+    try {
+      const first = newWriteActionTerms("run-1", "write", "conn-1");
+      vi.setSystemTime(new Date("2030-01-01T10:20:00Z"));
+      expect(newWriteActionTerms("run-1", "write", "conn-1")).toBe(first);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(id("run-1", "write")).not.toBe(id("run-2", "write"));
+    expect(id("run-1", "write")).not.toBe(id("run-1", "other"));
+  });
+
+  it("a signature without terms still verifies and doesn't expire", () => {
+    const signature = signAction(core);
+    expect(verifyActionSignature(core, signature)).toBe(true);
+    expect(verifyActionSignature(core, `${signature}zz`)).toBe(false);
+    expect(writeActionTerms(signature)).toBeNull();
+    expect(writeActionExpired(signature)).toBe(false);
   });
 });
 

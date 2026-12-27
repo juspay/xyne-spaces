@@ -1,11 +1,8 @@
 /**
- * Shared concurrency gate for direct LiteLLM calls (eval judge + extraction).
+ * Shared concurrency gate for direct background LiteLLM calls (entity extraction).
  *
  * The proxy key allows only a handful of parallel requests (currently 5) and is
- * shared with live agent runs. Before this gate, each call path (judge worker,
- * import extraction, run replays) throttled itself independently, so together
- * they routinely blew the cap and burned their retries on 429s. Every direct
- * eval LLM call now acquires a slot here, and 429s with a Retry-After are
+ * shared with live agent runs. Every such call acquires a slot here, and 429s with a Retry-After are
  * respected once globally instead of per-caller.
  *
  * Tune with EVAL_LLM_MAX_CONCURRENT (default 2 — leaves headroom for agents).

@@ -2,15 +2,6 @@ import { findCommand, renderCommandHelp, renderCommandList } from "@xyne/shared/
 import { getLoopTemplate } from "xyne-claw-shared";
 import type { WebhookCommandCtx } from "./context.js";
 
-const CHAT_ONLY_LINES = [
-  "",
-  "*In this chat*",
-  "- `/new` (or `/reset`, `/clear`) — start a fresh conversation",
-  "- `/agents` — the agents you can talk to here · `/<agent> <message>` — send a message to one of them",
-  "- `/stop` also works as `/cancel` or `/abort`",
-  "- Files a chat can't carry (HTML traces, big downloads) arrive as a link that opens in your browser",
-];
-
 export interface HelpLoopCommand {
   name: string;
   description: string;
@@ -29,7 +20,7 @@ function loopCommandHelp(c: HelpLoopCommand): string {
   ].join("\n");
 }
 
-export function buildHelpText(opts: { chat: boolean; command?: string; loops?: HelpLoopCommand[] }): string {
+export function buildHelpText(opts: { command?: string; loops?: HelpLoopCommand[] }): string {
   const loops = opts.loops ?? [];
   if (opts.command) {
     const def = findCommand(opts.command);
@@ -45,7 +36,6 @@ export function buildHelpText(opts: { chat: boolean; command?: string; loops?: H
     ...(loops.length > 0
       ? ["", "*Loop commands built in your org*", ...loops.map((c) => `- \`/${c.name}\` — ${c.description}${c.published ? "" : " _(draft, only you)_"}`)]
       : []),
-    ...(opts.chat ? CHAT_ONLY_LINES : []),
   ].join("\n");
 }
 
@@ -54,7 +44,7 @@ export async function handleHelp(ctx: WebhookCommandCtx, command?: string): Prom
     ? await import("../loop-command-defs.js").then((m) => m.listRunnableLoopCommands(ctx.agent.orgId!, ctx.payload.userId)).catch(() => [])
     : [];
   await ctx.reply(
-    buildHelpText({ chat: Boolean(ctx.channelDelivery), ...(command ? { command } : {}), loops }),
+    buildHelpText({ ...(command ? { command } : {}), loops }),
     "Failed to post /help reply",
   );
 }

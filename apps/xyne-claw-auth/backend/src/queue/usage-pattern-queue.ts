@@ -15,6 +15,7 @@
 
 import { Queue } from "bullmq";
 import { redisService } from "../redis.js";
+import { sealJob, type SealedJob } from "./sealed-job.js";
 import { usagePatternJobId } from "./usage-pattern-job-id.js";
 
 export interface UsagePatternJobData {
@@ -29,13 +30,13 @@ export interface UsagePatternJobData {
   requestedBy?: string;
 }
 
-export const USAGE_PATTERN_QUEUE_NAME = "usage-pattern-sync";
+export const USAGE_PATTERN_QUEUE_NAME = "usage-pattern-sync-sealed";
 
-let queue: Queue<UsagePatternJobData> | undefined;
+let queue: Queue<SealedJob> | undefined;
 
-export function getUsagePatternQueue(): Queue<UsagePatternJobData> {
+export function getUsagePatternQueue(): Queue<SealedJob> {
   if (!queue) {
-    queue = new Queue<UsagePatternJobData>(USAGE_PATTERN_QUEUE_NAME, {
+    queue = new Queue<SealedJob>(USAGE_PATTERN_QUEUE_NAME, {
       connection: redisService.getConnection(),
       defaultJobOptions: {
         // Distilling fails transiently (claw rolling, LiteLLM refusing); the
@@ -87,7 +88,7 @@ export async function enqueueUsagePatternSync(
     const removed = await existing.remove().then(() => true).catch(() => false);
     if (!removed) return "duplicate";
   }
-  await q.add("synthesize", data, { jobId: id });
+  await q.add("synthesize", sealJob(USAGE_PATTERN_QUEUE_NAME, id, data), { jobId: id });
   return "enqueued";
 }
 

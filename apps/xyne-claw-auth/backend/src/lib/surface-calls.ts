@@ -209,6 +209,14 @@ export function nextSurfaceCall(deviceId: string): Promise<{
   return asDeviceOwner(deviceId, () => claimNext(deviceId), null);
 }
 
+/** A check whether a call waits for `device`: one read each time, as the device's owner. */
+export function surfaceCallWaits(device: { id: string; userId: string; orgId: string }): () => Promise<boolean> {
+  let owner: Awaited<ReturnType<typeof userPrincipal>> | undefined;
+  return async () =>
+    runAs((owner ??= await userPrincipal(device.userId, device.orgId)), async () =>
+      (await prisma.surfaceCall.findFirst({ where: { deviceId: device.id, status: "PENDING", expiresAt: { gt: new Date() } }, select: { id: true } })) !== null);
+}
+
 async function claimNext(deviceId: string): Promise<{ id: string; toolName: string; args: Record<string, unknown> } | null> {
   const now = new Date();
   const row = await prisma.surfaceCall.findFirst({

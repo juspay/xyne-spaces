@@ -56,20 +56,13 @@ describe("the run starts that say the person started the run", () => {
       "routes/webhook.ts handleWebhook",
       "routes/webhook.ts redispatchQueuedMessage",
       "routes/webhook.ts redispatchStoredQueuedMessage",
-      "surfaces/messaging/busy.ts dispatchOrQueueChannelRun",
-      "surfaces/messaging/dispatch.ts postChannelRun",
-      "surfaces/messaging/inbound.ts handleOne",
-      "surfaces/messaging/threads/orchestrator.ts dispatchTask",
       "surfaces/slack/dispatch.ts dispatchSlackRun",
     ]);
   });
 
   it.each([
-    ["a workflow trigger", "routes/chain-workflows.ts"],
-    ["a chain handoff, a plan's second turn and a goal's next turn", "routes/webhook.ts handleRunResult"],
-    ["a nudge", "proactive/deliver.ts deliverNudge"],
+    ["a plan's second turn and a goal's next turn", "routes/webhook.ts handleRunResult"],
     ["an experiment's epoch", "lib/experiment.ts dispatchExperimentRun"],
-    ["an evaluation's arm", "lib/eval-run.ts"],
     ["a card's continuation", "lib/xyne-ai-continuation.ts dispatchAsUser"],
     ["an approval's continuation", "lib/local-harness-approval.ts"],
     ["a card's click", "routes/flow-action.ts"],

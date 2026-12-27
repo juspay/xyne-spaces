@@ -21,12 +21,10 @@ const MAX_LIMIT = 12;
 const MIN_LIMIT = 1;
 
 /**
- * The shared agent bank a run searches: the id claw-auth sent, else the agent's bank in the run's
- * org. No org → none (there is no slug-only bank). Used by /run and the queued path alike.
+ * The shared agent bank a run searches: the agent's bank in the run's org. No org → none (there
+ * is no slug-only bank). Used by /run and the queued path alike.
  */
-export function runMemoryBankId(agentSlug: string | undefined, orgId: string | undefined, memoryBankId: string | undefined): string | undefined {
-  const sent = memoryBankId?.trim();
-  if (sent) return sent;
+export function runMemoryBankId(agentSlug: string | undefined, orgId: string | undefined): string | undefined {
   const org = orgId?.trim();
   return org && agentSlug ? bankIdForAgentOrg(agentSlug, org) : undefined;
 }

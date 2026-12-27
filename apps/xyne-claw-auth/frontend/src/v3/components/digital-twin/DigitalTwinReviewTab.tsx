@@ -57,6 +57,7 @@ function CandidateRow({
   // Committed copy shown when not editing — updated after a successful save.
   const [committed, setCommitted] = useState(candidate.editedText ?? candidate.text);
 
+  const [expanded, setExpanded] = useState(false);
   const isBusy = acting !== null;
   const isDirty = text.trim() !== committed.trim();
 
@@ -125,7 +126,11 @@ function CandidateRow({
             className="w-full resize-none rounded-lg border border-xyne-brand bg-xyne-surface-sunken px-[10px] py-[7px] text-[12px] leading-relaxed text-xyne-fg-primary focus:outline-none disabled:opacity-60"
           />
         ) : (
-          <p className="line-clamp-2 text-[12px] leading-relaxed text-xyne-fg-primary">
+          <p
+            className={`${expanded ? "whitespace-pre-wrap" : "line-clamp-2"} cursor-pointer text-[12px] leading-relaxed text-xyne-fg-primary`}
+            title={expanded ? "Show less" : "Show the full text"}
+            onClick={() => setExpanded((v) => !v)}
+          >
             {committed}
           </p>
         )}
@@ -273,12 +278,12 @@ export function DigitalTwinReviewTab({ userId, onApproved }: DigitalTwinReviewTa
 
   /* ── Bulk approve: one subsystem group, or every group at once ──
      Backed by /clusters/:subsystem/approve, which retains every pending
-     candidate in that subsystem to Hindsight in the background (returns 202).
+     candidate listed here to Hindsight in the background (returns 202).
      We optimistically drop the approved group(s) from the list. */
-  const approveGroup = useCallback(async (subsystem: string) => {
+  const approveGroup = useCallback(async ({ subsystem, candidates }: { subsystem: string; candidates: DigitalTwinCandidate[] }) => {
     setBulkActing(subsystem);
     try {
-      const { count } = await approveDigitalTwinCluster(userId, subsystem);
+      const { count } = await approveDigitalTwinCluster(userId, subsystem, candidates.map((c) => c.id));
       showSnackbar({ variant: "success", title: `Approving ${count ?? "all"} — saving to Hindsight` });
       setGroups((prev) => prev.filter((g) => g.subsystem !== subsystem));
       onApproved?.();
@@ -290,11 +295,10 @@ export function DigitalTwinReviewTab({ userId, onApproved }: DigitalTwinReviewTa
   }, [userId, onApproved, showSnackbar]);
 
   const approveEverything = useCallback(async () => {
-    const subsystems = groups.map((g) => g.subsystem);
-    if (subsystems.length === 0) return;
+    if (groups.length === 0) return;
     setBulkActing("__all__");
     try {
-      await Promise.all(subsystems.map((s) => approveDigitalTwinCluster(userId, s)));
+      await Promise.all(groups.map((g) => approveDigitalTwinCluster(userId, g.subsystem, g.candidates.map((c) => c.id))));
       showSnackbar({ variant: "success", title: `Approving all ${totalPending} proposals — saving to Hindsight` });
       setGroups([]);
       onApproved?.();
@@ -388,7 +392,7 @@ export function DigitalTwinReviewTab({ userId, onApproved }: DigitalTwinReviewTa
               <Tooltip content={`Approve all ${group.candidates.length} in ${info.label}`} side="left">
                 <button
                   type="button"
-                  onClick={() => void approveGroup(group.subsystem)}
+                  onClick={() => void approveGroup(group)}
                   disabled={bulkActing !== null}
                   className="ml-auto flex items-center gap-[5px] rounded-full border border-xyne-success-fg/40 px-[10px] py-[4px] text-[11px] font-semibold text-xyne-success-fg transition hover:bg-xyne-surface-sunken active:scale-95 disabled:opacity-50"
                 >

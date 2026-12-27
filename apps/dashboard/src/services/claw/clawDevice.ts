@@ -541,7 +541,7 @@ export type {
   ConnectionFeature as ClawConnectionFeature,
 };
 
-/** What the user has let run without a browser on their connections (WhatsApp, Gmail inbox, apps…). */
+/** What the user has let run without a browser on their connections (Gmail inbox, apps…). */
 export function listClawConnectionDelegations(): Promise<ConnectionDelegation[]> {
   return devices.connectionDelegations();
 }
@@ -595,7 +595,7 @@ const PROOF_ERROR_TEXT: Record<string, string> = {
   'device-signature-required': "Approve in Spaces from a browser you've approved.",
   'device-not-approved': "Approve in Spaces from a browser you've approved.",
   'device-unknown': "This browser's approval has expired or was revoked. Try again.",
-  'delegation-missing': 'Allow this connection on WhatsApp in its settings.',
+  'delegation-missing': 'Allow this use of the connection in its settings.',
   'admin-passkey-required': 'Confirm with your passkey to do this.',
   'connector-address-not-approved': 'An org admin needs to approve this connector first.',
   'passkey-cancelled': 'Passkey prompt cancelled.',

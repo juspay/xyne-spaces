@@ -121,6 +121,7 @@ function pushBranchesByRepo(value: unknown, defaults: ReadonlyMap<string, Readon
     if (!Array.isArray(branches) || branches.length === 0 || !branches.every(isPushBranchPattern)) {
       throw new GitScopeError(`${profile}: pushBranches["${repo}"] must be one or more of: ${PUSH_BRANCH_PATTERN_HELP}`);
     }
+    if (own.size === 0) throw new GitScopeError(`${profile}: pushBranches["${repo}"] needs the repository's defaultBranch on the profile`);
     // main and master are refused by the pattern rule; this covers a repo whose default branch has another name
     if (branches.some((pattern) => [...own].some((branch) => coversBranchAnyCase(pattern, branch)))) {
       throw new GitScopeError(`${profile}: pushBranches["${repo}"] may not cover the repository's default branch`);

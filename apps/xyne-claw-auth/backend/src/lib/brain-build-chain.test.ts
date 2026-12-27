@@ -7,15 +7,16 @@ const spaces = vi.hoisted(() => ({ answer: { stopped: false, waiting: 5, lastBat
 const ended = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const runs = vi.hoisted(() => [] as Array<{ body: Record<string, unknown>; who: Record<string, unknown> }>);
 const tokens = vi.hoisted(() => new Map<string, string>());
-const sessions = vi.hoisted(() => [] as string[]);
+/** Each session stored: its id, its text, and whether its run had started. */
+const sessions = vi.hoisted(() => [] as Array<{ id: string; task: string | undefined; started: boolean }>);
 /** What each card draw showed, and what happens while a run is being started. */
 const drawn = vi.hoisted(() => [] as string[]);
-const hooks = vi.hoisted(() => ({ duringStart: undefined as undefined | (() => Promise<void>), startError: undefined as string | undefined, beforeDraw: undefined as undefined | (() => void) }));
+const hooks = vi.hoisted(() => ({ duringStart: undefined as undefined | (() => Promise<void>), startError: undefined as string | undefined, sessionError: false, beforeTake: undefined as undefined | (() => void), beforeDraw: undefined as undefined | (() => void) }));
 const reconcile = vi.hoisted(() => ({ calls: 0, answer: { stopped: 1, cleaned: 0, queued: 0, hadRunningRows: true } }));
 const watchdogs = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
-vi.mock("../config.js", () => ({
-  CONFIG: { brainIngestEnabled: true, spacesInternalUrl: "http://spaces.local", runRecoveryTimeoutMs: 600_000, runRecoveryBackoffMs: 5_000 },
+vi.mock("../config.js", async () => ({
+  CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32), brainIngestEnabled: true, spacesInternalUrl: "http://spaces.local", runRecoveryTimeoutMs: 600_000, runRecoveryBackoffMs: 5_000 },
 }));
 
 vi.mock("../redis.js", () => ({
@@ -27,12 +28,14 @@ vi.mock("../redis.js", () => ({
         return "OK";
       },
       del: async (k: string) => (store.delete(k) ? 1 : 0),
-      // TAKE_IF_CURRENT (brain-card.ts): the record, removed, when it names one of the sessions.
-      eval: async (_script: string, _n: number, key: string, ...ids: string[]) => {
-        const raw = store.get(key);
-        if (!raw || !ids.includes((JSON.parse(raw) as { sessionId: string }).sessionId)) return null;
-        store.delete(key);
-        return raw;
+      // TAKE_IF_SAME and REPLACE_IF_SAME (brain-card.ts): only if the record is still the one read.
+      eval: async (script: string, _n: number, key: string, read: string, next?: string) => {
+        hooks.beforeTake?.();
+        expect(script).toMatch(/^if redis\.call\('get', KEYS\[1\]\) == ARGV\[1\] then .* end return 0$/);
+        if (store.get(key) !== read) return 0;
+        if (next === undefined) store.delete(key);
+        else store.set(key, next);
+        return 1;
       },
     }),
   },
@@ -55,6 +58,7 @@ vi.mock("../surfaces/spaces/client.js", () => ({
   },
 }));
 vi.mock("../routes/mcp.js", () => ({ signAction: () => "sig", verifyActionSignature: () => true }));
+vi.mock("./data-plane.js", () => ({ approvedRunIn: async () => "approved-1" }));
 vi.mock("./service-assertion.js", () => ({ serviceAuthHeaders: () => ({ "x-service-assertion": "a" }) }));
 
 vi.mock("./safe-fetch.js", () => ({
@@ -81,8 +85,12 @@ vi.mock("./run-control.js", () => ({
 }));
 
 vi.mock("../routes/webhook.js", () => ({
-  setSession: async (sessionId: string) => {
-    sessions.push(sessionId);
+  // As session-context.ts setSession: a text needs its run's marker, which exists once the run started.
+  setSession: async (sessionId: string, ctx: { task?: string }) => {
+    const started = runs.some((r) => r.body["sessionId"] === sessionId);
+    if (ctx.task && !started) throw new Error("plain text and no stored run");
+    if (started && hooks.sessionError) throw new Error("redis down");
+    sessions.push({ id: sessionId, task: ctx.task, started });
   },
   reconcileStoppedRuns: async () => {
     reconcile.calls++;
@@ -102,6 +110,7 @@ import {
   clearBrainStopRequest,
   endDeadBrainBuild,
   forgetUnstartedBrainBuild,
+  keepBrainBuildApproval,
   markBrainBuildStarting,
   MAX_BUILD_BATCHES,
   redrawBrainCard,
@@ -110,7 +119,10 @@ import {
   type CurrentBuildRun,
 } from "./brain-card.js";
 
+import { readNote, signNote } from "./session-note.js";
+
 const conv = "conv-1";
+const buildKey = `sealed:brain-build-run:${conv}`;
 const first: CurrentBuildRun = {
   sessionId: "run-1",
   spacesUserId: "su-1",
@@ -121,10 +133,7 @@ const first: CurrentBuildRun = {
   dispatchPayload: { sessionId: "run-1", conversationId: conv, agentSlug: "brain-builder", task: "Build my brain (Build all)" },
   sessionContext: { conversationId: conv, agentSlug: "brain-builder", traceId: "brain-build_run-1" },
 };
-const current = (): CurrentBuildRun | null => {
-  const raw = store.get(`brain-card:build-run:${conv}`);
-  return raw ? (JSON.parse(raw) as CurrentBuildRun) : null;
-};
+const current = (): CurrentBuildRun | null => readNote<CurrentBuildRun>(buildKey, store.get(buildKey));
 
 describe("brainBuildRunEnded", () => {
   beforeEach(async () => {
@@ -137,12 +146,35 @@ describe("brainBuildRunEnded", () => {
     drawn.length = 0;
     hooks.duringStart = undefined;
     hooks.startError = undefined;
+    hooks.sessionError = false;
     hooks.beforeDraw = undefined;
     reconcile.calls = 0;
     spaces.answer = { stopped: false, waiting: 5, lastBatchFailed: false };
     spaces.status = 200;
     tokens.set("run-1", "claw-user-token");
     await rememberBrainBuildRun(conv, first);
+  });
+
+  it("acts on its own record only: a plain one, or another conversation's, is no build", async () => {
+    for (const raw of [JSON.stringify(first), signNote("sealed:brain-build-run:conv-2", first)]) {
+      store.set(buildKey, raw);
+      expect(await brainBuildRunEnded(conv, ["run-1"], { completed: true })).toBe(false);
+      expect(store.get(buildKey)).toBe(raw);
+    }
+    expect(ended).toEqual([]);
+    expect(runs).toEqual([]);
+  });
+
+  it("one caller takes the record, also when its approved run is added between the read and the take", async () => {
+    await rememberBrainBuildRun(conv, first);
+    hooks.beforeTake = () => {
+      hooks.beforeTake = undefined;
+      store.set(buildKey, signNote(buildKey, { ...first, approvedRun: "approved-1" }));
+    };
+    spaces.answer = { stopped: false, waiting: 0, lastBatchFailed: false };
+    await Promise.all([brainBuildRunEnded(conv, ["run-1"], { completed: true }), brainBuildRunEnded(conv, ["run-1"], { completed: true })]);
+    expect(ended).toHaveLength(1);
+    expect(current()).toBeNull();
   });
 
   it("starts the next batch in a session of its own, as the data plane's brain-next-batch turn", async () => {
@@ -164,7 +196,10 @@ describe("brainBuildRunEnded", () => {
     // It acts with the click's token, is the conversation's build run now, and has a watchdog without retries.
     expect(tokens.get(next)).toBe("claw-user-token");
     expect(current()).toMatchObject({ sessionId: next, batch: 2 });
-    expect(sessions).toEqual([next]);
+    expect(sessions).toEqual([
+      { id: next, task: "", started: false },
+      { id: next, task: "Build my brain (batch 2)", started: true },
+    ]);
     expect(watchdogs).toHaveLength(1);
     expect(watchdogs[0]).toMatchObject({ rootSessionId: next, maxRetries: 0 });
   });
@@ -251,10 +286,10 @@ describe("brainBuildRunEnded", () => {
     expect(ended).toHaveLength(1);
   });
 
-  const cardKey = "brain-card:ws-1:su-1";
+  const cardKey = "sealed:brain-card:ws-1:su-1";
   const saveCard = (lastState: Record<string, unknown>) => {
-    store.set(cardKey, JSON.stringify({ messageId: "m-1", channelId: "dm-1", conversationId: conv }));
-    store.set("brain-card-state:ws-1:su-1", JSON.stringify(lastState));
+    store.set(cardKey, signNote(cardKey, { messageId: "m-1", channelId: "dm-1", conversationId: conv }));
+    store.set("sealed:brain-card-state:ws-1:su-1", signNote("sealed:brain-card-state:ws-1:su-1", lastState));
   };
 
   it("tells Spaces again while it is unreachable, and redraws the card even when it never answers", async () => {
@@ -275,7 +310,7 @@ describe("brainBuildRunEnded", () => {
   });
 
   it("redraws from the state saved when its turn comes, not from one read before", async () => {
-    store.delete(`brain-card:build-run:${conv}`);
+    store.delete(buildKey);
     saveCard({ calls: 0, files: 0, building: [{ name: "old.md", state: "building" }] });
     // Spaces' "done" card lands while the redraw is still looking up the bot.
     hooks.beforeDraw = () => saveCard({ calls: 0, files: 0, lastRun: { built: 1, failed: [], stopped: false, pagesCreated: 1, pagesUpdated: 0 } });
@@ -321,9 +356,35 @@ describe("brainBuildRunEnded", () => {
   });
 
   it("Stop with no build on record: Spaces is told, so the card gets its real state", async () => {
-    store.delete(`brain-card:build-run:${conv}`);
+    store.delete(buildKey);
     expect(await endDeadBrainBuild(conv, { spacesUserId: "su-1", workspaceId: "ws-1" })).toBe("none");
     expect(ended).toEqual([expect.objectContaining({ userId: "su-1", workspaceId: "ws-1", stoppedByPerson: true })]);
+  });
+
+  it("a batch that started goes on when its session could not be stored again", async () => {
+    hooks.sessionError = true;
+    expect(await brainBuildRunEnded(conv, ["run-1"], { completed: true })).toBe(true);
+    expect(current()).toMatchObject({ batch: 2 });
+    expect(watchdogs).toHaveLength(1);
+  });
+
+  it("the approved run is kept on the record, unless the run ended meanwhile", async () => {
+    await keepBrainBuildApproval(conv, "run-1", "cu-1");
+    expect(current()).toMatchObject({ sessionId: "run-1", approvedRun: "approved-1" });
+    await rememberBrainBuildRun(conv, first);
+    hooks.beforeTake = () => {
+      hooks.beforeTake = undefined;
+      store.delete(buildKey);
+    };
+    await keepBrainBuildApproval(conv, "run-1", "cu-1");
+    expect(current()).toBeNull();
+  });
+
+  it("a build record that doesn't open is not shown as a build", async () => {
+    store.set(buildKey, JSON.stringify(first));
+    saveCard({ calls: 1, files: 0, continuing: true });
+    await redrawBrainCard("ws-1", "su-1");
+    expect(drawn[0]).toContain("Build all");
   });
 
   it("a next batch that does not start leaves no record", async () => {

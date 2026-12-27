@@ -14,6 +14,7 @@ import { asyncHandler, ok, badRequest, notFound } from "../lib/http.js";
 import { redisService } from "../redis.js";
 import { requireRuntime } from "../lib/service-assertion.js";
 import { requireAgentRun } from "../middleware/require-auth.js";
+import { runCallLimiter } from "../middleware/rate-limiters.js";
 import { guard } from "../acl/guard.js";
 import { ownQuestion, self } from "../acl/policies/runtime.js";
 import { principalOf, type PersonPrincipal, type Principal } from "../acl/principal.js";
@@ -21,12 +22,13 @@ import type { UserQuestion } from "xyne-claw-shared";
 import { PENDING_QUESTION_PREFIX, PENDING_QUESTION_TTL, getQuestion, type StoredQuestion } from "../lib/pending-questions.js";
 
 import { createLogger } from "../logger.js";
+import { signNote } from "../lib/session-note.js";
 const log = createLogger("pending-questions");
 
 const router = Router();
 
 // POST / — store a pending question
-router.post("/", requireRuntime, requireAgentRun, guard({ who: ["run"], body: { userId: self } }), asyncHandler(async (req: Request, res: Response) => {
+router.post("/", requireRuntime, requireAgentRun, runCallLimiter, guard({ who: ["run"], body: { userId: self } }), asyncHandler(async (req: Request, res: Response) => {
   const { questionId, userId, agentSlug, channelId, conversationId, questions } = req.body as {
     questionId?: string;
     userId?: string;
@@ -53,7 +55,7 @@ router.post("/", requireRuntime, requireAgentRun, guard({ who: ["run"], body: { 
 
   const redis = redisService.getConnection();
   const key = `${PENDING_QUESTION_PREFIX}${questionId}`;
-  const value = JSON.stringify(data);
+  const value = signNote(key, data);
   // An id already in use is stored again only for the person it was asked to: a run can't replace another's.
   if ((await redis.set(key, value, "EX", PENDING_QUESTION_TTL, "NX")) !== "OK") {
     if (!(await ownQuestion(principalOf(req)!, questionId))) throw notFound("Not found");

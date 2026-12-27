@@ -2,35 +2,14 @@ import { Router, type Request, type Response } from "express";
 import { spacesFetch, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { listChannels } from "xyne-claw-shared/mcp/spaces-api/channels";
 import { listSpacesBoards, listSpacesProjects } from "xyne-claw-shared/mcp/spaces-api/tickets";
-import { spacesAppFetchGet } from "../surfaces/spaces/client.js";
-import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
-import { prisma } from "../db.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
 import { guard } from "../acl/guard.js";
-import { isPerson, principalOf, type Principal } from "../acl/principal.js";
 import { invoke } from "../acl/policies/agent.js";
 import { requestSpacesAccess, resolveSpacesAccess, type SpacesAccess } from "../surfaces/spaces/user-auth.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("spaces");
-
-// Shape returned by GET /api/apps/channel/list on the Spaces backend
-interface AppChannelListItem {
-  id: string;
-  name: string;
-  description?: string;
-  scopeType: string;
-  projectId: string;
-  createdBy: string;
-  createdAt: string;
-}
-
-interface AppChannelListResponse {
-  items: AppChannelListItem[];
-  hasMore: boolean;
-  nextCursor?: string;
-}
 
 const router = Router();
 
@@ -45,33 +24,10 @@ async function resolveUserSpacesAuth(
   return resolveSpacesAccess(userId, workspaceHint, access);
 }
 
-/**
- * The org's agent (by slug, or the default agent) as a bot reference in the
- * request's workspace, or null when it isn't added to that Spaces workspace or
- * the caller may not use it.
- */
-async function resolveAgentBot(p: Principal, orgId: string | undefined, agentSlug: string | undefined, workspaceId: string | null): Promise<BotRef | null> {
-  if (!orgId) {
-    log.error(`[spaces] orgId is required; refusing global agent lookup agentSlug=${agentSlug ?? "none"}`);
-    return null;
-  }
-  const agent = await prisma.agent.findFirst({
-    where: agentSlug ? { orgId, slug: agentSlug } : { orgId, isDefault: true },
-    select: { id: true, slug: true },
-  });
-  // The bot lists what it can see, so only an agent the caller may call lends it.
-  if (!agent || !(await invoke(p, agent.slug))) return null;
-  const bot: BotRef = { clawAgentId: agent.id, workspaceId };
-  return (await getAgentBotAuth(agent.id, workspaceId)) ? bot : null;
-}
-
 // GET /api/v1/spaces/channels?q=&limit=&scopeType=&agentSlug=
 //
-// Channel picker proxy. Two auth paths:
-//   1. User has a Spaces MCP connection → use their token with GET /api/channels/claw
-//      (ACL-scoped to what they can see).
-//   2. No user session → as the agent's bot, GET /api/apps/channel/list
-//      (agent token, no user session needed).
+// Channel picker proxy: the channels the user can see, read with their own
+// Claw session token. Without one: 412.
 router.get("/channels", guard({ who: ["user"], query: { agentSlug: invoke } }), async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
@@ -79,9 +35,6 @@ router.get("/channels", guard({ who: ["user"], query: { agentSlug: invoke } }), 
     return;
   }
 
-  const agentSlug = typeof req.query["agentSlug"] === "string" ? req.query["agentSlug"].trim() : undefined;
-  const p = principalOf(req)!;
-  const orgId = isPerson(p) ? p.orgId : undefined;
   const q = typeof req.query["q"] === "string" ? req.query["q"].trim() : "";
   const scopeType =
     typeof req.query["scopeType"] === "string" ? req.query["scopeType"] : "DEFAULT";
@@ -94,7 +47,6 @@ router.get("/channels", guard({ who: ["user"], query: { agentSlug: invoke } }), 
     return null;
   });
 
-  // Path 1: user MCP connection — the typed channels read
   if (userAuth) {
     // Channel names are stored WITHOUT the leading "#" (the UI renders "#name").
     // Users naturally type "#merchant" copying what they see, which would make
@@ -140,72 +92,10 @@ router.get("/channels", guard({ who: ["user"], query: { agentSlug: invoke } }), 
     return;
   }
 
-  // Path 2: no user session — list channels as the agent's bot (/api/apps/channel/list)
-  const workspaceHint = requestWorkspaceHint(req);
-  const bot = await resolveAgentBot(p, orgId, agentSlug, workspaceHint ?? null).catch((err) => {
-    log.error("[spaces/channels] failed to resolve the agent bot:", err);
-    return null;
+  res.status(412).json({
+    success: false,
+    error: "Xyne Spaces MCP connection not found for this user. Connect Spaces first.",
   });
-
-  if (!bot) {
-    res.status(412).json({
-      success: false,
-      error: "Xyne Spaces MCP connection not found for this user. Connect Spaces first.",
-    });
-    return;
-  }
-
-  try {
-    // /api/apps/channel/list has NO server-side name search and applies its
-    // `limit` BEFORE returning. With a small display limit (e.g. 20) the
-    // client-side name filter below can only ever see the first 20 channels —
-    // so searching for a channel that sorts past position 20 returns nothing
-    // even though it exists (this is the "q=spa → []" bug). When the user is
-    // searching, fetch a large page so the match isn't truncated, filter in
-    // memory, then cap to the requested display `limit`.
-    //
-    // Proper long-term fix lives on the Spaces backend: add a `q`/`search`
-    // param to /api/apps/channel/list so the filter runs in-query before the
-    // limit (mirrors Path 1's server-side name filter).
-    const SEARCH_FETCH_LIMIT = 1000;
-    const fetchLimit = q ? SEARCH_FETCH_LIMIT : limit;
-    const params = new URLSearchParams({ limit: String(fetchLimit), scopeType });
-    const result = (await spacesAppFetchGet(
-      `/channel/list?${params.toString()}`,
-      bot,
-    )) as AppChannelListResponse;
-
-    let items = result.items ?? [];
-
-    if (q) {
-      // Match Path 1: strip a leading #/@ since stored names have no "#".
-      const lq = q.replace(/^[#@\s]+/, "").trim().toLowerCase();
-      if (lq.length > 0) {
-        items = items.filter((c) => c.name.toLowerCase().includes(lq)).slice(0, limit);
-      } else {
-        items = items.slice(0, limit);
-      }
-    }
-
-    res.json({
-      success: true,
-      data: items.map((c) => ({
-        id: c.id,
-        name: c.name,
-        scopeType: c.scopeType,
-        visibility: "PUBLIC",
-        participantCount: 0,
-        lastActivityAt: null,
-        projectName: null,
-      })),
-    });
-  } catch (err) {
-    log.error("[spaces/channels] app-token list error:", err);
-    res.status(500).json({
-      success: false,
-      error: err instanceof Error ? err.message : "Failed to list channels",
-    });
-  }
 });
 
 // GET /api/v1/spaces/projects?q=&limit=

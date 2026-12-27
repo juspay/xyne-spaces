@@ -27,6 +27,9 @@ const AGENT_SELECT = {
 
 const PAGE = 500;
 
+/** Entries of this kind are no longer written or read; a sync deletes the agent's. */
+const RETIRED_KIND = "persona";
+
 /**
  * Every entry in the org's bank, paged.
  *
@@ -49,7 +52,7 @@ export async function listAllBankEntries(bankId: string): Promise<MemoryRecord[]
 
 export async function listBankEntries(orgId: string): Promise<StoredBlob[]> {
   const bankId = await ensureAgentIndexBank(orgId);
-  return (await listAllBankEntries(bankId)).map(toStoredBlob);
+  return (await listAllBankEntries(bankId)).filter((m) => readKindTag(m.tags) !== RETIRED_KIND).map(toStoredBlob);
 }
 
 function toStoredBlob(m: MemoryRecord): StoredBlob {
@@ -123,8 +126,7 @@ export async function syncAgentToIndex(agentId: string, orgId: string): Promise<
 
   const written: IndexKind[] = [];
   const skipped: IndexKind[] = [];
-  // Retires persona copies of the prompt written before G4; a no-op once they are gone.
-  let removed = await sweepKind(bankId, memories, row.slug, "persona");
+  let removed = 0;
 
   for (const blob of blobs) {
     if (isCurrent(existing.get(blob.kind), blob)) {
@@ -139,6 +141,8 @@ export async function syncAgentToIndex(agentId: string, orgId: string): Promise<
     );
     written.push(blob.kind);
   }
+  // Last, so a delete that fails doesn't hold back the entries above.
+  removed += await sweepKind(bankId, memories, row.slug, RETIRED_KIND);
 
   if (written.length) {
     log.info(`[agent-index] ${row.slug}: wrote ${written.join(", ")}${skipped.length ? ` (skipped ${skipped.join(", ")})` : ""}`);
@@ -146,16 +150,23 @@ export async function syncAgentToIndex(agentId: string, orgId: string): Promise<
   return { slug: row.slug, written, skipped, removed };
 }
 
-/** Retires the stored entries of one kind for one agent. */
-async function sweepKind(bankId: string, entries: MemoryRecord[], slug: string, kind: IndexKind): Promise<number> {
+/** Deletes each entry; throws when any delete failed, after trying them all. */
+async function deleteEntries(bankId: string, entries: MemoryRecord[]): Promise<number> {
   const provider = memory();
-  const doomed = entries.filter((m) => readAgentTag(m.tags) === slug && readKindTag(m.tags) === kind);
-  for (const m of doomed) {
-    await provider.deleteMemory(bankId, m.id).catch((e) =>
-      log.warn(`[agent-index] sweep failed id=${m.id}: ${errMsg(e)}`),
-    );
+  let failed = 0;
+  for (const m of entries) {
+    await provider.deleteMemory(bankId, m.id).catch((e) => {
+      failed += 1;
+      log.warn(`[agent-index] delete failed id=${m.id}: ${errMsg(e)}`);
+    });
   }
-  return doomed.length;
+  if (failed) throw new Error(`${failed} of ${entries.length} index entries could not be deleted`);
+  return entries.length;
+}
+
+/** Retires the stored entries of one kind for one agent. */
+async function sweepKind(bankId: string, entries: MemoryRecord[], slug: string, kind: IndexKind | typeof RETIRED_KIND): Promise<number> {
+  return deleteEntries(bankId, entries.filter((m) => readAgentTag(m.tags) === slug && readKindTag(m.tags) === kind));
 }
 
 /** Removes every entry for an agent — used when the agent itself is deleted. */
@@ -165,9 +176,7 @@ export async function removeAgentFromIndex(slug: string, orgId: string): Promise
   if (provider.deleteByTag) return provider.deleteByTag(bankId, `agent:${slug}`);
 
   const memories = await listAllBankEntries(bankId);
-  const doomed = memories.filter((m) => readAgentTag(m.tags) === slug);
-  for (const m of doomed) await provider.deleteMemory(bankId, m.id).catch(() => undefined);
-  return doomed.length;
+  return deleteEntries(bankId, memories.filter((m) => readAgentTag(m.tags) === slug));
 }
 
 /**
@@ -192,9 +201,14 @@ export async function rebuildOrgIndex(orgId: string): Promise<{ synced: number; 
   }
 
   const stale = new Set(
-    (await listBankEntries(orgId)).map((b) => b.slug).filter((slug) => slug && !live.has(slug)),
+    (await listAllBankEntries(await ensureAgentIndexBank(orgId))).map((m) => readAgentTag(m.tags) ?? "").filter((slug) => slug && !live.has(slug)),
   );
-  for (const slug of stale) await removeAgentFromIndex(slug, orgId);
+  for (const slug of stale) {
+    await removeAgentFromIndex(slug, orgId).catch((e) => {
+      failed += 1;
+      log.warn(`[agent-index] purge failed for ${slug}: ${errMsg(e)}`);
+    });
+  }
 
   log.info(`[agent-index] rebuild org=${orgId}: ${synced} synced, ${failed} failed, ${stale.size} purged`);
   return { synced, failed, purged: stale.size };

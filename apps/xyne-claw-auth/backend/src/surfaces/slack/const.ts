@@ -60,9 +60,6 @@ export const SLACK_COMMAND_RE = /^\/[a-z0-9][a-z0-9_-]{0,31}$/;
 /** Slack installs' type in lib/oauth-state.ts; also names the ?slack_connected / ?slack_error result. */
 export const SLACK_OAUTH_TYPE = "slack";
 
-/** url_verification requests per minute and address that may be checked against every app's secret. */
-export const URL_VERIFICATION_SCANS_PER_MINUTE = 30;
-
 /** Slack retries an event until it gets a 200, so the same event_id can arrive
  *  several times. Suppress replays seen inside this window.
  *  NOTE: in-process only — with >1 replica each pod dedups independently

@@ -23,6 +23,7 @@ function makeClient(overrides: Partial<Record<keyof CustomObjectsApi, unknown>> 
     routerUrl: "http://router.test",
     minCreateSpacingMs: 0,
     k8sClient,
+    signCall: () => ({}),
   });
   return { client, createNamespacedCustomObject, deleteNamespacedCustomObject };
 }
@@ -142,7 +143,7 @@ it("spaces the claims of one template over all clients of the process, in order,
         createNamespacedCustomObject: async () => void madeAt[template]!.push(Date.now() - start),
         deleteNamespacedCustomObject: async () => ({}),
       } as unknown as CustomObjectsApi;
-      return new KataClient({ routerUrl: "http://router.test", namespace: "spaced", template, k8sClient }).createSession();
+      return new KataClient({ routerUrl: "http://router.test", namespace: "spaced", template, k8sClient, signCall: () => ({}) }).createSession();
     };
     const sessions = [...Array.from({ length: 61 }, () => create("a")), create("b")];
     await expect(create("a")).rejects.toThrow("Too many sandboxes are starting right now");
@@ -174,7 +175,7 @@ describe("claims of one template with a list to sign", () => {
       deleteNamespacedCustomObject: async () => ({}),
     } as unknown as CustomObjectsApi;
     const create = (name: string, sign: () => Promise<string>) =>
-      new KataClient({ routerUrl: "http://router.test", namespace, template: "t", k8sClient }).createSession({ gitScope: sign })
+      new KataClient({ routerUrl: "http://router.test", namespace, template: "t", k8sClient, signCall: () => ({}) }).createSession({ gitScope: sign })
         .then((session) => session.destroy(), (err: Error) => `${name}: ${err.message.replace(/kata-claim-\w+/, "x")}`);
     const signed = (name: string, ms: number) => create(name, () => new Promise((resolve) => (ms ? setTimeout(() => resolve(name), ms) : resolve(name))));
     return { sent, create, signed };
@@ -307,9 +308,9 @@ it("keeps asking for a sandbox's state when one answer fails, and stops at a ref
 
 it.each<[string, string, (k8sClient: CustomObjectsApi) => Promise<unknown>]>([
   ["delete", "DELETE", (k8sClient) => deleteClaim({ k8sClient, namespace: "ns", name: "c" })],
-  ["create", "POST", (k8sClient) => new KataClient({ routerUrl: "http://r", k8sClient, minCreateSpacingMs: 0 }).createSession({ owner: "o" })],
-  ["list", "GET", (k8sClient) => new KataClient({ routerUrl: "http://r", k8sClient }).findSessions("o")],
-  ["read", "GET", (k8sClient) => new KataClient({ routerUrl: "http://r", k8sClient, minCreateSpacingMs: 0 }).createSession({ readyTimeoutMs: 10_000 })],
+  ["create", "POST", (k8sClient) => new KataClient({ routerUrl: "http://r", signCall: () => ({}), k8sClient, minCreateSpacingMs: 0 }).createSession({ owner: "o" })],
+  ["list", "GET", (k8sClient) => new KataClient({ routerUrl: "http://r", signCall: () => ({}), k8sClient }).findSessions("o")],
+  ["read", "GET", (k8sClient) => new KataClient({ routerUrl: "http://r", signCall: () => ({}), k8sClient, minCreateSpacingMs: 0 }).createSession({ readyTimeoutMs: 10_000 })],
 ])("ends a request to the API that takes too long (%s)", async (what, method, call) => {
   let arrived = () => {};
   let ended = () => {};

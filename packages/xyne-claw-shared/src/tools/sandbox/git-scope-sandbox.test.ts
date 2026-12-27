@@ -86,6 +86,7 @@ beforeEach(() => {
 function chat(meta: Record<string, string> = {}, noRun = false): ToolExecutionContext {
   conversation += 1;
   return {
+    signSandboxCall: () => ({}),
     config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template" },
     meta: { userId: "user-1", conversationId: `conv-${conversation}`, agentSlug: "test-agent", ...meta },
     sessionId: `run-${conversation}`,

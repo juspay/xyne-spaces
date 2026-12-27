@@ -5,15 +5,14 @@
  *
  * Why on claw, not claw-auth: LITELLM_API_KEY lives on claw (the agent
  * runtime). Listing models here keeps that credential scoped to one pod, same
- * as entity-llm and /eval-models. Only model ids leave this process — never
+ * as entity-llm. Only model ids leave this process — never
  * the key.
  *
- * Reuses listJudgeModels() (the /eval-models source) rather than a raw
+ * Uses listPlatformModels() rather than a raw
  * /v1/models fetch: that list is filtered to models the key can actually
  * CALL (self-hosted chat models, no budget gate), whereas /v1/models is only
  * what the key can SEE — offering budget-blocked external models in the chat
- * picker would fail at run time. The one difference from /eval-models is the
- * default: chat runs default to LITELLM.model, not the judge fastModel.
+ * picker would fail at run time.
  *
  * Only claw-auth may call it (signed service assertion, middleware/auth.ts).
  */
@@ -21,7 +20,7 @@
 import { Router } from "express";
 import type { Request, Response } from "express";
 import { requireClawAuthService } from "../middleware/auth.js";
-import { listJudgeModels } from "../eval-judge.js";
+import { listPlatformModels } from "../platform-models.js";
 import { LITELLM } from "../config.js";
 
 import { createLogger } from "../logger.js";
@@ -33,7 +32,7 @@ litellmModelsRouter.get("/internal/litellm/models", requireClawAuthService, asyn
   try {
     // Empty when LITELLM_API_KEY is unset — the caller's "hide the picker"
     // contract, not an error.
-    const names = await listJudgeModels();
+    const names = await listPlatformModels();
     const models = names.map((id) => ({ id, name: id }));
     res.json({ success: true, data: models, defaultModel: LITELLM.model || null });
   } catch (err) {

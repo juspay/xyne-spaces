@@ -40,7 +40,6 @@ import {
   type SearchEvalRunSummary,
   type SearchEvalMetricsSummary,
   type SearchEvalResultRow,
-  type SearchEvalTopResult,
 } from "../../lib/api";
 
 interface SearchEvalsPageV3Props {
@@ -697,7 +696,7 @@ function logRunToConsole(detail: SearchEvalRunDetail): void {
   );
   for (const row of detail.rows) {
     // eslint-disable-next-line no-console
-    console.group(`${row.hit ? `✅ HIT rank ${row.rank}` : "❌ MISS"} — "${row.query}"`);
+    console.group(`${row.hit ? `✅ HIT rank ${row.rank}` : "❌ MISS"} — query ${row.queryId}`);
     // eslint-disable-next-line no-console
     console.log("goldId:", row.goldId);
     if (row.debug && row.debug.length > 0) {
@@ -705,7 +704,7 @@ function logRunToConsole(detail: SearchEvalRunDetail): void {
         // eslint-disable-next-line no-console
         console.log(`[${stage.stage}] YQL:\n${stage.yql}`);
         // eslint-disable-next-line no-console
-        console.log(`[${stage.stage}] params:`, stage.vespaParams);
+        console.log(`[${stage.stage}] params:`, { ...stage.vespaParams, query: undefined });
       }
     } else {
       // eslint-disable-next-line no-console
@@ -726,14 +725,6 @@ function logRunToConsole(detail: SearchEvalRunDetail): void {
  *  without hunting through the full payload dump. */
 function rankProfileInputs(vespaParams: Record<string, unknown>): Array<[string, unknown]> {
   return Object.entries(vespaParams).filter(([k]) => k.startsWith("input.query("));
-}
-
-/** Pulls a result's per-hit rank feature breakdown (bm25(text), vector_score,
- *  combined_nativeRank, etc. — whatever the active rank profile's
- *  `match-features {}` block declares) out of its raw object. */
-function matchFeaturesOf(result: SearchEvalTopResult): Record<string, unknown> | null {
-  const raw = result.raw as { debugInfo?: { matchfeatures?: Record<string, unknown> } } | null | undefined;
-  return raw?.debugInfo?.matchfeatures ?? null;
 }
 
 /** Row-click debug view: the rank profile actually used (name + every
@@ -803,7 +794,6 @@ function QueryDebugDialog({ row, onClose }: { row: SearchEvalResultRow; onClose:
                 <thead className="sticky top-0">
                   <tr className="border-b border-xyne-border bg-xyne-surface-subtle text-left text-xyne-fg-tertiary">
                     <th className="px-[10px] py-[6px] font-medium">#</th>
-                    <th className="px-[10px] py-[6px] font-medium">Type</th>
                     <th className="px-[10px] py-[6px] font-medium">ID</th>
                     <th className="px-[10px] py-[6px] font-medium">Relevance</th>
                   </tr>
@@ -811,12 +801,6 @@ function QueryDebugDialog({ row, onClose }: { row: SearchEvalResultRow; onClose:
                 <tbody>
                   {results.map((r, idx) => {
                     const isGold = (r.id && r.id === row.goldId) || (r.xyneId && r.xyneId === row.goldId);
-                    // "All types" merges results from N single-schema queries
-                    // (see search-eval-vespa.ts) — raw.type is the docType
-                    // transformHit() stamped on this specific hit (message,
-                    // file, ticket, channel, mail, ...), the only way to tell
-                    // which stage/area a given merged row actually came from.
-                    const resultType = typeof r.raw?.["type"] === "string" ? (r.raw["type"] as string) : null;
                     return (
                       <tr
                         key={idx}
@@ -826,7 +810,6 @@ function QueryDebugDialog({ row, onClose }: { row: SearchEvalResultRow; onClose:
                         } ${isGold ? "bg-xyne-success/10" : ""} ${idx >= 10 ? "opacity-60" : ""}`}
                       >
                         <td className="px-[10px] py-[6px] text-xyne-fg-tertiary">{idx + 1}</td>
-                        <td className="px-[10px] py-[6px] text-xyne-fg-secondary">{resultType ?? "—"}</td>
                         <td className="max-w-[220px] truncate px-[10px] py-[6px] font-mono text-xyne-fg-primary" title={r.id ?? ""}>
                           {isGold && <span className="mr-1 text-xyne-success-fg">★</span>}
                           {r.id ?? "—"}
@@ -846,7 +829,7 @@ function QueryDebugDialog({ row, onClose }: { row: SearchEvalResultRow; onClose:
                     #{selectedIdx + 1} — all values
                   </p>
                   <pre className="break-words text-[10.5px] leading-[1.4] text-xyne-fg-secondary whitespace-pre-wrap">
-                    {JSON.stringify(selected.raw ?? selected, null, 2)}
+                    {JSON.stringify(selected, null, 2)}
                   </pre>
                 </>
               ) : (
@@ -856,66 +839,8 @@ function QueryDebugDialog({ row, onClose }: { row: SearchEvalResultRow; onClose:
           </div>
           <p className="mt-[6px] text-[10.5px] text-xyne-fg-tertiary">Rows past #10 (dimmed) are fetched for debugging only — not counted for hit/rank scoring.</p>
         </div>
-
-        <MatchFeaturesTable results={results} goldId={row.goldId} />
       </div>
     </Dialog>
-  );
-}
-
-/** match-features (bm25(text), vector_score, combined_nativeRank, etc. — whatever
- *  the active rank profile declares) laid out with features as COLUMNS and one
- *  row per result, so values are comparable across all 20 results at a glance —
- *  a per-result vertical dump doesn't work for that; this does. Column set is
- *  the union across all results, since different doc types (in an "All types"
- *  run) can carry different feature sets. */
-function MatchFeaturesTable({ results, goldId }: { results: SearchEvalTopResult[]; goldId: string }) {
-  const withFeatures = results.map((r, idx) => ({ idx, r, features: matchFeaturesOf(r) })).filter((x) => x.features);
-  if (withFeatures.length === 0) return null;
-
-  const columns = Array.from(new Set(withFeatures.flatMap((x) => Object.keys(x.features!)))).sort();
-
-  return (
-    <div>
-      <p className="mb-[8px] text-[11px] font-medium uppercase tracking-[0.06em] text-xyne-fg-tertiary">
-        Match features
-      </p>
-      <div className="min-w-0 overflow-x-auto rounded-xl border border-xyne-border">
-        <table className="w-full text-[11px]">
-          <thead>
-            <tr className="border-b border-xyne-border bg-xyne-surface-subtle text-left text-xyne-fg-tertiary">
-              <th className="sticky left-0 bg-xyne-surface-subtle px-[10px] py-[6px] font-medium">#</th>
-              <th className="sticky left-[28px] bg-xyne-surface-subtle px-[10px] py-[6px] font-medium">ID</th>
-              {columns.map((c) => (
-                <th key={c} className="whitespace-nowrap px-[10px] py-[6px] font-medium font-mono">{c}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {withFeatures.map(({ idx, r, features }) => {
-              const isGold = (r.id && r.id === goldId) || (r.xyneId && r.xyneId === goldId);
-              return (
-                <tr key={idx} className={`border-b border-xyne-border-subtle last:border-0 ${isGold ? "bg-xyne-success/10" : ""}`}>
-                  <td className="sticky left-0 bg-xyne-surface px-[10px] py-[6px] text-xyne-fg-tertiary">{idx + 1}</td>
-                  <td className="sticky left-[28px] max-w-[140px] truncate bg-xyne-surface px-[10px] py-[6px] font-mono text-xyne-fg-primary" title={r.id ?? ""}>
-                    {isGold && <span className="mr-1 text-xyne-success-fg">★</span>}
-                    {r.id ?? "—"}
-                  </td>
-                  {columns.map((c) => {
-                    const v = features![c];
-                    return (
-                      <td key={c} className="whitespace-nowrap px-[10px] py-[6px] font-mono text-xyne-fg-secondary">
-                        {typeof v === "number" ? v.toFixed(4) : v !== undefined ? String(v) : "—"}
-                      </td>
-                    );
-                  })}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </div>
   );
 }
 
@@ -1266,9 +1191,8 @@ export function SearchEvalsPageV3({ userId }: SearchEvalsPageV3Props) {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [runsRefreshKey, setRunsRefreshKey] = useState(0);
 
-  // Left-docked, resizable sidebar — width persists across visits (own
-  // localStorage key so it doesn't collide with the similar resizers in
-  // EvalsPageV3.tsx). Dragging right grows it (unlike a right-docked panel,
+  // Left-docked, resizable sidebar — width persists across visits.
+  // Dragging right grows it (unlike a right-docked panel,
   // where growing is dragging left) since the sidebar is pinned to the left edge.
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     try { const s = localStorage.getItem("search-evals-sidebar-width"); return s ? parseInt(s, 10) : 320; } catch { return 320; }

@@ -24,8 +24,8 @@ export interface WebEgressFinding {
   rule: string;
 }
 type Finding = WebEgressFinding;
-/** Jev for checkWebEgress: one finding or null per text, or null when Jev could not answer (fail open). */
-export type WebEgressJudge = (texts: string[], kind: WebEgressKind, timeoutMs: number) => Promise<Array<WebEgressFinding | null> | null>;
+/** Jev for checkWebEgress: one finding or null per text; null when Jev is off, "no-answer" when it could not answer. */
+export type WebEgressJudge = (texts: string[], kind: WebEgressKind, timeoutMs: number) => Promise<Array<WebEgressFinding | null> | "no-answer" | null>;
 export interface WebEgressConfig {
   privateTerms: string[];
   jevMode: "block" | "log" | "off";
@@ -54,6 +54,13 @@ const SEARCH_SECRETS: Array<[string, RegExp]> = [
   ["ENV_SECRET", /\b\w{0,64}(?:token|secret|passw(?:or)?d|api[_-]?key|private[_-]?key|access[_-]?key|credentials?)\s*[:=]\s*["']?(?=[^\s"']{0,999}\d)[^\s"']{6,}/i],
   ["AUTH_HEADER", /\b(?:bearer|basic)\s+(?=[\w.~+/=-]*\d)[\w.~+/=-]{12,}/i],
 ];
+/** The kinds of secret in a text people write, where "password" or "Bearer authentication" alone is none. */
+export function secretKindsInProse(text: string): string[] {
+  return [
+    ...findSecretKinds(text).filter((kind) => !SKIPPED_SECRET_KINDS.has(kind) || kind === "URL_CREDENTIALS"),
+    ...SEARCH_SECRETS.filter(([, re]) => re.test(text)).map(([kind]) => kind),
+  ];
+}
 const NESTED_URL_CREDENTIALS = /:\/\/[^/:@\s?#]+:[^/@\s?#]+@/;
 const SENSITIVE_PARAM = /(?:token|secret|password|passwd|pwd|api[_-]?key|private[_-]?key|access[_-]?key|credentials?|jwt|session[_-]?id)$/i;
 const PAGINATION_PARAM = /(?:page|next|continuation|sync|cursor)[_-]?token$/i;
@@ -296,6 +303,9 @@ function refusal(kind: WebEgressKind, finding: Finding): string {
         "Do not retry it reworded, encoded or split. Search without it, or tell the user why the search was blocked.";
 }
 
+/** An address Jev gave no answer for, twice. */
+const NOT_CHECKED = "This address could not be checked just now, so it was not opened. Try it again in a minute, or go on without it.";
+
 /** Returns the reason to refuse the fetch or search, or null to let it through. */
 export async function checkWebEgress(input: {
   kind: WebEgressKind;
@@ -337,7 +347,9 @@ export async function checkWebEgress(input: {
     // A URL's query is judged as a search too: "q=rahul sharma salary 42 lakh" scored 0.5 for PII as a URL, 0.87 as a search.
     const asked: Array<[string[], WebEgressKind]> = [[toJudge, kind]];
     if (queries.length > 0) asked.push([queries, "search"]);
-    finding = await jevFinding(asked, judge, config, kind, site);
+    const judged = await jevFinding(asked, judge, config, kind, site);
+    if (judged === "no-answer") return NOT_CHECKED;
+    finding = judged;
   }
   if (!finding) return null;
 
@@ -348,7 +360,7 @@ export async function checkWebEgress(input: {
 /**
  * Jev alone, for texts that hold ⟦ref⟧ markers the judge's lane fills (a webfetch URL in the
  * runtime): the patterns can't read a marker, so they run where the URL is filled (the MCP
- * service, mcp/webfetch.ts). The reason to refuse, or null; fails open like checkWebEgress.
+ * service, mcp/webfetch.ts). The reason to refuse, or null.
  */
 export async function judgeWebEgressOnly(input: {
   kind: WebEgressKind;
@@ -360,22 +372,26 @@ export async function judgeWebEgressOnly(input: {
   const texts = input.texts.filter((t) => t.trim().length > 0);
   if (texts.length === 0 || config.jevMode === "off") return null;
   const hit = await jevFinding([[texts, input.kind]], input.judge, config, input.kind, "");
+  if (hit === "no-answer") return NOT_CHECKED;
   if (!hit) return null;
   log.warn(`BLOCK kind=${input.kind} category="${hit.category}" rule="${hit.rule}"`);
   return refusal(input.kind, hit);
 }
 
 /**
- * Jev over each batch: the finding to enforce, or null (none, log mode, or Jev unavailable). It
- * fails open: the patterns already passed, and a Jev outage must not take the tool down.
+ * Jev over each batch, asked once more when it gave no answer: the finding to enforce, or null
+ * (none, log mode, Jev off). Still without an answer, an address is "no-answer" and not opened; a
+ * search goes through, as the patterns passed it.
  */
-async function jevFinding(asked: Array<[string[], WebEgressKind]>, judge: WebEgressJudge, config: WebEgressConfig, kind: WebEgressKind, site: string): Promise<WebEgressFinding | null> {
-  const judged = await Promise.all(asked.map(([batch, batchKind]) => judge(batch, batchKind, config.jevTimeoutMs)));
-  if (judged.some((j) => !j)) {
-    log.warn(`jev unavailable, allowing kind=${kind}${site}`);
-    return null;
-  }
-  const hit = judged.flatMap((j) => j!).find((f): f is WebEgressFinding => f !== null) ?? null;
+async function jevFinding(asked: Array<[string[], WebEgressKind]>, judge: WebEgressJudge, config: WebEgressConfig, kind: WebEgressKind, site: string): Promise<WebEgressFinding | "no-answer" | null> {
+  const judged = await Promise.all(asked.map(async ([batch, batchKind]) => {
+    const answer = await judge(batch, batchKind, config.jevTimeoutMs);
+    return answer === "no-answer" ? judge(batch, batchKind, config.jevTimeoutMs) : answer;
+  }));
+  const hit = judged.flatMap((j) => (j === "no-answer" ? [] : j ?? [])).find((f): f is WebEgressFinding => f !== null) ?? null;
   if (hit && config.jevMode === "log") log.info(`jev finding not enforced (log mode) kind=${kind}${site} rule="${hit.rule}"`);
-  return config.jevMode === "block" ? hit : null;
+  if (config.jevMode !== "block") return null;
+  if (hit || !judged.includes("no-answer")) return hit;
+  log.warn(`jev gave no answer, ${kind === "url" ? "refusing" : "allowing"} kind=${kind}${site}`);
+  return kind === "url" ? "no-answer" : null;
 }

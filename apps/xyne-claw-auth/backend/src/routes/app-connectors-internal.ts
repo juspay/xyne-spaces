@@ -378,8 +378,7 @@ appConnectorsInternalRouter.post("/call", guard(viewerGuard), actAsViewer, async
     if (err instanceof NoConnectionError) throw new HttpError(409, `No usable ${row.name} connection for this user`, "not_connected");
     const refusal = delegationRefusal(err, row);
     if (refusal) throw refusal;
-    // The raw error can carry connector internals; keep it in the log only
-    // (same stance as lib/approved-write.ts).
+    // The raw error can carry connector internals; keep it in the log only.
     log.error(`[app-connectors] call failed type=${body.serverType} tool=${body.tool} user=${body.userId}: ${errMsg(err)}`);
     throw new HttpError(502, `${body.tool} failed to run`, "upstream_failed");
   }

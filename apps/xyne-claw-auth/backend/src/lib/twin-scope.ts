@@ -19,3 +19,9 @@
  */
 export const twinScopedKey = (base: string, agentSlug: string, twinUserScopeId?: string): string =>
   agentSlug === "digital-twin" && twinUserScopeId ? `${base}:${twinUserScopeId}` : base;
+
+/** The owner whose queue and slot a run uses: a Digital Twin's draft, for the person who was tagged. A twin
+ *  that was itself mentioned or messaged waits as any agent does (conversation-gate.ts), with no owner. */
+export function draftOwnerScope(run: { agentSlug?: string | undefined; responseMode?: string | undefined; mentionedUserId?: string | undefined }): string | undefined {
+  return run.agentSlug === "digital-twin" && run.responseMode === "approval" ? run.mentionedUserId || undefined : undefined;
+}

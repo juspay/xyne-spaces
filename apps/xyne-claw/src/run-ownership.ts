@@ -35,6 +35,7 @@ import { randomUUID } from "node:crypto";
 import { hostname, networkInterfaces } from "node:os";
 import { createLogger } from "./logger.js";
 import { redisConnectionOptions } from "./redis.js";
+import { readPodAddress, signPodAddress } from "./service-assertion.js";
 
 const clog = createLogger("run-ownership");
 
@@ -91,7 +92,7 @@ export function startPodAddressPublisher(port: number): void {
     const c = getClient();
     if (!c) return;
     try {
-      await c.set(podAddrKey(podName()), url, "EX", POD_ALIVE_TTL_SECONDS);
+      await c.set(podAddrKey(podName()), signPodAddress(podName(), url, POD_ALIVE_TTL_SECONDS), "EX", POD_ALIVE_TTL_SECONDS);
     } catch (err) {
       warnFailOpen("pod-addr", err);
     }
@@ -101,12 +102,13 @@ export function startPodAddressPublisher(port: number): void {
   podAddrTimer.unref();
 }
 
+/** The address `pod` published. One no pod signed reads as none: the caller then answers from here. */
 export async function podAddress(pod: string): Promise<string | null> {
   const c = getClient();
   if (!c) return null;
   try {
     const value = await c.get(podAddrKey(pod));
-    return typeof value === "string" && value.length > 0 ? value : null;
+    return typeof value === "string" ? readPodAddress(value, pod) : null;
   } catch (err) {
     warnFailOpen("pod-addr-read", err);
     return null;
@@ -123,7 +125,7 @@ function warnFailOpen(op: string, err: unknown): void {
   if (warnedOnce) return;
   warnedOnce = true;
   clog.warn(
-    `[run-ownership] ${op} failed — failing open (ownership fencing disabled until Redis recovers): ${err instanceof Error ? err.message : String(err)}`,
+    `[run-ownership] ${op} failed — failing open (no ownership fencing until Redis recovers; one pod per run is up to the data plane's lease): ${err instanceof Error ? err.message : String(err)}`,
   );
 }
 
@@ -373,15 +375,20 @@ export function unregisterOwnedSession(sessionId: string): void {
   }
 }
 
-export async function advertiseRunOwner(sessionId: string): Promise<string | null> {
+/** Hold a direct run's session. Once another runner holds it, its outputs here are fenced and `onLost` stops it. */
+export async function advertiseRunOwner(sessionId: string, onLost: () => void): Promise<string | null> {
   const ownerToken = createOwnerToken();
   if (!(await claimOwnership(sessionId, ownerToken))) return null;
-  registerOwnedSession(sessionId, ownerToken, () => {});
+  registerOwnedSession(sessionId, ownerToken, () => {
+    fenceSession(sessionId);
+    onLost();
+  });
   return ownerToken;
 }
 
 export async function withdrawRunOwner(sessionId: string, ownerToken: string | null): Promise<void> {
   if (!ownerToken) return;
+  unfenceSession(sessionId);
   if (ownedSessions.get(sessionId)?.ownerToken === ownerToken) unregisterOwnedSession(sessionId);
   await releaseOwnership(sessionId, ownerToken).catch(() => false);
 }

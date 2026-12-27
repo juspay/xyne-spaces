@@ -10,12 +10,11 @@ export function isSafeId(id: string): boolean {
 
 /**
  * Whether `session` is one of `conversation`'s own, as claw-auth names them: the conversation
- * itself, a chat's branch (routes/lib/branching.ts), a Brain build's (lib/brain-card.ts) or an
- * eval arm's (lib/eval-run.ts).
+ * itself, a chat's branch (routes/lib/branching.ts) or a Brain build's (lib/brain-card.ts).
  */
 export function isSessionOf(conversation: string | undefined, session: string): boolean {
   if (!conversation || !session.startsWith(conversation)) return false;
-  return /^(?:|__(?:branch|build)__[A-Za-z0-9-]{1,64}|-eval-[A-Za-z0-9._-]{1,200})$/.test(session.slice(conversation.length));
+  return /^(?:|__(?:branch|build)__[A-Za-z0-9-]{1,64})$/.test(session.slice(conversation.length));
 }
 
 /** An idempotency key, which names an object: some hold `:` (`slash:<team>:<channel>:<ts>`) or a provider's id with a `/` in it. */

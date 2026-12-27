@@ -223,7 +223,8 @@ async function readablePath(session: Session, path: string): Promise<string> {
   return real;
 }
 
-// Narrow set of destructive command patterns blocked on the sandbox shell path.
+// Narrow set of destructive command patterns blocked on the sandbox shell path. It only catches a
+// slip by the agent: what a push may touch is decided at the git gateway, what a command may reach by the VM.
 // Enforced at the execute() chokepoint below, so it fires on every sandbox-run
 // path regardless of which agent framework dispatched the call.
 const DESTRUCTIVE_SANDBOX_PATTERNS: { pattern: RegExp; label: string }[] = [
@@ -1092,6 +1093,7 @@ function makeClient(context: Pick<ToolExecutionContext, "config" | "signSandboxC
   const { config, signSandboxCall } = context;
   const routerUrl = config["KATA_ROUTER_URL"];
   if (!routerUrl) throw new Error("KATA_ROUTER_URL is required");
+  if (!signSandboxCall) throw new Error("signSandboxCall is required");
   // Precedence: explicit override (e.g. a UI-pinned repo's template) >
   // agent-config KATA_TEMPLATE > the previous default. Browser/repo sandboxes
   // come through the pin (templateOverride).
@@ -1102,7 +1104,7 @@ function makeClient(context: Pick<ToolExecutionContext, "config" | "signSandboxC
     template,
     // a template without code clones no snapshot, so its sandboxes needn't be spaced
     ...(isNoCodeTemplate(template) ? { minCreateSpacingMs: 0 } : {}),
-    ...(signSandboxCall ? { signCall: signSandboxCall } : {}),
+    signCall: signSandboxCall,
   });
 }
 

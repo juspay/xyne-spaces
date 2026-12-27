@@ -84,8 +84,8 @@ export function useAuth() {
 
   /** Ends the Spaces session Claw shares; the person stays signed in here when that fails. */
   const logout = useCallback(async () => {
-    if (!(await endSession(AUTH_BASE_URL))) {
-      window.alert("Couldn't log out. Check your connection and try again.");
+    if (!(await endSession(AUTH_BASE_URL, !SIGNS_IN_ON_SPACES))) {
+      window.alert(SIGNS_IN_ON_SPACES ? "Couldn't log out here. Log out in Spaces instead." : "Couldn't log out. Check your connection and try again.");
       return;
     }
     // Whoever uses this browser next can't sign with the person's key.

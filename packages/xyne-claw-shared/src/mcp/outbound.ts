@@ -7,7 +7,7 @@
  *   providerFetch     a fixed third-party API: https on the provider's own hosts.
  *   publicFetch       a URL a stored config or a remote answer names: public https only.
  */
-import { assertSafeOutboundUrl, configuredFetch, safeFetch, SafeFetchError } from "./safe-fetch.js";
+import { assertSafeOutboundUrl, configuredFetch, isAllowlistedPrivateOrigin, safeFetch, SafeFetchError } from "./safe-fetch.js";
 
 const MAX_REDIRECTS = 5;
 
@@ -125,11 +125,14 @@ function proxyChecksDestinations(): boolean {
  * to the address it checked. Behind an egress proxy the pod cannot dial out itself: the URL
  * and the addresses its name resolves to are checked here, then the proxy resolves and
  * connects. A name the pod cannot resolve is refused, unless the deployment states that the
- * proxy checks destinations (it is then the only check on the address).
+ * proxy checks destinations (it is then the only check on the address). `publicOnly` leaves out
+ * the private origins the deployment lists for its connectors.
  */
-export function publicFetch(rawUrl: string, init: RequestInit = {}): Promise<Response> {
-  if (!proxyConfigured()) return safeFetch(rawUrl, init, { stream: true });
+export function publicFetch(rawUrl: string, init: RequestInit = {}, opts: { publicOnly?: boolean } = {}): Promise<Response> {
+  if (!proxyConfigured() && !opts.publicOnly) return safeFetch(rawUrl, init, { stream: true });
   return followChecked(rawUrl, init, async (url, hop) => {
+    if (opts.publicOnly && isAllowlistedPrivateOrigin(url)) throw new SafeFetchError("not a public address", "blocked-address", url);
+    if (!proxyConfigured()) return safeFetch(url, hop, { stream: true, maxRedirects: 0 });
     await assertSafeOutboundUrl(url).catch((err: unknown) => {
       // The URL itself was still checked (scheme, credentials, literal addresses).
       if (!(proxyChecksDestinations() && err instanceof SafeFetchError && err.code === "dns")) throw err;

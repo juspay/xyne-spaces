@@ -18,7 +18,7 @@ export const MAX_OPENED_BYTES = 35 * 1024 * 1024;
 export const MAX_CALLBACK_BYTES = 7 * 1024 * 1024;
 
 /** The bytes of the files that came whole. */
-export const inlineBytes = (attachments: readonly { data?: string | undefined }[]): number =>
+const inlineBytes = (attachments: readonly { data?: string | undefined }[]): number =>
   attachments.reduce((sum, a) => sum + Math.ceil(((a.data?.length ?? 0) * 3) / 4), 0);
 
 export const DeliveredFile = z.strictObject({ runId: z.string().min(1).max(200), ref: z.string().min(1).max(64) });

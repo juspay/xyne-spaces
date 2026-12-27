@@ -20,7 +20,6 @@ import {
   PlugsConnectedIcon,
   WrenchIcon,
   TreeStructureIcon, ArrowsClockwiseIcon,
-  GitBranchIcon,
   GearSixIcon,
   SparkleIcon,
   PaintBrushIcon,
@@ -117,7 +116,6 @@ const SIDEBAR_GROUPS: SidebarGroupConfig[] = [
       { label: "Skills",       path: "/v3/skills",    icon: WrenchIcon },
       { label: "Subagents",  path: "/v3/subagents", icon: TreeStructureIcon },
       { label: "Loop commands", path: "/v3/loop-commands", icon: ArrowsClockwiseIcon },
-      { label: "Workflows", path: "/v3/workflows", icon: GitBranchIcon },
     ],
   },
   {

@@ -334,14 +334,6 @@ export async function postExperimentNotice(run: { channelId: string; conversatio
 
 export async function postThreadMarkdown(run: { channelId: string; conversationId: string; agentSlug: string; orgId: string | null }, markdownText: string): Promise<void> {
   if (!run.orgId) return;
-  // Started from a chat: it ends there too.
-  const { chatTargetFor } = await import("../surfaces/messaging/commands.js");
-  const chat = await chatTargetFor(run.conversationId);
-  if (chat) {
-    const { enqueueOutbound } = await import("../surfaces/messaging/delivery.js");
-    await enqueueOutbound(chat.connectedSurfaceId, { kind: "text", chatId: chat.chatId, text: markdownText });
-    return;
-  }
   const agent = await agentRepository.findBySlug(run.agentSlug, run.orgId);
   if (!agent) return;
   const bot: BotRef = { clawAgentId: agent.id, workspaceId: null };
@@ -507,15 +499,12 @@ async function dispatchExperimentRun(
     ? await agentRepository.findBySlug(run.agentSlug, run.orgId)
     : null;
   if (!agent) throw new Error(`Experiment dispatch missing agent ${run.agentSlug} org=${run.orgId ?? ""}`);
-  // An experiment started from a chat reports there, and needs no Spaces app.
-  const { chatTargetFor } = await import("../surfaces/messaging/commands.js");
-  const chat = await chatTargetFor(run.conversationId);
   const bot: BotRef = { clawAgentId: agent.id, workspaceId: null };
-  const botAuth = chat ? null : await getAgentBotAuth(bot.clawAgentId, bot.workspaceId);
-  if (!chat && !botAuth) {
+  const botAuth = await getAgentBotAuth(bot.clawAgentId, bot.workspaceId);
+  if (!botAuth) {
     throw new Error(`Experiment dispatch agent ${run.agentSlug} is not added to a Spaces workspace`);
   }
-  const botUserId = botAuth?.botUserId ?? "";
+  const botUserId = botAuth.botUserId;
 
   const dispatchPayload = {
     userId: run.userId,
@@ -550,7 +539,7 @@ async function dispatchExperimentRun(
   }
 
   const sessionContext: SessionContext = {
-    mentionedUserId: chat ? run.userId : botUserId,
+    mentionedUserId: botUserId,
     targetUserId: run.userId,
     senderId: run.userId,
     senderName: run.userId,
@@ -563,13 +552,10 @@ async function dispatchExperimentRun(
     agentSlug: run.agentSlug,
     responseMode: "conversation",
     bot,
-    spacesAppId: chat ? "" : (agent.spacesAppId ?? ""),
-    spacesAppUserId: chat ? "" : botUserId,
-    ...(chat ? { channelDelivery: chat, triggerSource: chat.channel } : {}),
+    spacesAppId: agent.spacesAppId ?? "",
+    spacesAppUserId: botUserId,
     traceId,
     rootAgentSlug: run.agentSlug,
-    // Suppresses the channel agent-chain on every epoch callback (see the field
-    // doc). An experiment epoch is not a user turn to hand off.
     isExperiment: true,
     // Checker runs never speak in the thread — their verdicts live in the
     // ledger. Without this a checker finishing after the user's next message
