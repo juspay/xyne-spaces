@@ -10,8 +10,6 @@
  * trimmedSafeId    -> same, for a value the handler trimmed before checking
  * nonBlankString   -> present once trimmed, but passed through untrimmed
  * sessionId        -> bounded and present, with no charset check
- * boundedText(n)   -> reject anything longer than n
- * truncatedText(n) -> cut to n instead of rejecting
  *
  * validate         -> the middleware: parses body / query / params, or 400s
  * validatedQuery   -> read the parsed query a handler was given
@@ -21,10 +19,6 @@
  * Why this is required : callers are internal and authenticated, so a body
  * that fails to parse is a bug or an attack, never ordinary traffic. Rejecting
  * loudly and naming the offending field is what makes that findable.
- *
- * Why there is both a bounded and a truncated text helper : some fields can
- * safely 400 on oversize input; others are reached from a browser wizard,
- * where a long prompt must not turn into an error.
  *
  * Why query and params land in res.locals rather than back on the request :
  * under Express 5 req.query is a getter with no setter, and this package is
@@ -64,20 +58,6 @@ export const nonBlankString = z
   .refine((value) => value.trim().length > 0, { error: "must be a non-empty string" });
 
 export const sessionId = identifier;
-
-/** Rejects anything longer than `max`. Use where oversize input is a caller bug. */
-export function boundedText(max: number): z.ZodString {
-  return z.string().max(max);
-}
-
-/**
- * Truncates instead of rejecting, preserving what the handlers do today with
- * `.slice(0, 4_000)`. Use when tightening to `boundedText` would turn input
- * that works now into a 400.
- */
-export function truncatedText(max: number): z.ZodPipe<z.ZodString, z.ZodTransform<string, string>> {
-  return z.string().transform((value) => value.slice(0, max));
-}
 
 /** Where `validate` leaves parsed query and params. Body is written back in
  *  place. Module-private: read them through `validatedQuery`/`validatedParams`. */

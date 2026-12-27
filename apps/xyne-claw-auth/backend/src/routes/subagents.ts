@@ -40,8 +40,8 @@ import {
 import { storeText, TEXT_AGENT, type TextSource } from "../lib/data-plane.js";
 import { hasAnyMarker, isTextMarker } from "xyne-claw-shared/text-refs";
 import { TextInput, textSource } from "./texts.js";
-import { SUBAGENT_DEFINITIONS, SUBAGENT_TEMPLATES, getSubagentTemplate, loadTemplateSamples, validateDecideQuestions } from "xyne-claw-shared";
-import { evalChecksViaClaw, tryChecksViaClaw } from "../services/xorTryClient.js";
+import { SUBAGENT_DEFINITIONS, SUBAGENT_TEMPLATES, getSubagentTemplate, loadTemplateSamples } from "xyne-claw-shared";
+import { evalChecksViaClaw } from "../services/xorTryClient.js";
 import { aggregateCalls } from "../lib/fast-subagent-ops.js";
 import { runDriftCheck } from "../queue/fast-drift-sweeper.js";
 import { runRegressionGate } from "../lib/subagent-eval-gate.js";
@@ -541,24 +541,6 @@ router.post("/:name/checks/eval", guard({ who: ["user"], params: { name: subagen
   const evalReport = { ...r, checksVersion: existing.checksVersion, ranBy: requesterId };
   await prisma.subagentDefinition.update({ where: { id: existing.id }, data: { evalReport: evalReport as unknown as Prisma.InputJsonValue } });
   ok(res, evalReport);
-}));
-
-// ── POST /checks/try — run one xor decision on a pasted sample ──────────
-router.post("/checks/try", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
-  if (!getRequesterId(req)) throw unauthorized("x-user-id header is required");
-  const body = (req.body ?? {}) as { checks?: unknown; text?: unknown; image?: unknown; context?: unknown };
-  const v = validateDecideQuestions(body.checks);
-  if ("error" in v) throw new HttpError(400, `checks: ${v.error}`, undefined, { field: "checks" });
-  const text = typeof body.text === "string" ? body.text.trim() : "";
-  const image = typeof body.image === "string" ? body.image : "";
-  if (!text && !image) throw badRequest("paste some text or add a screenshot to try");
-  const result = await tryChecksViaClaw({
-    questions: v.questions,
-    item: { ...(text ? { text } : {}), ...(image ? { image } : {}) },
-    ...(typeof body.context === "string" && body.context.trim() ? { context: body.context } : {}),
-  });
-  if (!result.ok) throw new HttpError(result.status, result.error);
-  ok(res, { answers: result.answers, unavailable: result.unavailable, ms: result.ms });
 }));
 
 // ── PUT /:name — update (owner OR admin OR EDITOR share) ─────────────────

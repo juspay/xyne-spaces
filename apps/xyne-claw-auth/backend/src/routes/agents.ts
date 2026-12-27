@@ -57,7 +57,6 @@ import { getRequesterAliases, matchesAuthenticatedUserId } from "../middleware/p
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
-import { buildAvailableToolsCatalog } from "./tools.js";
 import { validateAgentModelConfig } from "../lib/agent-config-validation.js";
 import { resolveProactivityConfig, validateProactivityConfig } from "../agent-proactivity/config.js";
 import { refreshRoutingCard } from "../agent-proactivity/card.js";
@@ -68,7 +67,7 @@ import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { CLAW_SESSION_HEADER, clawSessionToken } from "../lib/spaces-session.js";
 import { ORG_SCOPED_SLUGS } from "../lib/org-scoped-slugs.js";
 import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-scope.js";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError, usageHeaders, errorMiddleware, refusalStatus } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError, errorMiddleware, refusalStatus } from "../lib/http.js";
 import { withRetry } from "../retry.js";
 import { agentRunDetail, agentRunHealth, closeLostRuns } from "../lib/agent-run-health.js";
 import { guard, type Check } from "../acl/guard.js";
@@ -208,123 +207,6 @@ function logAgentConfigWriteDiff(agentSlug: string, userId: string | undefined, 
   if (added.length === 0 && removed.length === 0) return;
   log.info(`[agents] config.tools changed agent=${agentSlug} by=${userId ?? "unknown"} added=[${added.join(",")}] removed=[${removed.join(",")}]`);
 }
-
-// ── Generate prompt (proxy to xyne-claw) ─────────────────────────────
-
-router.post("/generate-prompt", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
-  try {
-    const clawUrl = `${CONFIG.xyneClawUrl}/generate-prompt`;
-    const clawRes = await internalFetch(clawUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl),
-        ...usageHeaders({ userId: getRequesterId(req) }),
-      },
-      body: JSON.stringify(req.body),
-      signal: AbortSignal.timeout(35_000),
-    });
-
-    const data = await clawRes.json();
-    res.status(clawRes.status).json(data);
-  } catch (err) {
-    log.error("[agents] generate-prompt proxy error:", err);
-    res.status(500).json({ success: false, error: "Failed to generate prompt" });
-  }
-});
-
-// ── Generate output format (proxy to xyne-claw) ──────────────────────
-// User describes the desired final-answer shape in plain text; xyne-claw
-// generates the structured-output JSON Schema + markdown template pair.
-
-router.post("/generate-output-format", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
-  try {
-    const clawUrl = `${CONFIG.xyneClawUrl}/generate-output-format`;
-    const clawRes = await internalFetch(clawUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl),
-        ...usageHeaders({ userId: getRequesterId(req) }),
-      },
-      body: JSON.stringify(req.body),
-      signal: AbortSignal.timeout(60_000),
-    });
-
-    const data = await clawRes.json();
-    res.status(clawRes.status).json(data);
-  } catch (err) {
-    log.error("[agents] generate-output-format proxy error:", err);
-    res.status(500).json({ success: false, error: "Failed to generate output format" });
-  }
-});
-
-// ── Suggest tools (proxy to xyne-claw, with catalog from this DB) ────
-//
-// Frontend sends { systemPrompt | description }. We attach a compressed
-// catalog so xyne-claw doesn't need DB access, then forward to its
-// /suggest-tools route which does the LLM call. The response is a
-// proposal; the UI renders it as a diff for the user to accept.
-
-router.post("/suggest-tools", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
-  try {
-    const { systemPrompt, description } = req.body as {
-      systemPrompt?: string;
-      description?: string;
-    };
-    const intent = (systemPrompt && systemPrompt.trim()) || (description && description.trim());
-    if (!intent) {
-      res.status(400).json({ success: false, error: "systemPrompt or description is required" });
-      return;
-    }
-
-    const requesterId = getRequesterId(req);
-    const orgId = getOrgId(req)
-      ?? (requesterId
-        ? (await prisma.user.findUnique({ where: { id: requesterId }, select: { orgId: true } }))?.orgId
-        : undefined);
-    if (!orgId) {
-      log.error(`[agents/suggest-tools] orgId is required; refusing global tools catalog userId=${requesterId ?? "none"}`);
-      res.status(400).json({ success: false, error: "orgId is required" });
-      return;
-    }
-
-    const full = await buildAvailableToolsCatalog(orgId);
-    // Compress: drop fields the LLM doesn't need (mcpServers, customGroups,
-    // serverTools, writeTools — all derivable from `integrations`).
-    const catalog = {
-      subagents: full.subagents.map((s) => ({ name: s.name, description: s.description })),
-      integrations: full.integrations.map((i) => ({
-        slug: i.slug,
-        label: i.label,
-        readTools: i.readTools.map((t) => ({
-          name: t.name, description: t.description, riskLevel: t.riskLevel,
-        })),
-        writeTools: i.writeTools.map((t) => ({
-          name: t.name, description: t.description, riskLevel: t.riskLevel,
-        })),
-      })),
-    };
-
-    const clawUrl = `${CONFIG.xyneClawUrl}/suggest-tools`;
-    const clawRes = await internalFetch(clawUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl),
-        ...usageHeaders({ userId: getRequesterId(req) }),
-      },
-      body: JSON.stringify({ intent, catalog }),
-      signal: AbortSignal.timeout(50_000),
-    });
-
-    const data = await clawRes.json();
-    res.status(clawRes.status).json(data);
-  } catch (err) {
-    log.error("[agents] suggest-tools proxy error:", err);
-    res.status(500).json({ success: false, error: "Failed to suggest tools" });
-  }
-});
 
 // ── Name availability check ──────────────────────────────────────────
 
