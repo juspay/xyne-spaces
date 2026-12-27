@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const files = new Map<string, Buffer>();
@@ -15,7 +16,8 @@ vi.mock("xyne-claw-shared", async (importOriginal) => ({
 }));
 vi.mock("../src/xor.js", () => ({ xor: (req: unknown) => xorMock(req) }));
 
-const { buildUiTesterTools, UI_TESTER_SOURCE } = await import("../src/ui-tester/tools.js");
+const { buildUiTesterTools, uiTesterSandboxToolsOf, UI_TESTER_SOURCE } = await import("../src/ui-tester/tools.js");
+const { sandboxToolsFor } = await import("../src/read-only-sandbox.js");
 
 const meta = { userId: "u1", conversationId: "conv-1", agentSlug: "architect" };
 const fakeSession = {
@@ -172,5 +174,19 @@ describe("ui-tester tools", () => {
     expect(out).toContain("1 checked — 0 fail, 0 unsure, 1 pass");
     expect(out).toContain("custom_save=yes(0.93)");
     expect(Object.keys(xorMock.mock.calls[0]![0].questions)).toContain("custom_save");
+  });
+});
+
+describe("the sandbox tools the UI tester gets", () => {
+  const tools = ["sandbox-create", "sandbox-run", "sandbox-read-file", "sandbox-git-clone"].map((name) => ({ name, source: "custom:sandbox" }));
+
+  it("are the run's own, and none when the run only reads its sandbox", () => {
+    expect(uiTesterSandboxToolsOf(sandboxToolsFor(false, tools)).map((t) => t.name)).toEqual(["sandbox-create", "sandbox-run", "sandbox-read-file"]);
+    expect(uiTesterSandboxToolsOf(sandboxToolsFor(true, tools))).toEqual([]);
+  });
+
+  it("come from the list run.ts already narrowed", () => {
+    const source = readFileSync(new URL("../src/routes/run.ts", import.meta.url), "utf8");
+    expect(source).toContain("uiTesterSandboxToolsOf(customToolDefs)");
   });
 });

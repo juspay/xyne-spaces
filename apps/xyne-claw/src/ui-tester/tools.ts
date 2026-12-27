@@ -33,6 +33,12 @@ export const UI_TESTER_SANDBOX_TOOL_NAMES = new Set([
   "sandbox-deliver-files",
 ]);
 
+/** The sandbox tools of a run that the UI tester uses: none when the run has no `sandbox-run`. */
+export function uiTesterSandboxToolsOf<T extends { name: string }>(tools: T[]): T[] {
+  const sandbox = tools.filter((t) => (t as { source?: string }).source === "custom:sandbox" && UI_TESTER_SANDBOX_TOOL_NAMES.has(t.name));
+  return sandbox.some((t) => t.name === "sandbox-run") ? sandbox : [];
+}
+
 const MAX_VARIATIONS = 30;
 const MAX_DELIVER = 24;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;

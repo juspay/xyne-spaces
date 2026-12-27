@@ -23,14 +23,14 @@ describe("approval details", () => {
       ticketId: `id-${i}`, title: `item-${i}`, description: "x".repeat(250), tags: [`tag-${i}`], extra: `field-${i}`,
     }));
     const text = formatActionDescription(tool, { tickets, defaultStage: "Review", other: "batch" });
-    for (const value of ["Review", "batch", "id-25", "item-25", "tag-25", "field-25", "250 characters"]) expect(text).toContain(value);
-    expect(text).not.toContain("x".repeat(250));
+    for (const value of ["Review", "batch", "id-25", "item-25", "tag-25", "field-25"]) expect(text).toContain(value);
+    expect(text.split("x".repeat(250))).toHaveLength(27);
   });
 
   it("closes a shortened message before the next field", () => {
-    const content = "```js\n" + "x".repeat(310) + "\n```";
+    const content = "```js\n" + "x".repeat(20_010) + "\n```";
     const text = formatActionDescription("user-send-message", { content, extra: "next" });
-    expect(text).toContain("````\n" + content.slice(0, 300) + "\n````\n");
+    expect(text).toContain("````\n" + content.slice(0, 20_000) + "\n````\n");
     expect(mdToMrkdwn(text)).toContain("\n*extra:* `next`");
   });
 

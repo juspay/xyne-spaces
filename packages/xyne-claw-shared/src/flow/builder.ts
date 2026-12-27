@@ -633,26 +633,27 @@ export function buildCapacityRetryFlow(
 }
 
 /** Format action parameters that the card has not already displayed. */
-export function approvalFields(params: Record<string, unknown>, displayed: readonly string[] = [], limit = MAX_APPROVAL_VALUE_CHARS): string[] {
+export function approvalFields(params: Record<string, unknown>, displayed: readonly string[] = []): string[] {
   const lines: string[] = [];
   for (const [key, value] of Object.entries(params)) {
     if (value === undefined || displayed.includes(key)) continue;
     const label = /^[\w.-]+$/.test(key) ? `**${key}:**` : `**\`${key.replace(/[`\r\n]/g, "'")}\`:**`;
     if (["defaultDynamicFields", "dynamicFields", "customFields", "defaultCustomFields"].includes(key)
       && value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length) {
-      lines.push(label, ...approvalFields(value as Record<string, unknown>, [], limit));
+      lines.push(label, ...approvalFields(value as Record<string, unknown>));
       continue;
     }
     const list = Array.isArray(value) && value.length > 0 && value.every(
       (item) => typeof item === "string" && item.length <= 200 && !/[`\r\n]/.test(item),
     );
     const text = list ? value.join(", ") : typeof value === "string" && value ? value : JSON.stringify(value, null, 2);
-    const inline = list || (typeof value === "string" && text.length <= 200 && !/[`\r\n]/.test(text));
-    if (inline && text.length <= limit) {
+    // Clients read `code` only when it neither starts nor ends with a space.
+    const inline = text === text.trim() && (list || (typeof value === "string" && text.length <= 200 && !/[`\r\n]/.test(text)));
+    if (inline && text.length <= MAX_APPROVAL_VALUE_CHARS) {
       lines.push(`${label} \`${text}\``);
       continue;
     }
-    const shown = text.slice(0, limit);
+    const shown = text.slice(0, MAX_APPROVAL_VALUE_CHARS);
     const fence = "`".repeat(Math.max(3, longestBacktickRun(shown) + 1));
     lines.push(label, `${fence}${list || typeof value === "string" ? "" : "json"}`, shown, fence);
     if (shown.length < text.length) lines.push(`(${text.length} characters) _…${text.length - shown.length} more characters not shown_`);
@@ -667,10 +668,6 @@ function longestBacktickRun(text: string): number {
   let longest = 0;
   for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
   return longest;
-}
-
-function approvalPreview(text: string, limit = MAX_APPROVAL_VALUE_CHARS): string {
-  return text.length > limit ? `${text.slice(0, limit)}… (${text.length} characters)` : text;
 }
 
 /** The scrollable condition is the same value submitted by the /goal button. */
@@ -1270,7 +1267,9 @@ export function buildTicketProposalFlow(
   },
 ): FlowDefinition {
   const builder = new FlowBuilder(`ticket-proposal-${crypto.randomUUID()}`);
-  const displayed = ['title'];
+  // A long title is cut in the ticket's heading and shown whole in the scrolling details.
+  const longTitle = ticket.title.length > 300;
+  const displayed = longTitle ? [] : ['title'];
   if (ticket.priority) displayed.push('priority');
   // The ticket shows an avatar and a calendar date. Include the exact ID and time in the details.
   const details = approvalFields(action.params, displayed);
@@ -1286,7 +1285,7 @@ export function buildTicketProposalFlow(
       type: 'ticket',
       props: {
         phase: 'proposed',
-        title: approvalPreview(ticket.title, 300),
+        title: longTitle ? `${ticket.title.slice(0, 300)}…` : ticket.title,
         status: 'TODO',
         priority: ticket.priority ?? 'LOW',
         ...(ticket.eta ? { eta: ticket.eta } : {}),

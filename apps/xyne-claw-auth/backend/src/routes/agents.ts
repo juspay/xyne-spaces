@@ -135,6 +135,10 @@ function sanitizeAgent<T extends Record<string, unknown>>(agent: T): T {
   } as unknown as T;
 }
 
+async function agentForViewer<T extends Record<string, unknown> & { skills: { skill: AttachedSkill }[] }>(req: Request, agent: T) {
+  return { ...sanitizeAgent(agent), skills: await skillsForViewer(req, agent.skills) };
+}
+
 function lightAgentProjection(agent: Record<string, unknown>, orgNames?: Map<string, string>): Record<string, unknown> {
   const owner = agent["owner"] as { id?: string; name?: string; email?: string } | null | undefined;
   const orgId = typeof agent["orgId"] === "string" ? agent["orgId"] : null;
@@ -454,7 +458,7 @@ router.get("/", guard({ who: ["user"], check: member }), asyncHandler(async (req
         ...(scopeUserId ? { ownedByScopeUser: !!a.ownerUserId && visibilityUserIds.includes(a.ownerUserId) } : {}),
       };
     }
-    const row = sanitizeAgent({ ...a, skills: await skillsForViewer(req, a.skills) });
+    const row = await agentForViewer(req, a);
     return adminScope.allOrgs ? { ...row, ...withOrgLabel({ orgId: a.orgId }, orgNames) } : row;
   }));
 
@@ -611,7 +615,7 @@ router.get("/:slug", guard({ who: ["user"], params: { slug: see } }), asyncHandl
   // it (the row says so); anyone else as acl/policies/agent.ts edit decides.
   const p = principalOf(req)!;
   const canEdit = isSelf(p, agent.ownerUserId) || (await edit(p, req.params.slug));
-  ok(res, { ...sanitizeAgent(agent), skills: await skillsForViewer(req, agent.skills), canEdit });
+  ok(res, { ...(await agentForViewer(req, agent)), canEdit });
 }));
 
 router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
@@ -1145,7 +1149,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
 
     res.json({
       success: true,
-      data: sanitizeAgent(agent as unknown as Record<string, unknown>),
+      data: await agentForViewer(req, agent),
       ...(rejectedKb.length > 0 ? { rejectedKnowledgeBase: rejectedKb } : {}),
     });
   } catch (err) {
@@ -1193,7 +1197,7 @@ router.post(
     await activateText({ orgId: agent.orgId, userId: getRequesterId(req)! }, { id: text.id, version, deviceSignature });
     await withRetry(() => agentRepository.activatePromptVersion(agent.id, version), "prompt version pointer");
     const updated = await agentRepository.findBySlugWithRelations(req.params.slug, getOrgId(req));
-    ok(res, sanitizeAgent(updated as unknown as Record<string, unknown>));
+    ok(res, updated && await agentForViewer(req, updated));
   }),
 );
 
@@ -2393,7 +2397,7 @@ router.post("/:slug/promote", guard({ who: ["user"], params: { slug: see }, chec
     });
 
     log.info(`[agents] ${req.params.slug} promoted to global by ${requesterId}`);
-    res.json({ success: true, data: sanitizeAgent(updated as unknown as Record<string, unknown>) });
+    res.json({ success: true, data: await agentForViewer(req, updated) });
   } catch (err) {
     log.error("[agents] promote error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
@@ -2426,7 +2430,7 @@ router.post("/:slug/demote", guard({ who: ["user"], params: { slug: see }, check
     });
 
     log.info(`[agents] ${req.params.slug} demoted from global by ${requesterId}`);
-    res.json({ success: true, data: sanitizeAgent(updated as unknown as Record<string, unknown>) });
+    res.json({ success: true, data: await agentForViewer(req, updated) });
   } catch (err) {
     log.error("[agents] demote error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });

@@ -150,6 +150,13 @@ describe("buildTicketProposalFlow", () => {
     expect(flow.data?.["params"]).toBe(JSON.stringify(params));
   });
 
+  it("shows a long title whole in the details", () => {
+    const title = "x".repeat(400) + " the end";
+    const flow = buildTicketProposalFlow({ title }, { ...action, params: { title } });
+    expect(JSON.stringify(flow.components[0])).toContain(title);
+    expect(flow.components[1]?.props?.["title"]).toBe(`${"x".repeat(300)}…`);
+  });
+
   it("carries the same action data as the generic write-approval card", () => {
     const flow = buildTicketProposalFlow({ title: "No due date" }, action);
     expect(flow.data).toMatchObject({

@@ -10,12 +10,13 @@ const skills = [
   { skillId: "one", skill },
   { skillId: "two", skill: { ...skill, scope: "global" } },
 ];
-const agent = { id: "agent", orgId: "org", ownerUserId: "owner", slug: "helper", scope: "global", skills };
+const agent = { id: "agent", orgId: "org", ownerUserId: "editor", slug: "helper", scope: "global", skills };
 
 vi.mock("../db.js", () => ({
   prisma: {
-    agent: { findFirst: async () => agent, findUnique: async () => agent, findMany: async () => [agent] },
+    agent: { findFirst: async () => agent, findUnique: async () => agent, findMany: async () => [agent], update: async () => agent },
     agentSkill: { findMany: async () => skills },
+    agentShare: { findUnique: async () => null, findFirst: async () => null },
   },
 }));
 vi.mock("../middleware/agent-acl.js", async (original) => ({
@@ -24,14 +25,15 @@ vi.mock("../middleware/agent-acl.js", async (original) => ({
   isRequestAgentAdmin: async () => false,
 }));
 vi.mock("../lib/agent-run-health.js", () => ({}));
+vi.mock("../lib/audit.js", () => ({ writeAuditLog: async () => undefined }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
 
 const { agentsRouter } = await import("./agents.js");
 
-function get(url: string, userId: string) {
+function get(url: string, userId: string, method = "GET", body?: object) {
   return runAs({ kind: "user", userId, ids: [userId], orgId: "org" }, () => new Promise<unknown>((resolve, reject) => {
     const req = {
-      method: "GET", url, originalUrl: url, headers: { "x-user-id": userId, "x-org-id": "org" },
+      method, body, url, originalUrl: url, headers: { "x-user-id": userId, "x-org-id": "org" },
       query: Object.fromEntries(new URL(url, "http://test").searchParams),
     };
     const res = {
@@ -59,5 +61,14 @@ describe.each(["/helper", "/helper/skills", "/?view=full"])("GET /agents%s", (ur
   it("includes personal skill contents for the skill owner and agent admins", async () => {
     expect(await attached("owner")).toEqual(skills);
     expect(await attached("admin")).toEqual(skills);
+  });
+});
+
+describe("PUT /agents/:slug", () => {
+  it("answers with a personal skill's contents only for people who can read it", async () => {
+    const saved = await get("/helper", "editor", "PUT", { name: "Helper" }) as typeof agent;
+    expect(saved.skills[0]!.skill).not.toHaveProperty("content");
+    expect(saved.skills[1]).toEqual(skills[1]);
+    expect((await get("/helper", "admin", "PUT", { name: "Helper" }) as typeof agent).skills).toEqual(skills);
   });
 });
