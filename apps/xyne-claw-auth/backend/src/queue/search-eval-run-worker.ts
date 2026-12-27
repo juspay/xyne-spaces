@@ -3,7 +3,7 @@
  * run's sheet, searches Vespa (scoped per `permissionMode`) and checks
  * whether the row's goldId — the gold doc's own Vespa docId, whatever entity
  * type it is — shows up in the top-10 results, recording hit + rank + the
- * top-20 (fetched past the scoring cutoff purely for debugging — e.g. seeing
+ * ids and scores of the top-20 (fetched past the scoring cutoff purely for debugging — e.g. seeing
  * that a "miss" actually landed at rank 14) for manual review.
  *
  * Both permission modes go through search-eval-vespa.ts (xyne-claw-auth's own
@@ -15,7 +15,7 @@
 import { Worker, type Job } from "bullmq";
 import { redisService } from "../redis.js";
 import { CONFIG } from "../config.js";
-import { searchEvalRepository, computeSearchEvalSummary, type SearchEvalTopResult } from "../repositories/index.js";
+import { searchEvalRepository, computeSearchEvalSummary, toTopResults } from "../repositories/index.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { searchEvalVespa } from "xyne-claw-shared/mcp/search-eval-vespa";
@@ -37,29 +37,8 @@ const QUERY_CONCURRENCY = 4;
 
 interface RawSearchResult {
   id?: string;
-  type?: string;
-  context?: string;
   relevanceScore?: number;
   searchContext?: { messageId?: string; conversationId?: string; xyneId?: string } | null;
-  // transformHit()/resultTransform.ts also return type/title/subtitle/metadata/
-  // and a much richer searchContext (senderName, tags, ownerId, threadId, etc.)
-  // — not enumerated here since `raw` below stores the whole object untouched.
-  [key: string]: unknown;
-}
-
-// file/attachment/mail `context` (transformHit's description+chunks join —
-// see vespa-direct.ts) can run to several KB, dwarfing every other type's.
-// Each type's own `title` (fileName / email subject) already identifies it
-// well enough for eval debugging, so it's dropped from what gets persisted —
-// this only trims what Search Evals stores/shows, not transformHit() itself
-// (still used by the real search-facing MCP tools, which do need the real
-// content).
-const TYPES_WITHOUT_STORED_CONTEXT = new Set(["file", "attachment", "mail"]);
-
-function stripBigContext(r: RawSearchResult): RawSearchResult {
-  if (!r.type || !TYPES_WITHOUT_STORED_CONTEXT.has(r.type)) return r;
-  const { context: _context, ...rest } = r;
-  return rest;
 }
 
 /**
@@ -163,8 +142,7 @@ async function runJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRunProg
         [
           "",
           "═══════════════════════════════════════════════════════════",
-          `[search-eval-run] query: "${row.query}"`,
-          `  queryId:        ${row.id}`,
+          `[search-eval-run] query ${row.id}`,
           `  permissionMode: ${permissionMode}`,
           `  type:           ${typeParam ?? "(all types)"}`,
           `  before:         ${beforeParam ?? "(none)"}`,
@@ -184,20 +162,15 @@ async function runJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRunProg
         if (matchesGoldId(r, row.goldId)) hitRank = idx + 1;
       });
 
-      const topResults: SearchEvalTopResult[] = results.map((r) => ({
-        id: r.id ?? null,
-        xyneId: r.searchContext?.xyneId ?? null,
-        messageId: r.searchContext?.messageId ?? r.id ?? null,
-        conversationId: r.searchContext?.conversationId ?? null,
-        relevanceScore: typeof r.relevanceScore === "number" ? r.relevanceScore : null,
-        snippet: TYPES_WITHOUT_STORED_CONTEXT.has(r.type ?? "") ? null : (r.context ?? null),
-        // Full untouched result object (title, type, subtitle, metadata, the
-        // complete searchContext — everything transformHit()/resultTransform.ts
-        // return), minus `context` for file/attachment results (see
-        // stripBigContext) — the projected fields above are just quick-access
-        // convenience, this is what the debug UI's detail view renders in full.
-        raw: stripBigContext(r) as Record<string, unknown>,
-      }));
+      const topResults = toTopResults(
+        results.map((r) => ({
+          id: r.id,
+          xyneId: r.searchContext?.xyneId,
+          messageId: r.searchContext?.messageId ?? r.id,
+          conversationId: r.searchContext?.conversationId,
+          relevanceScore: r.relevanceScore,
+        })),
+      );
 
       await searchEvalRepository.upsertResult({
         runId,
@@ -209,7 +182,8 @@ async function runJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRunProg
       });
       outcomes.push({ hit: hitRank !== null, rank: hitRank });
     } catch (err) {
-      log.error(`[search-eval-run] query ${row.id} failed:`, err instanceof Error ? err.message : err);
+      // Vespa's error body can quote the query, so only its status is logged.
+      log.error(`[search-eval-run] query ${row.id} failed:`, err instanceof Error ? err.message.replace(/^(Vespa search \d+):[\s\S]*/, "$1") : "unknown error");
       await searchEvalRepository.upsertResult({ runId, queryId: row.id, hit: false, rank: null, topResults: [] });
       outcomes.push({ hit: false, rank: null });
     }

@@ -2,7 +2,7 @@
  * Search Evals — run creation (background job) + status/results polling.
  */
 import { Router, type Request, type Response } from "express";
-import { searchEvalRepository, computeSearchEvalSummary, toMetricsSummary, type SearchEvalRunSummary } from "../../repositories/index.js";
+import { searchEvalRepository, computeSearchEvalSummary, toMetricsSummary, toTopResults, type SearchEvalRunSummary } from "../../repositories/index.js";
 import { guard } from "../../acl/guard.js";
 import { isPersonInOrg, principalOf } from "../../acl/principal.js";
 import * as searchEval from "../../acl/policies/search-eval.js";
@@ -155,7 +155,7 @@ router.get("/runs/:id", guard({ who: ["user"], params: { id: searchEval.run } })
         goldId: q.goldId,
         hit: result?.hit ?? null,
         rank: result?.rank ?? null,
-        topResults: result?.topResults ?? null,
+        topResults: result ? toTopResults(result.topResults) : null,
         debug: result?.debug ?? null,
       };
     });

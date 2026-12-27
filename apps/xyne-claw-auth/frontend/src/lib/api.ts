@@ -8127,15 +8127,12 @@ export async function listSearchEvalRuns(sheetId: string, userId: string): Promi
 }
 
 export interface SearchEvalTopResult {
+  rank: number;
   id: string | null;
   xyneId: string | null;
   messageId: string | null;
   conversationId: string | null;
   relevanceScore: number | null;
-  snippet: string | null;
-  /** Full untouched result object (title, type, subtitle, metadata, the
-   *  complete searchContext) for full inspection of any of the top-20. */
-  raw: Record<string, unknown> | null;
 }
 
 export interface SearchEvalDebugPayload {

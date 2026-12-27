@@ -38,7 +38,7 @@ export { activeGoalRepository } from "./activeGoalRepository.js";
 export { experimentRepository } from "./experimentRepository.js";
 export { evalRepository } from "./evalRepository.js";
 export type { EvalTurnInput, ImportConversationInput } from "./evalRepository.js";
-export { searchEvalRepository, computeSearchEvalSummary, toMetricsSummary } from "./searchEvalRepository.js";
+export { searchEvalRepository, computeSearchEvalSummary, toTopResults, toMetricsSummary } from "./searchEvalRepository.js";
 export type { SearchEvalQueryInput, SearchEvalTopResult, SearchEvalRunSummary } from "./searchEvalRepository.js";
 export { sandboxRepoConfigRepository } from "./sandboxRepoConfigRepository.js";
 export { xyneColleagueConfigRepository } from "./xyneColleagueConfigRepository.js";
