@@ -33,6 +33,8 @@ export interface VoiceSessionState {
   liveText: string;
   turns: VoiceTurn[];
   playbackBlocked: boolean;
+  /** Shown once per session, until the next hold. */
+  noVoiceNotice: boolean;
 }
 
 export interface VoiceHost {
@@ -48,6 +50,9 @@ export interface VoiceHost {
   onEnd?: (() => void) | undefined;
 }
 
+// Detection mixed in Hindi for English speech ("और अंडमान" for "random"), which then went into
+// forms as typed; the assistant and the app's controls are in English.
+const LANGUAGE = 'en';
 const MAX_TURNS = 20;
 const MIC_START_TIMEOUT_MS = 8_000;
 const UNDERSTAND_TIMEOUT_MS = 30_000;
@@ -62,6 +67,7 @@ const IDLE: VoiceSessionState = {
   liveText: '',
   turns: [],
   playbackBlocked: false,
+  noVoiceNotice: false,
 };
 
 // Lives outside components so it survives the surface being replaced (the /ai landing page becoming the thread).
@@ -113,12 +119,33 @@ function appendTurn(speaker: VoiceTurn['speaker'], text: string): void {
   setState({ turns: [...turns, { id: `turn-${turnSeq++}`, speaker, text }].slice(-MAX_TURNS) });
 }
 
+// The latest sentence was passed over for want of a voice.
+let unspoken = false;
+let noVoiceTold = false;
+// A reply that isn't Ask AI's, so the chat may not show it.
+let directReply = '';
+
 const speech = createSpeechQueue({
+  language: LANGUAGE,
   log: (step, detail) => log('tts', step, detail),
-  onSpeaking: sentence => setState({ phase: 'speaking', liveText: sentence }),
+  onSpeaking: sentence => {
+    unspoken = false;
+    setState({ phase: 'speaking', liveText: sentence });
+  },
+  onNoVoice: () => {
+    unspoken = true;
+    if (noVoiceTold) return;
+    noVoiceTold = true;
+    setState({ noVoiceNotice: true });
+  },
   // A streamed reply may still add sentences, so running dry mid-reply is not the end.
   onDrained: () => {
-    if (!turnActive && state.phase === 'speaking') setPhase('idle');
+    if (turnActive) return;
+    if (state.phase === 'speaking') setPhase('idle');
+    else if (unspoken && (state.phase === 'understanding' || state.phase === 'asking')) {
+      setPhase('idle');
+      setState({ liveText: directReply });
+    }
   },
   onBlocked: playbackBlocked => {
     if (playbackBlocked !== state.playbackBlocked) setState({ playbackBlocked });
@@ -133,6 +160,8 @@ function endTurn(): void {
 
 function interrupt(): void {
   endTurn();
+  unspoken = false;
+  directReply = '';
   speech.cancel();
 }
 
@@ -167,6 +196,7 @@ function enqueue(sentences: string[]): void {
 }
 
 function speak(text: string): void {
+  directReply = text;
   const { sentences, rest } = splitSentences(toSpokenText(text));
   enqueue([...sentences, ...flushRemainder(rest)]);
 }
@@ -338,6 +368,7 @@ function startRecording(): void {
     setPhase('idle');
   }
   holds++;
+  if (state.noVoiceNotice) setState({ noVoiceNotice: false });
   voiceDebug.startTurn();
   holdStartedAt = performance.now();
   log('input', 'Hold start', `phase ${state.phase}`);
@@ -345,9 +376,7 @@ function startRecording(): void {
   interrupt();
   const mine = startUtterance({
     commit: 'manual',
-    // Detection mixed in Hindi for English speech ("और अंडमान" for "random"), which then went into
-    // forms as typed; the assistant and the app's controls are in English.
-    language: 'en',
+    language: LANGUAGE,
     deviceId: getVoiceSettings().micId,
     onLevel: voiceLevel.set,
     onPartial: (text, committed) => {
@@ -461,6 +490,7 @@ function reset(): void {
   utterance?.cancel();
   utterance = null;
   interrupt();
+  noVoiceTold = false;
   state = IDLE;
   listeners.forEach(listener => listener());
 }

@@ -37,7 +37,7 @@ const PHASE_LABEL: Record<VoicePhase, string> = {
 type Panel = 'transcript' | 'diagnose';
 
 export function VoiceStage({ studioMode, messages, chatTitle }: VoiceStageProps): ReactElement {
-  const { phase, liveText, turns, playbackBlocked } = useVoiceSession();
+  const { phase, liveText, turns, playbackBlocked, noVoiceNotice } = useVoiceSession();
   // Without the chat (the AI screen), only what was said since voice mode opened.
   const lines = useMemo(
     (): TranscriptLine[] =>
@@ -119,7 +119,11 @@ export function VoiceStage({ studioMode, messages, chatTitle }: VoiceStageProps)
           {playbackBlocked ? (
             <TapToHearButton onClick={voiceSession.resumePlayback} />
           ) : (
-            <p className='text-xs text-muted-foreground'>Hold the orb or Space to talk</p>
+            <p className='max-w-xs text-center text-xs text-muted-foreground'>
+              {noVoiceNotice
+                ? "This browser has no built-in voice, so answers aren't read aloud."
+                : 'Hold the orb or Space to talk'}
+            </p>
           )}
         </div>
       </div>
