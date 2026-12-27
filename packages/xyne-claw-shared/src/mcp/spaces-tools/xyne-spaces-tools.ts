@@ -3905,24 +3905,20 @@ async function readCanvas(canvasId: unknown, query: Record<string, string> = {})
 }
 
 /** A canvas with no key keeps its text as plain blocks, so nothing is written to it. */
-class CanvasNotKeyedError extends SpacesApiError {
-  constructor() {
-    super(409, "This canvas is an older one that isn't encrypted yet, so I can't change it. Open it in Spaces, or I can make a new canvas with this text.");
-  }
-}
+const CANVAS_NOT_KEYED = "This canvas is an older one that isn't encrypted yet, so I can't change it. Open it in Spaces, or I can make a new canvas with this text.";
 
 /** Replaces a canvas's text, which goes sealed. */
 async function writeCanvas(canvasId: unknown, markdown: string, edit: CanvasEdit = {}): Promise<CanvasWritten> {
   try {
     return (await spacesFetch(`${canvasPath(canvasId)}/write`, { method: "POST", body: JSON.stringify({ markdown, ...edit }) })) as CanvasWritten;
   } catch (e) {
-    throw refusedWith(e, "CANVAS_NOT_KEYED") ? new CanvasNotKeyedError() : e;
+    throw refusedWith(e, "CANVAS_NOT_KEYED") ? new SpacesApiError(409, CANVAS_NOT_KEYED) : e;
   }
 }
 
 /** Why the text of a canvas made just now (`what`) wasn't written, and what to do about it. */
 const createdWithoutText = (what: string, e: unknown, retry: string): string =>
-  e instanceof CanvasNotKeyedError
+  refusedWith(e, CANVAS_NOT_KEYED)
     ? `${what} was created, but its text was not saved: encryption for new canvases is turned off in this Spaces. Don't retry; tell the user an administrator has to turn it on.`
     : `${what} was created, but writing its content failed: ${errMsg(e)}. ${retry}`;
 
