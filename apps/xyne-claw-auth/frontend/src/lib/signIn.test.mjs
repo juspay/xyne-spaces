@@ -144,4 +144,7 @@ test("the session counts as ended only when the server says so", async () => {
     const logouts = calls.filter(([, url]) => url.endsWith("/logout"));
     assert.ok(logouts.length > 0 && logouts.every(([, , , body]) => body === "{}"));
   }
+  // In the desktop app's panel a missing login cookie says nothing about the session.
+  answers({ logout: [401], "refresh-session": [401] });
+  assert.equal(await endSession("/api/auth", false), false);
 });

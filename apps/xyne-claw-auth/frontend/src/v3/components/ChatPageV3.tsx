@@ -1404,14 +1404,17 @@ function PendingActionItem({
   const [state, setState] = useState<"idle" | "running" | "running-continue" | "approved" | "declined" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
 
+  // This browser couldn't open what the action would do, so there is nothing to approve.
+  const unread = !action.params || typeof action.params !== "object";
   // Whole: what is approved is what is run.
   const argsText = useMemo(() => {
+    if (unread) return "This browser can't show what the action would do, so it can't be approved here.";
     try {
-      return visibleText(JSON.stringify(action.params ?? {}, null, 2));
+      return visibleText(JSON.stringify(action.params, null, 2));
     } catch {
       return String(action.params);
     }
-  }, [action.params]);
+  }, [action.params, unread]);
 
   const handleApprove = async () => {
     setState("running");
@@ -1467,7 +1470,7 @@ function PendingActionItem({
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          disabled={state === "running" || state === "running-continue"}
+          disabled={unread || state === "running" || state === "running-continue"}
           onClick={() => { void handleApprove(); }}
           className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
         >
@@ -1475,7 +1478,7 @@ function PendingActionItem({
         </button>
         <button
           type="button"
-          disabled={state === "running" || state === "running-continue"}
+          disabled={unread || state === "running" || state === "running-continue"}
           onClick={() => { void handleApproveAndContinue(); }}
           className="rounded-md bg-xyne-brand px-2.5 py-1 text-[11px] font-medium text-xyne-fg-inverse transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
         >
