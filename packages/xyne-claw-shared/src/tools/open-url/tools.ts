@@ -1,4 +1,5 @@
 import type { ToolDefinition } from "../types.js";
+import { refusedAddress } from "../browser-address.js";
 import { SANDBOX_PW_TOOLS } from "../sandbox-pw/tools.js";
 import { requestSurfaceCall, surfaceResultText } from "../surface-call.js";
 
@@ -23,9 +24,8 @@ export const openUrl: ToolDefinition = {
   },
   async execute(params, context) {
     const url = typeof params["url"] === "string" ? params["url"].trim() : "";
-    if (!/^https?:\/\//i.test(url)) {
-      return "Error: url must be an absolute http(s) URL (starting with http:// or https://).";
-    }
+    const refusal = await refusedAddress(url, context);
+    if (refusal) return refusal;
     if (context?.sessionId && context.meta?.["userId"]) {
       const title = typeof params["title"] === "string" ? params["title"] : undefined;
       const outcome = await requestSurfaceCall("open-url", { url, ...(title ? { title } : {}) }, context);

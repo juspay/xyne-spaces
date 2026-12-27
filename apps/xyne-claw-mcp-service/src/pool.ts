@@ -17,6 +17,7 @@ import { Places, type Place } from "./places.js";
 import { createLogger } from "xyne-claw-shared";
 import { BUNDLED, builtinServerPath } from "./servers/index.js";
 import { policyFromEnv } from "xyne-claw-mcp-common/launch-policy";
+import { givePlaces } from "xyne-claw-shared/mcp/file-places";
 import { createStreamingFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import {
   BUILTIN_SERVER_CMD,
@@ -91,6 +92,9 @@ interface PoolSession {
   /** Per-session dir holding launch files (e.g. a key file); removed on close. */
   filesDir?: string;
 }
+
+/** Builtin servers that read people's files, in a process each (xyne-claw-shared mcp/file-places.ts). */
+const FILE_SERVERS = new Set(["google-server", "microsoft-server"]);
 
 function removeDir(dir: string | undefined): void {
   if (!dir) return;
@@ -172,6 +176,9 @@ interface Start {
 const inflight = new Map<string, Start>();
 // Sessions that no new call uses, whose last calls still run.
 const draining = new Set<PoolSession>();
+
+/** Whose session a key names: claw-auth starts it with the user's id (runner.ts sessionKey). */
+export const personOf = (key: string): string => key.split(":", 1)[0] ?? key;
 
 const slotOf = (owner: string, key: string) => `${owner}\n${key}`;
 
@@ -275,6 +282,7 @@ async function startSession(target: PoolTarget, owner: string, launch: LaunchSpe
     void closeSession(session, "reply too large");
   };
   let filesDir: string | undefined;
+  const readsFiles = launch.transport === "stdio" && launch.cmd === BUILTIN_SERVER_CMD && FILE_SERVERS.has(launch.args[0] ?? "");
   if (launch.transport === "http") {
     if (!launch.url) throw new Error(`Missing HTTP URL for ${target.serverType}`);
     transport = new StreamableHTTPClientTransport(new URL(launch.url), { fetch: limitedFetch(tooLarge), requestInit: { headers: launch.headers } });
@@ -315,12 +323,14 @@ async function startSession(target: PoolTarget, owner: string, launch: LaunchSpe
     { jsonSchemaValidator: passThroughSchemaValidator, capabilities: { tasks: {} } },
   );
   starting.transport = transport;
+  const reading = readsFiles ? givePlaces(client, personOf(target.key)) : undefined;
   try {
     const connected = client.connect(transport as Parameters<typeof client.connect>[0], { timeout: MCP_CONNECT_TIMEOUT_MS });
     if (place) place.process = (transport as StdioClientTransport).pid !== null;
     await connected;
     if (starting.cut.signal.aborted) throw new Error(CUT);
   } catch (err) {
+    reading?.close();
     // Closes the transport when connect fails.
     await transport.close().catch(() => {});
     removeDir(filesDir);
@@ -345,6 +355,7 @@ async function startSession(target: PoolTarget, owner: string, launch: LaunchSpe
   transport.onclose = () => {
     failPending?.();
     forget(started);
+    reading?.close();
     removeDir(started.filesDir);
   };
   client.onerror = (err) => {
@@ -504,7 +515,7 @@ async function invokeToolCall(
   }
 }
 
-/** Raw MCP tools/call result; the caller interprets content, isError and _meta. */
+/** Raw MCP tools/call result; the caller interprets content, isError and _meta. `gone`: the caller no longer waits for the answer. */
 export async function poolCallTool(
   target: PoolTarget,
   owner: string,

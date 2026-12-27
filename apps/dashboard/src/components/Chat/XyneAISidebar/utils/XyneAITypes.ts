@@ -65,7 +65,6 @@ export interface LastInputContext {
   canvasId?: string;
   selectionContexts?: SelectionContextInput[];
   webSearchEnabled: boolean;
-  deepResearchEnabled: boolean;
   createCanvasEnabled: boolean;
   researchContext?: ResearchContext | null;
 }

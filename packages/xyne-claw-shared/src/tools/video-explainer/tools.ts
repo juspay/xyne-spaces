@@ -1,5 +1,6 @@
 import type { ToolDefinition } from "../types.js";
 import { SANDBOX_CONFIG_SCHEMA } from "../sandbox/index.js";
+import { redactSecrets } from "../sandbox/redact.js";
 import { readOnlyGuard } from "../sandbox/tools.js";
 import { composeVideo, currentSandbox } from "./composer.js";
 import {
@@ -155,7 +156,7 @@ export const createVideoExplainer: ToolDefinition = {
       return `[ATTACHMENT:${fileName}:video/mp4]\n${video.toString("base64")}`;
     } catch (error) {
       return JSON.stringify({
-        error: error instanceof Error ? error.message : "Video composition failed",
+        error: error instanceof Error ? redactSecrets(error.message) : "Video composition failed",
       });
     }
   },

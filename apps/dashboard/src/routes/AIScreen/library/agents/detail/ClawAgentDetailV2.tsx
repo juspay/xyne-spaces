@@ -280,7 +280,7 @@ const ClawAgentDetailV2 = (): ReactElement => {
             ) : tab === 'tools' ? (
               <AgentToolsTabV2 agent={agent} canEdit={canEdit} />
             ) : tab === 'connections' && canEdit ? (
-              <AgentConnectionsTabV2 agentSlug={agent.slug} />
+              <AgentConnectionsTabV2 agent={agent} />
             ) : tab === 'knowledge' ? (
               <AgentKnowledgeTabV2 agent={agent} canEdit={canEdit} />
             ) : tab === 'people' ? (

@@ -28,7 +28,6 @@ export interface XyneAIStreamRequest {
   thinkingLevel?: ThinkingLevel | undefined;
   instant?: boolean | undefined;
   webSearchEnabled?: boolean | undefined;
-  deepResearchEnabled?: boolean | undefined;
   /** What the new message hangs under: the previous answer, or the question a regenerated answer branches from. */
   parentMessageId?: string | undefined;
   isRegenerate?: boolean | undefined;
@@ -53,7 +52,6 @@ export function buildStreamRequestBody({
   thinkingLevel,
   instant,
   webSearchEnabled,
-  deepResearchEnabled,
   parentMessageId,
   isRegenerate,
   isEditUserMessage,
@@ -75,7 +73,6 @@ export function buildStreamRequestBody({
     conversation_id: conversationId,
     session_id: sessionId,
     web_search_enabled: webSearchEnabled ?? false,
-    deep_research_enabled: deepResearchEnabled ?? false,
     create_canvas_enabled: false,
     instant: instant ?? false,
     research_context: null,

@@ -23,6 +23,7 @@ import {
   poolListTools,
   poolRestart,
   poolStats,
+  personOf,
   type PoolTarget,
 } from "./pool.js";
 import { PoolBusyError } from "./places.js";
@@ -37,6 +38,7 @@ import { WEBFETCH_SERVER_TYPE } from "xyne-claw-shared/mcp/webfetch-tools";
 import { buildUpstreamBitbucketCitation } from "xyne-claw-mcp-common/connector-tools/bitbucket";
 import { buildUpstreamGrafanaCitation, inlineCitationToken } from "xyne-claw-mcp-common/connector-tools/grafana";
 import { isGrafanaFamilyType } from "xyne-claw-shared/mcp/connector-tools/index";
+import { withReaderCall } from "xyne-claw-shared/reader";
 import { parseLane } from "xyne-claw-shared/mcp/spaces-transit-lane";
 import {
   LaunchRequiredError,
@@ -322,11 +324,17 @@ export function createMcpServiceApp(
       return send(res, 400, { ok: false, code: "bad-request", error: "spaces is only for the data plane's Spaces calls" });
     }
     const args = (rawArgs as Record<string, unknown> | undefined) ?? {};
+    // A caller that ends the connection waits for nothing any more: its call ends too.
+    const gone = new AbortController();
+    const leave = () => void (res.writableEnded || gone.abort());
+    res.on("close", leave);
+    // It may have left while the assertion was checked.
+    if (req.socket.destroyed) leave();
     if (connector.serverType === WEBFETCH_SERVER_TYPE) {
       if (action === "list") return send(res, 200, { ok: true, result: { tools: listWebfetchTools() } });
       if (caller !== DATA_PLANE) return send(res, 403, { ok: false, code: "unauthorized", error: "webfetch runs only for the data plane" });
       try {
-        const result = await callWebfetchTool(tool, args);
+        const result = await callWebfetchTool(tool, args, gone.signal);
         send(res, 200, { ok: true, result: shapeCallResult(result, { tool, serverType: WEBFETCH_SERVER_TYPE, forwardFiles: false }, () => {}) });
       } catch {
         // The error can name the URL: only that it failed.
@@ -361,7 +369,7 @@ export function createMcpServiceApp(
       const spaces = parseSpaces(body["spaces"]);
       if (!spaces) return send(res, 400, { ok: false, code: "bad-request", error: "invalid spaces call record" });
       try {
-        const round = await callSpacesTool(serverType, launch, tool, args, meta, spaces);
+        const round = await withReaderCall({ person: personOf(session.key), signal: gone.signal }, () => callSpacesTool(serverType, launch, tool, args, meta, spaces));
         const reply: SpacesDispatchReply =
           "needs" in round
             ? { ok: true, needs: round.needs }
@@ -380,12 +388,6 @@ export function createMcpServiceApp(
       }
       return;
     }
-    // A caller that ends the connection waits for nothing any more: its call ends too.
-    const gone = new AbortController();
-    const leave = () => void (res.writableEnded || gone.abort());
-    res.on("close", leave);
-    // It may have left while the assertion was checked.
-    if (req.socket.destroyed) leave();
     const target: PoolTarget = { ...session, fingerprint: launchFingerprint(launch), launch, hide };
     if (await launchRefused(res, req, target, policy, check, hide)) return;
     if (action === "list") {

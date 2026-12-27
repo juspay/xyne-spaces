@@ -3,6 +3,7 @@
  */
 
 import { microsoftFetch } from "./oauth.js";
+import { stripTags } from "../../text-clean.js";
 
 const BASE = "https://graph.microsoft.com/v1.0/me/todo";
 
@@ -36,7 +37,7 @@ function formatTask(t: TodoTask): string {
   const statusIcon = t.status === "completed" ? "[x]" : t.status === "inProgress" ? "[~]" : "[ ]";
   const parts = [`${statusIcon} ${t.title}`];
   if (t.body?.content) {
-    const body = t.body.content.replace(/<[^>]+>/g, "").trim();
+    const body = stripTags(t.body.content).trim();
     if (body) parts.push(`  Notes: ${body}`);
   }
   if (t.dueDateTime) parts.push(`  Due: ${t.dueDateTime.dateTime.split("T")[0]}`);

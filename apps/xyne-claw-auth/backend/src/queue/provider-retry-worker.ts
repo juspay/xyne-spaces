@@ -19,6 +19,7 @@ import { Queue, Worker, type Job } from "bullmq";
 import { currentPrincipal, runAs, type Principal } from "../acl/principal.js";
 import { agentPrincipal, userPrincipal } from "../acl/identity.js";
 import { errMsg } from "../lib/errors.js";
+import { answersAsBefore, type SessionContext } from "../lib/session-context.js";
 import { redisService } from "../redis.js";
 import { CONFIG } from "../config.js";
 import { agentRepository, agentRunRepository } from "../repositories/index.js";
@@ -85,6 +86,12 @@ export interface RetryRedispatch {
   message?: string;
   /** Spaces' signed word for which agent that message went to, or its note for the agent's own run (SessionContext.spacesAgent). */
   spacesAgent?: string;
+  /** The message is `userId`'s own (start-run.ts StartRunInput.startedByPerson); a retry with `fromSessionId` has it in the copied row. */
+  startedByPerson?: boolean;
+  /** The message is in the conversation already (message-queue.ts QueuedMessage.alreadyPersisted). */
+  alreadyPersisted?: boolean;
+  /** How the run answered (SessionContext.responseMode). */
+  responseMode?: SessionContext["responseMode"];
   /** The run being retried: its row's binding (job, desk canvas, workspace) is copied to the retry's. */
   fromSessionId?: string;
 }
@@ -287,6 +294,7 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
         ...(typeof r.fastMode === "boolean" ? { fastMode: r.fastMode } : {}),
         ...(r.resultForwardUrl ? { resultForwardUrl: r.resultForwardUrl } : {}),
         ...(r.experiment ? { experiment: r.experiment } : {}),
+        ...(r.alreadyPersisted ? { __skipUserMessagePersist: true } : {}),
       },
       {
         userId: r.userId || undefined,
@@ -294,6 +302,7 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
         ...(row ? { onTask: async (marker: string) => void (await agentRunRepository.setTask(retry.sessionId, marker)) } : {}),
         ...(deviceSignature ? { browser: { deviceSignature, ...(r.message ? { signed: { message: r.message, ...(r.spacesAgent ? { spacesAgent: r.spacesAgent } : {}) } } : {}) } } : {}),
         spacesAgent: r.spacesAgent,
+        startedByPerson: r.startedByPerson,
       },
     );
   } catch (err) {
@@ -301,6 +310,11 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
     throw err;
   }
   if (!started.ok) await failRow(started.error);
+  else if (r.responseMode) {
+    await answersAsBefore(started.sessionId, { agentSlug: r.agentSlug, responseMode: r.responseMode }).catch((err: unknown) =>
+      log.warn(`[provider-retry] how ${started.sessionId} answers wasn't kept: ${errMsg(err)}`),
+    );
+  }
   return started;
 }
 

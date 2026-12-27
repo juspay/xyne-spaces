@@ -25,6 +25,7 @@ import { requireClawAuthService } from "../middleware/auth.js";
 import { ingestAttachments, type AttachmentInput } from "../attachment-ingest.js";
 import { createLogger } from "../logger.js";
 import { safeFetch } from "../safe-fetch.js";
+import { withReaderCall } from "xyne-claw-shared/reader";
 
 const log = createLogger("attachments-ingest");
 const URL_ATTACHMENT_DOWNLOAD_TIMEOUT_MS = Number(process.env["ATTACHMENT_URL_DOWNLOAD_TIMEOUT_MS"] ?? 120_000);
@@ -179,13 +180,20 @@ attachmentsRouter.post(
   "/internal/attachments/ingest",
   requireClawAuthService,
   async (req: Request, res: Response) => {
+    const gone = new AbortController();
+    res.once("close", () => {
+      if (!res.writableFinished) gone.abort();
+    });
     try {
       const attachments = await materializeIngestAttachments(
         (req.body as { attachments?: unknown } | undefined)?.attachments,
       );
       // Each converter resolves to an error stub rather than throwing, so a bad
       // single file never aborts the batch; ingestAttachments returns cleanly.
-      const { derivedContextFiles } = await ingestAttachments(attachments, (m) => log.info(m));
+      const person = (req.body as { person?: unknown } | undefined)?.person;
+      const { derivedContextFiles } = await withReaderCall({ person: typeof person === "string" ? person : undefined, signal: gone.signal }, () =>
+        ingestAttachments(attachments, (m) => log.info(m)),
+      );
       res.json({
         success: true,
         files: derivedContextFiles.map((f) => ({ path: f.path, content: f.content })),

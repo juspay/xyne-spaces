@@ -146,7 +146,7 @@ export type {
   EntityGraphEdge,
 } from "./memory/index.js";
 export type * from "./memory/user-memory-types.js";
-export { USER_MEMORY_SUBSYSTEMS, isUserMemorySubsystem } from "./memory/index.js";
+export { USER_MEMORY_SUBSYSTEMS, isUserMemorySubsystem, userMemoryText } from "./memory/index.js";
 export {
   ClawSseParser,
   KEEPALIVE_FRAME,

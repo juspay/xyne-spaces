@@ -24,6 +24,6 @@ export async function connectMcpServer(
     openOAuthConsent(authUrl);
     return { redirected: true };
   }
-  await createMcpConnection(userId, server.id, credentials);
+  await createMcpConnection(userId, server, credentials);
   return { redirected: false };
 }

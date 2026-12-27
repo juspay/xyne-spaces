@@ -18,6 +18,7 @@
  * `context` (the tool result, the answers, the plan's steps) and a label for its own records.
  */
 
+import { contextOwner } from "../lib/session-context.js";
 import { randomUUID } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
@@ -38,7 +39,6 @@ import { BRAIN_RETRY_ACTION_ID, BRAIN_STOP_ACTION_ID, FORK_TO_CONVERSATION_TOOL,
 import { mdToMrkdwn, FlowBuilder, buildWriteResultFlow, buildPlanFlow, buildUserQuestionFlow, buildAgentCardFlow, userQuestionOptionLabel, PLAN_COMPONENT_ID, AGENT_COMPONENT_ID, AGENT_EDITS_STATE_KEY } from "xyne-claw-shared";
 import {
   clearActivePlanCard,
-  planContextForOwner,
   getActivePlanCard,
   setPlanExecMeta,
   clearPlanExecMeta,
@@ -1140,10 +1140,9 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           {
             conversationId,
             ...(continueChannelId ? { channelId: continueChannelId } : {}),
-            agentSlug: agent.slug,
-            userId: writeUserId,
-            owner: { orgId: agent.orgId, agentId: agent.id, clawUserId: writeClawUserId },
-            forkSignature: deviceSignature,
+            agent: { id: agent.id, orgId: agent.orgId, slug: agent.slug },
+            userId: writeClawUserId,
+            deviceSignature,
           },
           { post: (body) => spacesBot("chat/postMessage", { body }, forkBot) },
         );
@@ -3051,30 +3050,46 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
               toolLabel: "Starting the plan…",
             });
             const approvedTodos = approved.map((t) => ({ id: t.id, title: t.title }));
-            const base = planContextForOwner(priorCtx, planUserId) ?? {
-              mentionedUserId: botUserId,
-              senderId: planUserId,
-              targetUserId: planUserId,
-              senderName: approverName,
-              ...(rawCallerUserId ? { senderSpacesUserId: rawCallerUserId } : {}),
-              channelId: planChannelId ?? "",
-              channelName: planChannelId ?? "",
-              conversationId: planConversationId,
-              agentId: agent.id,
-              agentOrgId: agent.orgId,
-              agentSlug: planAgentSlug,
-              responseMode: "conversation" as const,
-              bot: flowBot(agent.id),
-              spacesAppId: agent.spacesAppId ?? "",
-              spacesAppUserId: botUserId,
-            };
-            await setSession(run.sessionId, {
-              ...base,
-              task,
-              mode: "auto",
-              pendingPlan: { todos: approvedTodos },
-              planMessageId: messageId,
-            });
+            // Carry priorCtx forward (keeps planMessageId so Turn 2's todo-write
+            // updates the SAME card); fall back to a minimal ctx if the session
+            // index missed. Flip mode → auto and stash the approved plan.
+            // The card the user approved IS the plan card, so its messageId is the
+            // authoritative planMessageId — carry it so Turn 2's todo-write updates
+            // that SAME card in place (robust even if priorCtx was dropped/missing,
+            // which would otherwise post a duplicate card).
+            const planMessageIdField = messageId ? { planMessageId: messageId } : {};
+            // Someone else may have run the agent here since the plan was made, or written to it for them.
+            if (priorCtx && priorCtx.senderId === planUserId && contextOwner(priorCtx) === planUserId) {
+              await setSession(run.sessionId, {
+                ...priorCtx,
+                task,
+                mode: "auto",
+                pendingPlan: { todos: approvedTodos },
+                ...planMessageIdField,
+              });
+            } else {
+              await setSession(run.sessionId, {
+                mentionedUserId: botUserId,
+                senderId: planUserId,
+                targetUserId: planUserId,
+                senderName: approverName,
+                ...(rawCallerUserId ? { senderSpacesUserId: rawCallerUserId } : {}),
+                channelId: planChannelId ?? "",
+                channelName: planChannelId ?? "",
+                conversationId: planConversationId,
+                task,
+                agentId: agent.id,
+                agentOrgId: agent.orgId,
+                agentSlug: planAgentSlug,
+                responseMode: "conversation",
+                bot: flowBot(agent.id),
+                spacesAppId: agent.spacesAppId ?? "",
+                spacesAppUserId: botUserId,
+                mode: "auto",
+                pendingPlan: { todos: approvedTodos },
+                ...planMessageIdField,
+              });
+            }
             log.info(`[flow-action] plan-approval: launched Turn 2 session=${run.sessionId} for conv=${planConversationId}`);
           } else {
             log.error("[flow-action] plan-approval: /run dispatch failed", { run });

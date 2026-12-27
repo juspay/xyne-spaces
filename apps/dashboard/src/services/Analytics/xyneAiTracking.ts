@@ -29,7 +29,6 @@ export function aiSendButtonTrackingMetadata(args: {
   model?: string | null | undefined;
   thinkingLevel?: string | null | undefined;
   webSearchEnabled?: boolean | undefined;
-  deepResearchEnabled?: boolean | undefined;
   createCanvasEnabled?: boolean | undefined;
   attachmentsCount?: number | undefined;
 }): Record<string, unknown> {
@@ -40,7 +39,6 @@ export function aiSendButtonTrackingMetadata(args: {
     ...(args.model && { model: args.model }),
     ...(args.thinkingLevel && { thinkingLevel: args.thinkingLevel }),
     webSearchEnabled: !!args.webSearchEnabled,
-    deepResearchEnabled: !!args.deepResearchEnabled,
     createCanvasEnabled: !!args.createCanvasEnabled,
     ...(typeof args.attachmentsCount === 'number' && { attachmentsCount: args.attachmentsCount }),
   };
@@ -54,7 +52,6 @@ export interface AiRunTrackingArgs {
   modelProvider?: string | null | undefined;
   thinkingLevel?: string | null | undefined;
   webSearchEnabled?: boolean | undefined;
-  deepResearchEnabled?: boolean | undefined;
   createCanvasEnabled?: boolean | undefined;
   instant?: boolean | undefined;
   attachmentsCount?: number | undefined;
@@ -91,7 +88,6 @@ export function aiRunTrackingMetadata(args: AiRunTrackingArgs): Record<string, u
     ...(args.modelProvider && { modelProvider: args.modelProvider }),
     ...(args.thinkingLevel && { thinkingLevel: args.thinkingLevel }),
     webSearchEnabled: !!args.webSearchEnabled,
-    deepResearchEnabled: !!args.deepResearchEnabled,
     createCanvasEnabled: !!args.createCanvasEnabled,
     instant: !!args.instant,
     attachmentsCount: args.attachmentsCount ?? 0,

@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "types": ["node", "pdf-parse", "pdfkit"],
+    "types": ["node", "pdfkit"],
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",

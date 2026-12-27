@@ -13,6 +13,7 @@ const m = vi.hoisted(() => ({
   finalize: vi.fn(async () => undefined),
   posted: [] as Array<{ markdownText: string; metadata?: Record<string, any> }>,
   forwarded: [] as Array<{ url: string; body: Record<string, unknown> }>,
+  drafts: [] as Array<Record<string, unknown>>,
   as: [] as unknown[],
   redisDown: false,
   waiting: [] as string[],
@@ -115,6 +116,7 @@ vi.mock("../lib/queue-notice.js", async (importOriginal) => ({
   refreshQueueNotice: vi.fn(async () => undefined),
   queueNoticeTargetFor: vi.fn(async () => null),
 }));
+vi.mock("../queue/run-recovery-worker.js", async (importOriginal) => ({ ...(await importOriginal<object>()), registerRunRecovery: vi.fn(async () => undefined) }));
 vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), hasPasskey: vi.fn(async () => true) }));
 vi.mock("../surfaces/spaces/post-message.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -126,6 +128,11 @@ vi.mock("../lib/safe-fetch.js", async (importOriginal) => ({
     m.forwarded.push({ url, body: JSON.parse(init.body) as Record<string, unknown> });
     return new Response("{}", { status: 200 });
   }),
+  internalFetch: vi.fn(async (url: string, init: { body: string }) => {
+    if (!url.endsWith("/api/internal/twin-reply-draft")) throw new Error(`no answer for ${url}`);
+    m.drafts.push(JSON.parse(init.body) as Record<string, unknown>);
+    return new Response("{}", { status: 200 });
+  }),
 }));
 vi.mock("../lib/service-assertion.js", async (importOriginal) => ({ ...(await importOriginal<object>()), serviceAuthHeaders: () => ({}) }));
 vi.mock("./servers.js", () => ({ isVisibleToUser: vi.fn(() => true), parseConnectorMeta: vi.fn(() => ({})) }));
@@ -133,7 +140,7 @@ vi.mock("./tools.js", () => ({ buildAvailableToolsCatalog: vi.fn(() => ({})) }))
 vi.mock("../services/storageService.js", () => ({ gcsService: {} }));
 
 
-const { drainNextQueued, handleRunResult } = await import("./webhook.js");
+const { drainNextQueued, handleRunResult, isSendersMessage } = await import("./webhook.js");
 const { drainAgentRunQueues } = await import("../lib/agent-run-queue.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { agentRunConversationId } = await import("../lib/agent-owned-run.js");
@@ -156,16 +163,16 @@ const drain = () =>
 beforeEach(() => {
   m.finalize.mockClear();
   m.findRun.mockReset();
-  Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], waiting: [], dispatched: [], as: [], startAnswer: null });
+  Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], drafts: [], waiting: [], dispatched: [], as: [], startAnswer: null });
   // The started run, whose marker the session keeps as its task.
   m.redis.set("claw:data-plane-run:sess-new", JSON.stringify({ runId: "run_1", task: { ref: "r_000000000000000000000001", facts: { chars: 1, tokens: 1, empty: false } } }));
 });
 
 const DONE = { sessionId: "s-a", status: "completed" as const, result: "the answer" };
 const STORED = { ...DONE, result: "⟦ref:r_000000000000000000000004⟧" };
-const finish = () => runAs(
+const finish = (more: Pick<import("./webhook.js").RunResultPayload, "twinDelivery"> = {}) => runAs(
   { kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" },
-  () => handleRunResult(STORED, DONE),
+  () => handleRunResult({ ...STORED, ...more }, { ...DONE, ...more }),
 );
 const session = {
   mentionedUserId: "user-a", senderName: "Alice", channelId: "room", channelName: "Room",
@@ -173,25 +180,17 @@ const session = {
   agentSlug: "helper", agentOrgId: "org-1", conversationId: THREAD, senderId: "user-a", responseMode: "conversation" as const,
 };
 
-const { getSession, setSession, resolveSessionContext, convKey, planContextForOwner } = await import("../lib/session-context.js");
+const { getSession, setSession, resolveSessionContext, convKey } = await import("../lib/session-context.js");
 const index = convKey(THREAD, "helper");
-const row = { conversationId: THREAD, userId: "user-a", orgId: "org-1", agentSlug: "helper", task: "go" };
+const row = { conversationId: THREAD, userId: "user-a", orgId: "org-1", agentSlug: "helper", task: session.task };
 
-it("continues a plan with its owner’s context", async () => {
-  const prior = { ...session, senderName: "Alice", senderSpacesUserId: "spaces-a", runApproval: "approval" };
-  await setSession("s-a", prior);
-  const ctx = await resolveSessionContext("s-a");
-  expect(planContextForOwner(ctx, "user-a")).toEqual(prior);
-  expect(planContextForOwner(ctx, "user-b")).toBeNull();
-});
-
-it("backfills a refire from the conversation without looking up a run", async () => {
+it("backfills a refire from the conversation for the same person's run", async () => {
   const prior = { ...session, planMessageId: "plan", resultForwardUrl: "https://example.org/result" };
   await setSession("original", prior);
+  m.findRun.mockResolvedValue(row);
   expect(await resolveSessionContext("s-a", THREAD, "helper")).toEqual(prior);
   expect(await getSession("s-a")).toEqual(prior);
   expect(await resolveSessionContext("missing", "other", "helper")).toBeNull();
-  expect(m.findRun).not.toHaveBeenCalled();
 });
 
 it.each(["automation", "proactivity"] as const)("forwards the stored %s result", async (triggerSource) => {
@@ -214,6 +213,15 @@ it("drains the run queue on a Redis read error", async () => {
   }
 });
 
+it.each([["mentioned", "s-other", "user-a"], ["written to", "s-a", undefined]])("a twin that was %s goes on with its own queue when its context can't be read", async (_how, holder, scope) => {
+  const queue = await import("../lib/message-queue.js");
+  vi.spyOn(await import("./webhook-acl.js"), "resolveResultContext").mockRejectedValueOnce(new Error("redis down"));
+  m.redis.set(`claw:busymeta:${THREAD}:digital-twin`, JSON.stringify({ userId: "user-a", sessionId: holder }));
+  m.findRun.mockResolvedValueOnce({ ...row, agentSlug: "digital-twin" });
+  await expect(finish()).rejects.toThrow("redis down");
+  expect(queue.dequeueMessage).toHaveBeenLastCalledWith(THREAD, "digital-twin", scope);
+});
+
 it("drains the run queue when the agent's org can't be looked up", async () => {
   const { agentOrgId: _org, ...withoutOrg } = session;
   await setSession("s-a", { ...withoutOrg, agentId: "ag-1" });
@@ -224,18 +232,18 @@ it("drains the run queue when the agent's org can't be looked up", async () => {
   expect(m.dispatched).toHaveLength(1);
 });
 
-it("delivers nothing for a twin run without its context, and drains its owner's queue", async () => {
+it("a twin run without its context leaves a draft for its owner only, and drains their queue", async () => {
   const { dequeueMessage } = await import("../lib/message-queue.js");
   m.findRun.mockResolvedValue({ ...row, agentSlug: "digital-twin" });
   m.queue = [mention()];
-  await finish();
-  expect(m.findRun).toHaveBeenLastCalledWith(expect.objectContaining({
-    where: { sessionId: "s-a", agentSlug: "digital-twin", orgId: "org-1", userId: { in: ["user-a"] } },
-  }));
+  await finish({ twinDelivery: { action: "reply", message: "on it" } });
   expect(dequeueMessage).toHaveBeenLastCalledWith(THREAD, "digital-twin", "user-a");
   expect(m.dispatched).toHaveLength(1);
   expect(m.posted).toEqual([]);
   expect(m.forwarded).toEqual([]);
+  expect(m.drafts).toEqual([expect.objectContaining({ ownerUserId: "user-a", mentionedUserId: "user-a", conversationId: THREAD, message: "on it" })]);
+  // The row doesn't say who asked.
+  expect(m.drafts[0]).not.toHaveProperty("senderId");
 });
 
 it("settles and drains a matching result", async () => {
@@ -259,15 +267,29 @@ describe("a mention that waited", () => {
   });
 
   it("asks its sender to approve it again when the approval ran out, and starts the next one", async () => {
-    m.queue = [mention(), mention({ eventId: "msg-2", userId: "user-c" })];
+    m.queue = [mention({ alreadyPersisted: true }), mention({ eventId: "msg-2", userId: "user-c" })];
     m.startAnswer = { ok: false, status: 403, error: "approval-required" };
     await drain();
     expect(m.posted).toHaveLength(1);
     expect(m.posted[0]!.metadata!["clawApproval"]).toMatchObject({ userId: "spaces-b", messageId: "msg-1", agent: "app-1", passkey: true });
     const kept = JSON.parse(m.redis.get(`approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`)!);
-    expect(kept.retry).toMatchObject({ userId: "user-b", message: "msg-1", workspaceId: "ws-1" });
+    expect(kept.retry).toMatchObject({ userId: "user-b", message: "msg-1", workspaceId: "ws-1", alreadyPersisted: true });
     expect(m.dispatched.map((d) => d.body["userId"])).toEqual(["user-b", "user-c"]);
     expect(m.released).toBe(0);
+  });
+
+  it("starts as the sender's own message only when it was queued as one", async () => {
+    m.queue = [mention({ startedByPerson: true })];
+    await drain();
+    m.queue = [mention({ dispatchPayload: { userId: "user-b", startedByPerson: true } })];
+    await drain();
+    expect(m.dispatched.map((d) => d.who["startedByPerson"])).toEqual([true, undefined]);
+  });
+
+  it.each([true, undefined])("replays a stored request with the queue's own word for it (%s)", async (startedByPerson) => {
+    m.queue = [mention({ startedByPerson, dispatchPayload: { userId: "user-b", task: "go", startedByPerson: true }, sessionContext: { conversationId: THREAD, agentSlug: "helper" } })];
+    await drain();
+    expect(m.dispatched[0]!.who["startedByPerson"]).toBe(startedByPerson);
   });
 
   it("offers no approval button for a card's click, which can't be approved from the thread", async () => {
@@ -320,5 +342,17 @@ describe("an agent's own automation that waited", () => {
     await drain();
     expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed", error: expect.stringContaining("no capacity") }) }]);
     expect(m.released).toBe(1);
+  });
+});
+
+describe("isSendersMessage", () => {
+  it.each([
+    ["APP_MENTIONED", {}, true],
+    ["DIRECT_MESSAGE", {}, true],
+    ["USER_MENTIONED", {}, false],
+    ["automation", {}, false],
+    ["APP_MENTIONED", { metadata: { resultForwardUrl: "http://spaces.example.internal/draft" } }, false],
+  ])("%s with %j: %s", (eventType, payload, own) => {
+    expect(isSendersMessage({ eventType, payload })).toBe(own);
   });
 });

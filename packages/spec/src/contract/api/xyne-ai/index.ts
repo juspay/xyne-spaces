@@ -141,6 +141,7 @@ const askAiRunBody = z.object({
   create_canvas_enabled: anyField,
   webSearchEnabled: anyField,
   web_search_enabled: anyField,
+  // Sent by older dashboard and mobile builds; ignored.
   deepResearchEnabled: anyField,
   deep_research_enabled: anyField,
   instant: anyField,

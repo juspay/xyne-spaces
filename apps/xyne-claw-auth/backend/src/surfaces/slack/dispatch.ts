@@ -114,7 +114,7 @@ export async function dispatchSlackRun(input: {
       : {}),
     subagentProviderMode: resolveSubagentProviderMode(input.agent.config),
     ...(effectiveAgentConfig ? { agentConfig: effectiveAgentConfig } : {}),
-  }, { userId: input.userId });
+  }, { userId: input.userId, startedByPerson: true });
   if (!started.ok) {
     throw new Error(`Slack run dispatch failed: ${started.error}`);
   }
