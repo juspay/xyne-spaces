@@ -31,6 +31,9 @@ import type { BrowserRun } from "./transit.js";
 
 const log = createLogger("run-control");
 
+/** Clearing or copying a session: the runtime answers once the change is in the bucket. */
+const SESSION_CHANGE_TIMEOUT_MS = 120_000;
+
 export interface RunFor {
   /** The user the run acts for. Omit for a run that names no user. */
   userId?: string | undefined;
@@ -326,7 +329,7 @@ export async function clearSession(body: Record<string, unknown>): Promise<RunCo
       method: "POST",
       headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-claw", "POST", url) },
       body: JSON.stringify(body),
-    });
+    }, { timeoutMs: SESSION_CHANGE_TIMEOUT_MS });
     const resBody = (await clawRes.json().catch(() => null)) as Record<string, unknown> | null;
     if (!clawRes.ok) {
       return { status: clawRes.status, body: resBody ?? { success: false, error: `clear-session failed: HTTP ${clawRes.status}` } };
@@ -387,7 +390,7 @@ export async function cloneSession(args: CloneSessionArgs): Promise<{ success: b
             }
           : {}),
       }),
-    });
+    }, { timeoutMs: SESSION_CHANGE_TIMEOUT_MS });
     const body = CloneReply.parse(await clawRes.json().catch(() => ({})));
     // The data plane's reason for refusing the signature, as start-run.ts reads a run's.
     if (clawRes.status === 403 && /^(device|signature|spaces-agent)/.test(body.error ?? "")) {

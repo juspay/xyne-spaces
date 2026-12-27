@@ -3,15 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const navigated = vi.hoisted(() => [] as string[]);
 
 vi.mock("../sandbox-pw/tools.js", () => ({
-  SANDBOX_PW_TOOLS: [
-    {
-      slug: "sandbox-pw-navigate",
-      execute: async (params: Record<string, unknown>) => {
-        navigated.push(String(params["url"]));
-        return "snapshot";
-      },
-    },
-  ],
+  openCheckedAddress: async (url: string) => {
+    navigated.push(url);
+    return "snapshot";
+  },
 }));
 
 vi.mock("../claw-auth-url.js", () => ({ clawAuthUrl: () => "http://claw-auth" }));

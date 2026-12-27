@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const dataDir = await mkdtemp(join(tmpdir(), "sealed-transfer-"));
 const runtimeKey = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 process.env["XYNE_CLAW_DATA_DIR"] = dataDir;
+process.env["GCS_BUCKET_NAME"] = ""; // no object storage
 process.env["CLAW_RUNTIME_PRIVATE_KEY"] = runtimeKey.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
 process.env["CLAW_ENCRYPTION_URL"] = "http://xyne-claw-encryption:3010";
 process.env["CLAW_DATA_PLANE_URL"] = "http://xyne-claw-data-plane:3011";
@@ -80,6 +81,7 @@ const user = (text: string) => ({ role: "user", content: text, timestamp: Date.n
 const SOURCE = { sub: "alice", agt: "agent-1", conv: "thread-1" };
 const TARGET = { sub: "alice", agt: "agent-1", conv: "thread-2" };
 const SIGNED = "dev.payload.sig";
+const noRefs = async () => {};
 
 beforeAll(() => vi.stubGlobal("fetch", fakeService));
 afterAll(async () => {
@@ -120,7 +122,7 @@ const sessions = async () => (await readdir(join(dataDir, "sessions"))).sort();
 
 describe("forkSession", () => {
   it("re-seals the transcript through the data plane, with the user's signature, so the target opens it", async () => {
-    expect(await forkSession(srcKey, dstKey, transferToken(SOURCE, TARGET), SIGNED)).toBe(true);
+    expect(await forkSession(srcKey, dstKey, transferToken(SOURCE, TARGET), SIGNED, noRefs)).toBe("copied");
     expect(resealCalls.length).toBeGreaterThan(0);
     for (const c of resealCalls) expect(c).toEqual({ url: "http://xyne-claw-data-plane:3011/v1/sessions/fork", deviceSignature: SIGNED });
     const texts = await asTarget(async (sid) => {
@@ -131,9 +133,65 @@ describe("forkSession", () => {
     expect((await sessions()).filter((d) => d.includes("resealing"))).toEqual([]);
   });
 
+  it("makes nothing when its references can't be copied", async () => {
+    const refuse = async () => {
+      throw new Error("socket hang up");
+    };
+    expect(await forkSession(srcKey, dstKey, transferToken(SOURCE, TARGET), SIGNED, refuse)).toBe("failed");
+    expect((await sessions()).filter((d) => d.startsWith(dstKey))).toEqual([]);
+  });
+
+  it("names the target's transcript as new", async () => {
+    await new Promise((r) => setTimeout(r, 5));
+    const started = new Date().toISOString().replace(/[:.]/g, "-");
+    expect(await forkSession(srcKey, dstKey, transferToken(SOURCE, TARGET), SIGNED, noRefs)).toBe("copied");
+    const [source, target] = [await readdir(sessionDir(srcKey)), await readdir(sessionDir(dstKey))];
+    expect(target).toHaveLength(source.length);
+    const createdAt = (name: string) => name.split("_")[0]!;
+    expect(createdAt(target[0]!) >= started).toBe(true);
+    expect(createdAt(source[0]!) < started).toBe(true);
+  });
+
+  it("copies a subagent's current transcript, named as new too", async () => {
+    const folder = join("subagents", "researcher", "handle-1");
+    const sid = `run-sub-${n}`;
+    holdRunScopeToken(sid, "alice", scopeToken({ sid, sub: "alice", conv: SOURCE.conv }));
+    pinRunTask("thread", sid);
+    for (const text of ["an earlier one", "the current one"]) {
+      const { sessionManager, transcript } = await openSealedSession(dataDir, join(sessionDir(srcKey), folder), false, sid);
+      sessionManager.appendMessage(user(text));
+      await transcript.flush();
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    releaseRunScopeToken(sid);
+    expect(await forkSession(srcKey, dstKey, transferToken(SOURCE, TARGET), SIGNED, noRefs)).toBe("copied");
+    const [before, after] = [await readdir(join(sessionDir(srcKey), folder)), await readdir(join(sessionDir(dstKey), folder))];
+    expect([before.length, after.length]).toEqual([2, 1]);
+    expect(before.every((name) => name < after[0]!)).toBe(true);
+    const texts = await asTarget(async (run) => {
+      const { sessionManager } = await openSealedSession(dataDir, join(sessionDir(dstKey), folder), true, run);
+      return sessionManager.buildSessionContext().messages.map((m) => (m as { content: string }).content);
+    });
+    expect(texts).toEqual(["the current one"]);
+  });
+
+  it("leaves out a subagent's transcript another person's run sealed", async () => {
+    const folder = join("subagents", "researcher", "handle-1");
+    const sid = `run-other-${n}`;
+    holdRunScopeToken(sid, "bob", scopeToken({ sid, sub: "bob", conv: SOURCE.conv }));
+    pinRunTask("thread", sid);
+    const { sessionManager, transcript } = await openSealedSession(dataDir, join(sessionDir(srcKey), folder), false, sid);
+    sessionManager.appendMessage(user("Bob's question"));
+    await transcript.flush();
+    releaseRunScopeToken(sid);
+    expect(await forkSession(srcKey, dstKey, transferToken(SOURCE, TARGET), SIGNED, noRefs)).toBe("copied");
+    expect(await readdir(join(sessionDir(dstKey), folder))).toEqual([]);
+    expect((await readdir(sessionDir(dstKey))).filter((name) => name.endsWith(".jsonl.enc"))).toHaveLength(1);
+  });
+
   it("leaves nothing behind when the token doesn't match the source", async () => {
     const wrong = transferToken({ ...SOURCE, sub: "someone-else" }, TARGET);
-    expect(await forkSession(srcKey, dstKey, wrong, SIGNED)).toBe(false);
+    expect(await forkSession(srcKey, dstKey, wrong, SIGNED, noRefs)).toBe("failed");
     expect(existsSync(sessionDir(dstKey))).toBe(false);
     expect((await sessions()).filter((d) => d.includes("resealing"))).toEqual([]);
   });

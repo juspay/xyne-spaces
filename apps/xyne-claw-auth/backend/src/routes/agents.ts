@@ -4040,19 +4040,18 @@ router.post(
         // The data plane copies the agent's key to a new shared row, on the requester's
         // passkey's approval; claw-auth never opens it. First call: the row is made and the
         // browser gets what to approve; the second (with sharedId and the approval) copies.
+        const settings = { model: raw.model, baseUrl: raw.baseUrl, authType: raw.authType, reasoningEffort: raw.reasoningEffort };
         const copied = await copyToShared({
           actor: { orgId: agent.orgId, userId: requesterId },
           from: agentCredentialScope(agent.orgId, agent.id, provider),
           sharedId: pendingSharedId,
           approval,
+          settings,
           create: () => sharedProviderCredentialRepository.create({
             orgId: agent.orgId,
             provider,
             name: name?.trim() || `${provider} (shared from ${agent.slug})`,
-            model: raw.model,
-            baseUrl: raw.baseUrl,
-            authType: raw.authType,
-            reasoningEffort: raw.reasoningEffort,
+            ...settings,
             ownerUserId: requesterId,
           }),
         });
@@ -4109,6 +4108,10 @@ router.post(
     } catch (err) {
       if (err instanceof DataPlaneError && err.reason === "shared-changed") {
         res.status(409).json({ success: false, error: "This credential changed meanwhile. Try again." });
+        return;
+      }
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ success: false, error: err.message });
         return;
       }
       log.error("[agents] share provider-credential error:", err);

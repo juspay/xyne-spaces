@@ -25,6 +25,7 @@ import { CONFIG } from "../config.js";
 import { agentRepository, agentRunRepository } from "../repositories/index.js";
 import { buildCapacityRetryFlow } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
+import type { RecordingRef } from "../surfaces/spaces/recordings.js";
 import { getAgentBotAuth } from "../lib/spaces-bot.js";
 import { spacesBot } from "../surfaces/spaces/client.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
@@ -92,6 +93,8 @@ export interface RetryRedispatch {
   startedByPerson?: boolean;
   /** The message is in the conversation already (message-queue.ts QueuedMessage.alreadyPersisted). */
   alreadyPersisted?: boolean;
+  /** The message's /record-skill recordings, as references. */
+  recordingRefs?: RecordingRef[];
   /** How the run answered (SessionContext.responseMode). */
   responseMode?: SessionContext["responseMode"];
   /** How the run works (SessionContext.mode). */
@@ -345,6 +348,7 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
         ...(typeof r.fastMode === "boolean" ? { fastMode: r.fastMode } : {}),
         ...(r.resultForwardUrl ? { resultForwardUrl: r.resultForwardUrl } : {}),
         ...(r.experiment ? { experiment: r.experiment } : {}),
+        ...(r.recordingRefs?.length ? { recordingRefs: r.recordingRefs } : {}),
         ...(r.alreadyPersisted ? { __skipUserMessagePersist: true } : {}),
         ...(r.mode ? { mode: r.mode } : {}),
       },

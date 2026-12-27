@@ -84,7 +84,7 @@ vi.mock("../repositories/index.js", () => ({
   userRepository: {},
   userAgentConfigRepository: {},
   agentShareRepository: {},
-  agentRunRepository: { finalize: m.finalize, findBySessionId: async () => null },
+  agentRunRepository: { finalize: m.finalize, startedByPerson: vi.fn(async () => true), findBySessionId: async () => null },
   chatMessageRepository: { latestMessageId: async () => null, create: async () => ({}) },
   agentChainWorkflowRepository: {},
   activeGoalRepository: { findActiveByConversation: async () => null },
@@ -113,6 +113,7 @@ vi.mock("../lib/message-queue.js", async (importOriginal) => ({
     return m.queue.shift() ?? null;
   }),
   dropOldQueue: vi.fn(async () => m.old),
+  enqueueMessage: vi.fn(async (msg: Record<string, unknown>) => (m.queue.push(msg), { enqueued: true, deduped: false, full: false, position: 1 })),
   releaseSlot: vi.fn(async () => void m.released++),
   refreshSlot: vi.fn(async () => undefined),
   queueDepth: vi.fn(async () => m.queue.length),
@@ -295,6 +296,23 @@ describe("a mention that waited", () => {
     expect(m.dispatched.map((d) => d.body["mode"])).toEqual(["plan", undefined]);
     const kept = read(`sealed:approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`);
     expect([kept.retry.mode, kept.context.mode]).toEqual(["plan", "plan"]);
+  });
+
+  it("keeps its recordings in its session, and for the run its sender approves again", async () => {
+    const recordingRefs = [{ attachmentId: "att-1", fileName: "demo.mp4", mimeType: "video/mp4", fileSize: 10 }];
+    m.queue = [mention({ recordingRefs })];
+    await drain();
+    expect(m.dispatched[0]!.body["recordingRefs"]).toEqual(recordingRefs);
+    expect(read("sealed:session:sess-new").recordingRefs).toEqual(recordingRefs);
+    // Its session was in use: it waits again.
+    const locked = { sessionId: "sess-new", conversationId: THREAD, agentSlug: "helper", status: "failed" as const, error: "session_locked" };
+    await handleRunResult(locked, { ...locked });
+    expect(m.queue).toEqual([expect.objectContaining({ eventId: "lock:sess-new", recordingRefs })]);
+    m.queue = [mention({ recordingRefs })];
+    m.startAnswer = { ok: false, status: 403, error: "approval-required" };
+    await drain();
+    const kept = read(`sealed:approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`);
+    expect(kept.retry.recordingRefs).toEqual(recordingRefs);
   });
 
   it("starts as the sender's own message only when it was queued as one", async () => {
