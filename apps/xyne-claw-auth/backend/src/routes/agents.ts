@@ -59,7 +59,7 @@ import { findUserByAnyId, resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser 
 import { writeAuditLog } from "../lib/audit.js";
 import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { deleteRemovedTexts, planConfigTexts, storeConfigTexts } from "../lib/agent-config-texts.js";
-import { validateAgentModelConfig } from "../lib/agent-config-validation.js";
+import { validateAgentConfig, validateChainConfig } from "../lib/agent-config-validation.js";
 import { resolveProactivityConfig, validateProactivityConfig } from "../agent-proactivity/config.js";
 import { refreshRoutingCard } from "../agent-proactivity/card.js";
 import { removeAgentFromIndex, syncAgentToIndexBestEffort } from "../services/agent-index/index.js";
@@ -544,7 +544,7 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
   const promptSource = textSource(req, promptInput.data);
 
   const configPlan = planConfigTexts(null, normalizedConfig, configTextSource(req));
-  const configCheck = validateAgentModelConfig(configPlan.config);
+  const configCheck = validateAgentConfig(configPlan.config);
   if (!configCheck.ok) {
     throw badRequest(configCheck.error);
   }
@@ -731,7 +731,7 @@ router.patch("/:slug/design-system", guard({ who: ["user"], params: { slug: edit
       else delete nextConfig["designSystemId"];
     }
 
-    const configCheck = validateAgentModelConfig(nextConfig);
+    const configCheck = validateAgentConfig(nextConfig);
     if (!configCheck.ok) {
       throw badRequest(configCheck.error);
     }
@@ -837,6 +837,8 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
 
     // A built-in agent takes its model settings only; the rest is the code's (lib/built-in-agents.ts).
     if (isBuiltInAgent(existing.slug)) {
+      const builtInCheck = validateAgentConfig(config);
+      if (!builtInCheck.ok) throw badRequest(builtInCheck.error);
       const saved = await prisma.agent.update({
         where: { id: existing.id },
         data: { ...(modelId !== undefined ? { modelId } : {}), ...(config ? { config: builtInAgentConfig(config) } : {}) },
@@ -904,7 +906,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     const configPlan = config === undefined ? undefined : planConfigTexts(existing.config, config, configTextSource(req));
     if (configPlan) {
       const config = configPlan.config;
-      const configCheck = validateAgentModelConfig(config);
+      const configCheck = validateAgentConfig(config);
       if (!configCheck.ok) {
         res.status(400).json({ success: false, error: configCheck.error });
         return;
@@ -2920,6 +2922,8 @@ router.get("/:slug/chain-config/:userId", guard({ who: ["user"], params: { slug:
 router.put("/:slug/chain-config/:userId", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const chainConfig = req.body.chainConfig ?? null;
+    const chainCheck = validateChainConfig(chainConfig);
+    if (!chainCheck.ok) { res.status(400).json({ success: false, error: chainCheck.error }); return; }
 
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) { logAgentScopedMiss(req, "agents/upsert-chain-config", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }

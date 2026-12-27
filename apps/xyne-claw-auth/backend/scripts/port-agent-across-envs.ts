@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient } from "@prisma/client";
 import { hasAnyMarker } from "xyne-claw-shared/text-refs";
+import { validateAgentConfig } from "../src/lib/agent-config-validation.js";
 import { parseToolsConfig, SUBAGENT_DEFINITIONS } from "xyne-claw-shared";
 
 // Works across orgs, for no one person: a plain client, as the other scripts use.
@@ -261,6 +262,8 @@ async function main(): Promise<void> {
     }
     const bundle = JSON.parse(await readStdin()) as Bundle;
     if (hasAnyMarker(bundle)) throw new Error("The bundle holds stored texts (⟦text:…⟧ markers); porting them is not supported.");
+    const check = validateAgentConfig(asRecord(bundle.agent.config) ?? undefined);
+    if (!check.ok) throw new Error(`The agent's config can't be saved: ${check.error}`);
     await importBundle(bundle, args.toOrg!, args.owner, args.dryRun, args.force);
   } finally {
     await prisma.$disconnect();

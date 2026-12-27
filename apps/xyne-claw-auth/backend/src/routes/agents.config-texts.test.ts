@@ -131,6 +131,12 @@ describe("PUT /agents/:slug", () => {
     expect(m.save).not.toHaveBeenCalled();
   });
 
+  it("refuses a setting that isn't in the list, by its name", async () => {
+    expect(await call("PUT", "/helper", { config: { ...config, notes: "a" } })).toMatchObject({ status: 400, body: { error: "notes is not a recognized setting" } });
+    expect(await call("PUT", "/helper/chain-config/user-1", { chainConfig: { onComplete: { triggerAgent: "a" } } })).toMatchObject({ status: 400, body: { error: "chain.onComplete is not a recognized setting" } });
+    expect(m.save).not.toHaveBeenCalled();
+  });
+
   it("takes a service's text as the data plane's to store", async () => {
     m.service = "xyne-spaces";
     m.storeText.mockResolvedValueOnce({ marker: marker("a") });
