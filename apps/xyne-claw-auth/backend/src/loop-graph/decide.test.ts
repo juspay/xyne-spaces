@@ -1,38 +1,39 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../services/xorTryClient.js", () => ({ tryChecksViaClaw: vi.fn() }));
+const judgePass = vi.hoisted(() => vi.fn());
+vi.mock("../lib/data-plane.js", () => ({ judgePass }));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-const { xorDecideNode, decided, unsure } = await import("./decide.js");
+const { judgeNode, decided, unsure } = await import("./decide.js");
 
-const QUESTIONS = [{ id: "broken", type: "yesno" as const, question: "Is it broken?" }];
+const RESULT = `⟦ref:r_${"a".repeat(24)}⟧ and a footer`;
 type Ledger = { decision?: import("./decide.js").Decision };
+type Ctx = { sessionId?: string; result?: string };
+const decide = async (judge: import("../lib/data-plane.js").PassJudge | undefined, ctx: Ctx) =>
+  (await judgeNode<Ledger, Ctx>({ judge, pass: (_l, c) => c }).run!({}, ctx))?.ledger?.decision;
 
-describe("xorDecideNode", () => {
-  it("asks xor about the state and stores the answers on the ledger", async () => {
-    const ask = vi.fn(async () => ({ ok: true as const, answers: { broken: { value: true, confidence: 0.9, unsure: false } }, unavailable: false, ms: 5 }));
-    const node = xorDecideNode<Ledger, { text: string }>({ questions: QUESTIONS, state: (_l, ctx) => ctx.text, context: "ctx", ask });
-    const result = await node.run!({}, { text: "  the run report  " });
-    expect(ask).toHaveBeenCalledWith({ questions: QUESTIONS, item: { text: "the run report" }, context: "ctx" });
-    expect(result).toEqual({ ledger: { decision: { answers: { broken: { value: true, confidence: 0.9, unsure: false } }, unavailable: false } } });
+describe("judgeNode", () => {
+  beforeEach(() => void judgePass.mockReset());
+
+  it("asks for the pass's stored result to be judged and keeps the answers on the ledger", async () => {
+    const answers = { condition: { value: true, confidence: 0.9, unsure: false } };
+    judgePass.mockResolvedValue({ answers, unavailable: false });
+    expect(await decide({ text: "t_1" }, { sessionId: "s-1", result: RESULT })).toEqual({ answers, unavailable: false });
+    expect(judgePass).toHaveBeenCalledWith("s-1", RESULT, { text: "t_1" });
   });
 
-  it("marks the decision unavailable when xor fails or there is nothing to judge", async () => {
-    const ask = vi.fn(async () => ({ ok: false as const, status: 503, error: "xor is not configured" }));
-    const node = xorDecideNode<Ledger, { text: string }>({ questions: QUESTIONS, state: (_l, ctx) => ctx.text, ask });
-    expect((await node.run!({}, { text: "report" }))?.ledger?.decision).toEqual({ answers: {}, unavailable: true, error: "xor is not configured" });
-    expect((await node.run!({}, { text: "   " }))?.ledger?.decision).toEqual({ answers: {}, unavailable: true, error: "nothing to judge" });
-    expect(ask).toHaveBeenCalledTimes(1);
+  it("is unavailable when the call fails", async () => {
+    judgePass.mockRejectedValue(new Error("no answer"));
+    expect(await decide({ kind: "ui-test" }, { sessionId: "s-1", result: RESULT })).toEqual({ answers: {}, unavailable: true, error: "no answer" });
   });
 
-  it("never sends a sealed question to xor: the decision is unavailable", async () => {
-    const ask = vi.fn();
-    const questions = [{ id: "done", type: "yesno" as const, question: "⟦text:t_0123456789abcdef01234567⟧" }];
-    const node = xorDecideNode<Ledger, { text: string }>({ questions, state: (_l, ctx) => ctx.text, ask });
-    expect((await node.run!({}, { text: "report" }))?.ledger?.decision).toEqual({ answers: {}, unavailable: true, error: "judge question sealed" });
-    expect(ask).not.toHaveBeenCalled();
+  it("is unavailable, and asks nothing, without a judge or without references in the result", async () => {
+    expect(await decide(undefined, { sessionId: "s-1", result: RESULT })).toEqual({ answers: {}, unavailable: true, error: "no stored judge question" });
+    expect(await decide({ kind: "ui-test" }, { sessionId: "s-1", result: "plain words" })).toEqual({ answers: {}, unavailable: true, error: "nothing to judge" });
+    expect(await decide({ kind: "ui-test" }, { sessionId: "s-1" })).toEqual({ answers: {}, unavailable: true, error: "nothing to judge" });
+    expect(judgePass).not.toHaveBeenCalled();
   });
 });
 

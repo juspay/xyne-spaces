@@ -28,7 +28,7 @@ import type { Prisma } from "@prisma/client";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { asSealedImport, prisma, type AppTransactionClient } from "../db.js";
-import { isRefsOnly, isTextMarker, parseTextMarker, REF_MARKER_START, textMarker } from "xyne-claw-shared/text-refs";
+import { collectRefMarkers, isRefsOnly, isTextMarker, parseTextMarker, REF_MARKER_START, textMarker } from "xyne-claw-shared/text-refs";
 import { CardClick, INTAKE_KEY_CHANGED, TASK_SEAL_REFUSED, TransitKey, type RunClient, type SealedTask } from "./transit.js";
 import { createLogger } from "../logger.js";
 import type { RunFile } from "./run-files.js";
@@ -766,7 +766,7 @@ export async function heldOwnerOfRun(run: { orgId: string; userId: string; agent
   return { orgId: run.orgId, userId: run.userId, agentId: agent?.id, conversationId: run.conversationId ?? undefined };
 }
 
-// ── Small model tasks (plane/asks.rs) ───────────────────────────────────
+// ── Small model tasks and a loop pass's judge (plane/asks.rs) ───────────────────────────────────
 
 /** The tasks a person can ask (the data plane holds their instructions). */
 export const ASK_TASKS = ["write-prompt", "output-format", "suggest-tools", "check"] as const;
@@ -783,6 +783,28 @@ export async function askForBrowser(
   ask: { task: (typeof ASK_TASKS)[number]; input: z.infer<typeof AskBox>; context?: Record<string, unknown>; key: TransitKey; deviceSignature: string },
 ): Promise<Record<string, unknown>> {
   return call("/v1/ask", { org: actor.orgId, user: actor.userId, ...ask }, AnyObject, {}, ASK_TIMEOUT_MS);
+}
+
+/** Who judges a loop's pass: a question the data plane holds itself, or a stored `loop-judge` text. */
+export type PassJudge = { kind: "ui-test" } | { text: string };
+const JudgeAnswer = z.object({ value: z.boolean().nullable(), confidence: z.number().nullable(), unsure: z.boolean() });
+export type JudgeAnswer = z.infer<typeof JudgeAnswer>;
+const PassJudged = z.object({ answers: z.record(z.string(), JudgeAnswer), unavailable: z.boolean() });
+
+/** The data plane's cap on a judge's references; it reads the end of the text. */
+const MAX_JUDGE_REFS = 50;
+const JUDGE_TIMEOUT_MS = 35_000;
+
+/**
+ * The judge's answers on the pass `sessionId` ran, whose stored result is `result` (POST /v1/judge):
+ * the data plane opens the result's references and the question, under the pass's own scope.
+ */
+export async function judgePass(sessionId: string, result: string, judge: PassJudge): Promise<z.infer<typeof PassJudged>> {
+  const run = await storedRun(sessionId);
+  if (!run?.token) throw new DataPlaneError(404, "no data-plane run for this session");
+  const { orgId, userId, agentId, conversationId } = run.token;
+  const token = mintEncryptionScopeToken({ sessionId: `judge-${randomUUID()}`, orgId, userId, agentId, conversationId, ops: ["decrypt"], ttlSeconds: 60 });
+  return call("/v1/judge", { runId: run.runId, result: collectRefMarkers(result).slice(-MAX_JUDGE_REFS), judge }, PassJudged, { [ENCRYPTION_SCOPE_TOKEN_HEADER]: token }, JUDGE_TIMEOUT_MS);
 }
 
 // ── MCP connections ────────────────────────────────────────────────────────────

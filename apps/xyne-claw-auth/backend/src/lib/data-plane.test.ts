@@ -70,7 +70,7 @@ const fakeDb = new Proxy({} as Record<string, unknown>, { get: (_t, k: string) =
 vi.mock("../db.js", () => ({ prisma: fakeDb, asSealedImport: (fn: () => unknown) => fn() }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { textTarget, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers, askForBrowser } = await import("./data-plane.js");
+const { textTarget, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers, askForBrowser, judgePass } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -611,7 +611,7 @@ describe("listRunCredential", () => {
   });
 });
 
-describe("small model tasks", () => {
+describe("small model tasks and a pass's judge", () => {
   const answering = (reply: unknown) =>
     vi.stubGlobal("fetch", vi.fn(async (url: string, init: { headers: Record<string, string>; body: string }) => {
       calls.push({ path: new URL(url).pathname, headers: init.headers, body: JSON.parse(init.body) as Record<string, unknown> });
@@ -623,6 +623,24 @@ describe("small model tasks", () => {
     const ask = { task: "write-prompt" as const, input: { keyId: "ck_1", epk: "e", sealed: "s" }, key: { id: "bk_1", publicKey: "p" }, deviceSignature: "dev_1.p.s" };
     await askForBrowser({ userId: "user-1", orgId: "org-a" }, ask);
     expect(calls.map((c) => [c.path, c.body])).toEqual([["/v1/ask", { org: "org-a", user: "user-1", ...ask }]]);
+  });
+
+  it("judges a pass by its result's references, under a short scope of that run", async () => {
+    fakePlane();
+    const pass = { ...scope([]), conversationId: "conv-1" };
+    await prepareDataPlaneRun({ sessionId: "pass-1", scopeToken: "t", tokenScope: pass, task: "x", context: undefined, providerConfigs: undefined });
+    const refs = Array.from({ length: 60 }, (_, n) => `r_${n.toString(16).padStart(24, "0")}`);
+    mint.mockClear();
+    const judged = { answers: { fixtureErrors: { value: true, confidence: 0.9, unsure: false } }, unavailable: false };
+    answering(judged);
+    const result = `${refs.map((r) => `⟦ref:${r}⟧`).join(" ")}\n\nfooter words`;
+    expect(await judgePass("pass-1", result, { kind: "ui-test" })).toEqual(judged);
+    const call = calls.at(-1)!;
+    expect([call.path, call.body]).toEqual(["/v1/judge", { runId: "run_1", result: refs.slice(-50), judge: { kind: "ui-test" } }]);
+    expect(call.headers["x-claw-scope-token"]).toBeDefined();
+    const { userId, orgId, agentId, conversationId } = pass;
+    expect(mint).toHaveBeenCalledWith(expect.objectContaining({ userId, orgId, agentId, conversationId, ops: ["decrypt"] }));
+    await expect(judgePass("no-run", result, { kind: "ui-test" })).rejects.toMatchObject({ status: 404 });
   });
 });
 

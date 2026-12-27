@@ -3550,7 +3550,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       return;
     }
     if (ctx?.conversationId && ctx.agentSlug) {
-      experimentContinues = await continueExperimentAfterResult(ctx.conversationId, sessionId, resultWithCitations).catch((err) => {
+      experimentContinues = await continueExperimentAfterResult(ctx.conversationId, sessionId, stored.result).catch((err) => {
         clog.warn(`[experiment] continuation hook failed session=${sessionId}:`, errMsg(err));
         return false;
       });

@@ -1,56 +1,49 @@
-import type { DecideQuestion } from "xyne-claw-shared";
-import { TEXT_MARKER_START } from "xyne-claw-shared/text-refs";
-import { tryChecksViaClaw, type XorTryAnswer } from "../services/xorTryClient.js";
+import { judgePass, type JudgeAnswer, type PassJudge } from "../lib/data-plane.js";
+import { REF_MARKER_START } from "xyne-claw-shared/text-refs";
+import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
 import type { LoopNode } from "./engine.js";
 
 const log = createLogger("loop-graph");
 
-const MAX_STATE_CHARS = 12_000;
-
 export interface Decision {
-  answers: Record<string, XorTryAnswer>;
+  answers: Record<string, JudgeAnswer>;
   unavailable: boolean;
   error?: string;
 }
 
-export type DecideAsk = typeof tryChecksViaClaw;
-
-export function xorDecideNode<L extends { decision?: Decision }, C>(opts: {
-  questions: readonly DecideQuestion[];
-  state: (ledger: L, ctx: C) => string;
-  context?: string;
-  ask?: DecideAsk;
+/**
+ * Judges the pass that just ended: `judge` on its stored result, whose references the data plane
+ * opens (lib/data-plane.ts judgePass). No judge (a question that isn't a stored text), nothing to
+ * judge or a failed call leaves the decision unavailable.
+ */
+export function judgeNode<L extends { decision?: Decision }, C>(opts: {
+  judge: PassJudge | undefined;
+  pass: (ledger: L, ctx: C) => { sessionId?: string | undefined; result?: string | undefined };
 }): LoopNode<L, C, never> {
   return {
     kind: "decide",
     run: async (ledger, ctx) => {
-      const ask = opts.ask ?? tryChecksViaClaw;
-      const text = opts.state(ledger, ctx).trim().slice(-MAX_STATE_CHARS);
-      // A sealed question (⟦text⟧ marker) can't go to xor, which runs outside the data plane (G4).
-      const sealed = opts.questions.some((q) => q.question.includes(TEXT_MARKER_START));
-      const result = sealed
-        ? { ok: false as const, status: 409, error: "judge question sealed" }
-        : text
-        ? await ask({
-            questions: [...opts.questions],
-            item: { text },
-            ...(opts.context ? { context: opts.context } : {}),
-          })
-        : { ok: false as const, status: 400, error: "nothing to judge" };
-      const decision: Decision = result.ok
-        ? { answers: result.answers, unavailable: result.unavailable }
-        : { answers: {}, unavailable: true, error: result.error };
+      const decision = await decide(opts.judge, opts.pass(ledger, ctx));
       log.info(
-        `[loop] decide ${opts.questions.map((q) => `${q.id}=${formatAnswer(decision.answers[q.id])}`).join(" ")}${decision.unavailable ? " (xor unavailable)" : ""}`,
+        `[loop] decide ${Object.entries(decision.answers).map(([id, a]) => `${id}=${formatAnswer(a)}`).join(" ")}${decision.unavailable ? ` (judge unavailable${decision.error ? `: ${decision.error}` : ""})` : ""}`,
       );
       return { ledger: { ...ledger, decision } };
     },
   };
 }
 
-function formatAnswer(answer: XorTryAnswer | undefined): string {
-  if (!answer || answer.value === null) return "none";
+async function decide(judge: PassJudge | undefined, pass: { sessionId?: string | undefined; result?: string | undefined }): Promise<Decision> {
+  const unavailable = (error: string): Decision => ({ answers: {}, unavailable: true, error });
+  if (!judge) return unavailable("no stored judge question");
+  if (!pass.sessionId || !hasRef(pass.result)) return unavailable("nothing to judge");
+  return judgePass(pass.sessionId, pass.result, judge).catch((err: unknown) => unavailable(errMsg(err)));
+}
+
+const hasRef = (text: string | undefined): text is string => !!text?.includes(REF_MARKER_START);
+
+function formatAnswer(answer: JudgeAnswer): string {
+  if (answer.value === null) return "none";
   return `${String(answer.value)}${answer.unsure ? "?" : ""}(${answer.confidence ?? "-"})`;
 }
 
