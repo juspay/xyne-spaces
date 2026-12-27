@@ -28,6 +28,8 @@ export interface ConfigSealing {
  * later one of the same revision with another id or other markers is a conflict, and nothing is signed for it.
  */
 const loaded = new Map<string, { id: string; config: Json; conflict?: boolean }>();
+/** The revision a save left whose settings were stored and some texts not, by the one its page still shows: the page saves again from there. */
+const goesOnFrom = new Map<string, string | undefined>();
 const loadedKey = (slug: string, revision: string | undefined) => `${slug}\n${revision ?? ""}`;
 
 /** Keep the configs of the agents in `value`, a reply of claw-auth's before its texts are opened. */
@@ -63,8 +65,11 @@ function markers(value: unknown, at = ""): string[] {
 
 /** `next`, a page's config of agent `slug`, as a save sends it. `stored` is the config claw-auth has now: a page made on another one is refused. */
 export async function sealAgentConfig(slug: string, next: Json, stored: unknown, io: ConfigSealing): Promise<{ config: Json; textDelete?: SignedTextDelete }> {
-  const agent = loaded.get(loadedKey(slug, configRevision(next)));
-  if (!agent || agent.conflict || configRevision(stored) !== configRevision(next)) throw new Error(CONFIG_CHANGED);
+  const now = configRevision(stored);
+  const from = goesOnFrom.get(loadedKey(slug, configRevision(next)));
+  if (from && from === now) next = { ...next, revision: now };
+  const agent = loaded.get(loadedKey(slug, now));
+  if (!agent || agent.conflict || now !== configRevision(next)) throw new Error(CONFIG_CHANGED);
   // As it came: a marker outside its texts isn't a setting this page showed.
   if (hasAnyMarker(withoutTexts(agent.config))) throw new Error(MARKER_ELSEWHERE);
   const slot = (key: string) => textSlot.agentSetting(agent.id, key);
@@ -123,9 +128,10 @@ export async function sealAgentSave<P extends { config?: Json | undefined; syste
 /**
  * Saves an agent: `put` sends the sealed body and gives claw-auth's reply, its texts opened. The
  * page goes on from the reply's config only when it holds the settings sent; else from the ones it
- * sent, at the revision they were made on, so that its next save is refused.
+ * sent, at the revision they were made on, so that its next save is refused. Throws the reply's
+ * `textsNotSaved`; the page can save again as it is.
  */
-export async function saveAgent<P extends { config?: Json | undefined; systemPrompt?: string | undefined }, A extends { config: Json }>(
+export async function saveAgent<P extends { config?: Json | undefined; systemPrompt?: string | undefined }, A extends { config: Json; textsNotSaved?: string }>(
   slug: string,
   payload: P,
   loaded: AgentPrompt | undefined,
@@ -134,6 +140,10 @@ export async function saveAgent<P extends { config?: Json | undefined; systemPro
   // Named here, so that the reply's entries can be told from the ones sent.
   const config = payload.config && withEntryIds(payload.config, () => crypto.randomUUID());
   const saved = await io.put(await sealAgentSave(slug, config ? { ...payload, config } : payload, loaded, io.read, io));
+  if (saved.textsNotSaved) {
+    if (config && settings(withoutTexts(saved.config)) === settings(withoutTexts(config))) goesOnFrom.set(loadedKey(slug, configRevision(config)), configRevision(saved.config));
+    throw new Error(saved.textsNotSaved);
+  }
   return config && settings(saved.config) !== settings(config) ? { ...saved, config } : saved;
 }
 

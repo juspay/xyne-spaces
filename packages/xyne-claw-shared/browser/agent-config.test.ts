@@ -220,6 +220,32 @@ describe("saveAgent", () => {
     expect(config).toMatchObject({ revision: "r2", planTracking: false, promptInjections: [{ id: expect.any(String), content: "Be brief." }] });
   });
 
+  it("throws when some texts weren't saved, and saves again from the same page", async () => {
+    const page = { ...opened(stored), planTracking: false, verifyResponseCriteria: "Cite." };
+    const half = { ...stored, planTracking: false, verifyResponseCriteria: "", revision: "h2" };
+    rememberConfigs({ id: "agent-1", slug: "helper", config: half });
+    let now: Record<string, unknown> = stored;
+    const sent: Array<Record<string, unknown>> = [];
+    const again = () => saveAgent<{ config: Record<string, unknown> }, { config: Record<string, unknown>; textsNotSaved?: string }>("helper", { config: page }, undefined, {
+      ...io, sealPrompt: vi.fn(), read: async () => ({ id: "agent-1", config: now }),
+      put: async (body) => (sent.push((body as { config: Record<string, unknown> }).config), (now = half), { config: opened(half), textsNotSaved: "Save again." }),
+    });
+    await expect(again()).rejects.toThrow("Save again.");
+    await expect(again()).rejects.toThrow("Save again.");
+    expect(sent[1]).toMatchObject({ revision: "h2", planModePrompt: m("a"), verifyResponseCriteria: { sealed: "verifyResponseCriteria=Cite.", slot: slotOf("verifyResponseCriteria") } });
+    now = { ...half, revision: "h3" };
+    await expect(again()).rejects.toThrow(CONFIG_CHANGED);
+  });
+
+  it("doesn't save again over settings the page never sent", async () => {
+    const page = { ...opened(stored), revision: "k1" };
+    for (const config of [{ ...stored, revision: "k1" }, { ...stored, revision: "k2", provider: "claude" }]) rememberConfigs({ id: "agent-1", slug: "helper", config });
+    let now = "k1";
+    const again = () => saveAgent("helper", { config: page }, undefined, { ...io, sealPrompt: vi.fn(), read: async () => ({ id: "agent-1", config: { ...stored, revision: now } }), put: async () => ((now = "k2"), { config: { ...page, revision: "k2", provider: "claude" }, textsNotSaved: "Save again." }) });
+    await expect(again()).rejects.toThrow("Save again.");
+    await expect(again()).rejects.toThrow(CONFIG_CHANGED);
+  });
+
   it("keeps what it sent, at its own revision, when the reply holds another setting or text", async () => {
     for (const other of [{ planTracking: true }, { planModePrompt: "Skip the plan." }, { model: "x" }, { skillTriggers: [] }]) {
       expect(await saved((c) => ({ ...c, ...other }))).toMatchObject({ name: "Now", config: { ...next, revision: "r1" } });

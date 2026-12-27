@@ -84,7 +84,8 @@ describe("saving", () => {
   it("stores a changed text under its key and deletes the removed ones", async () => {
     plane.storeText.mockResolvedValueOnce(put("a"));
     const plan = planConfigTexts(stored, { planModePrompt: box }, sourceOf);
-    expect(plan.config).toEqual({ planModePrompt: "" });
+    // A changed text keeps its marker until it is stored.
+    expect(plan.config).toEqual({ planModePrompt: m("a") });
     await storeConfigTexts(actor, agent, plan);
     expect(plane.storeText).toHaveBeenCalledWith(actor, "agent-setting", { orgId: "org-1", agentId: "agent-1", key: "planModePrompt" }, { box, deviceSignature: "s" }, { base: 3 });
     expect(plan.config).toEqual({ planModePrompt: m("a") });

@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
+import { activeReminders } from "../src/reminders.js";
+import { buildDesignSystemPromptInjection } from "../src/task-commands.js";
 import {
   parseModelSettings,
+  configText,
   parseOutputFormat,
   buildSubmitResultTool,
   renderTemplate,
@@ -34,6 +37,18 @@ describe("parseModelSettings", () => {
   it("trims model and ignores blank", () => {
     expect(parseModelSettings({ modelSettings: { model: "  claude-x  " } })).toEqual({ model: "claude-x" });
     expect(parseModelSettings({ modelSettings: { model: "   " } })).toBeUndefined();
+  });
+});
+
+describe("a config whose new texts are still empty", () => {
+  it("reads as one without them", () => {
+    const config = { planModePrompt: "", verifyResponseCriteria: "", designSystem: "", outputFormat: { type: "markdown", template: "" }, promptInjections: [{ id: "r", label: "", content: "", enabled: true }] };
+    expect(configText(config, "planModePrompt")).toBeUndefined();
+    expect(configText(config, "verifyResponseCriteria")).toBeUndefined();
+    expect(configText({ planModePrompt: " Plan. " }, "planModePrompt")).toBe("Plan.");
+    expect(parseOutputFormat(config)).toEqual({ type: "markdown" });
+    expect(activeReminders(config)).toEqual([]);
+    expect(buildDesignSystemPromptInjection({ command: "/design" } as never, config)).toEqual({ status: "absent" });
   });
 });
 

@@ -34,7 +34,7 @@ function markersOf(stored: unknown): Map<string, string> {
 }
 
 export interface ConfigPlan {
-  /** The config to store. A new text is "" in it until storeConfigTexts. */
+  /** The config to store. Until storeConfigTexts a new text is "" in it, and a changed one has the marker it had. */
   config: Json;
   puts: Array<ConfigText & Source>;
   /** The texts the stored config names and this one doesn't. */
@@ -60,12 +60,11 @@ export function planConfigTexts(stored: unknown, incoming: Json, sourceOf: (valu
     const value = t.holder[t.field];
     if (!isTextMarker(value)) puts.push({ ...t, ...sourceOf(value) });
     else if (kept.get(t.key) !== value) throw configChanged();
-    // Taken out for the check below, and back in after it.
+    // Taken out for the check below; its marker comes back after it.
     t.holder[t.field] = "";
   }
   if (collectTextMarkers(config).length > 0) throw badRequest("A stored text can only be sent back in its own setting");
-  const written = new Set(puts.map((p) => p.key));
-  for (const t of texts) if (!written.has(t.key)) t.holder[t.field] = kept.get(t.key);
+  for (const t of texts) t.holder[t.field] = kept.get(t.key) ?? "";
   const keys = new Set(texts.map((t) => t.key));
   return { config, puts, removed: [...kept].filter(([key]) => !keys.has(key)).map(([, marker]) => parseTextMarker(marker)!.id) };
 }

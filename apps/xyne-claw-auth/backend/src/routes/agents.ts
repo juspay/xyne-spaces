@@ -112,6 +112,9 @@ function logAgentScopedMiss(req: Request, routeName: string, slug: string | unde
  * the server; the owner relation is trimmed to non-sensitive identity fields.
  * Returns whether each secret is set so the UI can still show "(configured)".
  */
+/** What a save answers when its settings are saved and a text of it is not. */
+const TEXTS_NOT_SAVED = "Your settings are saved, but some texts aren't. Save again.";
+
 function sanitizeAgent<T extends Record<string, unknown>>(agent: T): T {
   if (!agent || typeof agent !== "object") return agent;
   const owner = agent["owner"] as { id?: string; name?: string; email?: string } | null | undefined;
@@ -940,34 +943,53 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     const noteInput = !prompt || promptNote === undefined || promptNote === "" ? undefined : TextInput.safeParse(promptNote);
     const noteSource = noteInput?.success ? textSource(req, noteInput.data).source : undefined;
 
-    // Everything claw-auth can refuse is refused by now; the texts are stored first, then the rows.
-    // Prompt versioning: only when the prompt actually changed. Creates a new
-    // immutable version and makes it active (sets agent.systemPrompt +
-    // active pointers). Done before the generic update so the row the update
-    // returns reflects the new prompt.
-    // The text goes to the data plane (a legacy prompt is imported first); the version number is the plane's.
-    let promptChanged = false;
-    if (prompt) {
-      const put = await storeText(textActor, "agent-prompt", { orgId: existing.orgId, agentId: existing.id }, prompt.source, { base: prompt.base });
-      promptChanged = put.changed;
-      if (put.changed) {
-        const note = noteSource ? (await storeText(textActor, "prompt-note", { orgId: existing.orgId, agentId: existing.id, version: put.version }, noteSource)).marker : null;
-        // The version is already active at the data plane: its row is written again on a lost connection.
-        await withRetry(() => agentRepository.createAndActivatePromptVersion({ agentId: existing.id, put, note, createdByUserId: requesterId ?? null }), "prompt version row");
-      }
-    }
-
+    // Everything claw-auth can refuse is refused by now. The row goes first: its write is where a save
+    // made on older settings is refused, and it has changed no text then. A new text is "" in it.
     // A save that changes no setting (the page sends the whole config with a new name) leaves the revision.
     const stored = asRecord(existing.config) ?? {};
     let written: Record<string, unknown> | null = null;
     if (configPlan && (configPlan.puts.length > 0 || !sameSettings(withStoredCard(configPlan.config, stored), stored))) {
-      await storeConfigTexts(textActor, existing, configPlan);
       written = await editAgentConfig(existing.id, (now) => (assertRevision(stored, now), withStoredCard(configPlan.config, now)), data);
       if (!written) throw configChanged();
       logAgentConfigWriteDiff(existing.slug, requesterId ?? undefined, stored, written);
       await deleteRemovedTexts(textActor, configPlan, signedDeleteOf(textDelete));
     } else {
       await agentRepository.update(req.params.slug, existing.orgId, data as Prisma.AgentUpdateInput);
+    }
+
+    // Then the texts. The settings stand when one can't be stored, and the reply says so.
+    let notStored: unknown;
+    const keep = (err: unknown): void => void (notStored ??= err);
+    if (configPlan && configPlan.puts.length > 0 && written) {
+      await storeConfigTexts(textActor, existing, configPlan).catch(keep);
+      // The markers of the new ones. The revision is new again: a page that opened the settings before
+      // their texts were stored is refused. A save made in between stands.
+      const before = written;
+      const named = await editAgentConfig(existing.id, (now) => (assertRevision(before, now), withStoredCard(configPlan.config, now))).catch(keep);
+      if (named) written = named;
+    }
+    // Prompt versioning: only when the prompt actually changed. Creates a new
+    // immutable version and makes it active (sets agent.systemPrompt +
+    // active pointers).
+    // The text goes to the data plane (a legacy prompt is imported first); the version number is the plane's.
+    // It goes last: a page can save again for as long as the prompt is the one it loaded.
+    let promptChanged = false;
+    if (prompt && !notStored) {
+      try {
+        const put = await storeText(textActor, "agent-prompt", { orgId: existing.orgId, agentId: existing.id }, prompt.source, { base: prompt.base });
+        promptChanged = put.changed;
+        if (put.changed) {
+          const note = noteSource ? await storeText(textActor, "prompt-note", { orgId: existing.orgId, agentId: existing.id, version: put.version }, noteSource).catch(keep) : undefined;
+          // The version is already active at the data plane: its row is written without its note too, and again on a lost connection.
+          await withRetry(() => agentRepository.createAndActivatePromptVersion({ agentId: existing.id, put, note: note?.marker ?? null, createdByUserId: requesterId ?? null }), "prompt version row");
+        }
+      } catch (err) {
+        keep(err);
+      }
+    }
+    if (notStored) {
+      if (!written && !promptChanged && Object.keys(data).length === 0 && skills === undefined && !kb) throw notStored;
+      log.warn(`[agents] ${existing.slug} saved without some of its texts: ${errMsg(notStored)}`);
     }
 
     // If skills provided, replace all attached skills with new set
@@ -1046,7 +1068,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     res.json({
       success: true,
       // The config this save wrote, or left: another one may be stored by now.
-      data: sanitizeAgent({ ...agent, config: written ?? existing.config }),
+      data: { ...sanitizeAgent({ ...agent, config: written ?? existing.config }), ...(notStored ? { textsNotSaved: TEXTS_NOT_SAVED } : {}) },
       ...(rejectedKb.length > 0 ? { rejectedKnowledgeBase: rejectedKb } : {}),
     });
   } catch (err) {

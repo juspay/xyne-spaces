@@ -120,6 +120,7 @@ import {
 } from "../verified-response.js";
 import {
   parseModelSettings,
+  configText,
   parseOutputFormat,
   buildSubmitResultTool,
   buildSubmitResultInstruction,
@@ -3165,9 +3166,7 @@ async function processBoundTask(
       !isDailyBrief;
     const evidenceRef: EvidenceRef = {};
     if (verifyResponses) {
-      const rawCriteria = agentConfig?.["verifyResponseCriteria"];
-      const verifyResponseCriteria =
-        typeof rawCriteria === "string" && rawCriteria.trim() ? rawCriteria.trim() : undefined;
+      const verifyResponseCriteria = configText(agentConfig, "verifyResponseCriteria");
       allTools.push(
         buildVerifiedResponseTool({
           getPendingResponses,
@@ -3637,11 +3636,7 @@ async function processBoundTask(
         "3. Do NOT do the work, do NOT write a final answer, do NOT call any tool after propose-plan. The user reviews your plan, picks the steps to keep, and approves — only then does execution begin (in a fresh turn where you'll have your full tools back).",
         "Set `trivial: true` ONLY for a genuinely simple, low-risk ask where an approval prompt would just be noise; then it starts immediately. When unsure, use `trivial: false`.",
       ].join("\n");
-      const customPlanModePrompt = agentConfig?.["planModePrompt"];
-      const planModePrimer =
-        typeof customPlanModePrompt === "string" && customPlanModePrompt.trim()
-          ? customPlanModePrompt.trim()
-          : defaultPlanModePrimer;
+      const planModePrimer = configText(agentConfig, "planModePrompt") ?? defaultPlanModePrimer;
       fullContext = fullContext ? `${fullContext}\n\n${planModePrimer}` : planModePrimer;
     } else if (isDailyBrief) {
       // Daily brief: SERVER-OWNED primer (not dashboard-overridable) describing the

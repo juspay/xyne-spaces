@@ -26,6 +26,7 @@ const m = vi.hoisted(() => {
     /** The row as a read after the save finds it. */
     later: undefined as Record<string, unknown> | undefined,
     storeText: vi.fn(),
+    version: vi.fn(async (_row: unknown) => undefined),
     deleteTexts: vi.fn(async (..._args: unknown[]) => 1),
   };
 });
@@ -44,7 +45,7 @@ vi.mock("../repositories/index.js", () => m.stub({
     replaceCollections: m.skills,
     create: vi.fn(async (data: Record<string, unknown>) => write({ id: "agent-new", orgId: "org-1", ...data })),
     update: vi.fn(async (_slug: string, _org: string, data: Record<string, unknown>) => write(data)),
-    createAndActivatePromptVersion: vi.fn(async () => undefined),
+    createAndActivatePromptVersion: m.version,
   },
   agentShareRepository: { findByAgentAndUser: vi.fn(async () => null) },
 }));
@@ -115,6 +116,7 @@ const saved = () => (m.save.mock.lastCall?.[0] as { config?: Record<string, unkn
 /** `settings` with a revision of their own: every change makes a new one. */
 const anew = (settings: Record<string, unknown>) => ({ ...settings, revision: expect.stringMatching(/^(?!r1$).+$/) });
 const signed = (c: string, key: string) => ({ texts: [{ id: id(c), kind: "agent-setting", slot: `agents/agent-1/setting/${key}`, version: 1 }], deviceSignature: "d.e.f" });
+const NOT_SAVED = "Your settings are saved, but some texts aren't. Save again.";
 const CHANGED = { status: 409, body: { error: "These settings changed since you opened them. Reload the page and try again.", code: "text-changed" } };
 
 beforeEach(() => {
@@ -142,7 +144,7 @@ describe("PUT /agents/:slug", () => {
     expect(m.deleteTexts).toHaveBeenCalledWith({ orgId: "org-1", userId: "user-1" }, [id("c"), id("b")], signed("b", "trigger.one"));
   });
 
-  it("saves nothing for readable text, another text's marker or a text that is too long", async () => {
+  it("saves nothing for readable text or another text's marker", async () => {
     for (const [body, status] of [
       [{ ...config, planModePrompt: "Plan first." }, 400],
       [{ ...config, outputFormat: { type: "markdown", template: "# T" } }, 400],
@@ -151,9 +153,6 @@ describe("PUT /agents/:slug", () => {
     ] as const) {
       expect((await call("PUT", "/helper", { config: body })).status).toBe(status);
     }
-    const { DataPlaneError } = await import("../lib/data-plane.js");
-    m.storeText.mockRejectedValueOnce(new DataPlaneError(413, "refused", "text-too-long"));
-    expect(await call("PUT", "/helper", { config: { revision: "r1", outputFormat: { type: "markdown", template: sealed } } })).toMatchObject({ status: 400, body: { error: "outputFormat.template is too large (max 16KB)" } });
     expect(m.save).not.toHaveBeenCalled();
   });
 
@@ -180,9 +179,56 @@ describe("PUT /agents/:slug", () => {
 
   it("refuses a save when the settings change before its write", async () => {
     m.meanwhile = () => void (m.agent = { ...m.agent, updatedAt: 2, config: { ...config, revision: "r2", provider: "claude" } });
-    expect(await call("PUT", "/helper", { config: { ...config, planTracking: false } })).toMatchObject(CHANGED);
+    expect(await call("PUT", "/helper", { config: { ...config, planModePrompt: sealed, verifyResponseCriteria: sealed }, systemPrompt: sealed })).toMatchObject(CHANGED);
+    expect(m.storeText).not.toHaveBeenCalled();
     expect(m.save).not.toHaveBeenCalled();
     expect(m.deleteTexts).not.toHaveBeenCalled();
+  });
+
+  it("writes the settings with a new text still empty, then the texts, the prompt last, then the new markers", async () => {
+    const reminder = { id: "r-1", label: "", content: sealed, enabled: true };
+    const rows: unknown[] = [];
+    m.storeText.mockImplementation(async (_actor, kind: string, row: { key?: string }) => (rows.push([row.key ?? kind, structuredClone(m.agent.config)]), { marker: marker(row.key === "planModePrompt" ? "a" : "e"), changed: true, version: 4 }));
+    expect((await call("PUT", "/helper", { config: { ...config, planModePrompt: sealed, promptInjections: [reminder] }, systemPrompt: sealed })).status).toBe(200);
+    const first = anew({ ...config, promptInjections: [{ ...reminder, content: "" }] });
+    const last = anew({ ...config, promptInjections: [{ ...reminder, content: marker("e") }] });
+    expect(rows).toEqual([["planModePrompt", first], ["reminder.r-1.content", first], ["agent-prompt", last]]);
+    const [one, two] = m.save.mock.calls.map(([data]) => (data as { config: { revision: string } }).config.revision);
+    expect(two).not.toBe(one);
+  });
+
+  it("says when the settings are saved and a text isn't, and takes the next save", async () => {
+    const reminder = { id: "r-1", label: "", content: sealed, enabled: true };
+    const body = { config: { ...config, planTracking: false, verifyResponseCriteria: sealed, promptInjections: [reminder] }, systemPrompt: sealed };
+    m.storeText.mockResolvedValueOnce({ marker: marker("e") }).mockRejectedValue(new Error("down"));
+    const res = await call("PUT", "/helper", body);
+    const settings = { ...config, planTracking: false, verifyResponseCriteria: marker("e"), promptInjections: [{ ...reminder, content: "" }] };
+    expect(res).toMatchObject({ status: 200, body: { data: { config: anew(settings), textsNotSaved: NOT_SAVED } } });
+    expect(m.agent.config).toEqual(anew(settings));
+    expect(m.version).not.toHaveBeenCalled();
+    m.storeText.mockReset();
+    expect((await call("PUT", "/helper", { config: { ...m.agent.config, planTracking: true } })).body["data"]).not.toHaveProperty("textsNotSaved");
+    m.storeText.mockResolvedValue({ marker: marker("f"), changed: true, version: 4 });
+    expect((await call("PUT", "/helper", { ...body, config: { ...m.agent.config, promptInjections: [reminder] } })).status).toBe(200);
+    expect(saved()).toEqual(anew({ ...settings, planTracking: true, promptInjections: [{ ...reminder, content: marker("f") }] }));
+  });
+
+  it("leaves a save made while the texts were stored, and says that this one's aren't", async () => {
+    const theirs = { ...config, revision: "r7", provider: "claude" };
+    m.storeText.mockImplementation(async () => ((m.agent = { ...m.agent, updatedAt: 9, config: theirs }), { marker: marker("e") }));
+    const res = await call("PUT", "/helper", { config: { ...config, verifyResponseCriteria: sealed } });
+    expect(res).toMatchObject({ status: 200, body: { data: { textsNotSaved: NOT_SAVED } } });
+    expect(m.agent.config).toEqual(theirs);
+  });
+
+  it("refuses a prompt that can't be stored when nothing else was saved, and writes its version without a note that can't", async () => {
+    const { DataPlaneError } = await import("../lib/data-plane.js");
+    m.storeText.mockRejectedValueOnce(new DataPlaneError(409, "refused", "text-changed"));
+    expect((await call("PUT", "/helper", { systemPrompt: sealed })).status).toBe(409);
+    const put = { marker: marker("d"), versionMarker: marker("d"), changed: true, version: 4 };
+    m.storeText.mockResolvedValueOnce(put).mockRejectedValueOnce(new Error("down"));
+    expect((await call("PUT", "/helper", { systemPrompt: sealed, promptNote: sealed })).body["data"]).toMatchObject({ textsNotSaved: NOT_SAVED });
+    expect(m.version).toHaveBeenLastCalledWith(expect.objectContaining({ put, note: null }));
   });
 
   it("stores no text of a save that is refused for another reason", async () => {

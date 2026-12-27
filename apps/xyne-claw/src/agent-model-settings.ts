@@ -138,6 +138,12 @@ export interface OutputFormatConfig {
   requireToolsBeforeSubmit?: string[] | undefined;
 }
 
+/** A text of the agent's config; one that is empty (a new one, until it is stored) is not set. */
+export function configText(agentConfig: Record<string, unknown> | undefined, key: "planModePrompt" | "verifyResponseCriteria"): string | undefined {
+  const text = agentConfig?.[key];
+  return typeof text === "string" && text.trim() ? text.trim() : undefined;
+}
+
 export function parseOutputFormat(agentConfig: Record<string, unknown> | undefined): OutputFormatConfig | undefined {
   const raw = agentConfig?.["outputFormat"];
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
