@@ -1,4 +1,5 @@
 import { isTextMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
+import { textSlot } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { withSealedClawTexts } from './clawDevice';
 import { clawApiRequest, clawRequest } from './clawRequest';
 import type { AgentDelegationGrant, CreateDelegationGrantInput } from './clawDelegationTypes';
@@ -24,18 +25,25 @@ export async function listDelegationGrants(
 }
 
 /**
- * Request delegation from `slug` to `input.calleeSlug`. Auto-approves when the
+ * Request delegation from agent `caller` to `input.calleeSlug`. Auto-approves when the
  * requester owns both agents; otherwise the callee's owner is notified and the
  * grant comes back `pending`.
  */
 export async function createDelegationGrant(
-  slug: string,
+  { id, slug }: { id: string; slug: string },
   userId: string,
   input: CreateDelegationGrantInput,
+  calleeId?: string,
 ): Promise<AgentDelegationGrant> {
   const reason = await withSealedClawTexts(
     input.requestReason ? { requestReason: input.requestReason } : {},
-    { requestReason: ['delegation-reason', { agentSlug: slug, calleeSlug: input.calleeSlug }] },
+    {
+      requestReason: [
+        'delegation-reason',
+        { agentSlug: slug, calleeSlug: input.calleeSlug },
+        calleeId && textSlot.delegationReason(id, calleeId),
+      ],
+    },
   );
   return clawApiRequest<AgentDelegationGrant>(`${agentPath(slug)}/delegation-grants`, {
     method: 'POST',

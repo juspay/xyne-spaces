@@ -84,6 +84,7 @@ export function AgentToolsTabV2({
   const { saved } = tools;
   const [agentsPickerOpen, setAgentsPickerOpen] = useState(false);
   const callable = useCallableAgents({
+    agentId: agent.id,
     agentSlug: agent.slug,
     agentOwnerUserId: agent.ownerUserId,
     selected: saved.callableAgents,

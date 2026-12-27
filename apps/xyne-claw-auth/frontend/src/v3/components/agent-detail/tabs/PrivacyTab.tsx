@@ -9,10 +9,10 @@ interface Props {
   agent: Agent;
   userId: string;
   canEdit: boolean;
-  /** Sync the freshly-saved agent back to the parent so agent.config stays
-   *  current — otherwise this panel reverts on remount and the header Save
-   *  (which rebuilds config from the parent's agent) would clobber privacy. */
-  onAgentUpdated?: (agent: Agent) => void;
+  /** Sync the freshly-saved config back to the parent — otherwise this panel
+   *  reverts on remount and the header Save (which rebuilds config from the
+   *  parent's agent) would clobber privacy. */
+  onAgentChange: (change: (loaded: Agent) => Agent) => void;
 }
 
 type Mode = "everyone" | "whitelist";
@@ -36,7 +36,7 @@ function readPrivacy(config: Record<string, unknown>): { mode: Mode; whitelist: 
  * list is the exact allowed set (owner/admins are NOT implicitly included).
  * Saves immediately on each change, like the People panel.
  */
-export function PrivacyTab({ agent, userId, canEdit, onAgentUpdated }: Props) {
+export function PrivacyTab({ agent, userId, canEdit, onAgentChange }: Props) {
   const { show: showSnackbar } = useSnackbar();
   const initial = readPrivacy(agent.config);
   const [mode, setMode] = useState<Mode>(initial.mode);
@@ -97,15 +97,18 @@ export function PrivacyTab({ agent, userId, canEdit, onAgentUpdated }: Props) {
         const updated = await updateAgent(agent.slug, { config: nextConfig });
         // Keep the parent's agent (and thus agent.config) in sync so this
         // panel doesn't revert on remount and the header Save preserves privacy.
-        onAgentUpdated?.(updated);
+        onAgentChange((a) => ({ ...a, config: updated.config }));
         showSnackbar({ variant: "success", title: "Privacy saved" });
       } catch {
+        const stored = readPrivacy(agent.config);
+        setMode(stored.mode);
+        setWhitelist(stored.whitelist);
         showSnackbar({ variant: "error", title: "Failed to save privacy settings" });
       } finally {
         setSaving(false);
       }
     },
-    [agent.config, agent.slug, showSnackbar, onAgentUpdated],
+    [agent.config, agent.slug, showSnackbar, onAgentChange],
   );
 
   const changeMode = (next: Mode): void => {
@@ -114,7 +117,7 @@ export function PrivacyTab({ agent, userId, canEdit, onAgentUpdated }: Props) {
     void persist(next, whitelist);
   };
   const addUser = (u: DirUser): void => {
-    if (whitelist.includes(u.id)) return;
+    if (saving || whitelist.includes(u.id)) return;
     const next = [...whitelist, u.id];
     setWhitelist(next);
     setQuery("");
@@ -122,6 +125,7 @@ export function PrivacyTab({ agent, userId, canEdit, onAgentUpdated }: Props) {
     void persist("whitelist", next);
   };
   const removeUser = (id: string): void => {
+    if (saving) return;
     const next = whitelist.filter((x) => x !== id);
     setWhitelist(next);
     void persist("whitelist", next);
@@ -185,8 +189,9 @@ export function PrivacyTab({ agent, userId, canEdit, onAgentUpdated }: Props) {
                     {canEdit && (
                       <button
                         type="button"
+                        disabled={saving}
                         onClick={() => removeUser(id)}
-                        className="rounded-full p-0.5 text-xyne-fg-muted hover:bg-xyne-error-bg hover:text-xyne-error-fg"
+                        className="rounded-full p-0.5 disabled:opacity-50 text-xyne-fg-muted hover:bg-xyne-error-bg hover:text-xyne-error-fg"
                         aria-label="Remove"
                       >
                         <XIcon size={11} />
@@ -219,8 +224,9 @@ export function PrivacyTab({ agent, userId, canEdit, onAgentUpdated }: Props) {
                     <button
                       key={u.id}
                       type="button"
+                      disabled={saving}
                       onClick={() => addUser(u)}
-                      className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-xyne-surface-subtle"
+                      className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-xyne-surface-subtle disabled:opacity-50"
                     >
                       <Avatar name={u.name} size={24} shape="circle" />
                       <span className="flex min-w-0 flex-col">

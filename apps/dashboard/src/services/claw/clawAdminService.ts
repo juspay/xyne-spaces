@@ -1,3 +1,4 @@
+import { textSlot } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { connectorCredentialsBody } from './clawMcpService';
 import {
   parseTextMarker,
@@ -95,18 +96,18 @@ export async function approveAgentRequest(userId: string, requestId: string): Pr
  */
 export async function resolveSkillUpdateRequest(
   userId: string,
-  requestId: string,
+  { id, skillId, proposedTextKey }: Pick<AgentRequestItem, 'id' | 'skillId' | 'proposedTextKey'>,
   decision: 'approve' | 'reject',
-  proposedTextKey?: string | null,
 ): Promise<void> {
   const deviceSignature = proposedTextKey
     ? await clawTextActivateSignature(
         proposedTextKey,
+        { kind: 'skill-body', slot: textSlot.skillBody(skillId ?? '') },
         decision === 'approve' ? 'activate' : 'reject',
       )
     : undefined;
   await clawApiRequest<unknown>(
-    `/skills/skill-update-requests/${encodeURIComponent(requestId)}/${decision}`,
+    `/skills/skill-update-requests/${encodeURIComponent(id)}/${decision}`,
     { userId, method: 'POST', body: JSON.stringify(deviceSignature ? { deviceSignature } : {}) },
   );
 }
@@ -117,7 +118,7 @@ export const sealedNote = (
   note: string | undefined,
 ): Promise<{ note?: string }> =>
   withSealedClawTexts<{ note?: string }>(note ? { note } : {}, {
-    note: ['request-note', { requestId }],
+    note: ['request-note', { requestId }, textSlot.requestNote(requestId)],
   });
 
 export async function rejectAgentRequest(
@@ -247,7 +248,7 @@ export async function rejectServerPublish(
       method: 'POST',
       body: JSON.stringify(
         await withSealedClawTexts(note ? { note } : {}, {
-          note: ['connector-note', { connectorId: serverId }],
+          note: ['connector-note', { connectorId: serverId }, textSlot.connectorNote(serverId)],
         }),
       ),
     },

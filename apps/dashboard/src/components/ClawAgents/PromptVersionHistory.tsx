@@ -5,19 +5,20 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { useClawPromptVersions } from '@/hooks/useClawPromptVersions';
+import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 
 export const PromptVersionHistory = ({
-  agentSlug,
+  agent,
   canActivate,
   onActivated,
 }: {
-  agentSlug: string;
+  agent: Pick<Agent, 'id' | 'slug'>;
   canActivate: boolean;
   onActivated: (systemPrompt: string) => void;
 }): ReactElement => {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<number | null>(null);
-  const { data, isLoading, activate } = useClawPromptVersions(agentSlug);
+  const { data, isLoading, activate } = useClawPromptVersions(agent);
 
   const restore = async (version: number): Promise<void> => {
     try {

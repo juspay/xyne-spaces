@@ -6,6 +6,7 @@
 import { normalizeAssistantParts, type FlowDefinition } from '@xyne/shared';
 import { apiInstance } from '../clients/apiClient';
 import { CLAW_API_BASE, openClawRunText, openClawTexts } from '../claw/clawRequest';
+import { textSlot } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { clawForkSignature, sealedClawCreate, withSealedClawTexts } from '../claw/clawDevice';
 import { logger, Event as LogEvent } from '../../utils/logger';
 import { z } from 'zod';
@@ -687,7 +688,9 @@ export async function updateV2ChatProject(
 ): Promise<ChatProject> {
   const response = await apiInstance.patch<ChatProjectResponse<ChatProject>>(
     `${CHAT_PROJECTS_URL}/${encodeURIComponent(projectId)}`,
-    await withSealedClawTexts(input, { instructions: ['project-instructions', { projectId }] }),
+    await withSealedClawTexts(input, {
+      instructions: ['project-instructions', { projectId }, textSlot.project(projectId)],
+    }),
   );
   return response.data.data;
 }

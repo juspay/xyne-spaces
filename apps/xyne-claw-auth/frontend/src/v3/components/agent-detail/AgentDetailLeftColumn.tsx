@@ -19,7 +19,6 @@ import { PromptVersionHistory } from "../../../components/PromptVersionHistory";
 import type { AgentPermissions } from "../../lib/agentPermissions";
 import type { AgentDelegationGrant, ClaudeModelInfo, AvailableTools, DelegationIdentityMode, Skill, ProviderCredential, SandboxRepoOption, SbxGitRepoOption, ResearchAgentOption } from "../../../lib/api";
 import { generateOutputFormat } from "../../../lib/api";
-import { outputTemplateFor } from "../../../../../../../packages/xyne-claw-shared/src/agent-config-texts";
 import { hasAnyMarker, textInput } from "../../../lib/transit";
 import { SealedText } from "../DevicesCard";
 import type { AgentProvider } from "../../hooks/useAgents";
@@ -323,6 +322,8 @@ interface Props {
   // Instructions
   prompt: string;
   onPromptChange: (v: string) => void;
+  /** After a rollback: the agent with its restored prompt. */
+  onPromptRestored: (agent: Agent) => void;
 
   // Tools
   draftTools: AgentToolSelection;
@@ -594,6 +595,7 @@ export function AgentDetailLeftColumn({
   providerCredentials,
   prompt,
   onPromptChange,
+  onPromptRestored,
   draftTools,
   onDraftToolsChange,
   availableTools,
@@ -992,10 +994,11 @@ export function AgentDetailLeftColumn({
           </div>
         )}
         <PromptVersionHistory
+          agentId={agent.id}
           agentSlug={agent.slug}
           activeVersion={agent.activePromptVersion}
           readOnly={!canEdit}
-          onActivated={(restored) => onPromptChange(restored)}
+          onActivated={onPromptRestored}
         />
       </div>
       )}
@@ -1613,12 +1616,8 @@ export function AgentDetailLeftColumn({
                     <button
                       key={t}
                       type="button"
-                      disabled={!canEdit}
-                      onClick={() => {
-                        if (t === draftOutputType) return;
-                        onDraftOutputTypeChange(t);
-                        onDraftOutputTemplateChange(outputTemplateFor(agent.config, t));
-                      }}
+                      disabled={!canEdit || outputGenLoading}
+                      onClick={() => onDraftOutputTypeChange(t)}
                       className={`px-3 py-1 text-[12px] font-medium rounded-md transition-colors disabled:cursor-not-allowed ${
                         draftOutputType === t
                           ? "bg-xyne-surface text-xyne-fg-primary shadow-[0_1px_2px_rgba(16,24,40,0.08)]"

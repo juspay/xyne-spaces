@@ -78,9 +78,10 @@ interface Props {
   permissions: AgentPermissions;
   activeTab: TabId;
   onTabChange: (tab: TabId) => void;
-  /** Sync an updated agent back to the parent (used by the Privacy panel's
-   *  immediate save so config stays current). */
-  onAgentUpdated?: (agent: Agent) => void;
+  /** What a panel's own save changed of the agent the page loaded. */
+  onAgentChange: (change: (loaded: Agent) => Agent) => void;
+  /** After a fork enabled this subagent on the agent. */
+  onSubagentForked: (subagent: string) => Promise<void>;
   scheduledJobs: ScheduledJob[];
   onJobsChange: (jobs: ScheduledJob[]) => void;
   agentStats: DashboardAgentRow | null;
@@ -111,7 +112,8 @@ export function AgentDetailRightColumn({
   permissions,
   activeTab,
   onTabChange,
-  onAgentUpdated,
+  onAgentChange,
+  onSubagentForked,
   scheduledJobs,
   onJobsChange,
   agentStats,
@@ -435,19 +437,19 @@ export function AgentDetailRightColumn({
               agent={agent}
               userId={userId}
               permissions={permissions}
-              onAgentUpdated={onAgentUpdated}
+              onAgentChange={onAgentChange}
             />
           )}
-          {activeTab === "memory" && <MemoryTab agent={agent} canDelete={permissions.canEdit} />}
+          {activeTab === "memory" && <MemoryTab agent={agent} canDelete={permissions.canEdit} onAgentChange={onAgentChange} />}
           {activeTab === "proactivity" && (
-            <ProactivityTab agent={agent} canEdit={permissions.canEdit} onAgentUpdated={onAgentUpdated} />
+            <ProactivityTab agent={agent} canEdit={permissions.canEdit} onAgentChange={onAgentChange} />
           )}
           {activeTab === "privacy" && (
             <PrivacyTab
               agent={agent}
               userId={userId}
               canEdit={permissions.canEdit}
-              onAgentUpdated={onAgentUpdated}
+              onAgentChange={onAgentChange}
             />
           )}
           {activeTab === "scheduled-jobs" && (
@@ -466,12 +468,12 @@ export function AgentDetailRightColumn({
             />
           )}
           {activeTab === "mcp" && (
-            <AgentMcpTabV3 agentSlug={agent.slug} userId={userId} canEdit={permissions.canEdit} />
+            <AgentMcpTabV3 agentSlug={agent.slug} userId={userId} canEdit={permissions.canEdit} onSubagentForked={onSubagentForked} />
           )}
           {activeTab === "model" &&
             (permissions.role === "owner" ? (
               <div className="px-4 py-4">
-                <ProviderTabV3 agent={agent} userId={userId} />
+                <ProviderTabV3 agent={agent} userId={userId} onAgentChange={onAgentChange} />
               </div>
             ) : (
               <p className="px-4 py-4 text-[12px] leading-relaxed text-xyne-fg-tertiary">

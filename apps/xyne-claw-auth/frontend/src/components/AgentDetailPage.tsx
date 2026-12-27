@@ -402,7 +402,7 @@ export function AgentDetailPage({ userId, isAgentAdmin }: Props) {
           V3 tab's xyne-* tokens to dark regardless of the global theme. */}
       {activeTab === "mcp" && canEdit && agent && (
         <div className="dark">
-          <AgentMcpTabV3 agentSlug={agent.slug} userId={userId} canEdit={canEdit} />
+          <AgentMcpTabV3 agentSlug={agent.slug} userId={userId} canEdit={canEdit} onSubagentForked={async () => setAgent(await getAgentDetail(agent.slug))} />
         </div>
       )}
 
@@ -1777,7 +1777,7 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
         ...(selectedKbScope === "COLLECTIONS" ? { knowledgeBase: selectedKbResources } : {}),
         kbScope: selectedKbScope,
         config: existingConfig,
-      });
+      }, agent);
       setSaved(true);
       onSave();
       setTimeout(() => setSaved(false), 3000);
@@ -1849,10 +1849,11 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
         />
         <p className="mt-1 text-xs text-zinc-600">{prompt.length} characters</p>
         <PromptVersionHistory
+          agentId={agent.id}
           agentSlug={agent.slug}
           activeVersion={agent.activePromptVersion}
           readOnly={readOnly}
-          onActivated={(restored) => { setPrompt(restored); onSave(); }}
+          onActivated={(restored) => { setPrompt(restored.systemPrompt ?? ""); onSave(); }}
         />
       </div>
 

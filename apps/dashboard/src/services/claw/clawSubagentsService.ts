@@ -1,4 +1,5 @@
 import { clawApiRequest } from './clawRequest';
+import { textSlot } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { sealedClawCreate, withSealedClawTexts } from './clawDevice';
 import type { SubagentDef, SubagentInputBody, SubagentShareEntry } from './clawSubagentsTypes';
 
@@ -21,7 +22,7 @@ export const createClawSubagent = async (
   });
 
 export const updateClawSubagent = async (
-  name: string,
+  { id, name }: Pick<SubagentDef, 'id' | 'name'>,
   payload: SubagentInputBody,
   userId: string,
 ): Promise<SubagentDef> =>
@@ -30,7 +31,11 @@ export const updateClawSubagent = async (
     userId,
     body: JSON.stringify(
       await withSealedClawTexts(payload, {
-        systemPrompt: ['subagent-prompt', { subagentName: name }],
+        systemPrompt: [
+          'subagent-prompt',
+          { subagentName: name },
+          id && textSlot.subagentPrompt(id),
+        ],
       }),
     ),
   });

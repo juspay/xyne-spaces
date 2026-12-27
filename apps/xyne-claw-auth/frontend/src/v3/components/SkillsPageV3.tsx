@@ -162,7 +162,7 @@ export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
   ) => {
     setTogglingSlug(skill.slug);
     try {
-      await updateSkill(skill.slug, { enabled: value });
+      await updateSkill(skill, { enabled: value });
       showSnackbar({
         variant: "success",
         title: value

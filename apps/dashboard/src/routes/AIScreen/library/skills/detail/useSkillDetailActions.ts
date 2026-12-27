@@ -12,7 +12,7 @@ import {
   updateSkill,
 } from '@/services/claw/clawSkillsService';
 import { ClawApiError, clawErrorText } from '@/services/claw/clawRequest';
-import type { Skill } from '@/services/claw/clawSkillsTypes';
+import type { Skill, SkillFileMeta } from '@/services/claw/clawSkillsTypes';
 
 export interface SkillDetailActions {
   /** Owner, or an admin on a global skill — matches the backend's guard. */
@@ -81,7 +81,7 @@ export function useSkillDetailActions(
     if (!skill || !userId || toggling) return;
     setToggling(true);
     try {
-      await updateSkill(skill.slug, { enabled: next }, userId);
+      await updateSkill(skill, { enabled: next }, userId);
       refresh();
       toast.success(
         next ? `${skill.label || skill.name} enabled` : `${skill.label || skill.name} disabled`,
@@ -97,7 +97,7 @@ export function useSkillDetailActions(
     if (!skill || !userId || uploading) return;
     setUploading(true);
     try {
-      await updateSkill(skill.slug, { content }, userId);
+      await updateSkill(skill, { content }, userId);
       refresh();
       toast.success('Instructions updated');
     } catch (err) {
@@ -111,7 +111,7 @@ export function useSkillDetailActions(
     if (!skill || !userId || uploading) return false;
     setUploading(true);
     try {
-      await updateSkill(skill.slug, patch, userId);
+      await updateSkill(skill, patch, userId);
       refresh();
       toast.success('Skill details updated');
       return true;
@@ -145,7 +145,8 @@ export function useSkillDetailActions(
     if (!skill || !userId || uploading) return;
     setUploading(true);
     try {
-      await replaceSkillFiles(skill.slug, files, userId);
+      const shown = queryClient.getQueryData<SkillFileMeta[]>(['claw-skill-files', skill.slug]);
+      await replaceSkillFiles(skill, files, shown ?? [], userId);
       refresh();
       toast.success(files.length === 1 ? '1 file uploaded' : `${files.length} files uploaded`);
     } catch (err) {

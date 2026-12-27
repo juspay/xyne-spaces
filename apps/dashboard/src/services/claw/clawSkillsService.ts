@@ -1,5 +1,8 @@
 import { clawApiRequest } from './clawRequest';
-import { removedFileTexts } from '../../../../../packages/xyne-claw-shared/browser/device';
+import {
+  removedFileTexts,
+  textSlot,
+} from '../../../../../packages/xyne-claw-shared/browser/device';
 import { clawTextDelete, sealedClawCreate, withSealedClawTexts } from './clawDevice';
 import type { Skill, SkillFileMeta } from './clawSkillsTypes';
 
@@ -54,11 +57,13 @@ export function getSkillFile(slug: string, fileId: string): Promise<SkillFileCon
  * edit permission server-side (throws {@link ClawApiError} 403 otherwise).
  */
 export async function updateSkill(
-  slug: string,
+  { id, slug }: Pick<Skill, 'id' | 'slug'>,
   payload: { name?: string; description?: string; content?: string; enabled?: boolean },
   userId: string,
 ): Promise<Skill> {
-  const body = await withSealedClawTexts(payload, { content: ['skill-body', { skillSlug: slug }] });
+  const body = await withSealedClawTexts(payload, {
+    content: ['skill-body', { skillSlug: slug }, textSlot.skillBody(id)],
+  });
   return clawApiRequest<Skill>(`/skills/${encodeURIComponent(slug)}`, {
     method: 'PUT',
     userId,
@@ -77,25 +82,28 @@ export function deleteSkill(slug: string, userId: string): Promise<void> {
 /**
  * Replaces the entire file bundle for a skill (`PUT /skills/{slug}/files`). All
  * existing files are replaced. `SKILL.md` is not sent here — it lives on the
- * skill's `content`.
+ * skill's `content`. `shown` is the skill's file list as the page shows it: only those of its files
+ * are signed for as removed.
  */
 export async function replaceSkillFiles(
-  slug: string,
+  { id, slug }: Pick<Skill, 'id' | 'slug'>,
   files: Array<{ relativePath: string; content: string; contentType?: string }>,
+  shown: readonly SkillFileMeta[],
   userId: string,
 ): Promise<void> {
+  const removed = await removedFileTexts(id, shown, files);
   // Every file is a stored text, sealed here: a binary one as its base64.
   const sealed = await Promise.all(
-    files.map(file =>
+    files.map(async file =>
       withSealedClawTexts(file, {
         content: [
           'skill-file',
           { skillFile: { skillSlug: slug, relativePath: file.relativePath } },
+          await textSlot.skillFile(id, file.relativePath),
         ],
       }),
     ),
   );
-  const removed = await removedFileTexts(await listSkillFiles(slug), files);
   const textDelete = removed.length ? await clawTextDelete(removed) : undefined;
   return clawApiRequest<void>(`/skills/${encodeURIComponent(slug)}/files`, {
     method: 'PUT',

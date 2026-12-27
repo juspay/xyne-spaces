@@ -55,6 +55,8 @@ import { useSnackbar } from "./ui/Snackbar";
 import { AgentDetailHeader } from "./agent-detail/AgentDetailHeader";
 import { AgentDetailLeftColumn } from "./agent-detail/AgentDetailLeftColumn";
 import { AgentDetailRightColumn, type TabId } from "./agent-detail/AgentDetailRightColumn";
+import { configWithSubagent, loadedAfterSave } from "../../../../../../packages/xyne-claw-shared/browser/agent-config";
+import { outputTemplateFor } from "../../../../../../packages/xyne-claw-shared/src/agent-config-texts";
 import { reminderBoxes, remindersChanged, withReminders, type AgentReminder } from "../../../../../../packages/xyne-claw-shared/src/agent-reminders";
 import { AgentDetailSkeleton } from "./agent-detail/AgentDetailSkeleton";
 import { AgentNotFound } from "./agent-detail/AgentNotFound";
@@ -253,7 +255,10 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
   const [draftOutputFormatEnabled, setDraftOutputFormatEnabled] = useState(false);
   const [draftOutputType, setDraftOutputType] = useState<"json" | "markdown">("json");
   const [draftOutputSchema, setDraftOutputSchema] = useState("");
-  const [draftOutputTemplate, setDraftOutputTemplate] = useState("");
+  // One template per format while the page is open: each keeps what was typed.
+  const [draftOutputTemplates, setDraftOutputTemplates] = useState({ json: "", markdown: "" });
+  const draftOutputTemplate = draftOutputTemplates[draftOutputType];
+  const setDraftOutputTemplate = (template: string) => setDraftOutputTemplates((prev) => ({ ...prev, [draftOutputType]: template }));
   // Process guard (outputFormat.requireToolsBeforeSubmit): comma/newline-
   // separated tool-name substrings that MUST run before submit-result is
   // accepted. Stops a schema-constrained agent from short-circuiting a multi-
@@ -363,7 +368,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
         setDraftOutputFormatEnabled(outputFormat?.type === "json" || outputFormat?.type === "markdown");
         setDraftOutputType(ofType);
         setDraftOutputSchema(outputFormat?.schema ? JSON.stringify(outputFormat.schema, null, 2) : "");
-        setDraftOutputTemplate(outputFormat?.template ?? "");
+        setDraftOutputTemplates({ json: outputTemplateFor(agentData.config, "json"), markdown: outputTemplateFor(agentData.config, "markdown") });
         setDraftOutputRequireTools(Array.isArray(outputFormat?.requireToolsBeforeSubmit) ? outputFormat.requireToolsBeforeSubmit.join(", ") : "");
         const rawTriggers = ((agentData.config as { skillTriggers?: Array<{ id?: string; toolName: string; skillSlug: string; when: string; prompt?: string }> })?.skillTriggers ?? []);
         setSkillTriggers(rawTriggers.map((t) => ({ ...t, when: t.when as "before" | "after", prompt: t.prompt ?? "" })));
@@ -739,7 +744,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
           // no-op; we skip it to keep the payload honest.
           ...(draftKbScope === "COLLECTIONS" ? { knowledgeBase: draftKbResources } : {}),
           kbScope: draftKbScope,
-        }),
+        }, agent),
       ];
 
       const providerOrModelChanged =
@@ -754,7 +759,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
       }
 
       const [updatedAgent] = await Promise.all(tasks);
-      setAgent(updatedAgent as Agent);
+      setAgent(loadedAfterSave(updatedAgent as Agent, agent, prompt));
       if (providerOrModelChanged) {
         setConfig({ provider: draftProvider, model: draftModel });
       }
@@ -770,6 +775,17 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
     }
   }, [agent, draftName, draftDescription, prompt, draftTools, draftSkillIds, draftKbResources, draftKbScope, draftProvider, draftModel, draftReminders, draftSandboxRepo, draftForceReadOnlySandbox, draftAllowWriteInReadOnlyJob, draftHideLivePreview, draftSbxGitRepos, draftResearchAgentProductId, draftResearchAgentRepositoryId, draftSuggestGoal, draftAnswerFromContext, draftPostTodos, draftPlanTracking, draftAutoGoal, draftPlanMode, draftOptimizations, draftPlanModePrompt, draftMaxDelegations, draftVerifyResponses, draftCitationReflection, draftAutoToolCitations, draftVerifyResponseCriteria, draftOutputFormatEnabled, draftOutputType, draftOutputSchema, draftOutputTemplate, draftOutputRequireTools, skillTriggers, config, savingConfig, dirty, userId, showSnackbar]);
 
+  /** Takes over part of a newer agent: the drafts were filled from the rest of this one. */
+  const changeAgent = useCallback((change: (loaded: Agent) => Agent) => setAgent((a) => a && change(a)), []);
+
+  /** A fork enabled `subagent` on the stored agent: take it over, with the new revision, beside the unsaved drafts. */
+  const handleSubagentForked = useCallback(async (subagent: string) => {
+    if (!agent) return;
+    const { config } = await getAgentDetail(agent.slug);
+    changeAgent((a) => ({ ...a, config: configWithSubagent(a.config, config, subagent) }));
+    setDraftTools((t) => ({ ...t, subagents: [...new Set([...t.subagents, subagent])] }));
+  }, [agent, changeAgent]);
+
   const persistToolsConfig = useCallback(async (nextTools: AgentToolSelection): Promise<Agent> => {
     if (!agent) throw new Error("Agent not loaded");
     const nextConfig = { ...(agent.config ?? {}) } as Record<string, unknown>;
@@ -784,10 +800,10 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
       delete nextConfig.tools;
     }
     const updated = await updateAgent(agent.slug, { config: nextConfig });
-    setAgent(updated);
+    changeAgent((a) => ({ ...a, config: updated.config }));
     setDraftTools(extractToolsFromConfig(updated.config));
     return updated;
-  }, [agent]);
+  }, [agent, changeAgent]);
 
   const addCallableAgentSlug = useCallback((slugToAdd: string): AgentToolSelection => {
     const set = new Set(draftTools.callableAgents);
@@ -809,7 +825,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
   const handleAddDelegationGrant = useCallback(async (calleeSlug: string, identityMode: DelegationIdentityMode, requestReason?: string) => {
     if (!agent) return;
     try {
-      const grant = await createDelegationGrant(agent.slug, { calleeSlug, identityMode, requestReason });
+      const grant = await createDelegationGrant(agent, { calleeSlug, identityMode, requestReason }, allAgents.find((a) => a.slug === calleeSlug)?.id);
       upsertGrantState(grant);
       await persistToolsConfig(addCallableAgentSlug(calleeSlug));
       if (grant.status === "approved") {
@@ -831,7 +847,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
         description: err instanceof Error ? err.message : undefined,
       });
     }
-  }, [agent, addCallableAgentSlug, persistToolsConfig, upsertGrantState, showSnackbar]);
+  }, [agent, allAgents, addCallableAgentSlug, persistToolsConfig, upsertGrantState, showSnackbar]);
 
   const handleDeleteDelegationGrant = useCallback(async (grant: AgentDelegationGrant) => {
     if (!agent) return;
@@ -866,7 +882,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
   const handleCreateDelegationGrantForConfig = useCallback(async (calleeSlug: string) => {
     if (!agent) return;
     try {
-      const grant = await createDelegationGrant(agent.slug, { calleeSlug, identityMode: "user" });
+      const grant = await createDelegationGrant(agent, { calleeSlug, identityMode: "user" });
       upsertGrantState(grant);
       await persistToolsConfig(addCallableAgentSlug(calleeSlug));
       showSnackbar({ variant: "success", title: "Delegation grant fixed" });
@@ -1112,6 +1128,10 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
             availableModels={availableModels}
             prompt={prompt}
             onPromptChange={setPrompt}
+            onPromptRestored={({ systemPrompt, activePromptVersion }) => {
+              setPrompt(systemPrompt ?? "");
+              changeAgent((a) => ({ ...a, systemPrompt, activePromptVersion }));
+            }}
             draftTools={draftTools}
             onDraftToolsChange={setDraftTools}
             availableTools={availableTools}
@@ -1199,7 +1219,8 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
             permissions={permissions}
             activeTab={activeTab}
             onTabChange={setActiveTab}
-            onAgentUpdated={setAgent}
+            onAgentChange={changeAgent}
+            onSubagentForked={handleSubagentForked}
             scheduledJobs={scheduledJobs}
             onJobsChange={handleJobsChange}
             agentStats={agentStats}

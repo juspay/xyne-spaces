@@ -16,7 +16,7 @@ export interface SaveClawSubagent {
 export function useSaveClawSubagent(def: SubagentDef | undefined): SaveClawSubagent {
   const navigate = useNavigate();
   const { workspaceId } = useParams<{ workspaceId?: string }>();
-  const update = useUpdateClawSubagent(def?.name ?? '');
+  const update = useUpdateClawSubagent(def ?? { name: '' });
   const [saving, setSaving] = useState(false);
 
   const save = async (

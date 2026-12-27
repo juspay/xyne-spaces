@@ -22,6 +22,7 @@ import {
   removedFileTexts,
   intakeFor,
   withSealedTexts,
+  textSlot,
   textEditSignature,
   textOpenSignature,
   textSignature,
@@ -244,13 +245,14 @@ describe("agent texts", () => {
     expect(Buffer.from(signed.split(".")[1]!, "base64url").toString()).not.toContain(canary);
     expect(await payload(await textSignature({ org: undefined, kind: "skill-body", slot: "skills/s1/body", box: box.sealed, activate: false }))).not.toHaveProperty("base");
     const files = [{ relativePath: "a.md", textId: "t_a", skillId: "s1" }, { relativePath: "b.md", textId: "t_b", skillId: "s1" }, { relativePath: "c.md", skillId: "s1" }];
-    expect(await removedFileTexts(files, [{ relativePath: "./a.md" }])).toEqual([{ id: "t_b", kind: "skill-file", slot: `skills/s1/files/${(await sha256Hex("b.md")).slice(0, 32)}` }]);
+    expect(await removedFileTexts("s1", files, [{ relativePath: "./a.md" }])).toEqual([{ id: "t_b", kind: "skill-file", slot: `skills/s1/files/${(await sha256Hex("b.md")).slice(0, 32)}` }]);
+    for (const other of ["s2", undefined]) await expect(removedFileTexts("s1", [...files, { relativePath: "a.md", textId: "t_x", skillId: other }], [])).rejects.toThrow(/another skill/);
   });
 
   it.each([
     ["text-open", () => textOpenSignature("o1", "k1.pt", ["t_a", "t_b@2"]), async () => ({ org: "o1", transitKey: "k1.pt", texts: await sha256Hex("t_a\nt_b@2") })],
-    ["text-activate", () => textActivateSignature("o1", "t_a", 4, "activate"), async () => ({ org: "o1", id: "t_a", version: 4, action: "activate" })],
-    ["text-activate", () => textActivateSignature("o1", "t_a", 5, "reject"), async () => ({ id: "t_a", version: 5, action: "reject" })],
+    ["text-activate", () => textActivateSignature("o1", { id: "t_a", kind: "agent-prompt", slot: "agents/a1/prompt" }, 4, "activate"), async () => ({ org: "o1", id: "t_a", kind: "agent-prompt", slot: "agents/a1/prompt", version: 4, action: "activate" })],
+    ["text-activate", () => textActivateSignature("o1", { id: "t_a", kind: "skill-body", slot: "skills/s1/body" }, 5, "reject"), async () => ({ id: "t_a", kind: "skill-body", slot: "skills/s1/body", version: 5, action: "reject" })],
     ["text-copy", () => textCopySignature("o1", "t_a@2", "agents/cm2/prompt"), async () => ({ org: "o1", from: "t_a@2", toSlot: "agents/cm2/prompt" })],
     [
       "text-delete",
@@ -279,6 +281,19 @@ describe("agent texts", () => {
     expect((await payload(await textEditSignature("o1", "t_a", 3, [{ oldText: canary, newText: "y" }])))["edits"]).not.toBe((await payload(e1))["edits"]);
   });
 
+  // The slots of claw-auth's textTarget (its data-plane.test.ts lists the same).
+  it("names each row's slot as claw-auth does", async () => {
+    expect([
+      textSlot.agentPrompt("a1"), textSlot.agentSetting("a1", "planModePrompt"), textSlot.subagentPrompt("d1"), textSlot.subagentSamples("d1"), textSlot.skillBody("s1"),
+      await textSlot.skillFile("s1", "./docs/a.md"), textSlot.sharedMemoryFile("helper", "n.md"), textSlot.project("p1"), textSlot.loop("l1", "judge"),
+      textSlot.scheduledJob("j1", "label"), textSlot.requestNote("r1"), textSlot.connectorNote("c1"), textSlot.delegationReason("a1", "a2"),
+    ]).toEqual([
+      "agents/a1/prompt", "agents/a1/setting/planModePrompt", "subagent_definitions/d1/prompt", "subagent_definitions/d1/samples", "skills/s1/body",
+      `skills/s1/files/${(await sha256Hex("docs/a.md")).slice(0, 32)}`, "agent_memory_files/helper/-/n.md", "chat_projects/p1", "loop_command_definitions/l1/judge",
+      "scheduled_jobs/j1/label", "agent_requests/r1/note", "custom_connectors/c1/note", "agent_delegation_grants/a1/a2/reason",
+    ]);
+  });
+
   it("checks every text of a save before it seals the first", async () => {
     const seal = vi.fn(async (_kind: string, _target: object, text: string) => ({ sealed: text }));
     const fields = { designMd: ["design-system", {}], tokensCss: ["design-tokens", {}], reason: ["delegation-reason", {}] } as Parameters<typeof withSealedTexts>[1];
@@ -289,6 +304,8 @@ describe("agent texts", () => {
     await expect(withSealedTexts({ designMd: "# Acme", tokensCss: `${marker} more` }, fields, seal)).rejects.toThrow(/Approve this browser first/);
     expect(seal).not.toHaveBeenCalled();
     expect(await withSealedTexts({ designMd: "# Acme" }, fields, seal)).toEqual({ designMd: { sealed: "# Acme" } });
+    await withSealedTexts({ reason: "Why" }, { reason: ["delegation-reason", { calleeSlug: "b" }, textSlot.delegationReason("a1", "a2")] }, seal);
+    expect(seal).toHaveBeenLastCalledWith("delegation-reason", { calleeSlug: "b" }, "Why", "agent_delegation_grants/a1/a2/reason");
   });
 
   it("seals only for the text it asked for", () => {
@@ -300,7 +317,7 @@ describe("agent texts", () => {
   it("refuses to sign without an approved device", async () => {
     const kept = held.value;
     held.value = undefined;
-    await expect(textActivateSignature("o1", "t_a", 1, "activate")).rejects.toMatchObject({ status: 403, reason: "device-not-approved" });
+    await expect(textActivateSignature("o1", { id: "t_a", kind: "agent-prompt", slot: "agents/a1/prompt" }, 1, "activate")).rejects.toMatchObject({ status: 403, reason: "device-not-approved" });
     held.value = kept;
   });
 });

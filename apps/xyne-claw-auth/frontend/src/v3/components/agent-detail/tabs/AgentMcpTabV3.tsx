@@ -17,6 +17,8 @@ interface Props {
   agentSlug: string;
   userId: string;
   canEdit: boolean;
+  /** After a fork enabled the new subagent on the agent. */
+  onSubagentForked: (subagent: string) => Promise<void>;
 }
 
 // Slug constraint, mirrored on the backend (SLUG_RE in routes/agents.ts).
@@ -71,7 +73,7 @@ interface InstanceHealth {
  * POST is paste-once (no read-back). Delete tears down a single instance;
  * other instances on the same server type are unaffected.
  */
-export function AgentMcpTabV3({ agentSlug, userId, canEdit }: Props) {
+export function AgentMcpTabV3({ agentSlug, userId, canEdit, onSubagentForked }: Props) {
   const [servers, setServers] = useState<McpServer[]>([]);
   const [credentialFields, setCredentialFields] = useState<Record<string, CredentialField[]>>({});
   const [connections, setConnections] = useState<AgentMcpConnectionMeta[]>([]);
@@ -298,12 +300,14 @@ export function AgentMcpTabV3({ agentSlug, userId, canEdit }: Props) {
     }
     setForkModal((m) => (m ? { ...m, submitting: true, error: null } : m));
     try {
-      await forkSubagentForInstance(agentSlug, userId, {
+      const { subagent } = await forkSubagentForInstance(agentSlug, userId, {
         sourceName,
         newName: newName.trim(),
         mcpInstanceMap: { [instance.mcpServerType]: instance.slug },
         enableOnAgent,
       });
+      // Without it the page keeps its older revision, and its next save says so.
+      if (enableOnAgent) await onSubagentForked(subagent.name).catch(() => undefined);
       await reload();
       closeForkModal();
     } catch (err) {

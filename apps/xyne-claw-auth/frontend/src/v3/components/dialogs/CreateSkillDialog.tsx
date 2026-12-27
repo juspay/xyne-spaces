@@ -76,7 +76,7 @@ export function CreateSkillDialog({ open, onOpenChange, onCreated }: Props) {
   }
 
   async function createOne(b: { slug: string; name?: string; description?: string; content: string; files: PendingSkillFile[] }) {
-    await createSkill({
+    const created = await createSkill({
       slug: b.slug,
       name: b.name || undefined,
       description: b.description || undefined,
@@ -84,9 +84,9 @@ export function CreateSkillDialog({ open, onOpenChange, onCreated }: Props) {
       source: "user-created",
     });
     if (b.files.length > 0) {
-      await replaceSkillFiles(b.slug, b.files.map(({ relativePath, content: c, contentType }) => ({
+      await replaceSkillFiles(created, b.files.map(({ relativePath, content: c, contentType }) => ({
         relativePath, content: c, ...(contentType ? { contentType } : {}),
-      })));
+      })), []);
     }
   }
 

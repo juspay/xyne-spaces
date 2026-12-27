@@ -6,7 +6,7 @@ import { computeLineDiff, lineDiffStats } from '@/utils/lineDiff';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { useClawPromptVersions } from '@/hooks/useClawPromptVersions';
 import { clawErrorText } from '@/services/claw/clawRequest';
-import type { PromptVersion } from '@/services/claw/clawAuthAgentTypes';
+import type { Agent, PromptVersion } from '@/services/claw/clawAuthAgentTypes';
 import { ScrollFadeBox } from '../../../shared/primitives/ProseBox';
 import {
   DetailCard,
@@ -56,16 +56,16 @@ function VersionSelect({
 }
 
 export function AgentPromptVersions({
-  agentSlug,
+  agent,
   canRestore,
   onRestored,
 }: {
-  agentSlug: string;
+  agent: Pick<Agent, 'id' | 'slug'>;
   canRestore: boolean;
-  onRestored: (systemPrompt: string) => void;
+  onRestored: (restored: Agent) => void;
 }): ReactElement {
   const [open, setOpen] = useState(false);
-  const { data, isLoading, isError, refetch, activate } = useClawPromptVersions(agentSlug, {
+  const { data, isLoading, isError, refetch, activate } = useClawPromptVersions(agent, {
     enabled: open,
   });
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -95,7 +95,7 @@ export function AgentPromptVersions({
   const restore = async (version: number): Promise<void> => {
     try {
       const updated = await activate.mutateAsync(version);
-      onRestored(updated.systemPrompt ?? '');
+      onRestored(updated);
       toast.success(`Restored v${version}`);
     } catch (error) {
       toast.error(clawErrorText(error, 'Could not restore that version'));

@@ -1100,6 +1100,26 @@ export async function sealText(intake: TextIntake, text: string): Promise<{ keyI
   return { keyId: intake.keyId, epk: b64url(epk), sealed: b64url(sealed) };
 }
 
+/**
+ * The slot of a text whose row the page knows (textTarget in claw-auth, texts.rs). A page that edits a
+ * row it shows gives the slot itself, so the text goes to that row and no other.
+ */
+export const textSlot = {
+  agentPrompt: (agentId: string) => `agents/${agentId}/prompt`,
+  agentSetting: (agentId: string, key: string) => `agents/${agentId}/setting/${key}`,
+  subagentPrompt: (id: string) => `subagent_definitions/${id}/prompt`,
+  subagentSamples: (id: string) => `subagent_definitions/${id}/samples`,
+  skillBody: (skillId: string) => `skills/${skillId}/body`,
+  skillFile: async (skillId: string, path: string) => `skills/${skillId}/files/${(await sha256Hex(storedPath(path))).slice(0, 32)}`,
+  sharedMemoryFile: (agentSlug: string, name: string) => `agent_memory_files/${agentSlug}/-/${name}`,
+  project: (projectId: string) => `chat_projects/${projectId}`,
+  loop: (commandId: string, part: "instruction" | "judge") => `loop_command_definitions/${commandId}/${part}`,
+  scheduledJob: (jobId: string, part: "task" | "context" | "label") => `scheduled_jobs/${jobId}/${part}`,
+  requestNote: (requestId: string) => `agent_requests/${requestId}/note`,
+  connectorNote: (serverId: string) => `custom_connectors/${serverId}/note`,
+  delegationReason: (callerAgentId: string, calleeAgentId: string) => `agent_delegation_grants/${callerAgentId}/${calleeAgentId}/reason`,
+};
+
 /** The longest text the data plane keeps, in UTF-16 units (its MAX_UNITS): by kind, or by an agent setting's key. */
 const MAX_CHARS: Record<string, number> = {
   "delegation-reason": 1_000,
@@ -1143,6 +1163,9 @@ export function aimAtRow(intake: TextIntake, row: NewTextRow): TextIntake {
   return { ...intake, rowId: to, slot: aim(intake.slot), owner: { ...intake.owner, ...(intake.owner.agent ? { agent: aim(intake.owner.agent) } : {}) } };
 }
 
+/** A payload's text fields: each one's kind and target, and its slot where the page knows the row. */
+export type TextFields<P> = Partial<Record<keyof P, [kind: string, target: Record<string, unknown>, slot?: string | undefined]>>;
+
 /** Kinds whose routes keep a field that sends back the marker the row holds; other routes keep a field left out. */
 const MARKER_SENT_BACK = new Set(["agent-setting", "subagent-prompt", "subagent-samples", "skill-file", "loop-instruction", "loop-judge"]);
 
@@ -1153,17 +1176,17 @@ const MARKER_SENT_BACK = new Set(["agent-setting", "subagent-prompt", "subagent-
  */
 export async function withSealedTexts<P extends object>(
   payload: P,
-  fields: Partial<Record<keyof P, [kind: string, target: Record<string, unknown>]>>,
-  seal: (kind: string, target: Record<string, unknown>, text: string) => Promise<unknown>,
+  fields: TextFields<P>,
+  seal: (kind: string, target: Record<string, unknown>, text: string, slot: string | undefined) => Promise<unknown>,
 ): Promise<P> {
   const out = { ...payload } as Record<string, unknown>;
-  const named = Object.entries(fields) as Array<[string, [string, Record<string, unknown>]]>;
+  const named = Object.entries(fields) as Array<[string, [string, Record<string, unknown>, (string | undefined)?]]>;
   for (const [field, [kind, target]] of named) assertSealable(kind, out[field], target["settingKey"] as string | undefined);
-  for (const [field, [kind, target]] of named) {
+  for (const [field, [kind, target, slot]] of named) {
     const text = out[field];
     if (isTextMarker(text)) {
       if (!MARKER_SENT_BACK.has(kind)) delete out[field];
-    } else if (typeof text === "string" && text) out[field] = await seal(kind, target, text);
+    } else if (typeof text === "string" && text) out[field] = await seal(kind, target, text, slot);
   }
   return out as unknown as P;
 }
@@ -1200,9 +1223,9 @@ export async function textOpenSignature(org: string | undefined, transitKey: str
   return deviceSignature({ op: "text-open", ...forOrg(org), transitKey, texts: await sha256Hex(ids.join("\n")) });
 }
 
-/** Making a saved or proposed version active (a rollback, an approved proposal), or rejecting a proposal. */
-export async function textActivateSignature(org: string | undefined, id: string, version: number, action: "activate" | "reject"): Promise<string> {
-  return deviceSignature({ op: "text-activate", ...forOrg(org), id, version, action });
+/** Making a saved or proposed version of `text` active (a rollback, an approved proposal), or rejecting a proposal. */
+export async function textActivateSignature(org: string | undefined, text: { id: string; kind: string; slot: string }, version: number, action: "activate" | "reject"): Promise<string> {
+  return deviceSignature({ op: "text-activate", ...forOrg(org), id: text.id, kind: text.kind, slot: text.slot, version, action });
 }
 
 /** Copying text `from` (`t_…` or `t_…@n`) into the text of slot `toSlot`. */
@@ -1218,15 +1241,18 @@ export type NamedText = { id: string; kind: string; slot: string; version?: numb
 /** The texts a save deletes, with its editor's signature over exactly these. */
 export type SignedTextDelete = { texts: NamedText[]; deviceSignature: string };
 
-/** The texts of the files of a skill (as its file list names them) that an upload of `files` removes. */
+/** The texts of the files of skill `skillId`, as the list `current` names them, that an upload of `files` removes. */
 export async function removedFileTexts(
+  skillId: string,
   current: ReadonlyArray<{ relativePath: string; textId?: string | undefined; skillId?: string | undefined }>,
   files: ReadonlyArray<{ relativePath: string }>,
 ): Promise<NamedText[]> {
   const kept = new Set(files.map((f) => storedPath(f.relativePath)));
   const out: NamedText[] = [];
-  for (const { relativePath, textId, skillId } of current) {
-    if (textId && skillId && !kept.has(relativePath)) out.push({ id: textId, kind: "skill-file", slot: `skills/${skillId}/files/${(await sha256Hex(relativePath)).slice(0, 32)}` });
+  for (const { relativePath, textId, skillId: of } of current) {
+    if (!textId) continue;
+    if (of !== skillId) throw new Error("Claw answered for another skill's files. Reload the page and try again.");
+    if (!kept.has(relativePath)) out.push({ id: textId, kind: "skill-file", slot: await textSlot.skillFile(skillId, relativePath) });
   }
   return out;
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { diffLines as jsDiffLines, type Change } from "diff";
 import { getPromptVersions, activatePromptVersion, type PromptVersion } from "../lib/api";
+import type { Agent } from "../lib/types";
 
 /**
  * Prompt version history + rollback + diff. Shared by V1 (AgentConfigEditor)
@@ -8,8 +9,8 @@ import { getPromptVersions, activatePromptVersion, type PromptVersion } from "..
  * newest-first; lets an owner/admin view a version's full text, compare any
  * two versions as a line diff, and roll back to one.
  *
- * `onActivated` is called after a successful rollback with the restored prompt
- * text, so the parent can both update its editor field and re-pull the agent.
+ * `onActivated` is called after a successful rollback with the agent, whose prompt
+ * is the restored one, so the parent can update its editor field and what it loaded.
  */
 
 type DiffRow = { type: "eq" | "add" | "del"; text: string };
@@ -33,15 +34,17 @@ function computeDiff(aText: string, bText: string): DiffRow[] {
 }
 
 export function PromptVersionHistory({
+  agentId,
   agentSlug,
   activeVersion,
   onActivated,
   readOnly = false,
 }: {
+  agentId: string;
   agentSlug: string;
   /** Active version number from the agent; used to highlight + bump the refresh. */
   activeVersion?: number | null;
-  onActivated?: (restoredSystemPrompt: string) => void;
+  onActivated?: (restored: Agent) => void;
   readOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -85,9 +88,9 @@ export function PromptVersionHistory({
     setActivating(version);
     setError(null);
     try {
-      const updated = await activatePromptVersion(agentSlug, version);
+      const updated = await activatePromptVersion({ id: agentId, slug: agentSlug }, version);
       await load();
-      onActivated?.(updated.systemPrompt ?? "");
+      onActivated?.(updated);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to activate");
     } finally {

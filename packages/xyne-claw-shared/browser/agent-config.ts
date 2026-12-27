@@ -6,7 +6,7 @@
  */
 import { configRevision, configTexts, withEntryIds } from "../src/agent-config-texts";
 import { hasAnyMarker, isTextMarker, parseTextMarker } from "../src/text-refs";
-import { assertSealable, type NamedText, type SignedTextDelete } from "./device";
+import { assertSealable, canonicalJson, textSlot, type NamedText, type SignedTextDelete } from "./device";
 
 type Json = Record<string, unknown>;
 
@@ -21,8 +21,11 @@ export interface ConfigSealing {
   signDelete: (texts: NamedText[]) => Promise<SignedTextDelete>;
 }
 
-/** Each agent's config as it came, its markers unopened, by slug and revision. The first one counts. */
-const loaded = new Map<string, { id: string; config: Json }>();
+/**
+ * Each agent's config as it came, its markers unopened, by slug and revision. The first one counts; a
+ * later one of the same revision with another id or other markers is a conflict, and nothing is signed for it.
+ */
+const loaded = new Map<string, { id: string; config: Json; conflict?: boolean }>();
 const loadedKey = (slug: string, revision: string | undefined) => `${slug}\n${revision ?? ""}`;
 
 /** Keep the configs of the agents in `value`, a reply of claw-auth's before its texts are opened. */
@@ -33,14 +36,23 @@ export function rememberConfigs(value: unknown): void {
   if (data) rememberConfigs(data);
   if (typeof id !== "string" || typeof slug !== "string" || typeof config !== "object") return;
   const key = loadedKey(slug, configRevision(config));
-  if (!loaded.has(key)) loaded.set(key, { id, config: structuredClone((config ?? {}) as Json) });
+  const known = loaded.get(key);
+  if (!known) loaded.set(key, { id, config: structuredClone((config ?? {}) as Json) });
+  else if (known.id !== id || markers(known.config).sort().join() !== markers(config).sort().join()) known.conflict = true;
+}
+
+/** Every stored text a config names, by where it stands. The rest of it may change without a new revision (the routing card). */
+function markers(value: unknown, at = ""): string[] {
+  if (isTextMarker(value)) return [`${at}=${value}`];
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value).flatMap(([key, v]) => markers(v, `${at}/${key}`));
 }
 
 /** `next`, a page's config of agent `slug`, as a save sends it. `stored` is the config claw-auth has now: a page made on another one is refused. */
 export async function sealAgentConfig(slug: string, next: Json, stored: unknown, io: ConfigSealing): Promise<{ config: Json; textDelete?: SignedTextDelete }> {
   const agent = loaded.get(loadedKey(slug, configRevision(next)));
-  if (!agent || configRevision(stored) !== configRevision(next)) throw new Error(CONFIG_CHANGED);
-  const slot = (key: string) => `agents/${agent.id}/setting/${key}`;
+  if (!agent || agent.conflict || configRevision(stored) !== configRevision(next)) throw new Error(CONFIG_CHANGED);
+  const slot = (key: string) => textSlot.agentSetting(agent.id, key);
   const config = structuredClone(withEntryIds(next, () => crypto.randomUUID()));
   const texts = configTexts(config);
   for (const { key, holder, field } of texts) assertSealable("agent-setting", holder[field], key);
@@ -64,6 +76,50 @@ export async function sealAgentConfig(slug: string, next: Json, stored: unknown,
     if (version !== undefined) removed.push({ id, kind: "agent-setting", slot: slot(key), version });
   }
   return { config, ...(removed.length > 0 ? { textDelete: await io.signDelete(removed) } : {}) };
+}
+
+/** An agent's prompt as a page loaded it, or as claw-auth has it now. */
+export type AgentPrompt = { id: string; systemPrompt?: string | null | undefined; activePromptVersion?: number | null | undefined };
+
+/**
+ * A save's body with its prompt and config sealed. The prompt goes only when it differs from the one
+ * the page `loaded`, and only while that version is still the active one. Whether the save stands is
+ * checked for both before either is sealed.
+ */
+export async function sealAgentSave<P extends { config?: Json | undefined; systemPrompt?: string | undefined }>(
+  slug: string,
+  payload: P,
+  loaded: AgentPrompt | undefined,
+  read: () => Promise<AgentPrompt & { config: unknown }>,
+  io: ConfigSealing & { sealPrompt: (text: string, slot: string) => Promise<unknown> },
+): Promise<Omit<P, "config" | "systemPrompt"> & { config?: Json; systemPrompt?: unknown; textDelete?: SignedTextDelete }> {
+  const { config, systemPrompt: text, ...rest } = payload;
+  const prompt = text !== undefined && text.trim() !== loaded?.systemPrompt?.trim() ? text : undefined;
+  if (!config && prompt === undefined) return rest;
+  const stored = await read();
+  if (prompt !== undefined) {
+    if (!loaded || stored.id !== loaded.id || (stored.activePromptVersion ?? null) !== (loaded.activePromptVersion ?? null)) throw new Error(CONFIG_CHANGED);
+    assertSealable("agent-prompt", prompt);
+  }
+  const sealed = config ? await sealAgentConfig(slug, config, stored.config, io) : {};
+  return { ...rest, ...sealed, ...(prompt !== undefined ? { systemPrompt: prompt && (await io.sealPrompt(prompt, textSlot.agentPrompt(loaded!.id))) } : {}) };
+}
+
+/** What a page goes on from after its save: the agent as `saved`, but the prompt it `loaded` when the saved one isn't the page's `draft`. */
+export function loadedAfterSave<A extends AgentPrompt>(saved: A, loaded: AgentPrompt, draft: string): A {
+  if (saved.systemPrompt?.trim() === draft.trim()) return saved;
+  return { ...saved, systemPrompt: loaded.systemPrompt, activePromptVersion: loaded.activePromptVersion };
+}
+
+/**
+ * The config a page goes on from after a server's edit enabled `subagent` on the agent: the one claw-auth
+ * has `now`, revision included, when that is all that changed since `loaded`; else `loaded`, so the next save is refused.
+ */
+export function configWithSubagent(loaded: Json, now: Json, subagent: string): Json {
+  const tools = (loaded["tools"] ?? {}) as { subagents?: string[] };
+  const expected = { ...loaded, tools: { ...tools, subagents: [...new Set([...(tools.subagents ?? []), subagent])] } };
+  const settings = (config: Json) => canonicalJson({ ...config, revision: null, proactivity: { ...(config["proactivity"] as Json | undefined), generated: null } });
+  return settings(expected) === settings(now) ? now : loaded;
 }
 
 function withoutTexts(config: Json): Json {

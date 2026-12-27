@@ -133,11 +133,7 @@ export function AgentPersonaTabV2({
       </div>
 
       {canManageCredentials && (
-        <AgentPromptVersions
-          agentSlug={agent.slug}
-          canRestore={canEdit}
-          onRestored={restored => draft.setSystemPrompt(restored)}
-        />
+        <AgentPromptVersions agent={agent} canRestore={canEdit} onRestored={draft.restorePrompt} />
       )}
 
       <ModelCard agent={agent} canEdit={canEdit} />

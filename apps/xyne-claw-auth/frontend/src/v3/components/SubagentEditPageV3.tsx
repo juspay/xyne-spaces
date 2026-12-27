@@ -244,7 +244,7 @@ export function SubagentEditPageV3({
     try {
       const direct = normalizeToolsInput(draftDirectTools);
       const custom = normalizeToolsInput(draftCustomTools);
-      const updated = await updateSubagent(subagent.name, {
+      const updated = await updateSubagent(subagent, {
         name: subagent.name,
         description: draftDescription.trim(),
         systemPrompt: draftSystemPrompt.trim(),

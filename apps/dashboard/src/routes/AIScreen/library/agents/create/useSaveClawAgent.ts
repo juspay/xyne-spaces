@@ -6,6 +6,7 @@ import { clawAgentDetailKey } from '@/hooks/useClawAgentDetail';
 import { updateClawAgent } from '@/services/claw/clawAuthAgentsService';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
+import { loadedAfterSave } from '../../../../../../../../packages/xyne-claw-shared/browser/agent-config';
 import type { WizardState } from '../../../../ClawAgentsScreen/create/wizardState';
 
 const TOAST_ID = 'agent-save';
@@ -31,8 +32,9 @@ export function useSaveClawAgent(
     if (!agent || saving) return;
     setSaving(true);
     try {
+      const loaded = filledFrom.current ?? agent;
       const config: Record<string, unknown> = {
-        ...(filledFrom.current?.config ?? {}),
+        ...loaded.config,
         tools: {
           subagents: state.tools.subagents,
           direct: state.tools.direct,
@@ -44,18 +46,22 @@ export function useSaveClawAgent(
       if (state.researchAgentRepositoryId)
         config['repository_id'] = state.researchAgentRepositoryId;
 
-      const updated = await updateClawAgent(agent.slug, {
-        name: state.name.trim(),
-        description: state.description.trim(),
-        systemPrompt: state.systemPrompt.trim(),
-        color: state.color,
-        kbScope: state.selectedKbScope,
-        ...(state.selectedKbScope === 'USER' ? {} : { knowledgeBase: state.selectedKbResources }),
-        config,
-        skills: state.selectedSkillIds,
-      });
+      const updated = await updateClawAgent(
+        agent.slug,
+        {
+          name: state.name.trim(),
+          description: state.description.trim(),
+          systemPrompt: state.systemPrompt.trim(),
+          color: state.color,
+          kbScope: state.selectedKbScope,
+          ...(state.selectedKbScope === 'USER' ? {} : { knowledgeBase: state.selectedKbResources }),
+          config,
+          skills: state.selectedSkillIds,
+        },
+        loaded,
+      );
 
-      filledFrom.current = updated;
+      filledFrom.current = loadedAfterSave(updated, loaded, state.systemPrompt);
       queryClient.setQueryData(clawAgentDetailKey(agent.slug), updated);
       void queryClient.invalidateQueries({ queryKey: ['claw-auth-agents'] });
       if (!options?.quiet) toast.success('Changes saved', { id: TOAST_ID });

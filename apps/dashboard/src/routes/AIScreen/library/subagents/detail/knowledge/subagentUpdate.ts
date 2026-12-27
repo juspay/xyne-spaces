@@ -28,7 +28,7 @@ export interface SaveSubagent {
 }
 
 export function useSaveSubagent(def: SubagentDef): SaveSubagent {
-  const update = useUpdateClawSubagent(def.name);
+  const update = useUpdateClawSubagent(def);
 
   const save = async (patch: Partial<SubagentInputBody>, message: string): Promise<void> => {
     try {

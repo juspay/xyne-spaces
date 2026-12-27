@@ -1,3 +1,4 @@
+import { textSlot } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { withSealedClawTexts } from './clawDevice';
 import { clawRequest, openClawRuns } from './clawRequest';
 
@@ -80,9 +81,13 @@ export async function updateScheduledJob(
       method: 'PATCH',
       body: JSON.stringify(
         await withSealedClawTexts(patch, {
-          task: ['schedule-task', { scheduledJobId: id }],
-          context: ['schedule-context', { scheduledJobId: id }],
-          label: ['schedule-label', { scheduledJobId: id }],
+          task: ['schedule-task', { scheduledJobId: id }, textSlot.scheduledJob(id, 'task')],
+          context: [
+            'schedule-context',
+            { scheduledJobId: id },
+            textSlot.scheduledJob(id, 'context'),
+          ],
+          label: ['schedule-label', { scheduledJobId: id }, textSlot.scheduledJob(id, 'label')],
         }),
       ),
     },

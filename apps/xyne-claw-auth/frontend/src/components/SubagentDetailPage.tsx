@@ -161,7 +161,7 @@ export function SubagentDetailPage({ userId, isAgentAdmin, mode }: Props) {
         const created = await createSubagent(body);
         navigate(`/subagents/${encodeURIComponent(created.name)}`, { replace: true });
       } else {
-        await updateSubagent(routeName, body);
+        await updateSubagent({ id: row?.id, name: routeName }, body);
         await reload();
       }
     } catch (err) {

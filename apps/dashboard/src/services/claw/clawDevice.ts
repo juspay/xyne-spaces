@@ -42,6 +42,7 @@ import {
   type DeviceList,
   type ToolCall,
   withSealedTexts,
+  type TextFields,
 } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { askClaw } from '../../../../../packages/xyne-claw-shared/browser/transit';
 import type { JobOnCard } from '../../../../../packages/xyne-claw-shared/src/flow/job-approval';
@@ -448,7 +449,7 @@ export async function sealClawText(
   kind: string,
   target: Record<string, unknown>,
   text: string,
-  { newRow, slot }: { newRow?: NewTextRow | undefined; slot?: string } = {},
+  { newRow, slot }: { newRow?: NewTextRow | undefined; slot?: string | undefined } = {},
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<SealedClawText> {
   const named = await clawApiRequest<TextIntake>('/texts/intake', {
@@ -475,32 +476,36 @@ export async function sealClawText(
 /** `payload` with each named text field sealed (sealClawText) for its kind and target, for `newRow` on a create; the rest as they are. */
 export function withSealedClawTexts<P extends object>(
   payload: P,
-  fields: Partial<Record<keyof P, [kind: string, target: Record<string, unknown>]>>,
+  fields: TextFields<P>,
   newRow?: NewTextRow,
 ): Promise<P> {
-  return withSealedTexts(payload, fields, (kind, target, text) =>
-    sealClawText(kind, target, text, { newRow }),
+  return withSealedTexts(payload, fields, (kind, target, text, slot) =>
+    sealClawText(kind, target, text, { newRow, slot }),
   );
 }
 
 /** A create's body with its texts sealed for the new row, and the row id the intake named. */
 export async function sealedClawCreate<P extends object>(
   payload: P,
-  fields: Partial<Record<keyof P, [kind: string, target: Record<string, unknown>]>>,
+  fields: TextFields<P>,
 ): Promise<P & { id?: string }> {
   const row: NewTextRow = {};
   const body = await withSealedClawTexts(payload, fields, row);
   return { ...body, ...(row.id ? { id: row.id } : {}) };
 }
 
-/** The device signature that makes version `key` (`t_…@n`) of a text active, or rejects it (a skill proposal). */
+/** The device signature that makes version `key` (`t_…@n`) of the text of `kind` in `slot` active, or rejects it (a skill proposal). */
 export function clawTextActivateSignature(
   key: string,
+  { kind, slot }: { kind: string; slot: string },
   action: 'activate' | 'reject',
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
   const [id = '', version] = key.split('@');
-  return signForClawOrg(org => textActivateSignature(org, id, Number(version), action), user);
+  return signForClawOrg(
+    org => textActivateSignature(org, { id, kind, slot }, Number(version), action),
+    user,
+  );
 }
 
 /** Stored texts with the device signature that deletes them (a skill's removed files). */
