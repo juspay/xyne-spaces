@@ -662,6 +662,16 @@ export const agentRunRepository = {
     });
   },
 
+  /** Whether two sessions are attempts of one run: same person, chat, agent and first attempt. */
+  isSameRun: async (a: string, b: string): Promise<boolean> => {
+    const rows = await prisma.agentRun.findMany({
+      where: { sessionId: { in: [a, b] } },
+      select: { sessionId: true, rootSessionId: true, userId: true, conversationId: true, agentSlug: true, orgId: true },
+    });
+    const [x, y] = rows.map((r) => JSON.stringify([r.rootSessionId ?? r.sessionId, r.userId, r.conversationId, r.agentSlug, r.orgId]));
+    return rows.length === 2 && x === y;
+  },
+
   /** Did `userId` start their run `sessionId` with a message of their own? False for a run whose row doesn't say so. */
   startedByPerson: async (sessionId: string, userId: string): Promise<boolean> => {
     const run = await prisma.agentRun.findFirst({ where: { sessionId, userId }, select: { metadata: true } });

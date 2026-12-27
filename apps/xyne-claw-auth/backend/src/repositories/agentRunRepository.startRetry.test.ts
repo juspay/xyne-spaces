@@ -13,6 +13,7 @@ vi.mock("../db.js", () => ({
     agent: { findUnique: vi.fn(async () => null) },
     agentRun: {
       findUnique: vi.fn(async ({ where }: { where: { sessionId: string } }) => db.rows.find((r) => r["sessionId"] === where.sessionId) ?? null),
+      findMany: vi.fn(async ({ where }: { where: { sessionId: { in: string[] } } }) => db.rows.filter((r) => where.sessionId.in.includes(r["sessionId"] as string))),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => (db.rows.push(data), data)),
     },
   },
@@ -64,5 +65,19 @@ describe("agentRunRepository.startRetry", () => {
   it("writes nothing for a run with no row", async () => {
     expect(await agentRunRepository.startRetry("sess-none", "sess-retry-1", "c")).toBeNull();
     expect(db.rows).toHaveLength(1);
+  });
+});
+
+describe("agentRunRepository.isSameRun", () => {
+  it("holds for the attempts of one run", async () => {
+    await agentRunRepository.startRetry("sess-root", "sess-retry-1", root.conversationId);
+    await agentRunRepository.startRetry("sess-retry-1", "sess-retry-2", root.conversationId);
+    expect(await agentRunRepository.isSameRun("sess-retry-2", "sess-root")).toBe(true);
+    expect(await agentRunRepository.isSameRun("sess-retry-2", "unknown")).toBe(false);
+  });
+
+  it.each([{ userId: "user-b" }, { conversationId: "other" }, { agentSlug: "other" }, { orgId: "org-2" }, { rootSessionId: "s-other" }])("does not hold for %o", async (other) => {
+    db.rows.push({ ...root, sessionId: "s-other", ...other });
+    expect(await agentRunRepository.isSameRun("s-other", "sess-root")).toBe(false);
   });
 });

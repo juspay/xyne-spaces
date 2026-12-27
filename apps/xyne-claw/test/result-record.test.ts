@@ -20,7 +20,8 @@ vi.mock("../src/custom-tools.js", async (original) => {
 
 const { SERVER } = await import("../src/config.js");
 const { executeRunFromPayload } = await import("../src/run-execution.js");
-const { ANSWER_NOT_KEPT, ANSWER_NOT_SEALED, recordedAnswer } = await import("../src/result-record.js");
+const { ANSWER_NOT_KEPT, FILES_ONLY_ANSWER } = await import("xyne-claw-shared/text-refs");
+const { ANSWER_NOT_SEALED, recordedAnswer } = await import("../src/result-record.js");
 
 const reply = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status });
 const ref = (n: number) => `⟦ref:r_${String(n).padStart(24, "0")}⟧`;
@@ -72,11 +73,6 @@ beforeEach(() => {
 describe("the record of a finished run", () => {
   it.each([
     ["an agent with an output format", asMarkdown],
-    ["the attachment summary", () => {
-      m.summary = READABLE;
-      m.runTask.mockResolvedValue(done());
-      return {};
-    }],
     ["the twin's message", () => {
       m.runTask.mockResolvedValue(done({ twinDelivery: { action: "reply", message: READABLE } as unknown as NonNullable<RunResult["twinDelivery"]> }));
       return { agentSlug: "digital-twin", eventType: "USER_MENTIONED" };
@@ -87,6 +83,17 @@ describe("the record of a finished run", () => {
     expect(record()).not.toContain("42 invoices");
     expect(JSON.parse(record())).toMatchObject({ idempotencyKey: "root-1", sessionId: "s1", status: "completed", toolsUsed: ["send-mail"], completedAt: expect.any(String) });
     expect(opened(JSON.parse(record()).result)).toBe(READABLE);
+  });
+
+  it("and the callback hold markers for the attachment summary; the files go out without it when it can't be sealed", async () => {
+    m.summary = READABLE;
+    m.runTask.mockResolvedValue(done());
+    const [sent] = await deliver();
+    expect(JSON.stringify(m.callbackFetch.mock.calls)).not.toContain("42 invoices");
+    expect(opened(sent!["result"] as string)).toBe(READABLE);
+    m.sealing = false;
+    m.records.clear();
+    expect(await deliver()).toEqual([expect.objectContaining({ status: "completed", result: FILES_ONLY_ANSWER })]);
   });
 
   it("keeps an answer that is markers, and seals only the text beside them", async () => {

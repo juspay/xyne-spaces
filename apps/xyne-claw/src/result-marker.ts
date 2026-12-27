@@ -9,6 +9,8 @@ export interface MarkerRun {
 }
 
 export interface ResultMarker extends MarkerRun {
+  /** The run's session, which its answer was sealed in. */
+  sessionId?: string;
   status?: string;
   result?: string;
   toolsUsed?: string[];

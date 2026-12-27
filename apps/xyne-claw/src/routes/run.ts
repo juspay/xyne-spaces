@@ -234,7 +234,8 @@ import { ingestAttachments } from "../attachment-ingest.js";
 import { metric } from "../metrics.js";
 import { decidePlanTracking, isShortFollowUp, previousAgentReply } from "../plan-gate.js";
 import { producedNothingVisible, runWithProviderFallback } from "../provider-fallback.js";
-import { ANSWER_NOT_KEPT, ANSWER_NOT_SEALED, recordedAnswer, sealedAnswer } from "../result-record.js";
+import { ANSWER_NOT_KEPT, FILES_ONLY_ANSWER } from "xyne-claw-shared/text-refs";
+import { ANSWER_NOT_SEALED, recordedAnswer, sealedAnswer } from "../result-record.js";
 import { isDraining } from "../drain.js";
 import {
   buildDesignSystemPromptInjection,
@@ -1651,7 +1652,7 @@ async function processBoundTask(
           agentSlug: agentSlug ?? null,
           fastMode: fastModeForCallback,
           status: marker.status === "failed" ? "failed" : "completed",
-          ...(marker.status === "failed" ? {} : { result: marker.result ?? ANSWER_NOT_KEPT }),
+          ...(marker.status === "failed" ? {} : { result: marker.result ?? ANSWER_NOT_KEPT, answerSession: marker.sessionId }),
           ...(marker.toolsUsed ? { toolsUsed: marker.toolsUsed } : {}),
         });
         return;
@@ -4518,7 +4519,10 @@ async function processBoundTask(
     ) {
       const fallback = customToolsResult.getLastAttachmentSummary();
       if (fallback && fallback.trim()) {
-        finalResultText = fallback.trim();
+        finalResultText = await sealedAnswer(fallback.trim()).catch((err: unknown) => {
+          logErr("the attachment summary could not be sealed:", err);
+          return FILES_ONLY_ANSWER;
+        });
         log(
           `Rescued empty result.text from attachment summary (length=${finalResultText.length})`,
         );

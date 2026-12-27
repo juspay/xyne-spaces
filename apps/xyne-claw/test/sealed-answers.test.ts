@@ -228,9 +228,9 @@ describe("the answer of an agent with a JSON format", () => {
     await results(again);
     m.callbackFetch.mockImplementation(async () => reply(200));
     const asked = m.requests.length;
-    const sent = await results(again);
+    const sent = await results({ ...again, sessionId: "s2" });
     expect(m.requests).toHaveLength(asked);
-    expect(sent).toHaveLength(1);
+    expect(sent).toEqual([expect.objectContaining({ sessionId: "s2", answerSession: "s1" })]);
     expect(JSON.parse(delivered(sent[0])["result"] as string)).toEqual(ticket);
     expect(leftTheRun()).not.toMatch(/otter|river/i);
   });

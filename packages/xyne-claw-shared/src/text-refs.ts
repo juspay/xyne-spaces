@@ -96,6 +96,13 @@ const ANY_MARKER_RE = new RegExp(`${REF_PATTERN}|${TEXT_PATTERN}`, "g");
  */
 export const TWIN_TEXTS_CONVERSATION = "twin-memory";
 
+/** A finished run's answer that can't be opened any more. The run isn't started again. */
+export const ANSWER_NOT_KEPT =
+  "I finished this, but my answer was lost before I could send it. What I did is done, so please ask me for the result instead of sending the request again.";
+
+/** The answer of a run that only delivered files, when its own words can't be sealed. */
+export const FILES_ONLY_ANSWER = "Here you go.";
+
 export const isRefId = (v: unknown): v is string => typeof v === "string" && REF_ID_RE.test(v);
 
 /** The id when `v` is exactly one reference marker (no whitespace around it), else undefined. */

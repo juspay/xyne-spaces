@@ -4,10 +4,6 @@ import { createLogger } from "./logger.js";
 
 const log = createLogger("result-record");
 
-/** What a replay says when the record holds no answer: the run is not started again, as what it did is done. */
-export const ANSWER_NOT_KEPT =
-  "I finished this, but my answer was lost before I could send it. What I did is done, so please ask me for the result instead of sending the request again.";
-
 /** How a run ends whose answer can't be sealed; claw-auth doesn't start one again that says so (run-recovery-worker.ts isNonRetryableFailure). */
 export const ANSWER_NOT_SEALED = "I finished this, but my answer could not be sent; refusing to run again so nothing is done twice.";
 
