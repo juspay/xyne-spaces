@@ -1,0 +1,10 @@
+{
+  "name": "agent-workspace-node-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Global Node tools of the workspace image, installed from the lockfile",
+  "dependencies": {
+    "@playwright/mcp": "0.0.86",
+    "playwright": "1.66.1"
+  }
+}
