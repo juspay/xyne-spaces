@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 const getFileBuffer = vi.hoisted(() => vi.fn(async (path: string) => Buffer.from(path)));
 vi.mock("../services/storageService.js", () => ({ gcsService: { getFileBuffer } }));
 vi.mock("../config.js", () => ({ CONFIG: {} }));
-const { fileNameFor, runFiles, UploadBudget, withinLimits } = await import("./run-files.js");
+const { fileNameFor, named, runFiles, UploadBudget, withinLimits } = await import("./run-files.js");
 
 const b64 = (s: string) => Buffer.from(s).toString("base64");
 
@@ -36,6 +36,28 @@ describe("runFiles", () => {
     expect(fileNameFor(".context/Juspay ecomm (Q3).xlsx.md")).toBe("Juspay_ecomm__Q3_.xlsx.md");
     expect(fileNameFor("../../.hidden")).toBe("hidden");
     expect(fileNameFor("")).toBe("attached");
+  });
+});
+
+describe("named", () => {
+  it("gives files that share a long name one each, within the data plane's length", () => {
+    const names = named([1, 2, 3].map((n) => ({ name: fileNameFor(`${"x".repeat(250)}/${n}.md`), text: String(n) }))).map((f) => f.name);
+    expect(new Set(names).size).toBe(3);
+    for (const name of names) expect(name).toMatch(/^x+(-\d)?\.md$/);
+    expect(Math.max(...names.map((n) => n.length))).toBe(190);
+  });
+
+  it("keeps 400 files, the first saying which were left out, also when they pass the size limit", () => {
+    const files = Array.from({ length: 600 }, (_, i) => ({ name: `f${i}.md`, text: "t" }));
+    expect(named(files.slice(0, 400))).toEqual(files.slice(0, 400));
+    const kept = named(files);
+    expect(kept).toHaveLength(400);
+    expect(kept[0]).toMatchObject({ name: "files-not-kept.md", text: expect.stringContaining("- f399.md\n") });
+    expect(kept[0]!.text).toContain("- f599.md");
+    const large = named(files.map((f, i) => (i < 10 ? { ...f, text: "x".repeat(2 * 1024 * 1024) } : f)));
+    const cut = withinLimits(large);
+    expect(cut.at(-1)!.text).toContain("Not kept");
+    expect(cut[0]).toEqual(large[0]);
   });
 });
 

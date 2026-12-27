@@ -22,6 +22,7 @@ import { holdRunScopeToken } from "./run-encryption-scope.js";
 import { isSafeId, isSafeObjectKey, isSessionOf } from "./safe-id.js";
 import { finishedResult, type MarkerRun } from "./result-marker.js";
 import { runMemoryBankId } from "./memory-search.js";
+import { isAllowedCwd } from "./workspace.js";
 
 const clog = createLogger("run-execution");
 
@@ -273,6 +274,10 @@ export async function executeRunFromPayload(
   );
   if (unsafe || (piSessionConversationId !== undefined && !isSessionOf(conversationId, piSessionConversationId))) {
     clog.error(`[run-execution] refusing run: one of its ids has an unsafe format`);
+    return "failed";
+  }
+  if (requestCwd !== undefined && !(typeof requestCwd === "string" && isAllowedCwd(requestCwd))) {
+    clog.error(`[run-execution] refusing run: its cwd is not under an allowed root`);
     return "failed";
   }
   // Queued runs reach here without /run; hold the encryption scope for them too.

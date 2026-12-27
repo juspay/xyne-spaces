@@ -32,6 +32,11 @@ describe("sessionRefIds", () => {
     const a = "r_0000000000000000000000aa";
     await writeFile(path.join(dir, "1_s.jsonl.enc"), `{"i":"e1","t":"message","r":"user","f":["${a}"]}\txce1.sealed\n{"i":"e2","t":"message","r":"assistant"}\txce1.sealed\n`);
     expect(await store.sessionRefIds("conv-sealed")).toEqual([a]);
+    const sub = path.join(dir, "subagents", "researcher", "h1");
+    const b = "r_0000000000000000000000bb";
+    await mkdir(sub, { recursive: true });
+    await writeFile(path.join(sub, "1_s.jsonl.enc"), `{"i":"e1","t":"message","r":"user","f":["${b}"]}\txce1.sealed\n`);
+    expect((await store.sessionRefIds("conv-sealed")).sort()).toEqual([a, b]);
   });
 });
 

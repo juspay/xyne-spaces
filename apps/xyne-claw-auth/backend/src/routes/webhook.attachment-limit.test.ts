@@ -1,7 +1,8 @@
 /**
  * The files of a message sent to an agent, in the real app-event handler (webhook.ts): one run's files
- * stay within UploadBudget (lib/run-files.ts), and the run's context names the ones left out. Also who
- * the handler listens to, and which failed runs are tried again.
+ * stay within UploadBudget (lib/run-files.ts), and the run's context names the ones left out. Also a
+ * /record-skill message's recordings, which travel as references, who the handler listens to, and which
+ * failed runs are tried again.
  */
 import type { Request, Response } from "express";
 import { randomBytes } from "node:crypto";
@@ -18,6 +19,9 @@ const m = vi.hoisted(() => ({
   posted: [] as string[],
   linked: [] as unknown[],
   retried: 0,
+  startAnswer: { ok: true, sessionId: "sess-1" } as Record<string, unknown>,
+  gate: { kind: "run", slotToken: "slot" } as Record<string, unknown>,
+  redis: new Map<string, string>(),
 }));
 
 vi.hoisted(async () => {
@@ -42,8 +46,8 @@ vi.mock("../logger.js", () => ({
   createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
   createTraceId: () => "trace",
 }));
-// Every table and Redis command answers "nothing there".
-vi.mock("../redis.js", () => ({ redisService: { getConnection: () => new Proxy({}, { get: () => async () => null }) } }));
+// Every table and Redis command answers "nothing there", but for what was set.
+vi.mock("../redis.js", () => ({ redisService: { getConnection: () => new Proxy({}, { get: (_t, op) => async (k: string, v: string) => (op === "set" && m.redis.set(k, v), (op === "get" && m.redis.get(k)) || null) }) } }));
 vi.mock("../db.js", () => ({ prisma: new Proxy({}, { get: () => new Proxy({}, { get: () => async () => null }) }) }));
 vi.mock("@prisma/client", () => ({ Prisma: { JsonNull: Symbol("JsonNull"), defineExtension: (x: unknown) => x }, PrismaClient: class MockPrismaClient {} }));
 vi.mock("../repositories/index.js", () => {
@@ -66,7 +70,7 @@ vi.mock("../surfaces/spaces/user-auth.js", () => ({ resolveUserSpacesAuth: async
 vi.mock("../surfaces/spaces/agent-progress.js", () => ({ emitAgentProgressDone: async () => {}, emitAgentProgressWorking: async () => {} }));
 vi.mock("../surfaces/spaces/post-message.js", async (importOriginal) => ({ ...(await importOriginal<object>()), postAgentMessage: async (_bot: unknown, msg: { markdownText: string }) => (m.posted.push(msg.markdownText), { messageId: "m-1" }) }));
 vi.mock("../lib/webhook-commands/index.js", () => ({ handleWebhookCommands: async (c: { userText: string }) => (m.steps.push("commands"), { kind: "run", task: c.userText, pendingGoalStart: null }) }));
-vi.mock("../lib/conversation-gate.js", () => ({ claimOrQueue: async () => (m.steps.push("queue"), { kind: "run", slotToken: "slot" }) }));
+vi.mock("../lib/conversation-gate.js", () => ({ claimOrQueue: async () => (m.steps.push("queue"), m.gate) }));
 vi.mock("../lib/provider-resolution.js", () => ({ resolveProvidersForDispatch: async () => ({ runtimeProviderOrder: [], providerConfigs: {}, subagentProviderMode: "inherit" }) }));
 vi.mock("../lib/local-harness.js", () => ({ resolveLocalHarnessTarget: async () => undefined, dispatchLocalHarnessRun: vi.fn(), pinnedModelForProvider: vi.fn() }));
 vi.mock("../lib/fast-mode.js", () => ({ resolveFastMode: async () => false }));
@@ -75,7 +79,7 @@ vi.mock("./servers.js", () => ({ isVisibleToUser: () => true, parseConnectorMeta
 vi.mock("./tools.js", () => ({ buildAvailableToolsCatalog: () => ({}) }));
 vi.mock("../services/storageService.js", () => ({ gcsService: { uploadFile: async () => undefined } }));
 vi.mock("../lib/start-run.js", () => ({
-  startRun: async ({ body }: { body: Record<string, any> }) => (m.started.push(body), { ok: true, sessionId: "sess-1" }),
+  startRun: async ({ body }: { body: Record<string, any> }) => (m.started.push(body), m.startAnswer),
 }));
 vi.mock("../queue/provider-retry-worker.js", async (importOriginal) => ({ ...(await importOriginal<object>()), scheduleProviderRetry: async () => void m.retried++ }));
 vi.mock("../lib/safe-fetch.js", async (importOriginal) => ({
@@ -92,11 +96,11 @@ const { runAs } = await import("../acl/principal.js");
 const image = (n: number, fileSize?: number) => ({ attachmentId: `att-${n}`, fileName: `photo-${n}.png`, mimeType: "image/png", fileUrl: "", ...(fileSize === undefined ? {} : { fileSize }) });
 
 /** Sends the event to the route's own handler, as its sender. */
-async function deliver(over: { slug?: string; eventType?: string; payload?: object } = {}): Promise<void> {
+async function deliver(over: { slug?: string; eventType?: string; payload?: object; command?: string } = {}): Promise<void> {
   const layer = webhookRouter.stack.find((l) => l.route?.path === "/app/:appId")!;
   const handler = layer.route!.stack.at(-1)!.handle as unknown as (req: Request, res: Response) => Promise<void>;
   const principal = { kind: "user" as const, userId: "user-1", ids: ["user-1"], orgId: "org-1" };
-  const payload = { userId: "spaces-1", channelId: "chan-1", conversationId: "conv-1", messageId: "msg-1", workspaceId: "ws-1", cleanContent: "Sent a message", ...over.payload };
+  const payload = { userId: "spaces-1", channelId: "chan-1", conversationId: "conv-1", messageId: "msg-1", workspaceId: "ws-1", cleanContent: "Sent a message", ...over.payload, ...(over.command ? { clawRunApproval: `d.${Buffer.from(JSON.stringify({ command: over.command })).toString("base64url")}.s` } : {}) };
   const res = {
     locals: { clawAgentRow: { id: "ag-1", slug: over.slug ?? "helper", name: "Helper", orgId: "org-1", spacesAppId: "app-1", isDefault: false }, spacesEvent: { workspaceId: "ws-1" } },
     status() { return this; }, json() { return this; },
@@ -111,7 +115,7 @@ async function send(attachments: unknown[]): Promise<Record<string, any>> {
   return m.started[0]!;
 }
 
-beforeEach(() => void Object.assign(m, { refs: false, bodyBytes: 0, fetched: [], started: [], config: {}, steps: [], posted: [], linked: [], retried: 0 }));
+beforeEach(() => void Object.assign(m, { refs: false, bodyBytes: 0, fetched: [], started: [], config: {}, steps: [], posted: [], linked: [], retried: 0, redis: new Map(), startAnswer: { ok: true, sessionId: "sess-1" }, gate: { kind: "run", slotToken: "slot" } }));
 
 describe("the files of a message sent to an agent", () => {
   it("fetches the images that fit in 35 MB together, and names the others in the run's context", async () => {
@@ -170,4 +174,41 @@ it("a run that failed for capacity is tried again, unless nobody asked for it", 
   expect(m.retried).toBe(0);
   expect(await retry("automation")).toBe(true);
   expect(m.retried).toBe(1);
+});
+
+describe("the recordings of a /record-skill message", () => {
+  const video = (id: string, fileSize: number) => ({ attachmentId: id, fileName: `${id}.mp4`, mimeType: "video/mp4", fileUrl: "", fileSize });
+  const attached = [video("demo", 10), video("huge", 2 ** 31)];
+  const demo = [{ attachmentId: "demo", fileName: "demo.mp4", mimeType: "video/mp4", fileSize: 10 }];
+  const skipped = () => m.posted.filter((text) => text.includes("was skipped"));
+
+  beforeEach(() => {
+    // The started run, whose marker the session keeps as its task.
+    m.redis.set("claw:data-plane-run:sess-1", JSON.stringify({ runId: "run_1", task: { ref: "r_000000000000000000000001", facts: { chars: 1, tokens: 1, empty: false } } }));
+  });
+
+  it("says once which one was skipped when the message runs, and keeps the others in its session", async () => {
+    await deliver({ payload: { attachments: attached }, command: "/record-skill" });
+    expect(m.started[0]!["recordingRefs"]).toEqual(demo);
+    expect(skipped()).toEqual([expect.stringContaining("huge.mp4")]);
+    expect(JSON.parse(m.redis.get("session:sess-1")!).recordingRefs).toEqual(demo);
+  });
+
+  it.each([
+    ["is queued", { enqueued: true, deduped: false, full: false, position: 1 }, 1],
+    ["is in the queue already", { enqueued: false, deduped: true, full: false, position: 1 }, 0],
+    ["finds the queue full", { enqueued: false, deduped: false, full: true, position: 0 }, 0],
+  ])("when the message %s", async (_what, enq, notices) => {
+    m.gate = { kind: "queued", accepted: enq.enqueued || enq.deduped, interrupted: false, enq };
+    await deliver({ payload: { attachments: attached }, command: "/record-skill" });
+    expect(m.started).toEqual([]);
+    expect(skipped()).toHaveLength(notices);
+  });
+
+  it("keeps them for the run its sender approves", async () => {
+    m.startAnswer = { ok: false, status: 403, error: "approval-required" };
+    await deliver({ payload: { attachments: attached }, command: "/record-skill" });
+    const kept = [...m.redis].find(([k]) => k.startsWith("approval-retry:"))!;
+    expect(JSON.parse(kept[1]).retry.recordingRefs).toEqual(demo);
+  });
 });
