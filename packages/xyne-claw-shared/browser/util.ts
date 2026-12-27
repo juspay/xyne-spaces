@@ -25,7 +25,8 @@ export type Bytes = Uint8Array<ArrayBuffer>;
 export const CryptoKeySchema = z.custom<CryptoKey>((v) => typeof CryptoKey !== "undefined" && v instanceof CryptoKey);
 /** Bytes as IndexedDB gives them back. */
 export const BytesSchema = z.custom<Bytes>((v) => v instanceof Uint8Array);
-const Failure = z.object({ error: z.string() });
+/** claw-auth's reply to a call it refused. */
+export const Failure = z.object({ error: z.string() });
 const Envelope = z.object({ data: z.unknown() });
 
 export function b64url(bytes: Bytes | ArrayBuffer): string {

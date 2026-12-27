@@ -1313,3 +1313,21 @@ export async function signedTextDelete(org: string | undefined, texts: NamedText
 export async function textEditSignature(org: string | undefined, id: string, base: number, edits: ReadonlyArray<{ oldText: string; newText: string }>): Promise<string> {
   return deviceSignature({ op: "text-edit", ...forOrg(org), id, base, edits: await sha256Hex(canonicalJson(edits)) });
 }
+
+// ── Stored files (plane/file_store.rs) ────────────────────────────────────────
+
+/** Opening file `id` for `transitKey` (the `x-claw-transit-key` value). */
+export async function fileOpenSignature(id: string, transitKey: string): Promise<string> {
+  return deviceSignature({ op: "file-open", file: id, transitKey });
+}
+
+/** Letting others in `org` open one's own file: only those in `workspace`, only until `until` (unix seconds), when given. */
+export type FileShare = { org: string | undefined; file: string; workspace?: string | undefined; until?: number | undefined };
+export async function fileShareSignature(s: FileShare): Promise<string> {
+  return deviceSignature({ op: "file-share", ...forOrg(s.org), file: s.file, ...(s.workspace ? { workspace: s.workspace } : {}), ...(s.until !== undefined ? { until: s.until } : {}) });
+}
+
+/** Deleting one's own file, or all of one's own in a conversation or app. */
+export async function fileDeleteSignature(what: { file: string } | { conversation: string } | { app: string }): Promise<string> {
+  return deviceSignature({ op: "file-delete", ...what });
+}

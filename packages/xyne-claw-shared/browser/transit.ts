@@ -77,7 +77,7 @@ async function newKey(): Promise<BrowserKey> {
 }
 
 /** This profile's key: from IndexedDB, else made and kept there; one per page when IndexedDB is unavailable. */
-function browserKey(): Promise<BrowserKey | null> {
+export function browserKey(): Promise<BrowserKey | null> {
   keyPromise ??= (async () => {
     if (!globalThis.crypto?.subtle) return null;
     try {
@@ -93,7 +93,8 @@ function browserKey(): Promise<BrowserKey | null> {
   return keyPromise;
 }
 
-const publicKey = (key: BrowserKey) => `${key.id}.${b64url(key.point)}`;
+/** `key` as the `x-claw-transit-key` header and the signatures name it. */
+export const publicKey = (key: BrowserKey) => `${key.id}.${b64url(key.point)}`;
 
 /** The header that asks for a transit run; empty when this browser can't decrypt. */
 export async function transitHeaders(): Promise<Record<string, string>> {
