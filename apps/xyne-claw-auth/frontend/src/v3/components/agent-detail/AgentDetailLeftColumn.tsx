@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { Fragment, useState, type Dispatch, type SetStateAction } from "react";
 import {
   PlugIcon,
   GearSixIcon,
@@ -19,7 +19,8 @@ import { PromptVersionHistory } from "../../../components/PromptVersionHistory";
 import type { AgentPermissions } from "../../lib/agentPermissions";
 import type { AgentDelegationGrant, ClaudeModelInfo, AvailableTools, DelegationIdentityMode, Skill, ProviderCredential, SandboxRepoOption, SbxGitRepoOption, ResearchAgentOption } from "../../../lib/api";
 import { generateOutputFormat } from "../../../lib/api";
-import { hasAnyMarker } from "../../../lib/transit";
+import { outputTemplateFor } from "../../../../../../../packages/xyne-claw-shared/src/agent-config-texts";
+import { hasAnyMarker, textInput } from "../../../lib/transit";
 import { SealedText } from "../DevicesCard";
 import type { AgentProvider } from "../../hooks/useAgents";
 import type { AgentToolSelection } from "../ToolPickerDialog";
@@ -680,8 +681,10 @@ export function AgentDetailLeftColumn({
   const [outputGenLoading, setOutputGenLoading] = useState(false);
   const [outputGenNotes, setOutputGenNotes] = useState<string>("");
   const [outputGenWarnings, setOutputGenWarnings] = useState<string[]>([]);
+  // One this browser couldn't open is neither sent nor replaced.
+  const templateSealed = hasAnyMarker(draftOutputTemplate);
   const runOutputGenerate = async () => {
-    if (!outputGenInput.trim() || outputGenLoading) return;
+    if (!outputGenInput.trim() || outputGenLoading || templateSealed) return;
     setOutputGenLoading(true);
     setOutputGenNotes("");
     setOutputGenWarnings([]);
@@ -1458,9 +1461,10 @@ export function AgentDetailLeftColumn({
                       />
 
                       {/* ── Row 3: optional instruction ── */}
+                      <SealedText value={trigger.prompt} />
                       <input
                         type="text"
-                        value={trigger.prompt}
+                        {...textInput(trigger.prompt)}
                         onChange={(e) =>
                           onSkillTriggersChange(
                             skillTriggers.map((t, i) =>
@@ -1536,8 +1540,9 @@ export function AgentDetailLeftColumn({
                 <p className="mb-2 text-[12px] leading-relaxed text-xyne-fg-secondary">
                   Extra requirements the response MUST meet before it&apos;s delivered — checked against the run&apos;s evidence. Unlike the factual check above, a requirement with no proof is rejected. One per line.
                 </p>
+                <SealedText value={draftVerifyResponseCriteria} />
                 <textarea
-                  value={draftVerifyResponseCriteria}
+                  {...textInput(draftVerifyResponseCriteria)}
                   onChange={(e) => onDraftVerifyResponseCriteriaChange(e.target.value)}
                   disabled={!canEdit}
                   rows={4}
@@ -1609,7 +1614,11 @@ export function AgentDetailLeftColumn({
                       key={t}
                       type="button"
                       disabled={!canEdit}
-                      onClick={() => onDraftOutputTypeChange(t)}
+                      onClick={() => {
+                        if (t === draftOutputType) return;
+                        onDraftOutputTypeChange(t);
+                        onDraftOutputTemplateChange(outputTemplateFor(agent.config, t));
+                      }}
                       className={`px-3 py-1 text-[12px] font-medium rounded-md transition-colors disabled:cursor-not-allowed ${
                         draftOutputType === t
                           ? "bg-xyne-surface text-xyne-fg-primary shadow-[0_1px_2px_rgba(16,24,40,0.08)]"
@@ -1645,7 +1654,7 @@ export function AgentDetailLeftColumn({
                     <button
                       type="button"
                       onClick={() => void runOutputGenerate()}
-                      disabled={outputGenLoading || !outputGenInput.trim()}
+                      disabled={outputGenLoading || templateSealed || !outputGenInput.trim()}
                       className="inline-flex items-center gap-1.5 rounded-md bg-xyne-fg-primary px-3 py-1.5 text-[12px] font-medium text-xyne-fg-inverse transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {outputGenLoading
@@ -1692,7 +1701,7 @@ export function AgentDetailLeftColumn({
                       Markdown render template <span className="font-normal text-xyne-fg-tertiary">(optional)</span>
                     </label>
                     <textarea
-                      value={draftOutputTemplate}
+                      {...textInput(draftOutputTemplate)}
                       onChange={(e) => onDraftOutputTemplateChange(e.target.value)}
                       disabled={!canEdit}
                       rows={6}
@@ -1713,8 +1722,9 @@ export function AgentDetailLeftColumn({
                   <label className="mb-1.5 block text-[11px] font-medium text-xyne-fg-secondary">
                     Outline <span className="font-normal text-xyne-fg-tertiary">(optional)</span>
                   </label>
+                  <SealedText value={draftOutputTemplate} />
                   <textarea
-                    value={draftOutputTemplate}
+                    {...textInput(draftOutputTemplate)}
                     onChange={(e) => onDraftOutputTemplateChange(e.target.value)}
                     disabled={!canEdit}
                     rows={8}
@@ -1782,8 +1792,9 @@ export function AgentDetailLeftColumn({
                 <p className="mb-2 text-[12px] leading-relaxed text-xyne-fg-secondary">
                   System prompt the agent follows while it scopes a plan — pre-filled with the default; edit only if you need custom guidance on HOW it plans. The propose-then-approve gate and the propose-plan contract are always enforced regardless of this text.
                 </p>
+                <SealedText value={draftPlanModePrompt} />
                 <textarea
-                  value={draftPlanModePrompt}
+                  {...textInput(draftPlanModePrompt)}
                   onChange={(e) => onDraftPlanModePromptChange(e.target.value)}
                   disabled={!canEdit}
                   rows={10}
@@ -1909,15 +1920,16 @@ export function AgentDetailLeftColumn({
           >
             <div className="flex w-full flex-col gap-2">
               {draftReminders.map((reminder) => (
+                <Fragment key={reminder.id}>
+                <SealedText value={reminder.content} />
                 <textarea
-                  key={reminder.id}
-                  value={reminder.content}
+                  {...textInput(reminder.content, !canEdit)}
                   onChange={(e) => onDraftRemindersChange(draftReminders.map((r) => (r.id === reminder.id ? { ...r, content: e.target.value } : r)))}
                   placeholder="Add a constant reminder…"
                   rows={3}
-                  readOnly={!canEdit}
                   className="min-w-0 w-full resize-y rounded-lg border border-xyne-border bg-xyne-surface-sunken px-3 py-2 text-[12px] leading-relaxed text-xyne-fg-primary placeholder:text-xyne-fg-placeholder focus:border-xyne-border-focus focus:outline-none disabled:opacity-60"
                 />
+                </Fragment>
               ))}
             </div>
           </SettingRow>

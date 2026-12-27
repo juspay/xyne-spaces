@@ -1,5 +1,10 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { Button } from '@/components/ui/Button/index';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
+import {
+  hasAnyMarker,
+  textInput,
+} from '../../../../../../../../../packages/xyne-claw-shared/src/text-refs';
 import { V2Dialog } from '../../../shared/primitives/V2Dialog';
 
 interface BehaviourTextDialogProps {
@@ -56,6 +61,7 @@ export function BehaviourTextDialog({
           </Button>
           <Button
             onClick={() => onSave(draft)}
+            disabled={hasAnyMarker(draft)}
             loading={saving}
             className='h-auto rounded-xl bg-foreground px-3 py-2.5 text-[15px] text-background hover:bg-foreground/90'
             data-track-category='Claw Agents'
@@ -75,9 +81,10 @@ export function BehaviourTextDialog({
         >
           {label}
         </label>
+        <ClawSealedText value={draft} />
         <textarea
           id={`${testId}-field`}
-          value={draft}
+          {...textInput(draft)}
           onChange={e => setDraft(e.target.value)}
           placeholder={placeholder}
           data-track-category='Claw Agents'

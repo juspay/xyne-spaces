@@ -1,3 +1,5 @@
+import { hasAnyMarker, textInput } from "../../lib/transit";
+import { SealedText } from "../../v3/components/DevicesCard";
 import { useState, useEffect, useCallback } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { isCurrentUser } from "../../lib/identity";
@@ -228,7 +230,8 @@ function SkillTriggerModal({
           {/* Instruction */}
           <div>
             <label className="mb-1.5 block text-sm font-medium text-zinc-700">Instruction <span className="text-zinc-400 font-normal">(optional)</span></label>
-            <input value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder="Instruction for the agent..." className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2.5 text-sm text-zinc-700 placeholder-zinc-300 focus:border-zinc-400 focus:outline-none" />
+            <SealedText value={instruction} />
+            <input {...textInput(instruction)} onChange={(e) => setInstruction(e.target.value)} placeholder="Instruction for the agent..." className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2.5 text-sm text-zinc-700 placeholder-zinc-300 focus:border-zinc-400 focus:outline-none" />
           </div>
         </div>
         <div className="h-px bg-zinc-100" />
@@ -273,7 +276,7 @@ function AgentConfigEditor({ agent, userId, onSave }: { agent: Agent; userId: st
   );
 
   const runGenerate = async () => {
-    if (!aiIntent.trim()) return;
+    if (!aiIntent.trim() || hasAnyMarker(prompt)) return;
     setGenerating(true);
     setGenerateError(null);
     try {
@@ -321,13 +324,14 @@ function AgentConfigEditor({ agent, userId, onSave }: { agent: Agent; userId: st
             <h3 className="text-sm font-semibold text-zinc-800">System Prompt</h3>
             <p className="mt-0.5 text-xs text-zinc-400">The core instruction set that defines how this agent thinks, responds, and behaves. Everything the agent does is shaped by what you write here</p>
           </div>
-          <button onClick={runGenerate} disabled={generating || !aiIntent.trim()} className="flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">
+          <button onClick={runGenerate} disabled={generating || hasAnyMarker(prompt) || !aiIntent.trim()} className="flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">
             {generating ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />} Update with AI
           </button>
         </div>
         <input value={aiIntent} onChange={(e) => setAiIntent(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") runGenerate(); }} placeholder="Describe what to change…" className={`${inputCls} mb-3`} />
         {generateError && <p className="mb-3 text-xs text-red-600">{generateError}</p>}
-        <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={12} placeholder="You are a…" className={`${inputCls} font-mono`} />
+        <SealedText value={prompt} />
+        <textarea {...textInput(prompt)} onChange={(e) => setPrompt(e.target.value)} rows={12} placeholder="You are a…" className={`${inputCls} font-mono`} />
         <p className="mt-1 text-xs text-zinc-400">{prompt.length} characters</p>
       </div>
 
@@ -500,13 +504,15 @@ function AgentConfigEditor({ agent, userId, onSave }: { agent: Agent; userId: st
         {promptInjections.map((inj, idx) => (
           <div key={inj.id} className="mb-3 rounded-lg border border-zinc-200 bg-zinc-50 p-3">
             <div className="mb-2 flex items-center gap-2">
-              <input value={inj.label} onChange={(e) => setPi((p) => p.map((x, i) => i === idx ? { ...x, label: e.target.value } : x))} placeholder="Label" className="flex-1 rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-sm text-zinc-700 placeholder-zinc-300 focus:outline-none" />
+              <SealedText value={inj.label} />
+              <input {...textInput(inj.label)} onChange={(e) => setPi((p) => p.map((x, i) => i === idx ? { ...x, label: e.target.value } : x))} placeholder="Label" className="flex-1 rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-sm text-zinc-700 placeholder-zinc-300 focus:outline-none" />
               <label className="flex items-center gap-1.5 text-xs text-zinc-500">
                 <input type="checkbox" checked={inj.enabled} onChange={(e) => setPi((p) => p.map((x, i) => i === idx ? { ...x, enabled: e.target.checked } : x))} className="rounded border-zinc-300" /> Enabled
               </label>
               <button onClick={() => setPi((p) => p.filter((_, i) => i !== idx))} className="rounded p-1 text-zinc-400 hover:text-red-500"><X size={14} /></button>
             </div>
-            <textarea value={inj.content} onChange={(e) => setPi((p) => p.map((x, i) => i === idx ? { ...x, content: e.target.value } : x))} placeholder="Instruction text…" rows={3} className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-sm text-zinc-700 placeholder-zinc-300 focus:outline-none" />
+            <SealedText value={inj.content} />
+            <textarea {...textInput(inj.content)} onChange={(e) => setPi((p) => p.map((x, i) => i === idx ? { ...x, content: e.target.value } : x))} placeholder="Instruction text…" rows={3} className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-sm text-zinc-700 placeholder-zinc-300 focus:outline-none" />
           </div>
         ))}
         <button onClick={() => setPi((p) => [...p, { id: crypto.randomUUID(), label: "", content: "", enabled: true }])} className="flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-2 text-sm text-zinc-600 hover:bg-zinc-50">

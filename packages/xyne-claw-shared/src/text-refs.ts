@@ -177,6 +177,9 @@ export async function openSealedTexts<T>(value: T, open: (markers: string[]) => 
 /** `value` with `note` for each card text. */
 export const withoutSealedTexts = <T>(value: T, note = SEALED_TEXT_NOTE): T => mapStrings(value, (s) => s.replace(SEALED_TEXT_RE, note)) as T;
 
+/** An input's props for a text: one that couldn't be opened stays empty and read-only, while the page keeps its marker. */
+export const textInput = (text: string, readOnly = false): { value: string; readOnly: boolean } => (hasAnyMarker(text) ? { value: "", readOnly: true } : { value: text, readOnly });
+
 /** `text.slice(start, end)`, except a marker (either kind) the cut would split is left out whole. */
 export function sliceOutsideMarkers(text: string, start: number, end: number = text.length): string {
   const at = (i: number) => (i < 0 ? Math.max(0, text.length + i) : Math.min(i, text.length));

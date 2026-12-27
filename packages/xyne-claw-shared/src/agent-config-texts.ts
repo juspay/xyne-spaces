@@ -60,6 +60,13 @@ export function configTexts(config: unknown): ConfigText[] {
   return out.filter((t) => !isEmpty(t.holder[t.field]));
 }
 
+/** The template an editor shows when the output format is switched to `type`: the stored one of that type, never the other's. */
+export function outputTemplateFor(config: unknown, type: string): string {
+  const format = isObject(config) ? config["outputFormat"] : undefined;
+  const template = isObject(format) && format["type"] === type ? format["template"] : undefined;
+  return typeof template === "string" ? template : "";
+}
+
 /** Which state of an agent's config this is; claw-auth names it anew on every change. */
 export function configRevision(config: unknown): string | undefined {
   const revision = isObject(config) ? config["revision"] : undefined;

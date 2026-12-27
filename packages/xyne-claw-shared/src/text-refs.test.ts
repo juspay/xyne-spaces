@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectRefMarkers, collectTextMarkers, fillRefMarkers, fillTextMarkers, hasAnyMarker, isRefId, isTextKey, refIdOf, isTextMarker, parseTextMarker, sliceOutsideMarkers, textMarker } from "./text-refs.js";
+import { collectRefMarkers, collectTextMarkers, fillRefMarkers, fillTextMarkers, hasAnyMarker, isRefId, isTextKey, refIdOf, isTextMarker, parseTextMarker, sliceOutsideMarkers, textInput, textMarker } from "./text-refs.js";
 
 const A = `t_${"a".repeat(24)}`;
 const B = `t_${"0123456789ab".repeat(2)}`;
@@ -100,5 +100,13 @@ describe("reference markers", () => {
     expect(sliceOutsideMarkers(text, 0, text.length - 4)).toBe(`ab${ref}cd`);
     expect(sliceOutsideMarkers(text, -4)).toBe("ef");
     expect(sliceOutsideMarkers(text, 0)).toBe(text);
+  });
+});
+
+describe("textInput", () => {
+  it("shows a text, and keeps one that couldn't be opened empty and read-only", () => {
+    expect(textInput("Plan first.")).toEqual({ value: "Plan first.", readOnly: false });
+    expect(textInput("Plan first.", true)).toEqual({ value: "Plan first.", readOnly: true });
+    expect(textInput(`⟦text:t_${"a".repeat(24)}⟧`)).toEqual({ value: "", readOnly: true });
   });
 });

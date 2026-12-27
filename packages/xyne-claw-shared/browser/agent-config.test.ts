@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ConfigEntryIdError, configTexts, isConfigTextKey } from "../src/agent-config-texts";
+import { ConfigEntryIdError, configTexts, isConfigTextKey, outputTemplateFor } from "../src/agent-config-texts";
 import { CONFIG_CHANGED, rememberConfigs, sealAgentConfig } from "./agent-config";
 import type { NamedText } from "./device";
 
@@ -50,6 +50,14 @@ describe("configTexts", () => {
   it("knows its keys", () => {
     for (const key of ["planModePrompt", "verifyResponseCriteria", "designSystem", "outputFormat.template", "trigger.one", "reminder.r-1.content", "reminder.r-1.label"]) expect(isConfigTextKey(key)).toBe(true);
     for (const key of ["model", "trigger.", "trigger.a/b", "trigger.a.b", "reminder.r-1", "reminder.r-1xlabel", "outputFormat", "toString"]) expect(isConfigTextKey(key)).toBe(false);
+  });
+});
+
+describe("outputTemplateFor", () => {
+  it("gives a format its own stored template, never the other's", () => {
+    expect(outputTemplateFor(stored, "markdown")).toBe(m("b"));
+    expect(outputTemplateFor(stored, "json")).toBe("");
+    expect(outputTemplateFor({}, "json")).toBe("");
   });
 });
 

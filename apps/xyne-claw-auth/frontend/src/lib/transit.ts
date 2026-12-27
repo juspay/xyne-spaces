@@ -5,7 +5,7 @@ import { rememberConfigs } from "../../../../../packages/xyne-claw-shared/browse
 import { frontendConfig } from "./config";
 
 export * from "../../../../../packages/xyne-claw-shared/browser/transit";
-export { hasAnyMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
+export { hasAnyMarker, textInput } from "../../../../../packages/xyne-claw-shared/src/text-refs";
 
 /**
  * `value` with its stored texts (`⟦text⟧` markers: prompts, skills, files, samples) opened for this

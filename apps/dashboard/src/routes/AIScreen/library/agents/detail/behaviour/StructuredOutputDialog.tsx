@@ -8,6 +8,9 @@ import {
   SelectValue,
 } from '@/components/ui/Select/index';
 import { validateBehaviour, type BehaviourDraft } from '@/services/claw/behaviourConfig';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
+import { outputTemplateFor } from '../../../../../../../../../packages/xyne-claw-shared/src/agent-config-texts';
+import { textInput } from '../../../../../../../../../packages/xyne-claw-shared/src/text-refs';
 import { V2Dialog } from '../../../shared/primitives/V2Dialog';
 
 const LABEL = 'text-sm font-medium leading-[1.2] tracking-[-0.1px] text-foreground';
@@ -104,7 +107,14 @@ export function StructuredOutputDialog({
         <span className={LABEL}>Format</span>
         <Select
           value={draft.outputType}
-          onValueChange={next => patch({ outputType: next === 'markdown' ? 'markdown' : 'json' })}
+          onValueChange={next => {
+            const outputType = next === 'markdown' ? 'markdown' : 'json';
+            const { outputType: type, outputTemplate: template } = behaviour;
+            patch({
+              outputType,
+              outputTemplate: outputTemplateFor({ outputFormat: { type, template } }, outputType),
+            });
+          }}
         >
           <SelectTrigger
             size='sm'
@@ -148,9 +158,10 @@ export function StructuredOutputDialog({
         <label htmlFor='behaviour-output-template' className={LABEL}>
           Template
         </label>
+        <ClawSealedText value={draft.outputTemplate} />
         <textarea
           id='behaviour-output-template'
-          value={draft.outputTemplate}
+          {...textInput(draft.outputTemplate)}
           onChange={e => patch({ outputTemplate: e.target.value })}
           placeholder='Optional outline the answer should follow'
           data-track-category='Claw Agents'

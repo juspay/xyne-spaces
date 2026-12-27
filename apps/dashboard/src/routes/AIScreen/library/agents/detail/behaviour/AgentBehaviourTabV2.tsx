@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { Fragment, useState, type ReactElement } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
@@ -44,6 +44,9 @@ import {
   type AgentBuildingTool,
 } from './agentBuildingConfig';
 import { ActingOnItsOwnSection, OptimizationsSection } from './ActingOnItsOwn';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
+import { CONFIG_CHANGED } from '../../../../../../../../../packages/xyne-claw-shared/browser/agent-config';
+import { textInput } from '../../../../../../../../../packages/xyne-claw-shared/src/text-refs';
 import { BehaviourTextDialog } from './BehaviourTextDialog';
 import { StructuredOutputDialog } from './StructuredOutputDialog';
 import {
@@ -80,6 +83,8 @@ export function AgentBehaviourTabV2({
   const agentBuilding = readAgentBuilding(agent.config, agent.delegationTier);
 
   const [reminders, setReminders] = useState(behaviour.reminders);
+  // The settings the boxes were filled from: someone else's reminders are never saved over.
+  const [filledFrom, setFilledFrom] = useState(agent.config);
   const remindersDirty = remindersChanged(agent.config, reminders);
 
   const persist = async (config: Record<string, unknown>, message: string): Promise<boolean> => {
@@ -164,27 +169,31 @@ export function AgentBehaviourTabV2({
               Description
             </label>
             {reminders.map((reminder, i) => (
-              <textarea
-                key={reminder.id}
-                id={i === 0 ? 'behaviour-reminders' : undefined}
-                value={reminder.content}
-                readOnly={!editable}
-                onChange={e =>
-                  setReminders(list =>
-                    list.map(r => (r.id === reminder.id ? { ...r, content: e.target.value } : r)),
-                  )
-                }
-                placeholder="eg. Always respond in the user's language"
-                data-track-category='Claw Agents'
-                data-track-name='Agent detail v2: reminders'
-                className='h-[86px] w-full resize-y rounded-2xl border border-border bg-card p-4 text-sm leading-5 text-foreground placeholder:text-muted-foreground read-only:opacity-70 focus:outline-hidden focus:ring-1 focus:ring-ring'
-              />
+              <Fragment key={reminder.id}>
+                <ClawSealedText value={reminder.content} />
+                <textarea
+                  id={i === 0 ? 'behaviour-reminders' : undefined}
+                  {...textInput(reminder.content, !editable)}
+                  onChange={e =>
+                    setReminders(list =>
+                      list.map(r => (r.id === reminder.id ? { ...r, content: e.target.value } : r)),
+                    )
+                  }
+                  placeholder="eg. Always respond in the user's language"
+                  data-track-category='Claw Agents'
+                  data-track-name='Agent detail v2: reminders'
+                  className='h-[86px] w-full resize-y rounded-2xl border border-border bg-card p-4 text-sm leading-5 text-foreground placeholder:text-muted-foreground read-only:opacity-70 focus:outline-hidden focus:ring-1 focus:ring-ring'
+                />
+              </Fragment>
             ))}
             {editable && remindersDirty && (
               <div className='flex items-center justify-end gap-3'>
                 <Button
                   variant='ghost'
-                  onClick={() => setReminders(behaviour.reminders)}
+                  onClick={() => {
+                    setReminders(behaviour.reminders);
+                    setFilledFrom(agent.config);
+                  }}
                   disabled={busy}
                   className='h-auto rounded-xl px-3 py-2 text-sm'
                   data-track-category='Claw Agents'
@@ -194,8 +203,15 @@ export function AgentBehaviourTabV2({
                 </Button>
                 <Button
                   onClick={() => {
+                    if (remindersChanged(filledFrom, behaviour.reminders)) {
+                      toast.error(CONFIG_CHANGED);
+                      return;
+                    }
                     void saveBehaviour({ reminders }, 'Reminders updated').then(ok => {
-                      if (ok) setReminders(reminderBoxes(withReminders(agent.config, reminders)));
+                      if (!ok) return;
+                      const saved = withReminders(agent.config, reminders);
+                      setReminders(reminderBoxes(saved));
+                      setFilledFrom(saved);
                     });
                   }}
                   loading={busy}

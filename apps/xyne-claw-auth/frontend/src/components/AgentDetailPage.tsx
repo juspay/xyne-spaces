@@ -1,3 +1,5 @@
+import { hasAnyMarker, textInput } from "../lib/transit";
+import { SealedText } from "../v3/components/DevicesCard";
 import { useState, useEffect, useCallback } from "react";
 import { useParams, Link } from "react-router-dom";
 import { ArrowLeft, Trash2, ChevronDown, ChevronRight, Link2, Save, X, Plus, Settings, Sparkles, Loader2, Share2, UserPlus, Brain, Plug, Cpu } from "lucide-react";
@@ -1693,7 +1695,7 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
   };
 
   const runGenerate = async () => {
-    if (!aiIntent.trim()) return;
+    if (!aiIntent.trim() || hasAnyMarker(prompt)) return;
     setGenerating(true);
     try {
       setPrompt(await generatePrompt({ intent: aiIntent, agentName: agent.name, existingPrompt: prompt }));
@@ -1829,7 +1831,7 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
             />
             <button
               onClick={runGenerate}
-              disabled={generating || !aiIntent.trim()}
+              disabled={generating || hasAnyMarker(prompt) || !aiIntent.trim()}
               className="flex items-center gap-1.5 rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-purple-500 disabled:opacity-50"
             >
               {generating ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} Update
@@ -1837,8 +1839,9 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
           </div>
         </div>
 
+        <SealedText value={prompt} />
         <textarea
-          value={prompt}
+          {...textInput(prompt)}
           onChange={(e) => setPrompt(e.target.value)}
           rows={12}
           placeholder="You are a..."
@@ -2219,7 +2222,8 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
                   {availableSkills.map((s) => <option key={s.id} value={s.slug}>{s.label || s.name}</option>)}
                 </select>
               </div>
-              <input value={trigger.prompt} onChange={(e) => setSkillTriggers((prev) => prev.map((t, i) => i === idx ? { ...t, prompt: e.target.value } : t))}
+              <SealedText value={trigger.prompt} />
+              <input {...textInput(trigger.prompt)} onChange={(e) => setSkillTriggers((prev) => prev.map((t, i) => i === idx ? { ...t, prompt: e.target.value } : t))}
                 placeholder="Instruction for the agent (optional)"
                 className="w-full rounded-md border border-zinc-600 bg-zinc-900 px-2 py-1.5 text-sm text-zinc-300 placeholder-zinc-600 focus:border-purple-500 focus:outline-none" />
             </div>
@@ -2240,8 +2244,9 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
         {promptInjections.map((inj, idx) => (
           <div key={inj.id} className="mb-3 rounded-lg border border-zinc-700 bg-zinc-800 p-3">
             <div className="mb-2 flex items-center gap-2">
+              <SealedText value={inj.label} />
               <input
-                value={inj.label}
+                {...textInput(inj.label)}
                 onChange={(e) => setPromptInjections((prev) => prev.map((p, i) => i === idx ? { ...p, label: e.target.value } : p))}
                 placeholder="Label (e.g. 'Markdown rule')"
                 className="flex-1 rounded-md border border-zinc-600 bg-zinc-900 px-2 py-1.5 text-sm text-zinc-200 placeholder-zinc-600 focus:border-purple-500 focus:outline-none"
@@ -2260,8 +2265,9 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
                 <X size={14} />
               </button>
             </div>
+            <SealedText value={inj.content} />
             <textarea
-              value={inj.content}
+              {...textInput(inj.content)}
               onChange={(e) => setPromptInjections((prev) => prev.map((p, i) => i === idx ? { ...p, content: e.target.value } : p))}
               placeholder="Instruction text injected on every turn..."
               rows={3}
