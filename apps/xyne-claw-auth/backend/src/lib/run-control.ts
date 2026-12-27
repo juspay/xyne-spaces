@@ -20,11 +20,11 @@ import { armHeadlessFinalizeCheck, isScheduledOrAutomationEvent, postBrokenSseTe
 import { internalFetch } from "./safe-fetch.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { ActAsRefused, asOwnerOnApproval, asPerson } from "./act-as.js";
-import { AGENT_RUN_USER } from "./agent-owned-run.js";
+import { AGENT_RUN_USER, isAgentRunUser } from "./agent-owned-run.js";
 import { claimAtCreation, ownerOf } from "../acl/policies/conversation.js";
 import { currentPrincipal, isPersonInOrg } from "../acl/principal.js";
 import { conversationKind } from "./conversation-kind.js";
-import { persistRunStart, prepareRun, startRun, type StartRunInput, type StartRunResult } from "./start-run.js";
+import { failRunStart, persistRunStart, persistUserMessage, prepareRun, startRun, type StartRunInput, type StartRunResult } from "./start-run.js";
 import type { BrowserRun } from "./transit.js";
 
 const log = createLogger("run-control");
@@ -117,8 +117,8 @@ export type RunStream =
   | { ok: false; status: number; error: string };
 
 /**
- * Start a run and return the runtime's event stream. The run is recorded once
- * the runtime accepts it. If the stream ends without a `done` frame (the reader
+ * Start a run and return the runtime's event stream. The run is recorded before
+ * the runtime gets it. If the stream ends without a `done` frame (the reader
  * cancelled, or the connection broke), the run is either left to finish through
  * its callback or failed, as the HTTP route used to do.
  */
@@ -131,14 +131,17 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
   if (!preparation.ok) return { ok: false, status: preparation.status, error: preparation.error };
   const prepared = preparation.prepared;
   const { sessionId, sessionToken, forwardBody, conversationId, agentSlug, eventType, callbackUrl } = prepared;
-  // The runtime didn't take the run: it ends at the data plane too.
-  const notStarted = (status: number, error: string): RunStream => {
-    void cancelDataPlaneRun(sessionId);
+  // The runtime didn't take the run: it ends at the data plane too, before the caller can retry
+  // (Spaces' note has one live run at a time).
+  const notStarted = async (status: number, error: string): Promise<RunStream> => {
+    await cancelDataPlaneRun(sessionId);
     return { ok: false, status, error };
   };
 
-  // Cancelled while it was prepared: the runtime never hears of it.
+  // Cancelled while it was prepared: it gets no row, and the runtime never hears of it.
   if (who.signal?.aborted) return notStarted(502, "Cancelled before it started");
+  if (!(await persistRunStart(prepared))) return notStarted(503, "try again");
+
   let clawRes: globalThis.Response;
   try {
     clawRes = await fetchClawRunWithRetry(
@@ -152,17 +155,20 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
     );
   } catch (err) {
     log.error(`[run-control] claw unreachable (sessionId=${sessionId}): ${errMsg(err)}`);
-    // A connection lost later may have left the run going: that one is only reported.
-    if (isConnectionRefusedClassError(err)) return notStarted(502, "Failed to reach agent service");
+    await failRunStart(prepared, err);
+    // A connection lost later may have left a person's run going: that one isn't ended here. An
+    // agent's own run is, or its note would hold back the retry.
+    if (isConnectionRefusedClassError(err) || isAgentRunUser(who.userId)) return notStarted(502, "Failed to reach agent service");
     return { ok: false, status: 502, error: "Failed to reach agent service" };
   }
   if (!clawRes.ok || !clawRes.body) {
     const errText = await clawRes.text().catch(() => "");
     log.error(`[run-control] claw SSE returned ${clawRes.status}: ${errText.slice(0, 300)}`);
+    await failRunStart(prepared, errText || `HTTP ${clawRes.status}`);
     return notStarted(clawRes.status || 502, errText || "Failed to reach agent service");
   }
 
-  await persistRunStart(prepared);
+  await persistUserMessage(prepared);
 
   const upstream = (clawRes.body as ReadableStream<Uint8Array>).getReader();
   const parser = new ClawSseParser();
