@@ -259,7 +259,7 @@ forward `routes/attachments.ts` uses.
 | MCP service | `PUBLIC_SPACES_URL` | newly needed | the public Spaces URL for links in tool output; without it links fall back to the internal `SPACES_BACKEND_URL` |
 | MCP service | `SPACES_BACKEND_URL` | now required | the only Spaces origin the tools call; a dispatch can't choose another |
 | MCP service | `CLAW_DATA_PLANE_PUBLIC_KEYS` | unchanged | verifies the data plane, its only caller |
-| MCP service | `VESPA_QUERY_ENDPOINT` | optional | only the benchmark lane's `onyx-bench-search`; the Vespa tools need no Vespa settings |
+| MCP service | `VESPA_QUERY_ENDPOINT` | optional | the benchmark lane's `onyx-bench-search` queries this address and no other (set it to the benchmark cluster); the Vespa tools need no Vespa settings |
 | MCP service | `BRAIN_SEARCH` | new, optional | lists the `spaces-brain-*` tools; set it the same on claw-auth (the tool catalog) |
 | backend | `ENABLE_BRAIN_SEARCH` | new, optional | serves `/api/vespaSearch/claw/brain/*` (404 when off); needs the gateway's brain embed route (EMBED_ROUTES) and a gateway that honours `X-Vespa-Summaries` |
 | MCP service | `CLAW_SPACES_TRANSIT_VERSION` | no longer read | the lane now comes in the call record |
