@@ -2371,6 +2371,7 @@ async function processBoundTask(
               ...(agentSlug ? { agentSlug } : {}),
               ...(userId ? { userId } : {}),
             },
+            sessionKey: () => sessionKey,
             // Propagate the cancel signal so any in-flight subagent session
             // (sandbox, spaces, bitbucket, ...) disposes itself when the user
             // hits Stop, instead of running for its full duration and orphaning
@@ -2546,6 +2547,8 @@ async function processBoundTask(
         const calleeNestedInvocations: ToolInvocation[] = [];
         const calleeNestedLlmCalls: LlmCallStat[] = [];
         const calleeDebugHandle: import("../subagent-tools.js").ParentDebugHandle = {};
+        /** Set by runCallee, once the call has its handle. */
+        let calleeSessionKey: string | undefined;
         const calleeSubagents = buildSubagentTools(
           calleeGroups,
           calleeCustomTools,
@@ -2575,6 +2578,7 @@ async function processBoundTask(
               agentSlug: spec.slug,
               userId,
             },
+            sessionKey: () => calleeSessionKey,
             ...(signal ? { abortSignal: signal } : {}),
             parentDebug: calleeDebugHandle,
           },
@@ -2651,6 +2655,7 @@ async function processBoundTask(
         const calleeStartedAt = Date.now();
         const runCallee = async (handle: string) => {
           const chatConversationId = `a2a_${handle}`;
+          calleeSessionKey = buildSandboxStoreKey(userId, chatConversationId, spec.slug) ?? chatConversationId;
           await reportDelegatedRunStart({
             sessionId: calleeSessionId,
             userId,
@@ -2672,7 +2677,7 @@ async function processBoundTask(
             provider: spec.provider,
             providerConfig,
             progressUrl: undefined,
-            conversationId: buildSandboxStoreKey(userId, chatConversationId, spec.slug) ?? chatConversationId,
+            conversationId: calleeSessionKey,
             sessionId: calleeSessionId,
             skills: spec.skills,
             abortSignal: signal,

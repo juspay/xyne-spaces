@@ -21,9 +21,9 @@ import { workspacePath } from "./workspace.js";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { AGENT, LITELLM } from "./config.js";
 import { runWithSubagentMcpId } from "./subagent-mcp-context.js";
-import { ensureSessionDebugDir, sessionDir } from "./session-store.js";
+import { ensureSessionDebugDir, lastClearOf, sessionDir } from "./session-store.js";
 import { currentRunSessionId } from "./run-context.js";
-import { openSealedSession, type SealedTranscript } from "./sealed-session.js";
+import { currentTranscript, openSealedSession, type SealedTranscript } from "./sealed-session.js";
 import { SUBAGENT_DEFINITIONS, findSubagentDefinitionForServer, isPresentationToolSource, type SubagentDefinition } from "xyne-claw-shared";
 import { acquireFollowUpLock, isValidFollowUpHandle } from "./subagent-followup.js";
 import { matchesDirectPick } from "./tool-resolution.js";
@@ -435,6 +435,9 @@ export interface SubagentProgressCtx {
    *  look up an existing kata session for this conversation and surface it to
    *  the cold-started child LLM via a system reminder. */
   parentMeta?: { userId?: string; conversationId?: string; agentSlug?: string };
+  /** The session of the run these tools belong to, where follow-up sessions are kept. Asked when a
+   *  subagent starts: a called agent's session has its name only once the call begins. */
+  sessionKey?: () => string | undefined;
   /** Propagated from the parent run's AbortController. When the user hits the
    *  Stop button on the chat UI, the parent's abortSignal fires; the subagent
    *  observes it inside its pi-session lifecycle (see executeSubagent) and
@@ -1025,26 +1028,26 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         const childWorkingDir = subagentWorkingDir(progressCtx);
 
         // ── Follow-up session persistence. When this subagent supports
-        // follow-ups AND we have a conversation to scope under, the child
+        // follow-ups AND the run has a session to keep it in, the child
         // session is PERSISTED in its own per-handle directory beneath the
-        // parent conversation's session dir. That directory is picked up by the
+        // run's own session dir. That directory is picked up by the
         // existing recursive session archiver (session-store walk), so a
         // resumed follow-up survives across turns/pods for free — no new GCS
-        // pipeline. Without a conversationId (nested/anon runs) or when the def
+        // pipeline. Without a session (one-off runs) or when the def
         // opts out, fall back to the original in-memory session (no resume).
-        const followUpConversationId = progressCtx?.parentMeta?.conversationId;
-        const followUpEnabled = !!(def.supportsFollowUp && followUpConversationId);
+        const ownerSession = progressCtx?.sessionKey?.();
+        const followUpEnabled = !!(def.supportsFollowUp && ownerSession);
         let followUpHandle: string | null = null;
         let followUpResumed = false;
         let childSessionManager: SessionManager;
         if (followUpEnabled) {
           followUpHandle = followUpId ?? crypto.randomUUID();
-          // Root strictly under THIS conversation's session dir + this def's
+          // Root strictly under THIS run's session dir + this def's
           // name. A handle minted by another conversation or subagent simply
           // won't exist here, so continueRecent starts a fresh session rather
           // than reading a foreign one — structural cross-tenant isolation.
           const childSessionRoot = join(
-            sessionDir(followUpConversationId!),
+            sessionDir(ownerSession!),
             "subagents",
             def.name,
             followUpHandle,
@@ -1054,11 +1057,12 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           // Serialize any concurrent resume of the same handle before we open it.
           releaseFollowUpLock = await acquireFollowUpLock(childSessionRoot);
           // Same conversation scope as the parent run; never written in plaintext.
-          const sealed = await openSealedSession(childWorkingDir, childSessionRoot, !!followUpId, currentRunSessionId());
+          // Resumed only when its transcript is still there: it goes when the session is cleared.
+          followUpResumed = !!followUpId && !!(await currentTranscript(childSessionRoot));
+          const sealed = await openSealedSession(childWorkingDir, childSessionRoot, followUpResumed, currentRunSessionId(), lastClearOf(ownerSession!));
           childSessionManager = sealed.sessionManager;
           childTranscript = sealed.transcript;
-          followUpResumed = !!followUpId;
-          log.info(`[${def.name}] ${followUpId ? "Resuming" : "Created"} sealed follow-up session handle=${followUpHandle}`);
+          log.info(`[${def.name}] ${followUpResumed ? "Resuming" : "Created"} sealed follow-up session handle=${followUpHandle}`);
         } else {
           childSessionManager = SessionManager.inMemory();
         }

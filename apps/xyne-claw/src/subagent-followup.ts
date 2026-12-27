@@ -2,7 +2,8 @@
  * subagent-followup.ts — primitives for the parent→subagent follow-up feature.
  *
  * A subagent flagged `supportsFollowUp` persists its child pi session under
- * sessions/{conversationId}/subagents/{name}/{handle}/ and returns the `handle`
+ * sessions/{session key}/subagents/{name}/{handle}/, in the session of the run that
+ * called it: it is saved, cleared, branched and forked with that. It returns the `handle`
  * to the parent as `session_id`. A later call passing that `session_id` RESUMES
  * the same child session (full prior context) instead of spawning a fresh one.
  *

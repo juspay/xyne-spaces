@@ -175,6 +175,20 @@ describe("forkSession", () => {
     expect(texts).toEqual(["the current one"]);
   });
 
+  it("leaves out a subagent's transcript another person's run sealed", async () => {
+    const folder = join("subagents", "researcher", "handle-1");
+    const sid = `run-other-${n}`;
+    holdRunScopeToken(sid, "bob", scopeToken({ sid, sub: "bob", conv: SOURCE.conv }));
+    pinRunTask("thread", sid);
+    const { sessionManager, transcript } = await openSealedSession(dataDir, join(sessionDir(srcKey), folder), false, sid);
+    sessionManager.appendMessage(user("Bob's question"));
+    await transcript.flush();
+    releaseRunScopeToken(sid);
+    expect(await forkSession(srcKey, dstKey, transferToken(SOURCE, TARGET), SIGNED, noRefs)).toBe("copied");
+    expect(await readdir(join(sessionDir(dstKey), folder))).toEqual([]);
+    expect((await readdir(sessionDir(dstKey))).filter((name) => name.endsWith(".jsonl.enc"))).toHaveLength(1);
+  });
+
   it("leaves nothing behind when the token doesn't match the source", async () => {
     const wrong = transferToken({ ...SOURCE, sub: "someone-else" }, TARGET);
     expect(await forkSession(srcKey, dstKey, wrong, SIGNED, noRefs)).toBe("failed");

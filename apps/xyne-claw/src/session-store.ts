@@ -1127,14 +1127,43 @@ async function copySession(
 }
 
 /**
+ * Copy the files of the session in `from` that `wanted` takes into `staging`, without those from before
+ * its last clear (a run that holds the source may not have taken them out yet). Of each folder's
+ * transcripts only the current one is used; it is named as new, since the target may have been cleared
+ * after it was created. False when there is nothing to copy.
+ */
+async function copyFiles(source: string, from: string, staging: string, targetCleared: number, wanted: (file: string) => boolean): Promise<boolean> {
+  const clearedAt = await gcsSessionClearedAt(source);
+  if (clearedAt === null) throw new Error("can't tell whether the source was cleared");
+  // Asked of the source's files: a copy's change time is new.
+  const files = (await listSessionFiles(from)).map((f) => ({ ...f, updatedMs: f.mtimeMs }));
+  const kept = keptAfterClear(files, clearedAt).filter((f) => wanted(f.path));
+  const names = new Map<string, string>();
+  for (const dir of new Set(kept.filter((f) => f.path.endsWith(SEALED_SESSION_EXT)).map((f) => path.dirname(f.absPath)))) {
+    const current = await currentTranscript(dir);
+    if (current) names.set(current, path.basename(newTranscriptPath(dir, randomUUID(), targetCleared)));
+  }
+  for (const f of kept) {
+    const name = names.get(f.absPath);
+    if (!name && f.path.endsWith(SEALED_SESSION_EXT)) continue;
+    const to = path.join(staging, path.dirname(f.path), name ?? path.basename(f.path));
+    await mkdir(path.dirname(to), { recursive: true });
+    await cp(f.absPath, to);
+  }
+  return kept.length > 0;
+}
+
+/**
  * Start a chat's new branch (regenerate, edit): the sealed transcript's lines up to the entry
  * before the last user message are copied into the target's dir without being opened
- * (sealed-session.ts), and the turn's run writes its own user message after them. "failed" also when
- * there is nothing to branch from. The caller has checked that the person asked for it (/clone-session).
+ * (sealed-session.ts), and the turn's run writes its own user message after them. Its subagents'
+ * transcripts come along whole: the branch's history names them. "failed" also when there is nothing
+ * to branch from. The caller has checked that the person asked for it (/clone-session).
  */
 export function branchSession(sourceConversationId: string, targetConversationId: string): Promise<CopyOutcome> {
   return copySession(sourceConversationId, targetConversationId, async (from, staging, targetCleared) => {
     const branched = await branchSealedSession(from, staging, targetCleared);
+    if (branched) await copyFiles(sourceConversationId, from, staging, targetCleared, (file) => file.startsWith("subagents/"));
     if (branched) log.info(`[session-store] Branched sealed session ${sourceConversationId} → ${targetConversationId} at ${path.basename(branched)}`);
     else log.warn(`[session-store] Cannot branch: no sealed transcript with a user message in ${sourceConversationId}`);
     return !!branched;
@@ -1155,27 +1184,7 @@ export function forkSession(
   copyRefs: (sessionName: string) => Promise<void>,
 ): Promise<CopyOutcome> {
   return copySession(sourceConversationId, targetConversationId, async (from, staging, targetCleared) => {
-    // A run that holds the source may not have taken its cleared files out yet.
-    const clearedAt = await gcsSessionClearedAt(sourceConversationId);
-    if (clearedAt === null) throw new Error("can't tell whether the source was cleared");
-    // Asked of the source's files: a copy's change time is new.
-    const files = (await listSessionFiles(from)).map((f) => ({ ...f, updatedMs: f.mtimeMs }));
-    const kept = keptAfterClear(files, clearedAt);
-    if (kept.length === 0) return false;
-    // Of each folder's transcripts only the current one is used. It is named as new: the target may have
-    // been cleared after it was created.
-    const names = new Map<string, string>();
-    for (const dir of new Set(kept.filter((f) => f.path.endsWith(SEALED_SESSION_EXT)).map((f) => path.dirname(f.absPath)))) {
-      const current = await currentTranscript(dir);
-      if (current) names.set(current, path.basename(newTranscriptPath(dir, randomUUID(), targetCleared)));
-    }
-    for (const f of kept) {
-      const name = names.get(f.absPath);
-      if (!name && f.path.endsWith(SEALED_SESSION_EXT)) continue;
-      const to = path.join(staging, path.dirname(f.path), name ?? path.basename(f.path));
-      await mkdir(path.dirname(to), { recursive: true });
-      await cp(f.absPath, to);
-    }
+    if (!(await copyFiles(sourceConversationId, from, staging, targetCleared, () => true))) return false;
     const moved = await resealSessionDir(staging, transferToken, deviceSignature);
     await copyRefs(path.basename(staging));
     log.info(`[session-store] Full clone ${sourceConversationId} → ${targetConversationId} (${moved} sealed files re-sealed)`);
@@ -1184,17 +1193,16 @@ export function forkSession(
 }
 
 /**
- * The data-plane references a session's history points at (its `⟦ref:…⟧` markers). A fork
+ * The data-plane references a session's history, and its subagents', points at (its `⟦ref:…⟧` markers). A fork
  * copies them for the new conversation (encryption-client.ts forkRefs), or its history won't open there.
  */
 export async function sessionRefIds(conversationId: string): Promise<string[]> {
   const dir = sessionDir(conversationId);
   if (!existsSync(dir)) return [];
   const ids = new Set<string>();
-  for (const name of await readdir(dir)) {
-    const file = path.join(dir, name);
-    // A sealed transcript lists each line's reference ids beside it (sealed-session.ts).
-    if (name.endsWith(SEALED_SESSION_EXT)) for (const line of await readSealedLines(file)) line.meta.f?.forEach((id) => ids.add(id));
+  for (const file of await listSessionFiles(dir)) {
+    // A sealed transcript, a subagent's too, lists each line's reference ids beside it (sealed-session.ts).
+    if (file.path.endsWith(SEALED_SESSION_EXT)) for (const line of await readSealedLines(file.absPath)) line.meta.f?.forEach((id) => ids.add(id));
   }
   return [...ids];
 }

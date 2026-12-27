@@ -511,6 +511,36 @@ describe("a cleared session", () => {
     expect(readdirSync(path.dirname(store.sessionDir("x"))).filter((n) => n.startsWith("conv-gone") && n.includes("__branch__"))).toEqual([]);
   });
 
+  it("takes its subagents' transcripts along when it is cleared, branched or cloned", async () => {
+    const lines = [{ i: "0", t: "session" }, { i: "1", t: "message", p: "0", r: "assistant" }, { i: "2", t: "message", p: "1", r: "user" }];
+    const chat = lines.map((l) => `${JSON.stringify(l)}\tsealed\n`).join("");
+    const folder = "subagents/researcher/h1";
+    const sub = `${folder}/${T}`;
+    mkdirSync(path.join(store.sessionDir("conv-subs"), folder), { recursive: true });
+    write("conv-subs", chat, HOUR);
+    write("conv-subs", "its answer", HOUR, sub);
+    archive("conv-subs", chat, HOUR);
+    archive("conv-subs", "its answer", HOUR, sub);
+
+    expect(await store.branchSession("conv-subs", "conv-subs__branch__1")).toBe("copied");
+    const [copy] = readdirSync(path.join(store.sessionDir("conv-subs__branch__1"), folder));
+    expect(copy).not.toBe(T); // named as new
+    expect([local("conv-subs__branch__1", `${folder}/${copy}`), saved("conv-subs__branch__1", `${folder}/${copy}`)]).toEqual(["its answer", "its answer"]);
+
+    await store.deleteSession("conv-subs");
+    expect(existsSync(store.sessionDir("conv-subs"))).toBe(false);
+    expect([...s.objects.keys()].filter((k) => k.startsWith("claw-sessions/conv-subs/"))).toEqual([]);
+    // A copy left elsewhere isn't used again: not alone, nor a newer one of a run that outlasted the clear.
+    mkdirSync(path.join(store.sessionDir("conv-subs"), folder), { recursive: true });
+    write("conv-subs", chat, 0);
+    write("conv-subs", "its answer", 0, sub);
+    write("conv-subs", "a late one", 0, `${folder}/${NEW}`);
+    expect(await store.archiveSessionToGcs("conv-subs")).toBe(true);
+    expect([...s.objects.keys()].filter((k) => k.startsWith("claw-sessions/conv-subs/"))).toEqual([]);
+    expect(await store.branchSession("conv-subs", "conv-subs__branch__2")).toBe("failed");
+    expect(existsSync(store.sessionDir("conv-subs"))).toBe(false);
+  });
+
   it("isn't cloned when the target gets a session while the clone is saved", async () => {
     write("conv-src-2", "notes", HOUR, "notes.txt");
     s.onUpload = () => {

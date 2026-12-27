@@ -26,9 +26,9 @@ export function fromBeforeClear(file: string, changedAt: number, clearedAt: numb
   return createdAt === undefined ? changedAt < clearedAt - CLOCK_SKEW_MS : createdAt <= clearedAt;
 }
 
-/** The files that are still the session's. None when it had transcripts and all of them were cleared. */
+/** The files that are still the session's. None when it had transcripts of its own (not its subagents', in folders below) and all of them were cleared. */
 export function keptAfterClear<T extends { path: string; updatedMs: number }>(files: T[], clearedAt: number): T[] {
   const kept = files.filter((f) => !fromBeforeClear(f.path, f.updatedMs, clearedAt));
-  const hasTranscript = (some: T[]) => some.some((f) => transcriptCreatedAt(f.path) !== undefined);
+  const hasTranscript = (some: T[]) => some.some((f) => !f.path.includes("/") && transcriptCreatedAt(f.path) !== undefined);
   return hasTranscript(files) && !hasTranscript(kept) ? [] : kept;
 }
