@@ -14,7 +14,7 @@ import { errMsg } from "./errors.js";
 import type { ConversationKeyDeletion } from "@prisma/client";
 import { agentRepository } from "../repositories/agentRepository.js";
 import { userIdFilter } from "../repositories/userIdFilter.js";
-import { userIdAliasesFor } from "./users-jit.js";
+import { everyUserIdOf } from "./users-jit.js";
 import { ENCRYPTION_SCOPE_TOKEN_HEADER, runEncryptionScopeToken } from "./encryption-scope-token.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 
@@ -57,7 +57,7 @@ export async function deleteNotedKey(note: ConversationKeyDeletion): Promise<voi
   try {
     if (!CONFIG.clawEncryptionUrl) throw new Error("no vault address");
     // The person's own messages are still there: the delete is under way or failed, or they wrote again. The key stays as long.
-    if (await prisma.chatMessage.findFirst({ where: { ...userIdFilter(await userIdAliasesFor(userId)), agentSlug, conversationId }, select: { id: true } })) throw new Error("the chat is still there");
+    if (await prisma.chatMessage.findFirst({ where: { ...userIdFilter(await everyUserIdOf(userId)), agentSlug, conversationId }, select: { id: true } })) throw new Error("the chat is still there");
     const token = runEncryptionScopeToken({ sessionId: `shred-${randomUUID()}`, orgId, userId, agentId, conversationId, ttlSeconds: 120 });
     if (!token) throw new Error("no scope token");
     const res = await internalFetch(`${CONFIG.clawEncryptionUrl}${PATH}`, {

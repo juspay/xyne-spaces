@@ -9,7 +9,8 @@ process.env["RUN_QUEUE_AUTOMATION_CONCURRENCY"] = "1";
 type Hooks = { onDrainRequested: (begun: boolean, stoppedTasks: string[]) => Promise<string> };
 const m = vi.hoisted(() => ({
   process: undefined as undefined | ((job: unknown, token?: string) => Promise<void>),
-  processOld: undefined as undefined | ((job: unknown) => Promise<void>),
+  processOld: undefined as undefined | ((job: unknown, token?: string) => Promise<void>),
+  owner: "free",
   active: {} as Record<string, unknown>,
   processTask: vi.fn(),
   draining: false,
@@ -36,7 +37,7 @@ vi.mock("../src/drain.js", () => ({ isDraining: () => m.draining }));
 vi.mock("../src/storage.js", () => ({ gcsDownloadResultMarker: vi.fn(async () => null) }));
 vi.mock("../src/run-ownership.js", () => ({
   claimOwnership: async () => true, createOwnerToken: () => "pod:1", currentOwnerPod: async () => null, fenceSession: vi.fn(),
-  inspectOwner: async () => ({ status: "free", holder: null }), releaseOwnership: async () => true, registerOwnedSession: vi.fn(),
+  inspectOwner: async () => ({ status: m.owner, holder: null }), releaseOwnership: async () => true, registerOwnedSession: vi.fn(),
   unregisterOwnedSession: vi.fn(), unfenceSession: vi.fn(), warmOwnershipClient: vi.fn(),
 }));
 vi.mock("../src/run-control.js", () => ({ startRunControlSubscriber: vi.fn() }));
@@ -137,7 +138,18 @@ describe("a run put back in the queue", () => {
 
   it("tells the thread of a run that waited in the queue of the release before, and doesn't start it", async () => {
     m.sendCallback.mockClear();
-    await m.processOld!({ data: waiting().run });
+    const moveToDelayed = vi.fn(async () => {});
+    const old = () => m.processOld!({ data: waiting().run, moveToDelayed }, "lock").catch(() => {});
+    m.owner = "alive-other";
+    await old();
+    m.owner = "free";
+    expect(m.sendCallback).not.toHaveBeenCalled();
+    m.sendCallback.mockResolvedValueOnce(false);
+    await old();
+    expect(moveToDelayed).toHaveBeenCalledTimes(2);
+    m.sendCallback.mockClear();
+    await old();
+    expect(moveToDelayed).toHaveBeenCalledTimes(2);
     expect(m.sendCallback).toHaveBeenCalledExactlyOnceWith("http://claw.invalid/result", token, expect.objectContaining({ sessionId: "s1", status: "failed", error: expect.stringContaining("send it again") }));
     expect(m.processTask).not.toHaveBeenCalled();
   });

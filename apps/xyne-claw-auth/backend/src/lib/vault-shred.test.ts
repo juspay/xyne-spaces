@@ -10,7 +10,7 @@ const m = vi.hoisted(() => ({
 }));
 const config = vi.hoisted(() => ({ clawEncryptionUrl: "http://vault.local" }));
 vi.mock("../config.js", () => ({ CONFIG: config }));
-vi.mock("./users-jit.js", () => ({ userIdAliasesFor: async (id: string) => [id, `spaces-${id}`] }));
+vi.mock("./users-jit.js", () => ({ everyUserIdOf: async (id: string) => [id, `spaces-${id}`] }));
 vi.mock("../db.js", () => ({
   prisma: {
     chatMessage: {

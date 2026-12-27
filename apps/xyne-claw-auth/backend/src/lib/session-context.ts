@@ -479,7 +479,11 @@ export async function answersAsBefore(sessionId: string, before: Pick<SessionCon
   const { agentSlug, responseMode, mode } = before;
   if (!mode && (agentSlug !== "digital-twin" || responseMode !== "conversation")) return;
   const own = await contextFromRow(sessionId);
-  if (own) await keepContext(sessionId, { ...own, responseMode, ...(mode ? { mode } : {}) });
+  if (!own) return;
+  // The conversation's context has more (its plan card, the person's approval); only when it is the same person's.
+  const last = agentSlug && agentSlug !== "digital-twin" ? await getSessionByConv(own.conversationId, agentSlug) : null;
+  const base = last && contextOwner(last) === own.senderId ? last : own;
+  await keepContext(sessionId, { ...base, responseMode, ...(mode ? { mode } : {}) });
 }
 
 /** Keep `ctx` for a session that has none; the one to use, which is the run's own when that was saved meanwhile. */

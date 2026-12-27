@@ -105,4 +105,7 @@ it("a twin that answered in the conversation does so in the run that goes on for
   expect(await getSession("other")).toBeNull();
   await answersAsBefore("plans", { agentSlug: "helper", responseMode: "conversation", mode: "plan" });
   expect(await getSession("plans")).toMatchObject({ mode: "plan", senderId: "b" });
+  await setSession("run-b", ctxOf("b", { planMessageId: "card", runApproval: "signed" }));
+  await answersAsBefore("plans-again", { agentSlug: "helper", responseMode: "conversation", mode: "plan" });
+  expect(await getSession("plans-again")).toMatchObject({ mode: "plan", planMessageId: "card", runApproval: "signed" });
 });

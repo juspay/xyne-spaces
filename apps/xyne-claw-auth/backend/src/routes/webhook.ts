@@ -206,10 +206,11 @@ function isCapacityFailure(payload: { status?: string; error?: unknown; emptyRea
  * generic failure notice).
  */
 /**
- * Why the model refused this run, for the thread, when the run failed on a model call the
- * provider turned down for good (claw agent.ts isPermanentProviderDetail). Null otherwise.
+ * Why this run failed, for the thread: Claw was updated, or a model call the provider turned
+ * down for good (claw agent.ts isPermanentProviderDetail). Null otherwise.
  */
-function modelRefusalNotice(rawErr: string): string | null {
+function failureNotice(rawErr: string): string | null {
+  if (/Claw was updated while this waited/.test(rawErr)) return "Claw was updated while your message waited, so I didn't start on it. Please send it again.";
   if (/data plane: ref-unavailable/i.test(rawErr)) {
     return "I couldn't respond: part of this conversation is no longer available to me. Start a new thread and try again.";
   }
@@ -4166,7 +4167,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       ctx.responseMode === "conversation"
     ) {
       const isQuota = /\b429\b|quota|rate.?limit|exceeded|out of credit/i.test(rawErr);
-      const refused = modelRefusalNotice(rawErr);
+      const refused = failureNotice(rawErr);
       const harnessLabel = payload.localHarnessProvider === "codex-cli" ? "Codex CLI" : "Claude Code";
       const notice = payload.localHarnessUnreachable
         ? `I couldn't reach **${harnessLabel}** on your machine, and running this on Xyne's servers instead didn't start either. Open the Xyne desktop app (or turn off the local harness for this agent) and try again.`

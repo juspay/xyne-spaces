@@ -294,12 +294,17 @@ export function runQueueConnectionOptions(): (RedisConnectionOptions & { maxRetr
 }
 
 /** Runs the release before left in its own queue aren't started: their thread hears that they have to be sent again. */
-export async function endOldQueuedRun(run: InternalRunPayload): Promise<void> {
+async function endOldQueuedRun(job: Job<InternalRunPayload>, token?: string): Promise<void> {
+  const run = job.data;
   const { sessionId, sessionToken, callbackUrl, userId, conversationId, agentSlug, idempotencyKey } = run;
   if (!sessionId?.trim() || !sessionToken?.trim() || !callbackUrl) return;
   if (await finishedResult(idempotencyKey ?? sessionId, run).catch(() => null)) return;
+  if ((await inspectOwner(sessionId, createOwnerToken())).status === "alive-other") {
+    await job.moveToDelayed(Date.now() + OWNER_DEFER_MS, token);
+    throw new DelayedError();
+  }
   clog.warn(`[run-queue] session=${sessionId} waited in the queue of the release before — telling its thread`);
-  await sendCallback(callbackUrl, sessionToken.trim(), {
+  const told = await sendCallback(callbackUrl, sessionToken.trim(), {
     sessionId,
     userId: userId ?? null,
     conversationId: conversationId ?? null,
@@ -307,6 +312,9 @@ export async function endOldQueuedRun(run: InternalRunPayload): Promise<void> {
     status: "failed",
     error: "run_interrupted: Claw was updated while this waited — please send it again",
   });
+  if (told) return;
+  await job.moveToDelayed(Date.now() + PRESSURE_BACKOFF_MAX_MS, token);
+  throw new DelayedError();
 }
 
 export function startRunQueueWorker(): Worker<QueuedRun> | null {
@@ -387,7 +395,7 @@ export function startRunQueueWorker(): Worker<QueuedRun> | null {
     },
   );
 
-  new Worker<InternalRunPayload>("run-execution", (job) => endOldQueuedRun(job.data), { connection }).on("error", (err: Error) => {
+  new Worker<InternalRunPayload>("run-execution", endOldQueuedRun, { connection, maxStalledCount: 2 }).on("error", (err: Error) => {
     clog.warn(`[run-queue] old queue: ${err.message}`);
   });
 
