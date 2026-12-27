@@ -123,6 +123,12 @@ describe("ensureUserExists at sign-in", () => {
     expect(m.users.size).toBe(0);
   });
 
+  it("adds nobody from an unmapped workspace, whichever agent they came through", async () => {
+    m.stored = { kind: "unmapped" };
+    expect(await ensureUserExists("new-12", "webhook", "org-1", { clawAgentId: "a1", workspaceId: "ws1" })).toBe(false);
+    expect(m.users.size).toBe(0);
+  });
+
   describe("with what Spaces says about the workspace", () => {
     const say = (workspaceStatus: string) => m.profile.mockImplementation(async (id: string) => ({
       id, email: `${id}@x.io`, name: "Ada", spacesOrgMemberId: null, workspaceId: "ws1", spacesOrgId: "so1", workspaceStatus, spacesOrgName: "Acme",

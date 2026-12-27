@@ -8,7 +8,7 @@
  * (webhook, scheduled job, MCP call resolved purely from the Spaces session
  * cookie) failed if the user had never opened the dashboard.
  *
- * `ensureUserExists(userId, caller, orgHint, via)` plugs that gap: when a request
+ * `ensureUserExists(userId, caller, _, via)` plugs that gap: when a request
  * lands for a `userId` we don't have a row for, we look the profile up in Spaces
  * (a signed service call: as the agent's bot `via` names, in its workspace, or for a user
  * who just signed in) and upsert it locally. Idempotent — repeat calls are cheap.
@@ -263,23 +263,14 @@ async function linkSpacesIdentity(spacesUser: SpacesUserProfile, orgId: string, 
  *   1. The user's Spaces workspace -> claw org (lib/spaces-mapping.ts
  *      resolveWorkspaceOrg): registered or confirmed from the workspace's
  *      Spaces org and status; an INACTIVE or conflicting workspace refuses.
- *   2. `orgHint` — an explicit org (e.g. the invoked agent's org), used only
- *      when there is no workspace mapping and fail-closed policy is not active.
- *   3. Fallback — the default org (Juspay). Once a second tenant is live, set
- *      `JIT_UNMAPPED_WORKSPACE_POLICY=reject` to FAIL CLOSED for unmapped
- *      workspaces so a new Spaces tenant can't silently pollute the default org.
- *      A sign-in always fails closed here.
+ *   2. No mapping: no org, so no user.
  *
- * Returns null only when nothing resolves AND the policy refuses a fallback —
- * the caller treats null as "skip JIT" (a normal hard miss).
+ * The caller treats null as "skip JIT" (a normal hard miss).
  */
 async function resolveOrgForNewUser(
   spacesUser: SpacesUserProfile,
-  orgHint?: string,
   signIn = false,
 ): Promise<string | null> {
-  const policy = signIn ? "reject" : (process.env["JIT_UNMAPPED_WORKSPACE_POLICY"] ?? "default").trim().toLowerCase();
-
   // 1. Spaces workspace -> org mapping, registered or confirmed from what Spaces said about the
   //    workspace (its org and status); without that, the stored ACTIVE mapping only. A workspace
   //    that is INACTIVE or mapped to another org gets no user, and nothing else is tried.
@@ -309,29 +300,8 @@ async function resolveOrgForNewUser(
     }
   }
 
-  if (policy === "reject") {
-    log.warn(
-      `[users-jit] unmapped workspace "${spacesUser.workspaceId ?? "(none)"}" for user ${spacesUser.id}; ` +
-        `${signIn ? "sign-in" : "JIT_UNMAPPED_WORKSPACE_POLICY=reject"} -> refusing JIT (no default-org fallback)`,
-    );
-    return null;
-  }
-
-  // 2. Explicit hint, after workspace source-of-truth checks.
-  const hint = (orgHint ?? "").trim();
-  if (hint) {
-    const org = await prisma.organization.findUnique({ where: { id: hint }, select: { id: true } });
-    if (org) {
-      log.warn(
-        `[users-jit] user=${spacesUser.id} workspace=${spacesUser.workspaceId ?? "(none)"} has no surface mapping; using orgHint=${hint}`,
-      );
-      return org.id;
-    }
-    log.warn(`[users-jit] orgHint "${hint}" not found - falling through to default org`);
-  }
-
-  // 3. Fallback (policy-gated above).
-  return getDefaultOrgId();
+  log.warn(`[users-jit] unmapped workspace "${spacesUser.workspaceId ?? "(none)"}" for user ${spacesUser.id}; refusing JIT`);
+  return null;
 }
 
 /** How long before Spaces is asked again about a user it said could not be linked, or after an error. */
@@ -352,15 +322,16 @@ const signIns = new Map<string, Promise<boolean>>();
 export async function ensureUserExists(
   userId: string,
   caller: SpacesAuthCaller = "unknown",
-  orgHint?: string,
+  /** Not used: the org is the workspace's. Kept so callers' arguments stay in place. */
+  _orgHint?: string,
   via?: ProfileSource,
 ): Promise<boolean> {
   if (!userId) return false;
-  if (!via || !("signedInTo" in via)) return mirrorUser(userId, caller, orgHint, via);
+  if (!via || !("signedInTo" in via)) return mirrorUser(userId, caller, via);
 
   const running = signIns.get(userId);
   if (running) return running;
-  const attempt = mirrorUser(userId, caller, orgHint, via);
+  const attempt = mirrorUser(userId, caller, via);
   signIns.set(userId, attempt);
   const forgetIn = (ms: number) => setTimeout(() => signIns.delete(userId), ms).unref();
   try {
@@ -377,7 +348,6 @@ export async function ensureUserExists(
 async function mirrorUser(
   userId: string,
   caller: SpacesAuthCaller,
-  orgHint: string | undefined,
   via: ProfileSource | undefined,
 ): Promise<boolean> {
   const signIn = !!via && "signedInTo" in via;
@@ -408,16 +378,16 @@ async function mirrorUser(
   if (!spacesUser) return !signIn && Boolean(existing);
 
   // The user row must carry an orgId at INSERT time (orgId is NOT NULL). Resolve
-  // via §13.2 (hint → workspace mapping → default). Fail closed if nothing
+  // by the workspace mapping. Fail closed if nothing
   // resolves rather than attempting an org-less insert that would violate the
   // constraint. Downstream treats a false return as a normal hard miss.
-  const orgId = await resolveOrgForNewUser(spacesUser, orgHint, signIn);
+  const orgId = await resolveOrgForNewUser(spacesUser, signIn);
   // A sign-in's refusal is an answer (logged there), not a broken setup.
   if (!orgId && signIn) return false;
   if (!orgId) {
     log.error(
       `[users-jit] could not resolve an org for user ${spacesUser.id} (workspace=${spacesUser.workspaceId ?? "none"}). ` +
-        `Check ConnectedSurface/SurfaceTenantLink mapping / JIT_UNMAPPED_WORKSPACE_POLICY / that scripts/backfill-default-org.ts ran.`,
+        `Check the workspace's ConnectedSurface/SurfaceTenantLink mapping.`,
     );
     return false;
   }
