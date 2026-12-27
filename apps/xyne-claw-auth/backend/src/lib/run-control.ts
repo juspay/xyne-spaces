@@ -13,14 +13,14 @@ import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { noteRunStopped } from "./brain-run-stops.js";
-import { fetchClawRunWithRetry, isConnectionRefusedClassError } from "./claw-fetch.js";
+import { fetchClawRunWithRetry } from "./claw-fetch.js";
 import { consumeAlreadyOpenStream, type ConsumeClawStreamOptions, type ConsumeClawStreamResult } from "./consume-claw-stream.js";
 import { cancelDataPlaneRun } from "./data-plane.js";
 import { armHeadlessFinalizeCheck, isScheduledOrAutomationEvent, postBrokenSseTerminalCallback } from "./run-bridge.js";
 import { internalFetch } from "./safe-fetch.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { ActAsRefused, asOwnerOnApproval, asPerson } from "./act-as.js";
-import { AGENT_RUN_USER, isAgentRunUser } from "./agent-owned-run.js";
+import { AGENT_RUN_USER } from "./agent-owned-run.js";
 import { claimAtCreation, ownerOf } from "../acl/policies/conversation.js";
 import { currentPrincipal, isPersonInOrg } from "../acl/principal.js";
 import { conversationKind } from "./conversation-kind.js";
@@ -131,8 +131,9 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
   if (!preparation.ok) return { ok: false, status: preparation.status, error: preparation.error };
   const prepared = preparation.prepared;
   const { sessionId, sessionToken, forwardBody, conversationId, agentSlug, eventType, callbackUrl } = prepared;
-  // The runtime didn't take the run: it ends at the data plane too, before the caller can retry
-  // (Spaces' note has one live run at a time).
+  // A run reported as not started is over at the data plane too, also when the runtime may have
+  // taken it before the connection was lost. It ends before the caller can retry (Spaces' note has
+  // one live run at a time).
   const notStarted = async (status: number, error: string): Promise<RunStream> => {
     await cancelDataPlaneRun(sessionId);
     return { ok: false, status, error };
@@ -156,10 +157,7 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
   } catch (err) {
     log.error(`[run-control] claw unreachable (sessionId=${sessionId}): ${errMsg(err)}`);
     await failRunStart(prepared, err);
-    // A connection lost later may have left a person's run going: that one isn't ended here. An
-    // agent's own run is, or its note would hold back the retry.
-    if (isConnectionRefusedClassError(err) || isAgentRunUser(who.userId)) return notStarted(502, "Failed to reach agent service");
-    return { ok: false, status: 502, error: "Failed to reach agent service" };
+    return notStarted(502, "Failed to reach agent service");
   }
   if (!clawRes.ok || !clawRes.body) {
     const errText = await clawRes.text().catch(() => "");

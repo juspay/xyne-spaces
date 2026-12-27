@@ -24,7 +24,7 @@ vi.mock("../acl/identity.js", () => ({
 }));
 vi.mock("../acl/policies/conversation.js", () => ({ claimAtCreation: m.claim, ownerOf: (p: { userId: string; ids: string[]; orgId: string; agentSlug?: string }) => ({ userId: p.userId, ids: p.ids, orgId: p.orgId, agentSlug: p.agentSlug }) }));
 vi.mock("./start-run.js", () => ({ startRun: m.startRun, prepareRun: m.prepareRun, persistRunStart: m.persistRunStart, failRunStart: m.failRunStart, persistUserMessage: m.persistUserMessage }));
-vi.mock("./claw-fetch.js", async (original) => ({ ...(await original<object>()), fetchClawRunWithRetry: m.fetchClawRunWithRetry }));
+vi.mock("./claw-fetch.js", () => ({ fetchClawRunWithRetry: m.fetchClawRunWithRetry }));
 vi.mock("./safe-fetch.js", () => ({ internalFetch: m.internalFetch }));
 vi.mock("./service-assertion.js", () => ({ serviceAuthHeaders: () => ({ "x-service-assertion": "a" }) }));
 vi.mock("./data-plane.js", () => ({ cancelDataPlaneRun: m.cancelDataPlaneRun }));
@@ -204,20 +204,11 @@ describe("run-control", () => {
     expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
   });
 
-  it("openRunStream closes the row and doesn't end a person's run when the connection was lost after it was sent", async () => {
+  it("openRunStream ends the run when the connection was lost after it was sent", async () => {
     m.prepareRun.mockResolvedValue(prepared());
     m.fetchClawRunWithRetry.mockRejectedValue(new Error("socket hang up"));
     await expect(openRunStream({ task: "hi" })).resolves.toMatchObject({ ok: false, status: 502 });
     expect(m.failRunStart).toHaveBeenCalledOnce();
-    expect(m.cancelDataPlaneRun).not.toHaveBeenCalled();
-  });
-
-  it("openRunStream ends an agent's own run also when the connection was lost after it was sent", async () => {
-    const { runAs } = await import("../acl/principal.js");
-    m.prepareRun.mockResolvedValue(prepared());
-    m.fetchClawRunWithRetry.mockRejectedValue(new Error("socket hang up"));
-    const helperRun = { kind: "run" as const, userId: "agent", ids: ["agent"], orgId: "org-1", sessionId: "s-h", agentSlug: "helper" };
-    await expect(runAs(helperRun, () => openRunStream({ task: "hi", agentSlug: "helper" }, { userId: "agent" }))).resolves.toMatchObject({ ok: false, status: 502 });
     expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
   });
 
