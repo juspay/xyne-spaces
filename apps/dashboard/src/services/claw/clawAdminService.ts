@@ -55,9 +55,9 @@ export async function listPendingRequests(
 ): Promise<AgentRequestItem[]> {
   const requests = await clawApiRequest<AgentRequestItem[]>(
     `/agents/requests/pending${scopeQuery(scope)}`,
-    { userId, openTexts: false },
+    { userId },
   );
-  return openClawTexts(requests.map(withSkillBase));
+  return openClawTexts(requests.map(withSkillBase), 'agentRequest');
 }
 
 /** A sealed skill proposal (`⟦text:t@n⟧`, base `v:<m>`) gets its base version's marker, opened with it for the diff. */
@@ -197,7 +197,7 @@ export async function listAdminScheduledJobs(
   if (opts.scope === 'all') params.set('orgScope', 'all');
   return clawApiRequest<{ rows: AdminScheduledJob[]; total: number }>(
     `/admin/scheduled-jobs?${params.toString()}`,
-    { userId },
+    { userId, texts: 'jobRows' },
   );
 }
 
@@ -209,7 +209,10 @@ export async function cancelScheduledJob(userId: string, jobId: string): Promise
 }
 
 export async function listMcpPublishRequests(userId: string): Promise<McpPublishRequest[]> {
-  return clawApiRequest<McpPublishRequest[]>('/servers/publish-requests', { userId });
+  return clawApiRequest<McpPublishRequest[]>('/servers/publish-requests', {
+    userId,
+    texts: 'connector',
+  });
 }
 
 /**

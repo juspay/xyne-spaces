@@ -1,4 +1,10 @@
-import { clawApiRequest, clawRequest, openClawRunText, openClawRuns } from './clawRequest';
+import {
+  clawApiRequest,
+  clawRequest,
+  openClawRunText,
+  openClawRuns,
+  openClawTexts,
+} from './clawRequest';
 import type {
   AgentRun,
   AgentRunHealth,
@@ -59,7 +65,7 @@ export async function listAgentRuns(
     headers: { ...(userId ? { 'x-user-id': userId } : {}) },
   });
   return {
-    rows: await openClawRuns(body.data),
+    rows: await openClawRuns(await openClawTexts(body.data, 'run')),
     total: body.total,
     users: body.facets?.users ?? [],
   };
@@ -83,7 +89,7 @@ export async function getAgentRunMonitorDetail(
 ): Promise<AgentRunMonitorDetail> {
   const detail = await clawApiRequest<AgentRunMonitorDetail>(
     `${agentMonitorPath(agentSlug)}/runs/${encodeURIComponent(sessionId)}`,
-    { userId },
+    { userId, texts: 'runDetail' },
   );
   // A delegated child's text lives in its parent's run: the detail opens in the run's conversation.
   return openClawRunText(detail.run.agentSlug, detail.run.conversationId, detail);
@@ -115,11 +121,14 @@ export async function listOwnFailedRuns(
   const body = await clawRequest<{ data: AgentRun[] }>(`/api/v1/runs/paged?${params.toString()}`, {
     headers: { 'x-user-id': userId },
   });
-  return openClawRuns(body.data);
+  return openClawRuns(await openClawTexts(body.data, 'run'));
 }
 
 export async function getAgentRun(userId: string, sessionId: string): Promise<AgentRun> {
-  const run = await clawApiRequest<AgentRun>(`/runs/${encodeURIComponent(sessionId)}`, { userId });
+  const run = await clawApiRequest<AgentRun>(`/runs/${encodeURIComponent(sessionId)}`, {
+    userId,
+    texts: 'run',
+  });
   return openClawRunText(run.agentSlug, run.conversationId, run);
 }
 
@@ -129,5 +138,7 @@ export async function listConversationRuns(
   agentSlug: string,
 ): Promise<AgentRun[]> {
   const params = new URLSearchParams({ conversationId, agentSlug, limit: '200' });
-  return openClawRuns(await clawApiRequest<AgentRun[]>(`/runs?${params.toString()}`, { userId }));
+  return openClawRuns(
+    await clawApiRequest<AgentRun[]>(`/runs?${params.toString()}`, { userId, texts: 'run' }),
+  );
 }

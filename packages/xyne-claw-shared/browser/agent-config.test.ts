@@ -120,6 +120,21 @@ describe("sealAgentConfig", () => {
     expect((await saved("card")).config["planModePrompt"]).toMatchObject({ slot: slotOf("planModePrompt") });
   });
 
+  it("refuses a state it was given twice with the same markers under other keys", async () => {
+    const [one, two] = stored.skillTriggers;
+    for (const [revision, change] of [["renamed", { skillTriggers: [{ ...one, id: "uno" }, two] }], ["typed", { outputFormat: { type: "json", template: m("b") } }]] as const) {
+      for (const config of [stored, { ...stored, ...change }]) rememberConfigs({ id: "agent-1", slug: "keys", config: { ...config, revision } });
+      await expect(save({ ...opened(stored), revision, planModePrompt: "Plan twice." }, { ...stored, revision }, "keys")).rejects.toThrow(CONFIG_CHANGED);
+    }
+    nothingSigned();
+  });
+
+  it("refuses a config that came with a marker outside its texts, whatever the page sends", async () => {
+    rememberConfigs({ id: "agent-1", slug: "odd", config: { ...stored, model: m("d") } });
+    await expect(save({ ...opened(stored), model: "x" }, stored, "odd")).rejects.toThrow(/another setting/);
+    nothingSigned();
+  });
+
   it("refuses a page made on an older config, or one this browser never loaded", async () => {
     await expect(save({ ...opened(stored), planModePrompt: "Plan twice." }, { ...stored, revision: "r2" })).rejects.toThrow(CONFIG_CHANGED);
     await expect(save({ ...stored, revision: "r9" }, { ...stored, revision: "r9" })).rejects.toThrow(CONFIG_CHANGED);

@@ -76,11 +76,12 @@ describe("openTexts", () => {
 
   it("leaves refused markers in place and asks nothing when there are none", async () => {
     plane({ [`${A}@1`]: "body" }, { [A]: 1 });
-    const value = { a: `⟦text:${A}⟧`, b: [`⟦text:${B}⟧`] };
-    expect(await openTextMarkers("/claw/api/v1", {}, value)).toEqual({ a: "body", b: [`⟦text:${B}⟧`] });
+    const value = [{ note: `⟦text:${A}⟧` }, { note: `⟦text:${B}⟧` }];
+    expect(await openTextMarkers("/claw/api/v1", {}, value, "skillRequest")).toEqual([{ note: "body" }, { note: `⟦text:${B}⟧` }]);
+    expect(value[0]!.note).toBe(`⟦text:${A}⟧`);
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
-    expect(await openTextMarkers("/claw/api/v1", {}, { a: "plain" })).toEqual({ a: "plain" });
+    for (const none of [{ note: "plain" }, { status: `⟦text:${A}⟧` }]) expect(await openTextMarkers("/claw/api/v1", {}, none, "skillRequest")).toEqual(none);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

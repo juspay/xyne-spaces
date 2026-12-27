@@ -25,7 +25,9 @@ describe('agentDraftPromptQuery', () => {
     m.request.mockResolvedValue({ systemPrompt: 'Be brief' });
     const { queryFn } = agentDraftPromptQuery('req/1', 'pending');
     expect(await (queryFn as () => Promise<string>)()).toBe('Be brief');
-    expect(m.request).toHaveBeenCalledWith('/agents/draft-requests/req%2F1/prompt');
+    expect(m.request).toHaveBeenCalledWith('/agents/draft-requests/req%2F1/prompt', {
+      texts: 'draftPrompt',
+    });
   });
 
   it('says why there is no prompt to show', () => {

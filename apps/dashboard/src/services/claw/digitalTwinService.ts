@@ -164,7 +164,7 @@ export function resumeDigitalTwinBackfill(userId: string): Promise<{ resumed: nu
 export function listDigitalTwinMemoryFiles(
   userId: string,
 ): Promise<{ files: DigitalTwinMemoryFile[]; maxLoaded: number; maxChars: number }> {
-  return clawApiRequest('/digital-twin/memory-files', { userId });
+  return clawApiRequest('/digital-twin/memory-files', { userId, texts: 'memoryFiles' });
 }
 
 const memoryFilePath = (name: string): string =>
@@ -178,6 +178,7 @@ export async function saveDigitalTwinMemoryFile(
   const memoryFile = { agentSlug: 'digital-twin', name, shared: false };
   return clawApiRequest(memoryFilePath(name), {
     userId,
+    texts: 'memoryFiles',
     method: 'PUT',
     body: JSON.stringify({ content: await sealClawText('memory-file', { memoryFile }, content) }),
   });
@@ -190,6 +191,7 @@ export function setDigitalTwinMemoryFileLoad(
 ): Promise<{ file: DigitalTwinMemoryFile }> {
   return clawApiRequest(`${memoryFilePath(name)}/load`, {
     userId,
+    texts: 'memoryFiles',
     method: 'POST',
     body: JSON.stringify({ load }),
   });

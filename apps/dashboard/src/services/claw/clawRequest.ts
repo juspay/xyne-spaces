@@ -7,6 +7,7 @@
 // bodies / error surfaces (the create wizard) routes through this instead.
 
 import { rememberConfigs } from '../../../../../packages/xyne-claw-shared/browser/agent-config';
+import type { StoredTexts } from '../../../../../packages/xyne-claw-shared/src/stored-texts';
 import {
   openRows,
   openTextMarkers,
@@ -47,18 +48,18 @@ export const clawErrorText = (error: unknown, fallback: string): string => {
 export interface ClawApiRequestInit extends Omit<RequestInit, 'headers'> {
   userId?: string;
   headers?: Record<string, string>;
-  /** false: keep `⟦text⟧` markers (a caller that needs the ids, e.g. to diff two versions). */
-  openTexts?: boolean;
+  /** What the reply holds, for its stored texts to be opened; without it their markers stay. */
+  texts?: StoredTexts;
 }
 
 /**
- * `value` with its stored agent texts (`⟦text⟧` markers: prompts, skills, files, instructions)
- * opened for this browser; plain text passes through and a marker it can't open stays.
+ * `value`, a reply holding `kind`, with its stored texts opened for this browser in the fields that
+ * hold them (packages/xyne-claw-shared/src/stored-texts.ts); plain text passes through.
  */
-export function openClawTexts<T>(value: T): Promise<T> {
+export function openClawTexts<T>(value: T, kind: StoredTexts): Promise<T> {
   rememberConfigs(value);
   // A marker this browser can't open (not approved yet, a refused id) stays, as the screen shows.
-  return openTextMarkers(`${CLAW_API_BASE}/api/v1`, {}, value).catch(() => value);
+  return openTextMarkers(`${CLAW_API_BASE}/api/v1`, {}, value, kind).catch(() => value);
 }
 
 /** Stored texts by id, as openTexts gives them; none when this browser can't open them. */
@@ -93,10 +94,7 @@ export function openClawRunText<T>(
     .catch(() => value);
 }
 
-export async function clawRequest<T>(
-  path: string,
-  init?: RequestInit & { openTexts?: boolean },
-): Promise<T> {
+export async function clawRequest<T>(path: string, init?: RequestInit): Promise<T> {
   // Central claw transport predates the dashboard's axios-only service rule.
   // eslint-disable-next-line local-rules/no-fetch-use-axios
   const res = await fetch(`${CLAW_API_BASE}${path}`, {
@@ -114,12 +112,13 @@ export async function clawRequest<T>(
   }
 
   const body = (await res.json()) as T;
-  return init?.openTexts === false ? body : openClawTexts(body);
+  rememberConfigs(body);
+  return body;
 }
 
 /** Calls a standard `/api/v1` endpoint and unwraps its `{ success, data }` envelope. */
 export async function clawApiRequest<T>(path: string, init: ClawApiRequestInit = {}): Promise<T> {
-  const { userId, headers, ...rest } = init;
+  const { userId, headers, texts, ...rest } = init;
   const body = await clawRequest<{ success: boolean; data: T }>(`/api/v1${path}`, {
     ...rest,
     headers: {
@@ -127,5 +126,5 @@ export async function clawApiRequest<T>(path: string, init: ClawApiRequestInit =
       ...headers,
     },
   });
-  return body.data;
+  return texts ? openClawTexts(body.data, texts) : body.data;
 }

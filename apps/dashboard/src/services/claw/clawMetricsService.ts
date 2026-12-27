@@ -1,5 +1,5 @@
 import type { Agent } from './clawAuthAgentTypes';
-import { clawApiRequest, clawRequest } from './clawRequest';
+import { clawApiRequest, clawRequest, openClawTexts } from './clawRequest';
 import type {
   AdminOrgScope,
   AgentMetrics,
@@ -28,16 +28,17 @@ export function fetchGlobalMetrics(
   });
 }
 
-export function fetchAgentMetrics(
+export async function fetchAgentMetrics(
   userId: string,
   slug: string,
   days: ClawMetricsDays,
   orgScope?: AdminOrgScope,
 ): Promise<AgentMetrics> {
-  return clawRequest(
+  const metrics = await clawRequest<AgentMetrics>(
     `/api/v1/metrics/agent/${encodeURIComponent(slug)}?${metricsParams(days, orgScope)}`,
     { headers: { [USER_ID_HEADER]: userId } },
   );
+  return openClawTexts(metrics, 'sentiment');
 }
 
 /** Same filters as the page: window, org scope and (optionally) one agent. */

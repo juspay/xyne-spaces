@@ -12,7 +12,9 @@ import type { Skill, SkillFileMeta } from './clawSkillsTypes';
  * personal skills. Mirrors claw-auth's listSkills.
  */
 export function listSkills(userId: string): Promise<Skill[]> {
-  return clawApiRequest<Skill[]>(`/skills?userId=${encodeURIComponent(userId)}`);
+  return clawApiRequest<Skill[]>(`/skills?userId=${encodeURIComponent(userId)}`, {
+    texts: 'skill',
+  });
 }
 
 export interface CreateSkillPayload {
@@ -26,6 +28,7 @@ export interface CreateSkillPayload {
 /** Creates a personal skill (`POST /skills`). Mirrors claw-auth's createSkill. */
 export async function createSkill(payload: CreateSkillPayload, userId: string): Promise<Skill> {
   return clawApiRequest<Skill>('/skills', {
+    texts: 'skill',
     method: 'POST',
     userId,
     body: JSON.stringify(await sealedClawCreate(payload, { content: ['skill-body', {}] })),
@@ -49,6 +52,7 @@ export interface SkillFileContent extends SkillFileMeta {
 export function getSkillFile(slug: string, fileId: string): Promise<SkillFileContent> {
   return clawApiRequest<SkillFileContent>(
     `/skills/${encodeURIComponent(slug)}/files/${encodeURIComponent(fileId)}`,
+    { texts: 'skillFile' },
   );
 }
 
@@ -65,6 +69,7 @@ export async function updateSkill(
     content: ['skill-body', { skillSlug: slug }, textSlot.skillBody(id)],
   });
   return clawApiRequest<Skill>(`/skills/${encodeURIComponent(slug)}`, {
+    texts: 'skill',
     method: 'PUT',
     userId,
     body: JSON.stringify(body),
@@ -133,6 +138,7 @@ export function getSkillShareRequest(
 ): Promise<SkillShareRequest | null> {
   return clawApiRequest<SkillShareRequest | null>(`/skills/${encodeURIComponent(slug)}/request`, {
     userId,
+    texts: 'skillRequest',
   });
 }
 
@@ -207,6 +213,7 @@ export function importSkills(
   userId: string,
 ): Promise<{ imported: Skill[]; failed: Array<{ path: string; error: string }> }> {
   return clawApiRequest('/skills/import', {
+    texts: 'importedSkills',
     method: 'POST',
     userId,
     body: JSON.stringify(payload),

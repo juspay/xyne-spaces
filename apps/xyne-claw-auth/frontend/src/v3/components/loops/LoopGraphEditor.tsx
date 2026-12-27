@@ -102,7 +102,7 @@ function EditorInner() {
         setCatalogue(c);
         setRows(r);
         const found = editId ? r.find((x) => x.id === editId) : undefined;
-        const existing = found ? await openStoredTexts(found) : null;
+        const existing = found ? await openStoredTexts(found, "loop") : null;
         if (editId && !existing) setLoadError("This loop command was not found or you cannot edit it.");
         if (existing) {
           setRow(existing);

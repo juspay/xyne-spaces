@@ -263,7 +263,7 @@ async function openTransitHistory(
   defaultAgentSlug: string,
 ): Promise<ClawMessagesResponse> {
   // A rating's comment is a stored text of its own, not the chat's.
-  const ratings = await openClawTexts({ ...(history.ratingByMsgId ?? {}) });
+  const ratings = await openClawTexts({ ...(history.ratingByMsgId ?? {}) }, 'ratings');
   if (
     !JSON.stringify(history).includes('⟦ref:') ||
     !ClawTransitHistory.safeParse(history).success
@@ -664,14 +664,14 @@ const CHAT_PROJECTS_URL = '/xyne-ai/v2/chat-projects';
 
 export async function fetchV2ChatProjects(): Promise<ChatProject[]> {
   const response = await apiInstance.get<ChatProjectResponse<ChatProject[]>>(CHAT_PROJECTS_URL);
-  return response.data.success ? openClawTexts(response.data.data ?? []) : [];
+  return response.data.success ? openClawTexts(response.data.data ?? [], 'instructions') : [];
 }
 
 export async function fetchV2ChatProject(projectId: string): Promise<ChatProject> {
   const response = await apiInstance.get<ChatProjectResponse<ChatProject>>(
     `${CHAT_PROJECTS_URL}/${encodeURIComponent(projectId)}`,
   );
-  return openClawTexts(response.data.data);
+  return openClawTexts(response.data.data, 'instructions');
 }
 
 export async function createV2ChatProject(input: ChatProjectInput): Promise<ChatProject> {

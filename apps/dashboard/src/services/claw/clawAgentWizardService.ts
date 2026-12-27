@@ -1,4 +1,4 @@
-import { clawRequest } from './clawRequest';
+import { clawRequest, openClawTexts } from './clawRequest';
 import { sealedClawCreate } from './clawDevice';
 import type { Agent } from './clawAuthAgentTypes';
 import type { KbSelection } from './clawKnowledgeBaseTypes';
@@ -36,5 +36,5 @@ export async function createAgent(payload: CreateAgentPayload): Promise<Agent> {
     method: 'POST',
     body: JSON.stringify(await sealedClawCreate(payload, { systemPrompt: ['agent-prompt', {}] })),
   });
-  return data.data;
+  return openClawTexts(data.data, 'agent');
 }

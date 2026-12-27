@@ -37,7 +37,7 @@ export async function connectorCredentialsBody(
 
 /** All registered MCP servers/connectors (the catalog). */
 export function listMcpServers(): Promise<McpServer[]> {
-  return clawApiRequest<McpServer[]>('/servers');
+  return clawApiRequest<McpServer[]>('/servers', { texts: 'connector' });
 }
 
 /** The current user's active MCP connections. */
@@ -419,6 +419,7 @@ export function updateMcpDefinition(
 ): Promise<McpServer> {
   const url = patch.url !== undefined && patch.url !== server.url ? patch.url : undefined;
   return clawApiRequest<McpServer>('/servers', {
+    texts: 'connector',
     method: 'POST',
     body: JSON.stringify({
       type: server.type,
@@ -478,6 +479,7 @@ export function createMcpConnector(userId: string, draft: McpConnectorDraft): Pr
     placeholder: '',
   }));
   return clawApiRequest<McpServer>('/servers', {
+    texts: 'connector',
     method: 'POST',
     body: JSON.stringify({
       name: draft.name,
@@ -509,6 +511,7 @@ export async function deleteMcpServer(userId: string, serverId: string): Promise
 /** Author-only; flips `publishStatus` to pending for the Admin -> Requests queue. */
 export function requestMcpPublish(userId: string, serverId: string): Promise<McpServer> {
   return clawApiRequest<McpServer>(`/servers/${encodeURIComponent(serverId)}/request-publish`, {
+    texts: 'connector',
     method: 'POST',
     userId,
   });

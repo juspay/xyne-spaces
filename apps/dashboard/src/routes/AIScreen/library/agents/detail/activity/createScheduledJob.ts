@@ -21,6 +21,7 @@ export async function createScheduledJob(
     label: ['schedule-label', {}],
   });
   return clawApiRequest<ScheduledJob>('/scheduled-jobs', {
+    texts: 'job',
     method: 'POST',
     userId,
     body: JSON.stringify({ userId, ...sealed }),

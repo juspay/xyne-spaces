@@ -1,6 +1,6 @@
 import { textSlot } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { withSealedClawTexts } from './clawDevice';
-import { clawRequest, openClawRuns } from './clawRequest';
+import { clawRequest, openClawRuns, openClawTexts } from './clawRequest';
 
 export interface ScheduledJob {
   readonly id: string;
@@ -68,7 +68,7 @@ export async function listScheduledJobsForAgent(
   const body = await clawRequest<SuccessEnvelope<ScheduledJob[]>>(
     `/api/v1/scheduled-jobs?${params.toString()}`,
   );
-  return body.data;
+  return openClawTexts(body.data, 'job');
 }
 
 export async function updateScheduledJob(
@@ -92,7 +92,7 @@ export async function updateScheduledJob(
       ),
     },
   );
-  return body.data;
+  return openClawTexts(body.data, 'job');
 }
 
 export async function pauseScheduledJob(id: string): Promise<{ id: string; status: string }> {
@@ -122,5 +122,6 @@ export async function listScheduledJobRuns(agentSlug: string): Promise<Scheduled
   const body = await clawRequest<SuccessEnvelope<ScheduledJobRun[]>>(
     `/api/v1/scheduled-jobs/runs?agentSlug=${encodeURIComponent(agentSlug)}`,
   );
-  return openClawRuns(body.data.map(run => ({ agentSlug, ...run })));
+  const runs = await openClawTexts(body.data, 'run');
+  return openClawRuns(runs.map(run => ({ agentSlug, ...run })));
 }

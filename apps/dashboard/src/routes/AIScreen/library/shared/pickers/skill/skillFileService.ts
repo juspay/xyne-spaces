@@ -11,5 +11,6 @@ export interface SkillFileContent {
 export function getSkillFile(slug: string, fileId: string): Promise<SkillFileContent> {
   return clawApiRequest<SkillFileContent>(
     `/skills/${encodeURIComponent(slug)}/files/${encodeURIComponent(fileId)}`,
+    { texts: 'skillFile' },
   );
 }

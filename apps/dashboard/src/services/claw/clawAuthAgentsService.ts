@@ -10,7 +10,7 @@ import type {
   UpdateAgentPayload,
 } from './clawAuthAgentTypes';
 import { sealedNote } from './clawAdminService';
-import { clawApiRequest, clawRequest, openClawTextIds } from './clawRequest';
+import { clawApiRequest, clawRequest, openClawTextIds, openClawTexts } from './clawRequest';
 import { parseTextMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import {
   sealAgentSave,
@@ -36,12 +36,12 @@ export async function listClawAuthAgents(
 
 /** Fetches a single agent's full detail by slug. */
 export async function getClawAgentDetail(slug: string): Promise<Agent> {
-  return clawApiRequest<Agent>(`/agents/${encodeURIComponent(slug)}`);
+  return clawApiRequest<Agent>(`/agents/${encodeURIComponent(slug)}`, { texts: 'agent' });
 }
 
 /** The agent as claw-auth has it now, its texts unopened. */
 const storedAgent = (slug: string): Promise<Agent> =>
-  clawApiRequest<Agent>(`/agents/${encodeURIComponent(slug)}`, { openTexts: false });
+  clawApiRequest<Agent>(`/agents/${encodeURIComponent(slug)}`);
 
 /**
  * Patches an agent (`PUT /agents/{slug}`). Send only changed fields. Returns the
@@ -61,6 +61,7 @@ export async function updateClawAgent(
     signDelete: clawTextDelete,
   });
   return clawApiRequest<Agent>(`/agents/${encodeURIComponent(slug)}`, {
+    texts: 'agent',
     method: 'PUT',
     body: JSON.stringify(body),
   });
@@ -93,8 +94,11 @@ export async function cloneClawAgent(
     body: JSON.stringify({ name }),
   });
   return response.cloned
-    ? { cloned: true, agent: response.data as Agent }
-    : { cloned: false, request: response.data as CloneRequestItem };
+    ? { cloned: true, agent: await openClawTexts(response.data as Agent, 'agent') }
+    : {
+        cloned: false,
+        request: await openClawTexts(response.data as CloneRequestItem, 'agentRequest'),
+      };
 }
 
 /** Submits a push-to-Spaces / push-to-Global request (routed to an admin). */
@@ -180,17 +184,23 @@ export async function demoteClawAgent(slug: string, userId: string): Promise<voi
 }
 
 export function listIncomingCloneRequests(userId: string): Promise<CloneRequestItem[]> {
-  return clawApiRequest<CloneRequestItem[]>('/agents/clone-requests/incoming', { userId });
+  return clawApiRequest<CloneRequestItem[]>('/agents/clone-requests/incoming', {
+    userId,
+    texts: 'agentRequest',
+  });
 }
 
 export function listOutgoingCloneRequests(userId: string): Promise<CloneRequestItem[]> {
-  return clawApiRequest<CloneRequestItem[]>('/agents/clone-requests/outgoing', { userId });
+  return clawApiRequest<CloneRequestItem[]>('/agents/clone-requests/outgoing', {
+    userId,
+    texts: 'agentRequest',
+  });
 }
 
 export function approveCloneRequest(requestId: string, userId: string): Promise<Agent | null> {
   return clawApiRequest<Agent | null>(
     `/agents/clone-requests/${encodeURIComponent(requestId)}/approve`,
-    { method: 'POST', userId },
+    { method: 'POST', userId, texts: 'agent' },
   );
 }
 
@@ -223,6 +233,7 @@ export async function activatePromptVersion(
     ? await clawTextActivateSignature(`${id}@${version}`, text, 'activate')
     : undefined;
   return clawApiRequest(`/agents/${encodeURIComponent(slug)}/prompt-versions/${version}/activate`, {
+    texts: 'agent',
     method: 'POST',
     body: JSON.stringify({ deviceSignature }),
   });

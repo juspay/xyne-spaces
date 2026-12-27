@@ -4,16 +4,20 @@ import { sealedClawCreate, withSealedClawTexts } from './clawDevice';
 import type { SubagentDef, SubagentInputBody, SubagentShareEntry } from './clawSubagentsTypes';
 
 export const listClawSubagents = (userId: string): Promise<SubagentDef[]> =>
-  clawApiRequest<SubagentDef[]>('/subagents', { userId });
+  clawApiRequest<SubagentDef[]>('/subagents', { userId, texts: 'subagent' });
 
 export const getClawSubagent = (name: string, userId: string): Promise<SubagentDef> =>
-  clawApiRequest<SubagentDef>(`/subagents/${encodeURIComponent(name)}`, { userId });
+  clawApiRequest<SubagentDef>(`/subagents/${encodeURIComponent(name)}`, {
+    userId,
+    texts: 'subagent',
+  });
 
 export const createClawSubagent = async (
   payload: SubagentInputBody,
   userId: string,
 ): Promise<SubagentDef> =>
   clawApiRequest<SubagentDef>('/subagents', {
+    texts: 'subagent',
     method: 'POST',
     userId,
     body: JSON.stringify(
@@ -27,6 +31,7 @@ export const updateClawSubagent = async (
   userId: string,
 ): Promise<SubagentDef> =>
   clawApiRequest<SubagentDef>(`/subagents/${encodeURIComponent(name)}`, {
+    texts: 'subagent',
     method: 'PUT',
     userId,
     body: JSON.stringify(
@@ -42,6 +47,7 @@ export const updateClawSubagent = async (
 
 export const enableClawSubagent = (name: string, userId: string): Promise<SubagentDef> =>
   clawApiRequest<SubagentDef>(`/subagents/${encodeURIComponent(name)}/enable`, {
+    texts: 'subagent',
     method: 'POST',
     userId,
   });
@@ -101,6 +107,7 @@ export const cloneClawSubagentTemplate = (
   userId: string,
 ): Promise<SubagentDef> =>
   clawApiRequest<SubagentDef>(`/subagents/templates/${encodeURIComponent(id)}/clone`, {
+    texts: 'subagent',
     method: 'POST',
     userId,
     body: JSON.stringify({ name }),

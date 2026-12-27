@@ -21,6 +21,7 @@ export const agentDraftPromptQuery = (
     (
       await clawApiRequest<{ systemPrompt: string }>(
         `/agents/draft-requests/${encodeURIComponent(requestId)}/prompt`,
+        { texts: 'draftPrompt' },
       )
     ).systemPrompt,
   retry: false,

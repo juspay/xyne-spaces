@@ -16,7 +16,8 @@
  * with `iv || ct || tag`. Anything not encrypted passes through unchanged.
  */
 import { sanitizeCitations } from "../src/citation-sanitizer";
-import { collectRefMarkers, collectTextMarkers, fillRefMarkers, fillSealedJson, fillTextMarkers, TWIN_TEXTS_CONVERSATION } from "../src/text-refs";
+import { collectRefMarkers, collectTextMarkers, fillRefMarkers, fillSealedJson, TWIN_TEXTS_CONVERSATION } from "../src/text-refs";
+import { textPlaces, type StoredTexts } from "../src/stored-texts";
 import { AskIntake, askSignature, clawOrg, forgetClawOrg, openSignature, sealAsk, textOpenSignature, type AskTask } from "./device";
 import { z } from "zod";
 import { b64url, BytesSchema, CryptoKeySchema, fetchData, HttpError, keySlot, randomB64url, unb64url } from "./util";
@@ -310,10 +311,21 @@ export async function openTexts(baseUrl: string, headers: Record<string, string>
   return texts;
 }
 
-/** `value` with its `⟦text⟧` markers opened (openTexts); a marker that can't be opened stays. */
-export async function openTextMarkers<T>(baseUrl: string, headers: Record<string, string>, value: T): Promise<T> {
-  const ids = collectTextMarkers(value);
-  return ids.length > 0 ? fillTextMarkers(value, await openTexts(baseUrl, headers, ids)) : value;
+/**
+ * `value`, a reply holding `kind`, with its stored texts opened (openTexts) in the fields that hold
+ * them (src/stored-texts.ts). A marker that can't be opened stays, and so does one in any other field.
+ */
+export async function openTextMarkers<T>(baseUrl: string, headers: Record<string, string>, value: T, kind: StoredTexts): Promise<T> {
+  if (textPlaces(value, kind).length === 0) return value;
+  const out = structuredClone(value);
+  const places = textPlaces(out, kind);
+  const keys = places.map(({ marker }) => collectTextMarkers(marker)[0]!);
+  const texts = await openTexts(baseUrl, headers, keys);
+  places.forEach(({ set }, i) => {
+    const text = texts.get(keys[i]!);
+    if (text !== undefined) set(text);
+  });
+  return out;
 }
 
 /**

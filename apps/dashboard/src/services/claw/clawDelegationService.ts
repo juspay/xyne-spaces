@@ -19,7 +19,7 @@ export async function listDelegationGrants(
 ): Promise<AgentDelegationGrant[]> {
   const grants = await clawApiRequest<AgentDelegationGrant[]>(
     `${agentPath(slug)}/delegation-grants`,
-    { userId },
+    { userId, texts: 'delegation' },
   );
   return grants.map(withReason);
 }
@@ -46,6 +46,7 @@ export async function createDelegationGrant(
     },
   );
   return clawApiRequest<AgentDelegationGrant>(`${agentPath(slug)}/delegation-grants`, {
+    texts: 'delegation',
     method: 'POST',
     userId,
     body: JSON.stringify({
@@ -74,7 +75,7 @@ export async function listDelegationRequests(
 ): Promise<AgentDelegationGrant[]> {
   const grants = await clawApiRequest<AgentDelegationGrant[]>(
     `${agentPath(slug)}/delegation-requests`,
-    { userId },
+    { userId, texts: 'delegation' },
   );
   return grants.map(withReason);
 }
@@ -85,7 +86,7 @@ export async function listPendingDelegationRequestsForMe(
 ): Promise<AgentDelegationGrant[]> {
   const grants = await clawApiRequest<AgentDelegationGrant[]>(
     '/agents/delegation-requests/pending-for-me',
-    { userId },
+    { userId, texts: 'delegation' },
   );
   return grants.map(withReason);
 }
@@ -98,7 +99,7 @@ export async function decideDelegationRequest(
 ): Promise<AgentDelegationGrant> {
   return clawApiRequest<AgentDelegationGrant>(
     `${agentPath(slug)}/delegation-requests/${encodeURIComponent(grantId)}/decision`,
-    { method: 'POST', userId, body: JSON.stringify({ approve }) },
+    { method: 'POST', userId, texts: 'delegation', body: JSON.stringify({ approve }) },
   );
 }
 
@@ -110,6 +111,6 @@ export async function revokeDelegation(
 ): Promise<AgentDelegationGrant> {
   return clawApiRequest<AgentDelegationGrant>(
     `${agentPath(slug)}/delegation-requests/${encodeURIComponent(grantId)}/revoke`,
-    { method: 'POST', userId },
+    { method: 'POST', userId, texts: 'delegation' },
   );
 }

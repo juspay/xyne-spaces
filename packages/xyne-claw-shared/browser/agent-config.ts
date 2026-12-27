@@ -12,6 +12,8 @@ type Json = Record<string, unknown>;
 
 export const CONFIG_CHANGED = "These settings changed since you opened them. Reload the page and try again.";
 
+const MARKER_ELSEWHERE = "A stored text can't be used in another setting. Reload the page and try again.";
+
 export interface ConfigSealing {
   /** The stored texts by id, and by `t_…@n` for the version they are at; one this browser can't open is missing. */
   open: (ids: string[]) => Promise<ReadonlyMap<string, string>>;
@@ -38,7 +40,18 @@ export function rememberConfigs(value: unknown): void {
   const key = loadedKey(slug, configRevision(config));
   const known = loaded.get(key);
   if (!known) loaded.set(key, { id, config: structuredClone((config ?? {}) as Json) });
-  else if (known.id !== id || markers(known.config).sort().join() !== markers(config).sort().join()) known.conflict = true;
+  else if (known.id !== id || named(known.config) !== named(config)) known.conflict = true;
+}
+
+/** The stored texts a config names, by where they stand and by the keys they are signed under. */
+function named(config: unknown): string {
+  let keys: string[];
+  try {
+    keys = configTexts(config).map(({ key, holder, field }) => `${key}=${String(holder[field])}`);
+  } catch {
+    keys = ["unnamed"]; // an entry without an id of its own: a save of it is refused
+  }
+  return [...markers(config), ...keys].sort().join();
 }
 
 /** Every stored text a config names, by where it stands. The rest of it may change without a new revision (the routing card). */
@@ -52,12 +65,14 @@ function markers(value: unknown, at = ""): string[] {
 export async function sealAgentConfig(slug: string, next: Json, stored: unknown, io: ConfigSealing): Promise<{ config: Json; textDelete?: SignedTextDelete }> {
   const agent = loaded.get(loadedKey(slug, configRevision(next)));
   if (!agent || agent.conflict || configRevision(stored) !== configRevision(next)) throw new Error(CONFIG_CHANGED);
+  // As it came: a marker outside its texts isn't a setting this page showed.
+  if (hasAnyMarker(withoutTexts(agent.config))) throw new Error(MARKER_ELSEWHERE);
   const slot = (key: string) => textSlot.agentSetting(agent.id, key);
   const config = structuredClone(withEntryIds(next, () => crypto.randomUUID()));
   const texts = configTexts(config);
   for (const { key, holder, field } of texts) assertSealable("agent-setting", holder[field], key);
   // A json output format stays readable, so a text can't move into it.
-  if (hasAnyMarker(withoutTexts(config))) throw new Error("A stored text can't be used in another setting. Reload the page and try again.");
+  if (hasAnyMarker(withoutTexts(config))) throw new Error(MARKER_ELSEWHERE);
 
   const ids = new Map<string, string>();
   for (const { key, holder, field } of configTexts(agent.config)) if (isTextMarker(holder[field])) ids.set(key, parseTextMarker(holder[field])!.id);
