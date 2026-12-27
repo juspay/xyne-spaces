@@ -17,19 +17,15 @@
  *   MCP_MAX_SESSIONS            how many stdio MCP servers may run at once (default 32)
  *   LOG_LEVEL                   "debug" also logs what MCP servers write to stderr and their errors' text
  *   MCP_NPM_DIR / MCP_PY_DIR    installed npm / Python MCP servers
- *   XYNE_CLAW_AUTH_URL          claw-auth, for the Spaces tools' attachment ingest relay
- *                               (default http://localhost:3003)
+ *   ATTACHMENT_URL_ALLOWED_HOSTS / ATTACHMENT_URL_MAX_BYTES / ATTACHMENT_URL_DOWNLOAD_TIMEOUT_MS
+ *                               the Spaces attachments it downloads and reads
+ *                               (xyne-claw-shared mcp/spaces-tools/attachment-text.ts)
  *   SPACES_BACKEND_URL          the only Spaces origin the Spaces tools call (this process only;
  *                               not passed to MCP servers)
  *   PUBLIC_SPACES_URL           public Spaces URL for links in Spaces tool output
  */
 import { createLogger } from "xyne-claw-shared";
-import { callEnv } from "xyne-claw-shared/mcp/call-env";
-import { SPACES_HOST_RELAY_PATH, SPACES_HOST_TOKEN_HEADER } from "xyne-claw-shared/mcp/protocol";
-import { configuredFetch } from "xyne-claw-shared/mcp/safe-fetch";
-import { setMcpServersHost } from "xyne-claw-shared/mcp/spaces-tools/host";
 import { setUpReader } from "xyne-claw-shared/reader";
-import { clawAuthUrl } from "xyne-claw-shared/tools/claw-auth-url";
 import { AssertionVerifier, callerKeysFromEnv } from "./auth.js";
 import { createMcpServiceApp } from "./app.js";
 import { finishCalls, within } from "./finish-calls.js";
@@ -51,31 +47,6 @@ if (!verifier.configured) {
   process.exit(1);
 }
 log.info(`[mcp-service] accepting calls from: ${verifier.callerNames.join(", ")}`);
-
-const clawAuthBase = clawAuthUrl();
-/** As long as claw-auth's attachment ingest may take (routes/attachments.ts). */
-const INGEST_RELAY_TIMEOUT_MS = 120_000;
-
-/** A Spaces tool's host op, through claw-auth's relay with the host token claw-auth minted for this call. */
-async function hostRelay<T>(op: string, body: unknown, timeoutMs: number): Promise<T> {
-  const token = callEnv("XYNE_SPACES_HOST_TOKEN");
-  if (!token) throw new Error("Attachment tools are not available here.");
-  const url = `${clawAuthBase}${SPACES_HOST_RELAY_PATH}${op}`;
-  const res = await configuredFetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", [SPACES_HOST_TOKEN_HEADER]: token },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs),
-  }, { origins: [clawAuthBase] });
-  const data = (await res.json().catch(() => undefined)) as { error?: unknown } | undefined;
-  if (!res.ok) throw Object.assign(new Error(typeof data?.error === "string" ? data.error : `claw-auth relay ${res.status}`), { status: res.status });
-  if (data === undefined) throw new Error("claw-auth relay answered without JSON");
-  return data as T;
-}
-
-setMcpServersHost({
-  ingestAttachments: (attachments) => hostRelay("/attachments/ingest", { attachments }, INGEST_RELAY_TIMEOUT_MS),
-});
 
 const port = numberSetting("CLAW_MCP_PORT", 3010, 0);
 // Every stdio MCP server runs in a bubblewrap sandbox: one must start here, or none could.

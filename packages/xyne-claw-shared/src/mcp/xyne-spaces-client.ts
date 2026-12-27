@@ -534,7 +534,7 @@ async function clawManifest(ctx: CallRecordCtx, baseUrl: string): Promise<string
 }
 
 /**
- * A host operation (canvas, attachment ingest) under a call record: like a body request, by its
+ * A step besides the Spaces calls (reading an attachment) under a call record: like a body request, by its
  * order, run at most once across rounds. Outside a record it simply runs. A failure keeps its
  * HTTP `status`.
  */

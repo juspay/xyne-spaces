@@ -103,6 +103,9 @@ export function withReaderCall<T>(own: ReaderCall, fn: () => T): T {
   return call.run({ person: own.person ?? outer?.person, signal: signals.length > 1 ? AbortSignal.any(signals) : signals[0] }, fn);
 }
 
+/** Who the files read here are for, and what ends their reading. */
+export const readerCall = (): ReaderCall => call.getStore() ?? {};
+
 /** A file that couldn't be read; the message is for the agent. */
 export class FileReadError extends Error {
   constructor(why: string) {

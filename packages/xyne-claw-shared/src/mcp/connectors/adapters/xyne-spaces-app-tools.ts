@@ -93,8 +93,6 @@ export const xyneSpacesAppToolsAdapter: StdioMcpAdapter = {
         XYNE_SPACES_TOKEN: appToken,
         XYNE_SPACES_AUTH_MODE: "app",
         XYNE_USER_ID: userId,
-        // claw-auth's host relay (canvas, attachment ingest) for this call.
-        XYNE_SPACES_HOST_TOKEN: (credentials["hostToken"] as string | undefined) ?? "",
       },
     };
   },

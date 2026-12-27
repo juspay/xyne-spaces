@@ -10,13 +10,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../xyne-spaces-client.js", () => mocks);
-const { setMcpServersHost } = await import("./host.js");
-setMcpServersHost({
-  ingestAttachments: async () => {
-    throw new Error("unused");
-  },
-});
-
 process.env["ENCRYPTION_KEY"] ||= "00".repeat(32);
 delete process.env["XYNE_SPACES_WORKSPACE_ID"];
 

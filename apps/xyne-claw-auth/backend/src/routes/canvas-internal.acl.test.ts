@@ -1,42 +1,18 @@
-/**
- * Canvas relays act for their own caller only: the person (or the run) a
- * Spaces host token names, or the run generating that canvas.
- */
+/** Only the run generating a canvas fills it. */
 import type { NextFunction, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Principal } from "../acl/principal.js";
 
-const m = vi.hoisted(() => ({ ingest: vi.fn(), fill: vi.fn(), runs: new Map<string, string>() }));
+const m = vi.hoisted(() => ({ fill: vi.fn(), runs: new Map<string, string>() }));
 
 vi.mock("../lib/desk-canvas-callback.js", () => ({ handleDeskCanvasCallback: m.fill }));
-vi.mock("./attachments.js", () => ({ forwardAttachmentIngest: m.ingest }));
-// A host token is "token-<spaces id>", or "run|<spaces id>|<session>" for a run's call
-// (lib/spaces-request-auth.ts mints and checks the real ones).
-vi.mock("../lib/spaces-request-auth.js", () => ({
-  verifySpacesHostToken: (token: unknown) => {
-    if (typeof token !== "string") return undefined;
-    if (token.startsWith("token-")) return { user: token.slice("token-".length), ws: "ws-1" };
-    const [kind, user, run] = token.split("|");
-    return kind === "run" && user && run ? { user, ws: "ws-1", run } : undefined;
-  },
-}));
-vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ get: async () => null, set: async () => "OK" }) } }));
-vi.mock("../lib/users-jit.js", () => ({
-  resolveClawUserIdForSpacesIdentity: vi.fn(async (spacesId: string) => (spacesId === "spaces-a" ? "user-a" : undefined)),
-}));
-vi.mock("../acl/identity.js", () => ({
-  userPrincipal: async (userId: string, orgId: string | undefined, extra: string[]) => ({ kind: "user", userId, ids: [userId, ...extra], orgId: orgId ?? "org-1" }),
-  // s-app is the agent's own run (its bot calls Spaces); it has no Claw user.
-  storedRunPrincipal: async (sid: string) =>
-    sid === "s-app" ? { kind: "run", userId: "agent", ids: ["agent"], orgId: "org-1", sessionId: sid, agentSlug: "desk" } : undefined,
-}));
 vi.mock("../middleware/require-auth.js", () => ({ requireResultToken: () => (_q: Request, _s: Response, n: NextFunction) => n() }));
 vi.mock("../db.js", () => ({
   prisma: { agentRun: { findUnique: vi.fn(async ({ where }: { where: { sessionId: string } }) => (m.runs.has(where.sessionId) ? { canvasConversationId: m.runs.get(where.sessionId) } : null)) } },
 }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 
-const { deskCanvasCallbackRouter, spacesToolsRelayRouter } = await import("./canvas-internal.js");
+const { deskCanvasCallbackRouter } = await import("./canvas-internal.js");
 const { runAs } = await import("../acl/principal.js");
 
 type Handle = (req: Request, res: Response, next: NextFunction) => unknown;
@@ -61,7 +37,6 @@ const runOf = (sessionId: string): Principal => ({ kind: "run", userId: "user-a"
 
 beforeEach(() => {
   vi.clearAllMocks();
-  m.ingest.mockResolvedValue({ ok: true, status: 200, data: { files: [] } });
   m.fill.mockResolvedValue({ persisted: true });
   m.runs = new Map([["s-1", "desk-canvas-cv-1"], ["s-2", "desk-canvas-cv-2"]]);
 });
@@ -76,27 +51,5 @@ describe("POST /internal/desk-canvas/callback/:canvasId", () => {
     expect((await call(deskCanvasCallbackRouter, "/callback/:canvasId", runOf("s-2"), { params: { canvasId: "cv-1" }, body: { sessionId: "s-2", result: "x" } })).status).toBe(404);
     expect((await call(deskCanvasCallbackRouter, "/callback/:canvasId", { kind: "service", name: "xyne-claw" }, { params: { canvasId: "cv-1" }, body: { result: "x" } })).status).toBe(403);
     expect(m.fill).not.toHaveBeenCalled();
-  });
-});
-
-describe("POST /internal/spaces-tools/attachments/ingest (the MCP service's host relay)", () => {
-  const relay = (token: string | undefined) =>
-    call(spacesToolsRelayRouter, "/attachments/ingest", { kind: "service", name: "xyne-claw" }, {
-      method: "POST",
-      headers: token ? { "x-claw-spaces-host-token": token } : {},
-      body: { attachments: [] },
-    });
-
-  it("takes a person's token, and an agent's own run whose bot has no Claw user", async () => {
-    expect((await relay("token-spaces-a")).status).toBe(200);
-    expect((await relay("run|bot-desk|s-app")).status).toBe(200);
-    expect(m.ingest).toHaveBeenCalledTimes(2);
-  });
-
-  it("refuses a run that doesn't exist, someone with no Claw user, and a missing token", async () => {
-    expect((await relay("run|bot-desk|s-gone")).status).toBe(403);
-    expect((await relay("token-spaces-x")).status).toBe(403);
-    expect((await relay(undefined)).status).toBe(403);
-    expect(m.ingest).not.toHaveBeenCalled();
   });
 });

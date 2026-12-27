@@ -16,7 +16,6 @@ import { spacesSyncRouter } from "../routes/spaces-sync.js";
 import { webhookRouter } from "../routes/webhook.js";
 import { agentFlowActionRouter } from "../routes/flow-action.js";
 import { twinDraftInternalRouter } from "../routes/twin-draft-internal.js";
-import { attachmentsInternalRouter } from "../routes/attachments.js";
 // import { workflowSandboxInternalRouter } from "../routes/workflow-sandbox-internal.js"; // disabled below: no caller
 // import { appConnectorsInternalRouter } from "../routes/app-connectors-internal.js"; // disabled below: no caller
 import { mcpCredentialsInternalRouter } from "../routes/mcp-credentials-internal.js";
@@ -49,7 +48,7 @@ import { organizationsRouter } from "../routes/organizations.js";
 // backfill has run everywhere and `agent.config.designSystem` is dropped.
 import { dashboardRouter } from "../routes/dashboard.js";
 // TODO(claw-enc): move to the claw encryption service
-import { deskCanvasCallbackRouter, spacesToolsRelayRouter } from "../routes/canvas-internal.js";
+import { deskCanvasCallbackRouter } from "../routes/canvas-internal.js";
 // Disabled: WhatsApp is off (see the mount below).
 // import { messagingRouter } from "../surfaces/messaging/routes/index.js";
 import { agentChatRouter, agentChatInternalRouter } from "../routes/agent-chat.js";
@@ -210,7 +209,6 @@ function mountCoreApi(app: Express): void {
   // app.use(`${BASE}/public/gmail-push`, gmailPushRouter);
   app.use(`${BASE}/internal/agent-chat`, requireRuntime, agentChatInternalRouter); // progress/callback from xyne-claw
   app.use(`${BASE}/internal/twin-draft`, requireSpacesService, twinDraftInternalRouter);  // Spaces → approve/decline an in-thread Twin reply draft (Spaces service assertion)
-  app.use(`${BASE}/internal/attachments`, requireAnyService, attachmentsInternalRouter); // Spaces → extract document text via claw's converters (Spaces service assertion)
   // Disabled: Spaces' sandbox adapter is off (workflowsV2/runtime.ts).
   // app.use(`${BASE}/internal/workflow-sandbox`, requireSpacesService, workflowSandboxInternalRouter); // Spaces → run workflow code in a fresh Kata sandbox via claw (Spaces service assertion)
   app.use(`${BASE}/internal/agents`, requireSpacesService, agentsInternalRouter); // Spaces → is this app a Claw agent? decides AGENT vs APP at install (Spaces service assertion)
@@ -241,9 +239,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/skills`, skillsInternalRouter);
   app.use(`${BASE}/internal/artifact-apps`, artifactAppsInternalRouter);
   app.use(`${BASE}/internal/runs`, runsInternalRouter);
-  // The MCP service's host relay for the Spaces tools (each route checks the call's host token);
-  // desk result from xyne-claw; SDK markdown routes for keyed canvases.
-  app.use(`${BASE}/internal/spaces-tools`, spacesToolsRelayRouter);
+  // A desk canvas run's result, from xyne-claw.
   app.use(`${BASE}/internal/desk-canvas`, requireRuntime, deskCanvasCallbackRouter);
 }
 

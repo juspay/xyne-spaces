@@ -80,7 +80,7 @@ import { esc, queryDirect, transformHit, type DirectSearchResponse } from "../ve
 import { AREA_NAMES, AREA_ALIASES, describeAreasForPrompt } from "../vespa-search-areas.js";
 import { brainTools } from "./brain-tools.js";
 import { brainBuildTools } from "./brain-build-tools.js";
-import { serversHost, type SpacesAttachmentIngestResult, type SpacesAttachmentSource } from "./host.js";
+import { attachmentText, type AttachmentSource } from "./attachment-text.js";
 import { SPACES_FACT_MAX_CHARS, type SpacesFacts } from "../protocol.js";
 import { configuredFetch, safeFetch } from "../safe-fetch.js";
 import { extractCleanTextFromFlowJson, isFlowJsonContent } from "../../flow/flow-text.js";
@@ -97,11 +97,8 @@ const RAW_ATTACHMENT_INLINE_LIMIT_BYTES = Number(
 );
 const isOnyxBenchLane = (): boolean => (callEnv("ONYX_BENCH_VESPA") ?? "").trim() === "true";
 
-// Ceiling for the /download fallback (below). The signed-url path streams
-// straight from GCS to claw and handles arbitrarily large files; the fallback
-// instead pulls the whole blob into THIS process and base64-inflates it over
-// the wire to claw, so it must be bounded. Matches claw's own URL-ingest cap
-// (ATTACHMENT_URL_MAX_BYTES, default 50 MB) so claw won't reject what we send.
+// Ceiling for the /download fallback (below). Same as the
+// largest file read from a signed link (attachment-text.ts, default 50 MB).
 const ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES = Number(
   callEnv("SPACES_FETCH_ATTACHMENT_FALLBACK_LIMIT_BYTES") ?? 50 * 1024 * 1024,
 );
@@ -5135,25 +5132,6 @@ function isReadableAttachment(fileName: string, mimeType: string): boolean {
   return isDocumentAttachment(fileName, mimeType) || isTextAttachment(fileName, mimeType);
 }
 
-/**
- * `source` is where the bytes come from. `url` is a signed GCS link claw fetches itself
- * (cheap, no proxying); `data` is base64 we already hold because the signed-url
- * route was unavailable and we fell back to an authenticated `/download`. claw's
- * /internal/attachments/ingest accepts either (routes/attachments.ts).
- */
-async function ingestAttachmentToMarkdown(
-  fileName: string,
-  mimeType: string,
-  source: SpacesAttachmentSource,
-  size: number,
-): Promise<Array<{ path: string; content: string }>> {
-  const data: SpacesAttachmentIngestResult = await recordedHostOp("attachments-ingest", () =>
-    serversHost().ingestAttachments([{ fileName, mimeType, ...source, size }]),
-  );
-  if (data.success !== true) throw new Error(data.error ?? "attachment ingest service failed");
-  return Array.isArray(data.files) ? data.files : [];
-}
-
 async function downloadSmallAttachmentFromSignedUrl(
   fileName: string,
   mimeType: string,
@@ -5283,7 +5261,7 @@ const spacesThreadAttachments: ToolDef = {
  * identical output — only the byte-fetch step differs.
  */
 async function renderFetchedAttachment(params: {
-  source: SpacesAttachmentSource;
+  source: AttachmentSource;
   resolvedName: string;
   resolvedMime: string;
   declaredSize: number;
@@ -5297,7 +5275,9 @@ async function renderFetchedAttachment(params: {
 
       if (isReadableAttachment(safeName, resolvedMime)) {
         try {
-          const files = await ingestAttachmentToMarkdown(safeName, resolvedMime, source, declaredSize);
+          const { files } = await recordedHostOp("attachments-ingest", async () => ({
+            files: await attachmentText({ fileName: safeName, mimeType: resolvedMime, size: declaredSize, source }),
+          }));
           if (files.length === 0) {
             return ok(
               `Fetched attachment "${safeName}" (${resolvedMime}, ${formatAttachmentBytes(declaredSize)}) via ${sourceLabel}, ` +
@@ -5372,7 +5352,7 @@ const spacesFetchAttachment: ToolDef = {
       const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
       // Resolve the bytes. PRIMARY: ask Spaces for a short-lived signed GCS URL
-      // that claw fetches directly. FALLBACK: if that route is unavailable
+      // that this process fetches. FALLBACK: if that route is unavailable
       // (e.g. the /signed-url endpoint is not deployed — it returns a bare 404
       // that is indistinguishable from "attachment missing") or errors, pull the
       // bytes here via the authenticated /download route, which every Spaces
@@ -5380,7 +5360,7 @@ const spacesFetchAttachment: ToolDef = {
       // genuine "you can't see this file" surfaces the same way on both, so the
       // fallback never widens access — it only stops a missing endpoint from
       // masquerading as a permission/storage failure.
-      let source: SpacesAttachmentSource;
+      let source: AttachmentSource;
       let resolvedName = name;
       let resolvedMime = m.mimetype || "application/octet-stream";
       let declaredSize = m.size;

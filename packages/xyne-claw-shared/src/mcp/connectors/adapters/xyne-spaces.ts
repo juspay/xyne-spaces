@@ -102,8 +102,6 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
         XYNE_SPACES_CLAW_USER_TOKEN: agentToken ? ((credentials["clawUserToken"] as string | undefined) ?? "") : "",
         XYNE_SPACES_WORKSPACE_ID: workspaceId,
         XYNE_SPACES_AUTH_MODE: authMode,
-        // claw-auth's host relay (canvas, attachment ingest) for this call.
-        XYNE_SPACES_HOST_TOKEN: (credentials["hostToken"] as string | undefined) ?? "",
         XYNE_USER_ID: userId,
         // Bench lane — set ONLY when the cred lane stamped directVespa + the
         // benchmark Vespa endpoint on this session. Direct-query the bench

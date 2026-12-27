@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   search: vi.fn(),
   memorySearch: vi.fn(),
   appFetch: vi.fn(),
-  ingestAttachments: vi.fn(),
+  attachmentText: vi.fn(),
 }));
 
 vi.mock("../xyne-spaces-client.js", async (original) => ({
@@ -23,10 +23,7 @@ vi.mock("../xyne-spaces-client.js", async (original) => ({
   SpacesApiError: (await original<typeof import("../xyne-spaces-client.js")>()).SpacesApiError,
 }));
 vi.mock("../spaces-api/messages.js", () => ({ getClawAttachment: mocks.getClawAttachment }));
-const { setMcpServersHost } = await import("./host.js");
-setMcpServersHost({
-  ingestAttachments: mocks.ingestAttachments,
-});
+vi.mock("./attachment-text.js", () => ({ attachmentText: mocks.attachmentText }));
 
 process.env["ENCRYPTION_KEY"] ||= "00".repeat(32);
 
@@ -71,13 +68,10 @@ describe("spaces-fetch-attachment", () => {
       size: 11 * 1024 * 1024,
       expiresInMinutes: 10,
     });
-    mocks.ingestAttachments.mockResolvedValueOnce({
-      success: true,
-      files: [{
-        path: "Lotuspay Webappsec final report.pdf.md",
-        content: "# Extracted report\n\nFindings summary",
-      }],
-    });
+    mocks.attachmentText.mockResolvedValueOnce([{
+      path: "Lotuspay Webappsec final report.pdf.md",
+      content: "# Extracted report\n\nFindings summary",
+    }]);
 
     const tool = await fetchAttachmentTool();
     const result = await tool.handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
@@ -90,12 +84,12 @@ describe("spaces-fetch-attachment", () => {
     expect(mocks.spacesFetchBuffer).not.toHaveBeenCalled();
     expect(mocks.spacesFetch).toHaveBeenCalledWith("/api/attachments/att-1/signed-url");
     expect(mocks.recordedHostOp).toHaveBeenCalledWith("attachments-ingest", expect.any(Function));
-    expect(mocks.ingestAttachments).toHaveBeenCalledWith([{
+    expect(mocks.attachmentText).toHaveBeenCalledWith({
       fileName: "Lotuspay Webappsec final report.pdf",
       mimeType: "application/pdf",
-      url: "https://storage.local/signed-report-url",
+      source: { url: "https://storage.local/signed-report-url" },
       size: 11 * 1024 * 1024,
-    }]);
+    });
   });
 
   it("falls back to /download when the signed-url route is unavailable, ingesting via base64 data", async () => {
@@ -108,7 +102,7 @@ describe("spaces-fetch-attachment", () => {
       buffer: Buffer.from("%PDF-1.7 fake bytes"),
       contentType: "application/pdf",
     });
-    mocks.ingestAttachments.mockResolvedValueOnce({ success: true, files: [{ path: "report.md", content: "Findings summary" }] });
+    mocks.attachmentText.mockResolvedValueOnce([{ path: "report.md", content: "Findings summary" }]);
 
     const tool = await fetchAttachmentTool();
     const result = await tool.handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
@@ -118,10 +112,8 @@ describe("spaces-fetch-attachment", () => {
     expect(text).toContain("via a direct download");
     expect(text).toContain("Findings summary");
     expect(mocks.spacesFetchBuffer).toHaveBeenCalledWith("/api/attachments/att-1/download");
-    // claw receives base64 `data`, never a `url`, on the fallback path.
-    const ingested = mocks.ingestAttachments.mock.calls[0]![0][0];
-    expect(ingested.data).toBe(Buffer.from("%PDF-1.7 fake bytes").toString("base64"));
-    expect(ingested.url).toBeUndefined();
+    // The bytes themselves, never a `url`, on the fallback path.
+    expect(mocks.attachmentText.mock.calls[0]![0].source).toEqual({ data: Buffer.from("%PDF-1.7 fake bytes").toString("base64") });
   });
 
   it("returns unsupported-but-small file bytes inline via the /download fallback without a second fetch", async () => {
@@ -158,7 +150,7 @@ describe("spaces-fetch-attachment", () => {
     expect(text).toContain("neither the signed-url nor the direct-download route returned it");
     expect(text).toContain("does not have access");
     expect(text).not.toMatch(/storage backend|re-upload/i);
-    expect(mocks.ingestAttachments).not.toHaveBeenCalled();
+    expect(mocks.attachmentText).not.toHaveBeenCalled();
   });
 
   it("does not attempt the /download fallback for a file over the fallback size limit", async () => {
@@ -197,7 +189,7 @@ describe("spaces-fetch-attachment", () => {
     expect(text).toContain("Limit: 5.00 MB (5242880 bytes)");
     expect(text).toContain("text/PDF/DOCX/XLSX/PPTX/HTML/ZIP");
     expect(mocks.spacesFetchBuffer).not.toHaveBeenCalled();
-    expect(mocks.ingestAttachments).not.toHaveBeenCalled();
+    expect(mocks.attachmentText).not.toHaveBeenCalled();
   });
 });
 

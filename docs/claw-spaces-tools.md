@@ -17,9 +17,9 @@ which the encryption service makes from the canvas and merges back into it.
 | Component | Role in a Spaces tool call | Sees Spaces plaintext |
 |---|---|---|
 | claw runtime (`apps/xyne-claw`) | Calls the data plane's `POST /v1/tool`; gets sealed references back | No |
-| claw-auth | Permissions and the write gate. Builds the dispatch: the run's Claw user token, plus a host token for the relay. Builds approval cards from facts. Serves the host relay | No (it still opens the canvases it fills itself, such as desk canvases) |
+| claw-auth | Permissions and the write gate. Builds the dispatch: the run's Claw user token. Builds approval cards from facts | No (it still opens the canvases it fills itself, such as desk canvases) |
 | data plane | Runs the loop: opens tokens, seals each Claw user call (its door, and its body's fields by the `claw` manifest), enforces the stopping rules, seals the result into references | Yes |
-| MCP service | Runs the tool on plaintext against the call record. Calls Spaces and claw-auth's relay. Never calls the data plane | Yes |
+| MCP service | Runs the tool on plaintext against the call record. Calls Spaces, and downloads and reads Spaces attachments. Never calls the data plane | Yes |
 | Spaces backend | Answers Claw-lane calls with sealed fields encrypted to the data plane (`ENC:v1\|tk-…`); the Claw user door | Yes |
 
 ## A tool call in a run (a read)
@@ -33,7 +33,7 @@ sequenceDiagram
   participant S as Spaces
   C->>D: POST /v1/tool
   D->>A: POST /claw/api/v1/sessions/:id/mcp/call
-  A-->>D: dispatch, carrying the user token and a host token
+  A-->>D: dispatch, carrying the user token
   D->>M: POST /v1/tools/dispatch, round 1, empty record
   M-->>D: needs.seal: the GET's id, method, path and digest
   D->>M: round 2, sealed[id]: the GET's door
@@ -50,8 +50,7 @@ sequenceDiagram
 
 1. claw calls `POST /v1/tool`. The data plane asks claw-auth (`/sessions/:id/mcp/call`), which checks
    permissions and the write gate. It then answers with a `dispatch`, for every server, Spaces
-   included. A Spaces dispatch carries the run's Claw user token, and a host token for canvas and
-   attachment ingest.
+   included. A Spaces dispatch carries the run's Claw user token.
 2. For a Spaces server (`action: "call"`), the data plane posts the dispatch to the MCP service with
    a `spaces` field: the call record. It keeps doing so until the MCP service answers `result`.
 3. Each round, the MCP service runs the tool from the start against the record. Its Spaces requests
@@ -191,15 +190,11 @@ the `tool` and `mcp-execute` rows (`approval: "spaces-user"` for an approved wri
   reaches them, with a door of their own.
 - The MCP service never logs tool data, tokens, doors or the record.
 
-## The host relay
+## Attachments
 
-Attachment ingest needs claw-auth, so the MCP service calls
-`POST /claw/api/v1/internal/spaces-tools/attachments/ingest` on claw-auth
-(`routes/canvas-internal.ts`). The guard is the host token claw-auth minted into the dispatch
-(`credentials.inline.hostToken`), sent as `x-claw-spaces-host-token`. It is an HMAC of claw-auth's
-action-signing key, valid for 15 minutes, and bound to the call, the Spaces user, the workspace, the
-server and the allowed ops (`lib/spaces-request-auth.ts`). Ingest goes on to the claw runtime's `/internal/attachments/ingest`, the same
-forward `routes/attachments.ts` uses.
+`spaces-fetch-attachment` downloads the file from the signed link Spaces gave and reads it here, in
+a process of its own (`spaces-tools/attachment-text.ts`). The call record keeps the text it gave
+(`attachments-ingest`), so later rounds don't read the file again.
 
 ## Writing or changing a Spaces tool
 
@@ -211,8 +206,8 @@ forward `routes/attachments.ts` uses.
 - A write tool returns its card facts with `withFacts(result, { id, xyneId, url, kind, count })`.
   Facts are the only thing claw-auth learns about an approved write, so never put sealed text in
   them.
-- Attachment ingest goes through the host hook (`spaces-tools/host.ts`). Don't call
-  claw-auth or the claw runtime directly.
+- Read an attachment with `attachmentText` (`spaces-tools/attachment-text.ts`), inside
+  `recordedHostOp`. Don't call claw-auth or the claw runtime.
 - A tool runs without approval only when it is in `readTools` of both adapters
   (`connectors/adapters/xyne-spaces.ts` and `xyne-spaces-app-tools.ts`). Everything else asks.
 - New tools show up in the agent-config picker after claw-auth lists them: `listToolsForUser`
@@ -255,7 +250,8 @@ forward `routes/attachments.ts` uses.
 
 | Service | Variable | Status | What for |
 |---|---|---|---|
-| MCP service | `XYNE_CLAW_AUTH_URL` | new here | claw-auth's internal URL, for the host relay (default `http://localhost:3003`) |
+| MCP service | `ATTACHMENT_URL_ALLOWED_HOSTS` | moved here from the runtime | storage hosts besides `storage.googleapis.com`, comma separated (a storage emulator) |
+| MCP service | `ATTACHMENT_URL_MAX_BYTES`, `ATTACHMENT_URL_DOWNLOAD_TIMEOUT_MS` | moved here from the runtime | the largest attachment read (default 50 MB) and how long its download may take (default 120 s) |
 | MCP service | `PUBLIC_SPACES_URL` | newly needed | the public Spaces URL for links in tool output; without it links fall back to the internal `SPACES_BACKEND_URL` |
 | MCP service | `SPACES_BACKEND_URL` | now required | the only Spaces origin the tools call; a dispatch can't choose another |
 | MCP service | `CLAW_DATA_PLANE_PUBLIC_KEYS` | unchanged | verifies the data plane, its only caller |
@@ -267,13 +263,12 @@ forward `routes/attachments.ts` uses.
 | claw-auth | `CLAW_SPACES_TRANSIT_VERSION` | no longer read | keep it set until the cleanup, for a rolled-back claw-auth |
 | data plane | `CLAW_MCP_URL` and the Spaces transit key settings | unchanged | the loop uses the existing dispatch path and keys |
 
-`SPACES_FETCH_ATTACHMENT_INGEST_TIMEOUT_MS` is no longer read. Ingest waits up to 120 s, claw-auth's
-own limit for attachment ingest. No database migration, new key or new secret is needed: the host
-token reuses claw-auth's action-signing key.
+`SPACES_FETCH_ATTACHMENT_INGEST_TIMEOUT_MS` is no longer read. No database migration, new key or new
+secret is needed.
 
-**Network.** The MCP service must reach claw-auth (`/claw/api/v1/internal/spaces-tools/*`) and the
-Spaces backend; only the benchmark lane's `onyx-bench-search` reaches Vespa itself. Where the mesh limits callers, allow those
-paths, and consider limiting the relay paths to the MCP service's service account.
+**Network.** The MCP service must reach the Spaces backend and
+`storage.googleapis.com` (attachments); only the benchmark lane's `onyx-bench-search` reaches Vespa itself. Where the mesh limits callers, allow those
+paths.
 
 **Order.** (1) The data plane: additive, and it keeps serving an older claw-auth. (2) The MCP service
 with its env. (3) The Spaces backend, which now encrypts Claw-lane answers even with the transit
@@ -294,17 +289,16 @@ sends to claw-auth, and claw-auth's `CLAW_SPACES_TRANSIT_VERSION`.
 | `Spaces tool made no progress` | data plane | A `needs` reply asked for nothing new |
 | `Spaces data left encrypted` | data plane | A result still held a token, so it is not sent on |
 | `Spaces replay diverged after a write.` | MCP service | A replay issued a different body request than the one recorded |
-| `Invalid Spaces host token` (403) | claw-auth relay | A relay call without a valid, unexpired token for that op |
 
 ## Code map
 
 | Area | Files |
 |---|---|
 | Call record (MCP side) | `packages/xyne-claw-shared/src/mcp/xyne-spaces-client.ts` (`runWithSpacesRecord`, `recordedSpacesRequest`, `recordedHostOp`, `spacesNow`) |
-| Contract | `packages/xyne-claw-shared/src/mcp/protocol.ts` (`SpacesCall`, `SpacesNeeds`, `SpacesFacts`, relay path and header) |
-| Tool runner and host hooks | `packages/xyne-claw-shared/src/mcp/spaces-tools/servers.ts`, `host.ts` |
-| MCP service | `apps/xyne-claw-mcp-service/src/app.ts` (caller rules), `main.ts` (host relay client) |
-| claw-auth | `src/mcp/runner.ts` (dispatch, approved writes), `src/routes/mcp.ts`, `src/routes/flow-action.ts` (cards from facts), `src/routes/canvas-internal.ts` (relay), `src/lib/spaces-request-auth.ts` (host token), `src/lib/data-plane.ts` (`executeSpacesCall`) |
+| Contract | `packages/xyne-claw-shared/src/mcp/protocol.ts` (`SpacesCall`, `SpacesNeeds`, `SpacesFacts`) |
+| Tool runner and attachments | `packages/xyne-claw-shared/src/mcp/spaces-tools/servers.ts`, `attachment-text.ts` |
+| MCP service | `apps/xyne-claw-mcp-service/src/app.ts` (caller rules) |
+| claw-auth | `src/mcp/runner.ts` (dispatch, approved writes), `src/routes/mcp.ts`, `src/routes/flow-action.ts` (cards from facts), `src/lib/spaces-request-auth.ts` (the run's Claw user token), `src/lib/data-plane.ts` (`executeSpacesCall`) |
 | Data plane (private) | `apps/claw-encryption/src/plane/spaces_transit.rs` (loop), `tool.rs`, `mcp.rs` (`spacesUser`) |
 | Spaces backend | `apps/backend/src/framework/api.ts` (Claw-lane answers), `src/api/sdlc/claw/claw.controller.ts` |
 
@@ -316,6 +310,6 @@ sends to claw-auth, and claw-auth's `CLAW_SPACES_TRANSIT_VERSION`.
   2-round read, a 3-round write sent once, the no-progress failure, an unknown token, two differing
   user tokens, a leftover token, `spaces` from claw-auth, and an execute with `spacesUser`.
 - Locally, run the MCP service with `pnpm -C apps/xyne-claw-mcp-service dev`. Point the data plane's
-  `CLAW_MCP_URL` at it, and give it `XYNE_CLAW_AUTH_URL`, `SPACES_BACKEND_URL` and
+  `CLAW_MCP_URL` at it, and give it `SPACES_BACKEND_URL` and
   the data plane's public keys. The data plane's audit lines show the rounds, tokens opened and bodies
   sealed of every Spaces call.

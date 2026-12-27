@@ -3,7 +3,7 @@
  * which runs only here, in-process): listing and
  * calls, the same whether a stdio server runs them (xyne-claw-mcp-service servers/*) or the MCP
  * service runs them in its own process under the data plane's call record. They only reach the
- * Spaces API and the host relay. The connection comes from the call's environment (call-env.ts):
+ * Spaces API and the storage its attachments are in. The connection comes from the call's environment (call-env.ts):
  * process.env for a stdio server, the adapter's launch env for an in-process call.
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -80,7 +80,6 @@ const CALL_IDENTITY = [
   "XYNE_SPACES_APP_TOKEN",
   "XYNE_SPACES_WORKSPACE_ID",
   "XYNE_SPACES_AUTH_MODE",
-  "XYNE_SPACES_HOST_TOKEN",
   "XYNE_USER_ID",
   "XYNE_KB_SCOPE",
 ] as const;

@@ -15,7 +15,6 @@ import { taskCommandsInternalRouter } from "./routes/task-commands-internal.js";
 import { evalJudgeRouter } from "./routes/eval-judge.js";
 import { evalExtractRouter } from "./routes/eval-extract.js";
 import { entityLlmRouter } from "./routes/entity-llm.js";
-import { attachmentsRouter } from "./routes/attachments.js";
 import { xorDecideTryRouter } from "./routes/xor-decide-try.js";
 import { litellmModelsRouter } from "./routes/litellm-models.js";
 import { workflowSandboxRouter } from "./routes/workflow-sandbox.js";
@@ -114,7 +113,6 @@ app.use(evalJudgeRouter);
 app.use(evalExtractRouter);
 app.use(entityLlmRouter);
 app.use(xorDecideTryRouter);
-app.use(attachmentsRouter);
 app.use(litellmModelsRouter);
 app.use(workflowSandboxRouter);
 

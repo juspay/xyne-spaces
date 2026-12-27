@@ -5,7 +5,7 @@ import { STATIC_ADAPTERS } from "./static-adapters.js";
 import { resolveConnectorDefinitionForUser, effectiveWriteTools } from "./connector-definitions.js";
 import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
-import { mintSpacesHostToken, runClawUserToken } from "../lib/spaces-request-auth.js";
+import { runClawUserToken } from "../lib/spaces-request-auth.js";
 import { SPACES_SESSION_CREDENTIAL_SERVER_TYPES } from "../lib/spaces-session-server-types.js";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
@@ -601,11 +601,11 @@ export async function prepareDispatch(
   flags: Omit<DispatchFlags, "forwardFiles">,
   opts: { connectorTools?: boolean } = {},
   /** The run making the call: the session /sessions/:sessionId/mcp/call verified (requireSessionToken).
-   *  Its Claw user token rides in the dispatch, and its host token names the run. */
+   *  Its Claw user token rides in the dispatch. */
   runSessionId?: string,
 ): Promise<DispatchRequest> {
   const { ref, credentials: resolved } = await resolveSession(userId, serverType, creds.credentials, agentSlug, undefined, instance, runSessionId);
-  return buildDispatch(userId, ref, resolved, serverType, creds, tool, params, flags, opts, runSessionId);
+  return buildDispatch(userId, ref, resolved, serverType, creds, tool, params, flags, opts);
 }
 
 async function buildDispatch(
@@ -618,9 +618,6 @@ async function buildDispatch(
   params: Record<string, unknown>,
   flags: Omit<DispatchFlags, "forwardFiles">,
   opts: { connectorTools?: boolean } = {},
-  /** A verified run session (prepareDispatch): its host token names it, so the relay acts as that
-   *  run. Without one the relay acts as the token's person. */
-  runSessionId?: string,
 ): Promise<DispatchRequest> {
   // In the person's own org: another org's custom connector has no definition here.
   const definition = await resolveConnectorDefinitionForUser(serverType, userId);
@@ -631,17 +628,12 @@ async function buildDispatch(
   const fingerprint = creds.sealed
     ? `seal:${createHash("sha256").update(creds.sealed.ciphertext).digest("hex").slice(0, 32)}`
     : ref.fingerprint;
-  // A Spaces tool call's host token: the MCP service's canvas and ingest ops go through claw-auth's relay with it.
-  const inline =
-    tool && isSpacesServer(serverType)
-      ? { ...resolved, hostToken: mintSpacesHostToken({ user: String(resolved["userId"] ?? ""), ws: String(resolved["workspaceId"] ?? ""), server: serverType, ...(runSessionId ? { run: runSessionId } : {}) }) }
-      : resolved;
   const connector: ConnectorSpec = {
     serverType,
     // Claw's own tools for the connector run in their own session (connector-tools-server)
     // next to the upstream server's, with the same credentials.
     ...(opts.connectorTools ? { connectorTools: true } : definition.httpTemplate ? { httpTemplate: definition.httpTemplate } : {}),
-    credentials: creds.sealed ? { sealed: creds.sealed.handle } : { inline },
+    credentials: creds.sealed ? { sealed: creds.sealed.handle } : { inline: resolved },
   };
   return {
     session: { key: opts.connectorTools ? `${ref.key}${CONNECTOR_TOOLS_KEY_SUFFIX}` : ref.key, serverType: ref.serverType, fingerprint },
