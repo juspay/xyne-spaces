@@ -1,0 +1,147 @@
+/** A finished run's record: written before its result is sent, and replayed when the run is delivered again. */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { RunResult } from "../src/agent.js";
+import { useRuntimeTestKey } from "./runtime-test-key.js";
+
+useRuntimeTestKey();
+type TaskOptions = { structuredOutputRef?: { value?: unknown } };
+const m = vi.hoisted(() => ({ internalFetch: vi.fn(), callbackFetch: vi.fn(), runTask: vi.fn(), records: new Map<string, Buffer>(), sealed: new Map<string, string>(), sealing: true, summary: "" }));
+vi.mock("../src/safe-fetch.js", async (original) => ({ ...(await original<object>()), internalFetch: m.internalFetch, callbackFetch: m.callbackFetch }));
+vi.mock("../src/storage.js", async (original) => ({
+  ...(await original<object>()),
+  gcsDownloadResultMarker: async (key: string) => m.records.get(key) ?? null,
+  gcsUploadResultMarker: async (key: string, data: Buffer) => { m.records.set(key, data); return true; },
+}));
+vi.mock("../src/agent.js", async (original) => ({ ...(await original<object>()), runTask: m.runTask }));
+vi.mock("../src/custom-tools.js", async (original) => {
+  const real = await original<typeof import("../src/custom-tools.js")>();
+  return { ...real, loadCustomTools: (...args: Parameters<typeof real.loadCustomTools>) => ({ ...real.loadCustomTools(...args), getLastAttachmentSummary: () => m.summary, getAttachments: () => (m.summary ? [{ fileName: "a.html", mimeType: "text/html", data: "" }] : []) }) };
+});
+
+const { SERVER } = await import("../src/config.js");
+const { executeRunFromPayload } = await import("../src/run-execution.js");
+const { ANSWER_NOT_KEPT, recordedAnswer } = await import("../src/result-record.js");
+
+const reply = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status });
+const ref = (n: number) => `⟦ref:r_${String(n).padStart(24, "0")}⟧`;
+const READABLE = "The answer: 42 invoices are open";
+const done = (more: Partial<RunResult> = {}) => ({ text: "", toolsUsed: ["send-mail"], toolInvocations: [], tokenUsage: {}, ...more }) as RunResult;
+const payload = {
+  sessionId: "s1", idempotencyKey: "root-1", sessionToken: "token", userId: "u1", agentSlug: "tester", conversationId: "c1", task: "x",
+  callbackUrl: `${SERVER.authServiceUrl}/result`,
+};
+/** One delivery of the queued run; the bodies it sent as its result. */
+async function deliver(more: object = {}): Promise<Array<Record<string, unknown>>> {
+  m.callbackFetch.mockClear();
+  await executeRunFromPayload({ ...payload, ...more });
+  return m.callbackFetch.mock.calls.filter(([url]) => url === payload.callbackUrl).map(([, init]) => JSON.parse(init.body));
+}
+const record = () => m.records.get("root-1")!.toString("utf8");
+/** What claw-auth shows for a text: its markers opened. */
+const opened = (text: string) => text.replace(/⟦ref:[^⟧]+⟧/g, (marker) => m.sealed.get(marker) ?? marker);
+
+const formatted = (format: object, value: unknown) => {
+  m.runTask.mockImplementation(async (options: TaskOptions) => { options.structuredOutputRef!.value = value; return done(); });
+  return { agentConfig: { outputFormat: format } };
+};
+const asMarkdown = () => formatted({ type: "markdown" }, READABLE);
+
+beforeEach(() => {
+  m.records.clear();
+  m.sealed.clear();
+  m.sealing = true;
+  m.summary = "";
+  m.runTask.mockReset().mockResolvedValue(done({ text: ref(1) }));
+  m.callbackFetch.mockReset().mockImplementation(async () => reply(200));
+  m.internalFetch.mockReset().mockImplementation(async (url: string, init?: { body?: string }) => {
+    if (String(url).endsWith("/data-plane/ticket")) return reply(200, { success: true, data: { runId: "run_1", claimTicket: "t", platformCredentialRef: "p", classifierCredentialRef: "c" } });
+    if (String(url).endsWith("/v1/runs/claim")) return reply(200, { leaseUntil: 1 });
+    if (String(url).endsWith("/v1/refs/seal")) {
+      if (!m.sealing) return reply(503, { error: "unavailable" });
+      const items = (JSON.parse(init!.body!).items as Array<{ text: string }>).map(({ text }) => {
+        const marker = ref(100 + m.sealed.size);
+        m.sealed.set(marker, text);
+        return { ref: marker.slice(5, -1), marker, facts: { chars: text.length, tokens: 1, empty: false } };
+      });
+      return reply(200, { items });
+    }
+    return reply(200, { success: true, data: [] });
+  });
+});
+
+describe("the record of a finished run", () => {
+  it.each([
+    ["an agent with an output format", asMarkdown],
+    ["the attachment summary", () => {
+      m.summary = READABLE;
+      m.runTask.mockResolvedValue(done());
+      return {};
+    }],
+    ["the twin's message", () => {
+      m.runTask.mockResolvedValue(done({ twinDelivery: { action: "reply", message: READABLE } as unknown as NonNullable<RunResult["twinDelivery"]> }));
+      return { agentSlug: "digital-twin", eventType: "USER_MENTIONED" };
+    }],
+  ])("holds markers for %s", async (_name, setUp) => {
+    const [sent] = await deliver(setUp());
+    expect(sent).toMatchObject({ status: "completed", result: READABLE });
+    expect(record()).not.toContain("42 invoices");
+    expect(JSON.parse(record())).toMatchObject({ idempotencyKey: "root-1", sessionId: "s1", status: "completed", toolsUsed: ["send-mail"], completedAt: expect.any(String) });
+    expect(opened(JSON.parse(record()).result)).toBe(READABLE);
+  });
+
+  it("keeps an answer that is markers, and seals only the text beside them", async () => {
+    await deliver();
+    expect(JSON.parse(record()).result).toBe(ref(1));
+    expect(m.sealed.size).toBe(0);
+    m.runTask.mockResolvedValue(done({ text: `Hello ${ref(1)}\n\n${ref(2)} bye` }));
+    m.records.clear();
+    await deliver();
+    expect([...m.sealed.values()]).toEqual(["Hello ", " bye"]);
+    expect(opened(JSON.parse(record()).result)).toBe(`Hello ${ref(1)}\n\n${ref(2)} bye`);
+  });
+
+  it("has no answer outside a data-plane run", async () => {
+    expect(await recordedAnswer(READABLE)).toEqual({});
+  });
+});
+
+describe("a finished run delivered again", () => {
+  /** The pod ends after it wrote the record and before its result arrived. */
+  const crashBeforeResult = async (more: object) => {
+    m.callbackFetch.mockImplementation(async () => reply(400));
+    await deliver(more);
+    m.callbackFetch.mockImplementation(async () => reply(200));
+    m.runTask.mockClear();
+  };
+
+  it("sends its answer once and does not start", async () => {
+    const more = asMarkdown();
+    await crashBeforeResult(more);
+    const sent = await deliver(more);
+    expect(m.runTask).not.toHaveBeenCalled();
+    expect(sent).toEqual([expect.objectContaining({ sessionId: "s1", status: "completed", toolsUsed: ["send-mail"] })]);
+    expect(opened(sent[0]!["result"] as string)).toBe(READABLE);
+  });
+
+  it("sends the answer of a record that holds it as text", async () => {
+    m.records.set("root-1", Buffer.from(JSON.stringify({ idempotencyKey: "root-1", sessionId: "s1", status: "completed", result: READABLE, toolsUsed: [] })));
+    expect(await deliver()).toEqual([expect.objectContaining({ status: "completed", result: READABLE })]);
+    expect(m.runTask).not.toHaveBeenCalled();
+  });
+
+  it("says the answer is lost when it couldn't be sealed", async () => {
+    m.sealing = false;
+    const more = asMarkdown();
+    await crashBeforeResult(more);
+    expect(JSON.parse(record())).toMatchObject({ status: "completed" });
+    expect(record()).not.toContain("42 invoices");
+    expect(await deliver(more)).toEqual([expect.objectContaining({ status: "completed", result: ANSWER_NOT_KEPT })]);
+    expect(m.runTask).not.toHaveBeenCalled();
+  });
+
+  it("sends an empty answer as empty", async () => {
+    m.runTask.mockResolvedValue(done());
+    await crashBeforeResult({});
+    expect(await deliver()).toEqual([expect.objectContaining({ status: "completed", result: "" })]);
+  });
+});

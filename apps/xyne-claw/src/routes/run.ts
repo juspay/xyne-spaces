@@ -236,6 +236,7 @@ import { ingestAttachments } from "../attachment-ingest.js";
 import { metric } from "../metrics.js";
 import { decidePlanTracking, isShortFollowUp, previousAgentReply } from "../plan-gate.js";
 import { producedNothingVisible, runWithProviderFallback } from "../provider-fallback.js";
+import { ANSWER_NOT_KEPT, recordedAnswer } from "../result-record.js";
 import { isDraining } from "../drain.js";
 import {
   buildDesignSystemPromptInjection,
@@ -1601,7 +1602,7 @@ async function processBoundTask(
           agentSlug: agentSlug ?? null,
           fastMode: fastModeForCallback,
           status: marker.status === "failed" ? "failed" : "completed",
-          ...(marker.result !== undefined ? { result: marker.result } : {}),
+          ...(marker.status === "failed" ? {} : { result: marker.result ?? ANSWER_NOT_KEPT }),
           ...(marker.toolsUsed ? { toolsUsed: marker.toolsUsed } : {}),
         });
         return;
@@ -4616,6 +4617,8 @@ async function processBoundTask(
     // idempotencyKey (recovery rootSessionId) when present, else this run's
     // sessionId (= rootSessionId for the original dispatch). Best-effort: a
     // failed marker write just means a re-dispatch would re-run (current behavior).
+    // Its answer is markers; one that can't be sealed is left out (result-record.ts).
+    const recorded = await recordedAnswer(callbackResultText);
     await gcsUploadResultMarker(
       idempotencyKey ?? sessionId,
       Buffer.from(
@@ -4624,7 +4627,7 @@ async function processBoundTask(
           sessionId,
           status: "completed",
           completedAt: new Date().toISOString(),
-          result: callbackResultText,
+          ...recorded,
           toolsUsed: combinedToolsUsed,
           // Outbox-growth fields — not consumed yet; let this marker become the
           // reconciler's record for idempotent delivery/ack later.
