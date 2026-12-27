@@ -17,7 +17,7 @@ export function findActiveAgentInstallRows(userIds: string[]) {
     async () =>
       db.installedApps.findMany({
         where: { userId: { in: userIds }, user: { userType: UserType.AGENT, status: UserStatus.ACTIVE } },
-        select: { id: true, appId: true, userId: true, user: { select: { workspaceId: true } } },
+        select: { id: true, appId: true, userId: true, user: { select: { workspaceId: true, email: true } } },
       })
   );
 }

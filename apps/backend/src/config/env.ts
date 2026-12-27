@@ -916,6 +916,9 @@ const envSchema = Joi.object({
   // `vespa-gateway` row of service_keys): documents carrying storage ciphertext are re-encrypted to it before they are
   // written. Unset, such a document is not written.
   VESPA_GATEWAY_TRANSIT_KEY_VERSION: Joi.number().integer().min(1).empty(''),
+  // Claw's data plane's pinned transit key version at the encryption service (its `claw` row of service_keys, the
+  // data plane's CLAW_SPACES_TRANSIT_KEY_VERSION): a mention's text goes to the Digital Twin under it. Unset, without a text.
+  CLAW_TRANSIT_KEY_VERSION: Joi.number().integer().min(1).empty(''),
   // Jobs one Vespa worker runs at once; raise it on the backfill worker.
   VESPA_WORKER_CONCURRENCY: Joi.number().integer().min(1).empty('').default(1),
   // Backfill worker only: just the thread's newest message fans thread fields out to the rest.
@@ -1613,6 +1616,7 @@ export const config = {
     servicePublicKeys: envVars.CLAW_SERVICE_PUBLIC_KEYS as string,
     runtimePublicKeys: envVars.CLAW_RUNTIME_PUBLIC_KEYS as string,
     dataPlanePublicKeys: envVars.CLAW_DATA_PLANE_PUBLIC_KEYS as string,
+    transitKeyVersion: envVars.CLAW_TRANSIT_KEY_VERSION as number | undefined,
     authUrl: envVars.XYNE_CLAW_AUTH_URL as string,
     webhookUrl: envVars.XYNE_CLAW_WEBHOOK_URL as string,
     clawAuthCallbackUrlAutomation: envVars.XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION as string,
