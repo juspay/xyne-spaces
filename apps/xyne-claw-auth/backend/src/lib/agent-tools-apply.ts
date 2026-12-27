@@ -39,7 +39,7 @@ import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { resolveAgentCapabilities, toConfigTools, unknownToolsNote } from "./agent-card.js";
 import { writeAuditLog } from "./audit.js";
 import { isBuiltInConnector } from "./connector-visibility.js";
-import { DataPlaneError, isPersonsText, storeText, type ToolApproval } from "./data-plane.js";
+import { DataPlaneError, deleteTexts, isPersonsText, storeText, type PutTextResult, type ToolApproval } from "./data-plane.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("agent-tools-apply");
@@ -109,6 +109,19 @@ function approvedPrompt(params: Record<string, unknown>): { text?: string } | { 
   return text ? { text } : {};
 }
 
+/** Stores the prompt of a row just made and `use`s it; the row is removed when either fails, so the approval can be tried again. */
+async function withStoredPrompt(put: () => Promise<PutTextResult>, use: (put: PutTextResult) => Promise<unknown>, actor: { orgId: string; userId: string }, remove: () => Promise<unknown>): Promise<void> {
+  let stored: PutTextResult | undefined;
+  try {
+    stored = await put();
+    await use(stored);
+  } catch (err) {
+    await remove().catch((e: unknown) => log.warn(`a row without its prompt stayed: ${errMsg(e)}`));
+    if (stored) await deleteTexts(actor, [stored.id]).catch(() => {});
+    throw err;
+  }
+}
+
 async function createAgent(params: Record<string, unknown>, userId: string): Promise<ApplyResult> {
   const name = str(params["name"]);
   const description = str(params["description"]);
@@ -143,8 +156,12 @@ async function createAgent(params: Record<string, unknown>, userId: string): Pro
     owner: { connect: { id: userId } },
     org: { connect: { id: orgId } },
   });
-  const put = await storeText({ orgId, userId }, "agent-prompt", { orgId, agentId: created.id }, { plain: systemPrompt, reason: "agent-tool-approved" });
-  await agentRepository.createAndActivatePromptVersion({ agentId: created.id, put, createdByUserId: userId });
+  await withStoredPrompt(
+    () => storeText({ orgId, userId }, "agent-prompt", { orgId, agentId: created.id }, { plain: systemPrompt, reason: "agent-tool-approved" }),
+    (put) => agentRepository.createAndActivatePromptVersion({ agentId: created.id, put, createdByUserId: userId }),
+    { orgId, userId },
+    () => agentRepository.delete(slug, orgId),
+  );
 
   await writeAuditLog({
     actorUserId: userId,
@@ -307,8 +324,12 @@ async function createSubagent(params: Record<string, unknown>, userId: string): 
     createdByUserId: userId,
     org: { connect: { id: orgId } },
   });
-  const put = await storeText({ orgId, userId }, "subagent-prompt", { orgId, subagentId: created.id }, { plain: systemPrompt, reason: "agent-tool-approved" });
-  await subagentDefinitionRepository.update(name, orgId, { systemPrompt: put.marker });
+  await withStoredPrompt(
+    () => storeText({ orgId, userId }, "subagent-prompt", { orgId, subagentId: created.id }, { plain: systemPrompt, reason: "agent-tool-approved" }),
+    (put) => subagentDefinitionRepository.update(name, orgId, { systemPrompt: put.marker }),
+    { orgId, userId },
+    () => prisma.subagentDefinition.delete({ where: { id: created.id } }),
+  );
 
   await writeAuditLog({
     actorUserId: userId,
