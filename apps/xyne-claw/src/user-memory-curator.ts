@@ -196,7 +196,7 @@ function parseCandidates(
     const signalScore = typeof cand["signalScore"] === "number" ? cand["signalScore"] : 0;
     const citations = Array.isArray(cand["citedLines"]) ? cand["citedLines"] : [];
     // The mark's own author decides, not what the model says about the line.
-    const citedLines = citations.flatMap((n) => cited[Number(n) - 1] ?? []);
+    const citedLines = citations.flatMap((n) => (typeof n === "number" ? (cited[n - 1] ?? []) : []));
     const groundedOnIds = Array.from(new Set(citedLines.map((l) => l.recordId)));
     const ownWords = citedLines.some((l) => l.own);
 
