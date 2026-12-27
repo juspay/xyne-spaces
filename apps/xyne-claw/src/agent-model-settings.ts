@@ -36,6 +36,7 @@
  */
 
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { isBlankArg } from "./data-plane.js";
 import { parseModelSpeed, type ModelSpeed } from "./model-speed.js";
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high"] as const;
@@ -281,7 +282,7 @@ export function buildSubmitResultTool(outputFormat: OutputFormatConfig, ref: Str
       } as ToolDefinition["parameters"],
       async execute(_toolCallId: string, params: unknown) {
         const md = (params as Record<string, unknown> | undefined)?.["markdown"];
-        if (typeof md !== "string" || !md.trim()) {
+        if (typeof md !== "string" || isBlankArg(md)) {
           return {
             content: [{ type: "text" as const, text: "Rejected: `markdown` must be a non-empty string. Call submit-result again." }],
             details: {},

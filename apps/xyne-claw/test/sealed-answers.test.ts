@@ -137,3 +137,24 @@ describe("the twin's delivery", () => {
     expect(await results(twin)).toEqual([expect.objectContaining({ status: "completed", result: "", twinDelivery: args })]);
   });
 });
+
+/** The results of a run of an agent with `outputFormat` whose model submits `args`. */
+const answer = (outputFormat: object, args: object) => {
+  m.records.clear();
+  m.calls = [{ name: "submit-result", args }];
+  return results({ agentConfig: { outputFormat } });
+};
+
+describe("the answer of an agent with an output format", () => {
+  it("is a marker when it is markdown", async () => {
+    const [sent] = await answer({ type: "markdown" }, { markdown: "# Otters\n\nThey swim." });
+    expect(sent).toMatchObject({ status: "completed", result: expect.stringMatching(/^⟦ref:r_\d{24}⟧$/) });
+    expect(delivered(sent)["result"]).toBe("# Otters\n\nThey swim.");
+    expect(leftTheRun()).not.toMatch(/otter/i);
+  });
+
+  it("is the model's closing text when the markdown is blank", async () => {
+    const [sent] = await answer({ type: "markdown" }, { markdown: " \n" });
+    expect(delivered(sent)["result"]).toBe("Done.");
+  });
+});

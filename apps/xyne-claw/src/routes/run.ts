@@ -3036,7 +3036,9 @@ async function processBoundTask(
     const structuredOutputActive = !!outputFormat && !isPlanMode && !isDailyBrief;
     requiresStructuredDelivery = structuredOutputActive;
     if (structuredOutputActive && outputFormat) {
-      allTools.push(buildSubmitResultTool(outputFormat, structuredOutputRef));
+      const submitResult = buildSubmitResultTool(outputFormat, structuredOutputRef);
+      allTools.push(submitResult);
+      if (outputFormat.type === "markdown") sealArgsFor(submitResult.name, submitResult.parameters, { reply: true });
       log(
         "outputFormat enabled — injected submit-result tool (JSON schema-constrained final answer)",
       );
