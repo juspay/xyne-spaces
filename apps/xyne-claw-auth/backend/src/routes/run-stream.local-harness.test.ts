@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
   order: [] as string[],
   config: {
     internalUrl: "http://auth.local",
+    sessionSigningKey: Buffer.from(crypto.getRandomValues(new Uint8Array(32))),
     xyneClawS2sKey: "s2s-secret",
     clawSseTransport: false,
     localHarnessEnabled: true,

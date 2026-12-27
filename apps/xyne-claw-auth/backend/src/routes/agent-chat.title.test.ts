@@ -56,7 +56,7 @@ vi.mock("../lib/encryption-scope-token.js", async (importOriginal) => ({
 vi.mock("../lib/turn-text.js", async (importOriginal) => ({ ...(await importOriginal<object>()), turnRunsOnDevice: async () => false, textShouldBeSealed: async () => false }));
 vi.mock("../lib/callback-binding.js", () => ({
   bindRun: async (_stream: string, run: unknown) => void state.bound.push(run),
-  boundRun: async (_stream: string, sid: string) => ({ sid, userId: "user-a", orgId: "org-1", conversationId: "chat-a", agentSlug: "helper" }),
+  boundRun: async () => ({ sid: "s1", userId: "user-a", orgId: "org-1", conversationId: "chat-a", agentSlug: "helper" }),
 }));
 vi.mock("../lib/run-control.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),

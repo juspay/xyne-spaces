@@ -7,6 +7,7 @@
  * routes/webhook.ts (2026-07-22 refactor session 1, commit 1) — this state is
  * surface-agnostic and must not live inside any one surface's route file.
  */
+import { readNote, signNote } from "./session-note.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { getRecoveryContextForSession } from "../queue/run-recovery-worker.js";
@@ -196,9 +197,9 @@ export interface SessionContext {
 }
 
 const SESSION_TTL = 86400;
-const SESSION_PREFIX = "session:";
+const SESSION_PREFIX = "sealed:session:";
 // Conversation-keyed index — see setSession comment.
-const CONV_PREFIX = "session-by-conv:";
+const CONV_PREFIX = "sealed:session-by-conv:";
 // Duplicate-DELIVERY suppression window (seconds), NOT a run-lifetime lock:
 // absorbs webhook retries / double-fires of the same automation. Kept short
 // deliberately — the key leaks on non-interposed and dispatch-failure paths
@@ -224,7 +225,7 @@ export function automationRunDedupKey(conversationId: string, agentSlug: string)
 // dispatch, so the prior card's id would be lost. This dedicated key survives
 // sessionId churn across re-plans. Cleared once the plan is approved / trivially
 // auto-run (no proposal is left dangling).
-const PLAN_CARD_PREFIX = "plan-active-card:";
+const PLAN_CARD_PREFIX = "sealed:plan-active-card:";
 
 export interface ActivePlanCard {
   messageId: string;
@@ -247,7 +248,8 @@ export async function setActivePlanCard(
   card: ActivePlanCard,
 ): Promise<void> {
   const redis = redisService.getConnection();
-  await redis.set(planCardKey(conversationId, agentSlug), JSON.stringify(card), "EX", SESSION_TTL);
+  const key = planCardKey(conversationId, agentSlug);
+  await redis.set(key, signNote(key, card), "EX", SESSION_TTL);
 }
 
 export async function getActivePlanCard(
@@ -255,13 +257,8 @@ export async function getActivePlanCard(
   agentSlug: string,
 ): Promise<ActivePlanCard | null> {
   const redis = redisService.getConnection();
-  const raw = await redis.get(planCardKey(conversationId, agentSlug));
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as ActivePlanCard;
-  } catch {
-    return null;
-  }
+  const key = planCardKey(conversationId, agentSlug);
+  return readNote<ActivePlanCard>(key, await redis.get(key));
 }
 
 export async function clearActivePlanCard(conversationId: string, agentSlug: string): Promise<void> {
@@ -280,7 +277,7 @@ export async function clearActivePlanCard(conversationId: string, agentSlug: str
 //     steps in todo-write; the flow-JSON approval is correct, this makes the live
 //     render correct too, deterministically, on every todo-write).
 // Keyed per (conversation, agent); reset on each new proposal; TTL-cleaned.
-const PLAN_EXEC_META_PREFIX = "plan-exec-meta:";
+const PLAN_EXEC_META_PREFIX = "sealed:plan-exec-meta:";
 
 export interface PlanExecMeta {
   autoApproved: boolean;
@@ -335,7 +332,8 @@ export async function setPlanExecMeta(
   meta: PlanExecMeta,
 ): Promise<void> {
   const redis = redisService.getConnection();
-  await redis.set(planExecMetaKey(conversationId, agentSlug), JSON.stringify(meta), "EX", SESSION_TTL);
+  const key = planExecMetaKey(conversationId, agentSlug);
+  await redis.set(key, signNote(key, meta), "EX", SESSION_TTL);
 }
 
 export async function getPlanExecMeta(
@@ -343,13 +341,8 @@ export async function getPlanExecMeta(
   agentSlug: string,
 ): Promise<PlanExecMeta | null> {
   const redis = redisService.getConnection();
-  const raw = await redis.get(planExecMetaKey(conversationId, agentSlug));
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as PlanExecMeta;
-  } catch {
-    return null;
-  }
+  const key = planExecMetaKey(conversationId, agentSlug);
+  return readNote<PlanExecMeta>(key, await redis.get(key));
 }
 
 export async function clearPlanExecMeta(conversationId: string, agentSlug: string): Promise<void> {
@@ -374,9 +367,9 @@ export async function withRunMarkers<T extends { task?: string | undefined; root
 
 /**
  * Persist the session context under TWO Redis keys:
- *   1. `session:<sessionId>` — the original per-run key. Hot path; expires
+ *   1. `sealed:session:<sessionId>` — the original per-run key. Hot path; expires
  *      naturally with the run.
- *   2. `session-by-conv:<conversationId>:<agentSlug>` — durable index that
+ *   2. `sealed:session-by-conv:<conversationId>:<agentSlug>` — durable index that
  *      survives sessionId churn across /goal turns, chain hops, run-recovery
  *      refires, and scheduled-job re-triggers. Catches the case where a
  *      refire path (e.g. goalRelooper's `void fetch(...)`) doesn't register
@@ -396,18 +389,18 @@ export async function setSession(
 ): Promise<void> {
   const redis = redisService.getConnection();
   ctx = await withRunMarkers(sessionId, ctx);
-  const json = JSON.stringify(ctx);
-  await redis.set(`${SESSION_PREFIX}${sessionId}`, json, "EX", SESSION_TTL);
+  const key = `${SESSION_PREFIX}${sessionId}`;
+  await redis.set(key, signNote(key, ctx), "EX", SESSION_TTL);
   if (!options.skipConversationIndex && ctx.conversationId && ctx.agentSlug) {
-    await redis.set(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId), json, "EX", SESSION_TTL);
+    const index = convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId);
+    await redis.set(index, signNote(index, ctx), "EX", SESSION_TTL);
   }
 }
 
 export async function getSession(sessionId: string): Promise<SessionContext | null> {
   const redis = redisService.getConnection();
-  const raw = await redis.get(`${SESSION_PREFIX}${sessionId}`);
-  if (!raw) return null;
-  return JSON.parse(raw) as SessionContext;
+  const key = `${SESSION_PREFIX}${sessionId}`;
+  return readNote<SessionContext>(key, await redis.get(key));
 }
 
 /**
@@ -421,9 +414,8 @@ export async function getSessionByConv(
   twinUserScopeId?: string,
 ): Promise<SessionContext | null> {
   const redis = redisService.getConnection();
-  const raw = await redis.get(convKey(conversationId, agentSlug, twinUserScopeId));
-  if (!raw) return null;
-  return JSON.parse(raw) as SessionContext;
+  const key = convKey(conversationId, agentSlug, twinUserScopeId);
+  return readNote<SessionContext>(key, await redis.get(key));
 }
 
 /**
@@ -466,17 +458,12 @@ export async function ensureSessionContextOrg(ctx: SessionContext | null, sessio
 export async function deleteSession(sessionId: string): Promise<void> {
   const redis = redisService.getConnection();
   // Read the row before deleting so we can also drop the conv index.
-  const raw = await redis.get(`${SESSION_PREFIX}${sessionId}`);
+  const ctx = await getSession(sessionId);
   await redis.del(`${SESSION_PREFIX}${sessionId}`);
-  if (raw) {
-    try {
-      const ctx = JSON.parse(raw) as SessionContext;
-      if (ctx.conversationId && ctx.agentSlug) {
-        // Use the SAME per-user key setSession wrote, so completing user A's
-        // twin run doesn't drop user B's conv index for the same thread.
-        await redis.del(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId));
-      }
-    } catch { /* malformed — nothing to clean up */ }
+  if (ctx?.conversationId && ctx.agentSlug) {
+    // Use the SAME per-user key setSession wrote, so completing user A's
+    // twin run doesn't drop user B's conv index for the same thread.
+    await redis.del(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId));
   }
 }
 
@@ -491,7 +478,7 @@ export async function deleteSession(sessionId: string): Promise<void> {
 // This snapshot is the only record of what the card currently shows, so it is
 // what /webhook/result reconciles against at run end. Written on every render;
 // cleared once reconciled.
-const PLAN_LAST_TODOS_PREFIX = "plan-last-todos:";
+const PLAN_LAST_TODOS_PREFIX = "sealed:plan-last-todos:";
 
 /** Mirrors xyne-claw-shared's `Todo` structurally, without the dependency. */
 export interface PlanTodoSnapshot {
@@ -510,7 +497,8 @@ export async function setPlanLastTodos(
   todos: PlanTodoSnapshot[],
 ): Promise<void> {
   const redis = redisService.getConnection();
-  await redis.set(planLastTodosKey(conversationId, agentSlug), JSON.stringify(todos), "EX", SESSION_TTL);
+  const key = planLastTodosKey(conversationId, agentSlug);
+  await redis.set(key, signNote(key, todos), "EX", SESSION_TTL);
 }
 
 export async function getPlanLastTodos(
@@ -518,14 +506,8 @@ export async function getPlanLastTodos(
   agentSlug: string,
 ): Promise<PlanTodoSnapshot[] | null> {
   const redis = redisService.getConnection();
-  const raw = await redis.get(planLastTodosKey(conversationId, agentSlug));
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as PlanTodoSnapshot[]) : null;
-  } catch {
-    return null;
-  }
+  const key = planLastTodosKey(conversationId, agentSlug);
+  return readNote<PlanTodoSnapshot[]>(key, await redis.get(key));
 }
 
 export async function clearPlanLastTodos(conversationId: string, agentSlug: string): Promise<void> {

@@ -12,12 +12,14 @@ const m = vi.hoisted(() => ({
   dispatched: [] as Array<Record<string, unknown>>,
   browsers: [] as unknown[],
   notes: [] as unknown[],
+  queues: [] as string[],
+  row: { status: "running" } as { status: string; error?: string | null },
 }));
 
 vi.mock("bullmq", () => ({
-  Queue: class { async add() { return {}; } },
+  Queue: class { constructor(name: string) { m.queues.push(name); } async add() { return {}; } async getJob() { return undefined; } },
   Worker: class {
-    constructor(_name: string, processor: (job: unknown) => Promise<void>) { m.processor = processor; }
+    constructor(name: string, processor: (job: unknown) => Promise<void>) { m.queues.push(name); m.processor = processor; }
     on() { return this; }
   },
 }));
@@ -29,7 +31,7 @@ vi.mock("../redis.js", () => ({
     }),
   },
 }));
-vi.mock("../config.js", () => ({ CONFIG: { internalUrl: "http://claw.invalid" } }));
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32), internalUrl: "http://claw.invalid" } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../lib/spaces-api.js", () => ({ spacesAppFetch: vi.fn() }));
 vi.mock("../lib/message-queue.js", () => ({ enqueueMessage: vi.fn() }));
@@ -42,25 +44,35 @@ vi.mock("../lib/run-control.js", () => ({
 }));
 vi.mock("../repositories/index.js", () => ({
   agentRunRepository: {
+    findBySessionId: vi.fn(async () => m.row),
     startRetry: vi.fn(async (_from: string, sessionId: string) => ({ sessionId })),
     failIfRunning: vi.fn(async (sessionId: string, error: string) => (m.failed.push([sessionId, error]), 1)),
   },
 }));
 
 const { initRunRecoveryWorker, registerRunRecovery } = await import("./run-recovery-worker.js");
+const { readNote, signNote } = await import("../lib/session-note.js");
 initRunRecoveryWorker();
+/** The recovery state kept for a run, and one to keep. */
+const stateOf = (root: string) => readNote<any>(`sealed:run-recovery:${root}`, m.redis.get(`sealed:run-recovery:${root}`))!;
+const keep = (root: string, state: unknown) => m.redis.set(`sealed:run-recovery:${root}`, signNote(`sealed:run-recovery:${root}`, state));
 
 beforeEach(() => {
   m.failed = [];
   m.dispatched = [];
   m.browsers = [];
   m.notes = [];
-  m.redis = new Map([["run-recovery:root-1", JSON.stringify({
+  m.redis = new Map();
+  keep("root-1", {
     rootSessionId: "root-1", activeSessionId: "root-1", status: "running", retriesUsed: 0, maxRetries: 3,
     timeoutMs: 60_000, retryBackoffMs: 1_000, lastHeartbeatAt: 0, retryScheduled: true, lastError: null,
     dispatchPayload: { userId: "user-a", task: "t", conversationId: "chat-1", agentSlug: "helper", orgId: "org-1" },
     sessionContext: { responseMode: "conversation" }, sessionHistory: ["root-1"],
-  })]]);
+  });
+});
+
+it("this release's jobs are in a queue of their own", () => {
+  expect(new Set(m.queues)).toEqual(new Set(["agent-run-recovery-sealed"]));
 });
 
 describe("a recovery retry the run start refuses", () => {
@@ -69,7 +81,7 @@ describe("a recovery retry the run start refuses", () => {
     await m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
     expect(m.dispatched).toHaveLength(1);
     expect(m.failed).toEqual([[m.dispatched[0]!["sessionId"], "start refused"]]);
-    expect(JSON.parse(m.redis.get("run-recovery:root-1")!).lastError).toBe("not-started");
+    expect(stateOf("root-1").lastError).toBe("not-started");
   });
 
   it("leaves a started retry's row alone", async () => {
@@ -79,16 +91,38 @@ describe("a recovery retry the run start refuses", () => {
   });
 });
 
+describe("a recovery retry of a run that was stopped", () => {
+  it("is not started, and its recovery ends", async () => {
+    const retry = () => m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
+    // Its row still says running: the result never came.
+    m.redis.set("brain-card:stopped:root-1", "cancelled");
+    await retry();
+    expect(m.dispatched).toEqual([]);
+    expect(stateOf("root-1").status).toBe("exhausted");
+    keep("root-1", { ...stateOf("root-1"), status: "running" });
+    m.redis.set("brain-card:stopped:root-1", "1");
+    for (const error of [null, "orphaned"]) {
+      m.row = { status: "failed", error }; // as the release before leaves it
+      await retry();
+      expect(m.dispatched).toEqual([]);
+      keep("root-1", { ...stateOf("root-1"), status: "running" });
+    }
+    m.row = { status: "running" }; // only interrupted, then lost
+    await retry();
+    expect(m.dispatched).toHaveLength(1);
+  });
+});
+
 describe("a recovery retry of a run a person approved", () => {
   it("is started with the approval as it was given, and without one when there is none", async () => {
     m.started = { ok: true, sessionId: "started" };
-    const plain = m.redis.get("run-recovery:root-1")!;
+    const plain = m.redis.get("sealed:run-recovery:root-1")!;
     const card = { action: "agent-call-run", values: {} };
-    const state = JSON.parse(plain);
+    const state = stateOf("root-1");
     Object.assign(state.sessionContext, { runApproval: "approval", runMessage: "msg-1", runCard: card, spacesAgent: "agent-word" });
-    m.redis.set("run-recovery:root-1", JSON.stringify(state));
+    keep("root-1", state);
     await m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
-    m.redis.set("run-recovery:root-1", plain);
+    m.redis.set("sealed:run-recovery:root-1", plain);
     await m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
     expect(m.browsers).toEqual([{ deviceSignature: "approval", signed: { message: "msg-1", card, spacesAgent: "agent-word" } }, undefined]);
   });
@@ -97,10 +131,10 @@ describe("a recovery retry of a run a person approved", () => {
 describe("a recovery retry of a run the agent owns", () => {
   it("is started with Spaces' note for it", async () => {
     m.started = { ok: true, sessionId: "started" };
-    const state = JSON.parse(m.redis.get("run-recovery:root-1")!);
+    const state = stateOf("root-1");
     state.dispatchPayload.userId = "agent";
     state.sessionContext.spacesAgent = "spaces-note";
-    m.redis.set("run-recovery:root-1", JSON.stringify(state));
+    keep("root-1", state);
     await m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
     expect(m.notes).toEqual(["spaces-note"]);
     expect(m.browsers).toEqual([undefined]);
@@ -113,7 +147,7 @@ describe("registerRunRecovery", () => {
     dispatchPayload: { userId: "agent", task, context: "plain context", conversationId: "run-conv", agentSlug: "helper", orgId: "org-1" },
     sessionContext: { task, responseMode: "conversation" },
   } as never);
-  const saved = () => JSON.parse(m.redis.get("run-recovery:root-2")!);
+  const saved = () => stateOf("root-2");
 
   it("keeps the run's markers, never its text, and the run's own conversation", async () => {
     plane.runInputMarkers.mockResolvedValue({ task: "⟦ref:r_000000000000000000000001⟧", context: "⟦ref:r_000000000000000000000002⟧" });

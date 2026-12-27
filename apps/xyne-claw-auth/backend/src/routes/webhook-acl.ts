@@ -26,6 +26,31 @@ export async function automationPrincipal(body: Record<string, unknown>, agentSl
   return agentPrincipal(agentOrgId, agentSlug, sessionId, typeof body["workspaceId"] === "string" ? body["workspaceId"] || undefined : undefined);
 }
 
+type OwnRun = { userId: string; orgId: string; agentSlug: string; conversationId: string; channelId: string | null; workspaceId: string | null; task: string; metadata: unknown };
+
+/** The row of the run whose token this request has, when it is `sessionId`'s and has a conversation. */
+async function ownRun(sessionId: string): Promise<OwnRun | null> {
+  const p = currentPrincipal();
+  if (p?.kind !== "run" || p.sessionId !== sessionId || !p.orgId) return null;
+  const run = await prisma.agentRun.findUnique({
+    where: { sessionId },
+    select: { userId: true, orgId: true, agentSlug: true, conversationId: true, channelId: true, workspaceId: true, task: true, metadata: true },
+  });
+  if (!run?.conversationId || run.orgId !== p.orgId || !p.ids.includes(run.userId)) return null;
+  return { ...run, conversationId: run.conversationId };
+}
+
+/** A Digital Twin's run whose result may be a draft for its owner, never a reply: any its row doesn't call a conversation's (start-run.ts). */
+function mayBeDraft({ agentSlug, metadata }: OwnRun): boolean {
+  return agentSlug === "digital-twin" && (metadata as { responseMode?: unknown } | null)?.responseMode !== "conversation";
+}
+
+/** For a twin run whose result isn't delivered (resolveResultContext): the queue its owner's next messages wait in. */
+export async function undeliveredTwinQueue(sessionId: string): Promise<{ conversationId: string; owner: string } | null> {
+  const run = await ownRun(sessionId);
+  return run && mayBeDraft(run) ? { conversationId: run.conversationId, owner: run.userId } : null;
+}
+
 /**
  * The context a /result settles. The session the run token names first; when that session was
  * never registered (a /goal refire mints a fresh sessionId), one built from that session's own
@@ -36,20 +61,21 @@ export async function resolveResultContext(sessionId: string): Promise<SessionCo
   if (!sessionId) return null;
   const registered = (await getSession(sessionId)) ?? (await getRecoveryContextForSession(sessionId));
   if (registered) return registered;
-  const p = currentPrincipal();
-  if (p?.kind !== "run" || p.sessionId !== sessionId || !p.orgId) return null;
-  const run = await prisma.agentRun.findUnique({
-    where: { sessionId },
-    select: { userId: true, orgId: true, agentSlug: true, conversationId: true, channelId: true, workspaceId: true, task: true },
-  });
-  if (!run?.conversationId || run.orgId !== p.orgId || !p.ids.includes(run.userId)) {
+  const run = await ownRun(sessionId);
+  if (!run) {
     log.warn(`[webhook/result] no context for session ${sessionId}: not registered and no run row of the token's run`);
+    return null;
+  }
+  if (mayBeDraft(run)) {
+    log.error(`[webhook/result] the context of twin session ${sessionId} is gone; its result is not delivered`);
     return null;
   }
   const agent = await prisma.agent.findUnique({
     where: { orgId_slug: { orgId: run.orgId, slug: run.agentSlug } },
     select: { id: true, spacesAppId: true, spacesAppUserId: true },
   });
+  // An API run's caller still gets the result: its callback is kept with the row.
+  const { externalResultCallback } = (run.metadata ?? {}) as Pick<SessionContext, "externalResultCallback">;
   const ctx: SessionContext = {
     mentionedUserId: run.userId,
     senderId: run.userId,
@@ -67,6 +93,7 @@ export async function resolveResultContext(sessionId: string): Promise<SessionCo
     spacesAppId: agent?.spacesAppId ?? "",
     spacesAppUserId: agent?.spacesAppUserId ?? "",
     ...(run.workspaceId ? { workspaceId: run.workspaceId } : {}),
+    ...(externalResultCallback ? { externalResultCallback } : {}),
   };
   // Under its session only: it must not stand in for the conversation's live context.
   await setSession(sessionId, ctx, { skipConversationIndex: true });

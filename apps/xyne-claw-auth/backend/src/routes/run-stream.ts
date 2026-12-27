@@ -2160,7 +2160,7 @@ export async function handleRunStreamProgress(sid: string, streamId: string, bod
   // Only the stream of the run its token names (requireResultToken): its own pod's map says so
   // itself, another pod reads the run bound to it (lib/callback-binding.ts).
   const local = streamMeta.get(streamId);
-  const run = local?.sessionId === sid ? { ...local, sid } : await boundRun(streamId, sid).catch(() => null);
+  const run = local?.sessionId === sid ? { ...local, sid } : await boundRun(streamId).catch(() => null);
   if (run?.sid !== sid) return { status: run ? 403 : 503, body: { success: false, error: run ? "not this stream's run" : "try again" } };
   return { status: 200, body: { success: true }, after: () => sendRunStreamProgress(streamId, run, body) };
 }
@@ -2273,8 +2273,7 @@ async function sendRunStreamProgress(streamId: string, run: Omit<BoundRun, "sid"
  * across claw's 3 callback retries.
  */
 internalRouter.post("/:streamId/callback", requireResultToken((req) => req.body?.sessionId), guard(session.RUN_SESSION_BODY), revealAnswerBody, async (req: Request<{ streamId: string }>, res: Response) => {
-  const hint = typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : undefined;
-  const out = await handleRunStreamCallback(resultRun(res).sid, req.params.streamId, req.body as Record<string, unknown>, res.locals["delivered"] as Record<string, unknown>, hint);
+  const out = await handleRunStreamCallback(resultRun(res).sid, req.params.streamId, req.body as Record<string, unknown>, res.locals["delivered"] as Record<string, unknown>);
   res.status(out.status).json(out.body);
   await out.after?.();
 });
@@ -2282,16 +2281,16 @@ internalRouter.post("/:streamId/callback", requireResultToken((req) => req.body?
 /**
  * A run's result on its stream (/:streamId/callback): refused unless it is the stream's run, else
  * acked, then persisted and finalized as `stored`, and sent to the stream as `delivered`
- * (lib/reveal-answer.ts). `hint` is the placeholder the URL names.
+ * (lib/reveal-answer.ts).
  */
-export async function handleRunStreamCallback(sessionId: string, streamId: string, stored: Record<string, unknown>, delivered: Record<string, unknown>, hint?: string): Promise<CallbackOutcome> {
+export async function handleRunStreamCallback(sessionId: string, streamId: string, stored: Record<string, unknown>, delivered: Record<string, unknown>): Promise<CallbackOutcome> {
   // Only the stream of the run its token names (requireResultToken): the local
   // map on its own pod (SSE pod, SSE transport's in-process callback replay),
   // else the run bound to it (lib/callback-binding.ts). Checked before the ack:
   // Redis failing or a stream not bound yet is a 503, which claw retries.
   let meta = streamMeta.get(streamId);
   if (meta?.sessionId !== sessionId) {
-    const run = await boundRun(streamId, sessionId, hint).catch((err) => {
+    const run = await boundRun(streamId).catch((err) => {
       log.warn(`[run-stream] callback lookup failed for sessionId=${sessionId}:`, errMsg(err));
       return null;
     });
@@ -2772,7 +2771,7 @@ internalRouter.post(
     const sid = resultRun(res).sid;
     const bound = streamMeta.get(req.params.streamId)?.sessionId === sid
       ? sid
-      : (await boundRun(req.params.streamId, sid).catch(() => null))?.sid;
+      : (await boundRun(req.params.streamId).catch(() => null))?.sid;
     if (bound !== sid) {
       res.status(404).json({ success: false, error: "Not found" });
       return;

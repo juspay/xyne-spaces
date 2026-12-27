@@ -9,11 +9,13 @@ const m = vi.hoisted(() => ({
   redis: new Map<string, string>(),
   queue: [] as Array<Record<string, unknown>>,
   released: 0,
+  unread: 0,
+  old: 0,
   posted: [] as Array<{ markdownText: string; metadata?: Record<string, any> }>,
   forwarded: [] as Array<{ url: string; body: Record<string, unknown> }>,
   as: [] as unknown[],
   redisDown: false,
-  waiting: [] as string[],
+  waiting: [] as Array<[string, string]>,
   dispatched: [] as Array<{ body: Record<string, unknown>; who: Record<string, unknown> }>,
   startAnswer: null as null | { ok: false; status: number; error: string },
 }));
@@ -30,7 +32,7 @@ vi.mock("../config.js", () => ({
     spacesInternalUrl: "http://spaces.example.internal",
     frontendUrl: "https://auth.example.internal/",
     encryptionKey: randomBytes(16).toString("hex"),
-    sessionSigningKey: randomBytes(32).toString("hex"),
+    sessionSigningKey: randomBytes(32),
     spacesDelegationPublicKeys: {},
     runRecoveryMaxRetries: 0,
   },
@@ -101,7 +103,11 @@ vi.mock("../lib/run-control.js", () => ({
 }));
 vi.mock("../lib/message-queue.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  dequeueMessage: vi.fn(async () => m.queue.shift() ?? null),
+  dequeueMessage: vi.fn(async (_c: string, _a: string, _t: unknown, unread?: () => void) => {
+    for (; m.unread > 0; m.unread--) unread?.();
+    return m.queue.shift() ?? null;
+  }),
+  dropOldQueue: vi.fn(async () => m.old),
   releaseSlot: vi.fn(async () => void m.released++),
   refreshSlot: vi.fn(async () => undefined),
   queueDepth: vi.fn(async () => m.queue.length),
@@ -134,6 +140,9 @@ const { drainAgentRunQueues } = await import("../lib/agent-run-queue.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { agentRunConversationId } = await import("../lib/agent-owned-run.js");
 
+const { readNote, signNote } = await import("../lib/session-note.js");
+const read = (key: string) => readNote<any>(key, m.redis.get(key))!;
+
 const THREAD = "cthread100000000000000000";
 const CALLBACK = "http://spaces.example.internal/api/internal/automations/claw-callback/ex-1/step";
 const mention = (over: Record<string, unknown> = {}) => ({
@@ -150,9 +159,9 @@ const drain = () =>
   runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" }, () => drainNextQueued(THREAD, "helper"));
 
 beforeEach(() => {
-  Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], waiting: [], dispatched: [], as: [], startAnswer: null });
+  Object.assign(m, { redis: new Map(), queue: [], unread: 0, old: 0, released: 0, posted: [], forwarded: [], waiting: [], dispatched: [], as: [], startAnswer: null });
   // The started run, whose marker the session keeps as its task.
-  m.redis.set("claw:data-plane-run:sess-new", JSON.stringify({ runId: "run_1", task: { ref: "r_000000000000000000000001", facts: { chars: 1, tokens: 1, empty: false } } }));
+  m.redis.set("sealed:claw:data-plane-run:sess-new", signNote("sealed:claw:data-plane-run:sess-new", { runId: "run_1", task: { ref: "r_000000000000000000000001", facts: { chars: 1, tokens: 1, empty: false } } }));
 });
 
 describe("a mention that waited", () => {
@@ -164,7 +173,7 @@ describe("a mention that waited", () => {
     expect(m.dispatched[0]!.who["browser"]).toEqual({ deviceSignature: "dev.p.s", signed: { message: "msg-1", spacesAgent: "spaces-says-helper" } });
     expect(m.released).toBe(0);
     // Redis keeps the run's marker for the task, never a text.
-    expect(JSON.parse(m.redis.get("session:sess-new")!).task).toBe("⟦ref:r_000000000000000000000001⟧");
+    expect(read("sealed:session:sess-new").task).toBe("⟦ref:r_000000000000000000000001⟧");
   });
 
   it("asks its sender to approve it again when the approval ran out, and starts the next one", async () => {
@@ -173,7 +182,7 @@ describe("a mention that waited", () => {
     await drain();
     expect(m.posted).toHaveLength(1);
     expect(m.posted[0]!.metadata!["clawApproval"]).toMatchObject({ userId: "spaces-b", messageId: "msg-1", agent: "app-1", passkey: true });
-    const kept = JSON.parse(m.redis.get(`approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`)!);
+    const kept = read(`sealed:approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`);
     expect(kept.retry).toMatchObject({ userId: "user-b", message: "msg-1", workspaceId: "ws-1" });
     expect(m.dispatched.map((d) => d.body["userId"])).toEqual(["user-b", "user-c"]);
     expect(m.released).toBe(0);
@@ -188,13 +197,31 @@ describe("a mention that waited", () => {
   });
 });
 
+describe("messages dropped unread", () => {
+  const target = { conversationId: THREAD, agentSlug: "helper", channelId: "ch-1", orgId: "org-1", spacesAppUserId: "bot-1", bot: { clawAgentId: "agent-1", workspaceId: "ws-1" } };
+
+  it("are told to the thread when nothing else waits, and when a message follows", async () => {
+    m.old = 2;
+    await runAs({ kind: "service", ids: [], purpose: "run-lookup" } as never, () => drainNextQueued(THREAD, "helper", undefined, undefined, target));
+    expect(m.posted).toHaveLength(1);
+    expect(m.released).toBe(1);
+    Object.assign(m, { old: 0, unread: 1, queue: [mention()], posted: [] });
+    await runAs({ kind: "service", ids: [], purpose: "run-lookup" } as never, () => drainNextQueued(THREAD, "helper", undefined, undefined, target));
+    expect(m.posted).toHaveLength(1);
+    expect(m.dispatched).toHaveLength(1);
+  });
+});
+
 describe("an automation that waited for the agent's other runs", () => {
   it("tells its caller when it can't start", async () => {
     m.startAnswer = { ok: false, status: 403, error: "refused" };
-    m.waiting = [JSON.stringify({
+    const waiting = {
       sessionId: "auto-sess", agentSlug: "helper", orgId: "org-1", enqueuedAt: 1, attempts: 0,
       body: { sessionId: "auto-sess", runAs: "agent", task: "⟦ref:r_000000000000000000000002⟧", workspaceId: "ws-1", callbackUrl: CALLBACK, clawRunAgent: "spaces-note" },
-    })];
+    };
+    // Only an entry kept under its own session is started or reported.
+    const entry = signNote("sealed:claw:agent-runq:payloads:org-1:helper:auto-sess", waiting);
+    m.waiting = [["auto-sess", JSON.stringify({ ...waiting, body: { ...waiting.body, callbackUrl: `${CALLBACK}-plain` } })], ["other-sess", entry], ["auto-sess", entry]];
     await drainAgentRunQueues();
     await vi.waitFor(() => expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed", error: "refused" }) }]));
   });
@@ -213,7 +240,7 @@ describe("an agent's own automation that waited", () => {
     await drain();
     expect(m.dispatched[0]!.who).toMatchObject({ userId: "agent", spacesAgent: "spaces-note" });
     expect(m.dispatched[0]!.who).not.toHaveProperty("browser");
-    expect(JSON.parse(m.redis.get("session:sess-new")!).spacesAgent).toBe("spaces-note");
+    expect(read("sealed:session:sess-new").spacesAgent).toBe("spaces-note");
   });
 
   it("is told to its workflow as failed, not started in the thread, when it names no conversation of its own", async () => {

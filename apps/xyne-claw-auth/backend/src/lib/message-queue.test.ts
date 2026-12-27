@@ -13,11 +13,12 @@ const { getMock, getConnMock, delMock } = vi.hoisted(() => ({
 vi.mock("../redis.js", () => ({
   redisService: { getConnection: getConnMock },
 }));
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-import { isSlotBusy, releaseSlot, tryAcquireSlot, getSlotOwner, attachSlotSession, enqueueMessage, type QueuedMessage } from "./message-queue.js";
+import { isSlotBusy, releaseSlot, tryAcquireSlot, getSlotOwner, attachSlotSession, enqueueMessage, dequeueMessage, dropOldQueue, peekQueue, type QueuedMessage } from "./message-queue.js";
 
 describe("releaseSlot key scoping (twin-slot leak regression, 2026-08-19)", () => {
   beforeEach(() => {
@@ -153,9 +154,36 @@ describe("enqueueMessage", () => {
   it("gives the queue list a time to live, so held markers do not outlive their runs", async () => {
     const evalMock = vi.fn(async () => [1, 1, 1, 1]);
     getConnMock.mockReturnValue({ eval: evalMock });
-    await enqueueMessage({ conversationId: "c", agentSlug: "a", eventId: "e" } as QueuedMessage);
+    expect((await enqueueMessage({ conversationId: "c", agentSlug: "a", eventId: "e" } as QueuedMessage)).enqueued).toBe(true);
     const args = evalMock.mock.calls[0] as unknown[];
     expect(args[0]).toContain("EXPIRE");
     expect(args[args.length - 1]).toBe(String(2 * 60 * 60));
+  });
+
+  it("drops what the release before left waiting, and says how many", async () => {
+    const [llen, del] = [vi.fn(), vi.fn()];
+    const multi = { llen: (k: string) => (llen(k), multi), del: (k: string) => (del(k), multi), exec: async () => [[null, 2], [null, 1]] };
+    getConnMock.mockReturnValue({ multi: () => multi });
+    expect(await dropOldQueue("c1", "digital-twin", "u1")).toBe(2);
+    expect(llen).toHaveBeenCalledWith("claw:mq:c1:digital-twin:u1");
+    expect(del).toHaveBeenCalledWith("claw:mq:c1:digital-twin:u1");
+  });
+
+  it("gives back only what was queued for the same conversation, and goes on past anything else", async () => {
+    const lists = new Map<string, string[]>();
+    getConnMock.mockReturnValue({
+      eval: async (_lua: string, _n: number, key: string, _seen: string, _id: string, entry: string) => [1, lists.set(key, [...(lists.get(key) ?? []), entry]).get(key)!.length, 0, 0],
+      lpop: async (key: string) => lists.get(key)?.shift() ?? null,
+      lrange: async (key: string) => lists.get(key) ?? [],
+    });
+    const msg = (conversationId: string) => ({ conversationId, agentSlug: "a", eventId: `e-${conversationId}`, userId: "u" }) as QueuedMessage;
+    await enqueueMessage(msg("c1"));
+    await enqueueMessage(msg("c2"));
+    lists.set("sealed:claw:mq:c1:a", ["", JSON.stringify(msg("c1")), lists.get("sealed:claw:mq:c2:a")![0]!, ...lists.get("sealed:claw:mq:c1:a")!]);
+    expect(await peekQueue("c1", "a")).toEqual([msg("c1")]);
+    const unread = vi.fn();
+    expect(await dequeueMessage("c1", "a", undefined, unread)).toEqual(msg("c1"));
+    expect(unread).toHaveBeenCalledTimes(3);
+    expect(await dequeueMessage("c1", "a", undefined, unread)).toBeNull();
   });
 });

@@ -32,14 +32,15 @@ import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 import { sealCard } from "../lib/card-signing.js";
 import { OWN_RUN_NOTE_REFUSED, RUN_APPROVAL_REQUIRED } from "../lib/approval-retry.js";
+import { readNote, signNote } from "../lib/session-note.js";
 
 const log = createLogger("provider-retry");
 
-const QUEUE_NAME = "provider-capacity-retry";
+const QUEUE_NAME = "provider-capacity-retry-sealed";
 const CANCEL_PREFIX = "capacity-retry-cancel:";
 /** The re-dispatch payload, stored by token so the "Retry now" button (which
  *  only carries the token) can dispatch without the card holding the task. */
-const CTX_PREFIX = "capacity-retry-ctx:";
+const CTX_PREFIX = "sealed:capacity-retry-ctx:";
 const CANCEL_TTL_SECONDS = 4 * 60 * 60;
 const CTX_TTL_SECONDS = 4 * 60 * 60;
 
@@ -102,12 +103,12 @@ export interface ProviderRetryJob {
   card?: { messageId: string; spacesAppId?: string };
 }
 
-let queue: Queue<ProviderRetryJob> | undefined;
-let worker: Worker<ProviderRetryJob> | undefined;
+let queue: Queue<QueuedRetry> | undefined;
+let worker: Worker<QueuedRetry> | undefined;
 
-function getQueue(): Queue<ProviderRetryJob> {
+function getQueue(): Queue<QueuedRetry> {
   if (!queue) {
-    queue = new Queue<ProviderRetryJob>(QUEUE_NAME, {
+    queue = new Queue<QueuedRetry>(QUEUE_NAME, {
       connection: redisService.getConnection(),
       defaultJobOptions: { attempts: 1, removeOnComplete: true, removeOnFail: true },
     });
@@ -121,6 +122,16 @@ const ctxKey = (token: string): string => `${CTX_PREFIX}${token}`;
 
 /** The full job minus attempt bookkeeping — enough to dispatch on demand. */
 type RetryContext = Pick<ProviderRetryJob, "retryToken" | "provider" | "model" | "automation" | "redispatch" | "card">;
+
+/** The job as BullMQ holds it: sealed under its job id. */
+interface QueuedRetry {
+  sealed: string;
+}
+
+async function addProbe(job: ProviderRetryJob): Promise<void> {
+  const id = jobId(job.retryToken, job.attempt);
+  await getQueue().add("probe", { sealed: signNote(id, job) }, { delay: backoffFor(job.attempt), jobId: id });
+}
 
 /** Schedule the first penny-drop. Returns the retryToken (also the card id). */
 export async function scheduleProviderRetry(params: {
@@ -149,20 +160,17 @@ export async function scheduleProviderRetry(params: {
     redispatch: job.redispatch,
     ...(job.card ? { card: job.card } : {}),
   };
-  await redisService.getConnection().set(ctxKey(params.retryToken), JSON.stringify(ctx), "EX", CTX_TTL_SECONDS);
-  await getQueue().add("probe", job, {
-    delay: backoffFor(0),
-    jobId: jobId(params.retryToken, 0),
-  });
+  const key = ctxKey(params.retryToken);
+  await redisService.getConnection().set(key, signNote(key, ctx), "EX", CTX_TTL_SECONDS);
+  await addProbe(job);
   log.info(`[capacity-retry] scheduled token=${params.retryToken} provider=${params.provider} automation=${params.automation}`);
 }
 
 /** The retry kept under `retryToken` when its run is the person's (`ownerIds`: all of their ids). */
 async function ownRetry(retryToken: string, ownerIds: readonly string[]): Promise<RetryContext | null> {
-  const raw = await redisService.getConnection().get(ctxKey(retryToken));
-  if (!raw) return null;
-  const ctx = JSON.parse(raw) as RetryContext;
-  return ownerIds.includes(ctx.redispatch.userId) ? ctx : null;
+  const key = ctxKey(retryToken);
+  const ctx = readNote<RetryContext>(key, await redisService.getConnection().get(key));
+  return ctx && ownerIds.includes(ctx.redispatch.userId) ? ctx : null;
 }
 
 /** How a retry's start went: `ended` can't work again (the user's approval ran out, or the retry is
@@ -345,8 +353,12 @@ async function updateCard(job: ProviderRetryJob, phase: "retrying" | "exhausted"
   }
 }
 
-async function processRetryJob(bullJob: Job<ProviderRetryJob>): Promise<void> {
-  const job = bullJob.data;
+async function processRetryJob(bullJob: Job<QueuedRetry>): Promise<void> {
+  const job = readNote<ProviderRetryJob>(bullJob.id ?? "", bullJob.data.sealed);
+  if (!job) {
+    log.error(`[capacity-retry] job ${bullJob.id} dropped: it could not be read`);
+    return;
+  }
   if (await isCancelled(job.retryToken)) {
     log.info(`[capacity-retry] token=${job.retryToken} cancelled — dropping`);
     return;
@@ -391,17 +403,12 @@ async function processRetryJob(bullJob: Job<ProviderRetryJob>): Promise<void> {
     log.info(`[capacity-retry] token=${job.retryToken} gave up after ${Math.round(elapsed / 60000)}m`);
     return;
   }
-  const next = job.attempt + 1;
-  await getQueue().add(
-    "probe",
-    { ...job, attempt: next },
-    { delay: backoffFor(next), jobId: jobId(job.retryToken, next) },
-  );
+  await addProbe({ ...job, attempt: job.attempt + 1 });
 }
 
 export function initProviderRetryWorker(): void {
   if (worker) return;
-  worker = new Worker<ProviderRetryJob>(QUEUE_NAME, processRetryJob, {
+  worker = new Worker<QueuedRetry>(QUEUE_NAME, processRetryJob, {
     connection: redisService.getConnection(),
     concurrency: 4,
   });

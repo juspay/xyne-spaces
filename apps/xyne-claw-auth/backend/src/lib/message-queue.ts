@@ -16,7 +16,7 @@
  *
  * Ownership boundary
  * ------------------
- * All state lives in Redis under `claw:*` keys, written ONLY by claw-auth. The
+ * All state lives in Redis under `claw:*` and `sealed:claw:*` keys, written ONLY by claw-auth. The
  * runtime pod is untouched — it keeps its own session lock as the last line of
  * defence (fail-open). This module is additive: with the feature flag off it is
  * inert and behaviour is exactly the legacy drop.
@@ -24,8 +24,8 @@
  * Keys (all per conversation + agent; digital-twin adds a `:{twinUserScopeId}` suffix):
  *   claw:busy:{conversationId}:{agentSlug}       string  — presence = a run is active. PX TTL.
  *   claw:busymeta:{conversationId}:{agentSlug}   string  — slot owner JSON ({userId, sessionId}). PX TTL.
- *   claw:mq:{conversationId}:{agentSlug}         list    — FIFO of QueuedMessage JSON blobs.
- *   claw:mq:seen:{conversationId}:{agentSlug}    set     — eventIds already enqueued (dedupe).
+ *   sealed:claw:mq:{conversationId}:{agentSlug}         list    — FIFO of QueuedMessage records (signNote).
+ *   sealed:claw:mq:seen:{conversationId}:{agentSlug}    set     — eventIds already enqueued (dedupe).
  */
 
 import { redisService } from "../redis.js";
@@ -34,6 +34,7 @@ import { createLogger } from "../logger.js";
 import { twinScopedKey } from "./twin-scope.js";
 import type { CardClick } from "./transit.js";
 import type { SpacesHistoryRequest } from "./data-plane.js";
+import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("message-queue");
 
@@ -61,8 +62,9 @@ const keyFor = (prefix: string) => (conversationId: string, agentSlug: string, t
 
 const busyKey = keyFor("claw:busy:");
 const busyMetaKey = keyFor("claw:busymeta:");
-const queueKey = keyFor("claw:mq:");
-const seenKey = keyFor("claw:mq:seen:");
+const queueKey = keyFor("sealed:claw:mq:");
+const oldQueueKey = keyFor("claw:mq:");
+const seenKey = keyFor("sealed:claw:mq:seen:");
 
 /**
  * A queued message carries exactly what /webhook/result needs to re-dispatch the
@@ -332,7 +334,7 @@ export async function releaseSlot(conversationId: string, agentSlug: string, tok
 // Atomic enqueue: dedupe on eventId, enforce cap, RPUSH. Returns
 // { enqueued, position, deduped, full } encoded as an array from Lua.
 //   KEYS[1] = queue list   KEYS[2] = seen set
-//   ARGV[1] = eventId      ARGV[2] = message JSON
+//   ARGV[1] = eventId      ARGV[2] = the message (signNote)
 //   ARGV[3] = cap          ARGV[4] = seen-set TTL seconds   ARGV[5] = list TTL seconds
 const ENQUEUE_LUA = `
 local isMember = redis.call('SISMEMBER', KEYS[2], ARGV[1])
@@ -360,13 +362,14 @@ return {1, newDepth, 0, 0}
 export async function enqueueMessage(msg: QueuedMessage): Promise<EnqueueResult> {
   try {
     const redis = redisService.getConnection();
+    const key = queueKey(msg.conversationId, msg.agentSlug, msg.twinUserScopeId);
     const raw = (await redis.eval(
       ENQUEUE_LUA,
       2,
-      queueKey(msg.conversationId, msg.agentSlug, msg.twinUserScopeId),
+      key,
       seenKey(msg.conversationId, msg.agentSlug, msg.twinUserScopeId),
       msg.eventId,
-      JSON.stringify(msg),
+      signNote(key, msg),
       String(QUEUE_CAP),
       String(SEEN_TTL_SEC),
       String(QUEUE_TTL_SEC),
@@ -389,17 +392,35 @@ export async function enqueueMessage(msg: QueuedMessage): Promise<EnqueueResult>
   }
 }
 
-/** Pop (FIFO) the next queued message, or null when the queue is empty. */
-export async function dequeueMessage(conversationId: string, agentSlug: string, twinUserScopeId?: string): Promise<QueuedMessage | null> {
+/** Pop (FIFO) the next queued message, or null when the queue is empty. An entry that doesn't open is dropped (`unread`) and the next one taken. */
+export async function dequeueMessage(conversationId: string, agentSlug: string, twinUserScopeId?: string, unread?: () => void): Promise<QueuedMessage | null> {
   if (!conversationId || !agentSlug) return null;
   try {
     const redis = redisService.getConnection();
-    const raw = await redis.lpop(queueKey(conversationId, agentSlug, twinUserScopeId));
-    if (!raw) return null;
-    return JSON.parse(raw) as QueuedMessage;
+    const key = queueKey(conversationId, agentSlug, twinUserScopeId);
+    for (;;) {
+      const raw = await redis.lpop(key);
+      if (raw === null) return null;
+      const msg = readNote<QueuedMessage>(key, raw);
+      if (msg) return msg;
+      log.error("queued message dropped: it could not be read", { conversationId, agentSlug });
+      unread?.();
+    }
   } catch (err) {
     log.warn("dequeueMessage failed", { conversationId, agentSlug, error: errMsg(err) });
     return null;
+  }
+}
+
+/** Drops the messages the release before sealed records left waiting here, which this one doesn't read; returns how many. */
+export async function dropOldQueue(conversationId: string, agentSlug: string, twinUserScopeId?: string): Promise<number> {
+  try {
+    const key = oldQueueKey(conversationId, agentSlug, twinUserScopeId);
+    const replies = await redisService.getConnection().multi().llen(key).del(key).exec();
+    return Number(replies?.[0]?.[1] ?? 0);
+  } catch (err) {
+    log.warn("dropOldQueue failed", { conversationId, agentSlug, error: errMsg(err) });
+    return 0;
   }
 }
 
@@ -438,15 +459,10 @@ export async function peekQueue(conversationId: string, agentSlug: string, twinU
   if (!conversationId || !agentSlug) return [];
   try {
     const redis = redisService.getConnection();
-    const raws = await redis.lrange(queueKey(conversationId, agentSlug, twinUserScopeId), 0, n - 1);
+    const key = queueKey(conversationId, agentSlug, twinUserScopeId);
+    const raws = await redis.lrange(key, 0, n - 1);
     return raws
-      .map((r) => {
-        try {
-          return JSON.parse(r) as QueuedMessage;
-        } catch {
-          return null;
-        }
-      })
+      .map((r) => readNote<QueuedMessage>(key, r))
       .filter((m): m is QueuedMessage => m !== null);
   } catch (err) {
     log.warn("peekQueue failed", { conversationId, agentSlug, error: errMsg(err) });

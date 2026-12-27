@@ -14,6 +14,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { redisService } from "../redis.js";
+import { readNote, signNote } from "./session-note.js";
 import type { RetryRedispatch } from "../queue/provider-retry-worker.js";
 import type { SessionContext } from "./session-context.js";
 
@@ -22,7 +23,7 @@ export const RUN_APPROVAL_REQUIRED = "approval-required";
 /** start-run's error when the data plane refused Spaces' note for an agent's own run: no retry changes that. */
 export const OWN_RUN_NOTE_REFUSED = "Spaces' note for this agent run is missing or no longer valid";
 
-const PREFIX = "approval-retry:";
+const PREFIX = "sealed:approval-retry:";
 /** Long enough to set up a passkey later in the day; the signature itself is made at the click. */
 const TTL_SECONDS = 24 * 60 * 60;
 
@@ -58,7 +59,7 @@ export async function keepApprovalRetry(retry: ApprovalRetry, context?: SessionC
 }
 
 async function put(token: string, kept: Kept): Promise<void> {
-  await redisService.getConnection().set(`${PREFIX}${token}`, JSON.stringify(kept), "EX", TTL_SECONDS);
+  await redisService.getConnection().set(`${PREFIX}${token}`, signNote(`${PREFIX}${token}`, kept), "EX", TTL_SECONDS);
 }
 
 /**
@@ -67,10 +68,8 @@ async function put(token: string, kept: Kept): Promise<void> {
  */
 export async function takeApprovalRetry(token: string, senderIds: readonly string[]): Promise<Kept | undefined> {
   const conn = redisService.getConnection();
-  const raw = await conn.get(`${PREFIX}${token}`);
-  if (!raw) return undefined;
-  const kept = JSON.parse(raw) as Kept;
-  if (!senderIds.includes(kept.retry.userId)) return undefined;
+  const kept = readNote<Kept>(`${PREFIX}${token}`, await conn.get(`${PREFIX}${token}`));
+  if (!kept || !senderIds.includes(kept.retry.userId)) return undefined;
   // Single use: only the call that deletes it starts the run.
   return (await conn.del(`${PREFIX}${token}`)) === 1 ? kept : undefined;
 }

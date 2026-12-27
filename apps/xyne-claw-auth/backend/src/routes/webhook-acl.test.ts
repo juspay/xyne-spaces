@@ -53,7 +53,7 @@ vi.mock("../db.js", () => ({
   },
 }));
 
-const { resolveResultContext, senderWritesConversation } = await import("./webhook-acl.js");
+const { resolveResultContext, undeliveredTwinQueue, senderWritesConversation } = await import("./webhook-acl.js");
 
 const runOf = (userId: string, orgId: string, sessionId = "sess-new"): Principal => ({ kind: "run", userId, ids: [userId], orgId, sessionId, agentSlug: "helper" });
 const ctxFor = (owner: string, conversationId: string) => ({ conversationId, agentSlug: "helper", senderId: owner, mentionedUserId: "", responseMode: "conversation" });
@@ -76,12 +76,29 @@ describe("/webhook/result for a session that was never registered", () => {
     expect(state.setSession).toEqual(["sess-new"]);
   });
 
+  it("keeps an API run's callback, so its caller gets the result", async () => {
+    const externalResultCallback = { url: "https://caller.example/result" };
+    state.runs.set("sess-new", { ...state.runs.get("sess-new"), metadata: { externalResultCallback } });
+    expect(await runAs(runOf("alice", "org-a"), () => resolveResultContext("sess-new"))).toMatchObject({ externalResultCallback });
+  });
+
   it("refuses a session with no row, and a row that isn't the token run's", async () => {
     expect(await runAs(runOf("alice", "org-a", "sess-none"), () => resolveResultContext("sess-none"))).toBeNull();
     expect(await runAs(runOf("bob", "org-a"), () => resolveResultContext("sess-new"))).toBeNull();
     expect(await runAs(runOf("carol", "org-c"), () => resolveResultContext("sess-new"))).toBeNull();
     expect(await runAs(runOf("alice", "org-a", "sess-other"), () => resolveResultContext("sess-new"))).toBeNull();
     expect(state.setSession).toEqual([]);
+  });
+
+  it("builds none for a Digital Twin's run, whose result may be a draft", async () => {
+    state.runs.set("sess-new", { ...state.runs.get("sess-new"), agentSlug: "digital-twin" });
+    expect(await runAs(runOf("alice", "org-a"), () => resolveResultContext("sess-new"))).toBeNull();
+    expect(state.setSession).toEqual([]);
+    expect(await runAs(runOf("alice", "org-a"), () => undeliveredTwinQueue("sess-new"))).toEqual({ conversationId: "chat-a", owner: "alice" });
+    // One its row says answers a conversation is answered.
+    state.runs.set("sess-new", { ...state.runs.get("sess-new"), metadata: { responseMode: "conversation" } });
+    expect(await runAs(runOf("alice", "org-a"), () => resolveResultContext("sess-new"))).toMatchObject({ agentSlug: "digital-twin", conversationId: "chat-a" });
+    expect(await runAs(runOf("alice", "org-a"), () => undeliveredTwinQueue("sess-new"))).toBeNull();
   });
 
   it("uses the registered session as is", async () => {
