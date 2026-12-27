@@ -14,7 +14,6 @@ const mockConfig = {
     clawAuthCallbackUrlAutomation: 'http://claw-auth.internal:3003/claw/api/v1/webhook/result',
     transitKeyVersion: 2 as number | undefined,
   },
-  digitalTwinAppEmail: 'twin@app.example',
 };
 const mockTwin = jest.fn(async (_args: unknown): Promise<{ id: string } | null> => null);
 jest.mock('@/config/env', () => ({ config: mockConfig }));
@@ -148,16 +147,16 @@ describe('claw events', () => {
 
   describe('a mention of a person', () => {
     const payload = { userId: 'alice', workspaceId: 'ws1', messageId: 'm1', conversationId: 't1', senderName: 'Alice', mentionedUserIds: ['ana'], content: UnreadableString.make('ENC:v1|dek|lunch'), cleanContent: 'lunch' };
-    const sent = async (to: object, eventType = 'USER_MENTIONED') => {
+    const sent = async (eventType = 'USER_MENTIONED') => {
       const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
-      await dispatchAgentEvent({ ...agent, ...to }, { eventType, payload, timestamp: 't' } as never);
+      await dispatchAgentEvent(agent, { eventType, payload, timestamp: 't' } as never);
       const body = String(fetchMock.mock.calls[0]![1]!.body);
       fetchMock.mockRestore();
       return { body, payload: JSON.parse(body).payload };
     };
 
-    it('goes to the twin with its text sealed, and a signed note of its message and people', async () => {
-      const got = await sent({ isTwin: true });
+    it('goes to an agent with its text sealed, and a signed note of its message and people', async () => {
+      const got = await sent();
       const { clawTwinMention, ...rest } = got.payload;
       expect(rest).toEqual({ userId: 'alice', workspaceId: 'ws1', messageId: 'm1', conversationId: 't1', senderName: 'Alice', mentionedUserIds: ['ana'] });
       expect(got.body).not.toContain('lunch');
@@ -167,9 +166,9 @@ describe('claw events', () => {
       expect(note).toMatchObject({ payload: { msg: 'm1', to: ['ana'], text: bodyHash('ENC:v1|tk-2|16') } });
     });
 
-    it('goes to the twin without a text when that is not sealed', async () => {
+    it('goes to an agent without a text when that is not sealed', async () => {
       const without = async () => {
-        const got = await sent({ isTwin: true });
+        const got = await sent();
         expect(got.payload).toMatchObject({ messageId: 'm1' });
         expect(got.payload.clawTwinMention).toBeUndefined();
         expect(got.body).not.toContain('lunch');
@@ -183,20 +182,25 @@ describe('claw events', () => {
       mockConfig.xyneClaw.transitKeyVersion = 2;
     });
 
-    it('goes to any other agent, and any other event to the twin, as it is', async () => {
-      for (const got of [await sent({ isTwin: false }), await sent({ isTwin: true }, 'APP_MENTIONED')]) {
-        expect(got.payload).toEqual({ ...payload, content: 'ENC:v1|dek|lunch' });
-      }
+    it('is sealed once for all the agents it goes to, found by their bots alone', async () => {
+      const row = (n: number) => ({ id: `i${n}`, appId: `a${n}`, userId: `b${n}`, user: { workspaceId: 'ws1' } });
+      mockInstallRows.mockResolvedValue([row(1), row(2)]);
+      const agents = await agentInstallsForUsers(['b1', 'b2']);
+      const posted: Array<{ payload: { content?: string; clawTwinMention?: { content: string } } }> = [];
+      const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (_url, init) => {
+        posted.push(JSON.parse(String(init!.body)));
+        return new Response('{}', { status: 200 });
+      });
+      mockSeal.mockClear();
+      const event = { eventType: 'USER_MENTIONED', payload, timestamp: 't' } as never;
+      await Promise.all(agents.map((to) => dispatchAgentEvent(to, event)));
+      fetchMock.mockRestore();
+      expect(posted.map((e) => [e.payload.content, e.payload.clawTwinMention?.content])).toEqual([[undefined, 'ENC:v1|tk-2|16'], [undefined, 'ENC:v1|tk-2|16']]);
+      expect(mockSeal).toHaveBeenCalledTimes(1);
     });
 
-    it('knows the twin by its configured email', async () => {
-      const row = (email: string) => ({ id: 'i', appId: 'a', userId: 'b', user: { workspaceId: 'ws1', email } });
-      mockInstallRows.mockResolvedValue([row('Twin@app.example'), row('other@app.example')]);
-      expect((await agentInstallsForUsers(['b'])).map((a) => a.isTwin)).toEqual([true, false]);
-      mockConfig.digitalTwinAppEmail = '';
-      mockInstallRows.mockResolvedValue([row('')]);
-      expect((await agentInstallsForUsers(['b'])).map((a) => a.isTwin)).toEqual([false]);
-      mockConfig.digitalTwinAppEmail = 'twin@app.example';
+    it('is the only event whose text is sealed', async () => {
+      expect((await sent('APP_MENTIONED')).payload).toEqual({ ...payload, content: 'ENC:v1|dek|lunch' });
     });
   });
 
