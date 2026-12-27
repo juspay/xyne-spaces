@@ -1,11 +1,13 @@
 ---
 name: video-explainer
-description: Create narrated MP4 explainers from storyboard JSON. Load when a user asks for a video walkthrough, narrated explainer, visual commit explanation, or architecture video. Includes the storyboard contract, command-mode behavior, and commit-walkthrough recipe.
+description: Create silent MP4 explainers from storyboard JSON. Load when a user asks for a video walkthrough, video explainer, visual commit explanation, or architecture video. Includes the storyboard contract, command-mode behavior, and commit-walkthrough recipe.
 ---
 
 # Video Explainer
 
-Use `create-video-explainer` to turn a concise storyboard into a narrated MP4. The tool renders HTML, Manim, and D2 scenes in a writable sandbox and synthesizes narration through the trusted TTS proxy. It attaches the resulting MP4 directly.
+Use `create-video-explainer` to turn a concise storyboard into an MP4. The tool renders HTML, Manim, and D2 scenes in a writable sandbox and attaches the resulting MP4 directly.
+
+Videos have no sound for now. A scene's `narration` is neither spoken nor shown: its length only sets how long the scene stays on screen (about 2.5 words a second). Never promise a voice-over; if the user asks for one, say that videos are silent for now.
 
 ## Approval behavior
 
@@ -15,14 +17,13 @@ When the user's task starts with `/explainer`, the command itself is explicit ap
 
 ### Ordinary video requests
 
-Outside `/explainer` command mode, show the complete storyboard and receive explicit approval before rendering. Rendering is the expensive step; stop after presenting the storyboard and render only after an affirmative response. Narration remains audio-only; never add visible captions.
+Outside `/explainer` command mode, show the complete storyboard and receive explicit approval before rendering. Rendering is the expensive step; stop after presenting the storyboard and render only after an affirmative response. Tell the user that the video will be silent.
 
 ## Storyboard shape
 
 ```jsonc
 {
   "title": "Refactor: the Slack surface becomes the exemplar",
-  "voice": "default",
   "scenes": [
     {
       "kind": "title",
@@ -60,8 +61,8 @@ Rules:
 - Supported kinds are `title`, `diagram`, `code`, `diff`, `bullets`, `manim`, and `d2`.
 - Every scene needs narration. Keep each narration under 2,000 characters and the whole storyboard under 4,000 words.
 - `code.file` is a path inside the current sandbox; `highlight` is an inclusive `[startLine, endLine]` range.
-- Use `voice: "default"` unless the user asks for a particular configured voice.
-- Keep visual text sparse. Put the explanation in narration, not dense slides.
+- What the viewer must know has to be on screen: short bullets, diagram labels, highlighted code. Put a bullets scene after a scene that needs an explanation.
+- Write each narration as you would explain the scene aloud, so that the scene stays long enough to be read.
 
 ## Commit-walkthrough recipe
 
@@ -71,7 +72,7 @@ Rules:
 4. Use **exactly ONE diagram scene** for the structural story. Show boundaries and flow, not every file.
 5. Use **2–4 code scenes** for load-bearing changes only. Never create one scene per changed file. Prefer the smallest line ranges that make the behavior understandable.
 6. Add a diff scene only when a before/after contrast communicates the change better than another code scene.
-7. End with a bullets scene whose narration explicitly answers: **“what this means for you.”**
+7. End with a bullets scene whose items explicitly answer: **“what this means for you.”**
 8. In ordinary mode, show the full storyboard and wait for approval. In `/explainer` command mode, skip this gate and continue immediately.
 9. Ensure the conversation has a writable sandbox, then call `create-video-explainer`.
 10. The tool attaches the MP4 directly. Never deliver it a second time with `sandbox-deliver-files`.

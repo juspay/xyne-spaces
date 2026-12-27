@@ -1,9 +1,13 @@
 import { config } from '@/config/env';
-import type { SynthesizedSpeechResult } from '@/services/clawAgentService';
 import { defaultVoiceId } from '@/services/elevenLabsVoices';
 
-// Past this, fall back to Azure rather than stall the reply.
+// Past this the browser speaks the sentence, rather than stall the reply.
 const TTS_TIMEOUT_MS = 5_000;
+
+export interface SynthesizedSpeechResult {
+  audioBase64: string;
+  mimeType: string;
+}
 
 export function isElevenLabsTtsConfigured(): boolean {
   return (

@@ -2,7 +2,7 @@ import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 
 // ─── Text to speech (/tts): dashboard login, rate limited (ttsLimiter). ─────────────────
-// Reading text aloud: ElevenLabs when configured (falling back to Azure via claw), else Azure.
+// Reading text aloud: ElevenLabs when configured, else none (the browser then uses its own voice).
 // The audio comes back base64-encoded in JSON. Refusals are `{ success: false, error }`.
 
 const speech = z.object({ audioBase64: z.string(), mimeType: z.string() });
@@ -23,7 +23,7 @@ export const tts = route('/tts', {
   },
   /**
    * Synthesizes `text` (at most 2000 characters) with the optional `voice`. The handler checks
-   * the fields itself (its own 400s); 502 when synthesis fails.
+   * the fields itself (its own 400s); 502 when no server voice is configured or synthesis fails.
    */
   synthesize: {
     method: 'POST',

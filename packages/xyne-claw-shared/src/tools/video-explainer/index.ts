@@ -2,6 +2,7 @@ export { createVideoExplainer } from "./tools.js";
 export {
   countWords,
   computeSegmentSeconds,
+  narrationReadSeconds,
   isAnimatedScene,
   validateStoryboard,
   StoryboardValidationError,

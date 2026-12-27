@@ -427,7 +427,8 @@ const envSchema = Joi.object({
   ELEVENLABS_TTS_MODEL: Joi.string().default('eleven_flash_v2_5'),
   ELEVENLABS_TTS_VOICE_ID: Joi.string().allow('').default(''),
   VOICE_INPUT_STT_STREAM_PROVIDER: Joi.string().valid('google', 'elevenlabs').default('google'),
-  TTS_PROVIDER: Joi.string().valid('azure', 'elevenlabs').default('azure'),
+  // 'azure' is an older setting and means 'browser'.
+  TTS_PROVIDER: Joi.string().valid('browser', 'elevenlabs', 'azure').default('browser'),
   // Genius Bot API Configuration
   GENIUS_API_URL: Joi.string().uri().default('http://localhost:8000'),
   GENIUS_API_KEY: Joi.string().allow('').default(''),
@@ -1384,7 +1385,7 @@ export const config = {
     provider: envVars.VOICE_INPUT_STT_STREAM_PROVIDER as 'google' | 'elevenlabs',
   },
   tts: {
-    provider: envVars.TTS_PROVIDER as 'azure' | 'elevenlabs',
+    provider: envVars.TTS_PROVIDER as 'browser' | 'elevenlabs' | 'azure',
   },
   genius: {
     apiUrl: envVars.GENIUS_API_URL,

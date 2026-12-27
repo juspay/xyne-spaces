@@ -13,17 +13,16 @@ import { SDLC_META_KEYS } from "../../sdlc/meta.js";
 import { generateSceneHtml } from "./scene-html.js";
 import {
   computeSegmentSeconds,
+  narrationReadSeconds,
   isAnimatedScene,
   type ManimScene,
   type D2Scene,
   type Storyboard,
   type VideoScene,
 } from "./storyboard.js";
-import { serviceFetch } from "../../mcp/outbound.js";
 
 const WORK_ROOT = "/home/nixuser/workspace/.video-explainer";
 const RESULTS_DIR = "/home/nixuser/workspace/results";
-const AUTH_URL_DEFAULT = "http://xyne-claw-auth.xyne-apps.svc.cluster.local:3003";
 
 // Canonical output geometry. Every scene — static screenshot, Manim clip, or
 // D2 reveal — is normalized to exactly this before concatenation so the
@@ -32,16 +31,10 @@ const WIDTH = 1920;
 const HEIGHT = 1080;
 const FPS = 30;
 const CANVAS = "#07111f";
-// Nominal on-screen time per D2 board before the next fades in. Narration
-// still governs the final segment length via computeSegmentSeconds.
+// Nominal on-screen time per D2 board before the next fades in. The narration's
+// reading time can still make the segment longer (computeSegmentSeconds).
 const D2_STEP_SECONDS = 2.4;
 const D2_FADE_SECONDS = 0.4;
-
-interface TtsEnvelope {
-  success?: boolean;
-  data?: { audioBase64?: string };
-  error?: string;
-}
 
 export interface SceneTiming {
   scene: number;
@@ -55,15 +48,6 @@ export interface CompositionResult {
   outputPath: string;
   scenes: SceneTiming[];
 }
-
-function authUrl(context: ToolExecutionContext): string {
-  return (
-    context.config["XYNE_CLAW_AUTH_URL"] ??
-    process.env["XYNE_CLAW_AUTH_URL"] ??
-    AUTH_URL_DEFAULT
-  ).replace(/\/+$/, "");
-}
-
 
 export async function currentSandbox(context: ToolExecutionContext): Promise<Session | undefined> {
   const storeKey = buildSandboxStoreKey(
@@ -94,33 +78,6 @@ async function probeSeconds(session: Session, mediaPath: string, label: string):
     throw new Error(`ffprobe could not measure ${label}`);
   }
   return seconds;
-}
-
-async function requestNarration(
-  context: ToolExecutionContext,
-  text: string,
-  voice?: string,
-): Promise<Buffer> {
-  if (!context.serviceAuth) {
-    throw new Error("No service signer in the tool context; create-video-explainer cannot authenticate to claw-auth.");
-  }
-  const ttsUrl = `${authUrl(context)}/claw/api/v1/internal/tts`;
-  const response = await serviceFetch(authUrl(context), ttsUrl, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...context.serviceAuth("POST", ttsUrl) },
-    body: JSON.stringify({ text, ...(voice ? { voice } : {}) }),
-    signal: AbortSignal.timeout(35_000),
-  });
-  let payload: TtsEnvelope;
-  try {
-    payload = (await response.json()) as TtsEnvelope;
-  } catch {
-    throw new Error(`claw-auth TTS returned an invalid response (HTTP ${response.status})`);
-  }
-  if (!response.ok || payload.success !== true || !payload.data?.audioBase64) {
-    throw new Error(payload.error || `claw-auth TTS returned HTTP ${response.status}`);
-  }
-  return Buffer.from(payload.data.audioBase64, "base64");
 }
 
 /**
@@ -404,41 +361,28 @@ export async function composeVideo(
         await renderScene(session, context, storyboard, scene, index, mermaidShipped, workDir);
       }
 
-      // Narration is fetched by the runtime (not the sandbox) and injected as a
-      // file, so the box never needs network.
-      const audioPath = `${workDir}/scene-${index}.mp3`;
-      await session.files.write(
-        audioPath,
-        await requestNarration(context, scene.narration, storyboard.voice),
-      );
-      const narrationSeconds = await probeSeconds(
-        session,
-        audioPath,
-        `narration for scene ${index + 1}`,
-      );
-
-      // Narration-first: the longer of narration/animation plus a fixed tail.
+      // The video has no audio track. The scene stays for as long as its narration
+      // takes to read, or for its whole animation, plus a fixed tail.
+      const narrationSeconds = narrationReadSeconds(scene.narration);
       const segmentSeconds = computeSegmentSeconds(narrationSeconds, animationSeconds);
 
       if (clipPath) {
-        // Animated: freeze the last frame to fill the segment (video never
-        // truncates the voice), pad the audio with trailing silence.
+        // Animated: freeze the last frame to fill the segment.
         const stopDuration = Math.max(0, segmentSeconds - animationSeconds);
         await run(
           session,
-          `ffmpeg -y -i '${clipPath}' -i '${audioPath}' ` +
-            `-filter_complex "[0:v]tpad=stop_mode=clone:stop_duration=${stopDuration.toFixed(3)},` +
-            `fps=${FPS}[v];[1:a]apad[a]" ` +
-            `-map "[v]" -map "[a]" -t ${segmentSeconds.toFixed(3)} ` +
-            `-c:v libx264 -preset medium -pix_fmt yuv420p -c:a aac -b:a 192k '${workDir}/segment-${index}.mp4'`,
+          `ffmpeg -y -i '${clipPath}' ` +
+            `-vf "tpad=stop_mode=clone:stop_duration=${stopDuration.toFixed(3)},fps=${FPS}" ` +
+            `-an -t ${segmentSeconds.toFixed(3)} ` +
+            `-c:v libx264 -preset medium -pix_fmt yuv420p '${workDir}/segment-${index}.mp4'`,
           180_000,
         );
       } else {
         await run(
           session,
-          `ffmpeg -y -loop 1 -i '${workDir}/scene-${index}.png' -i '${audioPath}' ` +
-            `-af apad -t ${segmentSeconds.toFixed(3)} -r ${FPS} -c:v libx264 -preset medium -pix_fmt yuv420p ` +
-            `-c:a aac -b:a 192k '${workDir}/segment-${index}.mp4'`,
+          `ffmpeg -y -loop 1 -i '${workDir}/scene-${index}.png' ` +
+            `-an -t ${segmentSeconds.toFixed(3)} -r ${FPS} -c:v libx264 -preset medium -pix_fmt yuv420p ` +
+            `'${workDir}/segment-${index}.mp4'`,
           120_000,
         );
       }
@@ -461,13 +405,13 @@ export async function composeVideo(
     await run(
       session,
       `ffmpeg -y -f concat -safe 0 -i '${workDir}/concat.txt' -c:v libx264 -preset medium ` +
-        `-pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart '${outputPath}'`,
+        `-pix_fmt yuv420p -an -movflags +faststart '${outputPath}'`,
       180_000,
     );
     return { outputPath, scenes: timings };
   } finally {
     // Keep only the uniquely named deliverable. Intermediate scripts, source,
-    // audio, frames, and partial clips are removed on success and on
+    // frames, and partial clips are removed on success and on
     // every failure path, so later renders cannot discover stale artifacts.
     await run(session, `rm -rf -- '${workDir}'`).catch(() => undefined);
   }

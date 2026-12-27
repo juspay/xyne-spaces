@@ -71,7 +71,6 @@ export function isAnimatedScene(scene: VideoScene): scene is ManimScene | D2Scen
 
 export interface Storyboard {
   title: string;
-  voice?: string;
   scenes: VideoScene[];
 }
 
@@ -200,11 +199,20 @@ export function countWords(text: string): number {
   return text.trim() ? text.trim().split(/\s+/).length : 0;
 }
 
+/** Reading speed, in characters a second: about 150 English words a minute. */
+const READ_CHARS_PER_SECOND = 15;
+/** The least time a scene stays, however short its narration. */
+const MIN_READ_SECONDS = 3;
+
+/** How long a scene's narration takes to read. It is neither spoken nor shown: it only times the scene. */
+export function narrationReadSeconds(text: string): number {
+  return Math.max(MIN_READ_SECONDS, text.trim().length / READ_CHARS_PER_SECOND);
+}
+
 /**
- * Narration-first timing, unified for static and animated scenes. Narration is
- * never cut and (for animated scenes) the animation is never cut: the segment
- * runs for the longer of the two plus a fixed tail. The composer freezes the
- * animation's last frame and pads the audio with silence to fill this length.
+ * Timing for static and animated scenes alike: the segment runs for the longer
+ * of the narration's reading time and the animation, plus a fixed tail, so the
+ * animation is never cut. The composer freezes its last frame to fill the rest.
  */
 export function computeSegmentSeconds(narrationSeconds: number, animationSeconds = 0): number {
   const base = Math.max(
@@ -217,10 +225,6 @@ export function computeSegmentSeconds(narrationSeconds: number, animationSeconds
 export function validateStoryboard(value: unknown): Storyboard {
   const input = record(value, "storyboard");
   const title = string(input["title"], "title", 200);
-  const voiceValue = input["voice"];
-  if (voiceValue !== undefined && (typeof voiceValue !== "string" || !voiceValue.trim())) {
-    throw new StoryboardValidationError("voice must be a non-empty string");
-  }
   const scenesValue = input["scenes"];
   if (
     !Array.isArray(scenesValue) ||
@@ -238,9 +242,6 @@ export function validateStoryboard(value: unknown): Storyboard {
   }
   return {
     title,
-    ...(typeof voiceValue === "string" && voiceValue.trim() !== "default"
-      ? { voice: voiceValue.trim() }
-      : {}),
     scenes,
   };
 }

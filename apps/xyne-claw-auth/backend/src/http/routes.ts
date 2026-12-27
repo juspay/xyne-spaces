@@ -74,7 +74,6 @@ import { dailyBriefRouter } from "../routes/daily-brief.js";
 // Disabled: the Gmail inbox is off (see the mounts below).
 // import { proactiveInboxRouter, gmailPushRouter } from "../routes/proactive-inbox.js";
 import { pendingQuestionsRouter } from "../routes/pending-questions.js";
-import { ttsRouter } from "../routes/tts.js";
 import { settingsRouter } from "../routes/settings.js";
 import { localHarnessBridgeRouter, localHarnessRouter } from "../routes/local-harness.js";
 import { runsInternalRouter, runsRouter } from "../routes/runs.js";
@@ -224,7 +223,6 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/spaces-sync`, requireSpacesService, spacesSyncRouter);
   // Off: Spaces thread mentions only (2026-11-12).
   // app.use(`${BASE}/internal/experiments`, requireRuntime, experimentsInternalRouter);
-  app.use(`${BASE}/internal/tts`, requireAnyService, ttsRouter);
   app.use(`${BASE}/internal/sandbox-repos`, requireAgentRun, sandboxReposInternalRouter); // the sandbox profiles of a run's org and workspace (the run's token)
   app.use(`${BASE}/internal/sandbox-profiles`, requireSpacesService, sandboxProfilesInternalRouter); // Spaces → sandbox profile editor
   app.use(`${BASE}/internal/connectors`, requireAgentRun, connectorsInternalRouter); // connector availability for a run's user and agent (the run's token)

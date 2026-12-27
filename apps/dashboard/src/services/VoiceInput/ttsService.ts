@@ -39,8 +39,9 @@ export const pickVoice = (
   catalog?.voices.find(voice => voice.id === catalog.defaultVoiceId);
 
 class TtsService {
-  async voices(): Promise<TtsVoices> {
-    return queryClient.fetchQuery(ttsVoicesQuery).catch(() => NO_VOICES);
+  /** The server's voices; undefined when they couldn't be loaded. */
+  async voices(): Promise<TtsVoices | undefined> {
+    return queryClient.fetchQuery(ttsVoicesQuery).catch(() => undefined);
   }
 
   async synthesize(text: string, voice?: string): Promise<SynthesizedSpeech> {

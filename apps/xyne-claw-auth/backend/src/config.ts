@@ -145,11 +145,6 @@ export const CONFIG = {
    * user gives it a stored delegation. Empty disables Spaces eval imports.
    */
   evalImportAgentId: (process.env["CLAW_EVAL_IMPORT_AGENT_ID"] ?? "").trim(),
-  azureTtsEndpoint: (process.env["AZURE_TTS_ENDPOINT"] ?? "").replace(/\/+$/, ""),
-  azureTtsApiKey: process.env["AZURE_TTS_API_KEY"] ?? "",
-  azureTtsApiVersion: process.env["AZURE_TTS_API_VERSION"] ?? "",
-  azureTtsDeployment: process.env["AZURE_TTS_DEPLOYMENT"] ?? "",
-  azureTtsVoice: process.env["AZURE_TTS_VOICE"] || "shimmer",
   // Platform LiteLLM proxy base URL. Default endpoint the agent-level "litellm"
   // provider lists models from (and, at run time, the runtime falls back to
   // when a credential omits its own baseUrl). Owners bringing their own LiteLLM
