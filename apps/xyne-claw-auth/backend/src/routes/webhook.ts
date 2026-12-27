@@ -3091,7 +3091,7 @@ async function persistCallbackAttachments(
 }
 
 /**
- * Auto-publish for /design and /dashboard runs delivered into Spaces threads: the thread
+ * Auto-publish for /design runs delivered into Spaces threads: the thread
  * already holds the artifact file, so mint (or refresh) the conversation's
  * stable share link and post it — one click to the rendered design instead of
  * a download. Reuses the Studio share model: per (owner, conversation) row,

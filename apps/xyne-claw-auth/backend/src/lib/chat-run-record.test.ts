@@ -39,8 +39,8 @@ describe("recordRunTask", () => {
   });
 
   it("keeps the command the text starts with on the run: the marker no longer shows it", async () => {
-    await recordRunTask({ sessionId: "s3", userId: "u1" }, marker, "/dashboard");
-    expect(setTask).toHaveBeenLastCalledWith("s3", marker, "/dashboard");
+    await recordRunTask({ sessionId: "s3", userId: "u1" }, marker, "/design");
+    expect(setTask).toHaveBeenLastCalledWith("s3", marker, "/design");
   });
 
   it("on a regenerate, gives it to the person's own question that was never sent", async () => {

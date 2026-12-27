@@ -443,13 +443,13 @@ describe("run approvals", () => {
 
   it("a scheduled job's run takes the command from the task the data plane filled", async () => {
     fakePlane();
-    filledCommand = "/dashboard";
+    filledCommand = "/design";
     try {
       const run = await prepareDataPlaneRun({
         sessionId: "s8", scopeToken: "t", tokenScope: convScope(), task: "⟦text:t_000000000000000000000001⟧",
         context: undefined, providerConfigs: undefined, approval: { delegation: { job: "job-1" } },
       });
-      expect(run.taskMeta).toEqual({ ref: run.task.ref, facts: { chars: expect.any(Number), tokens: 1, empty: false }, command: "/dashboard" });
+      expect(run.taskMeta).toEqual({ ref: run.task.ref, facts: { chars: expect.any(Number), tokens: 1, empty: false }, command: "/design" });
     } finally {
       filledCommand = undefined;
     }
