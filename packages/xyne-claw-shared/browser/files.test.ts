@@ -83,6 +83,7 @@ describe("openClawFile", () => {
   it.each([
     ["cut short", { change: (p: Uint8Array[]) => p.slice(0, 2) }],
     ["reordered", { change: (p: Uint8Array[]) => [p[0]!, p[2]!, p[1]!, p[3]!] }],
+    ["with another header", { change: (p: Uint8Array[]) => [Buffer.from(p[0]!).fill(9, 0, 4), ...p.slice(1)] }],
     ["with more after it", { change: (p: Uint8Array[]) => [...p, whole(1, 0)] }],
     ["of another size", { size: PIECE }],
     ["of another file", { id: OTHER }],

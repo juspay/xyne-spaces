@@ -227,13 +227,13 @@ const MAX_REPLY_BYTES = 64 * 1024 * 1024;
 
 /** `timeoutMs` is each call's deadline: undici's own five-minute wait for a reply's headers is shorter than MCP_TIMEOUT_MS. */
 let slow: Agent | undefined;
-const slowReplies = (): Agent => (slow ??= new Agent({ headersTimeout: 0 }));
+export const slowReplies = (): Agent => (slow ??= new Agent({ headersTimeout: 0 }));
 
 const AnyObject = z.record(z.string(), z.unknown());
-const ErrorReply = z.object({ error: z.string() });
+export const ErrorReply = z.object({ error: z.string() });
 
 /** POST `body` to the data plane and parse its JSON reply with `schema` (502 when it doesn't fit). */
-async function call<S extends z.ZodType>(
+export async function call<S extends z.ZodType>(
   path: string,
   body: Record<string, unknown>,
   schema: S,

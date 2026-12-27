@@ -109,9 +109,7 @@ async function openPieces(body: ReadableStream<Bytes>, key: CryptoKey, id: strin
     const count = Math.max(1, Math.ceil(size / PIECE));
     for (let index = 0; index < count; index++) {
       const last = index === count - 1;
-      const length = (last ? size - index * PIECE : PIECE) + PIECE_OVERHEAD;
-      const sealed = await from.take(length);
-      if (sealed.length !== length) throw broken();
+      const sealed = await from.take((last ? size - index * PIECE : PIECE) + PIECE_OVERHEAD);
       const aad = new Uint8Array(header.length + 5);
       aad.set(header);
       new DataView(aad.buffer).setUint32(header.length, index);
