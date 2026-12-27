@@ -63,6 +63,24 @@ export async function ensureOrgMembership(userId: string, orgId: string): Promis
   });
 }
 
+/** The Claw user an ACTIVE identity links this Spaces user to, in `workspaceId` when given. No identity, no user. */
+export async function linkedClawUserId(spacesUserId: string, workspaceId?: string | null): Promise<string | undefined> {
+  const id = spacesUserId.trim();
+  if (!id) return undefined;
+  const identity = await prisma.userSurfaceIdentity.findFirst({
+    where: {
+      surfaceId: "spaces",
+      surfaceUserId: id,
+      status: "ACTIVE",
+      ...(workspaceId ? { surfaceWorkspaceId: workspaceId } : {}),
+      userId: { not: null },
+    },
+    select: { userId: true },
+    orderBy: { updatedAt: "desc" },
+  });
+  return identity?.userId ?? undefined;
+}
+
 export async function resolveClawUserIdForSpacesIdentity(
   spacesUserId: string,
   workspaceId?: string | null,
@@ -77,20 +95,8 @@ export async function resolveClawUserIdForSpacesIdentity(
   // while the identity correctly points to the member's canonical Claw user.
   // Preferring the identity repairs that legacy shape lazily and is also the
   // normal path for a second workspace membership.
-  const identity = await prisma.userSurfaceIdentity.findFirst({
-    where: {
-      surfaceId: "spaces",
-      surfaceUserId: id,
-      status: "ACTIVE",
-      ...(workspaceId ? { surfaceWorkspaceId: workspaceId } : {}),
-      userId: { not: null },
-    },
-    select: { userId: true },
-    orderBy: { updatedAt: "desc" },
-  });
-  if (identity?.userId) {
-    return identity.userId;
-  }
+  const linked = await linkedClawUserId(id, workspaceId);
+  if (linked) return linked;
 
   const exact = await prisma.user.findUnique({ where: { id }, select: { id: true } });
   return exact?.id;

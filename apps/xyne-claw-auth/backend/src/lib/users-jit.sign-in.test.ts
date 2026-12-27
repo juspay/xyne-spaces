@@ -37,7 +37,7 @@ vi.mock("../db.js", () => ({
   },
 }));
 
-import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "./users-jit.js";
+import { ensureUserExists, linkedClawUserId, resolveClawUserIdForSpacesIdentity } from "./users-jit.js";
 
 const signIn = (id: string) => ensureUserExists(id, "require-auth", undefined, { signedInTo: "ws1" });
 
@@ -56,6 +56,17 @@ beforeEach(() => {
   }));
 });
 afterEach(() => { vi.runAllTimers(); vi.useRealTimers(); });
+
+describe("linkedClawUserId", () => {
+  it("finds a user by their link in the workspace, not by a bare user id", async () => {
+    m.users.set("old-1", { id: "old-1" });
+    expect(await resolveClawUserIdForSpacesIdentity("old-1", "ws1")).toBe("old-1");
+    expect(await linkedClawUserId("old-1", "ws1")).toBeUndefined();
+    m.links.set("old-1", { userId: "claw-1", orgId: "org-1" });
+    expect(await linkedClawUserId("old-1", "ws1")).toBe("claw-1");
+    expect(m.findLink.mock.calls.at(-1)![0].where).toMatchObject({ surfaceWorkspaceId: "ws1", status: "ACTIVE" });
+  });
+});
 
 describe("ensureUserExists at sign-in", () => {
   it("links a new user in their workspace's org, then never asks Spaces again", async () => {

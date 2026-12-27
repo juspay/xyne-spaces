@@ -110,7 +110,7 @@ import {
 } from "../lib/chain-workflow.js";
 import { persistBase64ChatAttachments } from "../services/chatAttachmentService.js";
 import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
-import { ensureUserExists, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "../lib/users-jit.js";
+import { ensureUserExists, linkedClawUserId, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
 import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
@@ -226,7 +226,7 @@ function modelRefusalNotice(rawErr: string): string | null {
   }
 }
 
-async function scheduleCapacityRetryIfNeeded(
+export async function scheduleCapacityRetryIfNeeded(
   ctx: SessionContext,
   payload: { sessionId?: string; conversationId?: string | null; status?: string; error?: unknown; emptyReason?: string; provider?: string; model?: string },
   interactive: boolean,
@@ -234,6 +234,8 @@ async function scheduleCapacityRetryIfNeeded(
   // Experiments run their own recovery loop (experiment supervisor); don't
   // double-drive them.
   if (ctx.isExperiment) return false;
+  // A draft nobody asked for isn't retried: nobody waits for it, and a retry has neither its limits nor its session.
+  if (isProactivityRun(ctx.triggerSource)) return false;
   if (!isCapacityFailure(payload)) return false;
   const provider = payload.provider ?? ctx.provider;
   const isPlatform = !provider || provider === "litellm" || provider === "spaces";
@@ -1066,6 +1068,34 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
   // names its message instead, as the data plane's message-bound task does, so every path reads it.
   const userText = payload.messageId ? `Reply to message ${payload.messageId} in this conversation.` : payload.cleanContent?.trim();
   if (!userText) return;
+  // Invocation whitelist: this is the "someone called the agent" path, so
+  // gate it on agent.config.privacy before anything the message can do: a
+  // command, the queue, a run. Denied callers get the same shape of notice as
+  // a disabled agent (per product decision), never a silent drop. Twin
+  // (USER_MENTIONED) runs are a persona of the mentioned user, not an agent
+  // call, so they are intentionally not gated.
+  if (eventType !== "USER_MENTIONED") {
+    const invocRow = await agentRepository.findBySlug(agent.slug, agent.orgId).catch(() => null);
+    // The whitelist stores Claw user ids — compare against the canonical
+    // sender, not the raw workspace membership id.
+    if (invocRow && !isAgentInvocableBy(invocRow.config as Record<string, unknown> | null, clawSenderId)) {
+      log.warn(`Invocation denied (not whitelisted) agent=${agent.slug} userId=${clawSenderId} conv=${payload.conversationId}`);
+      if (payload.conversationId) {
+        await postAgentMessage(
+          agent.bot,
+          {
+            channelId: payload.channelId,
+            conversationId: payload.conversationId,
+            markdownText: systemNote(`**${agent.slug}** is restricted — you don't have access to it. Ask the agent's owner to add you.`),
+            metadata: { contentFormat: "markdown" },
+          }
+        ).catch((err) =>
+          log.warn("Failed to post invocation-denied notice", { error: errMsg(err) }),
+        );
+      }
+      return;
+    }
+  }
   // The sender's device signature for the run this message starts (Spaces claw/runApproval.ts):
   // it names the conversation and this message. Never logged.
   const rawRunApproval = (payload as { clawRunApproval?: unknown }).clawRunApproval;
@@ -1174,14 +1204,9 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
   let task = commandOutcome.task;
 
 
-  // For USER_MENTIONED: run as the mentioned user (their tools, their twin).
   const allMentionedIds = (payload as { mentionedUserIds?: string[] }).mentionedUserIds ?? [];
-  const targetUserId = eventType === "USER_MENTIONED" && allMentionedIds.length > 0
-    ? (await resolveClawUserIdForSpacesIdentity(
-        allMentionedIds[0]!,
-        payload.workspaceId,
-      ).catch(() => undefined) ?? allMentionedIds[0]!)
-    : clawSenderId;
+  // A message to the agent runs as its sender. A twin's runs find their own people below.
+  const targetUserId = clawSenderId;
 
   const runAgentSlug = agent.slug;
   if (runAsTwin) {
@@ -1859,10 +1884,10 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       );
       const twins: Array<{ userId: string; workspaceId: string; respondPolicy: string }> = [];
       for (const uid of mentioned) {
-        const clawTwinUserId = await resolveClawUserIdForSpacesIdentity(uid).catch(() => undefined);
+        const clawTwinUserId = await linkedClawUserId(uid, spacesEventWorkspaceId).catch(() => undefined);
         const u = clawTwinUserId ? await userRepository.findById(clawTwinUserId).catch(() => null) : null;
         if (!clawTwinUserId || !u) {
-          log.info(`Twin: skipping ${uid} — not registered in claw-auth`);
+          log.info(`Twin: skipping ${uid} — no linked user in workspace ${spacesEventWorkspaceId}`);
           continue;
         }
         if (!u.digitalTwinEnabled) {
@@ -1910,39 +1935,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     }
 
     // Conversation mode (APP_MENTIONED / DIRECT_MESSAGE): a single run as the
-    // sender — one call, sender is the target, no twin workspaceId. Behavior
-    // unchanged from before the per-target refactor.
-    //
-    // Invocation whitelist: this is the "someone called the agent" path, so
-    // gate it on agent.config.privacy before dispatch. Denied callers get the
-    // same shape of notice as a disabled agent (per product decision), never a
-    // silent drop. Twin (USER_MENTIONED) runs above are a persona of the
-    // mentioned user, not an agent call, so they are intentionally not gated.
-    {
-      const invocRow = await agentRepository.findBySlug(agent.slug, agent.orgId ?? undefined).catch(() => null);
-      // The whitelist stores Claw user ids — compare against the canonical
-      // sender, not the raw workspace membership id.
-      if (invocRow && !isAgentInvocableBy(invocRow.config as Record<string, unknown> | null, clawSenderId)) {
-        log.warn(`Invocation denied (not whitelisted) agent=${agent.slug} userId=${clawSenderId} conv=${payload.conversationId}`);
-        if (payload.conversationId) {
-          await postAgentMessage(
-            agent.bot,
-            {
-              channelId: payload.channelId,
-              conversationId: payload.conversationId,
-              markdownText: systemNote(`**${agent.slug}** is restricted — you don't have access to it. Ask the agent's owner to add you.`),
-              metadata: { contentFormat: "markdown" },
-            }
-          ).catch((err) =>
-            log.warn("Failed to post invocation-denied notice", { error: errMsg(err) }),
-          );
-        }
-        if (payload.conversationId) {
-          await drainNextQueued(payload.conversationId, agent.slug, slotToken).catch(() => {});
-        }
-        return;
-      }
-    }
+    // sender — one call, sender is the target, no twin workspaceId.
     await dispatchRunForTarget(clawSenderId, payload.workspaceId);
   } catch (err) {
     log.error("Error forwarding:", { error: errMsg(err) });
