@@ -64,6 +64,14 @@ beforeEach(() => {
 });
 
 describe("approving a draft", () => {
+  it("gives the agent tools and providers only, whatever config the draft names", async () => {
+    m.request["proposedContent"] = JSON.stringify({ name: "Digest", slug: "digest", systemPrompt: DRAFT, tools: [], planModePrompt: PROMPT, config: { planModePrompt: PROMPT } });
+    expect(await resolveAgentDraft("req-1", "user-1", "approve")).toMatchObject({ ok: true, status: "approved" });
+    const { config } = m.created.mock.calls[0]![0] as { config: Record<string, unknown> };
+    expect(Object.keys(config)).toEqual(["tools"]);
+    expect(JSON.stringify(config)).not.toContain("⟦text:");
+  });
+
   it("copies the draft's text when its prompt was not retyped", async () => {
     const result = await resolveAgentDraft("req-1", "user-1", "approve", undefined, undefined, parseAgentDraftEdits({ name: "Daily digest" }));
     expect(result).toMatchObject({ ok: true, status: "approved" });
