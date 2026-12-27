@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { TOOL_ERROR_CLASSES } from "xyne-claw-shared";
 import { configTexts } from "xyne-claw-shared/agent-config-texts";
-import { isRefsOnly, isTextMarker, refIdOf } from "xyne-claw-shared/text-refs";
+import { isRefsOnly, isSealedAnswer, isTextMarker, refIdOf } from "xyne-claw-shared/text-refs";
 import { withRetry, retryForever } from "./retry.js";
 import { createLogger } from "./logger.js";
 import { aclExtension } from "./acl/backstop.js";
@@ -62,6 +62,8 @@ const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : v === undefined 
 type Rule = (v: unknown) => boolean;
 const nothing = (v: unknown) => v === undefined || v === null || v === "" || isNullType(v);
 const refs: Rule = (v) => nothing(v) || (typeof v === "string" && (isRefsOnly(v) || isPlatformText(v)));
+/** A run's answer: an agent's output format makes it JSON whose texts are markers. */
+const answer: Rule = (v) => refs(v) || (typeof v === "string" && isSealedAnswer(v));
 const sealedJson = (...plain: string[]): Rule => (v) =>
   nothing(v) || (isObject(v) && refIdOf(v["sealedJson"]) !== undefined && Object.keys(v).every((k) => k === "sealedJson" || plain.includes(k)));
 const each = (rule: Rule): Rule => (v) => nothing(v) || (Array.isArray(v) && v.every(rule));
@@ -129,9 +131,9 @@ const twinTrace: Rule = (v) =>
       : (k === "attempt" || k === "maxAttempts" || k === "confidence") && typeof x === "number"));
 
 export const RUN_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, Rule>>>> = {
-  AgentRun: { task: refs, result: refs, reasoning: refs, ratingComment: refs, toolInvocations: each(invocation) },
+  AgentRun: { task: refs, result: answer, reasoning: refs, ratingComment: refs, toolInvocations: each(invocation) },
   ChatMessage: {
-    content: refs,
+    content: answer,
     reasoning: refs,
     parts: each((p) => isObject(p) && refs(p["text"])),
     pendingActions: each(sealedJson("tool", "signature", "userId", "subagentId", "queuedBy", "resolution")),
@@ -139,7 +141,7 @@ export const RUN_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, R
     attachedContext: each(contextItem),
   },
   ChatConversationMeta: { title: refs },
-  ScheduledJobRun: { result: refs },
+  ScheduledJobRun: { result: answer },
   GeneratedContent: { content: refs, data: sealedJson() },
   ArtifactAppAgentRun: { prompt: refs },
   AgentWidgetBinding: { data: planData },

@@ -206,6 +206,15 @@ export function isRefsOnly(text: string): boolean {
   return text.replace(ANY_MARKER_RE, "").trim() === "";
 }
 
+/** True for a stored answer: only markers, or a JSON object or list whose every text is only markers (an agent's output format keeps keys, numbers and yes/no values). */
+export function isSealedAnswer(text: string): boolean {
+  if (isRefsOnly(text)) return true;
+  if (!isJsonText(text)) return false;
+  let sealed = true;
+  eachString(JSON.parse(text), (s) => void (sealed &&= isRefsOnly(s)));
+  return sealed;
+}
+
 /**
  * MCP metadata the data plane sealed as JSON (claw-encryption plane/tool.rs `seal_meta`):
  * citation records, a pending write action, a generated file, debug, as `{ sealedJson: "⟦ref:r_…⟧" }`.
