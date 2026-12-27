@@ -34,8 +34,8 @@ describe("downloadRootAttachments", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  const ok = (text: string) => ({ ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(text).buffer });
-  const miss = { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+  const ok = (text: string) => ({ ok: true, status: 200, headers: new Headers(), arrayBuffer: async () => new TextEncoder().encode(text).buffer });
+  const miss = { ok: false, status: 404, headers: new Headers(), arrayBuffer: async () => new ArrayBuffer(0) };
 
   it("downloads through the apps route with the next agent's token and inlines the bytes", async () => {
     fetchMock.mockResolvedValueOnce(ok("%PDF"));
@@ -55,6 +55,19 @@ describe("downloadRootAttachments", () => {
     expect(fetchMock.mock.calls.map((c) => c[0])).toEqual(["http://spaces/api/apps/files/download/att-pdf", "http://spaces/api/apps/files/download/att-2"]);
     expect(out.attachments).toEqual([{ fileName: pdf.fileName, mimeType: pdf.mimeType, gcsRef: "runs/att-pdf", sizeBytes: 4 }]);
     expect(out.failed).toEqual(["spec.docx"]);
+  });
+
+  it("keeps images not in storage within 35 MB together, and names the others", async () => {
+    const image = (n: number) => ({ attachmentId: `att-${n}`, fileName: `photo-${n}.png`, mimeType: "image/png" });
+    const read = vi.fn(async () => new ArrayBuffer(20 * 1024 * 1024));
+    const sized = { ok: true, status: 200, headers: new Headers({ "content-length": String(20 * 1024 * 1024) }), arrayBuffer: read };
+    const unsized = { ...sized, headers: new Headers() };
+    fetchMock.mockResolvedValueOnce(sized).mockResolvedValueOnce(sized).mockResolvedValueOnce(unsized);
+    const out = await downloadRootAttachments([image(1), image(2), image(3)], { appToken: "t", scopeId: "conv-1" });
+    expect(out.attachments.map((a) => a.fileName)).toEqual(["photo-1.png"]);
+    expect(out.failed).toEqual(["photo-2.png", "photo-3.png"]);
+    // The second one says its size, so it isn't read.
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -3,6 +3,7 @@ import type { Request, Response } from "express";
 import { createHash } from "node:crypto";
 import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion, type CallerService } from "../lib/service-assertion.js";
 import { CLAW_SESSION_HEADER, clawSessionToken } from "../lib/spaces-session.js";
+import { EVENT_HEADER, isSpacesEvent } from "../lib/spaces-delegation.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("rate-limiters");
@@ -104,6 +105,11 @@ export function isUnlimitedSpacesCall(req: Request): boolean {
     SPACES_UNLIMITED_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`)) &&
     hasValidServiceAssertion(req, ["xyne-spaces"])
   );
+}
+
+/** Whether a webhook call shows its sender: the runtime's or Spaces' service assertion, or an event Spaces signed. */
+export async function isSignedWebhookCall(req: Request): Promise<boolean> {
+  return hasValidServiceAssertion(req, ["xyne-claw", "xyne-spaces"]) || (await isSpacesEvent(req.headers[EVENT_HEADER]));
 }
 
 export function createRequesterLimiter(options: {

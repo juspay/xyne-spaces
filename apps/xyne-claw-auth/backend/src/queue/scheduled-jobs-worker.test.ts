@@ -126,10 +126,10 @@ describe("a scheduled job's fire", () => {
     expect(m.messages).toEqual([expect.objectContaining({ role: "user", content: marker })]);
   });
 
-  it("keeps the command the filled task starts with on the run's row, for the result's dashboard refresh", async () => {
-    m.command = "/dashboard";
+  it("keeps the command the filled task starts with on the run's row", async () => {
+    m.command = "/design";
     await fire();
-    expect(m.tasks).toEqual([[String(m.dispatched[0]!["sessionId"]), marker, "/dashboard"]]);
+    expect(m.tasks).toEqual([[String(m.dispatched[0]!["sessionId"]), marker, "/design"]]);
   });
 
   it("records the job's workspace on the run's row and starts the run in it", async () => {

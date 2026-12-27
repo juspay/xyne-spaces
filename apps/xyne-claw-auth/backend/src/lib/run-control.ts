@@ -24,7 +24,7 @@ import { AGENT_RUN_USER } from "./agent-owned-run.js";
 import { claimAtCreation, ownerOf } from "../acl/policies/conversation.js";
 import { currentPrincipal, isPersonInOrg } from "../acl/principal.js";
 import { conversationKind } from "./conversation-kind.js";
-import { persistRunStart, prepareRun, startRun, type StartRunInput, type StartRunResult } from "./start-run.js";
+import { failRunStart, persistRunStart, persistUserMessage, prepareRun, startRun, type StartRunInput, type StartRunResult } from "./start-run.js";
 import type { BrowserRun } from "./transit.js";
 
 const log = createLogger("run-control");
@@ -117,8 +117,8 @@ export type RunStream =
   | { ok: false; status: number; error: string };
 
 /**
- * Start a run and return the runtime's event stream. The run is recorded once
- * the runtime accepts it. If the stream ends without a `done` frame (the reader
+ * Start a run and return the runtime's event stream. The run is recorded before
+ * the runtime gets it. If the stream ends without a `done` frame (the reader
  * cancelled, or the connection broke), the run is either left to finish through
  * its callback or failed, as the HTTP route used to do.
  */
@@ -131,6 +131,17 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
   if (!preparation.ok) return { ok: false, status: preparation.status, error: preparation.error };
   const prepared = preparation.prepared;
   const { sessionId, sessionToken, forwardBody, conversationId, agentSlug, eventType, callbackUrl } = prepared;
+  // A run reported as not started is over at the data plane too, also when the runtime may have
+  // taken it before the connection was lost. It ends before the caller can retry (Spaces' note has
+  // one live run at a time).
+  const notStarted = async (status: number, error: string): Promise<RunStream> => {
+    await cancelDataPlaneRun(sessionId);
+    return { ok: false, status, error };
+  };
+
+  // Cancelled while it was prepared: it gets no row, and the runtime never hears of it.
+  if (who.signal?.aborted) return notStarted(502, "Cancelled before it started");
+  if (!(await persistRunStart(prepared))) return notStarted(503, "try again");
 
   let clawRes: globalThis.Response;
   try {
@@ -145,15 +156,17 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
     );
   } catch (err) {
     log.error(`[run-control] claw unreachable (sessionId=${sessionId}): ${errMsg(err)}`);
-    return { ok: false, status: 502, error: "Failed to reach agent service" };
+    await failRunStart(prepared, err);
+    return notStarted(502, "Failed to reach agent service");
   }
   if (!clawRes.ok || !clawRes.body) {
     const errText = await clawRes.text().catch(() => "");
     log.error(`[run-control] claw SSE returned ${clawRes.status}: ${errText.slice(0, 300)}`);
-    return { ok: false, status: clawRes.status || 502, error: errText || "Failed to reach agent service" };
+    await failRunStart(prepared, errText || `HTTP ${clawRes.status}`);
+    return notStarted(clawRes.status || 502, errText || "Failed to reach agent service");
   }
 
-  await persistRunStart(prepared);
+  await persistUserMessage(prepared);
 
   const upstream = (clawRes.body as ReadableStream<Uint8Array>).getReader();
   const parser = new ClawSseParser();
@@ -269,8 +282,9 @@ async function controlRun(action: "cancel" | "interrupt-with-reply", sessionId: 
 
 /**
  * Cancel `userId`'s run. The runtime aborts the run; the data plane is what
- * makes it stop, and only for the run's owner (any of `userIds`). The row is looked up first: a
- * teammate sees it only while it runs (acl/policies/agent-run.ts threadRuns).
+ * makes it stop, and only for the run's owner (any of `userIds`): by the run's row, or with no row
+ * by the person its token names. The row is looked up first: a teammate sees it only while it runs
+ * (acl/policies/agent-run.ts threadRuns).
  */
 export async function cancelRun(sessionId: string, userId: string, userIds: string[] = [userId]): Promise<RunControlResult> {
   const owners = [...new Set(userIds.map((id) => id.trim()).filter(Boolean))];
@@ -283,9 +297,11 @@ export async function cancelRun(sessionId: string, userId: string, userIds: stri
           return null;
         })
     : null;
-  if (!owned) log.warn(`[cancelRun] no run of its owner visible sessionId=${sessionId}: not cancelled at the data plane`);
   const result = await controlRun("cancel", sessionId, userId);
-  if (owned) await cancelDataPlaneRun(sessionId);
+  const stopped = await (owned ? cancelDataPlaneRun(sessionId) : cancelDataPlaneRun(sessionId, owners));
+  if (!stopped) log.warn(`[cancelRun] no run of its owner cancelled at the data plane sessionId=${sessionId}`);
+  // The runtime couldn't be reached, but the run has ended.
+  if (stopped && result.status === 502) return { status: 200, body: { success: true, sessionId } };
   return result;
 }
 

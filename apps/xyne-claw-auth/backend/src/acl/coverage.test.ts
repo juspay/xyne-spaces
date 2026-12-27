@@ -14,6 +14,9 @@ describe("every mounted route declares its access policy", () => {
     const { routes, problems } = await checkRouteGuards();
     expect(routes.map((r) => `${r.method} ${r.path}`)).toContain("POST /claw/api/v1/surfaces/slack/events");
     expect(problems).toEqual([]);
+    const paths = routes.map((r) => r.path);
+    for (const gone of ["/claw/api/v1/flow/action", "/claw/api/v1/internal/app-connectors/call", "/claw/api/v1/internal/workflow-sandbox/run"]) expect(paths).not.toContain(gone);
+    expect(paths).toContain("/claw/api/v1/flow/app/:appId/action");
   }, 120_000);
 });
 

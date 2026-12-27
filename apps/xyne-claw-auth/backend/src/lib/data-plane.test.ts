@@ -317,6 +317,11 @@ describe("cancelDataPlaneRun", () => {
     expect(await cancelDataPlaneRun("sess-1")).toBe(true);
     expect(calls.at(-1)).toMatchObject({ path: "/v1/runs/cancel", body: { runId: "run_1" } });
     expect(await cancelDataPlaneRun("unknown")).toBe(false);
+    // With owners, only a run whose token names one of them.
+    const sent = calls.length;
+    expect(await cancelDataPlaneRun("sess-1", ["someone-else"])).toBe(false);
+    expect(calls).toHaveLength(sent);
+    expect(await cancelDataPlaneRun("sess-1", ["alias", scope().userId])).toBe(true);
     vi.unstubAllGlobals();
     fakePlane(500);
     expect(await cancelDataPlaneRun("sess-1")).toBe(false);
@@ -438,13 +443,13 @@ describe("run approvals", () => {
 
   it("a scheduled job's run takes the command from the task the data plane filled", async () => {
     fakePlane();
-    filledCommand = "/dashboard";
+    filledCommand = "/design";
     try {
       const run = await prepareDataPlaneRun({
         sessionId: "s8", scopeToken: "t", tokenScope: convScope(), task: "⟦text:t_000000000000000000000001⟧",
         context: undefined, providerConfigs: undefined, approval: { delegation: { job: "job-1" } },
       });
-      expect(run.taskMeta).toEqual({ ref: run.task.ref, facts: { chars: expect.any(Number), tokens: 1, empty: false }, command: "/dashboard" });
+      expect(run.taskMeta).toEqual({ ref: run.task.ref, facts: { chars: expect.any(Number), tokens: 1, empty: false }, command: "/design" });
     } finally {
       filledCommand = undefined;
     }

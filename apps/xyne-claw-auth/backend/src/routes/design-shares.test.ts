@@ -173,7 +173,6 @@ describe("design artifact sharing", () => {
       conversationId: "conv-1",
       attachmentId: "attachment-1",
       title: "Dashboard",
-      expiresAt: null,
     });
     const refreshed = await upsertDesignShare({
       ownerUserId: "user-1",
@@ -181,11 +180,50 @@ describe("design artifact sharing", () => {
       conversationId: "conv-1",
       attachmentId: "attachment-2",
       title: "Dashboard",
-      expiresAt: null,
     });
     expect(first.linkChanged).toBe(true);
     expect(refreshed.linkChanged).toBe(false);
     expect(refreshed.sharePath).toBe(first.sharePath);
+  });
+
+  it("keeps a live link's end date and kind when a later run names neither", async () => {
+    const { upsertDesignShare } = await import("./design-shares.js");
+    const share = { ownerUserId: "user-1", orgId: "org-1", conversationId: "conv-1", title: "Room" };
+    const endsAt = new Date(Date.now() + 86_400_000);
+    const first = await upsertDesignShare({ ...share, attachmentId: "attachment-1", expiresAt: endsAt, kind: "review_room" });
+    expect(await upsertDesignShare({ ...share, attachmentId: "attachment-2" })).toMatchObject({ id: first.id, sharePath: first.sharePath, linkChanged: false });
+    expect(state.share).toMatchObject({ attachmentId: "attachment-2", expiresAt: endsAt, kind: "review_room" });
+
+    state.share!["tokenCiphertext"] = "unreadable";
+    expect((await upsertDesignShare({ ...share, attachmentId: "attachment-3" })).linkChanged).toBe(true);
+    expect(state.share).toMatchObject({ attachmentId: "attachment-3", expiresAt: endsAt, kind: "review_room" });
+
+    await upsertDesignShare({ ...share, attachmentId: "attachment-3", kind: "design" });
+    expect(state.share).toMatchObject({ expiresAt: endsAt, kind: "design" });
+  });
+
+  it("ends a new link after 30 days unless the owner picks another date", async () => {
+    const body = { attachmentId: "attachment-1", conversationId: "conv-1" };
+    const publish = (more: object = {}) => requestJson("owner", "POST", "/", { body: { ...body, ...more } });
+    const daysLeft = () => Math.round((state.share!["expiresAt"].getTime() - Date.now()) / 86_400_000);
+    // Older Spaces versions send null, which picks nothing.
+    const first = await publish({ expiresInDays: null });
+    expect(daysLeft()).toBe(30);
+    const changed = await publish({ expiresInDays: 90 });
+    expect(daysLeft()).toBe(90);
+    expect(changed.body["data"]).toMatchObject({ sharePath: first.body["data"].sharePath, expiresAt: state.share!["expiresAt"].toISOString() });
+    await publish();
+    expect(daysLeft()).toBe(90);
+    expect((await publish({ expiresInDays: 365 })).status).toBe(400);
+
+    // A link from before there was a default stays as it is until its owner picks a date.
+    state.share!["expiresAt"] = null;
+    await publish();
+    expect(state.share!["expiresAt"]).toBeNull();
+    // Once ended, publishing again makes a new link with the default.
+    state.share!["expiresAt"] = new Date(Date.now() - 1000);
+    expect((await publish()).body["data"].sharePath).not.toBe(first.body["data"].sharePath);
+    expect(daysLeft()).toBe(30);
   });
 
   it("builds external share URLs from the canonical public Spaces origin", async () => {
@@ -215,7 +253,7 @@ describe("design artifact sharing", () => {
     expect((await requestJson("public", "GET", "/metadata", { token })).status).toBe(404);
   });
 
-  it("gates review rooms on org membership", async () => {
+  it.each(["design", "review_room"] as const)("opens a %s link only for members of its org", async (kind) => {
     const { upsertDesignShare } = await import("./design-shares.js");
     const room = await upsertDesignShare({
       ownerUserId: "user-1",
@@ -223,8 +261,7 @@ describe("design artifact sharing", () => {
       conversationId: "conv-2",
       attachmentId: "attachment-1",
       title: "Launch review",
-      expiresAt: null,
-      kind: "review_room",
+      kind,
     });
     const roomToken = decodeURIComponent(room.sharePath.split("#")[1]!);
 
@@ -244,6 +281,14 @@ describe("design artifact sharing", () => {
     });
     expect(result.status).toBe(404);
     expect(state.share).toBeNull();
+  });
+
+  it("changes the end date of a link whose file came from another conversation of its owner", async () => {
+    const { upsertDesignShare } = await import("./design-shares.js");
+    await upsertDesignShare({ ownerUserId: "user-1", orgId: "org-1", conversationId: "conv-job", attachmentId: "attachment-1", title: "Sales" });
+    const changed = await requestJson("owner", "POST", "/", { body: { attachmentId: "attachment-1", conversationId: "conv-job", expiresInDays: 90 } });
+    expect(changed.status).toBe(200);
+    expect(state.share).toMatchObject({ id: "share-1", attachmentId: "attachment-1", conversationId: "conv-job" });
   });
 
   it("does not let another person revoke someone's share", async () => {

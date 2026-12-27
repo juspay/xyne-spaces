@@ -429,6 +429,15 @@ async function verifiedDelegation(req: Request, raw: string): Promise<Delegation
   return outcome;
 }
 
+/** The person Spaces' delegation on this request names (and its workspace, when it names one); why not, when it has no valid one. */
+export async function delegatedPerson(req: Request): Promise<{ spacesUserId: string; workspaceId?: string } | "rejected" | "unavailable"> {
+  const raw = headerValue(req, DELEGATION_HEADER);
+  const delegation = raw ? await verifiedDelegation(req, raw) : "missing";
+  if (typeof delegation !== "string") return delegation;
+  log.warn(`[require-auth] delegation token rejected (${delegation}) ${req.method} ${req.originalUrl ?? req.url}`);
+  return delegation === "unavailable" ? "unavailable" : "rejected";
+}
+
 /**
  * Identity from a signed token, or undefined when the request carries none.
  *

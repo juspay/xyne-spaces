@@ -117,8 +117,8 @@ export function PublicDesignSharePage() {
               <LockKeyIcon size={30} className="mx-auto text-xyne-fg-secondary" />
               <h1 className="mt-3 text-[16px] font-semibold">Sign in to open this design</h1>
               <p className="mt-1 text-[13px] leading-relaxed text-xyne-fg-muted">
-                Shared designs open only for signed-in Xyne users. Sign in and you&apos;ll be brought straight
-                back to this link.
+                Shared designs open only for members of the organization they were shared in. Sign in and
+                you&apos;ll be brought straight back to this link.
               </p>
               <button
                 type="button"
@@ -135,6 +135,9 @@ export function PublicDesignSharePage() {
               <WarningCircleIcon size={30} className="mx-auto text-xyne-error" />
               <h1 className="mt-3 text-[16px] font-semibold">Design unavailable</h1>
               <p className="mt-1 text-[13px] leading-relaxed text-xyne-fg-muted">{error}</p>
+              <p className="mt-1 text-[12px] leading-relaxed text-xyne-fg-muted">
+                Links open only in a workspace of the organization they were shared in.
+              </p>
             </div>
           </div>
         ) : (

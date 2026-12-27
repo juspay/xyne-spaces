@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import type { Redis } from "ioredis";
 import { redisService } from "../../redis.js";
 import { createLogger } from "../../logger.js";
-import { errMsg } from "../../lib/errors.js";
+import { errKind, errMsg } from "../../lib/errors.js";
 import { DONE_REACTION, EMPTY_RESULT_TEXT, ERROR_REACTION, FAILURE_TEXT, OUTBOX_TTL_S, REDIS_PREFIX, TYPING_COUNT_TTL_S } from "./const.js";
 import { forgetActiveRun } from "./commands.js";
 import { mapSentMessage } from "./threads/registry.js";
@@ -535,7 +535,7 @@ async function sendAttachments(
       linked.push({ name: attachment.fileName, url });
       return true;
     } catch (err) {
-      log.warn(`[channel-delivery] could not host ${attachment.fileName}: ${errMsg(err)}`);
+      log.warn(`[channel-delivery] could not host attachment ${attachments.indexOf(attachment)}: ${errKind(err)}`);
       return false;
     }
   };
@@ -553,7 +553,7 @@ async function sendAttachments(
       if (data.length === 0) {
         log.warn(
           `[channel-delivery] attachment arrived with no bytes`,
-          { fileName: attachment.fileName, mimeType: attachment.mimeType, encodedChars: attachment.data?.length ?? 0 },
+          { index, mimeType: attachment.mimeType, encodedChars: attachment.data?.length ?? 0 },
         );
         empty.push(attachment.fileName);
         if (sent) sent.attachments = index + 1;
@@ -563,7 +563,7 @@ async function sendAttachments(
       if (refusedType || (cap !== undefined && data.length > cap)) {
         log.info(
           `[channel-delivery] attachment sent as a link`,
-          { fileName: attachment.fileName, mimeType: attachment.mimeType, bytes: data.length, cap },
+          { index, mimeType: attachment.mimeType, bytes: data.length, cap },
         );
         if (!(await linkInstead(attachment, data))) (refusedType ? wrongType : skipped).push(attachment.fileName);
         if (sent) sent.attachments = index + 1;
@@ -574,7 +574,7 @@ async function sendAttachments(
     } catch (err) {
       // Per-file isolation: one bad attachment must not sink the rest.
       const error = errMsg(err);
-      log.warn(`[channel-delivery] attachment send failed`, { fileName: attachment.fileName, error });
+      log.warn(`[channel-delivery] attachment send failed`, { index, error });
       (UNSUPPORTED_TYPE_RE.test(error) ? wrongType : failed).push(attachment.fileName);
     }
   }
