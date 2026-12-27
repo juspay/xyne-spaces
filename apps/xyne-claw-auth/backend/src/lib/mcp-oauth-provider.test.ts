@@ -102,7 +102,7 @@ describe("createMcpOAuthProvider — exports", () => {
       expect(intake).toMatchObject({ org: "org-1", user: "u-owner", path: "creds/mcp/user/srv", kind: "mcp:conf" });
 
       const start = (body: object) => fetch(`${url}/authorize`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-      expect((await start({})).status).toBe(403);
+      expect((await start({})).status).toBe(409);
       expect(plane.startConnectorGrant).not.toHaveBeenCalled();
       expect((await start({ deviceSignature: "d.p.s" })).status).toBe(200);
       expect(plane.startConnectorGrant).toHaveBeenCalledWith(

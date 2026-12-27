@@ -148,8 +148,8 @@ export class BotNotInChannelError extends Error {
   override name = "BotNotInChannelError";
 }
 
-/** A 401: the service refused the sign-in before it looked at the action. */
-const NOT_SIGNED_IN = "The service didn't accept the sign-in for this action, so nothing was changed.";
+/** A 401. An action of several calls may have done some of them, so it doesn't say nothing happened. */
+const NOT_SIGNED_IN = "The service didn't accept the sign-in for this action, so it wasn't finished.";
 
 /** The service failed or didn't answer. The error can't show that nothing was written, so it never says a retry is safe. */
 const MAYBE_DONE = "The service reported a problem, but this may have gone through. Check before you try again, so it doesn't happen twice.";
