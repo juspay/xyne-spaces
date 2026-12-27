@@ -38,9 +38,10 @@ export const sharedProviderCredentialRepository = {
 
   /**
    * A new shared credential with no key yet: its id is part of the vault scope, so the data plane
-   * seals the key for it afterwards (credentials/copy or obtain) and replaceKey stores it.
+   * seals the key for it afterwards (credentials/copy or obtain) and replaceKey stores it. The
+   * owner's own row of that name still without a key (they didn't approve the copy) is used again.
    */
-  create: (data: {
+  create: async (data: {
     orgId: string;
     provider: string;
     name: string;
@@ -49,7 +50,11 @@ export const sharedProviderCredentialRepository = {
     authType: string | null;
     reasoningEffort: string | null;
     ownerUserId: string;
-  }) => prisma.sharedProviderCredential.create({ data: { ...data, encryptedKey: null, iv: null, authTag: null } }),
+  }): Promise<SharedProviderCredential> => {
+    const { orgId, provider, name, ownerUserId, ...settings } = data;
+    const [again] = await prisma.sharedProviderCredential.updateManyAndReturn({ where: { orgId, provider, name, ownerUserId, encryptedKey: null }, data: settings });
+    return again ?? prisma.sharedProviderCredential.create({ data: { ...data, encryptedKey: null, iv: null, authTag: null } });
+  },
 
   /** Keep the key sealed for `ownerUserId` with them as the owner (and its `authType`, when given), on `row` as it was read; false when it changed since. */
   replaceKey: async (row: { id: string; orgId: string; ownerUserId: string }, ownerUserId: string, sealed: SealedCredential, authType?: string | null): Promise<boolean> =>

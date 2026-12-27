@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 const { shared, user, agent } = vi.hoisted(() => {
-  const table = () => ({ updateMany: vi.fn(), findUnique: vi.fn() });
+  const table = () => ({ updateMany: vi.fn(), updateManyAndReturn: vi.fn(), create: vi.fn(), findUnique: vi.fn() });
   return { shared: table(), user: table(), agent: table() };
 });
 vi.mock("../db.js", () => ({ prisma: { sharedProviderCredential: shared, userProviderCredentials: user, agentProviderCredentials: agent } }));
@@ -24,6 +24,17 @@ it("a new owner is written with their key, on the row as it was read", async () 
   expect(shared.updateMany.mock.lastCall![0].data).toHaveProperty("authType", null);
   shared.updateMany.mockResolvedValue({ count: 0 });
   expect(await sharedProviderCredentialRepository.replaceKey(row, "u1", { ciphertext: "ct", facts: {} })).toBe(false);
+});
+
+it("a new row takes the owner's own one of that name that never got its key", async () => {
+  const named = { orgId: "org-1", provider: "codex", name: "Team", ownerUserId: "u1" };
+  const settings = { model: "m", baseUrl: null, authType: null, reasoningEffort: null };
+  shared.updateManyAndReturn.mockResolvedValueOnce([row]).mockResolvedValueOnce([]);
+  expect(await sharedProviderCredentialRepository.create({ ...named, ...settings })).toBe(row);
+  expect(shared.updateManyAndReturn).toHaveBeenCalledWith({ where: { ...named, encryptedKey: null }, data: settings });
+  expect(shared.create).not.toHaveBeenCalled();
+  await sharedProviderCredentialRepository.create({ ...named, ...settings });
+  expect(shared.create).toHaveBeenCalledTimes(1);
 });
 
 it("a refreshed key is kept only while the row is still its owner's", async () => {

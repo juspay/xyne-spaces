@@ -18,7 +18,10 @@ export interface RunFile {
   text: string;
 }
 
-const MAX_NAME = 200;
+/** The data plane takes 200 characters; the rest is its suffix for a name this conversation has already. */
+const MAX_NAME = 190;
+/** The data plane seals at most 500 texts in one request. */
+const MAX_FILES = 400;
 /**
  * Within the data plane's request limit (MAX_BODY_BYTES, 16 MB by default) with room for the
  * task, context and JSON escaping: a file is cut at MAX_FILE_BYTES, and once the files reach
@@ -52,7 +55,27 @@ export function withinLimits(files: RunFile[]): RunFile[] {
 export function fileNameFor(path: string): string {
   const parts = path.split(/[/\\]+/).filter((p) => p && p !== "." && p !== ".." && p !== ".context");
   const name = parts.join("-").replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "");
-  return (name || "attached").slice(0, MAX_NAME);
+  return shortened(name || "attached", "");
+}
+
+/** `name` with `suffix` before its extension, within MAX_NAME. */
+function shortened(name: string, suffix: string): string {
+  const ext = /(?<=.)\.[A-Za-z0-9]{1,10}$/.exec(name)?.[0] ?? "";
+  return name.slice(0, name.length - ext.length).slice(0, MAX_NAME - suffix.length - ext.length) + suffix + ext;
+}
+
+/** `files` with a name each, and at most MAX_FILES: the last then names the ones left out. */
+export function named(files: RunFile[]): RunFile[] {
+  const left = files.length > MAX_FILES ? files.slice(MAX_FILES - 1) : [];
+  const kept = left.length ? files.slice(0, MAX_FILES - 1) : files;
+  if (left.length) kept.push({ name: "files-not-kept.md", text: `[Not kept: a message can have ${MAX_FILES} files. Left out:]\n${left.map((f) => `- ${f.name}`).join("\n")}` });
+  const taken = new Set<string>();
+  return kept.map((f) => {
+    let name = f.name;
+    for (let n = 2; taken.has(name); n++) name = shortened(f.name, `-${n}`);
+    taken.add(name);
+    return { name, text: f.text };
+  });
 }
 
 // The images a model takes as an image block; any other image (SVG) is converted here.
@@ -117,6 +140,6 @@ export async function runFiles(
   const forClaw = all.filter(isImageOrVideo);
   const documents = await resolve(all.filter((a) => !isImageOrVideo(a)), log);
   const converted = documents.length > 0 ? (await withReaderCall({ person }, () => convertAttachments(documents, log))).derivedContextFiles : [];
-  const files = withinLimits([...contextFiles, ...converted].map((f) => ({ name: fileNameFor(f.path), text: f.content })));
+  const files = withinLimits(named([...contextFiles, ...converted].map((f) => ({ name: fileNameFor(f.path), text: f.content }))));
   return { files, forClaw };
 }
