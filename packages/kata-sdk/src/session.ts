@@ -41,7 +41,7 @@ export class Session {
 
   readonly routerUrl: string;
   private readonly k8sClient: CustomObjectsApi;
-  private readonly signCall: SandboxCallSigner | undefined;
+  private readonly signCall: SandboxCallSigner;
   private destroyed = false;
   private deleting: Promise<void> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -148,7 +148,7 @@ export class Session {
       "X-Sandbox-ID": this.id,
       "X-Sandbox-Namespace": this.namespace,
       "X-Sandbox-Port": String(port),
-      ...this.signCall?.({ sandboxId: this.id, namespace: this.namespace, port, method: method.toUpperCase(), path: new URL(url).pathname }, CALL_LIFETIME_SECONDS),
+      ...this.signCall({ sandboxId: this.id, namespace: this.namespace, port, method: method.toUpperCase(), path: new URL(url).pathname }, CALL_LIFETIME_SECONDS),
     };
   }
 

@@ -65,6 +65,7 @@ beforeAll(async () => {
   setRepoConfigLoader(async () => ({}));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   plain = {
+    signSandboxCall: () => ({}),
     config: { KATA_ROUTER_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template" },
     meta: { userId: "user-1", conversationId: "conv-parity", agentSlug: "test-agent" },
   };

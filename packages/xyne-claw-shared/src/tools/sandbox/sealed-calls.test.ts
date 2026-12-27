@@ -19,6 +19,7 @@ beforeAll(async () => {
   k8s.useAsKubeconfig();
   setRepoConfigLoader(async () => ({}));
   context = {
+    signSandboxCall: () => ({}),
     config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template" },
     meta: { userId: "user-1", conversationId: "conv-sealed", agentSlug: "test-agent" },
     sealedSandboxCall: seal,
