@@ -267,6 +267,7 @@ describe("agent index (agent-index.ts:60, 75, 118, 396)", () => {
 describe("GET /spaces/channels (spaces.ts:81)", () => {
   it("lends no private agent's bot to another member", async () => {
     expect((await call(spacesRouter, B, "GET", "/channels?agentSlug=helper")).status).toBe(404);
-    expect((await call(spacesRouter, A, "GET", "/channels?agentSlug=helper")).status).toBe(200);
+    // Without a Claw session of their own there is no list to show, their own agent or not.
+    expect((await call(spacesRouter, A, "GET", "/channels?agentSlug=helper")).status).toBe(412);
   });
 });
