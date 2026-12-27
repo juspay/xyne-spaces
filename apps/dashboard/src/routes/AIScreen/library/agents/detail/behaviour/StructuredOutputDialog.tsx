@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { Button } from '@/components/ui/Button/index';
 import {
   Select,
@@ -9,7 +9,8 @@ import {
 } from '@/components/ui/Select/index';
 import { validateBehaviour, type BehaviourDraft } from '@/services/claw/behaviourConfig';
 import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
-import { outputTemplateFor } from '../../../../../../../../../packages/xyne-claw-shared/src/agent-config-texts';
+import { CONFIG_CHANGED } from '../../../../../../../../../packages/xyne-claw-shared/browser/agent-config';
+import { canonicalJson } from '../../../../../../../../../packages/xyne-claw-shared/browser/device';
 import { textInput } from '../../../../../../../../../packages/xyne-claw-shared/src/text-refs';
 import { V2Dialog } from '../../../shared/primitives/V2Dialog';
 
@@ -45,14 +46,18 @@ export function StructuredOutputDialog({
   onSave,
 }: StructuredOutputDialogProps): ReactElement {
   const [draft, setDraft] = useState<BehaviourDraft>(behaviour);
+  // One template per format while the dialog is open: each keeps what was typed.
+  const [templates, setTemplates] = useState({ json: '', markdown: '' });
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (open) {
-      setDraft({ ...behaviour, outputFormatEnabled: true });
-      setError(null);
-    }
-  }, [open, behaviour]);
+  // Filled when it opens: a save that is refused, or a refetch, leaves what was typed.
+  const [filledFrom, setFilledFrom] = useState<BehaviourDraft | null>(null);
+  if (open && !filledFrom) {
+    setFilledFrom(behaviour);
+    setDraft({ ...behaviour, outputFormatEnabled: true });
+    setTemplates({ json: '', markdown: '', [behaviour.outputType]: behaviour.outputTemplate });
+    setError(null);
+  }
+  if (!open && filledFrom) setFilledFrom(null);
 
   const patch = (next: Partial<BehaviourDraft>): void => {
     setDraft(current => ({ ...current, ...next }));
@@ -60,7 +65,10 @@ export function StructuredOutputDialog({
   };
 
   const submit = (): void => {
-    const message = validateBehaviour(draft);
+    const message =
+      canonicalJson(behaviour) === canonicalJson(filledFrom)
+        ? validateBehaviour(draft)
+        : CONFIG_CHANGED;
     if (message) {
       setError(message);
       return;
@@ -109,10 +117,11 @@ export function StructuredOutputDialog({
           value={draft.outputType}
           onValueChange={next => {
             const outputType = next === 'markdown' ? 'markdown' : 'json';
-            const { outputType: type, outputTemplate: template } = behaviour;
+            setTemplates(kept => ({ ...kept, [draft.outputType]: draft.outputTemplate }));
             patch({
               outputType,
-              outputTemplate: outputTemplateFor({ outputFormat: { type, template } }, outputType),
+              outputTemplate:
+                outputType === draft.outputType ? draft.outputTemplate : templates[outputType],
             });
           }}
         >
