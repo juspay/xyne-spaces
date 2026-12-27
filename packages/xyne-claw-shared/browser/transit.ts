@@ -327,7 +327,7 @@ export async function askClaw(ask: {
   const transitKey = publicKey(key);
   const intake = AskIntake.parse(await api("/ask/intake"));
   const { box: input, hash } = await sealAsk(intake, task, ask.input);
-  const deviceSignature = await ask.signed(() => askSignature({ task, org: intake.org, input: hash, transitKey }));
+  const deviceSignature = await ask.signed(() => askSignature({ task, org: intake.org, input: hash, intakeKey: intake.publicKey, transitKey }));
   const answer = Opened.parse(await api("/ask", { task, input, key: { id: key.id, publicKey: b64url(key.point) }, deviceSignature }));
   // Read under this ask's own hash: the AAD binds the box to it, so another ask's answer doesn't open.
   const result = new Map<string, string>();

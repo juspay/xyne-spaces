@@ -62,11 +62,11 @@ describe("askClaw", () => {
     expect(JSON.stringify(sent)).not.toContain("triage");
   });
 
-  it("signs the task, the org, the sealed input and the key the answer goes to", async () => {
+  it("signs the task, the org, the sealed input, the key it was sealed to and the key the answer goes to", async () => {
     await ask({ task: "check" });
     const body = sent[1]!.body!;
     const claims = signedClaims(body.deviceSignature);
-    expect(claims).toMatchObject({ v: 1, op: "ask", task: "check", org: "org-1", input: await hashOf(body), transitKey: `${body.key.id}.${body.key.publicKey}` });
+    expect(claims).toMatchObject({ v: 1, op: "ask", task: "check", org: "org-1", input: await hashOf(body), intakeKey: b64url(point), transitKey: `${body.key.id}.${body.key.publicKey}` });
     const [, payload, sig] = body.deviceSignature.split(".");
     expect(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, device.publicKey, unb64url(sig!), unb64url(payload!))).toBe(true);
   });

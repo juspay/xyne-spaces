@@ -1035,9 +1035,13 @@ export async function sealAsk(intake: AskIntake, task: AskTask, input: Record<st
   return { box: { keyId: intake.keyId, epk: b64url(epk), sealed: b64url(sealed) }, hash: await sha256HexBytes(sealed) };
 }
 
-/** Asking once (op "ask"): `input` is sealAsk's `hash`, `transitKey` the `x-claw-transit-key` value the answer is sealed to. */
-export async function askSignature(a: { task: AskTask; org: string; input: string; transitKey: string }): Promise<string> {
-  return deviceSignature({ op: "ask", task: a.task, org: a.org, input: a.input, transitKey: a.transitKey });
+/**
+ * Asking once (op "ask"): `input` is sealAsk's `hash`, `intakeKey` the intake public key it was
+ * sealed to, as claw-auth relayed it (the data plane takes only its own), and `transitKey` the
+ * `x-claw-transit-key` value the answer is sealed to.
+ */
+export async function askSignature(a: { task: AskTask; org: string; input: string; intakeKey: string; transitKey: string }): Promise<string> {
+  return deviceSignature({ op: "ask", task: a.task, org: a.org, input: a.input, intakeKey: a.intakeKey, transitKey: a.transitKey });
 }
 
 // ── Agent texts: prompts, skills, instructions (plane/texts.rs) ───────────────
