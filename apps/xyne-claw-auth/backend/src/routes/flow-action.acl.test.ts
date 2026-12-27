@@ -90,6 +90,7 @@ vi.doMock("../lib/mcp-connection-relay.js", () => ({
   agentOrgIdForSpacesApp: async () => undefined,
   DeviceSignatureRequiredError: class extends Error {},
   NoConnectionError: class extends Error {},
+  ConnectionChangedError: class extends Error {},
   runApprovedMcpWrite: m.runWrite,
 }));
 vi.doMock("../queue/scheduled-jobs-queue.js", () => m.stub({ enqueueDelayedJob: m.enqueue, enqueueCronJob: m.enqueue, cancelJob: m.cancel, cancelCronJob: m.cancel }));
