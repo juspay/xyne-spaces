@@ -16,8 +16,9 @@
  */
 
 import { Router, type Request, type RequestHandler, type Response } from "express";
-import { pausedFor } from "../lib/http.js";
-import { errMsg } from "../lib/errors.js";
+import { randomUUID } from "node:crypto";
+import { pausedFor, publicError } from "../lib/http.js";
+import { errKind, errMsg } from "../lib/errors.js";
 import type { Prisma } from "@prisma/client";
 import { bankIdForAgentOrg, buildRetainMission, DIGITAL_TWIN_BANK_ID, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
 import type { MemoryRecord, EntityGraphEdge } from "xyne-claw-shared";
@@ -646,8 +647,8 @@ memoryRouter.post("/banks/:agentSlug/retention-sweep", guard({ who: ["user"], pa
   } catch (err) {
     const message = errMsg(err);
     logger.error("[memory] POST retention-sweep failed", { err: message });
-    res.status(message.startsWith("Refusing") || message.includes("disabled") || message.includes("not opted in") ? 400 : 500)
-      .json({ success: false, error: message });
+    const refused = message.startsWith("Refusing") || message.startsWith("Live memory retention");
+    res.status(refused ? 400 : 500).json({ success: false, error: refused ? message : publicError(err, "Retention sweep failed") });
   }
 });
 
@@ -1404,7 +1405,6 @@ memoryRouter.post("/banks/:agentSlug/recall", requireUserAuth, guard({ who: ["us
       : rawResults.filter((m) => !someoneElses(req, m.tags));
     logger.info("[memory] recall result", {
       agentSlug,
-      queryPreview: query.slice(0, 60),
       rawCount: rawResults.length,
       resultCount: results.length,
     });
@@ -1810,7 +1810,7 @@ memoryRouter.post("/banks/:agentSlug/upload-md", requireUserAuth, guard({ who: [
     const now = new Date();
     const reviewDate = now.toISOString().slice(0, 10); // YYYY-MM-DD
     const transcript: SessionTranscript = {
-      sessionId: `upload-${now.getTime()}-${filename}`.slice(0, 200),
+      sessionId: `upload-${now.getTime()}-${randomUUID()}`,
       userId,
       agentSlug,
       orgId: agent.orgId,
@@ -1830,7 +1830,7 @@ memoryRouter.post("/banks/:agentSlug/upload-md", requireUserAuth, guard({ who: [
     const reviewIds = await curateApprovedTranscript(transcript, reviewDate);
 
     logger.info("[memory] /upload-md curated agent document", {
-      agentSlug, filename, candidatesCreated: reviewIds.length, by: userId,
+      agentSlug, candidatesCreated: reviewIds.length, by: userId,
     });
     res.json({ success: true, data: { filename, candidatesCreated: reviewIds.length } });
   } catch (err) {
@@ -2590,7 +2590,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
 
     const now = new Date();
     const reviewDate = now.toISOString().slice(0, 10); // YYYY-MM-DD
-    const sessionId = `${source}-${now.getTime()}-${filename}`.slice(0, 200);
+    const sessionId = `${source}-${now.getTime()}-${randomUUID()}`;
     const bankId = bankIdForAgentOrg(agentSlug, agent.orgId);
 
     // Respond immediately — the parse + map-reduce distill is slow and must not
@@ -2608,7 +2608,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
         if (process.env["MEMORY_SESSION_INGEST"] !== "0") {
           const parsed = await parseSessionFile({ sessionId, agentSlug, userId, filename, source, rawSession: content, bankId });
           if (!parsed) {
-            logger.warn("[memory] /upload-session parse produced no transcript", { agentSlug, filename, by: userId });
+            logger.warn("[memory] /upload-session parse produced no transcript", { agentSlug, by: userId });
             return;
           }
           await memory.ensureBank(bankId, {
@@ -2653,7 +2653,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
           }
           await memory.retain(bankId, items);
           logger.info("[memory] /upload-session transcript retained for extraction", {
-            agentSlug, filename, by: userId,
+            agentSlug, by: userId,
             transcriptChars: parsed.transcript.length,
             slices: items.length,
             format: parsed.meta.format,
@@ -2665,7 +2665,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
 
         const candidates = await distillSessionFile({ sessionId, agentSlug, userId, filename, source, rawSession: content, bankId });
         if (candidates.length === 0) {
-          logger.info("[memory] /upload-session produced no candidates", { agentSlug, filename, by: userId });
+          logger.info("[memory] /upload-session produced no candidates", { agentSlug, by: userId });
           return;
         }
         const transcript: SessionTranscript = {
@@ -2687,11 +2687,11 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
         };
         const reviewIds = await persistSubsystemReviews(transcript, candidates, reviewDate);
         logger.info(`[memory] /upload-session curated ${source} session`, {
-          agentSlug, filename, candidatesCreated: reviewIds.length, by: userId,
+          agentSlug, candidatesCreated: reviewIds.length, by: userId,
         });
       } catch (err) {
         logger.error("[memory] /upload-session background processing failed", {
-          agentSlug, filename, err: errMsg(err),
+          agentSlug, err: errKind(err),
         });
       }
     });

@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
 import { getRequesterId, getOrgId, requireRequester } from "../middleware/agent-acl.js";
-import { asyncHandler, ok, badRequest, unauthorized } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, publicError, unauthorized } from "../lib/http.js";
 import { createLogger } from "../logger.js";
 import { CONFIG } from "../config.js";
 import { TextInput, textSource } from "./texts.js";
@@ -292,7 +292,7 @@ router.post("/regenerate", guard({ who: ["user"], check: member }), async (req: 
     }
   } catch (err) {
     log.error("[daily-brief] regenerate", err);
-    send("error", { message: err instanceof Error ? err.message : "Regeneration failed" });
+    send("error", { message: publicError(err, "Regeneration failed") });
   } finally {
     if (keepalive) { clearInterval(keepalive); keepalive = null; }
     if (!res.writableEnded) res.end();

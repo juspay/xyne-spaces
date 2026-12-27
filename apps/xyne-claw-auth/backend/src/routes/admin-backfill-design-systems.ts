@@ -26,6 +26,7 @@ import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
+import { publicError } from "../lib/http.js";
 import { getOrgId, getRequesterId, isAgentAdmin } from "../middleware/agent-acl.js";
 import { writeAuditLog } from "../lib/audit.js";
 
@@ -159,12 +160,13 @@ router.post("/backfill-design-systems", guard({ who: ["user"], check: org.agentA
             designSystemId: created.id,
           });
         } catch (err) {
+          log.warn(`[backfill-design-systems] agent=${agent.id} failed: ${errMsg(err)}`);
           outcomes.push({
             agentId: agent.id,
             slug: agent.slug,
             orgId: agent.orgId,
             status: "error",
-            detail: errMsg(err),
+            detail: publicError(err),
           });
         }
       }
@@ -173,7 +175,7 @@ router.post("/backfill-design-systems", guard({ who: ["user"], check: org.agentA
     }
   } catch (err) {
     log.error(`[backfill-design-systems] aborted: ${errMsg(err)}`);
-    res.status(500).json({ success: false, error: errMsg(err), partial: summarize(outcomes) });
+    res.status(500).json({ success: false, error: publicError(err), partial: summarize(outcomes) });
     return;
   }
 

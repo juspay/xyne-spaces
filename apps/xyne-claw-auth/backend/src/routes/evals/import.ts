@@ -6,6 +6,7 @@ import { Router, type Request, type Response } from "express";
 import { evalRepository } from "../../repositories/index.js";
 import { getRequesterId, requireOrg } from "../../middleware/agent-acl.js";
 import { requestWorkspaceHint } from "../../lib/spaces-db.js";
+import { publicError } from "../../lib/http.js";
 import { requestSpacesAuth } from "../../lib/spaces-session.js";
 import { listSpacesChannels, type ImportKind } from "../../services/spacesEvalImport.js";
 import {
@@ -39,7 +40,7 @@ router.get("/spaces-channels", async (req: Request, res: Response) => {
     res.json({ success: true, channels, spacesAuth: true });
   } catch (err) {
     log.error("[evals] spaces-channels error:", err);
-    res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Failed to list channels" });
+    res.status(500).json({ success: false, error: publicError(err, "Failed to list channels") });
   }
 });
 
@@ -112,7 +113,7 @@ router.post("/folders/:id/import-from-spaces", async (req: Request<{ id: string 
     res.json({ success: true, jobId });
   } catch (err) {
     log.error("[evals] enqueue import error:", err);
-    res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Failed to start import" });
+    res.status(500).json({ success: false, error: publicError(err, "Failed to start import") });
   }
 });
 
@@ -169,7 +170,7 @@ router.post("/import-from-channel", async (req: Request, res: Response) => {
     res.json({ success: true, jobId, folderId: folder.id, folderName: folder.name });
   } catch (err) {
     log.error("[evals] import-from-channel error:", err);
-    res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Failed to start import" });
+    res.status(500).json({ success: false, error: publicError(err, "Failed to start import") });
   }
 });
 

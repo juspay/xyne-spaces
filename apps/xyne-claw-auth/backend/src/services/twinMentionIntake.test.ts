@@ -197,13 +197,13 @@ describe("twinGateAllowsDispatch", () => {
     });
   });
 
-  it("returns false, logs the ignore reason and records the silence when the gate says ignore", async () => {
+  it("returns false, logs the ignore without its reason and records the silence when the gate says ignore", async () => {
     const decision = { respond: false, confidence: 0.9, reason: "FYI broadcast", source: "llm" };
     mocks.shouldTwinRespond.mockResolvedValue(decision);
 
     await expect(twinGateAllowsDispatch("u1", PAYLOAD, log)).resolves.toBe(false);
 
-    expect(info).toHaveBeenCalledWith("Twin: staying silent for u1 — gate ignore (conf 0.90): FYI broadcast");
+    expect(info).toHaveBeenCalledWith("Twin: staying silent for u1 — gate ignore (conf 0.90)");
     expect(mocks.recordTwinSilence).toHaveBeenCalledWith(
       "u1",
       {

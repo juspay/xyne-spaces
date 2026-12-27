@@ -59,16 +59,12 @@ export async function judgeGoalViaClaw(req: GoalJudgeRequest, usage: UsageScope 
       signal: AbortSignal.timeout(JUDGE_TIMEOUT_MS),
     });
     if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      logger.warn("[goal-judge-client] non-OK from claw", {
-        status: res.status,
-        body: body.slice(0, 200),
-      });
+      logger.warn("[goal-judge-client] non-OK from claw", { status: res.status });
       return { done: false, reason: "judge_unavailable" };
     }
     const data = (await res.json()) as { success?: boolean; done?: boolean; reason?: string };
     if (!data.success || typeof data.done !== "boolean" || typeof data.reason !== "string") {
-      logger.warn("[goal-judge-client] malformed response", { data });
+      logger.warn("[goal-judge-client] malformed response", { fields: Object.keys(data) });
       return { done: false, reason: "judge_unavailable" };
     }
     return { done: data.done, reason: data.reason };

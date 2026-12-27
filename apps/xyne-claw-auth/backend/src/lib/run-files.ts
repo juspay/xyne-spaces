@@ -72,7 +72,7 @@ async function resolve(attachments: AttachmentInput[], log: (m: string) => void)
     const storage = a.gcsRef ? await import("../services/storageService.js") : undefined;
     const buf = a.gcsRef && storage ? await storage.gcsService.getFileBuffer(a.gcsRef).catch(() => null) : null;
     if (!buf) {
-      log(`attachment ${a.fileName} could not be fetched; dropped`);
+      log(`attachment ${attachments.indexOf(a)} could not be fetched; dropped`);
       continue;
     }
     out.push({ ...a, data: buf.toString("base64") });

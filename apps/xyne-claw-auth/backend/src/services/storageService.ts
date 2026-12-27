@@ -2,13 +2,17 @@ import { PassThrough, type Readable } from "node:stream";
 import { createStorageService, setStorageLogger, type StorageService } from "@xyne/storage";
 import { CONFIG } from "../config.js";
 
+import { errKind } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
 const log = createLogger("gcsService");
 
+// The library's lines go on without the object's path, which follows the first colon.
+const line = (msg: string): string => msg.split(":")[0]!;
+const rest = (meta: unknown[]): unknown[] => meta.map((m) => (m instanceof Error ? errKind(m) : m));
 setStorageLogger({
-  info: (msg, ...meta) => log.info(msg, ...meta),
-  warn: (msg, ...meta) => log.warn(msg, ...meta),
-  error: (msg, ...meta) => log.error(msg, ...meta),
+  info: (msg, ...meta) => log.info(line(msg), ...rest(meta)),
+  warn: (msg, ...meta) => log.warn(line(msg), ...rest(meta)),
+  error: (msg, ...meta) => log.error(line(msg), ...rest(meta)),
 });
 
 function buildService(): StorageService {

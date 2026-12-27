@@ -5,6 +5,7 @@ import { listSpacesBoards, listSpacesProjects } from "xyne-claw-shared/mcp/space
 import { spacesAppFetchGet } from "../surfaces/spaces/client.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { prisma } from "../db.js";
+import { publicError } from "../lib/http.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
 import { guard } from "../acl/guard.js";
@@ -134,7 +135,7 @@ router.get("/channels", guard({ who: ["user"], query: { agentSlug: invoke } }), 
       log.error("[spaces/channels] list error:", err);
       res.status(500).json({
         success: false,
-        error: err instanceof Error ? err.message : "Failed to list channels",
+        error: publicError(err, "Failed to list channels"),
       });
     }
     return;
@@ -203,7 +204,7 @@ router.get("/channels", guard({ who: ["user"], query: { agentSlug: invoke } }), 
     log.error("[spaces/channels] app-token list error:", err);
     res.status(500).json({
       success: false,
-      error: err instanceof Error ? err.message : "Failed to list channels",
+      error: publicError(err, "Failed to list channels"),
     });
   }
 });
@@ -248,7 +249,7 @@ router.get("/projects", guard({ who: ["user"] }), async (req: Request, res: Resp
     log.error("[spaces/projects] list error:", err);
     res.status(500).json({
       success: false,
-      error: err instanceof Error ? err.message : "Failed to list projects",
+      error: publicError(err, "Failed to list projects"),
     });
   }
 });
@@ -296,7 +297,7 @@ router.get("/boards", guard({ who: ["user"] }), async (req: Request, res: Respon
     log.error("[spaces/boards] list error:", err);
     res.status(500).json({
       success: false,
-      error: err instanceof Error ? err.message : "Failed to list boards",
+      error: publicError(err, "Failed to list boards"),
     });
   }
 });

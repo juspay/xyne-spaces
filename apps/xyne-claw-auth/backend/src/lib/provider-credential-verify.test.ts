@@ -1,3 +1,4 @@
+import { publicError } from "./http.js";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // The data plane makes the request with the stored key (credentials/call); claw-auth only reads the reply.
@@ -23,7 +24,7 @@ vi.mock("./llm-endpoints.js", () => ({
   isLlmEndpointApproved: vi.fn(async () => endpointApproved.value),
 }));
 
-const { modelServedBy, modelsFrom, providerNeedsKey, verifyStoredCredential } = await import("./provider-credential-verify.js");
+const { listStoredModels, modelServedBy, modelsFrom, providerNeedsKey, verifyStoredCredential } = await import("./provider-credential-verify.js");
 
 const base = {
   actor: { orgId: "org-a", userId: "user-1" },
@@ -99,5 +100,14 @@ describe("modelServedBy", () => {
   it("stays out of the way when no model is pinned or none could be listed", () => {
     expect(modelServedBy(models, null)).toBe(true);
     expect(modelServedBy([], "anything")).toBe(true);
+  });
+});
+
+describe("listStoredModels", () => {
+  it("throws the provider's refusal as text a route may answer with", async () => {
+    dataPlane.reply = { ok: false, status: 401 };
+    const row = { vaultScope: base.credential, baseUrl: null, authType: null };
+    const err = await listStoredModels(base.actor, "claude", row).catch((e: unknown) => e);
+    expect(publicError(err)).toBe("Anthropic rejected this key (401).");
   });
 });

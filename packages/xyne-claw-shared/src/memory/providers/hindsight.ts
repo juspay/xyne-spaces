@@ -355,7 +355,7 @@ export class HindsightProvider implements MemoryProvider {
     });
     if (!res.ok) {
       const txt = await res.text().catch(() => "");
-      throw new Error(`Hindsight retain ${res.status}: ${txt.slice(0, 200)}`);
+      throw Object.assign(new Error(`Hindsight retain ${res.status}: ${txt.slice(0, 200)}`), { code: res.status });
     }
 
     const data = (await res.json()) as HindsightRetainResponse;

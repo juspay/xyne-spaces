@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { evalRepository, agentRepository } from "../../repositories/index.js";
+import { publicError } from "../../lib/http.js";
 import { getOrgId, getRequesterId } from "../../middleware/agent-acl.js";
 import { enqueueEvalGeneration, getEvalGenerationStatus, cancelEvalGeneration } from "../../queue/eval-generation-queue.js";
 
@@ -223,7 +224,7 @@ router.post("/generations/background", async (req: Request, res: Response) => {
     res.json({ success: true, comparisonId, runs });
   } catch (err) {
     log.error("[evals] background run enqueue error:", err);
-    res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Failed to start run" });
+    res.status(500).json({ success: false, error: publicError(err, "Failed to start run") });
   }
 });
 

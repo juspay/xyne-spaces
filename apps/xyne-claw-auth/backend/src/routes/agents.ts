@@ -68,7 +68,7 @@ import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { CLAW_SESSION_HEADER, clawSessionToken } from "../lib/spaces-session.js";
 import { ORG_SCOPED_SLUGS } from "../lib/org-scoped-slugs.js";
 import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-scope.js";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError, usageHeaders, errorMiddleware, refusalStatus } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError, usageHeaders, errorMiddleware, publicError, refusalStatus } from "../lib/http.js";
 import { withRetry } from "../retry.js";
 import { agentRunDetail, agentRunHealth, closeLostRuns } from "../lib/agent-run-health.js";
 import { guard, type Check } from "../acl/guard.js";
@@ -2010,10 +2010,9 @@ function describeCloneError(err: unknown): string {
     if (err.code === "P2021") {
       return `Database schema out of date — missing table "${meta.table ?? "?"}". Run pending migrations (prisma migrate deploy).`;
     }
-    // Last line of a Prisma error is usually the human-readable cause.
-    return `Database error ${err.code}: ${err.message.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? err.message}`;
+    return `Database error ${err.code}`;
   }
-  return err instanceof Error ? err.message : "Internal server error";
+  return publicError(err);
 }
 
 /**
@@ -3116,7 +3115,7 @@ router.post("/:slug/user-config/:userId/claude-models", guard({ who: ["user"], p
     res.json({ success: true, data: models });
   } catch (err) {
     log.error("[agents] claude-models error:", err);
-    res.status(400).json({ success: false, error: err instanceof Error ? err.message : "Failed to fetch Claude models" });
+    res.status(400).json({ success: false, error: err instanceof LlmEndpointNotApprovedError ? err.message : publicError(err, "Failed to fetch Claude models") });
   }
 });
 
@@ -3919,7 +3918,7 @@ router.get(
       res.json({ success: true, data: models });
     } catch (err) {
       log.error("[agents] codex/models error:", err);
-      res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Failed to fetch models" });
+      res.status(500).json({ success: false, error: publicError(err, "Failed to fetch models") });
     }
   },
 );
@@ -3955,7 +3954,7 @@ router.post(
       res.json({ success: true, data: models });
     } catch (err) {
       log.error("[agents] litellm/models error:", err);
-      res.status(502).json({ success: false, error: err instanceof Error ? err.message : "Failed to fetch models" });
+      res.status(502).json({ success: false, error: publicError(err, "Failed to fetch models") });
     }
   },
 );

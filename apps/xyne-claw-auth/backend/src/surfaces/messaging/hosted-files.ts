@@ -15,7 +15,7 @@
 import { randomBytes } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { CONFIG } from "../../config.js";
-import { errMsg } from "../../lib/errors.js";
+import { errKind } from "../../lib/errors.js";
 import { createLogger } from "../../logger.js";
 import { redisService } from "../../redis.js";
 import { gcsService } from "../../services/storageService.js";
@@ -114,7 +114,7 @@ hostedFilesRouter.get("/files/:token", async (req: Request, res: Response) => {
       .set("Content-Security-Policy", "sandbox allow-scripts allow-popups")
       .send(data);
   } catch (err) {
-    log.warn(`[hosted-files] read failed path=${file.path}: ${errMsg(err)}`);
+    log.warn(`[hosted-files] read failed: ${errKind(err)}`);
     res.status(404).type("text/plain").send("This file is no longer available.");
   }
 });

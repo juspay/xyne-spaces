@@ -105,7 +105,7 @@ export function guard(spec: GuardSpec): RequestHandler {
   const middleware = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     // `why` is only logged: the caller isn't told which id was refused.
     const refuse = (status: 400 | 403 | 404, error: string, why?: string): void => {
-      if (why) log.info(`[acl] refused ${req.method} ${req.originalUrl ?? req.url}: ${why}`);
+      if (why) log.info(`[acl] refused ${req.method} ${(req.originalUrl ?? req.url).split("?")[0]}: ${why}`);
       res.status(status).json({ success: false, error });
     };
     try {

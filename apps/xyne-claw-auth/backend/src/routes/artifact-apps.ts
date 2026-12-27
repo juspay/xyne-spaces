@@ -36,6 +36,7 @@ import { ICON_META } from "@xyne/icons/meta";
 import { createLogger } from "../logger.js";
 import { formatDayIST } from "../lib/ist-time.js";
 import { summarizeError } from "xyne-claw-shared/mcp/error-summary";
+import { errKind } from "../lib/errors.js";
 
 const log = createLogger("artifact-apps");
 export const artifactAppsRouter: Router = Router();
@@ -143,7 +144,7 @@ async function readAttachmentPayload(
   try {
     raw = await gcsService.getFileBuffer(att.url);
   } catch (err) {
-    log.error(`failed reading attachment bytes attachmentId=${attachmentId}: ${String(err)}`);
+    log.error(`failed reading attachment bytes attachmentId=${attachmentId}: ${errKind(err)}`);
     return { ok: false, status: 502, error: "Could not read the artifact payload" };
   }
 

@@ -8,6 +8,7 @@ import { Router, type Request, type Response } from "express";
 import QRCode from "qrcode";
 import { CONFIG } from "../../../config.js";
 import { errMsg } from "../../../lib/errors.js";
+import { publicError, refusalStatus } from "../../../lib/http.js";
 import { createLogger } from "../../../logger.js";
 import { prisma } from "../../../db.js";
 import { accountManager, getLoginArtifact } from "../account-manager.js";
@@ -251,7 +252,7 @@ router.post("/accounts/:id/question-form", async (req: Request, res: Response) =
     formId = await plugin.publishForm(handle, wabaId);
   } catch (err) {
     log.warn(`[channels] question form publish failed account=${account.id}: ${errMsg(err)}`);
-    res.status(502).json({ success: false, error: errMsg(err) });
+    res.status(refusalStatus(err) ?? 502).json({ success: false, error: publicError(err, "Could not publish the question form") });
     return;
   }
   const residue = validateChannelResidue(plugin, mergeResidue(account.channelConfig, { questionFormId: formId }));
