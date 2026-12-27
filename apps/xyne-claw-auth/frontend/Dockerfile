@@ -17,7 +17,7 @@ RUN npm run build
 
 # The files nginx needs, gathered for the final image: the binary, the libraries it links, its
 # configuration and the CA list. The nginx.conf's pid file moves to /tmp, which the non-root user
-# can write.
+# can write. The base's package list and os-release come along, so an image scan can name the versions.
 FROM public.ecr.aws/docker/library/nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce AS nginx
 RUN mkdir -p /out/usr/sbin /out/etc/nginx/conf.d /out/etc/ssl /out/var/log /out/var/cache/nginx /out/run /out/tmp \
     && cp /usr/sbin/nginx /out/usr/sbin/nginx \
@@ -31,6 +31,9 @@ RUN mkdir -p /out/usr/sbin /out/etc/nginx/conf.d /out/etc/ssl /out/var/log /out/
     && grep -E '^(root|nginx):' /etc/passwd > /out/etc/passwd \
     && grep -E '^(root|nginx):' /etc/group > /out/etc/group \
     && cp -a /var/log/nginx /out/var/log/nginx \
+    && mkdir -p /out/lib/apk/db \
+    && cp /lib/apk/db/installed /out/lib/apk/db/installed \
+    && cp -L /etc/os-release /out/etc/os-release \
     && chown nginx:nginx /out/var/cache/nginx \
     && chmod 1777 /out/tmp
 COPY apps/xyne-claw-auth/frontend/nginx.default.conf /out/etc/nginx/conf.d/default.conf

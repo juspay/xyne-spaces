@@ -1,4 +1,5 @@
-# Pinned by digest; bump the tag and the digest together.
+# Pinned by digest; bump the tag and the digest together. This Node only builds: the service runs on
+# the Node of the distroless image below (22.24.0 at its digest), which is bumped by itself.
 FROM node:22.23.4-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d AS base
 WORKDIR /app
 
@@ -53,6 +54,9 @@ COPY apps/xyne-claw/skills        apps/xyne-claw/skills
 COPY apps/xyne-claw/design-skills apps/xyne-claw/design-skills
 COPY apps/xyne-claw/brand-skills  apps/xyne-claw/brand-skills
 COPY apps/xyne-claw/understanding-skills apps/xyne-claw/understanding-skills
+COPY apps/xyne-claw/review-skills apps/xyne-claw/review-skills
+COPY apps/xyne-claw/learn-skills  apps/xyne-claw/learn-skills
+COPY apps/xyne-claw/spec-skills   apps/xyne-claw/spec-skills
 COPY apps/xyne-claw/scripts       apps/xyne-claw/scripts
 # @xyne/storage, @xyne/redis-iam and @xyne/icons ship built output (dist/); --ignore-scripts
 # skipped their prepare hooks, so build them explicitly before the typecheck.

@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.4
+# syntax=docker/dockerfile:1.4@sha256:9ba7531bd80fb0a858632727cf7a112fbfd19b17e94c4e84ced81e24ef1a0dbc
 # Pinned by digest; bump the tag and the digest together.
 FROM node:22.24.0-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 
@@ -52,11 +52,12 @@ WORKDIR /home/${user}
 
 RUN curl -fL https://releases.nixos.org/nix/nix-${NIX_VERSION}/install -o /tmp/nix.install.sh \
  && echo "${NIX_INSTALL_SHA256}  /tmp/nix.install.sh" | sha256sum -c - \
- && bash /tmp/nix.install.sh --no-daemon \
+ && bash /tmp/nix.install.sh --no-daemon --no-channel-add \
  && rm /tmp/nix.install.sh
 
 ENV NIX_LINK=/home/${user}/.nix-profile
-ENV NIX_PATH=nixpkgs=/home/${user}/.nix-defexpr/channels/nixpkgs
+# <nixpkgs> is the pinned revision below, kept in the store; no channel.
+ENV NIX_PATH=nixpkgs=/home/${user}/.nixpkgs
 ENV PATH=/home/${user}/.nix-profile/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 RUN mkdir -p /home/${user}/.config/nix && cat > /home/${user}/.config/nix/nix.conf <<EOF
@@ -71,7 +72,9 @@ fallback = true
 EOF
 
 RUN . /home/${user}/.nix-profile/etc/profile.d/nix.sh \
- && nix profile install --impure "github:NixOS/nixpkgs/${NIXPKGS_REV}?narHash=${NIXPKGS_NAR_HASH}#just"
+ && nix profile install --impure "github:NixOS/nixpkgs/${NIXPKGS_REV}?narHash=${NIXPKGS_NAR_HASH}#just" \
+ && nix-store --add-root /home/${user}/.nixpkgs --realise \
+      "$(nix eval --raw --impure --expr "(builtins.getFlake \"github:NixOS/nixpkgs/${NIXPKGS_REV}?narHash=${NIXPKGS_NAR_HASH}\").outPath")"
 
 USER root
 RUN mkdir -p /home/${user}/workspace \
@@ -133,7 +136,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh
 RUN cat > /home/${user}/.bashrc <<'EOF'
 export PATH="/home/nixuser/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
 export NIX_LINK=/home/nixuser/.nix-profile
-export NIX_PATH=nixpkgs=/home/nixuser/.nix-defexpr/channels/nixpkgs
+export NIX_PATH=nixpkgs=/home/nixuser/.nixpkgs
 export NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 [ -f "$HOME/.nix-profile/etc/profile.d/nix.sh" ] && . "$HOME/.nix-profile/etc/profile.d/nix.sh"
 EOF

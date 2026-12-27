@@ -14,9 +14,9 @@ const PREVIEW_POLICY = [
   "form-action 'none'",
 ].join("; ");
 
-/** `html` with PREVIEW_POLICY ahead of everything in it. */
+/** `html` with PREVIEW_POLICY, and no referrer for what it loads, ahead of everything in it. */
 const withPolicy = (html: string): string =>
-  `<!doctype html><meta http-equiv="Content-Security-Policy" content="${PREVIEW_POLICY}">${html}`;
+  `<!doctype html><meta http-equiv="Content-Security-Policy" content="${PREVIEW_POLICY}"><meta name="referrer" content="no-referrer">${html}`;
 
 /**
  * The page that shows a previewed file, in a frame (public/preview.html). It is served sandboxed and
