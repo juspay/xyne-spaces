@@ -293,6 +293,7 @@ describe("agent texts", () => {
     expect(await payload(await textSignature({ org: undefined, kind: "skill-body", slot: "skills/s1/body", box: box.sealed, activate: false }))).not.toHaveProperty("base");
     const files = [{ relativePath: "a.md", textId: "t_a", skillId: "s1" }, { relativePath: "b.md", textId: "t_b", skillId: "s1" }, { relativePath: "c.md", skillId: "s1" }];
     expect(await removedFileTexts("s1", files, [{ relativePath: "./a.md" }])).toEqual([{ id: "t_b", kind: "skill-file", slot: `skills/s1/files/${(await sha256Hex("b.md")).slice(0, 32)}` }]);
+    expect(await removedFileTexts("s1", [{ relativePath: "./a.md", textId: "t_a", skillId: "s1" }], [{ relativePath: "a.md" }])).toEqual([]);
     for (const other of ["s2", undefined]) await expect(removedFileTexts("s1", [...files, { relativePath: "a.md", textId: "t_x", skillId: other }], [])).rejects.toThrow(/another skill/);
   });
 

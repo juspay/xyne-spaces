@@ -1298,7 +1298,7 @@ export async function removedFileTexts(
   for (const { relativePath, textId, skillId: of } of current) {
     if (!textId) continue;
     if (of !== skillId) throw new Error("Claw answered for another skill's files. Reload the page and try again.");
-    if (!kept.has(relativePath)) out.push({ id: textId, kind: "skill-file", slot: await textSlot.skillFile(skillId, relativePath) });
+    if (!kept.has(storedPath(relativePath))) out.push({ id: textId, kind: "skill-file", slot: await textSlot.skillFile(skillId, relativePath) });
   }
   return out;
 }
