@@ -44,9 +44,13 @@
  */
 import { readFile, stat, readdir } from "node:fs/promises";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
-import { prisma } from "../src/db.js";
+import { PrismaClient } from "@prisma/client";
+import { agentPrincipal } from "../src/acl/identity.js";
+import { runAs } from "../src/acl/principal.js";
 import { skillRepository } from "../src/repositories/skillRepository.js";
-import { TEXT_AGENT } from "../src/lib/data-plane.js";
+import { TEXT_AGENT, isPersonsText } from "../src/lib/data-plane.js";
+
+const prisma = new PrismaClient();
 
 const SKILL_SLUG = process.env["SKILL_SLUG"] ?? "cam-templates";
 const SKILL_NAME = process.env["SKILL_NAME"] ?? "CAM templates";
@@ -115,6 +119,18 @@ async function walkFiles(rootDir: string): Promise<string[]> {
   }
   await visit(rootDir);
   return out;
+}
+
+/** Runs `write`; a text a person saved stays as it is, with a note (as prisma/seed.ts). */
+async function keepingPersons(what: string, write: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await write();
+    return true;
+  } catch (err) {
+    if (!isPersonsText(err)) throw err;
+    console.warn(`[seed-cam-templates] kept ${what}: a person saved it`);
+    return false;
+  }
 }
 
 async function main(): Promise<void> {
@@ -204,7 +220,8 @@ async function main(): Promise<void> {
   }
 
   // 1. Upsert the Skill row (content remains the static SKILL_CONTENT).
-  const skill = await skillRepository.upsertBySlug(
+  const inOrg = <T>(fn: () => Promise<T>): Promise<T> => runAs(agentPrincipal(orgId, agentSlug, "seed"), fn);
+  const skill = await inOrg(() => skillRepository.upsertBySlug(
     SKILL_SLUG,
     orgId,
     {
@@ -218,16 +235,16 @@ async function main(): Promise<void> {
       name: SKILL_NAME,
       description: "AcroForm PDF templates the credit-appraisal-agent fills.",
     },
-  );
+  ));
   // The body and files are stored texts (G4), put with reason seed.
   const actor = { orgId, userId: TEXT_AGENT };
-  await skillRepository.putBody(actor, skill, { plain: SKILL_CONTENT, reason: "seed" });
+  await keepingPersons("the skill's text", () => inOrg(() => skillRepository.putBody(actor, skill, { plain: SKILL_CONTENT, reason: "seed" })));
   console.log(`[seed-cam-templates] Skill upserted: ${skill.slug} (id=${skill.id})`);
 
   // 2. Replace the SkillFile bundle. The skillRepository.replaceFiles call
   //    deletes existing rows and inserts the new ones atomically — safe to
   //    re-run.
-  await skillRepository.replaceFiles(
+  const wrote = await keepingPersons("the skill's files", () => inOrg(() => skillRepository.replaceFiles(
     actor,
     skill,
     bundle.map((b) => ({
@@ -235,9 +252,9 @@ async function main(): Promise<void> {
       content: { plain: b.content, reason: "seed" as const },
       contentType: b.contentType,
     })),
-  );
-  console.log(`[seed-cam-templates] Wrote ${bundle.length} SkillFile row(s) (${totalBytes.toLocaleString()} bytes total):`);
-  for (const b of bundle) {
+  )));
+  if (wrote) console.log(`[seed-cam-templates] Wrote ${bundle.length} SkillFile row(s) (${totalBytes.toLocaleString()} bytes total):`);
+  for (const b of wrote ? bundle : []) {
     console.log(
       `  - ${b.relativePath.padEnd(40)} ${b.sizeBytes.toString().padStart(10)} bytes  ${b.contentType.padEnd(50)} (${b.encoding})`,
     );
