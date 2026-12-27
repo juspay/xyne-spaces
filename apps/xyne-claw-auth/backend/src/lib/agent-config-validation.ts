@@ -9,6 +9,7 @@
  * which mirrors the clamps). An outputFormat's schema becomes the input schema of the runtime's
  * `submit-result` tool.
  */
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
 
 // The first Claw web keeps single values as strings.
@@ -27,6 +28,8 @@ const CHECKED = z.unknown();
 const CHAIN = z.strictObject({ onFailure: z.strictObject({ triggerAgent: NAME.nullish(), escalate: FLAG.optional() }).optional() });
 
 const SETTINGS = z.strictObject({
+  /** The state of the config (lib/agent-config.ts). */
+  revision: NAME,
   // Tools
   tools: z.strictObject({ subagents: NAMES, direct: NAMES, custom: NAMES, callableAgents: NAMES, gateway: NAMES, openPalette: NAME }).partial(),
   toolPermissions: z.record(NAME, z.enum(["allow", "ask", "deny"])),
@@ -88,6 +91,9 @@ const SETTINGS = z.strictObject({
   RESEARCH_AGENT_PRODUCT_ID: NAME,
   RESEARCH_AGENT_REPOSITORY_ID: NAME,
 }).partial();
+
+/** `config` as a changed one: with a new revision. */
+export const withRevision = <T extends object>(config: T): T & { revision: string } => ({ ...config, revision: randomBytes(12).toString("hex") });
 
 /** The settings an agent's config can hold. */
 export const AGENT_CONFIG_SETTINGS: readonly string[] = Object.keys(SETTINGS.shape);

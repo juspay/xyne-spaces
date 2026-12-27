@@ -68,7 +68,7 @@ describe("approving a draft", () => {
     m.request["proposedContent"] = JSON.stringify({ name: "Digest", slug: "digest", systemPrompt: DRAFT, tools: [], planModePrompt: PROMPT, config: { planModePrompt: PROMPT } });
     expect(await resolveAgentDraft("req-1", "user-1", "approve")).toMatchObject({ ok: true, status: "approved" });
     const { config } = m.created.mock.calls[0]![0] as { config: Record<string, unknown> };
-    expect(Object.keys(config)).toEqual(["tools"]);
+    expect(Object.keys(config)).toEqual(["tools", "revision"]);
     expect(JSON.stringify(config)).not.toContain("⟦text:");
   });
 

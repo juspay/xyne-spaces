@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { currentPasskeyAccount } from "./identity";
-import { askClaw, checkCitations, checkedAnswers, LiveDeltaChunks, openRows, openStoredTexts, openTwinTexts, TransitAnswer, TransitReader, transitHeaders, type RunTextRow } from "./transit";
+import { askClaw, checkCitations, checkedAnswers, LiveDeltaChunks, openRows, openStoredTexts, openTexts, openTwinTexts, TransitAnswer, TransitReader, transitHeaders, type RunTextRow } from "./transit";
 import {
   connectionSignatureHeaders,
   credentialSignature,
@@ -17,11 +17,11 @@ import {
   shareSignature,
   textSignature,
   textActivateSignature,
-  textDeleteSignature,
+  signedTextDelete,
+  intakeFor,
   removedFileTexts,
   clawOrg,
   forgetClawOrg,
-  aimAtRow,
   withSealedTexts,
   type NewTextRow,
   type TextIntake,
@@ -942,10 +942,10 @@ export async function revokeDelegationRequest(slug: string, grantId: string): Pr
 /** A save's `config` with its texts sealed (sealAgentConfig), against what the agent holds now. */
 async function sealedConfig(slug: string, config: Record<string, unknown>) {
   const { data: agent } = await request<{ success: boolean; data: Agent }>(`${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}`);
-  return sealAgentConfig(config, agent.config, {
-    open: openStoredTexts,
-    seal: (key, text) => sealedText("agent-setting", { agentSlug: slug, settingKey: key }, text),
-    signDelete: (ids) => signForOrg((org) => textDeleteSignature(org, ids)),
+  return sealAgentConfig(slug, config, agent.config, {
+    open: (ids) => openTexts(`${AUTH_API_URL}/api/v1`, {}, ids).catch(() => new Map<string, string>()),
+    seal: (key, text, slot) => sealedText("agent-setting", { agentSlug: slug, settingKey: key }, text, undefined, slot),
+    signDelete: (texts) => signForOrg((org) => signedTextDelete(org, texts)),
   });
 }
 
@@ -970,14 +970,11 @@ export async function regenerateRoutingCard(slug: string): Promise<void> {
 }
 
 export async function updateAgentDesignSystem(
-  slug: string,
+  { slug, config: loaded }: Pick<Agent, "slug" | "config">,
   designSystem: string | null,
 ): Promise<Agent> {
-  const { data: agent } = await request<{ success: boolean; data: Agent }>(`${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}`);
-  const marker = parseTextMarker(agent.config?.["designSystem"]);
-  const body = designSystem
-    ? await withSealed({ designSystem }, { designSystem: ["agent-setting", { agentSlug: slug, settingKey: "designSystem" }] })
-    : { designSystem: null, ...(marker ? { textDeleteSignature: await signForOrg((org) => textDeleteSignature(org, [marker.id])) } : {}) };
+  const { config, textDelete } = await sealedConfig(slug, { ...loaded, designSystem });
+  const body = { designSystem: config["designSystem"], textDelete };
   const data = await request<{ success: boolean; data: Agent }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/design-system`,
     { method: "PATCH", body: JSON.stringify(body) },
@@ -3349,7 +3346,7 @@ const devices = deviceClient(`${AUTH_API_URL}/api/v1/devices`, spacesVouch(BACKE
  * Sign with this browser's device; when it isn't approved, approve it with the passkey first (call
  * from the click that asked for the action: the prompt needs it), then sign again.
  */
-async function signApproved(sign: () => Promise<string>, userId = ""): Promise<string> {
+async function signApproved<T>(sign: () => Promise<T>, userId = ""): Promise<T> {
   try {
     return await sign();
   } catch (err) {
@@ -3360,7 +3357,7 @@ async function signApproved(sign: () => Promise<string>, userId = ""): Promise<s
 }
 
 /** signApproved with the org this session acts in, asked for afresh. */
-function signForOrg(sign: (org: string | undefined) => Promise<string>): Promise<string> {
+function signForOrg<T>(sign: (org: string | undefined) => Promise<T>): Promise<T> {
   forgetClawOrg();
   return signApproved(async () => sign(await clawOrg(`${AUTH_API_URL}/api/v1`)));
 }
@@ -3372,12 +3369,12 @@ export type SealedText = { box: { keyId: string; epk: string; sealed: string }; 
  * `text` sealed here for stored text `kind` of the row `target` names (POST /texts/intake gives the
  * intake key, the slot and the version it edits) and signed by this device: claw-auth never sees it.
  */
-async function sealedText(kind: string, target: Record<string, unknown>, text: string, newRow?: NewTextRow): Promise<SealedText> {
+async function sealedText(kind: string, target: Record<string, unknown>, text: string, newRow?: NewTextRow, slot?: string): Promise<SealedText> {
   const { data: named } = await request<{ success: boolean; data: TextIntake }>(`${AUTH_API_URL}/api/v1/texts/intake`, {
     method: "POST",
     body: JSON.stringify({ kind, for: target, ...(newRow ? { create: true } : {}) }),
   });
-  const intake = newRow ? aimAtRow(named, newRow) : named;
+  const intake = intakeFor(named, kind, slot, newRow);
   const box = await sealText(intake, text);
   const deviceSignature = await signApproved(() => textSignature({ org: intake.org, kind: intake.kind, slot: intake.slot, box: box.sealed, base: intake.base, activate: true }));
   return { box, deviceSignature, ...(intake.base ? { base: intake.base } : {}) };
@@ -4374,6 +4371,7 @@ export interface SkillFileMeta {
   relativePath: string;
   /** Its stored text, which a signature names when an upload removes the file. */
   textId?: string;
+  skillId?: string;
   contentType: string | null;
   sizeBytes: number;
   createdAt?: string;
@@ -4405,11 +4403,11 @@ export async function replaceSkillFiles(
   const sealed = await Promise.all(
     files.map((f) => withSealed(f, { content: ["skill-file", { skillFile: { skillSlug: slug, relativePath: f.relativePath } }] })),
   );
-  const removed = removedFileTexts(await listSkillFiles(slug), files);
-  const deleteSignature = removed.length ? await signForOrg((org) => textDeleteSignature(org, removed)) : undefined;
+  const removed = await removedFileTexts(await listSkillFiles(slug), files);
+  const textDelete = removed.length ? await signForOrg((org) => signedTextDelete(org, removed)) : undefined;
   const data = await request<{ success: boolean; data: SkillFileMeta[] }>(
     `${AUTH_API_URL}/api/v1/skills/${encodeURIComponent(slug)}/files`,
-    { method: "PUT", body: JSON.stringify({ files: sealed, deleteSignature }) },
+    { method: "PUT", body: JSON.stringify({ files: sealed, textDelete }) },
   );
   return data.data;
 }

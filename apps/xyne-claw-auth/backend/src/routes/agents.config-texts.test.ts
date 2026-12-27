@@ -18,8 +18,11 @@ const m = vi.hoisted(() => {
   return {
     stub,
     agent: {} as Record<string, unknown> & { config: Record<string, unknown> },
+    skills: vi.fn(),
     service: undefined as string | undefined,
     save: vi.fn(),
+    /** Runs between the check at the start of a save and its write. */
+    meanwhile: undefined as (() => void) | undefined,
     storeText: vi.fn(),
     deleteTexts: vi.fn(async (..._args: unknown[]) => 1),
   };
@@ -34,6 +37,9 @@ vi.mock("../repositories/index.js", () => m.stub({
   agentRepository: {
     findBySlug: vi.fn(async (slug: string) => (slug === m.agent["slug"] ? m.agent : null)),
     findById: vi.fn(async () => m.agent),
+    findByIdWithSkills: vi.fn(async () => m.agent),
+    deleteAllSkills: m.skills,
+    replaceCollections: m.skills,
     create: vi.fn(async (data: Record<string, unknown>) => write({ id: "agent-new", orgId: "org-1", ...data })),
     update: vi.fn(async (_slug: string, _org: string, data: Record<string, unknown>) => write(data)),
     createAndActivatePromptVersion: vi.fn(async () => undefined),
@@ -42,7 +48,19 @@ vi.mock("../repositories/index.js", () => m.stub({
 }));
 vi.mock("../db.js", () => ({
   prisma: {
-    agent: { updateMany: vi.fn(async ({ data }: { data: Record<string, unknown> }) => (await write(data), { count: 1 })), delete: vi.fn(async () => undefined) },
+    agent: {
+      findUnique: vi.fn(async () => {
+        const edit = m.meanwhile;
+        m.meanwhile = undefined;
+        edit?.();
+        return m.agent;
+      }),
+      // As Postgres does it: nothing is written when the row changed since it was read.
+      updateMany: vi.fn(async ({ where, data }: { where: { updatedAt?: unknown }; data: Record<string, unknown> }) => {
+        if (where.updatedAt !== m.agent["updatedAt"]) return { count: 0 };
+        await write({ ...data, updatedAt: Number(m.agent["updatedAt"] ?? 0) + 1 });
+        return { count: 1 };
+      }), delete: vi.fn(async () => undefined) },
     tool: { findMany: vi.fn(async () => []) },
   },
 }));
@@ -55,7 +73,7 @@ vi.mock("../middleware/agent-acl.js", () => m.stub({
 vi.mock("../acl/guard.js", () => ({ guard: () => (_req: unknown, _res: unknown, next: () => void) => next() }));
 vi.mock("../lib/service-assertion.js", () => m.stub({ callerService: () => m.service }));
 vi.mock("../lib/data-plane.js", async (original) => ({ ...(await original<typeof import("../lib/data-plane.js")>()), storeText: m.storeText, deleteTexts: m.deleteTexts }));
-vi.mock("../agent-proactivity/card.js", () => ({ refreshRoutingCard: vi.fn(async () => undefined) }));
+vi.mock("../agent-proactivity/card.js", async (original) => ({ ...(await original<typeof import("../agent-proactivity/card.js")>()), refreshRoutingCard: vi.fn(async () => undefined) }));
 vi.mock("../lib/new-agent-tool-defaults.js", () => m.stub({ DEFAULT_NEW_AGENT_TOOL_SOURCES: [], mergeNewAgentToolDefaults: (config: Record<string, unknown> | undefined) => ({ ...(config ?? {}) }) }));
 for (const path of [
   "../acl/policies/agent-run.js", "../acl/policies/agent.js", "../acl/policies/org.js", "../acl/policies/spaces-target.js", "../awakening/lifecycle.js",
@@ -90,30 +108,35 @@ const id = (c: string) => `t_${c.repeat(24)}`;
 const marker = (c: string) => `⟦text:${id(c)}⟧`;
 const sealed = { box: { keyId: "k", epk: "e", sealed: "s" }, deviceSignature: "a.b.c", base: 2 };
 const trigger = { id: "one", toolName: "kb-search", skillSlug: "Cite", when: "after", prompt: marker("b") };
-const config = { planMode: true, planModePrompt: marker("a"), skillTriggers: [trigger], outputFormat: { type: "markdown", template: marker("c") } };
+const config = { revision: "r1", planMode: true, planModePrompt: marker("a"), skillTriggers: [trigger], outputFormat: { type: "markdown", template: marker("c") } };
 const saved = () => (m.save.mock.lastCall?.[0] as { config?: Record<string, unknown> } | undefined)?.config;
+/** `settings` with a revision of their own: every change makes a new one. */
+const anew = (settings: Record<string, unknown>) => ({ ...settings, revision: expect.stringMatching(/^(?!r1$).+$/) });
+const signed = (c: string, key: string) => ({ texts: [{ id: id(c), kind: "agent-setting", slot: `agents/agent-1/setting/${key}`, version: 1 }], deviceSignature: "d.e.f" });
+const CHANGED = { status: 409, body: { error: "These settings changed since you opened them. Reload the page and try again.", code: "text-changed" } };
 
 beforeEach(() => {
   vi.clearAllMocks();
   m.storeText.mockReset();
   m.service = undefined;
-  m.agent = { id: "agent-1", orgId: "org-1", slug: "helper", name: "Helper", description: "", scope: "personal", ownerUserId: "user-1", enabled: true, kbScope: "COLLECTIONS", systemPrompt: marker("d"), config };
+  m.meanwhile = undefined;
+  m.agent = { updatedAt: 1, id: "agent-1", orgId: "org-1", slug: "helper", name: "Helper", description: "", scope: "personal", ownerUserId: "user-1", enabled: true, kbScope: "COLLECTIONS", systemPrompt: marker("d"), config };
 });
 
 describe("PUT /agents/:slug", () => {
   it("keeps every text when the save only flips a switch", async () => {
     expect((await call("PUT", "/helper", { config: { ...config, planTracking: false } })).status).toBe(200);
-    expect(saved()).toEqual({ ...config, planTracking: false });
+    expect(saved()).toEqual(anew({ ...config, planTracking: false }));
     expect(m.storeText).not.toHaveBeenCalled();
   });
 
   it("stores a changed text and deletes the removed ones on the signature the save brings", async () => {
     m.storeText.mockResolvedValueOnce({ marker: marker("a") });
-    const res = await call("PUT", "/helper", { config: { planMode: true, planModePrompt: sealed }, textDeleteSignature: "d.e.f" });
+    const res = await call("PUT", "/helper", { config: { revision: "r1", planMode: true, planModePrompt: sealed }, textDelete: signed("b", "trigger.one") });
     expect(res.status).toBe(200);
-    expect(saved()).toEqual({ planMode: true, planModePrompt: marker("a") });
+    expect(saved()).toEqual(anew({ planMode: true, planModePrompt: marker("a") }));
     expect(m.storeText).toHaveBeenCalledWith({ orgId: "org-1", userId: "user-1" }, "agent-setting", { orgId: "org-1", agentId: "agent-1", key: "planModePrompt" }, { box: sealed.box, deviceSignature: "a.b.c" }, { base: 2 });
-    expect(m.deleteTexts).toHaveBeenCalledWith({ orgId: "org-1", userId: "user-1" }, [id("c"), id("b")], "d.e.f");
+    expect(m.deleteTexts).toHaveBeenCalledWith({ orgId: "org-1", userId: "user-1" }, [id("c"), id("b")], signed("b", "trigger.one"));
   });
 
   it("saves nothing for readable text, another text's marker or a text that is too long", async () => {
@@ -127,7 +150,7 @@ describe("PUT /agents/:slug", () => {
     }
     const { DataPlaneError } = await import("../lib/data-plane.js");
     m.storeText.mockRejectedValueOnce(new DataPlaneError(413, "refused", "text-too-long"));
-    expect(await call("PUT", "/helper", { config: { outputFormat: { type: "markdown", template: sealed } } })).toMatchObject({ status: 400, body: { error: "outputFormat.template is too large (max 16KB)" } });
+    expect(await call("PUT", "/helper", { config: { revision: "r1", outputFormat: { type: "markdown", template: sealed } } })).toMatchObject({ status: 400, body: { error: "outputFormat.template is too large (max 16KB)" } });
     expect(m.save).not.toHaveBeenCalled();
   });
 
@@ -142,7 +165,43 @@ describe("PUT /agents/:slug", () => {
     m.storeText.mockResolvedValueOnce({ marker: marker("a") });
     expect((await call("PUT", "/helper", { config: { ...config, planModePrompt: "Plan first." } })).status).toBe(200);
     expect(m.storeText.mock.calls[0]![3]).toEqual({ plain: "Plan first.", reason: "agent-create-api" });
-    expect(saved()).toEqual(config);
+    expect(saved()).toEqual(anew(config));
+  });
+
+  it("refuses a save made on older settings, before it stores a text", async () => {
+    const { revision: _r, ...bare } = config;
+    for (const body of [{ ...config, revision: "r0", planModePrompt: sealed }, bare]) expect(await call("PUT", "/helper", { config: body, systemPrompt: sealed })).toMatchObject(CHANGED);
+    expect(m.storeText).not.toHaveBeenCalled();
+    expect(m.save).not.toHaveBeenCalled();
+  });
+
+  it("refuses a save when the settings change before its write", async () => {
+    m.meanwhile = () => void (m.agent = { ...m.agent, updatedAt: 2, config: { ...config, revision: "r2", provider: "claude" } });
+    expect(await call("PUT", "/helper", { config: { ...config, planTracking: false } })).toMatchObject(CHANGED);
+    expect(m.save).not.toHaveBeenCalled();
+    expect(m.deleteTexts).not.toHaveBeenCalled();
+  });
+
+  it("stores no text of a save that is refused for another reason", async () => {
+    const reminder = { id: "r-1", label: "", content: sealed, enabled: true };
+    for (const other of [{ systemPrompt: "" }, { systemPrompt: "   " }, { systemPrompt: "Readable." }, { systemPrompt: sealed, promptNote: "Readable." }, { config: { ...config, promptInjections: [reminder], notes: "a" } }]) {
+      expect((await call("PUT", "/helper", { config: { ...config, promptInjections: [reminder] }, skills: [], ...other })).status).toBe(400);
+    }
+    expect(m.storeText).not.toHaveBeenCalled();
+    expect(m.save).not.toHaveBeenCalled();
+    expect(m.skills).not.toHaveBeenCalled();
+  });
+
+  it("leaves the settings and their revision alone when none changed", async () => {
+    expect((await call("PUT", "/helper", { name: "Helper 2", config })).status).toBe(200);
+    expect(m.save.mock.calls).toEqual([[{ name: "Helper 2" }]]);
+  });
+
+  it("keeps the routing card that was written since the page was opened", async () => {
+    const generated = { text: "Reviews contracts." };
+    m.agent.config = { ...config, proactivity: { enabled: true, generated } };
+    expect((await call("PUT", "/helper", { config: { ...config, planTracking: false, proactivity: { enabled: true, generated: { text: "Old." } } } })).status).toBe(200);
+    expect(saved()!["proactivity"]).toEqual({ enabled: true, generated });
   });
 });
 
@@ -150,13 +209,21 @@ describe("PATCH /agents/:slug/design-system", () => {
   it("stores the text, takes its marker back, and deletes it when cleared", async () => {
     m.storeText.mockResolvedValueOnce({ marker: marker("e") });
     expect((await call("PATCH", "/helper/design-system", { designSystem: sealed })).status).toBe(200);
-    expect(saved()).toEqual({ ...config, designSystem: marker("e") });
+    expect(saved()).toEqual(anew({ ...config, designSystem: marker("e") }));
     expect((await call("PATCH", "/helper/design-system", { designSystem: marker("e") })).status).toBe(200);
     expect((await call("PATCH", "/helper/design-system", { designSystem: "Blue." })).status).toBe(400);
-    expect(saved()).toEqual({ ...config, designSystem: marker("e") });
-    expect((await call("PATCH", "/helper/design-system", { designSystem: null, textDeleteSignature: "d.e.f" })).status).toBe(200);
-    expect(saved()).toEqual(config);
-    expect(m.deleteTexts).toHaveBeenLastCalledWith({ orgId: "org-1", userId: "user-1" }, [id("e")], "d.e.f");
+    expect(saved()).toEqual(anew({ ...config, designSystem: marker("e") }));
+    expect((await call("PATCH", "/helper/design-system", { designSystem: null, textDelete: signed("e", "designSystem") })).status).toBe(200);
+    expect(saved()).toEqual(anew(config));
+    expect(m.deleteTexts).toHaveBeenLastCalledWith({ orgId: "org-1", userId: "user-1" }, [id("e")], signed("e", "designSystem"));
+  });
+
+  it("keeps a setting that changed meanwhile", async () => {
+    m.storeText.mockResolvedValueOnce({ marker: marker("e") });
+    const read = m.agent;
+    m.meanwhile = () => void (m.agent = { ...read, updatedAt: 2, config: { ...config, revision: "r2", provider: "claude" } });
+    expect((await call("PATCH", "/helper/design-system", { designSystem: sealed })).status).toBe(200);
+    expect(saved()).toEqual(anew({ ...config, provider: "claude", designSystem: marker("e") }));
   });
 });
 
@@ -165,6 +232,6 @@ describe("POST /agents", () => {
     m.service = "xyne-spaces";
     m.storeText.mockResolvedValue({ marker: marker("a"), version: 1 });
     expect((await call("POST", "/", { slug: "new", name: "New", systemPrompt: "Help.", config: { planModePrompt: "Plan first." } })).status).toBe(201);
-    expect(m.save.mock.calls.map(([data]) => (data as { config: unknown }).config)).toEqual([{ planModePrompt: "" }, { planModePrompt: marker("a") }]);
+    expect(m.save.mock.calls.map(([data]) => (data as { config: unknown }).config)).toEqual([{ planModePrompt: "" }, { planModePrompt: marker("a") }].map(anew));
   });
 });

@@ -118,7 +118,7 @@ export const useCreateClawAgent = (): UseMutationResult<Agent, Error, WizardSubm
       if (sdlcChannelId) await linkAgentToHub(queryClient, sdlcChannelId, agent);
 
       if (hasTools || hasSkills || hasResearch) {
-        const config: Record<string, unknown> = {};
+        const config: Record<string, unknown> = { revision: agent.config['revision'] };
         if (hasTools) {
           config['tools'] = {
             subagents: s.tools.subagents,
@@ -132,7 +132,7 @@ export const useCreateClawAgent = (): UseMutationResult<Agent, Error, WizardSubm
         }
         try {
           await updateClawAgent(agent.slug, {
-            ...(Object.keys(config).length > 0 ? { config } : {}),
+            ...(hasTools || hasResearch ? { config } : {}),
             ...(hasSkills ? { skills: s.skillIds } : {}),
           });
         } catch (err) {

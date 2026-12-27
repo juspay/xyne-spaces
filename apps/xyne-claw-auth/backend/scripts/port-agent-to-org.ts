@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient } from "@prisma/client";
 import { hasAnyMarker } from "xyne-claw-shared/text-refs";
-import { validateAgentConfig } from "../src/lib/agent-config-validation.js";
+import { validateAgentConfig, withRevision } from "../src/lib/agent-config-validation.js";
 import { parseToolsConfig, SUBAGENT_DEFINITIONS } from "xyne-claw-shared";
 
 // Works across orgs, for no one person: a plain client, as the other scripts use.
@@ -489,7 +489,7 @@ async function executeCopy(plan: GraphPlan, args: Args): Promise<RewriteNote[]> 
     const finalAgentConfig = rewriteJsonIds(plan.agent.config, idMap, `agent:${plan.agent.slug}.config`, "$.config", rewriteNotes).value ?? {};
     await tx.agent.update({
       where: { id: targetAgent.id },
-      data: { config: finalAgentConfig },
+      data: { config: withRevision(finalAgentConfig as Prisma.InputJsonObject) },
     });
 
     await Promise.all([

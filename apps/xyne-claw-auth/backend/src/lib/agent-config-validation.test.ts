@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { OPTIMIZATION_KEYS } from "xyne-claw-shared";
 import { brainBuilderAgentDefinition } from "xyne-claw-shared/brain-builder";
 import { toConfigTools } from "./agent-card.js";
-import { AGENT_CONFIG_SETTINGS, validateAgentConfig, validateChainConfig } from "./agent-config-validation.js";
+import { AGENT_CONFIG_SETTINGS, validateAgentConfig, validateChainConfig, withRevision } from "./agent-config-validation.js";
 import { mergeNewAgentToolDefaults } from "./new-agent-tool-defaults.js";
 import { sdlcAgentDesiredState } from "./sdlc-agent-sync.js";
 
@@ -92,6 +92,7 @@ const WRITERS: Record<string, Record<string, unknown>> = {
     chain: { onFailure: { triggerAgent: "doctor", escalate: true } }, dailyBriefMode: true, replyOptions: { includeCitations: true }, memoryRetention: "on",
     activeToolCap: 20, planTracking: "always",
   },
+  "every write": withRevision({}),
 };
 
 describe("validateAgentConfig: the settings a config can hold", () => {

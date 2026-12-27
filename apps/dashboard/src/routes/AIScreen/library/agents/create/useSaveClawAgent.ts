@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -23,13 +23,16 @@ export function useSaveClawAgent(
   const queryClient = useQueryClient();
   const { workspaceId } = useParams<{ workspaceId?: string }>();
   const [saving, setSaving] = useState(false);
+  // The agent the form was filled from: a refetch changes `agent`, not what the person edits.
+  const filledFrom = useRef(agent);
+  if (filledFrom.current?.slug !== agent?.slug) filledFrom.current = agent;
 
   const save = async (state: WizardState, options?: { quiet?: boolean }): Promise<void> => {
     if (!agent || saving) return;
     setSaving(true);
     try {
       const config: Record<string, unknown> = {
-        ...(agent.config ?? {}),
+        ...(filledFrom.current?.config ?? {}),
         tools: {
           subagents: state.tools.subagents,
           direct: state.tools.direct,
@@ -52,6 +55,7 @@ export function useSaveClawAgent(
         skills: state.selectedSkillIds,
       });
 
+      filledFrom.current = updated;
       queryClient.setQueryData(clawAgentDetailKey(agent.slug), updated);
       void queryClient.invalidateQueries({ queryKey: ['claw-auth-agents'] });
       if (!options?.quiet) toast.success('Changes saved', { id: TOAST_ID });

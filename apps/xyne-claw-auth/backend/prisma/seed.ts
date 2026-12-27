@@ -5,6 +5,7 @@ import { PrismaClient, type Prisma } from "@prisma/client";
 import { SDLC_AGENT_SLUG, getAllCustomTools } from "xyne-claw-shared";
 import { sdlcAgentDesiredState } from "../src/lib/sdlc-agent-sync.js";
 import { TEXT_AGENT, isPersonsText, storeText, type PutTextResult } from "../src/lib/data-plane.js";
+import { withRevision } from "../src/lib/agent-config-validation.js";
 import { seedConfigTexts } from "../src/lib/agent-config-texts.js";
 import { agentRepository } from "../src/repositories/index.js";
 import { runAs } from "../src/acl/principal.js";
@@ -42,7 +43,7 @@ async function seedPrompt<T extends { id: string; orgId: string; slug: string }>
 /** `agent`'s config as the seed has it, its texts stored first (a marker each in the row). */
 async function seedConfig<T extends { id: string; orgId: string; slug: string; config: unknown }>(agent: T, config: Record<string, unknown>): Promise<T> {
   const stored = await runAs(agentPrincipal(agent.orgId, agent.slug, "seed"), () => seedConfigTexts(agent, config, (key, put) => keepingPersons(`agent ${agent.slug} ${key}`, put)));
-  await prisma.agent.update({ where: { id: agent.id }, data: { config: stored as Prisma.InputJsonValue } });
+  await prisma.agent.update({ where: { id: agent.id }, data: { config: withRevision(stored) as Prisma.InputJsonValue } });
   return agent;
 }
 
@@ -373,25 +374,25 @@ Some tools (like creating tickets or scheduling calls) require user approval bef
       scope: "global",
       isDefault: true,
       color: "#6366f1",
-      config: {
+      config: withRevision({
         toolPermissions: {
           "xyne-spaces__spaces-create-ticket": "ask",
           "xyne-spaces__spaces-send-ticket-email": "ask",
           "xyne-spaces__spaces-schedule-call": "ask",
         },
-      },
+      }),
     },
     update: {
       name: "Assistant",
       description: "Acts as the user's digital representative — the default agent for all calls.",
       isDefault: true,
-      config: {
+      config: withRevision({
         toolPermissions: {
           "xyne-spaces__spaces-create-ticket": "ask",
           "xyne-spaces__spaces-send-ticket-email": "ask",
           "xyne-spaces__spaces-schedule-call": "ask",
         },
-      },
+      }),
     },
   }).then((agent) => seedPrompt(agent, ASSISTANT_PROMPT));
   console.log("[seed] Upserted assistant agent (default)");
@@ -451,13 +452,13 @@ You ARE the user. Not "the user's assistant" or "an AI representing the user". T
       scope: "global",
       isDefault: false,
       color: "#8b5cf6",
-      config: DIGITAL_TWIN_CONFIG,
+      config: withRevision(DIGITAL_TWIN_CONFIG),
     },
     update: {
       name: "Digital Twin",
       description: DIGITAL_TWIN_DESCRIPTION,
       color: "#8b5cf6",
-      config: DIGITAL_TWIN_CONFIG,
+      config: withRevision(DIGITAL_TWIN_CONFIG),
     },
   }).then((agent) => seedPrompt(agent, DIGITAL_TWIN_PROMPT));
   console.log("[seed] Upserted digital-twin agent");
@@ -687,7 +688,7 @@ You:
     description: sdlcDesired.description,
     scope: sdlcDesired.scope,
     color: sdlcDesired.color,
-    config: sdlcDesired.config,
+    config: withRevision(sdlcDesired.config),
   };
 
   const sdlcAgent = await prisma.agent.upsert({
@@ -732,11 +733,11 @@ You:
     await prisma.agent.update({
       where: { id: sdlcAgent.id },
       data: {
-        config: {
+        config: withRevision({
           ...config,
           provider: askAiSharedBindings[0]!.provider,
           providerOrder: askAiSharedBindings.map((binding) => binding.provider),
-        },
+        }),
       },
     });
   }
@@ -1199,7 +1200,7 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
     delegationTier: "orchestrator",
     color: "#6366f1",
     kbScope: "USER",
-    config: {
+    config: withRevision({
       "tools": {
         "custom": [],
         "direct": [],
@@ -1218,7 +1219,7 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
         "codex"
       ],
       "agentAuthoring": true
-    },
+    }),
   };
   const xyneAgent = await prisma.agent.upsert({
     where: { orgId_slug: { orgId: defaultOrg.id, slug: "xyne" } },
@@ -1503,22 +1504,22 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
       systemPrompt: "",
       scope: "global",
       color: "#ef4444",
-      config: {
+      config: withRevision({
         repoUrl: "ssh://git@github.com/example-org/xyne-spaces.git",
         toolPermissions: {
           "xyne-spaces__spaces-create-ticket": "ask",
         },
-      },
+      }),
     },
     update: {
       name: "Xyne Doctor",
       description: "Investigates bugs in the xyne-spaces codebase, implements fixes, and creates PRs.",
-      config: {
+      config: withRevision({
         repoUrl: "ssh://git@github.com/example-org/xyne-spaces.git",
         toolPermissions: {
           "xyne-spaces__spaces-create-ticket": "ask",
         },
-      },
+      }),
     },
   }).then((agent) => seedPrompt(agent, DOCTOR_AGENT_PROMPT));
   console.log("[seed] Upserted doctor-agent");
@@ -1916,24 +1917,24 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
       color: "#f59e0b",
       // Explicit empty tool allowlist — parseToolsConfig sees this and loads
       // NO subagents, NO MCP tools, NO custom tools. The agent is text-only.
-      config: {
+      config: withRevision({
         tools: {
           subagents: [],
           direct: [],
           custom: [],
         },
-      },
+      }),
     },
     update: {
       name: "Claw",
       description: "Claw concierge — answers platform questions and suggests the right agent for any task.",
-      config: {
+      config: withRevision({
         tools: {
           subagents: [],
           direct: [],
           custom: [],
         },
-      },
+      }),
     },
   }).then((agent) => seedPrompt(agent, CLAW_PROMPT));
   console.log("[seed] Upserted claw concierge agent");
@@ -1978,12 +1979,12 @@ Every request names an operation and carries everything you need in the Addition
       systemPrompt: "",
       scope: "global",
       color: "#0ea5e9",
-      config: callIntelligenceConfig,
+      config: withRevision(callIntelligenceConfig),
     },
     update: {
       name: "Call Intelligence",
       description: "Generates call and recording summaries, titles, labels, ticket suggestions and summary-template drafts for Xyne Spaces.",
-      config: callIntelligenceConfig,
+      config: withRevision(callIntelligenceConfig),
     },
   }).then((agent) => seedPrompt(agent, CALL_INTELLIGENCE_PROMPT));
   console.log("[seed] Upserted call-intelligence agent");

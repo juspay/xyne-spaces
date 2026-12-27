@@ -18,8 +18,10 @@ import {
   textActivateSignature,
   textAad,
   textCopySignature,
-  textDeleteSignature,
+  signedTextDelete,
   removedFileTexts,
+  intakeFor,
+  withSealedTexts,
   textEditSignature,
   textOpenSignature,
   textSignature,
@@ -241,7 +243,8 @@ describe("agent texts", () => {
     expect(signed).not.toContain(canary);
     expect(Buffer.from(signed.split(".")[1]!, "base64url").toString()).not.toContain(canary);
     expect(await payload(await textSignature({ org: undefined, kind: "skill-body", slot: "skills/s1/body", box: box.sealed, activate: false }))).not.toHaveProperty("base");
-    expect(removedFileTexts([{ relativePath: "a.md", textId: "t_a" }, { relativePath: "b.md", textId: "t_b" }, { relativePath: "c.md" }], [{ relativePath: "./a.md" }])).toEqual(["t_b"]);
+    const files = [{ relativePath: "a.md", textId: "t_a", skillId: "s1" }, { relativePath: "b.md", textId: "t_b", skillId: "s1" }, { relativePath: "c.md", skillId: "s1" }];
+    expect(await removedFileTexts(files, [{ relativePath: "./a.md" }])).toEqual([{ id: "t_b", kind: "skill-file", slot: `skills/s1/files/${(await sha256Hex("b.md")).slice(0, 32)}` }]);
   });
 
   it.each([
@@ -249,7 +252,11 @@ describe("agent texts", () => {
     ["text-activate", () => textActivateSignature("o1", "t_a", 4, "activate"), async () => ({ org: "o1", id: "t_a", version: 4, action: "activate" })],
     ["text-activate", () => textActivateSignature("o1", "t_a", 5, "reject"), async () => ({ id: "t_a", version: 5, action: "reject" })],
     ["text-copy", () => textCopySignature("o1", "t_a@2", "agents/cm2/prompt"), async () => ({ org: "o1", from: "t_a@2", toSlot: "agents/cm2/prompt" })],
-    ["text-delete", () => textDeleteSignature("o1", ["t_b", "t_a"]), async () => ({ org: "o1", texts: await sha256Hex("t_a\nt_b") })],
+    [
+      "text-delete",
+      async () => (await signedTextDelete("o1", [{ id: "t_b", kind: "skill-file", slot: "s/b" }, { id: "t_a", kind: "agent-setting", slot: "s/a", version: 2 }])).deviceSignature,
+      async () => ({ org: "o1", texts: await sha256Hex("t_a|agent-setting|s/a|2\nt_b|skill-file|s/b|") }),
+    ],
     ["text-edit", () => textEditSignature("o1", "t_a", 3, [{ oldText: "a", newText: "b" }]), async () => ({ org: "o1", id: "t_a", base: 3, edits: await sha256Hex('[{"newText":"b","oldText":"a"}]') })],
   ])("%s claims", async (op, sign, claims) => {
     expect(await payload(await sign())).toMatchObject({ op, ...(await claims()), v: 1 });
@@ -270,6 +277,24 @@ describe("agent texts", () => {
     expect((await payload(e1))["edits"]).toBe((await payload(e2))["edits"]);
     expect(Buffer.from(e1.split(".")[1]!, "base64url").toString()).not.toContain(canary);
     expect((await payload(await textEditSignature("o1", "t_a", 3, [{ oldText: canary, newText: "y" }])))["edits"]).not.toBe((await payload(e1))["edits"]);
+  });
+
+  it("checks every text of a save before it seals the first", async () => {
+    const seal = vi.fn(async (_kind: string, _target: object, text: string) => ({ sealed: text }));
+    const fields = { designMd: ["design-system", {}], tokensCss: ["design-tokens", {}], reason: ["delegation-reason", {}] } as Parameters<typeof withSealedTexts>[1];
+    const marker = `⟦text:t_${"a".repeat(24)}⟧`;
+    await expect(withSealedTexts({ designMd: "# Acme", tokensCss: "x".repeat(64_001) }, fields, seal)).rejects.toThrow(/at most 64,000/);
+    await expect(withSealedTexts({ designMd: "x".repeat(32_001) }, fields, seal)).rejects.toThrow(/at most 32,000/);
+    await expect(withSealedTexts({ reason: "x".repeat(1_001) }, fields, seal)).rejects.toThrow(/at most 1,000/);
+    await expect(withSealedTexts({ designMd: "# Acme", tokensCss: `${marker} more` }, fields, seal)).rejects.toThrow(/Approve this browser first/);
+    expect(seal).not.toHaveBeenCalled();
+    expect(await withSealedTexts({ designMd: "# Acme" }, fields, seal)).toEqual({ designMd: { sealed: "# Acme" } });
+  });
+
+  it("seals only for the text it asked for", () => {
+    expect(intakeFor(intake, "agent-prompt", intake.slot)).toBe(intake);
+    expect(() => intakeFor(intake, "agent-setting")).toThrow(/another text/);
+    expect(() => intakeFor(intake, "agent-prompt", "agents/cm2/prompt")).toThrow(/another text/);
   });
 
   it("refuses to sign without an approved device", async () => {

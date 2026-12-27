@@ -10,12 +10,12 @@ import type {
   UpdateAgentPayload,
 } from './clawAuthAgentTypes';
 import { sealedNote } from './clawAdminService';
-import { clawApiRequest, clawRequest, openClawTexts } from './clawRequest';
+import { clawApiRequest, clawRequest, openClawTextIds } from './clawRequest';
 import { parseTextMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import { sealAgentConfig } from '../../../../../packages/xyne-claw-shared/browser/agent-config';
 import {
   clawTextActivateSignature,
-  clawTextDeleteSignature,
+  clawTextDelete,
   sealClawText,
   withSealedClawTexts,
 } from './clawDevice';
@@ -48,10 +48,11 @@ async function sealedConfig(
   const stored = await clawApiRequest<Agent>(`/agents/${encodeURIComponent(slug)}`, {
     openTexts: false,
   });
-  return sealAgentConfig(config, stored.config, {
-    open: openClawTexts,
-    seal: (key, text) => sealClawText('agent-setting', { agentSlug: slug, settingKey: key }, text),
-    signDelete: clawTextDeleteSignature,
+  return sealAgentConfig(slug, config, stored.config, {
+    open: openClawTextIds,
+    seal: (key, text, slot) =>
+      sealClawText('agent-setting', { agentSlug: slug, settingKey: key }, text, { slot }),
+    signDelete: clawTextDelete,
   });
 }
 

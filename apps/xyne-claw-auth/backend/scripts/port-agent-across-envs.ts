@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient } from "@prisma/client";
 import { hasAnyMarker } from "xyne-claw-shared/text-refs";
-import { validateAgentConfig } from "../src/lib/agent-config-validation.js";
+import { validateAgentConfig, withRevision } from "../src/lib/agent-config-validation.js";
 import { parseToolsConfig, SUBAGENT_DEFINITIONS } from "xyne-claw-shared";
 
 // Works across orgs, for no one person: a plain client, as the other scripts use.
@@ -237,7 +237,7 @@ async function importBundle(bundle: Bundle, toOrg: string, owner: string | undef
       : await tx.agent.create({ data: { slug, orgId: targetOrg.id, ...data }, select: { id: true } });
 
     idMap.set(a.id, target.id);
-    await tx.agent.update({ where: { id: target.id }, data: { config: rewriteJsonIds(a.config, idMap) ?? {} } });
+    await tx.agent.update({ where: { id: target.id }, data: { config: withRevision((rewriteJsonIds(a.config, idMap) ?? {}) as Prisma.InputJsonObject) } });
 
     await Promise.all([tx.agentTool.deleteMany({ where: { agentId: target.id } }), tx.agentSkill.deleteMany({ where: { agentId: target.id } })]);
     const toolRows = a.toolLinks.flatMap((t) => { const toolId = toolBySlug.get(t.slug); return toolId ? [{ agentId: target.id, toolId, permission: t.permission }] : []; });

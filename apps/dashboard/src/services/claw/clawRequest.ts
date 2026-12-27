@@ -6,9 +6,11 @@
 // clawSkillsService) inline their own fetch calls; anything with request
 // bodies / error surfaces (the create wizard) routes through this instead.
 
+import { rememberConfigs } from '../../../../../packages/xyne-claw-shared/browser/agent-config';
 import {
   openRows,
   openTextMarkers,
+  openTexts,
   openTwinTexts,
   TransitReader,
   type RunTextRow,
@@ -54,9 +56,14 @@ export interface ClawApiRequestInit extends Omit<RequestInit, 'headers'> {
  * opened for this browser; plain text passes through and a marker it can't open stays.
  */
 export function openClawTexts<T>(value: T): Promise<T> {
+  rememberConfigs(value);
   // A marker this browser can't open (not approved yet, a refused id) stays, as the screen shows.
   return openTextMarkers(`${CLAW_API_BASE}/api/v1`, {}, value).catch(() => value);
 }
+
+/** Stored texts by id, as openTexts gives them; none when this browser can't open them. */
+export const openClawTextIds = (ids: string[]): Promise<Map<string, string>> =>
+  openTexts(`${CLAW_API_BASE}/api/v1`, {}, ids).catch(() => new Map<string, string>());
 
 /**
  * Fetch `path` (relative to `CLAW_API_BASE`) with cookie auth and JSON headers.

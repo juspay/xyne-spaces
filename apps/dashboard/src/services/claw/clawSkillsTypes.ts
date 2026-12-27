@@ -34,4 +34,5 @@ export interface SkillFileMeta {
   readonly createdAt?: string;
   /** Its stored text, which a signature names when an upload removes the file. */
   readonly textId?: string;
+  readonly skillId?: string;
 }

@@ -234,11 +234,12 @@ describe("design system route authorization", () => {
 
   it("deletes a cleared text, and a deleted system's, on the editor's signature", async () => {
     state.systems[0]!["designMd"] = MARKER;
-    expect((await requestJson("PATCH", "/ds-1", { body: { designMd: "", deleteSignature: "a.b.c" } })).status).toBe(200);
+    const signed = (kind: string) => ({ texts: [{ id: MARKER.slice(6, -1), kind, slot: `design_systems/ds-1/${kind}` }], deviceSignature: "a.b.c" });
+    expect((await requestJson("PATCH", "/ds-1", { body: { designMd: "", textDelete: signed("design-system") } })).status).toBe(200);
     expect(state.systems[0]!["designMd"]).toBe("");
     state.systems[0]!["tokensCss"] = MARKER;
-    expect((await requestJson("DELETE", "/ds-1", { body: { deleteSignature: "a.b.c" } })).status).toBe(200);
-    expect(plane.deleteTexts.mock.calls.map((c) => c.slice(1))).toEqual([[[MARKER], "a.b.c"], [[MARKER], "a.b.c"]]);
+    expect((await requestJson("DELETE", "/ds-1", { body: { textDelete: signed("design-tokens") } })).status).toBe(200);
+    expect(plane.deleteTexts.mock.calls.map((c) => c.slice(1))).toEqual([[[MARKER], signed("design-system")], [[MARKER], signed("design-tokens")]]);
   });
 
   it("rejects an unknown source", async () => {

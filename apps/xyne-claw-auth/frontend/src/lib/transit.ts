@@ -1,6 +1,7 @@
 // The browser side of transit lives with the shared code (packages/xyne-claw-shared/browser).
 import { useEffect, useState } from "react";
 import { openTextMarkers } from "../../../../../packages/xyne-claw-shared/browser/transit";
+import { rememberConfigs } from "../../../../../packages/xyne-claw-shared/browser/agent-config";
 import { frontendConfig } from "./config";
 
 export * from "../../../../../packages/xyne-claw-shared/browser/transit";
@@ -12,6 +13,7 @@ export { hasAnyMarker } from "../../../../../packages/xyne-claw-shared/src/text-
  * column (a subagent's samples), whose opened text is JSON: parsed, or dropped while still a marker.
  */
 export async function openStoredTexts<T>(value: T, json: readonly string[] = []): Promise<T> {
+  rememberConfigs(value);
   const opened = await openTextMarkers(`${frontendConfig.clawApiBaseUrl}/api/v1`, {}, value).catch((err: unknown) => {
     console.warn(`[texts] not opened: ${String(err)}`);
     return value;

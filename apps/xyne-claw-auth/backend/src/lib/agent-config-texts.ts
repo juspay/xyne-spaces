@@ -7,9 +7,10 @@ import { randomBytes } from "node:crypto";
 import { ConfigEntryIdError, configTexts, withEntryIds, type ConfigText } from "xyne-claw-shared/agent-config-texts";
 import { collectTextMarkers, isTextMarker, parseTextMarker } from "xyne-claw-shared/text-refs";
 import { createLogger } from "../logger.js";
-import { copyStoredText, DataPlaneError, deleteTexts, storeText, TEXT_AGENT, type PutTextResult, type TextActor, type TextSource } from "./data-plane.js";
+import { configChanged } from "./agent-config.js";
+import { copyStoredText, DataPlaneError, deleteTexts, storeText, TEXT_AGENT, type PutTextResult, type SignedDelete, type TextActor, type TextSource } from "./data-plane.js";
 import { errMsg } from "./errors.js";
-import { badRequest, conflict } from "./http.js";
+import { badRequest } from "./http.js";
 
 const log = createLogger("agent-config-texts");
 
@@ -22,7 +23,6 @@ const LIMITS: Record<string, string> = {
   "outputFormat.template": "outputFormat.template is too large (max 16KB)",
   designSystem: "designSystem must be at most 32,000 characters",
 };
-const CHANGED = "These settings changed since you opened them. Reload the page and try again.";
 
 const row = (agent: AgentRow, key: string) => ({ orgId: agent.orgId, agentId: agent.id, key });
 
@@ -59,7 +59,7 @@ export function planConfigTexts(stored: unknown, incoming: Json, sourceOf: (valu
   for (const t of texts) {
     const value = t.holder[t.field];
     if (!isTextMarker(value)) puts.push({ ...t, ...sourceOf(value) });
-    else if (kept.get(t.key) !== value) throw conflict(CHANGED, "text-changed");
+    else if (kept.get(t.key) !== value) throw configChanged();
     // Taken out for the check below, and back in after it.
     t.holder[t.field] = "";
   }
@@ -77,15 +77,15 @@ export async function storeConfigTexts(actor: TextActor, agent: AgentRow, plan: 
       holder[field] = (await storeText(actor, "agent-setting", row(agent, key), source, { base })).marker;
     } catch (err) {
       if (err instanceof DataPlaneError && err.status === 413) throw badRequest(LIMITS[key] ?? `The text of ${key} is too long`, "text-too-long");
-      if (err instanceof DataPlaneError && err.reason === "text-changed") throw conflict(CHANGED, "text-changed");
+      if (err instanceof DataPlaneError && err.reason === "text-changed") throw configChanged();
       throw err;
     }
   }
 }
 
-/** Delete the texts the saved config no longer names, on their editor's signature. The save stands without it. */
-export async function deleteRemovedTexts(actor: TextActor, plan: ConfigPlan, deviceSignature?: string): Promise<void> {
-  await deleteTexts(actor, plan.removed, deviceSignature).catch((err: unknown) => log.warn(`${plan.removed.length} removed config text(s) not deleted: ${errMsg(err)}`));
+/** Delete the texts the saved config no longer names, as their editor signed it. The save stands without it. */
+export async function deleteRemovedTexts(actor: TextActor, plan: ConfigPlan, signed?: SignedDelete): Promise<void> {
+  await deleteTexts(actor, plan.removed, signed).catch((err: unknown) => log.warn(`${plan.removed.length} removed config text(s) not deleted: ${errMsg(err)}`));
 }
 
 /** `config` with its texts empty: a new row's, until its own are stored. */

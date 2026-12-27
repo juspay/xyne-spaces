@@ -52,6 +52,6 @@ it("goes on with the other agents when one fails, and finishes that one the next
   await provisionDefaultAgents("org-new");
   expect([...rows.values()].map((r) => r["systemPrompt"])).toEqual(["", text("c"), text("c")]);
   await provisionDefaultAgents("org-new");
-  for (const row of rows.values()) expect(row).toMatchObject({ systemPrompt: text("c"), config: { planModePrompt: text("c") } });
+  for (const row of rows.values()) expect(row).toMatchObject({ systemPrompt: text("c"), config: { planModePrompt: text("c"), revision: expect.any(String) } });
   expect(copy).toHaveBeenLastCalledWith("agent-prompt", { orgId: "org-default", agentId: "src-ask-ai" }, { orgId: "org-new", agentId: "new-ask-ai" }, "provision");
 });

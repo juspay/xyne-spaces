@@ -603,9 +603,10 @@ export function ProviderTabV3({ agent, userId }: Props) {
       } else {
         delete cfg.fastModeProfile;
       }
-      await updateAgent(agent.slug, { config: cfg });
+      const updated = await updateAgent(agent.slug, { config: cfg });
       // Keep the prop-derived config in step (the Spaces row merges against it).
       const live = agent.config as Record<string, unknown>;
+      live["revision"] = updated.config["revision"];
       if (cfg.providerFallbackToSpaces !== undefined) live["providerFallbackToSpaces"] = cfg.providerFallbackToSpaces;
       else delete live["providerFallbackToSpaces"];
       if (cfg.modelSettings) live["modelSettings"] = cfg.modelSettings;

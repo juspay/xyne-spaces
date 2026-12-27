@@ -1,4 +1,5 @@
 import { isTextMarker } from "xyne-claw-shared/text-refs";
+import { editAgentConfig } from "./agent-config.js";
 import { TEXT_AGENT, isPersonsText, storeText } from "./data-plane.js";
 import { createLogger } from "../logger.js";
 import type { AppPrismaClient } from "../db.js";
@@ -187,24 +188,16 @@ export async function syncSdlcAgent(
       if (put?.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put, createdByUserId: options.requesterId ?? null });
     }
 
-    const { requireSdlcRepository: _retired, ...existingConfig } = record(agent.config);
-    await prisma.agent.update({
-      where: { id: agent.id },
-      data: {
-        name: desired.name,
-        description: desired.description,
-        scope: desired.scope,
-        color: desired.color,
-        config: {
-          ...existingConfig,
-          tools: { ...record(existingConfig["tools"]), ...desired.config.tools },
-          toolPermissions: {
-            ...record(existingConfig["toolPermissions"]),
-            ...desired.config.toolPermissions,
-          },
-        },
-      },
-    });
+    await editAgentConfig(
+      agent.id,
+      ({ requireSdlcRepository: _retired, ...stored }) => ({
+        ...stored,
+        tools: { ...record(stored["tools"]), ...desired.config.tools },
+        toolPermissions: { ...record(stored["toolPermissions"]), ...desired.config.toolPermissions },
+      }),
+      { name: desired.name, description: desired.description, scope: desired.scope, color: desired.color },
+      prisma,
+    );
 
     for (const slug of desired.agentToolAllows) {
       const tool = await prisma.tool.findUnique({ where: { slug }, select: { id: true } });

@@ -26,6 +26,9 @@
 import { promptOnCard } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { errMsg } from "./errors.js";
+import type { Prisma } from "@prisma/client";
+import { editAgentConfig } from "./agent-config.js";
+import { withRevision } from "./agent-config-validation.js";
 import {
   agentRepository,
   agentShareRepository,
@@ -136,7 +139,7 @@ async function createAgent(params: Record<string, unknown>, userId: string): Pro
     scope: "personal",
     color: str(params["color"]) || "#6366f1",
     modelId: str(params["modelId"]),
-    config: { tools: toConfigTools(resolved) },
+    config: withRevision({ tools: toConfigTools(resolved) }),
     owner: { connect: { id: userId } },
     org: { connect: { id: orgId } },
   });
@@ -222,7 +225,7 @@ async function updateAgent(params: Record<string, unknown>, userId: string, appr
     return { ok: false, error: `You don't have permission to change the agent "${slug}".` };
   }
 
-  const data: Record<string, unknown> = {};
+  const data: Prisma.AgentUpdateManyMutationInput = {};
   const changed: string[] = [];
   for (const field of ["name", "description", "modelId", "color"] as const) {
     const value = str(params[field]);
@@ -242,12 +245,10 @@ async function updateAgent(params: Record<string, unknown>, userId: string, appr
   }
 
   let note: string | undefined;
+  let tools: ReturnType<typeof toConfigTools> | undefined;
   if (params["tools"] !== undefined) {
     const resolved = await resolveTools(strList(params["tools"]), orgId, userId);
-    // config is opaque JSON: merge so a tools-only change can't drop the
-    // agent's other settings (automationProvider, sandbox flags, …).
-    const existingConfig = (agent.config ?? {}) as Record<string, unknown>;
-    data["config"] = { ...existingConfig, tools: toConfigTools(resolved) };
+    tools = toConfigTools(resolved);
     changed.push("tools");
     note = unknownToolsNote(resolved.unknown);
   }
@@ -256,7 +257,9 @@ async function updateAgent(params: Record<string, unknown>, userId: string, appr
     return { ok: false, error: "Nothing to change — no fields were supplied." };
   }
 
-  await agentRepository.update(slug, orgId, data);
+  // The other settings stay (automationProvider, sandbox flags, …).
+  if (tools) await editAgentConfig(agent.id, (stored) => ({ ...stored, tools }), data);
+  else await agentRepository.update(slug, orgId, data as Prisma.AgentUpdateInput);
   await writeAuditLog({
     actorUserId: userId,
     eventType: "AGENT_UPDATED",

@@ -129,7 +129,7 @@ export function DesignSystemSheet({
     setSaved(false);
     try {
       const trimmed = value.trim();
-      const updated = await updateAgentDesignSystem(agent.slug, trimmed || null);
+      const updated = await updateAgentDesignSystem(agent, trimmed || null);
       setAgent(updated);
       setValue(designSystemFromAgent(updated));
       setSaved(true);

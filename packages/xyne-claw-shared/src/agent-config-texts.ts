@@ -60,6 +60,12 @@ export function configTexts(config: unknown): ConfigText[] {
   return out.filter((t) => !isEmpty(t.holder[t.field]));
 }
 
+/** Which state of an agent's config this is; claw-auth names it anew on every change. */
+export function configRevision(config: unknown): string | undefined {
+  const revision = isObject(config) ? config["revision"] : undefined;
+  return typeof revision === "string" && revision ? revision : undefined;
+}
+
 /** A copy of `config` whose list entries all have an id: `newId` names the ones without. */
 export function withEntryIds(config: Json, newId: () => string): Json {
   const out = { ...config };

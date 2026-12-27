@@ -18,7 +18,7 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { pausedFor } from "../lib/http.js";
 import { errMsg } from "../lib/errors.js";
-import type { Prisma } from "@prisma/client";
+import { editAgentConfig } from "../lib/agent-config.js";
 import { bankIdForAgentOrg, buildRetainMission, DIGITAL_TWIN_BANK_ID, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
 import type { MemoryRecord, EntityGraphEdge } from "xyne-claw-shared";
 import { prisma } from "../db.js";
@@ -2405,16 +2405,14 @@ memoryRouter.post("/banks/:agentSlug/enable", requireUserAuth, guard({ who: ["us
       return;
     }
 
-    const config = { ...((agent.config as Record<string, unknown>) ?? {}) };
-    config["memoryEnabled"] = true;
-    if (typeof body.sharedAllowed === "boolean") config["memorySharedAllowed"] = body.sharedAllowed;
-    if (body.approvalStrategy && ["HUMAN_ONLY", "EVALS_ONLY", "EVALS_THEN_HUMAN"].includes(body.approvalStrategy)) {
-      config["memoryApprovalStrategy"] = body.approvalStrategy;
-    } else if (config["memoryApprovalStrategy"] === undefined) {
-      config["memoryApprovalStrategy"] = "HUMAN_ONLY";
-    }
-
-    await agentRepository.update(agentSlug, agent.orgId, { config: config as Prisma.InputJsonValue });
+    const { sharedAllowed, approvalStrategy } = body;
+    const chosen = approvalStrategy && ["HUMAN_ONLY", "EVALS_ONLY", "EVALS_THEN_HUMAN"].includes(approvalStrategy) ? approvalStrategy : undefined;
+    const config = await editAgentConfig(agent.id, (stored) => ({
+      ...stored,
+      memoryEnabled: true,
+      ...(typeof sharedAllowed === "boolean" ? { memorySharedAllowed: sharedAllowed } : {}),
+      memoryApprovalStrategy: chosen ?? stored["memoryApprovalStrategy"] ?? "HUMAN_ONLY",
+    })) ?? {};
 
     logger.info("[memory] Agent enrolled in memory", {
       agentSlug,
@@ -2445,10 +2443,7 @@ memoryRouter.post("/banks/:agentSlug/disable", requireUserAuth, guard({ who: ["u
       return;
     }
 
-    const config = { ...((agent.config as Record<string, unknown>) ?? {}) };
-    config["memoryEnabled"] = false;
-
-    await agentRepository.update(agentSlug, agent.orgId, { config: config as Prisma.InputJsonValue });
+    const config = await editAgentConfig(agent.id, (stored) => ({ ...stored, memoryEnabled: false })) ?? {};
 
     logger.info("[memory] Agent unenrolled from memory", {
       agentSlug,

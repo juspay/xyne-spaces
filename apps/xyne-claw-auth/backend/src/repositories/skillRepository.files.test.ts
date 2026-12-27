@@ -25,8 +25,9 @@ beforeEach(() => {
 const keepA = [{ relativePath: "a.md", content: { marker: `⟦text:${id("a")}⟧` } }];
 
 it("names only the removed files' texts, with the signature", async () => {
-  await skillRepository.replaceFiles(actor, skill, keepA, "sig");
-  expect(m.deleteTexts).toHaveBeenCalledWith(actor, [id("b")], "sig");
+  const signed = { texts: [{ id: id("b"), kind: "skill-file", slot: "skills/skill-1/files/b" }], deviceSignature: "a.b.c" };
+  await skillRepository.replaceFiles(actor, skill, keepA, signed);
+  expect(m.deleteTexts).toHaveBeenCalledWith(actor, [id("b")], signed);
 });
 
 it("saves the files when the data plane refuses the deletion, and fails on anything else", async () => {

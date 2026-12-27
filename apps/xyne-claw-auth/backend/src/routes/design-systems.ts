@@ -30,8 +30,7 @@ import {
   DESIGN_SYSTEM_SOURCES,
 } from "../repositories/index.js";
 import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
-import { DataPlaneError, deleteNamedTexts, storeText, type TextActor } from "../lib/data-plane.js";
-import { DeviceSignature } from "../lib/transit.js";
+import { DataPlaneError, deleteNamedTexts, SignedDelete, storeText, type TextActor } from "../lib/data-plane.js";
 import { ROW_ID, TextInput, textSource } from "./texts.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { asyncHandler, ok, badRequest, unauthorized, notFound, errMsg } from "../lib/http.js";
@@ -69,8 +68,8 @@ const createSchema = z.object({
 });
 
 const updateSchema = createSchema.omit({ id: true }).partial().extend({
-  /** The editor's signature over the texts this save clears (op text-delete). */
-  deleteSignature: DeviceSignature.optional(),
+  /** The texts this save clears, as the editor's browser signed them. */
+  textDelete: SignedDelete.optional(),
 });
 
 const describeZodError = (err: z.ZodError): string =>
@@ -116,8 +115,8 @@ async function storeTexts(req: Request, actor: TextActor, id: string, input: Par
 }
 
 /** Delete the texts `markers` name. The save or delete they go with stands without it. */
-const dropTexts = (actor: TextActor, markers: string[], deviceSignature: string | undefined) =>
-  deleteNamedTexts(actor, markers, deviceSignature).catch((err: unknown) => log.warn(`[design-systems] texts not deleted: ${errMsg(err)}`));
+const dropTexts = (actor: TextActor, markers: string[], signed: SignedDelete | undefined) =>
+  deleteNamedTexts(actor, markers, signed).catch((err: unknown) => log.warn(`[design-systems] texts not deleted: ${errMsg(err)}`));
 
 const toJsonInput = (assets: Record<string, unknown> | null | undefined) =>
   assets === undefined ? undefined : (assets as Prisma.InputJsonValue | null);
@@ -169,12 +168,12 @@ designSystemsRouter.patch("/:id", guard({ who: ["user"], params: { id: designSys
   const existing = await designSystemRepository.findById(req.params.id, caller.orgId);
   if (!existing) throw notFound("Design system not found");
 
-  const { designMd, tokensCss, deleteSignature, ...rest } = input;
+  const { designMd, tokensCss, textDelete, ...rest } = input;
   const actor = { orgId: caller.orgId, userId: caller.requesterId };
   const texts = await storeTexts(req, actor, existing.id, { designMd, tokensCss });
   const updated = await designSystemRepository.update(existing.id, caller.orgId, { ...rest, ...texts, assets: toJsonInput(input.assets) }, !!designMd || !!tokensCss);
   if (!updated) throw notFound("Design system not found");
-  await dropTexts(actor, (Object.keys(texts) as TextField[]).filter((f) => !texts[f]).map((f) => existing[f]), deleteSignature);
+  await dropTexts(actor, (Object.keys(texts) as TextField[]).filter((f) => !texts[f]).map((f) => existing[f]), textDelete);
 
   await writeAuditLog({
     actorUserId: caller.requesterId,
@@ -194,8 +193,8 @@ designSystemsRouter.delete("/:id", guard({ who: ["user"], params: { id: designSy
   if (!existing) throw notFound("Design system not found");
 
   // Before the row goes: the data plane takes the signature only from the system's editor.
-  const { deleteSignature } = parseBody(z.object({ deleteSignature: DeviceSignature.optional() }), req.body);
-  await dropTexts({ orgId: caller.orgId, userId: caller.requesterId }, [existing.designMd, existing.tokensCss], deleteSignature);
+  const { textDelete } = parseBody(z.object({ textDelete: SignedDelete.optional() }), req.body);
+  await dropTexts({ orgId: caller.orgId, userId: caller.requesterId }, [existing.designMd, existing.tokensCss], textDelete);
   const removed = await designSystemRepository.remove(existing.id, caller.orgId);
   if (!removed) throw notFound("Design system not found");
 

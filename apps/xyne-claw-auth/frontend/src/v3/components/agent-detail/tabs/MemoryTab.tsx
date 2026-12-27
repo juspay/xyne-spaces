@@ -74,7 +74,8 @@ export function MemoryTab({ agent, canDelete = false }: Props) {
         memoryAutoApprove: nextAutoApprove,
         memoryAutoApproveMinConfidence: nextMinConfidence,
       };
-      await updateAgent(agent.slug, { config });
+      const updated = await updateAgent(agent.slug, { config });
+      agent.config.revision = updated.config.revision;
       agent.config.memoryAutoApprove = nextAutoApprove;
       agent.config.memoryAutoApproveMinConfidence = nextMinConfidence;
       setSavedMinConfidence(nextMinConfidence);

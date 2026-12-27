@@ -117,6 +117,9 @@ export const agentRepository = {
   findById: (id: string) =>
     prisma.agent.findUnique({ where: { id } }),
 
+  findByIdWithSkills: (id: string) =>
+    prisma.agent.findUnique({ where: { id }, include: INCLUDE_TOOLS_SKILLS }),
+
   findByIds: (ids: string[]) =>
     ids.length === 0 ? Promise.resolve([]) : prisma.agent.findMany({ where: { id: { in: ids } } }),
 

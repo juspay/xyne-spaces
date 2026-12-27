@@ -28,9 +28,9 @@ import type { Prisma } from "@prisma/client";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { asSealedImport, prisma, type AppTransactionClient } from "../db.js";
-import { collectRefMarkers, isRefsOnly, isTextMarker, parseTextMarker, REF_MARKER_START, textMarker } from "xyne-claw-shared/text-refs";
+import { collectRefMarkers, isRefsOnly, isTextId, isTextMarker, parseTextMarker, REF_MARKER_START, textMarker } from "xyne-claw-shared/text-refs";
 import { configTexts } from "xyne-claw-shared/agent-config-texts";
-import { CardClick, INTAKE_KEY_CHANGED, TASK_SEAL_REFUSED, TransitKey, type RunClient, type SealedTask } from "./transit.js";
+import { CardClick, DeviceSignature, INTAKE_KEY_CHANGED, TASK_SEAL_REFUSED, TransitKey, type RunClient, type SealedTask } from "./transit.js";
 import { createLogger } from "../logger.js";
 import type { RunFile } from "./run-files.js";
 import { errMsg } from "./errors.js";
@@ -1491,20 +1491,31 @@ export function isPersonsText(err: unknown): boolean {
   return err instanceof DataPlaneError && (err.reason === "text-needs-signature" || err.reason === "if-changed-not-allowed");
 }
 
+/** Texts as their editor's browser saw them, and its signature over deleting exactly these (op text-delete). */
+export const SignedDelete = z.object({
+  texts: z.array(z.object({ id: z.string().refine(isTextId), kind: z.string().max(64), slot: z.string().max(512), version: z.number().int().min(1).optional() }).strict()).min(1).max(1000),
+  deviceSignature: DeviceSignature,
+}).strict();
+export type SignedDelete = z.infer<typeof SignedDelete>;
+
 /**
  * Every version of these texts, of those the actor may write (their rows are going). One a person
- * signed goes only with `deviceSignature`, its editor's over exactly `ids` (op text-delete).
+ * signed goes only as `signed` names it: that kind and slot, and still at that version.
  */
-export async function deleteTexts(actor: TextActor, ids: string[], deviceSignature?: string): Promise<number> {
+export async function deleteTexts(actor: TextActor, ids: string[], signed?: SignedDelete): Promise<number> {
   if (!ids.length) return 0;
-  const { deleted } = await call("/v1/texts/delete", { ids, deviceSignature }, z.object({ deleted: z.number() }), textScope(actor, ["encrypt"]));
+  const remove = async (body: SignedDelete | { ids: string[] }) => (await call("/v1/texts/delete", body, z.object({ deleted: z.number() }), textScope(actor, ["encrypt"]))).deleted;
+  // Never more than the row dropped: a signature that names another text isn't used.
+  const use = signed?.texts.every((t) => ids.includes(t.id)) ? signed : undefined;
+  const others = ids.filter((id) => !use?.texts.some((t) => t.id === id));
+  const deleted = (use ? await remove(use) : 0) + (others.length ? await remove({ ids: others }) : 0);
   if (deleted < new Set(ids).size) log.warn(`[texts] ${deleted} of ${ids.length} deleted; the others are gone already or not ${actor.userId}'s to delete`);
   return deleted;
 }
 
 /** The texts cleared or deleted columns named go with them (a slot keeps one text: a save after a clear would continue it). */
-export async function deleteNamedTexts(actor: TextActor, columns: unknown[], deviceSignature?: string): Promise<void> {
-  await deleteTexts(actor, columns.flatMap((c) => parseTextMarker(c)?.id ?? []), deviceSignature);
+export async function deleteNamedTexts(actor: TextActor, columns: unknown[], signed?: SignedDelete): Promise<void> {
+  await deleteTexts(actor, columns.flatMap((c) => parseTextMarker(c)?.id ?? []), signed);
 }
 
 export type TextImportItem = { target: TextTarget; versions: Array<{ version: number; text: string; createdAt?: string | undefined }>; active: number };

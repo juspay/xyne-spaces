@@ -88,8 +88,9 @@ describe("saving", () => {
     await storeConfigTexts(actor, agent, plan);
     expect(plane.storeText).toHaveBeenCalledWith(actor, "agent-setting", { orgId: "org-1", agentId: "agent-1", key: "planModePrompt" }, { box, deviceSignature: "s" }, { base: 3 });
     expect(plan.config).toEqual({ planModePrompt: m("a") });
-    await deleteRemovedTexts(actor, plan, "signature");
-    expect(plane.deleteTexts).toHaveBeenCalledWith(actor, [id("b")], "signature");
+    const signed = { texts: [{ id: id("b"), kind: "agent-setting", slot: "agents/agent-1/setting/trigger.one", version: 1 }], deviceSignature: "a.b.c" };
+    await deleteRemovedTexts(actor, plan, signed);
+    expect(plane.deleteTexts).toHaveBeenCalledWith(actor, [id("b")], signed);
   });
 
   it("says which text is too long, and that the settings changed", async () => {

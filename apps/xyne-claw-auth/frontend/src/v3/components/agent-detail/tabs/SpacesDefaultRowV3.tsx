@@ -170,13 +170,13 @@ export function SpacesDefaultRowV3({ agent, view = "standard" }: Props) {
         else delete profile["modelSettings"];
         if (Object.keys(profile).length > 0) cfg["fastModeProfile"] = profile;
         else delete cfg["fastModeProfile"];
-        await updateAgent(agent.slug, { config: cfg });
+        live["revision"] = (await updateAgent(agent.slug, { config: cfg })).config["revision"];
         if (cfg["fastModeProfile"]) live["fastModeProfile"] = cfg["fastModeProfile"];
         else delete live["fastModeProfile"];
       } else {
         if (Object.keys(settings).length > 0) cfg["modelSettings"] = settings as unknown as Record<string, unknown>;
         else delete cfg["modelSettings"];
-        await updateAgent(agent.slug, { config: cfg });
+        live["revision"] = (await updateAgent(agent.slug, { config: cfg })).config["revision"];
         // Mutate the prop-derived config (same pattern as the provider-order
         // card) so other saves in this mount merge against fresh values.
         if (cfg["modelSettings"]) live["modelSettings"] = cfg["modelSettings"];

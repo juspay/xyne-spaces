@@ -105,15 +105,15 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
   const handleCreate = async () => {
     u({ creating: true, error: null });
     try {
-      await createAgent({ slug: effectiveSlug, name: w.name.trim(), description: w.description.trim(), systemPrompt: w.systemPrompt.trim(), color: w.color, ownerUserId: userId });
+      const created = await createAgent({ slug: effectiveSlug, name: w.name.trim(), description: w.description.trim(), systemPrompt: w.systemPrompt.trim(), color: w.color, ownerUserId: userId });
       const hasTools = w.subagents.length || w.direct.length || w.custom.length;
       const hasSkills = w.selectedSkillIds.length > 0;
       if (hasTools || hasSkills) {
         const { updateAgent } = await import("../lib/api");
-        const config: Record<string, unknown> = {};
+        const config: Record<string, unknown> = { revision: created.config["revision"] };
         if (hasTools) config["tools"] = { subagents: w.subagents, direct: w.direct, custom: w.custom };
         await updateAgent(effectiveSlug, {
-          ...(Object.keys(config).length > 0 ? { config } : {}),
+          ...(hasTools ? { config } : {}),
           ...(hasSkills ? { skills: w.selectedSkillIds } : {}),
         });
       }

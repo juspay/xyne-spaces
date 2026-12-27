@@ -819,6 +819,19 @@ describe("texts client", () => {
     fakePlane(403);
     await expect(putText(actor, { target, source: { plain: "x", reason: "seed" } })).rejects.toMatchObject({ status: 403 });
   });
+
+  it("sends a signed deletion as it was signed, and the texts it doesn't name on their own", async () => {
+    fakePlane();
+    onTexts = () => ({ deleted: 1 });
+    const [t1, t2, other] = ["1", "2", "3"].map((n) => `t_${n.repeat(24)}`) as [string, string, string];
+    const signed = (id: string) => ({ texts: [{ id, kind: "agent-setting", slot: "agents/a1/setting/designSystem", version: 2 }], deviceSignature: "d.s.g" });
+    await deleteTexts(actor, [t1, t2], signed(t1));
+    expect(calls.map((c) => [c.path, c.body])).toEqual([["/v1/texts/delete", signed(t1)], ["/v1/texts/delete", { ids: [t2] }]]);
+    calls.length = 0;
+    // One that names a text the save doesn't drop is left out.
+    await deleteTexts(actor, [t1], signed(other));
+    expect(calls.map((c) => c.body)).toEqual([{ ids: [t1] }]);
+  });
 });
 
 describe("a call to one of our own write tools", () => {

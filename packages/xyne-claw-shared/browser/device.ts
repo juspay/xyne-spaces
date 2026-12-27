@@ -33,7 +33,7 @@
  */
 import { z } from "zod";
 import { canonicalJson } from "../src/mcp/canonical-json";
-import { isTextMarker } from "../src/text-refs";
+import { hasAnyMarker, isTextMarker } from "../src/text-refs";
 import { b64url, CryptoKeySchema, enc, fetchData, HttpError, keySlot, randomB64url, unb64url } from "./util";
 import { promptForCode } from "./code-dialog";
 import { aesSeal, sealingKey } from "./sealed-box";
@@ -1100,6 +1100,29 @@ export async function sealText(intake: TextIntake, text: string): Promise<{ keyI
   return { keyId: intake.keyId, epk: b64url(epk), sealed: b64url(sealed) };
 }
 
+/** The longest text the data plane keeps, in UTF-16 units (its MAX_UNITS): by kind, or by an agent setting's key. */
+const MAX_CHARS: Record<string, number> = {
+  "delegation-reason": 1_000,
+  "design-system": 32_000,
+  "design-tokens": 64_000,
+  designSystem: 32_000,
+  "outputFormat.template": 16_384,
+};
+
+/** Refuse `text` for `kind` (an agent's setting: its `key`) before anything is sealed: too long, or words beside a marker this browser couldn't open. */
+export function assertSealable(kind: string, text: unknown, key?: string): void {
+  if (isTextMarker(text) || typeof text !== "string") return;
+  if (hasAnyMarker(text)) throw new Error("This browser can't open one of these texts, so it can't change it. Approve this browser first, then reload the page.");
+  const max = MAX_CHARS[key ?? kind];
+  if (max && text.length > max) throw new Error(`This text is too long: ${text.length.toLocaleString("en-US")} characters, at most ${max.toLocaleString("en-US")}.`);
+}
+
+/** claw-auth's intake, once it is for the text asked for: `kind`, in `slot` when the browser knows it, aimed at `newRow` on a create. */
+export function intakeFor(intake: TextIntake, kind: string, slot?: string, newRow?: NewTextRow): TextIntake {
+  if (intake.kind !== kind || (slot && intake.slot !== slot)) throw new Error("Claw answered for another text. Reload the page and try again.");
+  return newRow ? aimAtRow(intake, newRow) : intake;
+}
+
 /** The row a create call makes: its first text's intake (`create: true`) names the id the create sends. */
 export type NewTextRow = { id?: string };
 
@@ -1134,7 +1157,9 @@ export async function withSealedTexts<P extends object>(
   seal: (kind: string, target: Record<string, unknown>, text: string) => Promise<unknown>,
 ): Promise<P> {
   const out = { ...payload } as Record<string, unknown>;
-  for (const [field, [kind, target]] of Object.entries(fields) as Array<[string, [string, Record<string, unknown>]]>) {
+  const named = Object.entries(fields) as Array<[string, [string, Record<string, unknown>]]>;
+  for (const [field, [kind, target]] of named) assertSealable(kind, out[field], target["settingKey"] as string | undefined);
+  for (const [field, [kind, target]] of named) {
     const text = out[field];
     if (isTextMarker(text)) {
       if (!MARKER_SENT_BACK.has(kind)) delete out[field];
@@ -1188,15 +1213,28 @@ export async function textCopySignature(org: string | undefined, from: string, t
 /** A skill file's path as claw-auth stores it (normalizeSkillRelativePath). */
 const storedPath = (path: string) => path.trim().replace(/\\/g, "/").split("/").filter((s) => s && s !== ".").join("/");
 
+/** A stored text as its editor sees it: what it is, and the active version when they know it. */
+export type NamedText = { id: string; kind: string; slot: string; version?: number };
+/** The texts a save deletes, with its editor's signature over exactly these. */
+export type SignedTextDelete = { texts: NamedText[]; deviceSignature: string };
+
 /** The texts of the files of a skill (as its file list names them) that an upload of `files` removes. */
-export function removedFileTexts(current: ReadonlyArray<{ relativePath: string; textId?: string | undefined }>, files: ReadonlyArray<{ relativePath: string }>): string[] {
+export async function removedFileTexts(
+  current: ReadonlyArray<{ relativePath: string; textId?: string | undefined; skillId?: string | undefined }>,
+  files: ReadonlyArray<{ relativePath: string }>,
+): Promise<NamedText[]> {
   const kept = new Set(files.map((f) => storedPath(f.relativePath)));
-  return current.flatMap((f) => (f.textId && !kept.has(f.relativePath) ? [f.textId] : []));
+  const out: NamedText[] = [];
+  for (const { relativePath, textId, skillId } of current) {
+    if (textId && skillId && !kept.has(relativePath)) out.push({ id: textId, kind: "skill-file", slot: `skills/${skillId}/files/${(await sha256Hex(relativePath)).slice(0, 32)}` });
+  }
+  return out;
 }
 
-/** Deleting texts `ids` with every version, whatever their order. */
-export async function textDeleteSignature(org: string | undefined, ids: readonly string[]): Promise<string> {
-  return deviceSignature({ op: "text-delete", ...forOrg(org), texts: await sha256Hex([...ids].sort().join("\n")) });
+/** Deleting `texts` with every version: only as the kind, slot and version named here (texts.rs, Doomed). */
+export async function signedTextDelete(org: string | undefined, texts: NamedText[]): Promise<SignedTextDelete> {
+  const lines = texts.map((t) => `${t.id}|${t.kind}|${t.slot}|${t.version ?? ""}`).sort();
+  return { texts, deviceSignature: await deviceSignature({ op: "text-delete", ...forOrg(org), texts: await sha256Hex(lines.join("\n")) }) };
 }
 
 /** Approving anchored edits on version `base` of text `id`: the signature names the edits' canonical SHA-256. */

@@ -5,7 +5,6 @@
  */
 import axios from 'axios';
 import {
-  aimAtRow,
   cardRunSignature,
   connectionSignatureHeaders,
   credentialSignature,
@@ -16,7 +15,10 @@ import {
   type IntakeBox,
   shareSignature,
   textActivateSignature,
-  textDeleteSignature,
+  intakeFor,
+  signedTextDelete,
+  type NamedText,
+  type SignedTextDelete,
   clawOrg,
   forgetClawOrg,
   textSignature,
@@ -283,10 +285,10 @@ const notApproved = (err: unknown): boolean =>
  * from the click that asked for the action: the prompt needs it), then sign again. Rejects with
  * ClawDeviceSigningError when the browser can't be approved.
  */
-export async function signWithClawDevice(
-  sign: () => Promise<string>,
+export async function signWithClawDevice<T>(
+  sign: () => Promise<T>,
   user: ClawPasskeyUser = signedInPasskeyUser(),
-): Promise<string> {
+): Promise<T> {
   try {
     return await sign();
   } catch (err) {
@@ -446,14 +448,14 @@ export async function sealClawText(
   kind: string,
   target: Record<string, unknown>,
   text: string,
-  newRow?: NewTextRow,
+  { newRow, slot }: { newRow?: NewTextRow | undefined; slot?: string } = {},
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<SealedClawText> {
   const named = await clawApiRequest<TextIntake>('/texts/intake', {
     method: 'POST',
     body: JSON.stringify({ kind, for: target, ...(newRow ? { create: true } : {}) }),
   });
-  const intake = newRow ? aimAtRow(named, newRow) : named;
+  const intake = intakeFor(named, kind, slot, newRow);
   const box = await sealText(intake, text);
   const deviceSignature = await signWithClawDevice(
     () =>
@@ -477,7 +479,7 @@ export function withSealedClawTexts<P extends object>(
   newRow?: NewTextRow,
 ): Promise<P> {
   return withSealedTexts(payload, fields, (kind, target, text) =>
-    sealClawText(kind, target, text, newRow),
+    sealClawText(kind, target, text, { newRow }),
   );
 }
 
@@ -501,17 +503,17 @@ export function clawTextActivateSignature(
   return signForClawOrg(org => textActivateSignature(org, id, Number(version), action), user);
 }
 
-/** The device signature that deletes stored texts `ids` (a skill's removed files). */
-export function clawTextDeleteSignature(ids: readonly string[]): Promise<string> {
-  return signForClawOrg(org => textDeleteSignature(org, ids));
+/** Stored texts with the device signature that deletes them (a skill's removed files). */
+export function clawTextDelete(texts: NamedText[]): Promise<SignedTextDelete> {
+  return signForClawOrg(org => signedTextDelete(org, texts));
 }
 
 /** A signature naming the org this session acts in, asked for afresh: a workspace switch changes it. */
-function signForClawOrg(
-  sign: (org: string | undefined) => Promise<string>,
+function signForClawOrg<T>(
+  sign: (org: string | undefined) => Promise<T>,
   user: ClawPasskeyUser = signedInPasskeyUser(),
   headers: Record<string, string> = {},
-): Promise<string> {
+): Promise<T> {
   forgetClawOrg();
   return signWithClawDevice(
     async () => sign(await clawOrg(`${CLAW_API_BASE}/api/v1`, headers)),

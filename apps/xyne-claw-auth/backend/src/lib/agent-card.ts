@@ -25,6 +25,7 @@ import {
 import { hasSealedText, isTextMarker } from "xyne-claw-shared/text-refs";
 import { z } from "zod";
 import { errMsg } from "./errors.js";
+import { withRevision } from "./agent-config-validation.js";
 import { DeviceSignature } from "./transit.js";
 import { copyText, deleteTexts, ensureText, storeText, TextBox, textTarget, type PutTextResult } from "./data-plane.js";
 import type { AvailableToolsCatalog, Integration, IntegrationToolEntry } from "../routes/tools.js";
@@ -942,10 +943,10 @@ export async function resolveAgentDraft(
       kbScope: effectiveKbScope,
       color: draft.color?.trim() || "#6366f1",
       modelId: applied.modelId?.trim() ?? "",
-      config: {
+      config: withRevision({
         tools: toConfigTools(resolved),
         ...(providerOrder.length > 0 ? { providerOrder } : {}),
-      },
+      }),
       owner: { connect: { id: request.requesterId } },
       org: { connect: { id: request.orgId } },
     });

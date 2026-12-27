@@ -205,7 +205,7 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
       // No explicit scope choice in the UI — an empty allowlist means the
       // agent matches the running user's own spaces access.
       const isUserScopedKb = w.selectedKbResources.length === 0;
-      await createAgent({
+      const created = await createAgent({
         slug: effectiveSlug,
         name: w.name.trim(),
         description: w.description.trim(),
@@ -224,14 +224,14 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
       const hasResearchAgentConfig = w.custom.includes("query-codebase") || w.custom.includes("review-pull-request") || w.researchAgentProductId || w.researchAgentRepositoryId;
       if (hasTools || hasSkills || hasResearchAgentConfig || hasRepoUrl) {
         const { updateAgent } = await import("../../../lib/api");
-        const config: Record<string, unknown> = {};
+        const config: Record<string, unknown> = { revision: created.config["revision"] };
         if (hasTools) config["tools"] = { subagents: w.subagents, direct: w.direct, custom: w.custom };
         if (hasResearchAgentConfig) {
           config["product_id"] = w.researchAgentProductId || null;
           config["repository_id"] = w.researchAgentRepositoryId || null;
         }
         await updateAgent(effectiveSlug, {
-          ...(Object.keys(config).length > 0 ? { config } : {}),
+          ...(hasTools || hasResearchAgentConfig ? { config } : {}),
           ...(hasSkills ? { skills: w.selectedSkillIds } : {}),
         });
       }

@@ -1672,7 +1672,7 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
   const [generating, setGenerating] = useState(false);
 
   // Free-form scalar config (env-style key/value), excludes structured keys managed above.
-  const STRUCTURED_KEYS = new Set(["tools", "subagentSkills", "skillTriggers", "promptInjections", "sandboxRepo", "citationReflection", "autoToolCitations"]);
+  const STRUCTURED_KEYS = new Set(["revision", "tools", "subagentSkills", "skillTriggers", "promptInjections", "sandboxRepo", "citationReflection", "autoToolCitations"]);
   const initialCustomConfig: Record<string, string> = {};
   for (const [k, v] of Object.entries(agent.config ?? {})) {
     if (STRUCTURED_KEYS.has(k)) continue;
