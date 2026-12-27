@@ -1,5 +1,4 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
-import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X, ChevronLeft } from 'lucide-react';
 import { FlowRenderer } from './FlowRenderer';
 import type { FlowDefinition, AppActionResponse, FlowState } from '@xyne/shared';
@@ -168,77 +167,65 @@ export const FlowScreenManager: React.FC<FlowScreenManagerProps> = ({
       />
 
       {/* ── Popup for action-response screens ── */}
-      <DialogPrimitive.Root open={popupOpen} onOpenChange={open => !open && closePopup()}>
-        <DialogPrimitive.Portal>
-          <DialogPrimitive.Overlay className='fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0' />
-
-          <DialogPrimitive.Content
-            className='fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-full max-w-sm focus:outline-hidden
-              data-[state=open]:animate-in data-[state=closed]:animate-out
-              data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0
-              data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95
-              duration-200'
-          >
-            <DialogPrimitive.Title className='sr-only'>
-              {popupScreen?.title ?? 'Flow action'}
-            </DialogPrimitive.Title>
-            <DialogPrimitive.Description className='sr-only'>
-              App flow action screen
-            </DialogPrimitive.Description>
-
-            <div className='rounded-xl border border-border bg-popover text-popover-foreground shadow-xl overflow-hidden'>
-              {/* Header */}
-              <div className='flex items-center justify-between px-4 py-2.5 border-b border-border bg-muted'>
-                <div className='flex items-center gap-1'>
-                  {hasMultiplePopups && (
-                    <Button
-                      variant='ghost'
-                      size='iconSm'
-                      onClick={goBack}
-                      className='mr-1 size-5'
-                      aria-label='Back'
-                      data-track-category='flow'
-                      data-track-name='back-popup'
-                    >
-                      <ChevronLeft className='size-3.5' />
-                    </Button>
-                  )}
-                  <span className='text-xs font-semibold text-foreground uppercase tracking-wide'>
-                    {popupScreen?.title ?? 'Action'}
-                  </span>
-                </div>
+      <Dialog
+        open={popupOpen}
+        onOpenChange={open => !open && closePopup()}
+        title={popupScreen?.title ?? 'Flow action'}
+        description='App flow action screen'
+        mobileVariant='dialog'
+        className='block w-full max-w-sm gap-0 rounded-none bg-transparent p-0 shadow-none ring-0'
+      >
+        <div className='rounded-xl border border-border bg-popover text-popover-foreground shadow-xl overflow-hidden'>
+          {/* Header */}
+          <div className='flex items-center justify-between px-4 py-2.5 border-b border-border bg-muted'>
+            <div className='flex items-center gap-1'>
+              {hasMultiplePopups && (
                 <Button
                   variant='ghost'
                   size='iconSm'
-                  onClick={closePopup}
-                  className='size-5'
-                  aria-label='Close'
+                  onClick={goBack}
+                  className='mr-1 size-5'
+                  aria-label='Back'
                   data-track-category='flow'
-                  data-track-name='close-popup'
+                  data-track-name='back-popup'
                 >
-                  <X className='size-3.5' />
+                  <ChevronLeft className='size-3.5' />
                 </Button>
-              </div>
-
-              {/* Content */}
-              <div className='p-3'>
-                {popupScreen && (
-                  <FlowRenderer
-                    key={popupScreen.screenId}
-                    flow={popupScreen}
-                    messageId={messageId}
-                    conversationId={conversationId}
-                    {...(messageContext && { messageContext })}
-                    onAppAction={handleAppAction}
-                    onStateChange={handlePopupStateChange}
-                    compact={true}
-                  />
-                )}
-              </div>
+              )}
+              <span className='text-xs font-semibold text-foreground uppercase tracking-wide'>
+                {popupScreen?.title ?? 'Action'}
+              </span>
             </div>
-          </DialogPrimitive.Content>
-        </DialogPrimitive.Portal>
-      </DialogPrimitive.Root>
+            <Button
+              variant='ghost'
+              size='iconSm'
+              onClick={closePopup}
+              className='size-5'
+              aria-label='Close'
+              data-track-category='flow'
+              data-track-name='close-popup'
+            >
+              <X className='size-3.5' />
+            </Button>
+          </div>
+
+          {/* Content */}
+          <div className='p-3'>
+            {popupScreen && (
+              <FlowRenderer
+                key={popupScreen.screenId}
+                flow={popupScreen}
+                messageId={messageId}
+                conversationId={conversationId}
+                {...(messageContext && { messageContext })}
+                onAppAction={handleAppAction}
+                onStateChange={handlePopupStateChange}
+                compact={true}
+              />
+            )}
+          </div>
+        </div>
+      </Dialog>
     </>
   );
 };
@@ -247,6 +234,7 @@ export const FlowScreenManager: React.FC<FlowScreenManagerProps> = ({
 
 import type { FlowComponent } from '@xyne/shared';
 import { Button } from '@/components/ui/Button';
+import { Dialog } from '../ui/Dialog';
 
 function patchComponents(
   components: FlowComponent[],
