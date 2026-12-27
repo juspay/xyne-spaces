@@ -5,8 +5,8 @@
  * under the data plane's call record (servers.ts); the connection comes from the call's environment
  * (call-env.ts).
  *
- * No user approval is required — the bot acts autonomously using its own app token
- * (XYNE_SPACES_APP_TOKEN, from the adapter's buildCommand).
+ * The bot acts with its own app token (XYNE_SPACES_APP_TOKEN, from the adapter's buildCommand). Its
+ * send needs approval when it leaves the run's own chat (the data plane decides).
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { callEnv } from "../call-env.js";
@@ -53,6 +53,8 @@ const SEND_MESSAGE_TOOL = {
     "(c) scheduled-job alerts the bot fires autonomously, " +
     "(d) when the user explicitly says 'post this to #other-channel as the bot'. " +
     "" +
+    "A message anywhere but the thread you run in, or to anyone but the person you run for, waits for approval. " +
+    "" +
     "Wrong uses: ANY normal answer to the user's current question (just return the text — the framework posts it). " +
     "" +
     "If the human asks you to write something on THEIR behalf (so it shows up as them), " +
@@ -66,16 +68,15 @@ const SEND_MESSAGE_TOOL = {
     "or targetUserId (open/find a bot DM with that user and post there) with content. " +
     "Use targetUserId for personal DMs; do not pass a human-human DM conversationId/channelId because the bot is not a participant there. " +
     "Cross-channel posting: provide targetChannelId to post in a different channel — the bot auto-joins PUBLIC channels " +
-    "and reports failure for PRIVATE channels. When targetChannelId is set, confirms the action in the source thread.",
+    "and reports failure for PRIVATE channels.",
   inputSchema: {
     type: "object" as const,
     properties: {
       content: { type: "string", description: "Message content to post (supports HTML for @mentions)" },
       conversationId: { type: "string", description: "Reply in this conversation thread (used when no targetChannelId)" },
       channelId: { type: "string", description: "Post in this channel (used when no targetChannelId and no conversationId)" },
-      targetChannelId: { type: "string", description: "Cross-channel posting: Channel ID to post in. Posts there and confirms in source thread." },
+      targetChannelId: { type: "string", description: "Cross-channel posting: Channel ID to post in." },
       targetUserId: { type: "string", description: "Personal DM posting: user ID to DM as the bot. Opens/finds a bot↔user DM before posting." },
-      sourceConversationId: { type: "string", description: "Source conversation/thread ID for the confirmation reply when using targetChannelId (auto-detected from session if omitted)" },
     },
     required: ["content"],
   },
