@@ -15,9 +15,15 @@ import { PPTX_DESIGNER_SYSTEM_PROMPT } from "./prompt.js";
 
 import { createLogger } from "../../logger.js";
 import { serviceFetch } from "../../mcp/outbound.js";
+import { readCapped } from "../../mcp/safe-fetch.js";
 const log = createLogger("tools");
 
 // ─── HTTP helper ─────────────────────────────────────────────────────────────
+
+const ANSWER_TIMEOUT_MS = 10 * 60_000;
+const MAX_ANSWER_BYTES = 25 * 1024 * 1024;
+const MAX_SLIDES = 60;
+const MAX_OBJECTS_PER_SLIDE = 500;
 
 /** POST JSON to the configured model gateway. */
 async function postJson(
@@ -25,8 +31,15 @@ async function postJson(
   body: string,
   headers: Record<string, string>,
 ): Promise<{ status: number; text: string }> {
-  const res = await serviceFetch(url, url, { method: "POST", headers, body });
-  return { status: res.status, text: await res.text() };
+  try {
+    const res = await serviceFetch(url, url, { method: "POST", headers, body, signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS) });
+    return { status: res.status, text: (await readCapped(res, MAX_ANSWER_BYTES, url)).toString("utf8") };
+  } catch (err) {
+    const { name, code } = err as { name?: string; code?: string };
+    if (name === "TimeoutError") throw new Error(`the model took longer than ${ANSWER_TIMEOUT_MS / 60_000} minutes. Ask for fewer slides.`);
+    if (code === "response-too-large") throw new Error(`the model's answer is over ${MAX_ANSWER_BYTES / 1024 / 1024} MB. Ask for fewer slides or images.`);
+    throw err;
+  }
 }
 
 // ─── Sanitizers ──────────────────────────────────────────────────────────────
@@ -128,10 +141,20 @@ function sanitizeOptions(options: unknown, elementType: string): Record<string, 
   return opts;
 }
 
+const IMAGE_DATA = /^(?:data:)?image\/(?:png|jpe?g|gif|webp|svg\+xml);base64,/i;
+
+/** Image options with their data in them; undefined for an image that only names where it is. */
+function embeddedImage(options: Record<string, unknown>, ...elsewhere: unknown[]): Record<string, unknown> | undefined {
+  const { path, data, ...rest } = options;
+  const found = [data, path, ...elsewhere].find((v) => typeof v === "string" && IMAGE_DATA.test(v));
+  return found === undefined ? undefined : { ...rest, data: found };
+}
+
 function sanitizeBackground(bg: unknown): unknown {
   if (!bg) return bg;
   if (typeof bg === "string") return { color: bg.replace(/^#/, "") };
-  const out = { ...(bg as Record<string, unknown>) };
+  const { path: _path, data: _data, ...plain } = bg as Record<string, unknown>;
+  const out = embeddedImage(bg as Record<string, unknown>) ?? plain;
   if (typeof out["color"] === "string") out["color"] = (out["color"] as string).replace(/^#/, "");
   return out;
 }
@@ -369,7 +392,8 @@ async function renderPptBuffer(pptConfig: {
   title?: string;
   layout?: string;
   slides: unknown[];
-}): Promise<{ buffer: Buffer; title: string; slideCount: number; skipped: number }> {
+}): Promise<{ buffer: Buffer; title: string; slideCount: number; skipped: number; imagesLeftOut: number }> {
+  if (pptConfig.slides.length > MAX_SLIDES) throw new Error(`the deck has ${pptConfig.slides.length} slides; at most ${MAX_SLIDES} can be rendered.`);
   // pptxgenjs v4 ships a dual CJS/ESM build. Under Node 22.12+ the ESM build
   // (pptxgen.es.js) can trip "Cannot require() ES Module … in a cycle" when
   // another dep loads it synchronously. Bypass by loading through createRequire,
@@ -392,6 +416,7 @@ async function renderPptBuffer(pptConfig: {
 
   const slides = pptConfig.slides;
   let skipped = 0;
+  let imagesLeftOut = 0;
 
   for (let si = 0; si < slides.length; si++) {
     const slideConfig = slides[si] as Record<string, unknown> | undefined;
@@ -401,9 +426,9 @@ async function renderPptBuffer(pptConfig: {
     try {
       slide = pptx.addSlide();
       if (slideConfig["background"]) {
-        (slide as unknown as { background: unknown }).background = sanitizeBackground(
-          slideConfig["background"],
-        );
+        const bg = slideConfig["background"] as Record<string, unknown>;
+        if (typeof bg === "object" && (bg["path"] || bg["data"]) && !embeddedImage(bg)) imagesLeftOut++;
+        (slide as unknown as { background: unknown }).background = sanitizeBackground(bg);
       }
     } catch (slideErr) {
       log.warn(`[ppt] slide ${si + 1} init failed, skipping: ${slideErr}`);
@@ -415,6 +440,9 @@ async function renderPptBuffer(pptConfig: {
       slideConfig["elements"] ??
       slideConfig["content"] ??
       []) as unknown[];
+    if (items.length > MAX_OBJECTS_PER_SLIDE) {
+      throw new Error(`slide ${si + 1} has ${items.length} objects; at most ${MAX_OBJECTS_PER_SLIDE} can be rendered.`);
+    }
 
     for (let oi = 0; oi < items.length; oi++) {
       const obj = items[oi] as Record<string, unknown> | undefined;
@@ -449,10 +477,9 @@ async function renderPptBuffer(pptConfig: {
             break;
           }
           case "image": {
-            const imgOpts: Record<string, unknown> = { ...opts };
-            if (!imgOpts["path"] && !imgOpts["data"] && obj["src"]) imgOpts["path"] = obj["src"];
-            if (!imgOpts["path"] && !imgOpts["data"] && obj["url"]) imgOpts["path"] = obj["url"];
-            (slide as any).addImage(imgOpts);
+            const imgOpts = embeddedImage(opts, obj["data"], obj["src"], obj["url"]);
+            if (imgOpts) (slide as any).addImage(imgOpts);
+            else imagesLeftOut++;
             break;
           }
           case "chart": {
@@ -517,13 +544,14 @@ async function renderPptBuffer(pptConfig: {
   if (skipped > 0) log.warn(`[ppt] ${skipped} objects skipped due to errors`);
 
   const buffer = Buffer.from((await pptx.write({ outputType: "nodebuffer" })) as ArrayBuffer);
-  return { buffer, title, slideCount: slides.length, skipped };
+  return { buffer, title, slideCount: slides.length, skipped, imagesLeftOut };
 }
 
 function formatAttachmentResponse(
   buffer: Buffer,
   title: string,
   pptConfig: { title?: string; layout?: string; slides: unknown[] },
+  imagesLeftOut: number,
 ): string {
   const safeTitle = title.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40) || "presentation";
   const fileName = `${safeTitle}.pptx`;
@@ -535,6 +563,7 @@ function formatAttachmentResponse(
     `[ATTACHMENT:${fileName}:${PPTX_MIME}]\n` +
     `${buffer.toString("base64")}\n\n` +
     `Rendered ${fileName} (${pptConfig.slides.length} slides). ` +
+    (imagesLeftOut > 0 ? `${imagesLeftOut} image(s) left out: only images embedded as data:image/...;base64 can be placed, not links or files. ` : "") +
     `Slide JSON is below — pass it to edit-ppt if the user requests changes.\n\n` +
     `${JSON_START}\n${slidesJson}\n${JSON_END}`
   );
@@ -595,11 +624,11 @@ export const createPptTool: ToolDefinition = {
       if (!pptConfig.title) pptConfig.title = query.slice(0, 60);
       if (!pptConfig.layout) pptConfig.layout = "LAYOUT_16x9";
 
-      const { buffer, title } = await renderPptBuffer(pptConfig);
+      const { buffer, title, imagesLeftOut } = await renderPptBuffer(pptConfig);
       log.info(
         `[create-ppt] rendered (${(buffer.length / 1024).toFixed(0)}KB), slides=${pptConfig.slides.length}`,
       );
-      return formatAttachmentResponse(buffer, title, pptConfig);
+      return formatAttachmentResponse(buffer, title, pptConfig, imagesLeftOut);
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Unknown error";
       log.error(`[create-ppt] error: ${msg}`);
@@ -692,11 +721,11 @@ export const editPptTool: ToolDefinition = {
       if (!pptConfig.title) pptConfig.title = prevObj.title ?? "Presentation";
       if (!pptConfig.layout) pptConfig.layout = prevObj.layout ?? "LAYOUT_16x9";
 
-      const { buffer, title } = await renderPptBuffer(pptConfig);
+      const { buffer, title, imagesLeftOut } = await renderPptBuffer(pptConfig);
       log.info(
         `[edit-ppt] rendered (${(buffer.length / 1024).toFixed(0)}KB), slides=${pptConfig.slides.length}`,
       );
-      return formatAttachmentResponse(buffer, title, pptConfig);
+      return formatAttachmentResponse(buffer, title, pptConfig, imagesLeftOut);
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Unknown error";
       log.error(`[edit-ppt] error: ${msg}`);
