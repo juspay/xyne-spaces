@@ -5,6 +5,7 @@ import { checkCommand, checkCopy, SignatureRefusedError, platformProviderConfig,
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Router, type NextFunction, type Request, type Response } from "express";
@@ -225,7 +226,8 @@ import {
 } from "../suggest-goal-tool.js";
 import {
   createWorkspace,
-  deleteWorkspace,
+  releaseWorkspace,
+  deleteIdleWorkspace,
   isAllowedCwd,
   writeWorkspaceBinaryFiles,
 } from "../workspace.js";
@@ -1225,6 +1227,7 @@ router.post("/clear-session", requireClawAuthService, reportUndeclaredBodyKeys(c
   }
   try {
     await deleteSession(sessionKey);
+    await deleteIdleWorkspace(sessionKey);
     clog.info(`[run] /clear-session: deleted session ${sessionKey}`);
     res.json({ success: true });
   } catch (err) {
@@ -1613,11 +1616,11 @@ async function processBoundTask(
   // tools (see answer-context.ts).
   const answerFromContext = answerFromContextEnabled(agentConfig);
   let mcpCleanup: (() => Promise<void>) | undefined;
-  // Absolute paths of raw recordings staged into a CALLER-OWNED cwd. Ephemeral
-  // workspaces are deleted whole in the finally, but a persistent cwd survives
-  // the run — without explicit cleanup, up-to-1GB screen captures accumulate
-  // under <cwd>/.context/recordings/ forever.
-  const stagedRecordingAbsPaths: string[] = [];
+  // Where this run put its raw recordings (up to 1 GB each). A conversation's workspace and a
+  // caller's cwd outlive the run, so the finally deletes them.
+  let recordingsDir: string | undefined;
+  /** The workspace this run holds (workspace.ts), when it has one of its own. */
+  let workspace: { key: string; oneOff: boolean } | undefined;
   const tid = traceId ?? sessionId.slice(0, 8);
   const log = (msg: string) => clog.info(`[run] [${tid}] ${msg}`);
   const logErr = (msg: string, err?: unknown) =>
@@ -1802,10 +1805,14 @@ async function processBoundTask(
       !isPlanMode &&
       !isDailyBrief &&
       !isProactivity;
-    const planGateSession = buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ?? (piSessionConversationId || conversationId);
+    // The conversation's key for its session, its subagents' sessions and its workspace; none for a
+    // one-off run. When claw-auth has cloned the session to a branch, `piSessionConversationId` names
+    // that; the DB `conversationId` stays the same (a single logical chat).
+    const sessionKey =
+      buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ?? (piSessionConversationId || conversationId);
     const planGatePreviousReply =
-      planGateSession && planGateEligible && isShortFollowUp(requireRun().task?.facts.chars ?? Number.POSITIVE_INFINITY)
-        ? dropClearedCopy(planGateSession).catch(() => false).then((good) => (good ? previousAgentReply(sessionDir(planGateSession), sessionId) : undefined))
+      sessionKey && planGateEligible && isShortFollowUp(requireRun().task?.facts.chars ?? Number.POSITIVE_INFINITY)
+        ? dropClearedCopy(sessionKey).catch(() => false).then((good) => (good ? previousAgentReply(sessionDir(sessionKey), sessionId) : undefined))
         : Promise.resolve(undefined);
     const planGateDecision = planGateEligible
       ? planGatePreviousReply.then((previous) => decidePlanTracking(task, agentConfig, {}, previous)).catch(() => null)
@@ -1822,14 +1829,11 @@ async function processBoundTask(
     // the agent would answer follow-ups with "I don't have any record of that in
     // this conversation" (2026-08-30).
     //
-    // Same identifier as the session store below, so cwd is stable exactly when
-    // the session is. Runs with no conversation (one-shots, automations) keep a
-    // per-run ephemeral workspace.
-    const workspaceStoreKey =
-      buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ??
-      (piSessionConversationId ?? conversationId);
-    const workspaceDir =
-      requestCwd ?? (await createWorkspace(workspaceStoreKey ?? sessionId));
+    // Same identifier as the session store, so cwd is stable exactly when the
+    // session is. Runs with no conversation (one-shots, automations) keep a
+    // per-run workspace, deleted when they end.
+    if (!requestCwd) workspace = { key: sessionKey || sessionId, oneOff: !sessionKey };
+    const workspaceDir = workspace ? await createWorkspace(workspace.key) : requestCwd!;
     const toolPermissions =
       (agentConfig?.["toolPermissions"] as
         | Record<string, string>
@@ -1887,9 +1891,9 @@ async function processBoundTask(
     const dropped = derivedContextFiles.filter((f) => !f.path.endsWith(".video.md")).length;
     if (dropped > 0) log(`Attachments other than images and videos dropped: ${dropped} (claw-auth converts them)`);
 
-    // /record-skill only: retain the raw recording in the ephemeral run
-    // workspace until analyze-skill-recording copies it into this
-    // conversation's sandbox. The workspace is deleted by normal run cleanup.
+    // /record-skill only: keep the raw recording in the workspace, in a folder of
+    // this run, until analyze-skill-recording copies it into this conversation's
+    // sandbox. The finally deletes that folder.
     const recordingFiles: Array<{
       fileName: string;
       mimeType: string;
@@ -1898,14 +1902,14 @@ async function processBoundTask(
       attachmentId?: string;
     }> = (recordingRefs ?? []).map((recording) => ({ ...recording }));
     if (videoBuffersByName.length > 0) {
+      recordingsDir = join(workspaceDir, ".context", "recordings", sessionId);
       for (const video of videoBuffersByName) {
-        const requestedPath = `recordings/${video.fileName}`;
+        const requestedPath = `recordings/${sessionId}/${video.fileName}`;
         const [writtenPath] = await writeWorkspaceBinaryFiles(workspaceDir, [
           { path: requestedPath, data: video.buf },
         ]);
         if (writtenPath) {
           recordingFiles.push({ fileName: video.fileName, mimeType: video.mimeType, relPath: writtenPath });
-          if (requestCwd) stagedRecordingAbsPaths.push(join(workspaceDir, writtenPath));
         }
       }
       log(`Record-skill originals staged: ${recordingFiles.length}`);
@@ -3888,14 +3892,6 @@ async function processBoundTask(
       log(`[answer-context] scope=${scope} sources=${sections.length} chars=${block.length} in ${Date.now() - retrieveStartedAt}ms`);
     }
 
-    // Key sessions by user + conversationId + agentSlug so each caller gets an isolated sandbox per thread.
-    // Branching: when claw-auth has cloned the source session to a sibling
-    // `piSessionConversationId`, use THAT as the storage key — the DB
-    // `conversationId` stays the same (single logical chat) but the PI
-    // session JSONL file lives at the branched dir.
-    const sessionConversationId = piSessionConversationId ?? conversationId;
-    const sessionKey =
-      buildSandboxStoreKey(userId, sessionConversationId, agentSlug) ?? sessionConversationId;
     const runtimeProvider = parentProviderConfig ? provider : undefined;
     const providerConfig = parentProviderConfig;
     // Convert image attachments to ImageContent format for the LLM, then
@@ -5279,18 +5275,11 @@ async function processBoundTask(
     if (mcpCleanup) {
       await mcpCleanup().catch(() => {});
     }
-    if (!requestCwd) {
-      // Clean up ephemeral workspace. (Host-side git worktrees no longer
-      // exist — repo work happens in the sandbox.)
-      await deleteWorkspace(sessionId).catch(() => {});
-    } else if (stagedRecordingAbsPaths.length > 0) {
-      // Persistent cwd survives the run — remove the raw recordings we staged
-      // into it (the sandbox has its own copy once analysis ran).
-      const { unlink } = await import("node:fs/promises");
-      for (const p of stagedRecordingAbsPaths) {
-        await unlink(p).catch(() => {});
-      }
+    // The sandbox has its own copy once analysis ran.
+    if (recordingsDir) {
+      await rm(recordingsDir, { recursive: true, force: true }).catch(() => clog.warn(`[run] recordings of ${sessionId} not removed`));
     }
+    if (workspace) await releaseWorkspace(workspace.key, workspace);
     // Free the per-run plan/todo state (todo-write store) so it doesn't
     // accumulate across runs. No-op when the run never used todo-write.
     clearPlan(sessionId);

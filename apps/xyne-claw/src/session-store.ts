@@ -27,6 +27,7 @@ import { createLogger } from "./logger.js";
 import { createdSince, fromBeforeClear, keptAfterClear, transcriptCreatedAt } from "./session-cleared.js";
 import { branchSealedSession, currentTranscript, newTranscriptPath, readSealedLines, SEALED_SESSION_EXT } from "./sealed-session.js";
 import { resealSessionDir } from "./sealed-transfer.js";
+import { sweepRunFolders } from "./workspace.js";
 const log = createLogger("session-store");
 
 // Local session dirs are a CACHE, not the system of record: every run flushes
@@ -1352,11 +1353,11 @@ async function evictForDiskPressure(): Promise<void> {
 
 /** Start periodic cleanup */
 export function startSessionCleanup(): void {
-  // Run once on startup
-  cleanupSessions().catch(() => {});
-
-  // Then periodically
-  setInterval(() => {
+  const clean = () => {
     cleanupSessions().catch(() => {});
-  }, CLEANUP_INTERVAL_MS).unref();
+    sweepRunFolders().catch(() => {});
+  };
+  // Run once on startup, then periodically
+  clean();
+  setInterval(clean, CLEANUP_INTERVAL_MS).unref();
 }
