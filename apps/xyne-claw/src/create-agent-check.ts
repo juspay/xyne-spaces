@@ -1,5 +1,6 @@
 import { SERVER } from "./config.js";
 import { createLogger } from "./logger.js";
+import { refOf } from "./markers.js";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { internalFetch } from "./safe-fetch.js";
 
@@ -16,9 +17,10 @@ export interface CreateAgentCheck {
 
 const PASS: CreateAgentCheck = { refusal: null, notGranted: [] };
 
-function withoutPrompt(params: Record<string, unknown>): Record<string, unknown> {
-  const { systemPrompt: _prompt, ...rest } = params;
-  return rest;
+/** The check takes a draft with a prompt for a usable one, and never needs its words: only a reference goes. */
+function withoutPlainPrompt(params: Record<string, unknown>): Record<string, unknown> {
+  const { systemPrompt, ...rest } = params;
+  return typeof systemPrompt === "string" && refOf(systemPrompt) ? params : rest;
 }
 
 /** claw-auth checks the draft for the run `sessionToken` names: its user, in their org. */
@@ -33,8 +35,7 @@ export async function checkCreateAgent(
     const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...clawAuthHeaders("POST", url, sessionToken) },
-      // The check reads names and tools only; a draft prompt never leaves the pod for it.
-      body: JSON.stringify({ params: withoutPrompt(params) }),
+      body: JSON.stringify({ params: withoutPlainPrompt(params) }),
       signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
     });
     if (!res.ok) return PASS;

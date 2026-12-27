@@ -96,7 +96,9 @@ import {
 import { AgentByline } from '../../../AIScreen/ConversationAgents';
 import { FollowUpSuggestions } from '../../../AIScreen/FollowUpSuggestions';
 import { PendingActionBlock } from './PendingActionBlock';
+import type { CardOrigin } from '../../../../services/claw/sealedCard';
 import {
+  pendingActionOrigin,
   respondToPendingAction,
   resolvePendingActionLocally,
 } from '../../../../services/XyneAI/XyneAIPendingActionService';
@@ -654,7 +656,9 @@ interface MessageContentProps {
   trackContext?: Record<string, unknown> | undefined;
   /** See MessageItemProps.flowCards — absence means render no cards. */
   flowCards?: { conversationId: string; onActionComplete: () => void } | undefined;
-  onInterceptPendingAction?: ((action: PendingAction, approved: boolean) => boolean) | undefined;
+  onInterceptPendingAction?:
+    | ((action: PendingAction, approved: boolean, origin: CardOrigin) => boolean)
+    | undefined;
 }
 
 interface SingleStatObject {
@@ -755,7 +759,9 @@ interface MessageItemProps {
    *  is the off switch, so a surface that cannot service a flow action never
    *  shows a card it would leave stuck. */
   flowCards?: { conversationId: string; onActionComplete: () => void } | undefined;
-  onInterceptPendingAction?: ((action: PendingAction, approved: boolean) => boolean) | undefined;
+  onInterceptPendingAction?:
+    | ((action: PendingAction, approved: boolean, origin: CardOrigin) => boolean)
+    | undefined;
 }
 
 // Image preview component that fetches with auth and creates blob URL
@@ -2053,9 +2059,10 @@ const MessageContent = ({
       {visiblePendingActions.length > 0 && (
         <PendingActionBlock
           actions={visiblePendingActions}
+          origin={pendingActionOrigin(message)}
           onApprove={async action => {
             const index = requirePendingActionIndex(message.pendingActions, action);
-            if (onInterceptPendingAction?.(action, true)) {
+            if (onInterceptPendingAction?.(action, true, pendingActionOrigin(message))) {
               resolvePendingActionLocally(message, action, index, 'approved');
               return;
             }
@@ -2063,7 +2070,7 @@ const MessageContent = ({
           }}
           onDecline={async action => {
             const index = requirePendingActionIndex(message.pendingActions, action);
-            if (onInterceptPendingAction?.(action, false)) {
+            if (onInterceptPendingAction?.(action, false, pendingActionOrigin(message))) {
               resolvePendingActionLocally(message, action, index, 'declined');
               return;
             }

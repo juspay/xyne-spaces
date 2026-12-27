@@ -22,7 +22,7 @@ import {
   type AgentKnowledge,
   type AgentSkill,
 } from "xyne-claw-shared";
-import { isTextMarker } from "xyne-claw-shared/text-refs";
+import { hasSealedText, isTextMarker } from "xyne-claw-shared/text-refs";
 import { z } from "zod";
 import { errMsg } from "./errors.js";
 import { DeviceSignature } from "./transit.js";
@@ -927,12 +927,15 @@ export async function resolveAgentDraft(
     // a typo must not hand the agent the approver's whole knowledge base.
     const effectiveKbScope = draft.knowledge?.scope === "USER" ? "USER" : "COLLECTIONS";
     const providerOrder = applied.providerOrder;
+    // A sealed description is the approver's browser's to open and send (agentDraftPrompt.ts).
+    const unopened = hasSealedText(draft.description);
+    const description = unopened ? "" : (draft.description ?? "");
 
     const created = await agentRepository.create({
       ...(edits?.prompt ? { id: edits.prompt.id } : {}),
       slug: draft.slug,
       name: draft.name,
-      description: draft.description ?? "",
+      description,
       // The draft's text is copied at the data plane below (or the approver's edit is put).
       systemPrompt: "",
       scope: effectiveScope,
@@ -997,6 +1000,7 @@ export async function resolveAgentDraft(
       unknownToolsNote(resolved.unknown),
       unknownMcpsNote(expandedMcps.unknown),
       unknownProvidersNote(applied.unknownProviders),
+      unopened ? "Its description couldn't be opened here. Add it on the agent's page." : undefined,
     );
     return {
       ok: true,

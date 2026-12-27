@@ -1,6 +1,9 @@
 import { agentRepository, chatMessageRepository } from "../repositories/index.js";
 import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import { errMsg } from "./errors.js";
+import { revealAnswer } from "./reveal-answer.js";
+import { PLATFORM_TEXT } from "./transit.js";
+import { hasAnyMarker } from "xyne-claw-shared/text-refs";
 import { postFlowCard } from "./flow-card-delivery.js";
 import { agentDraftTranscript, prepareAgentDraftCard, resolveDraftCapabilities } from "./agent-card-render.js";
 import { isValidAgentSlug, type DraftAgentSpec } from "./agent-card.js";
@@ -48,6 +51,8 @@ export async function postAgentDraftCard(args: {
   ctx: AgentDraftCardContext;
   /** Owner of the transcript row — the run's owner, not always the requester. */
   runOwnerId: string;
+  /** The run that drafted it: its agent's line beside the card is opened from there. */
+  sessionId?: string | undefined;
   reasoning?: string | undefined;
   log: DraftCardLogger;
 }): Promise<AgentDraftCardOutcome> {
@@ -83,7 +88,8 @@ export async function postAgentDraftCard(args: {
 
     // A lead-in line so the card isn't dropped into the thread wordlessly.
     try {
-      await postPlain(prepared.leadIn);
+      const leadIn = await revealAnswer(args.sessionId, prepared.leadIn).catch(() => prepared.leadIn);
+      await postPlain(hasAnyMarker(leadIn) ? PLATFORM_TEXT.agentDraftLeadIn : leadIn);
     } catch (e) {
       // Non-fatal: the card is the deliverable and still posts below.
       log.warn("Failed to post agent-draft lead-in (non-fatal)", { error: errMsg(e) });

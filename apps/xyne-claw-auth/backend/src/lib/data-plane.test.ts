@@ -70,7 +70,7 @@ const fakeDb = new Proxy({} as Record<string, unknown>, { get: (_t, k: string) =
 vi.mock("../db.js", () => ({ prisma: fakeDb, asSealedImport: (fn: () => unknown) => fn() }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { textTarget, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers, askForBrowser, judgePass, forgetConnectorAddress } = await import("./data-plane.js");
+const { textTarget, openOwnToolCall, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers, askForBrowser, judgePass, forgetConnectorAddress } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -128,6 +128,7 @@ function fakePlane(status = 200) {
       if (path === "/v1/runs/title") return json({ made: titleMade });
       if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials" || path === "/v1/connectors/forget-address") return json({ ok: true });
       if (path === "/v1/runs/reissue") return json({ runId: body["runId"], claimTicket: "ticket-2", expiresAt: 2 });
+      if (path === "/v1/own-tools/open") return json({ params: { ...(body["params"] as object), description: "opened" } });
       if (path.startsWith("/v1/texts/")) return json(onTexts(path, body));
       if (path === "/v1/mcp/execute") return json({ result: { isError: true, httpStatus: 404, facts: { id: "t1" } } });
       if (path === "/v1/spaces/bot") return json({ status: 200, facts: { messageId: "m1" } });
@@ -807,6 +808,43 @@ describe("texts client", () => {
     expect(calls).toEqual([expect.objectContaining({ path: "/v1/texts/copy", body: { from: "t_000000000000000000000009@3", to: target, reason: "clone" } })]);
     fakePlane(403);
     await expect(putText(actor, { target, source: { plain: "x", reason: "seed" } })).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe("a call to one of our own write tools", () => {
+  const owner = { orgId: "o1", userId: "u1", agentId: "ag-1", conversationId: "conv-1" };
+  const sealed = `sealed:r_${"a".repeat(24)}`;
+
+  it("is opened under a scope that only opens its conversation", async () => {
+    fakePlane();
+    const approved = { tool: "update-agent", params: { slug: "s", description: sealed }, deviceSignature: "d.s.g", conversation: "conv-1", agent: "helper" };
+    expect(await openOwnToolCall(owner, approved)).toEqual({ slug: "s", description: "opened" });
+    expect(calls).toEqual([expect.objectContaining({ path: "/v1/own-tools/open", body: approved })]);
+    expect(mint).toHaveBeenLastCalledWith(expect.objectContaining({ ...owner, ops: ["decrypt"] }));
+  });
+
+  it("puts its prompt with what was signed, and the conversation its texts are from", async () => {
+    fakePlane();
+    onTexts = () => ({ id: "t_000000000000000000000001", version: 1, active: true, marker: "⟦text:t_000000000000000000000001⟧", versionMarker: "⟦text:t_000000000000000000000001@1⟧", facts: { chars: 3, tokens: 1, empty: false }, changed: true });
+    const target = textTarget("agent-prompt", { orgId: "o1", agentId: "ag-2" });
+    const approval = { params: { slug: "s", systemPrompt: sealed }, deviceSignature: "d.s.g", conversation: "conv-1", agent: "helper" };
+    const put = (madeIn?: typeof owner) => putText({ orgId: "o1", userId: "u1" }, { target, source: { plain: "opened", reason: "agent-tool-approved", approval: { ...approval, madeIn } } });
+    await put(owner);
+    await put();
+    expect(calls.map((c) => c.body)).toEqual([
+      { target, plain: "opened", reason: "agent-tool-approved", approval: { ...approval, conversationToken: "scope-u1-0-creds" } },
+      { target, plain: "opened", reason: "agent-tool-approved", approval },
+    ]);
+  });
+
+  it("puts a drafted prompt with the conversation it was written in", async () => {
+    fakePlane();
+    onTexts = () => ({ id: "t_000000000000000000000001", version: 1, active: true, marker: "⟦text:t_000000000000000000000001⟧", versionMarker: "⟦text:t_000000000000000000000001@1⟧", facts: { chars: 3, tokens: 1, empty: false }, changed: true });
+    const target = textTarget("draft", { orgId: "o1", requestId: "req-1", requesterId: "u1" } as never);
+    await putText({ orgId: "o1", userId: "u1" }, { target, source: { call: { tool: "create-agent", systemPrompt: sealed, owner } } });
+    await expect(putText({ orgId: "o1", userId: "u1" }, { target, source: { call: { tool: "create-agent", systemPrompt: sealed, owner: undefined } } })).rejects.toMatchObject({ status: 400 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.body).toEqual({ target, call: { tool: "create-agent", systemPrompt: sealed, conversationToken: "scope-u1-0-creds" } });
   });
 });
 

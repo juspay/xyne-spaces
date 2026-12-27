@@ -25,6 +25,7 @@ import {
   signedWriteAction,
 } from '@/services/flowActionService';
 import { AGENT_EDITS_KEY, withSealedDraftPrompt } from '@/services/claw/agentDraftPrompt';
+import { cardOrigin, useOpenedCard, withOpenedDescription } from '@/services/claw/sealedCard';
 import {
   approveClawDevice,
   clawCardRunSignature,
@@ -329,9 +330,12 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
         let values = draftValues
           ? { ...stateRef.current.values, ...draftValues }
           : stateRef.current.values;
-        if (action.type === 'submit' && values[AGENT_EDITS_KEY] !== undefined) {
+        if (action.type === 'submit') {
           try {
-            values = await withSealedDraftPrompt(action.actionId, values);
+            values = await withOpenedDescription(validatedFlow, action.actionId, values);
+            if (values[AGENT_EDITS_KEY] !== undefined) {
+              values = await withSealedDraftPrompt(action.actionId, values);
+            }
           } catch (sealError) {
             return signingFailed(sealError);
           }
@@ -506,6 +510,12 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
     );
   };
 
+  // Drawn from an opened copy; executeAction submits validatedFlow, whose texts stay sealed.
+  const { shown: shownComponents, ready: textsReady } = useOpenedCard(
+    validatedFlow ? cardOrigin(validatedFlow) : {},
+    validatedFlow?.components ?? [],
+  );
+
   const contextValue: FlowContextValue = useMemo(
     () => ({
       state,
@@ -582,8 +592,10 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
   const signedJob = scheduledJobOnCard(validatedFlow, 'schedule-approve');
   const jobAgent = validatedFlow.data?.['agentSlug'];
   const components = signedJob
-    ? validatedFlow.components.filter(component => component.id !== JOB_CARD_ID)
-    : validatedFlow.components;
+    ? shownComponents.filter(component => component.id !== JOB_CARD_ID)
+    : shownComponents;
+  // A card that keeps its first texts as form values starts again once they are open.
+  const textsKey = textsReady ? 'ready' : 'loading';
   const last = components.length > 0 ? components[components.length - 1] : undefined;
   // A trailing `row` is only an action bar if it actually holds buttons. A row of
   // two text columns at the end of a screen is content, and pulling it into the
@@ -617,7 +629,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
   if (compact) {
     return (
       <FlowContext.Provider value={contextValue}>
-        <div className='flow-ui-compact flex flex-col max-h-[70vh]'>
+        <div key={textsKey} className='flow-ui-compact flex flex-col max-h-[70vh]'>
           <div ref={bodyRef} className='flex-1 min-h-0 overflow-y-auto flex flex-col gap-3'>
             {title}
             {(isActionBar ? components.slice(0, -1) : components).map(renderComponent)}
@@ -640,7 +652,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
 
   return (
     <FlowContext.Provider value={contextValue}>
-      <div className='flow-ui-container max-w-2xl w-full flex flex-col gap-4'>
+      <div key={textsKey} className='flow-ui-container max-w-2xl w-full flex flex-col gap-4'>
         {title}
         {components.map(renderComponent)}
       </div>

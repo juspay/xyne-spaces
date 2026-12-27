@@ -55,6 +55,7 @@ import {
   listProviderCredentials,
   setUserAgentConfig,
   approveChatAction,
+  openActionParams,
   uploadChatAttachments,
   chatAttachmentDownloadUrl,
   publishDesignArtifact,
@@ -71,6 +72,7 @@ import {
   type ProviderCredential,
   type ToolInvocation,
 } from "../../lib/api";
+import { useShownParams } from "../../lib/useShownParams";
 import { ContextPicker } from "../../components/ContextPicker";
 import { DebugDrawer } from "../../components/DebugDrawer";
 import { MessageRatingButtons } from "../../components/MessageRatingButtons";
@@ -1363,11 +1365,13 @@ function BranchPager({
 
 function PendingActionBlocks({
   actions,
+  openParams,
   onApprove,
   onApproveAndContinue,
   onDecline,
 }: {
   actions: PendingAction[];
+  openParams: (params: Record<string, unknown>) => Promise<Record<string, unknown>>;
   onApprove: (pa: PendingAction) => Promise<void> | void;
   onApproveAndContinue: (pa: PendingAction) => Promise<void> | void;
   onDecline: (pa: PendingAction) => void;
@@ -1378,6 +1382,7 @@ function PendingActionBlocks({
         <PendingActionItem
           key={pa.signature || `${pa.serverType}-${pa.tool}-${idx}`}
           action={pa}
+          openParams={openParams}
           onApprove={onApprove}
           onApproveAndContinue={onApproveAndContinue}
           onDecline={onDecline}
@@ -1389,11 +1394,13 @@ function PendingActionBlocks({
 
 function PendingActionItem({
   action,
+  openParams,
   onApprove,
   onApproveAndContinue,
   onDecline,
 }: {
   action: PendingAction;
+  openParams: (params: Record<string, unknown>) => Promise<Record<string, unknown>>;
   onApprove: (pa: PendingAction) => Promise<void> | void;
   onApproveAndContinue: (pa: PendingAction) => Promise<void> | void;
   onDecline: (pa: PendingAction) => void;
@@ -1401,14 +1408,15 @@ function PendingActionItem({
   const [state, setState] = useState<"idle" | "running" | "running-continue" | "approved" | "declined" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
 
+  const params = useShownParams(action.params, openParams);
   const argsPreview = useMemo(() => {
     try {
-      const s = JSON.stringify(action.params ?? {}, null, 2);
+      const s = JSON.stringify(params, null, 2);
       return s.length > 300 ? `${s.slice(0, 300)}...` : s;
     } catch {
-      return String(action.params);
+      return String(params);
     }
-  }, [action.params]);
+  }, [params]);
 
   const handleApprove = async () => {
     setState("running");
@@ -1586,6 +1594,7 @@ function MessageThread({
   latestUserMessageId,
   onEditUserMessage,
   pendingActionsByMsgId,
+  openPendingParams,
   onApproveAction,
   onApproveAndContinueAction,
   onDeclineAction,
@@ -1621,6 +1630,7 @@ function MessageThread({
   latestUserMessageId: string | null;
   onEditUserMessage: (userMessageId: string, text: string) => void;
   pendingActionsByMsgId: Map<string, PendingAction[]>;
+  openPendingParams: (msgId: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>;
   onApproveAction: (msgId: string, action: PendingAction) => Promise<void>;
   onApproveAndContinueAction: (msgId: string, action: PendingAction) => Promise<void>;
   onDeclineAction: (msgId: string, action: PendingAction) => void;
@@ -1913,6 +1923,7 @@ function MessageThread({
               {msgPendingActions.length > 0 && (
                 <PendingActionBlocks
                   actions={msgPendingActions}
+                  openParams={(params) => openPendingParams(msg.id, params)}
                   onApprove={(pa) => onApproveAction(msg.id, pa)}
                   onApproveAndContinue={(pa) => onApproveAndContinueAction(msg.id, pa)}
                   onDecline={(pa) => onDeclineAction(msg.id, pa)}
@@ -6017,6 +6028,11 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
     [messages, activeAgentSlug],
   );
 
+  const openPendingParams = useCallback((msgId: string, params: Record<string, unknown>) => {
+    const ownerSlug = agentForMessage(msgId);
+    return ownerSlug ? openActionParams(ownerSlug, conversationId, params) : Promise.resolve(params);
+  }, [agentForMessage, conversationId]);
+
   const handleApproveAction = useCallback(async (msgId: string, action: PendingAction) => {
     const ownerSlug = agentForMessage(msgId);
     if (!ownerSlug) throw new Error("No active agent selected");
@@ -6227,6 +6243,7 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
                       });
                     }}
                     pendingActionsByMsgId={pendingActionsByMsgId}
+                    openPendingParams={openPendingParams}
                     onApproveAction={handleApproveAction}
                     onApproveAndContinueAction={handleApproveAndContinueAction}
                     onDeclineAction={handleDeclineAction}

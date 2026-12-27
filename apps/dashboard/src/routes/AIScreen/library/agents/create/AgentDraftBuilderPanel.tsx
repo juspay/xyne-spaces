@@ -14,6 +14,8 @@ import {
   isOpenPrompt,
 } from '@/services/claw/agentDraftPrompt';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
+import { cardOrigin, openCardTexts, type CardOrigin } from '@/services/claw/sealedCard';
+import { hasSealedText } from '../../../../../../../../packages/xyne-claw-shared/src/text-refs';
 import { queryClient } from '@/services/clients/queryClient';
 import { effectiveSlug, type WizardState } from '../../../../ClawAgentsScreen/create/wizardState';
 import { wizardStateFromAgent } from './agentDraft';
@@ -205,6 +207,24 @@ export function AgentDraftBuilderPanel({
     [onApplyPatch],
   );
 
+  // A proposal's free text is opened here first; the form never takes a sealed one.
+  const applySealedProposal = useCallback(
+    async (
+      origin: CardOrigin,
+      params: Record<string, unknown>,
+      context: DraftPatchContext = {},
+    ): Promise<void> => {
+      if (!hasSealedText(params)) return applyProposal(params, context);
+      const opened = await openCardTexts(origin, params).catch(() => params);
+      const open = Object.entries(opened).filter(([, value]) => !hasSealedText(value));
+      if (open.length < Object.keys(opened).length) {
+        toast.warning("Couldn't open part of that proposal here, so the form doesn't show it.");
+      }
+      applyProposal(Object.fromEntries(open), context);
+    },
+    [applyProposal],
+  );
+
   // The card holds no prompt: it is loaded by the draft's request id, then put in the form like the rest.
   const applyCardPrompt = useCallback(
     async (flow: FlowDefinition): Promise<void> => {
@@ -232,13 +252,19 @@ export function AgentDraftBuilderPanel({
   );
 
   const onInterceptPendingAction = useCallback(
-    (action: PendingAction, approved: boolean): boolean => {
+    (action: PendingAction, approved: boolean, origin: CardOrigin): boolean => {
       const tool = bareToolSlug(action.tool);
       if (!DRAFT_TOOLS.has(tool)) return false;
-      if (approved) applyProposal(action.params, patchContextFor(tool, savedStateRef.current));
+      if (approved) {
+        void applySealedProposal(
+          origin,
+          action.params,
+          patchContextFor(tool, savedStateRef.current),
+        );
+      }
       return true;
     },
-    [applyProposal],
+    [applySealedProposal],
   );
 
   const draftScope = useMemo<FlowDraftScope>(
@@ -255,7 +281,7 @@ export function AgentDraftBuilderPanel({
 
         const cardParams = agentCardParams(flow);
         if (cardParams) {
-          applyProposal(cardParams);
+          void applySealedProposal(cardOrigin(flow), cardParams);
           void applyCardPrompt(flow);
           return;
         }
@@ -264,7 +290,13 @@ export function AgentDraftBuilderPanel({
         const tool = typeof data['tool'] === 'string' ? bareToolSlug(data['tool']) : '';
         if (!DRAFT_TOOLS.has(tool)) return;
         const params = parseFlowParams(data['params']);
-        if (params) applyProposal(params, patchContextFor(tool, savedStateRef.current));
+        if (params) {
+          void applySealedProposal(
+            cardOrigin(flow),
+            params,
+            patchContextFor(tool, savedStateRef.current),
+          );
+        }
       },
       valuesForSubmit: (flow: FlowDefinition, actionId: string): Record<string, unknown> | null => {
         if (actionId !== AGENT_CARD_APPROVE || agentCardParams(flow) === null) return null;
@@ -300,7 +332,7 @@ export function AgentDraftBuilderPanel({
         });
       },
     }),
-    [applyCardPrompt, applyProposal, onAgentCreated, onRequestSave],
+    [applyCardPrompt, applySealedProposal, onAgentCreated, onRequestSave],
   );
 
   return (

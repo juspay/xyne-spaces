@@ -6,7 +6,10 @@ import { cn } from '../../../utils/classNames';
 import type { Message } from '../../Chat/XyneAISidebar/utils/XyneAITypes';
 import { TurnTimeline } from '../../Chat/XyneAISidebar/components/TurnTimeline';
 import { PendingActionBlock } from '../../Chat/XyneAISidebar/components/PendingActionBlock';
-import { respondToPendingAction } from '../../../services/XyneAI/XyneAIPendingActionService';
+import {
+  pendingActionOrigin,
+  respondToPendingAction,
+} from '../../../services/XyneAI/XyneAIPendingActionService';
 import { useClawConversation } from '../ClawConversationContext';
 import { ClawMarkdown } from './ClawMarkdown';
 
@@ -83,6 +86,7 @@ export function MessageBubble({ message, onRetry }: MessageBubbleProps): ReactEl
             {message.pendingActions && message.pendingActions.length > 0 && (
               <PendingActionBlock
                 actions={message.pendingActions}
+                origin={pendingActionOrigin(message, selectedAgentSlug ?? 'ask-ai')}
                 onApprove={async (action, index) => {
                   await respondToPendingAction(
                     message,

@@ -782,6 +782,7 @@ async function postWriteApprovalAction(args: {
   token: BotRef;
   targetValidation: { channelName?: string };
   runOwnerId?: string | undefined;
+  sessionId?: string | undefined;
 }): Promise<boolean> {
   const { action, ctx, token, targetValidation } = args;
   const params = action["params"] as Record<string, unknown>;
@@ -805,6 +806,7 @@ async function postWriteApprovalAction(args: {
           bot: token,
         },
         runOwnerId: args.runOwnerId ?? ctx.senderId,
+        sessionId: args.sessionId,
         log: clog,
       });
       return draft.status === "posted";
@@ -4605,6 +4607,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         bot: ctx.bot,
       },
       runOwnerId,
+      sessionId,
       ...(stored.reasoning ? { reasoning: stored.reasoning } : {}),
       log,
     });
@@ -5151,7 +5154,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
             continue;
           }
 
-          await postWriteApprovalAction({ action, ctx, token, targetValidation, runOwnerId });
+          await postWriteApprovalAction({ action, ctx, token, targetValidation, runOwnerId, sessionId });
           copilotApprovalCardsSent += 1;
         }
         log.info(`Copilot: posted ${copilotApprovalCardsSent}/${copilotPendingActions.length} write action approval(s)`);
@@ -5514,7 +5517,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
           continue;
         }
 
-        await postWriteApprovalAction({ action, ctx, token, targetValidation, runOwnerId });
+        await postWriteApprovalAction({ action, ctx, token, targetValidation, runOwnerId, sessionId });
         approvalCardsSent += 1;
       }
 

@@ -467,15 +467,16 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
 /**
  * Apply an approved agent-authoring action. `userId` is the approver, already
  * verified by flow-action to be the signer of the pending action. `signed` is their device's
- * signature over this call, which the data plane asks for before a prompt a person signed changes.
+ * signature over this call, which the data plane asks for before a prompt a person signed changes;
+ * with `params` when it was made over the call's sealed ones.
  */
 export async function applyAgentToolAction(
   tool: string,
   params: Record<string, unknown>,
   userId: string,
-  signed?: Omit<ToolApproval, "params">,
+  signed?: Omit<ToolApproval, "params"> & { params?: Record<string, unknown> },
 ): Promise<ApplyResult> {
-  const approval = signed && { ...signed, params };
+  const approval = signed && { params, ...signed };
   try {
     switch (tool) {
       case "create-agent":

@@ -23,6 +23,16 @@ function pending(
   return JSON.parse(JSON.stringify({ ...core, signature: signAction(core) }));
 }
 
+describe("a sealed text on the generic card", () => {
+  const sealed = `sealed:r_${"a".repeat(24)}`;
+
+  it("stands alone in a code block, for the browser to fill in", () => {
+    expect(formatActionDescription("create-mcp", { name: "docs", description: sealed })).toContain(`**name:** \`docs\`\n**description:**\n\`\`\`\n${sealed}\n\`\`\``);
+    const skill = formatActionDescription("create-skill", { name: "Notes", content: sealed });
+    expect(skill).toContain(`**Content:**\n\`\`\`md\n${sealed}\n\`\`\``);
+  });
+});
+
 describe("write action signing — subagent binding", () => {
   it("keeps the four-field payload for a write no subagent decided", () => {
     const action = readPendingWriteAction(pending())!;

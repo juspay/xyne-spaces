@@ -59,6 +59,8 @@ import { emitAgentWorkingSignal, spacesAppFetch, spacesBot } from "../surfaces/s
 import { resolveFastMode } from "../lib/fast-mode.js";
 import { dispatchXyneAiContinuationRun } from "../lib/xyne-ai-continuation.js";
 import { applyCreateSkill, isCreateSkillAction } from "../lib/skill-apply.js";
+import { openApprovedCall } from "../lib/own-tool-call.js";
+import { hasSealedText } from "xyne-claw-shared/text-refs";
 import { applyArtifactAppAction, isArtifactAppAction } from "../lib/artifact-app-apply.js";
 import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { applyAgentToolAction, AGENT_TOOL_SLUGS } from "../lib/agent-tools-apply.js";
@@ -76,7 +78,7 @@ import { checkConversationAccess } from "../lib/conversation-access.js";
 import { writeCardBinding } from "../lib/write-card-render.js";
 import { isAgentInvocableBy, scheduledJobOnCard } from "xyne-claw-shared";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
-import { dataPlaneRunFor } from "../lib/data-plane.js";
+import { dataPlaneRunFor, type HeldOwner } from "../lib/data-plane.js";
 import { revealForRun } from "../lib/reveal-answer.js";
 import { guard } from "../acl/guard.js";
 import { member } from "../acl/policies/org.js";
@@ -1120,6 +1122,23 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // create-skill also routes here now that it shares the group's source;
       // the legacy "skill" branch below still handles actions signed before
       // that change shipped.
+      // The builder's form applies a draft itself: nothing runs here.
+      const draftOnly = applyToDraft === true && serverType === "agent-tools" && (tool === "create-agent" || tool === "update-agent");
+      // Free text on the card is sealed: opened here on this click's signature, for this run of the tool only.
+      let opened = params;
+      let madeIn: HeldOwner | undefined;
+      if (!draftOnly && (serverType === "agent-tools" || isCreateSkillAction(serverType, tool))) {
+        if (hasSealedText(params) && callerUserId !== writeClawUserId && !matchesCallerUserId(writeUserId)) {
+          res.status(403).json({ type: "error", message: "Only the person this was written for can approve it." } satisfies AppActionResponse);
+          return;
+        }
+        const call = await openApprovedCall({ tool, params, userId: writeClawUserId, orgId: writeUser.orgId, deviceSignature, conversation: conversationId || undefined, agent: agentSlug, subagent: subagentId });
+        if (!call.ok) {
+          res.status(call.reason ? 403 : 422).json({ type: "error", ...(call.reason ? { code: call.reason } : {}), message: call.error } satisfies AppActionResponse);
+          return;
+        }
+        ({ params: opened, madeIn } = call);
+      }
       if (serverType === "agent-tools" && tool === FORK_TO_CONVERSATION_TOOL) {
         if (xyneAiCard) {
           resp = { type: "close_screen", finalMessage: "Forking works from a Spaces thread." };
@@ -1135,7 +1154,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           return;
         }
         const outcome = await applyConversationFork(
-          params,
+          opened,
           {
             conversationId,
             ...(continueChannelId ? { channelId: continueChannelId } : {}),
@@ -1154,12 +1173,11 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       }
 
       if (serverType === "agent-tools" && AGENT_TOOL_SLUGS.has(tool)) {
-        const draftOnly = applyToDraft === true && (tool === "create-agent" || tool === "update-agent");
         const outcome = draftOnly
           ? { ok: true as const, message: "Agent setup updated" }
-          : await applyAgentToolAction(tool, params, writeClawUserId, deviceSignature
+          : await applyAgentToolAction(tool, opened, writeClawUserId, deviceSignature
               // What the browser's signature names (dashboard signedWriteAction).
-              ? { deviceSignature, conversation: conversationId, agent: agentSlug, subagent: subagentId }
+              ? { deviceSignature, conversation: conversationId, agent: agentSlug, subagent: subagentId, params, madeIn }
               : undefined);
         if (!outcome.ok && outcome.reason) {
           // As for a connector's write below: the browser signs again, so the card stays as it is.
@@ -1244,7 +1262,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // "agent-tools" is create-skill's CURRENT serverType (it moved groups);
       // "skill" is kept so actions signed before that deploy still apply.
       if (isCreateSkillAction(serverType, tool)) {
-        const outcome = await applyCreateSkill(params, writeUserId);
+        const outcome = await applyCreateSkill(opened, writeUserId);
         if (outcome.status === "invalid") {
           res.json({ type: "error", message: outcome.error } satisfies AppActionResponse);
           return;

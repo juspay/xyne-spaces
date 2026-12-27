@@ -872,6 +872,23 @@ describe("tool arguments", () => {
   });
 });
 
+describe("a drafted agent's sealed prompt", () => {
+  it("is measured at the data plane, and goes on as its reference", async () => {
+    const { buildProposeAgentTool } = await import("../src/propose-agent.js");
+    await dp.withDataPlaneRun("sess-propose", "tok", async () => {
+      const facts = dp.currentDataPlaneRun()!.facts;
+      const propose = async (chars: number) => {
+        facts.set(refOf(MARKER)!, { chars, tokens: 1, empty: false } as never);
+        const ref: { value?: { agent: { systemPrompt: string; description: string } } } = {};
+        const { content } = (await buildProposeAgentTool(ref as never).execute("t", { name: "Triage", description: MARKER, systemPrompt: MARKER } as never, undefined as never, undefined as never, undefined as never)) as { content: Array<{ text: string }> };
+        return { text: content[0]!.text, agent: ref.value?.agent };
+      };
+      expect((await propose(12)).text).toContain("too short (12 chars)");
+      expect((await propose(400)).agent).toMatchObject({ systemPrompt: MARKER, description: MARKER });
+    });
+  });
+});
+
 describe("citation tokens", () => {
   it("stay readable in a sealed result's details, for the session's valid set", async () => {
     await dp.withDataPlaneRun("sess-16", "tok", async () => {

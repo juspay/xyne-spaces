@@ -6,6 +6,7 @@ import { isAgentRunUser } from "./agent-owned-run.js";
 import { errMsg } from "./errors.js";
 import { postFlowCard, type XyneAiCardTarget } from "./flow-card-delivery.js";
 import { mentionShorthandToText } from "xyne-claw-shared/mcp/mention-transform";
+import { hasSealedText } from "xyne-claw-shared/text-refs";
 import { looksLikeMemberIdList } from "./spaces-post-target.js";
 
 const log = createLogger("write-card");
@@ -236,7 +237,7 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     const lines = [`**Create Skill**`, ``, `**Name:** ${name}`];
     if (slug) lines.push(`**Slug:** \`${slug}\``);
     if (description) lines.push(`**Description:** ${description}`);
-    lines.push(``, `**Content (${content.length} chars):**`, "```md", content.slice(0, 1500) + (content.length > 1500 ? "\n…(truncated)" : ""), "```");
+    lines.push(``, hasSealedText(content) ? "**Content:**" : `**Content (${content.length} chars):**`, "```md", content.slice(0, 1500) + (content.length > 1500 ? "\n…(truncated)" : ""), "```");
     return lines.join("\n");
   }
 
@@ -249,7 +250,8 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     if (value == null) continue;
     const label = /^[\w.-]+$/.test(key) ? `**${key}:**` : `**\`${key.replace(/`/g, "'")}\`:**`;
     const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
-    if (typeof value === "string" && text.length <= 200 && !text.includes("\n") && !text.includes("`")) {
+    // A sealed text gets a code block too: the browser fills it in (openSealedTexts).
+    if (typeof value === "string" && !hasSealedText(value) && text.length <= 200 && !text.includes("\n") && !text.includes("`")) {
       lines.push(`${label} \`${text}\``);
       continue;
     }

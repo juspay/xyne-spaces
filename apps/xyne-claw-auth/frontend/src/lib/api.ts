@@ -40,7 +40,8 @@ import {
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
 import { frontendConfig } from "./config";
-import { hasAnyMarker, isTextMarker, parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
+import { hasAnyMarker, isTextMarker, openSealedTexts, parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
+import { visibleText } from "../../../../../packages/xyne-claw-shared/src/flow/job-approval";
 import { validateDecideQuestions } from "../../../../../packages/xyne-claw-shared/src/tools/xor/questions";
 import { sealAgentConfig } from "../../../../../packages/xyne-claw-shared/browser/agent-config";
 
@@ -66,6 +67,10 @@ async function openRunText<T>(slug: string, conv: string | null | undefined, val
   if (!conv) return value;
   return new TransitReader(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {}).openMarkers(conv, value).catch(() => value);
 }
+
+/** A pending action's params with the sealed texts it carries opened, to show them; approving sends them as they came. */
+export const openActionParams = (slug: string, conv: string | null | undefined, params: Record<string, unknown>): Promise<Record<string, unknown>> =>
+  openSealedTexts(params, (markers) => openRunText(slug, conv, markers), visibleText);
 
 export class ApiError extends Error {
   constructor(

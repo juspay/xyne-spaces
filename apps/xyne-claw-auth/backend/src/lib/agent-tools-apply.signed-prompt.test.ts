@@ -38,6 +38,12 @@ describe("update-agent", () => {
     expect(m.storeText.mock.calls[0]![3]).toEqual({ plain: "Be brief.", reason: "agent-tool-approved", approval: { ...signed, params } });
   });
 
+  it("passes a call's sealed parameters on as they were signed", async () => {
+    const signed = { deviceSignature: "sig", params: { slug: "triage", systemPrompt: "sealed" }, madeIn: { orgId: "org-1", userId: "user-1", agentId: "a", conversationId: "conv-1" } };
+    await applyAgentToolAction("update-agent", params, "user-1", signed);
+    expect(m.storeText.mock.calls[0]![3]).toEqual({ plain: "Be brief.", reason: "agent-tool-approved", approval: signed });
+  });
+
   it("says where to approve a prompt that needs a signature, and changes nothing", async () => {
     m.storeText.mockRejectedValue(new (DataPlaneError as unknown as new (s: number, r: string) => Error)(403, "text-needs-signature"));
     const outcome = await applyAgentToolAction("update-agent", { ...params, name: "New" }, "user-1");

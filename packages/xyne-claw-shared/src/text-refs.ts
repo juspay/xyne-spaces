@@ -132,6 +132,51 @@ export function hasAnyMarker(value: unknown): boolean {
   return found;
 }
 
+const SEALED_TEXT_START = "sealed:";
+const SEALED_TEXT_RE = new RegExp(`${SEALED_TEXT_START}(${REF_ID})`, "g");
+const SEALED_TEXT_WHOLE_RE = new RegExp(`^${SEALED_TEXT_START}${REF_ID}$`);
+/** What stands on an approval card for a text this screen can't open. */
+export const SEALED_TEXT_NOTE = "(open Claw on the web to read this)";
+
+/** A reference as an approval card carries it (tools/own-write-tools.ts): no marker, so nothing on the way fills or refuses it. */
+export const sealedText = (id: string): string => `${SEALED_TEXT_START}${id}`;
+export const isSealedText = (v: unknown): v is string => typeof v === "string" && SEALED_TEXT_WHOLE_RE.test(v);
+/** `value` with each card text as the reference marker it stands for. */
+export const sealedTextMarkers = <T>(value: T): T => mapStrings(value, (s) => s.replace(SEALED_TEXT_RE, "⟦ref:$1⟧")) as T;
+export function hasSealedText(value: unknown): boolean {
+  let found = false;
+  eachString(value, (s) => void (found ||= s.search(SEALED_TEXT_RE) >= 0));
+  return found;
+}
+const FENCE_OR_SEALED_RE = new RegExp(`^(\`{3,})(\\w*)\\n([\\s\\S]*?)\\n\\1$|${SEALED_TEXT_RE.source}`, "gm");
+
+/**
+ * `value` with its card texts as `open` reads them (their markers, in the same order; a marker it
+ * can't open comes back as it was, and stays sealed here). `show` writes each text for display.
+ * A code block that holds one gets a fence none of its text can close.
+ */
+export async function openSealedTexts<T>(value: T, open: (markers: string[]) => Promise<string[]>, show = (text: string): string => text): Promise<T> {
+  const ids = new Set<string>();
+  eachString(value, (s) => { for (const m of s.matchAll(SEALED_TEXT_RE)) ids.add(m[1]!); });
+  const markers = [...ids].map((id) => `⟦ref:${id}⟧`);
+  if (markers.length === 0) return value;
+  const opened = await open(markers);
+  const texts = new Map([...ids].flatMap((id, i) => (opened[i] === undefined || opened[i] === markers[i] ? [] : [[sealedText(id), opened[i]] as const])));
+  const filled = (s: string): string => s.replace(SEALED_TEXT_RE, (whole) => (texts.has(whole) ? show(texts.get(whole)!) : whole));
+  return mapStrings(value, (s) =>
+    s.replace(FENCE_OR_SEALED_RE, (whole, _fence: string | undefined, lang: string | undefined, inner: string | undefined) => {
+      if (inner === undefined) return filled(whole);
+      if (inner.search(SEALED_TEXT_RE) < 0) return whole;
+      const text = filled(inner);
+      const fence = "`".repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map((run) => run.length + 1)));
+      return `${fence}${lang}\n${text}\n${fence}`;
+    }),
+  ) as T;
+}
+
+/** `value` with `note` for each card text. */
+export const withoutSealedTexts = <T>(value: T, note = SEALED_TEXT_NOTE): T => mapStrings(value, (s) => s.replace(SEALED_TEXT_RE, note)) as T;
+
 /** `text.slice(start, end)`, except a marker (either kind) the cut would split is left out whole. */
 export function sliceOutsideMarkers(text: string, start: number, end: number = text.length): string {
   const at = (i: number) => (i < 0 ? Math.max(0, text.length + i) : Math.min(i, text.length));

@@ -17,9 +17,14 @@ export const SEALED_TEXT_NOTICE = 'Sealed. Open it in Claw on the web.';
 // xyne-claw-shared text-refs hasAnyMarker; that package doesn't build under this app's tsconfig.
 const MARKER_START = /⟦(?:text|ref):/;
 
+/** One text on an approval card (text-refs.ts sealedText): the rest of its string is readable. */
+const CARD_TEXT = /sealed:r_[0-9a-f]{24}/g;
+
 /** `text`, or the sealed notice when it holds a marker; legacy plain text shows as it is. */
 export const sealedOr = <T extends string | undefined>(text: T): T | string =>
-  text && MARKER_START.test(text) ? SEALED_TEXT_NOTICE : text;
+  text && MARKER_START.test(text)
+    ? SEALED_TEXT_NOTICE
+    : text && text.replace(CARD_TEXT, SEALED_TEXT_NOTICE);
 
 /** `value` with every string that holds a marker (stored run text, history) shown as the notice. */
 export const withSealedNotice = <T>(value: T): T => {

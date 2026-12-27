@@ -32,13 +32,11 @@ import { getPendingActionId, storePendingActionResolution } from './XyneAIPendin
 import { xyneAIStreamManager } from './XyneAIStreamManager';
 import { clawProofErrorText, clawToolSignature } from '../claw/clawDevice';
 
-export async function respondToPendingAction(
+/** The agent and chat that queued `message`'s actions. */
+export function pendingActionOrigin(
   message: Message,
-  action: PendingAction,
-  actionIndex: number,
-  approved: boolean,
   fallbackAgentSlug = 'ask-ai',
-): Promise<PendingActionResponse> {
+): { agent: string; conversation: string | undefined } {
   let sessionId = message.sessionId;
   // The message's own agent wins: a chat can switch agents mid-conversation,
   // so the thread's latest stream may belong to a different agent than the
@@ -50,6 +48,20 @@ export async function respondToPendingAction(
     agentSlug = message.agentSlug || state.agentSlug || agentSlug;
     break;
   }
+  return { agent: agentSlug, conversation: sessionId };
+}
+
+export async function respondToPendingAction(
+  message: Message,
+  action: PendingAction,
+  actionIndex: number,
+  approved: boolean,
+  fallbackAgentSlug = 'ask-ai',
+): Promise<PendingActionResponse> {
+  const { agent: agentSlug, conversation: sessionId } = pendingActionOrigin(
+    message,
+    fallbackAgentSlug,
+  );
   if (!sessionId) throw new Error('Could not find sessionId for this message');
 
   const actionId = getPendingActionId(sessionId, message.id, action, actionIndex);

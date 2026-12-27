@@ -24,6 +24,7 @@ import { chatMessageRepository } from "../../repositories/index.js";
 import { resolveIdentity } from "./identity.js";
 import { getSpacesPostTarget, looksLikeMemberIdList, type SpacesPostTarget } from "../../lib/spaces-post-target.js";
 import { mentionShorthandToText } from "xyne-claw-shared/mcp/mention-transform";
+import { withoutSealedTexts } from "xyne-claw-shared/text-refs";
 import { resolveAgentSpacesAuth, agentSpacesAuthContext } from "../spaces/user-auth.js";
 import type { ChannelAccount, ChannelDeliveryTarget, InteractiveCard } from "./plugin.js";
 
@@ -302,7 +303,7 @@ export async function enqueueApprovalCards(input: {
     const card: InteractiveCard = {
       kind: "buttons",
       header: "Approval needed",
-      body: describeWriteAction(action.tool, action.params, postTarget),
+      body: describeWriteAction(action.tool, withoutSealedTexts(action.params), postTarget),
       footer: "Nothing happens until you choose.",
       buttons: [
         { id: approveToken, title: "Approve" },

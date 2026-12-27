@@ -102,6 +102,24 @@ describe("approving a draft", () => {
   });
 });
 
+describe("a draft whose description is sealed", () => {
+  const draft = (edits?: ReturnType<typeof parseAgentDraftEdits>) => {
+    m.request["proposedContent"] = JSON.stringify({ name: "Digest", slug: "digest", description: `sealed:r_${"a".repeat(24)}`, systemPrompt: DRAFT, tools: [] });
+    return resolveAgentDraft("req-1", "user-1", "approve", undefined, undefined, edits);
+  };
+
+  it("makes the agent with the description the approver's browser sent", async () => {
+    await draft(parseAgentDraftEdits({ description: "A daily digest" }));
+    expect(m.created.mock.calls[0]![0]).toMatchObject({ description: "A daily digest" });
+  });
+
+  it("makes it without one, and says so, when none came", async () => {
+    const outcome = await draft();
+    expect(m.created.mock.calls[0]![0]).toMatchObject({ description: "" });
+    expect(JSON.stringify(outcome)).toContain("Add it on the agent's page.");
+  });
+});
+
 describe("draftPromptOf", () => {
   it("is the draft's marker until there is an agent, then the agent's", async () => {
     expect(await draftPromptOf(m.request as never)).toBe(DRAFT);

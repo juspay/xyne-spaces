@@ -905,6 +905,25 @@ export async function executeApproved(input: {
   return (await call("/v1/mcp/execute", body, z.object({ result: McpToolResult }), headers, MCP_TIMEOUT_MS)).result;
 }
 
+/**
+ * An approved call to one of our own write tools with its texts filled in (POST /v1/own-tools/open):
+ * `owner` is the conversation it was made in, `deviceSignature` the approver's over `params`.
+ */
+export async function openOwnToolCall(
+  owner: HeldOwner,
+  approved: { tool: string; params: Record<string, unknown>; deviceSignature: string; conversation?: string | undefined; agent?: string | undefined; subagent?: string | undefined },
+): Promise<Record<string, unknown>> {
+  return (await call("/v1/own-tools/open", approved, z.object({ params: AnyObject }), { [ENCRYPTION_SCOPE_TOKEN_HEADER]: conversationToken(owner) })).params;
+}
+
+/** A token that opens what was sealed in one conversation. */
+function conversationToken(owner: HeldOwner | undefined): string {
+  if (!owner?.agentId || !owner.conversationId) throw new DataPlaneError(400, "no conversation to open this in");
+  const { agentId, conversationId } = owner;
+  if (!CONFIG.clawEncryptionUrl) throw new DataPlaneError(503, "CLAW_ENCRYPTION_URL not configured");
+  return mintEncryptionScopeToken({ sessionId: `own-tool-${randomUUID()}`, orgId: owner.orgId, userId: owner.userId, agentId, conversationId, ops: ["decrypt"], ttlSeconds: MCP_SCOPE_TOKEN_TTL_SECONDS });
+}
+
 const SpacesCallResult = z.object({
   isError: z.boolean().optional(),
   httpStatus: z.number().int().optional(),
@@ -1331,10 +1350,20 @@ export interface ToolApproval {
   conversation?: string | undefined;
   agent?: string | undefined;
   subagent?: string | undefined;
+  /** The conversation the call was made in, when `params` hold sealed texts. */
+  madeIn?: HeldOwner | undefined;
 }
 
-/** What a put carries: a browser's box, server plaintext with its reason, or anchored edits the approver signed. */
-export type TextSource = { box: TextBox; deviceSignature: string } | { plain: string; reason: TextReason; approval?: ToolApproval | undefined } | { edits: TextEdit[]; deviceSignature: string };
+/** A drafted agent's sealed prompt, as the call that drafted it holds it. */
+export interface DraftCall {
+  tool: "create-agent" | "propose-agent";
+  systemPrompt: string;
+  /** The conversation it was drafted in. */
+  owner: HeldOwner | undefined;
+}
+
+/** What a put carries: a browser's box, server plaintext with its reason, anchored edits the approver signed, or a draft's prompt as the model wrote it. */
+export type TextSource = { call: DraftCall } | { box: TextBox; deviceSignature: string } | { plain: string; reason: TextReason; approval?: ToolApproval | undefined } | { edits: TextEdit[]; deviceSignature: string };
 
 export interface PutTextInput {
   target: TextTarget;
@@ -1362,10 +1391,21 @@ const PutTextResult = z.object({
 });
 export type PutTextResult = z.infer<typeof PutTextResult>;
 
+/** `source` as the data plane takes it: what was written in a conversation comes with that conversation's token. */
+function textSourceBody(source: TextSource): Record<string, unknown> {
+  if ("call" in source) {
+    const { owner, ...call } = source.call;
+    return { call: { ...call, conversationToken: conversationToken(owner) } };
+  }
+  if (!("approval" in source) || !source.approval) return source;
+  const { madeIn, ...approval } = source.approval;
+  return { ...source, approval: { ...approval, ...(madeIn ? { conversationToken: conversationToken(madeIn) } : {}) } };
+}
+
 /** A new version of a text, or a slot's first (POST /v1/texts/put). */
 export async function putText(actor: TextActor, input: PutTextInput): Promise<PutTextResult> {
   const { target, id, source, base, activate, status, ifChanged } = input;
-  const body = { target, id, ...source, base, activate, status, ifChanged: ifChanged || undefined };
+  const body = { target, id, ...textSourceBody(source), base, activate, status, ifChanged: ifChanged || undefined };
   return call("/v1/texts/put", body, PutTextResult, textScope(actor, "edits" in source || ifChanged ? ["encrypt", "decrypt"] : ["encrypt"]));
 }
 

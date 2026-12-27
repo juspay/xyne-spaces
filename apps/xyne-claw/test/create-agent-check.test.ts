@@ -42,6 +42,10 @@ test("never sends the draft's prompt to the check", async () => {
   await checkCreateAgent("run-token", { name: "Weather", systemPrompt: "CANARY prompt text", tools: ["web-search"] });
   const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body));
   expect(body).toEqual({ params: { name: "Weather", tools: ["web-search"] } });
+
+  const sealed = { name: "Weather", systemPrompt: `⟦ref:r_${"a".repeat(24)}⟧` };
+  await checkCreateAgent("run-token", sealed);
+  expect(JSON.parse(String((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].body))).toEqual({ params: sealed });
 });
 
 test("reports tools that do not exist", async () => {
