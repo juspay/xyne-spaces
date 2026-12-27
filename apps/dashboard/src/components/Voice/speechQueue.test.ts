@@ -116,6 +116,13 @@ describe('createSpeechQueue', () => {
     expect(server.post).not.toHaveBeenCalled();
   });
 
+  it('speaks with the browser, and sends no text, when the list of voices fails to load', async () => {
+    server.get.mockRejectedValue(new Error('Network Error'));
+    await speak(['One.', 'Two.']);
+    expect(spoken).toEqual(['One.', 'Two.']);
+    expect(server.post).not.toHaveBeenCalled();
+  });
+
   it('speaks with the browser when the server answers 502', async () => {
     serverVoices(VOICES);
     server.post.mockRejectedValue(new Error('Request failed with status code 502'));

@@ -47,8 +47,8 @@ export function createSpeechQueue({
   const synthesize = async (text: string): SpeechAudio => {
     try {
       const catalog = await ttsService.voices();
-      // No server voice: the text stays here and the browser speaks it.
-      if (catalog?.voices.length === 0) return null;
+      // No server voice, or no list of them: the text stays here and the browser speaks it.
+      if (!catalog?.voices.length) return null;
       const voice = pickVoice(catalog, getVoiceSettings().voiceId);
       const speech = await ttsService.synthesize(text, voice?.id);
       return { ...speech, voiceName: voice?.name };
