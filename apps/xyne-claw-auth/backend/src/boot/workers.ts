@@ -23,6 +23,7 @@ import { closeUsagePatternCron } from "../services/usagePatternCron.js";
 import { closeBackfillQueue } from "../queue/digital-twin-backfill-queue.js";
 import { bootstrapCustomTools } from "../bootstrap-tools.js";
 import { beginLocalHarnessDrain } from "../routes/local-harness.js";
+import { initKeyDeletionSweeper, closeKeyDeletionSweeper } from "../queue/key-deletion-sweeper.js";
 import { initLocalHarnessExpirySweep } from "../services/localHarnessExpiry.js";
 // Disabled: the Gmail inbox is off.
 // import { initProactiveWorkers, closeProactiveWorkers } from "../queue/proactive-workers.js";
@@ -88,6 +89,7 @@ const WORKERS: WorkerEntry[] = [
   { name: "usage-pattern-queue", close: closeUsagePatternQueue },
   { name: "usage-pattern-cron", /* off: G4 step 1, curators paused (2026-12) */ // init: initUsagePatternCron,
     closeSync: closeUsagePatternCron },
+  { name: "key-deletion-sweeper", init: initKeyDeletionSweeper, closeSync: closeKeyDeletionSweeper },
   { name: "local-harness-expiry", init: initLocalHarnessExpirySweep },
   // Disabled: the Gmail inbox is off.
   // { name: "proactive-workers", init: initProactiveWorkers, close: closeProactiveWorkers },

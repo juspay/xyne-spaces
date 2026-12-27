@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { redisService } from "../redis.js";
-import { errMsg } from "./errors.js";
 import { onArtifacts, onPageCall, signalPageCall } from "./panel-signals.js";
+import { readNote, signNote } from "./session-note.js";
+import { sdlcRunChannelId } from "./sdlc-run-tools.js";
 
 const log = createLogger("page-panel-calls");
 
@@ -54,10 +55,10 @@ export interface PagePanelCall {
   expiresAt: number;
 }
 
-const presenceKey = (runId: string) => `claw:page-panel:presence:${runId}`;
-const queueKey = (runId: string) => `claw:page-panel:queue:${runId}`;
-const callKey = (callId: string) => `claw:page-panel:call:${callId}`;
-const resultKey = (callId: string) => `claw:page-panel:result:${callId}`;
+const presenceKey = (runId: string) => `sealed:claw:page-panel:presence:${runId}`;
+const queueKey = (runId: string) => `sealed:claw:page-panel:queue:${runId}`;
+const callKey = (callId: string) => `sealed:claw:page-panel:call:${callId}`;
+const resultKey = (callId: string) => `sealed:claw:page-panel:result:${callId}`;
 
 export function isPagePanelTool(toolName: string): boolean {
   return PAGE_PANEL_TOOLS.has(toolName) || toolName === OPEN_URL_TOOL;
@@ -123,7 +124,7 @@ export async function browserAccessForRun(
   if (!owner || owner.userId !== userId) return null;
   const base = { runId, userId, conversationId: owner.conversationId, orgId: owner.orgId };
   if (owner.allowed) return { surface: "xyne-ai", ...base };
-  const sdlc = await redisService.getConnection().exists(`sdlc-run:${runId}`).catch(() => 0);
+  const sdlc = (await sdlcRunChannelId(runId)) !== null;
   return sdlc ? { surface: "sdlc", ...base } : null;
 }
 
@@ -185,15 +186,15 @@ export async function callPagePanelTool(input: {
   if (toolName === OPEN_URL_TOOL) return openInPanel(owner, runId, args);
 
   const redis = redisService.getConnection();
-  const presence = parsePresence(await redis.get(presenceKey(runId)).catch(() => null));
+  const presence = await readPresence(runId);
   if (presence?.userId !== userId || !presence.panelOpen) {
     return unavailable("The Xyne AI screen for this run is not open with a browser panel on the desktop app.");
   }
 
   const deadlineMs = DEADLINES_MS[toolName] ?? READ_DEADLINE_MS;
   const call: PagePanelCall = { id: randomUUID(), runId, toolName, args, expiresAt: Date.now() + deadlineMs };
-  await redis.set(callKey(call.id), JSON.stringify({ userId, runId }), "EX", RESULT_TTL_SECONDS);
-  await redis.rpush(queueKey(runId), JSON.stringify(call));
+  await redis.set(callKey(call.id), signNote(callKey(call.id), { userId, runId }), "EX", RESULT_TTL_SECONDS);
+  await redis.rpush(queueKey(runId), signNote(queueKey(runId), call));
   await redis.expire(queueKey(runId), QUEUE_TTL_SECONDS);
   // A client holding the page-call stream for this run hears of it now.
   signalPageCall(runId);
@@ -201,29 +202,19 @@ export async function callPagePanelTool(input: {
   while (Date.now() < call.expiresAt) {
     await new Promise((resolve) => setTimeout(resolve, RESULT_POLL_MS));
     const raw = await redis.get(resultKey(call.id)).catch(() => null);
-    if (!raw) continue;
+    const result = readNote<PagePanelResult>(resultKey(call.id), raw);
+    if (!result) continue;
     await redis.del(resultKey(call.id), callKey(call.id)).catch(() => undefined);
-    try {
-      const parsed = JSON.parse(raw) as PagePanelResult;
-      log.info(`[page-panel] ${toolName} ok=${parsed.ok === true} run=${runId}`);
-      return {
-        ok: parsed.ok === true,
-        content: typeof parsed.content === "string" ? parsed.content : "",
-        ...(parsed.image ? { image: parsed.image } : {}),
-      };
-    } catch {
-      return { ok: false, content: "The browser panel returned an unreadable result." };
-    }
+    log.info(`[page-panel] ${toolName} ok=${result.ok} run=${runId}`);
+    return result;
   }
 
   log.warn(`[page-panel] ${toolName} expired run=${runId}`);
   return { ok: false, content: `The browser panel did not answer ${toolName} in time.` };
 }
 
-function parsePresence(raw: string | null): { userId: string; panelOpen: boolean } | null {
-  if (!raw) return null;
-  const [userId, panel] = raw.split("|");
-  return userId ? { userId, panelOpen: panel === "1" } : null;
+async function readPresence(runId: string): Promise<{ userId: string; panelOpen: boolean } | null> {
+  return readNote(presenceKey(runId), await redisService.getConnection().get(presenceKey(runId)).catch(() => null));
 }
 
 async function openInPanel(owner: RunOwner, runId: string, args: Record<string, unknown>): Promise<PagePanelResult> {
@@ -239,7 +230,7 @@ async function openInPanel(owner: RunOwner, runId: string, args: Record<string, 
   let opened = false;
   while (!opened && Date.now() < until) {
     await new Promise((resolve) => setTimeout(resolve, RESULT_POLL_MS));
-    const presence = parsePresence(await redis.get(presenceKey(runId)).catch(() => null));
+    const presence = await readPresence(runId);
     opened = presence?.userId === owner.userId && presence.panelOpen;
   }
   if (!opened) {
@@ -262,16 +253,12 @@ export async function nextPagePanelCall(
   for (const runId of runIds.slice(0, MAX_RUNS_PER_POLL)) {
     const owner = await runOwner(runId).catch(() => null);
     if (!owner || owner.userId !== userId || !owner.allowed) continue;
-    await redis.set(presenceKey(runId), `${userId}|${panelOpen ? "1" : "0"}`, "EX", PRESENCE_TTL_SECONDS).catch(() => undefined);
+    await redis.set(presenceKey(runId), signNote(presenceKey(runId), { userId, panelOpen }), "EX", PRESENCE_TTL_SECONDS).catch(() => undefined);
     for (;;) {
       const raw = await redis.lpop(queueKey(runId)).catch(() => null);
       if (!raw) break;
-      try {
-        const call = JSON.parse(raw) as PagePanelCall;
-        if (call.expiresAt > Date.now()) return call;
-      } catch (err) {
-        log.warn(`[page-panel] dropped unreadable call run=${runId}: ${errMsg(err)}`);
-      }
+      const call = readNote<PagePanelCall>(queueKey(runId), raw);
+      if (call && call.expiresAt > Date.now()) return call;
     }
   }
   return null;
@@ -382,14 +369,8 @@ function readImage(value: unknown): { data: string; mimeType: string } | undefin
 export async function resolvePagePanelCall(userId: string, callId: string, body: unknown): Promise<boolean> {
   const redis = redisService.getConnection();
   const raw = await redis.get(callKey(callId)).catch(() => null);
-  if (!raw) return false;
-  let owner: { userId?: string };
-  try {
-    owner = JSON.parse(raw) as { userId?: string };
-  } catch {
-    return false;
-  }
-  if (owner.userId !== userId) return false;
+  const owner = readNote<{ userId: string }>(callKey(callId), raw);
+  if (owner?.userId !== userId) return false;
   const result = body as { ok?: unknown; content?: unknown; image?: unknown } | null;
   const image = readImage(result?.image);
   const payload: PagePanelResult = {
@@ -397,6 +378,6 @@ export async function resolvePagePanelCall(userId: string, callId: string, body:
     content: typeof result?.content === "string" ? result.content.slice(0, 200_000) : "",
     ...(image ? { image } : {}),
   };
-  await redis.set(resultKey(callId), JSON.stringify(payload), "EX", RESULT_TTL_SECONDS);
+  await redis.set(resultKey(callId), signNote(resultKey(callId), payload), "EX", RESULT_TTL_SECONDS);
   return true;
 }

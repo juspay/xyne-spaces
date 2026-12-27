@@ -18,6 +18,7 @@
 
 import { Queue } from "bullmq";
 import { redisService } from "../redis.js";
+import { sealJob, type SealedJob } from "./sealed-job.js";
 
 export interface AgentBackfillJobData {
   orgId: string;
@@ -29,13 +30,13 @@ export interface AgentBackfillJobData {
   requestedBy: string;
 }
 
-export const AGENT_BACKFILL_QUEUE_NAME = "agent-memory-backfill";
+export const AGENT_BACKFILL_QUEUE_NAME = "agent-memory-backfill-sealed";
 
-let queue: Queue<AgentBackfillJobData> | undefined;
+let queue: Queue<SealedJob> | undefined;
 
-export function getAgentBackfillQueue(): Queue<AgentBackfillJobData> {
+export function getAgentBackfillQueue(): Queue<SealedJob> {
   if (!queue) {
-    queue = new Queue<AgentBackfillJobData>(AGENT_BACKFILL_QUEUE_NAME, {
+    queue = new Queue<SealedJob>(AGENT_BACKFILL_QUEUE_NAME, {
       connection: redisService.getConnection(),
       defaultJobOptions: {
         // The curator can fail transiently (LLM rate-limit, Spaces 5xx); retry.
@@ -78,7 +79,7 @@ export async function enqueueAgentBackfill(args: AgentBackfillJobData): Promise<
     if (state === "active" || state === "waiting" || state === "delayed") return id;
     await existing.remove().catch(() => {});
   }
-  await getAgentBackfillQueue().add("backfill", data, { jobId: id });
+  await getAgentBackfillQueue().add("backfill", sealJob(AGENT_BACKFILL_QUEUE_NAME, id, data), { jobId: id });
   return id;
 }
 

@@ -67,6 +67,7 @@ import {
   attachSlotSession,
   enqueueMessage,
   dequeueMessage,
+  dropOldQueue,
   clearQueue,
   queueDepth,
   type QueuedMessage,
@@ -90,9 +91,12 @@ import {
   handleRunCompletion,
   classifyRunRecoveryCallback,
   cancelRunRecovery,
+  getRecoveryRootSessionId,
   getRecoveryContextForSession,
   type RecoverySessionContext,
 } from "../queue/run-recovery-worker.js";
+import { anyRunStopped } from "../lib/brain-run-stops.js";
+import { draftOwnerScope } from "../lib/twin-scope.js";
 import { appendCitations, buildThreadCitationMeta } from "../lib/citations.js";
 import { cleanSpacesAnswer, friendlyRunError, stripWorkingNote } from "../lib/answer-cleanup.js";
 import { runErrorClass } from "../lib/run-error-class.js";
@@ -154,7 +158,7 @@ import {
   isUiWidget,
   withSpacesAppId,
 } from "xyne-claw-shared";
-import { scheduleProviderRetry } from "../queue/provider-retry-worker.js";
+import { expectProviderRetry, scheduleProviderRetry, stopProviderRetries } from "../queue/provider-retry-worker.js";
 import type { TwinDelivery, UiWidget, PrProvider, PrStatus, FlowDefinition } from "xyne-claw-shared";
 import { isAgentInvocableBy } from "xyne-claw-shared";
 import { isSupportedInboundAttachment } from "xyne-claw-shared";
@@ -189,10 +193,11 @@ function isCapacityFailure(payload: { status?: string; error?: unknown; emptyRea
  * generic failure notice).
  */
 /**
- * Why the model refused this run, for the thread, when the run failed on a model call the
- * provider turned down for good (claw agent.ts isPermanentProviderDetail). Null otherwise.
+ * Why this run failed, for the thread: Claw was updated, or a model call the provider turned
+ * down for good (claw agent.ts isPermanentProviderDetail). Null otherwise.
  */
-function modelRefusalNotice(rawErr: string): string | null {
+function failureNotice(rawErr: string): string | null {
+  if (/Claw was updated while this waited/.test(rawErr)) return "Claw was updated while your message waited, so I didn't start on it. Please send it again.";
   if (/data plane: ref-unavailable/i.test(rawErr)) {
     return "I couldn't respond: part of this conversation is no longer available to me. Start a new thread and try again.";
   }
@@ -254,8 +259,10 @@ export async function scheduleCapacityRetryIfNeeded(
     ...(payload.sessionId ? { fromSessionId: payload.sessionId } : {}),
     // A result that is forwarded isn't an answer in the conversation.
     ...(ctx.resultForwardUrl ? {} : { responseMode: ctx.responseMode }),
+    ...(ctx.mode ? { mode: ctx.mode } : {}),
   };
 
+  await expectProviderRetry(retryToken, ctx.conversationId, ctx.agentSlug);
   let card: { messageId: string; spacesAppId?: string } | undefined;
   if (interactive) {
     try {
@@ -289,6 +296,7 @@ export async function scheduleCapacityRetryIfNeeded(
     automation: !!ctx.resultForwardUrl,
     redispatch,
     ...(card ? { card } : {}),
+    stoppedIn: ctx.conversationId,
   });
   clog.info(`[capacity-retry] scheduled token=${retryToken} interactive=${interactive} automation=${!!ctx.resultForwardUrl} conv=${ctx.conversationId}`);
   return true;
@@ -396,6 +404,7 @@ import {
   queueEventFor,
   queueNoticeTargetFor,
   refreshQueueNotice,
+  type QueueNoticeTarget,
 } from "../lib/queue-notice.js";
 import { postGoalPhase, USE_EPHEMERAL_PROGRESS } from "../lib/goal-phase.js";
 import { postGeneratedMarkdownFile } from "../lib/spaces-generated-file.js";
@@ -944,12 +953,15 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     });
   }
   const startedByPerson = isSendersMessage(event);
+  // Decided here for every start of this message: at once, after it waited, once approved, or again
+  // (they carry it). A twin never plans. start-run.ts honors it only for an agent that has it on.
+  const planFirst = planModeEnabled && !immediateTaskCommand && eventType !== "USER_MENTIONED" ? { mode: "plan" as const } : {};
   // The agent's reply that asks the sender to approve this message; its button starts it.
   const askApproval = (message: string) =>
     postRunRefusal({
       refusal: RUN_APPROVAL_REQUIRED,
       agent: { slug: agent.slug, spacesAppId: agent.spacesAppId, bot: agent.bot },
-      retry: { userId: clawSenderId, task: userText, agentSlug: agent.slug, orgId: agent.orgId, conversationId: payload.conversationId, channelId: payload.channelId, eventType, workspaceId: spacesEventWorkspaceId, message, startedByPerson },
+      retry: { userId: clawSenderId, task: userText, agentSlug: agent.slug, orgId: agent.orgId, conversationId: payload.conversationId, channelId: payload.channelId, eventType, workspaceId: spacesEventWorkspaceId, message, startedByPerson, ...planFirst },
       spacesUserId: payload.userId,
       context: {
         mentionedUserId: agent.spacesAppUserId,
@@ -974,6 +986,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         rootAgentSlug: agent.slug,
         triggerSource: "spaces",
         ...(spacesEventWorkspaceId ? { workspaceId: spacesEventWorkspaceId } : {}),
+        ...planFirst,
       },
     });
   if (command && clawRunApproval && payload.messageId && isControlCommand(command)) {
@@ -1069,6 +1082,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         ...(clawRunAgent ? { spacesAgent: clawRunAgent } : {}),
         spacesUserId: payload.userId,
         startedByPerson,
+        ...planFirst,
         ...(recordings?.refs.length ? { recordingRefs: recordings.refs } : {}),
       },
       explicitQueueOnly,
@@ -1310,9 +1324,6 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     const resultForwardUrl =
       ((payload as { metadata?: Record<string, unknown> }).metadata?.["resultForwardUrl"] as string | undefined) || undefined;
 
-    // Plan mode: interactive non-twin mentions only (twin never plans).
-    const planModeSpread = planModeEnabled && !immediateTaskCommand && eventType !== "USER_MENTIONED" ? { mode: "plan" as const } : {};
-
     // Built once pre-dispatch so a queued twin tag can replay it verbatim on drain.
     const dispatchPayload = {
       userId: targetUserId,
@@ -1343,7 +1354,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       ...(agentRow?.config ? { agentConfig: agentRow.config as Record<string, unknown> } : {}),
       fastMode: fastModeEnabled,
       ...(compactBeforeRun ? { compactBeforeRun: true } : {}),
-      ...planModeSpread,
+      ...planFirst,
     };
 
     // progressMessageId is assigned post-placeholder below; everything else is final here.
@@ -1377,8 +1388,8 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
       ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
       ...(resultForwardUrl ? { resultForwardUrl } : {}),
+      ...planFirst,
       ...(recordings?.refs.length ? { recordingRefs: recordings.refs } : {}),
-      ...planModeSpread,
     };
 
     // Per-user twin FIFO: same-owner tags serialize; queued tags replay the
@@ -1642,6 +1653,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
           ...(payload.messageId ? { message: payload.messageId } : {}),
           ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
           startedByPerson,
+          ...planFirst,
           ...(recordings?.refs.length ? { recordingRefs: recordings.refs } : {}),
         },
         spacesUserId: payload.userId,
@@ -1763,6 +1775,8 @@ interface StopReconcileSummary {
   stopped: number;
   cleaned: number;
   queued: number;
+  /** Runs that waited for the model provider to have room again. */
+  retries: number;
   hadRunningRows: boolean;
 }
 
@@ -1770,6 +1784,8 @@ export async function reconcileStoppedRuns(conversationId: string, targetAgentSl
   // Any participant may stop the agent here: a writer of the thread sees its running runs.
   const p = currentPrincipal();
   if (p) await threadRuns(p, conversationId, targetAgentSlug);
+  // First: a retry that starts meanwhile has its row by now, or sees that it was stopped.
+  const retries = await stopProviderRetries(conversationId, targetAgentSlug);
   const runningRuns = (await agentRunRepository.listRunningByConversation(conversationId))
     .filter((run) => run.agentSlug === targetAgentSlug);
   const dropped = await clearQueue(conversationId, targetAgentSlug);
@@ -1781,6 +1797,7 @@ export async function reconcileStoppedRuns(conversationId: string, targetAgentSl
     stopped: 0,
     cleaned: 0,
     queued,
+    retries,
     hadRunningRows: runningRuns.length > 0,
   };
   if (runningRuns.length === 0) return summary;
@@ -1997,6 +2014,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
       ? { runApproval: msg.runApproval, runMessage: msg.runMessage ?? msg.eventId, ...(msg.spacesAgent ? { spacesAgent: msg.spacesAgent } : {}) }
       : {}),
     ...(own && msg.spacesAgent ? { spacesAgent: msg.spacesAgent } : {}),
+    ...(msg.mode ? { mode: msg.mode } : {}),
     ...(msg.recordingRefs?.length ? { recordingRefs: msg.recordingRefs } : {}),
   };
   const res = await runFor({
@@ -2016,6 +2034,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     // Experiment epochs re-dispatched from the queue must keep their context,
     // else claw injects no experiment-ledger/-review tools on the retry.
     ...(msg.experiment ? { experiment: msg.experiment } : {}),
+    ...(msg.mode ? { mode: msg.mode } : {}),
     // /record-skill refs must survive the hop too — /run re-binds them in
     // Redis under the fresh sessionId; without this the retried run's
     // analyze-skill-recording finds no registered recordings (404).
@@ -2057,6 +2076,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
           ...(workspaceId ? { workspaceId } : {}),
           ...(msg.startedByPerson ? { startedByPerson: true } : {}),
           ...(msg.alreadyPersisted ? { alreadyPersisted: true } : {}),
+          ...(msg.mode ? { mode: msg.mode } : {}),
           ...(msg.recordingRefs?.length ? { recordingRefs: msg.recordingRefs } : {}),
         },
         spacesUserId: msg.spacesUserId,
@@ -2082,6 +2102,8 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
   clog.info(`[msg-queue] registered queued session context sessionId=${res.sessionId} conv=${msg.conversationId} agent=${msg.agentSlug} workspaceId=${workspaceId ?? "(none)"}`);
 }
 
+const UNREAD_REASON = "An update came while it waited.";
+
 // Drain the next queued message for a conversation, or release the slot when
 // the queue is empty. Called from the /webhook/result finalizer (no token) and
 // the same-request dispatch-failure paths (token in hand). The slot stays HELD
@@ -2089,18 +2111,30 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
 // is refreshed so a long drain-chain can't let the marker expire mid-flight; it
 // is released only when nothing remains to run. Release is owner-checked when a
 // `token` is supplied, so a late finalizer can't delete a newer run's slot.
-export async function drainNextQueued(conversationId: string, agentSlug: string, token?: string | null, twinUserScopeId?: string): Promise<void> {
+// `droppedAt`: where a finished run can say that messages which waited were dropped.
+export async function drainNextQueued(conversationId: string, agentSlug: string, token?: string | null, twinUserScopeId?: string, droppedAt?: QueueNoticeTarget): Promise<void> {
   if (!conversationId || !agentSlug) return;
-  const next = await dequeueMessage(conversationId, agentSlug, twinUserScopeId);
+  const noticeScope = { conversationId, agentSlug, twinUserScopeId };
+  let unread = 0;
+  const next = await dequeueMessage(conversationId, agentSlug, twinUserScopeId, () => unread++);
   if (!next) {
     await releaseSlot(conversationId, agentSlug, token ?? undefined, twinUserScopeId);
+    if (droppedAt) unread += await dropOldQueue(conversationId, agentSlug, twinUserScopeId);
+    if (!unread) return;
+    clog.error(`[msg-queue] conv ${conversationId} agent ${agentSlug}: ${unread} queued message(s) dropped unread`);
+    if (droppedAt) await postDroppedNotice(droppedAt, unread, UNREAD_REASON);
+    await refreshQueueNotice(noticeScope, { kind: "cleared", discarded: droppedAt ? 0 : unread });
     return;
+  }
+  if (unread) {
+    // Never for a twin: its thread doesn't know of the owner's queue.
+    const to = droppedAt ?? (twinUserScopeId || next.resultForwardUrl ? null : await queueNoticeTargetFor(next));
+    if (to) await postDroppedNotice(to, unread, UNREAD_REASON);
   }
   if (answersInRetiredChat(next.sessionContext)) {
     clog.warn(`[msg-queue] conv ${conversationId} agent ${agentSlug}: dropped queued eventId=${next.eventId}, its chat is no longer answered`);
-    return drainNextQueued(conversationId, agentSlug, token, twinUserScopeId);
+    return drainNextQueued(conversationId, agentSlug, token, twinUserScopeId, droppedAt);
   }
-  const noticeScope = { conversationId, agentSlug, twinUserScopeId };
   try {
     // Twin FIFO entries carry a fully-built replay blob
     // (dispatchPayload + sessionContext) and are replayed VERBATIM (approval
@@ -2120,12 +2154,12 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
     if (err instanceof QueuedApprovalAsked) {
       // Only this message waits for its sender: the next one goes on.
       clog.info(`[msg-queue] conv ${conversationId} agent ${agentSlug}: eventId=${next.eventId} asked for approval again`);
-      return drainNextQueued(conversationId, agentSlug, token, twinUserScopeId);
+      return drainNextQueued(conversationId, agentSlug, token, twinUserScopeId, droppedAt);
     }
     clog.warn(`[msg-queue] conv ${conversationId} agent ${agentSlug}: redispatch failed, releasing slot: ${errMsg(err)}`);
     await releaseSlot(conversationId, agentSlug, token ?? undefined, twinUserScopeId);
     await failQueuedAutomations([next], errMsg(err));
-    const target = next.resultForwardUrl ? null : await queueNoticeTargetFor(next);
+    const target = twinUserScopeId || next.resultForwardUrl ? null : await queueNoticeTargetFor(next);
     if (target) await postDroppedNotice(target, 1, "It could not be started after the previous reply finished.");
     const remaining = await queueDepth(conversationId, agentSlug, twinUserScopeId);
     await refreshQueueNotice(noticeScope, remaining > 0 ? { kind: "queued", depth: remaining } : { kind: "cleared", discarded: 0 });
@@ -3158,12 +3192,14 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   // logical run id. Capture the root returned by recovery settlement and use
   // it only for the external callback identity.
   let externalCallbackSessionId = sessionId;
+  // The run's own, once its context is read: never a queue the body named.
   let resultConversationId = "";
   let resultAgentSlug = "";
   // Per-user twin FIFO scope for the finalizer's drain. MUST be declared at THIS
   // scope (not inside the try) so the approval-mode early return — the twin case —
   // still drains the right owner's queue in the finally. Empty for non-twin.
   let resultUserScope = "";
+  let droppedTarget: QueueNoticeTarget | undefined;
   let dedupReleaseConversationId = "";
   let dedupReleaseAgentSlug = "";
   try {
@@ -3193,13 +3229,16 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     if (resolved) {
       resultConversationId = resolved.conversationId ?? "";
       resultAgentSlug = resolved.agentSlug ?? "";
-      // A mentioned twin's runs are drained per-owner (mentionedUserId = the twin owner), as its
-      // slot was taken; everything else, a twin that is written to included, stays unscoped.
-      resultUserScope = resolved.agentSlug === "digital-twin" && resolved.responseMode === "approval" ? (resolved.mentionedUserId ?? "") : "";
+      // A twin's drafts are drained per owner (mentionedUserId = the twin owner). A twin that was
+      // itself mentioned or messaged waits as any agent does (conversation-gate.ts), unscoped.
+      resultUserScope = draftOwnerScope(resolved) ?? "";
       dedupReleaseConversationId = resolved.conversationId ?? "";
       dedupReleaseAgentSlug = resolved.agentSlug ?? "";
     }
     const ctx = await ensureSessionContextOrg(resolved, sessionId);
+    if (ctx?.bot && ctx.agentSlug && ctx.channelId && ctx.responseMode === "conversation" && !answersInRetiredChat(ctx) && !ctx.resultForwardUrl) {
+      droppedTarget = { conversationId: ctx.conversationId, agentSlug: ctx.agentSlug, channelId: ctx.channelId, orgId: ctx.agentOrgId, spacesAppUserId: ctx.spacesAppUserId ?? "", bot: ctx.bot };
+    }
 
   // ── Digital Twin mention flow (approval) ───────────────────────────────────
   // The run delivered a STRUCTURED proposal via the mandatory twin_deliver tool.
@@ -3453,6 +3492,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         ...(ctx.runMessage && ctx.senderSpacesUserId ? { spacesUserId: ctx.senderSpacesUserId } : {}),
         ...(ctx.resultForwardUrl ? { resultForwardUrl: ctx.resultForwardUrl } : {}),
         ...(ctx.resolveMentions ? { resolveMentions: ctx.resolveMentions } : {}),
+        ...(ctx.mode ? { mode: ctx.mode } : {}),
         ...(ctx.recordingRefs?.length ? { recordingRefs: ctx.recordingRefs } : {}),
         startedByPerson: await agentRunRepository.startedByPerson(sessionId, ctx.senderId).catch(() => false),
         // Its first dispatch kept the user's message.
@@ -3501,7 +3541,14 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     return;
   }
 
-  if (payload.status === "failed" || payload.status === "cancelled") {
+  // Stopped by someone: never started again, whichever pod took the stop. A run abandoned at its time
+  // limit reports "cancelled" too, and is retried like any failure.
+  const stoppedByPerson = payload.status === "cancelled" && (await anyRunStopped([sessionId]));
+  if (stoppedByPerson) {
+    externalCallbackSessionId = (await getRecoveryRootSessionId(sessionId).catch(() => null)) ?? sessionId;
+    await cancelRunRecovery(sessionId).catch((err) => clog.warn(`[webhook/result] recovery of ${sessionId} not cancelled: ${errMsg(err)}`));
+  }
+  if (payload.status === "failed" || (payload.status === "cancelled" && !stoppedByPerson)) {
     const recoveryFailure = await handleRunCompletion(sessionId, "failed", payload.error ?? payload.status).catch((err) => {
       clog.warn(`[webhook/result] Failed to process ${sessionId} failure in run recovery:`, err instanceof Error ? err.message : err);
       return null;
@@ -3746,7 +3793,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     // Capacity auto-retry (interactive): a "wait for the same model to come
     // back" card when nothing above has already surfaced the failure.
     // Shutdown drains are pod restarts, not capacity — run-recovery refires them.
-    if (!failureSurfaced && !isShutdownDrain && ctx) {
+    if (!failureSurfaced && !isShutdownDrain && ctx?.responseMode === "conversation") {
       const scheduled = await scheduleCapacityRetryIfNeeded(ctx, payload, true).catch(() => false);
       if (scheduled) failureSurfaced = true;
     }
@@ -3774,7 +3821,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       ctx.responseMode === "conversation"
     ) {
       const isQuota = /\b429\b|quota|rate.?limit|exceeded|out of credit/i.test(rawErr);
-      const refused = modelRefusalNotice(rawErr);
+      const refused = failureNotice(rawErr);
       const harnessLabel = payload.localHarnessProvider === "codex-cli" ? "Codex CLI" : "Claude Code";
       const notice = payload.localHarnessUnreachable
         ? `I couldn't reach **${harnessLabel}** on your machine, and running this on Xyne's servers instead didn't start either. Open the Xyne desktop app (or turn off the local harness for this agent) and try again.`
@@ -5131,7 +5178,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       }).catch(() => false);
     }
     if (resultConversationId && resultAgentSlug && !goalContinues && !experimentContinues && !skipQueueDrain && !brainContinues) {
-      await drainNextQueued(resultConversationId, resultAgentSlug, undefined, resultUserScope || undefined).catch(() => {});
+      await drainNextQueued(resultConversationId, resultAgentSlug, undefined, resultUserScope || undefined, droppedTarget).catch(() => {});
     }
     scheduleAgentRunQueueDrain();
   }
@@ -6017,11 +6064,11 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
     // touch the unscoped key (a missed refresh only shortens the TTL — safe; a
     // wrong-key refresh reintroduces the concurrency bug).
     if (agentSlug === "digital-twin") {
-      const ctx = sessionId ? await getSession(sessionId).catch(() => null) : null;
-      if (ctx?.mentionedUserId) {
-        const scope = ctx.responseMode === "approval" ? ctx.mentionedUserId : undefined;
-        await refreshSlot(conversationId, agentSlug, undefined, scope).catch(() => {});
-        if (sessionId) await attachSlotSession(conversationId, agentSlug, sessionId, scope).catch(() => {});
+      const ctx = sessionId ? (await getSession(sessionId).catch(() => null)) ?? (await getRecoveryContextForSession(sessionId).catch(() => null)) : null;
+      if (ctx) {
+        const owner = draftOwnerScope(ctx);
+        await refreshSlot(conversationId, agentSlug, undefined, owner).catch(() => {});
+        if (sessionId) await attachSlotSession(conversationId, agentSlug, sessionId, owner).catch(() => {});
       }
     } else {
       await refreshSlot(conversationId, agentSlug).catch(() => {});

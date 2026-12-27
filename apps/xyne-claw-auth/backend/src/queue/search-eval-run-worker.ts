@@ -14,6 +14,7 @@
  */
 import { Worker, type Job } from "bullmq";
 import { redisService } from "../redis.js";
+import { openJob, withJobData, type SealedJob } from "./sealed-job.js";
 import { CONFIG } from "../config.js";
 import { searchEvalRepository, computeSearchEvalSummary, toTopResults } from "../repositories/index.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
@@ -26,7 +27,7 @@ import { userPrincipal } from "../acl/identity.js";
 import { createLogger } from "../logger.js";
 const log = createLogger("search-eval-run-worker");
 
-const QUEUE_NAME = "search-eval-run";
+const QUEUE_NAME = "search-eval-run-sealed";
 /** Hit/rank scoring cutoff — matches what a real search UI shows on one page. */
 const TOP_K = 10;
 /** How many results to actually fetch + store for debug review — deliberately
@@ -84,12 +85,12 @@ function extractDebugPayloads(resp: unknown): SearchDebugPayload[] {
 }
 
 /** Each job runs as the person who started it, in the run's org. */
-async function processJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRunProgress> {
-  return runAs(await userPrincipal(job.data.userId, job.data.orgId), () => runJob(job));
+async function processJob(job: Job<SealedJob>, data: SearchEvalRunJobData): Promise<SearchEvalRunProgress> {
+  return runAs(await userPrincipal(data.userId, data.orgId), () => runJob(job, data));
 }
 
-async function runJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRunProgress> {
-  const { runId, sheetId, orgId, permissionMode, queryType, rankProfile, rankProfileInputs, asOfTimestamp, userId } = job.data;
+async function runJob(job: Job<SealedJob>, data: SearchEvalRunJobData): Promise<SearchEvalRunProgress> {
+  const { runId, sheetId, orgId, permissionMode, queryType, rankProfile, rankProfileInputs, asOfTimestamp, userId } = data;
 
   const sheet = await searchEvalRepository.getSheet(sheetId, orgId);
   const queries = sheet?.queries ?? [];
@@ -98,10 +99,10 @@ async function runJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRunProg
   await job.updateProgress(progress);
 
   // Resolve once per run, not per query. The enqueue-request's verified
-  // workspace rides in job.data — without it a two-membership user's lookup
+  // workspace rides in the job — without it a two-membership user's lookup
   // is ambiguous and this throws spuriously.
   const workspaceId =
-    (job.data.workspaceId && job.data.workspaceId.trim()) ||
+    (data.workspaceId && data.workspaceId.trim()) ||
     (await getWorkspaceIdForUser(userId, "unknown"));
   if (!workspaceId) {
     throw new Error(`Could not resolve a workspaceId for user ${userId}.`);
@@ -205,17 +206,18 @@ async function markFailed({ runId, userId, orgId }: SearchEvalRunJobData): Promi
   await runAs(await userPrincipal(userId, orgId), () => searchEvalRepository.updateRunStatus(runId, orgId, "failed"));
 }
 
-let worker: Worker<SearchEvalRunJobData> | undefined;
+let worker: Worker<SealedJob> | undefined;
 
-export function initSearchEvalRunWorker(): Worker<SearchEvalRunJobData> {
+export function initSearchEvalRunWorker(): Worker<SealedJob> {
   if (worker) return worker;
-  worker = new Worker<SearchEvalRunJobData>(QUEUE_NAME, processJob, {
+  worker = new Worker<SealedJob>(QUEUE_NAME, withJobData(QUEUE_NAME, processJob), {
     connection: redisService.getConnection(),
     concurrency: 2,
   });
   worker.on("failed", (job, err) => {
     log.error(`[search-eval-run] job ${job?.id} failed:`, err instanceof Error ? err.message : err);
-    if (job) void markFailed(job.data).catch((e: unknown) => log.warn(`[search-eval-run] could not mark ${job.data.runId} failed:`, e));
+    const data = openJob<SearchEvalRunJobData>(QUEUE_NAME, job);
+    if (data) void markFailed(data).catch((e: unknown) => log.warn(`[search-eval-run] could not mark ${data.runId} failed:`, e));
   });
   log.info("[search-eval-run] Worker started");
   return worker;

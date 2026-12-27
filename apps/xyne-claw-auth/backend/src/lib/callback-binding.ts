@@ -2,8 +2,6 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
-import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
-import { userIdAliasesFor } from "./users-jit.js";
 
 /**
  * The run a live result stream belongs to (run-stream's streamId, agent-chat's callbackId),
@@ -50,36 +48,18 @@ export async function bindRun(streamId: string, run: BoundRun): Promise<void> {
 }
 
 /**
- * The run `streamId` is bound to, for a post whose token names session `sid`; null when it
- * can't be told yet (the caller answers 503 and claw retries). Throws when Redis can't say.
- *
- * Until the release after this one, a stream the earlier release started (bound by session
- * only, or not bound at all) is completed from its run's row, with the placeholder `hint`
- * from its URL when that is an assistant message of the run's user in the run's conversation.
+ * The run `streamId` is bound to; null when no record of claw-auth's says so. Throws when
+ * Redis can't say.
  */
-export async function boundRun(streamId: string, sid: string, hint?: string): Promise<BoundRun | null> {
+export async function boundRun(streamId: string): Promise<BoundRun | null> {
   const hit = recent.get(streamId);
   if (hit && Date.now() - hit.at < 60_000) return hit.run;
   const raw = await redisService.getConnection().get(key(streamId));
-  let run: BoundRun | null = null;
-  if (raw?.startsWith("v2.")) {
-    const [, body = "", mac = ""] = raw.split(".");
-    const want = Buffer.from(seal(streamId, body));
-    if (want.length === mac.length && timingSafeEqual(want, Buffer.from(mac))) {
-      try {
-        run = JSON.parse(Buffer.from(body, "base64url").toString()) as BoundRun;
-      } catch {
-        run = null;
-      }
-    }
-    if (!run) return null;
-  } else {
-    const owner = raw ?? sid;
-    const row = await agentRunRepository.findBySessionId(owner);
-    if (!row?.conversationId) return null;
-    const ownHint = hint && (await chatMessageRepository.isRunPlaceholder(hint, row.conversationId, await userIdAliasesFor(row.userId)));
-    run = { sid: owner, userId: row.userId, orgId: row.orgId, conversationId: row.conversationId, agentSlug: row.agentSlug, ...(ownHint ? { assistantMessageId: hint } : {}) };
-  }
+  const [version, body = "", mac = ""] = raw?.split(".") ?? [];
+  const want = Buffer.from(seal(streamId, body));
+  const given = Buffer.from(mac);
+  if (version !== "v2" || want.length !== given.length || !timingSafeEqual(want, given)) return null;
+  const run = JSON.parse(Buffer.from(body, "base64url").toString()) as BoundRun;
   recent.set(streamId, { run, at: Date.now() });
   if (recent.size > 5000) recent.delete(recent.keys().next().value!);
   return run;

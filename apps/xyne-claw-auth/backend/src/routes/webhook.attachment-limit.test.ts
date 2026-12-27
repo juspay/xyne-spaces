@@ -35,7 +35,7 @@ vi.mock("../config.js", () => ({
     xyneClawUrl: "http://claw.local",
     spacesInternalUrl: "http://spaces.invalid",
     encryptionKey: randomBytes(16).toString("hex"),
-    sessionSigningKey: randomBytes(32).toString("hex"),
+    sessionSigningKey: randomBytes(32),
     spacesDelegationPublicKeys: {},
     runRecoveryMaxRetries: 0,
     attachmentDownloadTimeoutMs: 5_000,
@@ -92,6 +92,7 @@ vi.mock("../lib/safe-fetch.js", async (importOriginal) => ({
 
 const { scheduleCapacityRetryIfNeeded, webhookRouter } = await import("./webhook.js");
 const { runAs } = await import("../acl/principal.js");
+const { readNote, signNote } = await import("../lib/session-note.js");
 
 const image = (n: number, fileSize?: number) => ({ attachmentId: `att-${n}`, fileName: `photo-${n}.png`, mimeType: "image/png", fileUrl: "", ...(fileSize === undefined ? {} : { fileSize }) });
 
@@ -184,14 +185,14 @@ describe("the recordings of a /record-skill message", () => {
 
   beforeEach(() => {
     // The started run, whose marker the session keeps as its task.
-    m.redis.set("claw:data-plane-run:sess-1", JSON.stringify({ runId: "run_1", task: { ref: "r_000000000000000000000001", facts: { chars: 1, tokens: 1, empty: false } } }));
+    m.redis.set("sealed:claw:data-plane-run:sess-1", signNote("sealed:claw:data-plane-run:sess-1", { runId: "run_1", task: { ref: "r_000000000000000000000001", facts: { chars: 1, tokens: 1, empty: false } } }));
   });
 
   it("says once which one was skipped when the message runs, and keeps the others in its session", async () => {
     await deliver({ payload: { attachments: attached }, command: "/record-skill" });
     expect(m.started[0]!["recordingRefs"]).toEqual(demo);
     expect(skipped()).toEqual([expect.stringContaining("huge.mp4")]);
-    expect(JSON.parse(m.redis.get("session:sess-1")!).recordingRefs).toEqual(demo);
+    expect(readNote<any>("sealed:session:sess-1", m.redis.get("sealed:session:sess-1"))!.recordingRefs).toEqual(demo);
   });
 
   it.each([
@@ -208,7 +209,7 @@ describe("the recordings of a /record-skill message", () => {
   it("keeps them for the run its sender approves", async () => {
     m.startAnswer = { ok: false, status: 403, error: "approval-required" };
     await deliver({ payload: { attachments: attached }, command: "/record-skill" });
-    const kept = [...m.redis].find(([k]) => k.startsWith("approval-retry:"))!;
-    expect(JSON.parse(kept[1]).retry.recordingRefs).toEqual(demo);
+    const kept = [...m.redis].find(([k]) => k.startsWith("sealed:approval-retry:"))!;
+    expect(readNote<any>(kept[0], kept[1])!.retry.recordingRefs).toEqual(demo);
   });
 });

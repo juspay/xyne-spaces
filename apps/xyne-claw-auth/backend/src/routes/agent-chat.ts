@@ -1,4 +1,4 @@
-import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
+import { conversationAgents, deleteNotedKey, noteKeyDeletions } from "../lib/vault-shred.js";
 import { WRITE_ACTION_TTL_SEC, writeActionTerms, writeClaimKey } from "../lib/write-action-terms.js";
 import { isBotSend } from "../lib/bot-send.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
@@ -12,6 +12,7 @@ import { applyAiScreenCommand } from "../lib/ai-screen-commands.js";
 import { labelModel, modelDisplayName } from "../lib/model-catalog.js";
 import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { screenUploadFiles } from "../lib/upload-screening.js";
+import { runStartLimiter } from "../middleware/rate-limiters.js";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
@@ -109,6 +110,8 @@ import { requestSpacesAuth } from "../lib/spaces-session.js";
 import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { cancelRunSession } from "../lib/experiment.js";
 import { redisService } from "../redis.js";
+import { eventReader, sealEvent } from "../lib/channel-events.js";
+import { finishTurn, watchTurns, whenStored } from "../lib/stored-turn.js";
 import { subscribeLive, publishLiveEvent, type LiveEvent } from "../lib/live-conversation-bus.js";
 import { pushDelta, pushToolPart, endDeltaCoalescer, liveUserIdForSession } from "../lib/live-delta-coalescer.js";
 import { resolveSdlcRepositoryForUser } from "../lib/sdlc-repository-context.js";
@@ -360,7 +363,7 @@ interface PersistedAttachment {
    Redis being down degrades to liveness loss only — the message is
    still persisted and shows on the next /messages fetch.
    ───────────────────────────────────────────────────────────────────── */
-const CHAT_EVENTS_CHANNEL = "agent-chat:events";
+const CHAT_EVENTS_CHANNEL = "sealed:agent-chat:events";
 
 type ChatBusEvent =
   | { kind: "progress"; callbackId: string; events: Array<{ event: string; data: unknown }> }
@@ -391,13 +394,14 @@ function ensureChatEventsSubscriber(): void {
 function openChatEventsSubscriber(): void {
   _chatSubscriberReady = true;
   const sub = redisService.getConnection().duplicate();
+  const readEvent = eventReader();
   sub.subscribe(CHAT_EVENTS_CHANNEL).catch((err) => {
     _chatSubscriberReady = false;
     log.error("[agent-chat] events subscribe failed (cross-pod SSE forwarding off):", err instanceof Error ? err.message : err);
   });
   sub.on("message", (_ch: string, raw: string) => {
-    let msg: ChatBusEvent;
-    try { msg = JSON.parse(raw) as ChatBusEvent; } catch { return; }
+    const msg = readEvent<ChatBusEvent>(CHAT_EVENTS_CHANNEL, raw);
+    if (!msg) return;
     const stream = pendingStreams.get(msg.callbackId);
     if (!stream) return; // stream lives on another pod (or already resolved)
     if (msg.kind === "progress") {
@@ -430,7 +434,7 @@ function openChatEventsSubscriber(): void {
 function publishChatEvent(event: ChatBusEvent): void {
   ensureChatEventsSubscriber();
   redisService.getConnection()
-    .publish(CHAT_EVENTS_CHANNEL, JSON.stringify(event))
+    .publish(CHAT_EVENTS_CHANNEL, sealEvent(CHAT_EVENTS_CHANNEL, event))
     .catch((err) => log.warn("[agent-chat] events publish failed:", err instanceof Error ? err.message : err));
 }
 
@@ -478,13 +482,16 @@ async function persistAssistantResult(args: {
    *  time so its id can drive PI session branching and AgentRun linkage. */
   assistantMessageId?: string;
   runProvider?: string;
+  /** Writes waiting for approval, as the run stored them. */
+  pendingActions?: Array<Record<string, unknown>> | undefined;
   /** The turn's ordered parts and/or whole reasoning (lib/chat-run-record finalTurnFields). */
   turn?: { parts: AssistantPart[] | null; reasoning?: string };
   /** Verified workspace of the request — forwarded to artifact session-scoping. */
   workspaceId?: string | undefined;
 }): Promise<{ messageId: string; persistedAttachments: PersistedAttachment[] } | null> {
-  const runProviderField = {
+  const turnFields = {
     ...(args.runProvider ? { runProvider: args.runProvider } : {}),
+    ...(args.pendingActions?.length ? { pendingActions: args.pendingActions } : {}),
     ...(args.turn ? { parts: args.turn.parts, ...(args.turn.reasoning ? { reasoning: args.turn.reasoning } : {}) } : {}),
   };
   if (args.sessionId) {
@@ -498,7 +505,7 @@ async function persistAssistantResult(args: {
     ? await chatMessageRepository.update(args.assistantMessageId, {
         content: args.content,
         status: args.status,
-        ...runProviderField,
+        ...turnFields,
       }).catch(() => null)
     : await chatMessageRepository.create({
         conversationId: args.conversationId,
@@ -508,7 +515,7 @@ async function persistAssistantResult(args: {
         content: args.content,
         status: args.status,
         orgId: args.orgId,
-        ...runProviderField,
+        ...turnFields,
       });
   // If the placeholder was already swept (rare race) or update threw, fall
   // back to creating a fresh row so the assistant text isn't lost.
@@ -520,7 +527,7 @@ async function persistAssistantResult(args: {
     content: args.content,
     status: args.status,
     orgId: args.orgId,
-    ...runProviderField,
+    ...turnFields,
   });
 
   // Persist any tool-generated attachments (e.g. create-ppt .pptx) into GCS
@@ -1053,6 +1060,7 @@ function serviceRunSwitches(req: Request, optimizations: unknown): { optimizatio
 // The conversation must be the caller's to write (claimed on first write); a design artifact must be their upload.
 router.post(
   "/:slug/chat",
+  runStartLimiter,
   guard({
     who: ["user"],
     params: { slug: agentAcl.invoke },
@@ -1605,6 +1613,10 @@ router.post(
         ...(createdUserMessageId ? { userMessageId: createdUserMessageId } : {}),
         ...(assistantParentId ? { assistantParentId } : {}),
       });
+      whenStored({ messageId: assistantMsg.id, sessionId: runSessionId }, () => pendingStreams.has(callbackId), (turn) => {
+        pendingStreams.delete(callbackId);
+        resolve({ ...turn, persisted: true });
+      });
 
       // Safety-net timeout for the SSE wait. Real runs usually finish in < 2 min,
       // but heavy agents (deep subagent chains, slow tools) can take longer —
@@ -2085,7 +2097,7 @@ router.post(
     });
 
     // Wait for result
-    const result = await resultPromise;
+    const waited = await resultPromise;
 
     // Durability now lives in the /callback handler (pod-independent persist
     // with a cross-pod idempotency guard). This path only writes a row for
@@ -2093,10 +2105,8 @@ router.post(
     // timeout and dispatch failures — where `persisted` is unset. With
     // branching, the assistant row is pre-created, so we UPDATE rather than
     // create in the fallback to keep the assistant id stable.
+    const result: typeof waited = waited.persisted ? waited : await finishTurn({ messageId: assistantMsg.id, sessionId: runSessionId }, waited);
     const persistedAttachments: PersistedAttachment[] = result.persistedAttachments ?? [];
-    if (!result.persisted) {
-      await chatMessageRepository.update(assistantMsg.id, { content: result.content, status: result.status });
-    }
 
     // Send final result and close. pendingActions flow through so the chat UI
     // can render Approve/Decline buttons per write-tool that needs sign-off.
@@ -2260,8 +2270,6 @@ export interface AgentChatCallbackAt {
   slug: string;
   convId: string;
   callbackId?: string | undefined;
-  /** The placeholder the URL names (`assistantMessageId`). */
-  hint?: string | undefined;
   /** The Spaces workspace the request names (extractSpacesWorkspaceId). */
   workspaceId?: string | undefined;
 }
@@ -2271,7 +2279,6 @@ function chatCallbackAt(req: Request<{ slug: string; convId: string }>): AgentCh
     slug: req.params.slug,
     convId: req.params.convId,
     callbackId: req.query["callbackId"] as string | undefined,
-    hint: typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : undefined,
     workspaceId: extractSpacesWorkspaceId(req),
   };
 }
@@ -2281,9 +2288,9 @@ function chatCallbackAt(req: Request<{ slug: string; convId: string }>): AgentCh
  * conversation; else the refusal its route answers: 403, or 503 when Redis can't say.
  */
 async function ownStream(sid: string, at: AgentChatCallbackAt): Promise<BoundRun | CallbackOutcome> {
-  const { callbackId, hint } = at;
-  const bound = callbackId ? await boundRun(callbackId, sid, hint).catch(() => null) : undefined;
-  // Redis failing, or a run whose row isn't written yet: retried.
+  const { callbackId } = at;
+  const bound = callbackId ? await boundRun(callbackId).catch(() => null) : undefined;
+  // Redis failing, or no record of the stream: retried.
   if (bound === null) return { status: 503, body: { success: false, error: "try again" } };
   if (bound?.sid !== sid || bound.conversationId !== at.convId) {
     log.warn(`[agent-chat] session ${sid} is not the run of stream ${callbackId ?? "?"} in conversation ${at.convId}; refused`);
@@ -2606,6 +2613,7 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
         ...(sessionId ? { sessionId } : {}),
         ...(chatMessageId ? { assistantMessageId: chatMessageId } : {}),
         ...(provider ? { runProvider: provider } : {}),
+        ...(Array.isArray(stored["pendingActions"]) ? { pendingActions: stored["pendingActions"] as Array<Record<string, unknown>> } : {}),
         turn,
       });
       persistedFlag = true; // non-null = written now; null = guard loss = a retry already wrote it
@@ -3427,6 +3435,13 @@ router.get("/:slug/chat/:convId/live", guard(READ_CHAT), async (req: Request<{ s
   const liveUserAliases = getRequesterAliases(req);
   const allow = (evtUserId: string) => liveUserAliases.includes(evtUserId);
 
+  // A turn whose `done` this pod missed: the viewer is told once it is stored.
+  const turns = watchTurns({ conversationId: convId, agentSlug: slug, userIds: liveUserAliases }, (agentSlug, status) => {
+    if (res.writableEnded || res.destroyed) return;
+    res.write(`event: done\ndata: ${JSON.stringify({ type: "done", conversationId: convId, agentSlug, userId, status, ts: Date.now() })}\n\n`);
+  });
+  res.on("close", turns.stop);
+
   // 1) Snapshot from Postgres so a mid-run joiner sees tool calls already made.
   try {
     const messages = conversationScope
@@ -3491,6 +3506,8 @@ router.get("/:slug/chat/:convId/live", guard(READ_CHAT), async (req: Request<{ s
     // mid-run joiner gets the answer from the next live `delta` on. Its `partial`
     // below still goes, empty: clients read it as "a turn is running".
     const runningMsg = visible.find((m) => m.role === "assistant" && m.status === "running");
+    for (const m of visible) if (m.role === "assistant" && m.status === "running") turns.running(m.agentSlug);
+    for (const r of agentRuns) if (r.status === "running" && !r.completedAt && (conversationScope || r.agentSlug === slug)) turns.running(r.agentSlug);
 
     // The caller's OWN in-flight run, so a reattached tab can Stop it
     // (XYNE-66347). Prefer the run linked to the streaming placeholder, else
@@ -3527,10 +3544,13 @@ router.get("/:slug/chat/:convId/live", guard(READ_CHAT), async (req: Request<{ s
     log.warn("[agent-chat] live snapshot failed:", errMsg(err));
   }
 
+  if (res.destroyed) return; // left during the snapshot
+
   // 2) Subscribe to live deltas (cross-pod via Redis). Buffer-free: write as they arrive.
   const unsub = subscribeLive(convId, (evt: LiveEvent) => {
     if (!conversationScope && evt.agentSlug && evt.agentSlug !== slug) return; // scope to this agent
     if (!allow(evt.userId)) return;
+    turns.heard(evt);
     try {
       res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
     } catch {
@@ -3986,14 +4006,14 @@ router.delete("/:slug/chat/:convId", guard(READ_CHAT), async (req: Request<{ slu
     // it, so deleting it from any agent's list removes every agent's turns.
     // For a chat that never switched this deletes exactly the same rows.
     const allAgents = isDirectChatConversation(req.params.convId);
-    const agents = allAgents ? await conversationAgents(userAliases, req.params.convId) : [req.params.slug];
+    const answered = await conversationAgents(userAliases, req.params.convId);
+    const agents = allAgents ? answered : answered.filter((slug) => slug === req.params.slug);
+    // Its keys go too (lib/vault-shred.ts), so the sealed history never opens again: noted first, so none is forgotten.
+    const keys = await noteKeyDeletions(await resolveCanonicalUserIdOrSelf(userAliases[0]!), getOrgId(req), req.params.convId, agents);
     const count = allAgents
       ? await chatMessageRepository.deleteConversationAllAgents(userAliases, req.params.convId)
       : await chatMessageRepository.deleteConversation(userAliases, req.params.slug, req.params.convId);
-    // Its keys go too (lib/vault-shred.ts), so the sealed history never opens again.
-    if (count > 0) {
-      void shredConversation(await resolveCanonicalUserIdOrSelf(userAliases[0]!), getOrgId(req), req.params.convId, agents);
-    }
+    void Promise.all(keys.map(deleteNotedKey));
     res.json({ success: true, data: { deleted: count } });
   } catch (err) {
     log.error("[agent-chat] delete conversation error:", err);

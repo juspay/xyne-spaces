@@ -39,7 +39,8 @@ import {
   cancelCronJob,
   type ScheduledJobData,
 } from "../queue/scheduled-jobs-queue.js";
-import { handleRunCompletion } from "../queue/run-recovery-worker.js";
+import { cancelRunRecovery, handleRunCompletion, isReplacedRun } from "../queue/run-recovery-worker.js";
+import { anyRunStopped } from "../lib/brain-run-stops.js";
 import { deliverToJobThread } from "../lib/scheduled-job-card.js";
 import { buildScheduledJobApprovalFlow, withSpacesAppId } from "xyne-claw-shared";
 // cron-parser v4 is CJS (`module.exports = CronParser`). Node's native ESM
@@ -1275,6 +1276,12 @@ export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "s
 }
 
 async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultPayload, payload: ScheduledJobResultPayload): Promise<void> {
+  // A slow run that recovery replaced: the other one's result and cards are the job's. Before its rows
+  // are written: recovery delivers this run's saved result if the other one brings none.
+  if (payload.sessionId && (await isReplacedRun(payload.sessionId).catch(() => false))) {
+    log.info(`[scheduled-jobs/result] Job ${id}: ignoring the result of replaced run ${payload.sessionId}`);
+    return;
+  }
   const errorClass = payload.error ? runErrorClass(payload.error) : null;
 
   // Finalize AgentRun + save assistant ChatMessage (fire-and-forget)
@@ -1364,11 +1371,18 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
       log.info(`[scheduled-jobs/result] Job ${id}: ignoring the result of replaced run ${payload.sessionId}`);
       return;
     }
+  } else if (payload.sessionId && payload.status === "cancelled" && (await anyRunStopped([payload.sessionId]))) {
+    // Stopped by someone: it isn't started again, and there is no failure to tell of.
+    await cancelRunRecovery(payload.sessionId).catch((err) => log.warn(`[scheduled-jobs/result] recovery of ${payload.sessionId} not cancelled:`, err instanceof Error ? err.message : err));
+    log.info(`[scheduled-jobs/result] Job ${id}: run ${payload.sessionId} was stopped`);
+    return;
   } else if (payload.sessionId) {
     const recoveryFailure = await handleRunCompletion(payload.sessionId, "failed", payload.error ?? payload.status ?? "failed").catch((err) => {
       log.warn(`[scheduled-jobs/result] handleRunCompletion failed for ${payload.sessionId}:`, err instanceof Error ? err.message : err);
       return null;
     });
+    // A run that recovery replaced: the other one's result is the job's.
+    if (recoveryFailure?.stale && !recoveryFailure.exhausted) return;
     if (recoveryFailure?.retried) {
       log.info(`[scheduled-jobs/result] Job ${id}: failure queued recovery retry (${recoveryFailure.retriesUsed}/${recoveryFailure.maxRetries})`);
       return;
