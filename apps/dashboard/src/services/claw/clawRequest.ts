@@ -79,18 +79,19 @@ export const openClawRuns = <R extends RunTextRow>(rows: R[]): Promise<R[]> =>
 export const openClawTwinTexts = <T>(value: T): Promise<T> =>
   openTwinTexts(`${CLAW_API_BASE}/api/v1`, value);
 
-/** `value`'s run text opened in conversation `conv` of agent `slug`; as it came without one. */
+/** `value`'s run text opened in conversation `conv` of agent `slug`; as it came without one. `card`: an approval card's. */
 export function openClawRunText<T>(
   slug: string,
   conv: string | null | undefined,
   value: T,
+  card = false,
 ): Promise<T> {
   if (!conv) return Promise.resolve(value);
   return new TransitReader(
     `${CLAW_API_BASE}/api/v1/agent-chat/${encodeURIComponent(slug)}/chat`,
     {},
   )
-    .openMarkers(conv, value)
+    .openMarkers(conv, value, true, card)
     .catch(() => value);
 }
 

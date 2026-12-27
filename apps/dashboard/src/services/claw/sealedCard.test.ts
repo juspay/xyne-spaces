@@ -33,6 +33,12 @@ describe('openCardTexts', () => {
     expect(openClawRunText.mock.calls[0]?.slice(0, 2)).toEqual(['helper', 'conv-1']);
   });
 
+  it('opens one posted elsewhere from the chat its run was in', async () => {
+    const elsewhere = { ...flow, data: { ...flow.data, runConversationId: 'run-conv' } };
+    expect(await openCardTexts(cardOrigin(elsewhere), `sealed:${id(1)}`)).toBe('Sorts tickets');
+    expect(openClawRunText.mock.calls[0]).toEqual(['helper', 'run-conv', [`⟦ref:${id(1)}⟧`], true]);
+  });
+
   it('asks for nothing without a chat', async () => {
     expect(await openCardTexts({}, `sealed:${id(1)}`)).toBe(`sealed:${id(1)}`);
     expect(openClawRunText).not.toHaveBeenCalled();

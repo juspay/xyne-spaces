@@ -162,8 +162,9 @@ export class TransitReader {
   /**
    * `value` with its markers opened (conversation `convId`), and each `{ sealedJson: "⟦ref⟧" }`
    * replaced by its opened JSON; a marker that can't be opened stays, plain text passes through.
+   * `card`: they are an approval card's, which may be posted in another conversation than `convId`.
    */
-  async openMarkers<T>(convId: string, value: T, again = true): Promise<T> {
+  async openMarkers<T>(convId: string, value: T, again = true, card = false): Promise<T> {
     const ids = collectRefMarkers(value);
     const key = ids.length > 0 ? await browserKey() : null;
     if (!key) return value;
@@ -174,7 +175,7 @@ export class TransitReader {
       const out = await fetchData(
         `${this.baseUrl}/${encodeURIComponent(convId)}/open`,
         Opened,
-        { refs, key: { id: key.id, publicKey: b64url(key.point) }, deviceSignature },
+        { refs, key: { id: key.id, publicKey: b64url(key.point) }, deviceSignature, ...(card ? { card } : {}) },
         this.headers,
       );
       await unlockTexts(key, out, texts);
@@ -182,7 +183,7 @@ export class TransitReader {
     const opened = fillRefMarkers(fillSealedJson(value, texts), texts) as T;
     // An opened sealed JSON (a card's citations) can hold markers of its own: one more pass for those.
     const asked = new Set(ids);
-    return again && collectRefMarkers(opened).some((id) => !asked.has(id)) ? this.openMarkers(convId, opened, false) : opened;
+    return again && collectRefMarkers(opened).some((id) => !asked.has(id)) ? this.openMarkers(convId, opened, false, card) : opened;
   }
 }
 

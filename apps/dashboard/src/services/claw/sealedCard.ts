@@ -24,7 +24,7 @@ export const openCardTexts = <T>(
   show?: (text: string) => string,
 ): Promise<T> =>
   agent && conversation
-    ? openSealedTexts(value, markers => openClawRunText(agent, conversation, markers), show)
+    ? openSealedTexts(value, markers => openClawRunText(agent, conversation, markers, true), show)
     : Promise.resolve(value);
 
 /**
@@ -60,7 +60,8 @@ const slugOrId = (value: unknown): string | undefined =>
 
 export const cardOrigin = (flow: Pick<FlowDefinition, 'data'>): CardOrigin => ({
   agent: slugOrId(flow.data?.['agentSlug']),
-  conversation: slugOrId(flow.data?.['conversationId']),
+  conversation:
+    slugOrId(flow.data?.['runConversationId']) ?? slugOrId(flow.data?.['conversationId']),
 });
 
 /**

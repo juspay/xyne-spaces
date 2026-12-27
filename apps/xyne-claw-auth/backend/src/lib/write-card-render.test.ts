@@ -75,6 +75,18 @@ describe("mintWriteCardAction — carries the subagent onto the approval card", 
     expect((await mintWriteCardAction(action, identity)).cardId).not.toBe(card.cardId);
   });
 
+  it("signs its run's conversation beside where it is posted, when its sealed texts were written elsewhere", async () => {
+    const sealed = readPendingWriteAction(pending(undefined, { serverType: "agent-tools", tool: "update-agent", params: { description: `sealed:r_${"a".repeat(24)}` } }))!;
+    const at = { ...identity, channelId: "dm-1", conversationId: "thread-1", runConversationId: "run-conv" };
+    const card = await mintWriteCardAction(sealed, at);
+    expect(card.runConversationId).toBe("run-conv");
+    const signed = (runConversationId: string | undefined) => verifyActionSignature({ ...writeActionPayload(card), ...writeCardBinding({ ...at, cardId: card.cardId, runConversationId }) }, card.signature);
+    expect([signed("run-conv"), signed("other"), signed(undefined)]).toEqual([true, false, false]);
+
+    expect(await mintWriteCardAction(sealed, { ...at, runConversationId: "thread-1" })).not.toHaveProperty("runConversationId");
+    expect(await mintWriteCardAction(readPendingWriteAction(pending())!, at)).not.toHaveProperty("runConversationId");
+  });
+
   it("keeps it on the ticket proposal card too", async () => {
     const action = readPendingWriteAction(
       pending("sub-a", { serverType: "xyne-spaces", tool: "spaces-create-ticket", params: { title: "Refund" } }),

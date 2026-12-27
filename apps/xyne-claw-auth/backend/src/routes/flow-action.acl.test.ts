@@ -269,9 +269,9 @@ describe("a scheduled job's card", async () => {
 describe("a card of one of our own write tools", async () => {
   const { writeCardBinding } = await import("../lib/write-card-render.js");
   const params = { slug: "triage", description: `sealed:r_${"a".repeat(24)}` };
-  const card = () => {
+  const card = (runConversationId?: string) => {
     const action = { serverType: "agent-tools", tool: "update-agent", params, userId: "user-b" };
-    const id = { agentSlug: "helper", spacesAppId: "", cardId: "card-1", channelId: "chan-1", conversationId: "conv-1" };
+    const id = { agentSlug: "helper", spacesAppId: "", cardId: "card-1", channelId: "chan-1", conversationId: "conv-1", ...(runConversationId ? { runConversationId } : {}) };
     return { actionType: "write", ...action, ...id, params: JSON.stringify(params), signature: `sig:${JSON.stringify({ ...action, ...writeCardBinding(id) })}` };
   };
 
@@ -280,6 +280,15 @@ describe("a card of one of our own write tools", async () => {
     expect(m.openCall).toHaveBeenCalledWith(expect.objectContaining({ tool: "update-agent", params, userId: "user-b", orgId: "org-1", deviceSignature: "d.s.g", conversation: "conv-1", agent: "helper" }));
     // The data plane checks the prompt against the call as it was signed.
     expect(m.apply).toHaveBeenCalledWith("update-agent", { slug: "triage", description: "opened" }, "user-b", expect.objectContaining({ deviceSignature: "d.s.g", conversation: "conv-1", agent: "helper", params }));
+  });
+
+  it("opens and runs in its run's conversation when it is posted in another, as claw-auth signed it", async () => {
+    expect(await click("user-b", card("run-conv"), "approve-write", {}, { deviceSignature: "d.s.g" })).toMatchObject({ status: 200 });
+    expect(m.openCall).toHaveBeenCalledWith(expect.objectContaining({ conversation: "run-conv" }));
+    expect(m.apply).toHaveBeenCalledWith("update-agent", expect.anything(), "user-b", expect.objectContaining({ conversation: "run-conv" }));
+    m.openCall.mockClear();
+    await click("user-b", { ...card("run-conv"), runConversationId: "conv-2" }, "approve-write", {}, { deviceSignature: "d.s.g" });
+    expect(m.openCall).not.toHaveBeenCalled();
   });
 
   it("stays as it is when the call can't be opened", async () => {

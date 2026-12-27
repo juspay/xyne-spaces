@@ -46,6 +46,8 @@ export interface AgentCardIdentity {
   orgId: string;
   userId: string;
   conversationId: string;
+  /** The conversation of the run, when the card is posted in another one. */
+  runConversationId?: string | undefined;
   channelId: string;
   spacesAppId: string | undefined;
 }
@@ -306,7 +308,7 @@ export async function prepareAgentDraftCard(
     log.info(`[agent-card] draft ${spec.slug}: unmatched tools [${resolved.unknown.join(", ")}]`);
   }
 
-  const madeIn = await heldOwnerOfRun({ orgId: id.orgId, userId: id.userId, agentSlug: id.agentSlug, conversationId: id.conversationId });
+  const madeIn = await heldOwnerOfRun({ orgId: id.orgId, userId: id.userId, agentSlug: id.agentSlug, conversationId: id.runConversationId || id.conversationId });
   const outcome = await createAgentDraftRequest(spec, id.userId, id.orgId, madeIn);
   if (outcome.supersededCount > 0) {
     log.info(`[agent-card] superseded ${outcome.supersededCount} stale draft(s) for ${spec.slug} by ${id.userId}`);
@@ -336,6 +338,7 @@ export async function prepareAgentDraftCard(
         agentSlug: id.agentSlug,
         userId: id.userId,
         conversationId: id.conversationId,
+        ...(id.runConversationId && id.runConversationId !== id.conversationId ? { runConversationId: id.runConversationId } : {}),
         ...(id.channelId ? { channelId: id.channelId } : {}),
       },
     ),

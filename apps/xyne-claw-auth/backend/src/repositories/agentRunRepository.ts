@@ -1196,6 +1196,10 @@ export const agentRunRepository = {
   findBySessionId: (sessionId: string) =>
     prisma.agentRun.findUnique({ where: { sessionId } }),
 
+  /** The conversation a run had: its texts are sealed under it. Undefined when that can't be told. */
+  conversationOf: async (sessionId: string): Promise<string | undefined> =>
+    (await prisma.agentRun.findUnique({ where: { sessionId }, select: { conversationId: true } }).catch(() => null))?.conversationId ?? undefined,
+
   findLatestByConversation: (conversationId: string, agentSlug?: string) =>
     prisma.agentRun.findFirst({
       where: { conversationId, ...(agentSlug ? { agentSlug } : {}) },

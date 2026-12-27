@@ -45,6 +45,13 @@ describe("prepareAgentDraftCard", () => {
     expect(card.leadIn).toContain(ref(3));
   });
 
+  it("takes them from its run's conversation when it is posted in another", async () => {
+    const card = await prepareAgentDraftCard({ ...spec, description: ref(1), systemPrompt: ref(2) } as never, { ...at, runConversationId: "run-conv" });
+    if (!card.ok) throw new Error(card.message);
+    expect(m.put.mock.calls[0]![1].source).toMatchObject({ call: { owner: { ...owner, conversationId: "run-conv" } } });
+    expect(card.flow.data).toMatchObject({ conversationId: "conv-1", runConversationId: "run-conv" });
+  });
+
   it("never stores a sealed prompt as the text of one", async () => {
     await createAgentDraftRequest({ ...spec, description: "", systemPrompt: ref(2) } as never, "u1", "o1").catch(() => undefined);
     expect(m.put.mock.calls[0]![1].source).toEqual({ call: { tool: "propose-agent", systemPrompt: ref(2), owner: undefined } });

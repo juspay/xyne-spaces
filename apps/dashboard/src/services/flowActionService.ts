@@ -72,7 +72,8 @@ const SIGNED_WRITE_ACTIONS = new Set([
 /**
  * The tool call a Claw write card's `actionId` would run, when it runs one: the card's
  * `data.serverType`, `data.tool`, `data.params` (JSON text), `data.agentSlug` and
- * `data.subagentId`, in `conversationId`. The clicking browser signs it (clawToolSignature).
+ * `data.subagentId`, in `conversationId`, or in `data.runConversationId` when its texts were written
+ * in another one. The clicking browser signs it (clawToolSignature).
  */
 export function signedWriteAction(
   flowJSON: FlowDefinition,
@@ -98,7 +99,7 @@ export function signedWriteAction(
     server,
     tool,
     params,
-    conversation: conversationId,
+    conversation: text(data['runConversationId']) ?? conversationId,
     agent: text(data['agentSlug']),
     subagent: text(data['subagentId']),
   };

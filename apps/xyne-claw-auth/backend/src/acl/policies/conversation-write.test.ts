@@ -32,7 +32,7 @@ vi.mock("../../db.js", async () => {
 
 const { runAs } = await import("../principal.js");
 type Principal = import("../principal.js").Principal;
-const { claimAtCreation, mayWrite, read, write } = await import("./conversation.js");
+const { claimAtCreation, mayWrite, openHistory, read, write } = await import("./conversation.js");
 const { settle } = await import("../guard.js");
 
 const A: Principal = { kind: "user", userId: "a", ids: ["a", "a-spaces"], orgId: "org-1" };
@@ -279,5 +279,19 @@ describe("conversation.write: a run", () => {
     expect(rows()).toEqual(["a2a_s1:a", "cthreada00000000000000000:a"]);
     const other: Principal = { ...run, userId: "b", ids: ["b"], sessionId: "s-2" };
     expect(await writes(other, "a2a_s1")).toBe(false);
+  });
+});
+
+describe("conversation.openHistory: an approval card's texts from a Slack thread", () => {
+  const SLACK = "slack-T1-C1-1700000000.1";
+  const opens = (p: Principal, body: object, slug = "helper", convId = SLACK) => as(p, () => openHistory(p, convId, { params: { slug }, body } as never));
+
+  it("are for the person whose run with this agent it was, and only for a card", async () => {
+    state.tables["AgentRun"] = [{ id: "r1", conversationId: SLACK, agentSlug: "helper", orgId: "org-1", userId: "a-spaces" }];
+    expect(await opens(A, { card: true })).toBe(true);
+    expect(await opens(A, {})).toBe(false);
+    expect(await opens(B, { card: true })).toBe(false);
+    expect(await opens(A, { card: true }, "other")).toBe(false);
+    expect(await opens(A, { card: true }, "helper", "slack-T1-C1-2")).toBe(false);
   });
 });

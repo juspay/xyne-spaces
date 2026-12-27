@@ -355,6 +355,8 @@ export function buildWriteApprovalFlow(
     cardId?: string;
     channelId?: string;
     conversationId?: string;
+    /** Signed: the run's own conversation, when the card's sealed texts were written in another one than it is posted in. */
+    runConversationId?: string;
   },
   /** False for an agent's own run: it has no person to continue as. */
   opts: { canContinue?: boolean } = {},
@@ -390,6 +392,7 @@ export function buildWriteApprovalFlow(
       ...(action.cardId ? { cardId: action.cardId } : {}),
       ...(action.channelId !== undefined ? { channelId: action.channelId } : {}),
       ...(action.conversationId !== undefined ? { conversationId: action.conversationId } : {}),
+      ...(action.runConversationId ? { runConversationId: action.runConversationId } : {}),
     })
     .build();
 }

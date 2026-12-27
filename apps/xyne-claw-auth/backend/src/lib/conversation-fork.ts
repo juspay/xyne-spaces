@@ -13,6 +13,8 @@ export interface ForkRequest {
 
 export interface ForkSource {
   conversationId: string;
+  /** The run's own conversation, when its card is in another thread: the session is copied from there. */
+  runConversationId?: string | undefined;
   channelId?: string;
   /** The agent and person (canonical id) the session is sealed for: the copy is re-sealed from
    *  this thread to the target for the same two. */
@@ -82,8 +84,8 @@ export async function applyConversationFork(
   const clone = await (deps.clone ?? cloneSession)({
     agent: source.agent,
     userId: source.userId,
-    conversationId: source.conversationId,
-    source: source.conversationId,
+    conversationId: source.runConversationId ?? source.conversationId,
+    source: source.runConversationId ?? source.conversationId,
     target: targetConversationId,
     fork: {},
     deviceSignature: source.deviceSignature,

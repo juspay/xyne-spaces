@@ -920,6 +920,9 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       const cardId = typeof data["cardId"] === "string" && data["cardId"] ? data["cardId"] : undefined;
       const cardConversationId = data["conversationId"] as string | undefined;
       const runAgentSlug = queuedBy ?? agentSlug;
+      // Where the call's sealed texts were written, which the browser's signature names; signed on a
+      // card posted in another conversation than its run's.
+      const madeInConversationId = typeof data["runConversationId"] === "string" && data["runConversationId"] ? data["runConversationId"] : conversationId;
 
       // An agent's own run (an automation nobody triggered): no person queued the write, so anyone
       // who can see its thread may approve it.
@@ -1133,7 +1136,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           res.status(403).json({ type: "error", message: "Only the person this was written for can approve it." } satisfies AppActionResponse);
           return;
         }
-        const call = await openApprovedCall({ tool, params, userId: writeClawUserId, orgId: writeUser.orgId, deviceSignature, conversation: conversationId || undefined, agent: agentSlug, subagent: subagentId });
+        const call = await openApprovedCall({ tool, params, userId: writeClawUserId, orgId: writeUser.orgId, deviceSignature, conversation: madeInConversationId || undefined, agent: agentSlug, subagent: subagentId });
         if (!call.ok) {
           res.status(call.reason ? 403 : 422).json({ type: "error", ...(call.reason ? { code: call.reason } : {}), message: call.error } satisfies AppActionResponse);
           return;
@@ -1158,6 +1161,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           opened,
           {
             conversationId,
+            runConversationId: madeInConversationId,
             ...(continueChannelId ? { channelId: continueChannelId } : {}),
             agent: { id: agent.id, orgId: agent.orgId, slug: agent.slug },
             userId: writeClawUserId,
@@ -1177,7 +1181,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           ? { ok: true as const, message: "Agent setup updated" }
           : await applyAgentToolAction(tool, opened, writeClawUserId, deviceSignature
               // What the browser's signature names (dashboard signedWriteAction).
-              ? { deviceSignature, conversation: conversationId, agent: agentSlug, subagent: subagentId, params, madeIn }
+              ? { deviceSignature, conversation: madeInConversationId, agent: agentSlug, subagent: subagentId, params, madeIn }
               : undefined);
         if (!outcome.ok && outcome.reason) {
           // As for a connector's write below: the browser signs again, so the card stays as it is.
@@ -2431,6 +2435,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           agentSlug: cardAgentSlug ?? "",
           userId: cardUserId,
           ...(cardConversationId ? { conversationId: cardConversationId } : {}),
+          ...(typeof data["runConversationId"] === "string" ? { runConversationId: data["runConversationId"] } : {}),
           ...(cardChannelId ? { channelId: cardChannelId } : {}),
         },
       );

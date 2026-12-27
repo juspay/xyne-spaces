@@ -20,6 +20,8 @@ export interface AgentDraftCardContext {
   requesterId: string;
   channelId: string;
   conversationId: string;
+  /** The conversation it was drafted in, when the card is posted in another one. */
+  runConversationId?: string | undefined;
   spacesAppUserId: string;
   spacesAppId?: string | undefined;
   bot: BotRef;
@@ -77,6 +79,7 @@ export async function postAgentDraftCard(args: {
       orgId,
       userId: requesterId,
       conversationId: ctx.conversationId,
+      runConversationId: ctx.runConversationId,
       channelId: ctx.channelId,
       spacesAppId: ctx.spacesAppId,
     });
@@ -118,7 +121,8 @@ export async function postAgentDraftCard(args: {
         orgId,
         ...(parentId ? { parentId } : {}),
         role: "assistant",
-        content: agentDraftTranscript(identity),
+        // This conversation's texts open in it alone: a description written elsewhere stays on the card.
+        content: agentDraftTranscript(flow.data?.["runConversationId"] ? { ...identity, description: "" } : identity),
         status: "completed",
         ...(args.reasoning ? { reasoning: args.reasoning } : {}),
       });

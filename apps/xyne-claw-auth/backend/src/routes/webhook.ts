@@ -696,17 +696,20 @@ function rendersAgentDraftCard(action: Record<string, unknown>, ctx: SessionCont
 export type ApprovalCardTarget = Pick<
   SessionContext,
   "agentSlug" | "agentOrgId" | "senderId" | "channelId" | "conversationId" | "spacesAppUserId" | "spacesAppId" | "workspaceId"
->;
+> & {
+  /** The run's own conversation, when its cards are posted in another one. */
+  runConversationId?: string | undefined;
+};
 
 /**
  * The approval cards of a run whose result isn't posted to a thread by /webhook/result
  * (scheduled jobs, forwarded automations): in its thread or channel, else in the person's DM.
  * Never throws: a card that can't be posted is logged, and its write never runs.
- * Returns how many can be approved.
+ * Returns how many can be approved. `sessionId`: the run's.
  */
-export async function postRunApprovalCards(actions: unknown, target: ApprovalCardTarget, bot: BotRef): Promise<number> {
+export async function postRunApprovalCards(actions: unknown, target: ApprovalCardTarget, bot: BotRef, sessionId: string | undefined): Promise<number> {
   if (!Array.isArray(actions) || actions.length === 0) return 0;
-  let ctx = target;
+  let ctx: ApprovalCardTarget = { ...target, runConversationId: sessionId && (await agentRunRepository.conversationOf(sessionId)) };
   let sent = 0;
   try {
     if (!ctx.channelId) {
@@ -764,7 +767,7 @@ function isAutomationCallback(url: string): boolean {
 }
 
 /** A Slack run's approval cards, in the person's Spaces DM: Slack can't carry the approver's browser signature. */
-async function postSlackRunCards(actions: unknown, ctx: SessionContext): Promise<number> {
+async function postSlackRunCards(actions: unknown, ctx: SessionContext, sessionId: string): Promise<number> {
   try {
     if (!ctx.agentId) return 0;
     const workspaceId = await getWorkspaceIdForUser(ctx.senderId);
@@ -778,6 +781,7 @@ async function postSlackRunCards(actions: unknown, ctx: SessionContext): Promise
       actions,
       { ...ctx, channelId: "", conversationId: "", workspaceId, spacesAppId: spacesAppId ?? "", spacesAppUserId },
       bot,
+      sessionId,
     );
   } catch (err) {
     clog.warn(`[approval-cards] Slack run's cards not posted agent=${ctx.agentSlug}: ${errMsg(err)}`);
@@ -811,6 +815,7 @@ async function postWriteApprovalAction(args: {
           requesterId: ctx.senderId,
           channelId: ctx.channelId,
           conversationId: ctx.conversationId,
+          runConversationId: ctx.runConversationId,
           spacesAppUserId: ctx.spacesAppUserId,
           spacesAppId: ctx.spacesAppId,
           bot: token,
@@ -840,6 +845,7 @@ async function postWriteApprovalAction(args: {
     spacesAppId,
     channelId: ctx.channelId,
     conversationId: ctx.conversationId,
+    runConversationId: ctx.runConversationId,
   });
 
   // The rich `ticket` FlowUI component is only rendered by newer Spaces
@@ -3816,7 +3822,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     await deleteSession(sessionId);
     // What the result already said was not queued has no card.
     const queued = pendingActionList.filter((a) => !pendingActionValidation.get(a)?.error);
-    const approveNote = queued.length > 0 ? approvalCardsNote(await postSlackRunCards(queued, ctx), queued.length) : "";
+    const approveNote = queued.length > 0 ? approvalCardsNote(await postSlackRunCards(queued, ctx, sessionId), queued.length) : "";
     const answer = await answerWithFiles({ result: resultWithCitations, attachments: payload.attachments ?? [] });
     await deliverSlackResult({
       target: ctx.slackDelivery,
@@ -4226,7 +4232,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
     }
     await forwardResult(ctx.resultForwardUrl, payload, forwardText);
-    if (ctx.bot && isAutomationCallback(ctx.resultForwardUrl)) await postRunApprovalCards((payload as { pendingActions?: unknown }).pendingActions, ctx, ctx.bot);
+    if (ctx.bot && isAutomationCallback(ctx.resultForwardUrl)) await postRunApprovalCards((payload as { pendingActions?: unknown }).pendingActions, ctx, ctx.bot, sessionId);
     return;
   }
 

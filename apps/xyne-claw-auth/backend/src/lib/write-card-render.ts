@@ -33,6 +33,8 @@ export interface WriteCardIdentity {
   spacesAppId: string;
   channelId?: string | undefined;
   conversationId?: string | undefined;
+  /** The conversation the run had, which its sealed texts open in; the card may be posted elsewhere. */
+  runConversationId?: string | undefined;
 }
 
 export interface WriteCardAction {
@@ -48,6 +50,8 @@ export interface WriteCardAction {
   cardId: string;
   channelId?: string;
   conversationId?: string;
+  /** Only with sealed texts, and only when it isn't `conversationId`. */
+  runConversationId?: string;
   /** Claw's original signature — how a surface that also renders raw pending
    *  actions knows which one this card stands in for. */
   pendingSignature: string;
@@ -294,13 +298,14 @@ export function readPendingWriteAction(raw: unknown): PendingWriteAction | null 
 }
 
 /** What a card's signature covers besides the action: flow-action builds the same on the click. */
-export function writeCardBinding(card: { agentSlug?: unknown; spacesAppId?: unknown; cardId?: unknown; channelId?: unknown; conversationId?: unknown }): Record<string, string> {
+export function writeCardBinding(card: { agentSlug?: unknown; spacesAppId?: unknown; cardId?: unknown; channelId?: unknown; conversationId?: unknown; runConversationId?: unknown }): Record<string, string> {
   const text = (v: unknown): string => (typeof v === "string" ? v : "");
   return {
     agentSlug: text(card.agentSlug),
     spacesAppId: text(card.spacesAppId),
     // A card posted before cards had an id signs the first two only.
     ...(card.cardId ? { cardId: text(card.cardId), channelId: text(card.channelId), conversationId: text(card.conversationId) } : {}),
+    ...(card.runConversationId ? { runConversationId: text(card.runConversationId) } : {}),
   };
 }
 
@@ -315,13 +320,15 @@ export async function mintWriteCardAction(
     throw new Error("Invalid pending write-action signature");
   }
   const cardId = randomUUID();
+  const runConversationId = id.runConversationId !== id.conversationId && hasSealedText(action.params) ? id.runConversationId : undefined;
   return {
     ...pendingActionPayload,
-    signature: signAction({ ...pendingActionPayload, ...writeCardBinding({ ...id, cardId }) }),
+    signature: signAction({ ...pendingActionPayload, ...writeCardBinding({ ...id, runConversationId, cardId }) }),
     agentSlug: id.agentSlug,
     cardId,
     ...(id.channelId !== undefined ? { channelId: id.channelId } : {}),
     ...(id.conversationId !== undefined ? { conversationId: id.conversationId } : {}),
+    ...(runConversationId ? { runConversationId } : {}),
     pendingSignature: action.signature,
   };
 }
