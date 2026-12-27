@@ -5,7 +5,20 @@ import path from "path";
 
 export default defineConfig({
   base: "/claw/",
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      // As nginx.default.conf: the preview page is always sandboxed.
+      name: "preview-page-sandbox",
+      configureServer(server) {
+        server.middlewares.use("/claw/preview.html", (_req, res, next) => {
+          res.setHeader("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-modals; frame-ancestors 'self'");
+          next();
+        });
+      },
+    },
+  ],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

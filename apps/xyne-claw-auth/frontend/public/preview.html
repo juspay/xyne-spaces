@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Preview</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body { margin: 0; font: 14px system-ui, sans-serif; color: #555; }
+      p { padding: 24px; }
+    </style>
+  </head>
+  <body>
+    <script>
+      // Shows one HTML file, sent by the Claw page that framed or opened this one (src/lib/previewHtml.ts).
+      // nginx serves this page with a "sandbox" policy, so it has no origin of its own, and the file
+      // written into it has none either.
+      (function () {
+        var framed = window.parent !== window;
+        var sender = framed ? window.parent : window.opener;
+        function say(text) {
+          var p = document.createElement("p");
+          p.textContent = text;
+          document.body.replaceChildren(p);
+        }
+        if (window.origin !== "null") return say("This preview can't be shown here.");
+        if (!sender) return say("This preview is no longer open. Open the file again in Claw.");
+
+        window.addEventListener("message", function receive(event) {
+          if (event.source !== sender || event.origin !== location.origin) return;
+          var data = event.data;
+          if (!data || data.type !== "xyne-preview-file" || typeof data.html !== "string") return;
+          window.removeEventListener("message", receive);
+          if (!framed) window.opener = null;
+          document.open();
+          document.write(data.html);
+          document.close();
+          if (!document.title && typeof data.title === "string") document.title = data.title;
+        });
+        sender.postMessage({ type: "xyne-preview-ready" }, location.origin);
+      })();
+    </script>
+  </body>
+</html>

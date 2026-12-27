@@ -15,6 +15,7 @@ COPY packages/xyne-claw-shared/src/mcp/canonical-json.ts /repo/packages/xyne-cla
 COPY packages/xyne-claw-shared/src/task-command-names.ts /repo/packages/xyne-claw-shared/src/task-command-names.ts
 COPY packages/xyne-claw-shared/src/text-refs.ts /repo/packages/xyne-claw-shared/src/text-refs.ts
 COPY apps/xyne-claw-auth/frontend/tsconfig.json apps/xyne-claw-auth/frontend/vite.config.ts apps/xyne-claw-auth/frontend/vite-env.d.ts apps/xyne-claw-auth/frontend/index.html ./
+COPY apps/xyne-claw-auth/frontend/public ./public
 COPY apps/xyne-claw-auth/frontend/src ./src
 RUN npm run build
 
