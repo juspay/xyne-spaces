@@ -22,10 +22,10 @@ import {
   poolEvict,
   poolListTools,
   poolRestart,
-  PoolBusyError,
   poolStats,
   type PoolTarget,
 } from "./pool.js";
+import { PoolBusyError } from "./places.js";
 import { localSharedState, type CloseMessage, type SharedState } from "./shared-state.js";
 import { shapeCallResult, ToolResultError, withExtraCitations } from "xyne-claw-shared/mcp/shape";
 import { callBitbucketThrottled } from "./bitbucket-throttle.js";
@@ -335,15 +335,17 @@ export function createMcpServiceApp(
       return;
     }
     const credentials = connectorCredentials(connector);
-    let hide = hideValues(credentials);
+    // Until the values are known nothing of an error is shown.
+    let hide: Hide = () => "the credentials can't be read";
     let launch: LaunchSpec;
     try {
+      hide = hideValues(credentials);
       launch = buildConnectorLaunch(connector, credentials);
+      // Its headers too: one can join several values (Basic).
+      if (launch.transport === "http") hide = hideValues(credentials, launch.headers);
     } catch (err) {
       return send(res, 400, { ok: false, code: "bad-request", error: hide(errMsg(err)) });
     }
-    // Its headers too: one can join several values (Basic).
-    if (launch.transport === "http") hide = hideValues({ credentials, headers: launch.headers });
     const meta = isRecord(body["meta"]) ? body["meta"] : undefined;
     if (spacesServer) {
       const serverType = connector.serverType;
@@ -378,11 +380,14 @@ export function createMcpServiceApp(
       }
       return;
     }
+    // A caller that ends the connection waits for nothing any more: its call ends too.
+    const gone = new AbortController();
+    res.on("close", () => gone.abort());
     const target: PoolTarget = { ...session, fingerprint: launchFingerprint(launch), launch, hide };
     if (await launchRefused(res, req, target, policy, check, hide)) return;
     if (action === "list") {
       try {
-        send(res, 200, { ok: true, result: { tools: await poolListTools(target, caller) } });
+        send(res, 200, { ok: true, result: { tools: await poolListTools(target, caller, gone.signal) } });
       } catch (err) {
         handleError(res, err, `list ${target.serverType}`, hide);
       }
@@ -390,7 +395,7 @@ export function createMcpServiceApp(
     }
     const call = async () =>
       shapeCallResult(
-        await poolCallTool(target, caller, tool, args, meta),
+        await poolCallTool(target, caller, tool, args, meta, gone.signal),
         { tool, serverType: target.serverType, forwardFiles: flags.forwardFiles === true },
         (names) => log.warn(`[mcp-service] dropped ${names.length} binary file(s) from ${target.serverType}/${tool}: forwardFiles is off`),
       );

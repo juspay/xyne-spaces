@@ -202,7 +202,7 @@ const MONGODB_UNCHECKED_TLS = ["tlsinsecure", "tlsallowinvalidcertificates", "tl
 /** Why a MongoDB connection string may not be used: TLS is on by default only for mongodb+srv. */
 function checkMongoTls(value: string, policy: LaunchPolicy): string | null {
   const parsed = MONGODB.exec(value);
-  if (!parsed || /[#\s\p{Cc}]/u.test(value)) return "address: a MongoDB connection string starts with mongodb:// or mongodb+srv:// and has no spaces, line breaks or #";
+  if (!parsed || /[#\s\p{Cc}]/u.test(value)) return "address: a MongoDB connection string starts with mongodb:// or mongodb+srv:// and has no spaces, line breaks or #; write a space as %20";
   const [, srv, address = "", query] = parsed;
   if (address.split("@").length > 2) return "address: a MongoDB connection string has one @, before its hosts; write one in a user name or password as %40";
   const hosts = address.slice(address.lastIndexOf("@") + 1).split("/")[0] ?? "";
@@ -219,7 +219,7 @@ function checkClickHouseTls(env: Record<string, string>, policy: LaunchPolicy): 
   const host = env["CLICKHOUSE_HOST"] ?? "";
   if (/^[\w.-]+$/.test(host) && hostAllowed(host, policy.httpHosts)) return null;
   const off = ["CLICKHOUSE_SECURE", "CLICKHOUSE_VERIFY"].some((key) => env[key] !== undefined && String(env[key]).toLowerCase() !== "true");
-  return off ? "address: ClickHouse is reached only over TLS with its certificate checked. Connect it again to use them" : null;
+  return off ? "address: ClickHouse is reached only over TLS with its certificate checked. Connect it again to turn both on." : null;
 }
 
 /** Why an address among a stdio launch's env and arguments may not be used. */

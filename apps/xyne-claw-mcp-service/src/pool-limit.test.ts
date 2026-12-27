@@ -164,7 +164,7 @@ it("closes a server that is still starting, and a later call gets one of its own
 
 it("says that a reply is too large, and the next call gets a new server", async () => {
   const a = await call("a");
-  const other = expect(running("a").answer).rejects.toThrow(/larger than 20 MB.*can be sent again/);
+  const other = expect(running("a").answer).rejects.toThrow(/larger than 20 MB.*check whether it was done/);
   expect(await call("a", "f", undefined, 12 * 1024 * 1024)).toBe(a);
   await expect(call("a", "f", undefined, 21 * 1024 * 1024)).rejects.toThrow(/larger than 20 MB/);
   expect(await call("a")).not.toBe(a);
@@ -204,6 +204,63 @@ it("starts a new HTTP session after the server no longer knows the old one", asy
     server.closeAllConnections();
     server.close();
   }
+});
+
+it("says that an HTTP server's reply is too large, as JSON and as a stream, and keeps a long stream of small events", async () => {
+  const MB = 1024 * 1024;
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += String(chunk)));
+    req.on("end", () => {
+      const { id, method, params } = JSON.parse(body || "{}") as { id?: number; method?: string; params?: { arguments: { stream: boolean; events: number; size: number } } };
+      const result = (value: unknown) => JSON.stringify({ jsonrpc: "2.0", id, result: value });
+      if (method === "initialize") return res.writeHead(200, { "content-type": "application/json" }).end(result({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "h", version: "1" } }));
+      if (method !== "tools/call") return res.writeHead(req.method === "GET" ? 405 : 202).end();
+      const { stream, events, size } = params!.arguments;
+      const answer = result({ content: [{ type: "text", text: "x".repeat(size * MB) }] });
+      if (!stream) return res.writeHead(200, { "content-type": "application/json" }).end(answer);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const note = JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: "x".repeat(4 * MB) } });
+      for (let i = 0; i < events; i++) res.write(`data: ${note}\n\n`);
+      res.end(`data: ${answer}\n\n`);
+    });
+  }).listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+  const ask = (args: Record<string, unknown>) => poolCallTool({ key: "h", serverType: "http", fingerprint: "f", launch: { transport: "http", url, headers: {} }, hide: (text) => text }, "data-plane", "wait", args);
+  try {
+    for (const stream of [false, true]) await expect(ask({ stream, events: 0, size: 21 }), String(stream)).rejects.toThrow(/larger than 20 MB/);
+    expect(poolStats().sessions).toBe(0);
+    expect((await ask({ stream: true, events: 8, size: 1 })).content).toHaveLength(1);
+  } finally {
+    await poolCloseAll();
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+it("gives back the places of callers that left, while they waited, joined a start or had a call running", async () => {
+  const left = new AbortController();
+  const leaving = (key: string, until?: string) =>
+    poolCallTool({ key, serverType: "slow", fingerprint: "f", launch: { transport: "stdio", cmd: process.execPath, args: [FIXTURE], env: {} }, hide: (text) => text }, "data-plane", "wait", { until }, undefined, left.signal);
+  const [a, b] = [await call("a"), await call("b")];
+  const never = path.join(dir, "never");
+  const gone = Promise.allSettled([leaving("a", never), leaving("b", never), leaving("c")]);
+  await vi.waitFor(() => expect(poolStats()).toEqual({ sessions: 2, starting: 1 }));
+  left.abort();
+  expect((await gone).map(({ status }) => status)).toEqual(["rejected", "rejected", "rejected"]);
+  expect(poolStats()).toEqual({ sessions: 2, starting: 0 });
+  expect(await call("d")).toBeGreaterThan(0);
+  expect([a, b].filter(alive)).toHaveLength(1);
+  // A start goes on for the caller that stays.
+  const other = new AbortController();
+  const target = { key: "e", serverType: "slow", fingerprint: "f", launch: { transport: "stdio" as const, cmd: process.execPath, args: [FIXTURE], env: {} }, hide: (text: string) => text };
+  const quits = expect(poolCallTool(target, "data-plane", "wait", {}, undefined, other.signal)).rejects.toThrow();
+  const stays = call("e");
+  await vi.waitFor(() => expect(poolStats().starting).toBe(1));
+  other.abort();
+  await quits;
+  expect(await stays).toBeGreaterThan(0);
 });
 
 it("frees the place of a server that doesn't start", async () => {

@@ -403,8 +403,8 @@ const WRITE_PHRASE = new RegExp(
       // A comment where the next word would be.
       "(?:INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE|ATTACH|DETACH|OPTIMIZE)\\s*(?:/\\*|--|#[^\\n]{0,200}\\n)",
       // Functions that write, run other SQL or act on the server.
-      "(?:nextval|setval|set_config|lo_(?:import|export|unlink|put|creat|create|from_bytea)|lowrite|dblink\\w*|query_to_xml\\w*|openrowset|openquery|opendatasource" +
-        "|pg_(?:terminate|cancel|reload|rotate|switch|create|drop|promote|logical|notify)\\w*)[\"`\\]]?\\s*\\(",
+      "(?:nextval|setval|set_config|lo_(?:import|export|unlink|put|creat|create|from_bytea)|lowrite|dblink\\w{0,60}|query_to_xml\\w{0,60}|openrowset|openquery|opendatasource" +
+        "|pg_(?:terminate|cancel|reload|rotate|switch|create|drop|promote|logical|notify)\\w{0,60})[\"`\\]]?\\s*\\(",
     ].join("|") +
     // A text that is a TRUNCATE, and MySQL's comment that runs.
     ")|['\"$]\\s*TRUNCATE\\s+[\\w.]+\\s*['\"$;]|/\\*M?!",
@@ -418,6 +418,8 @@ const QUOTED = /'[^']*'|"[^"]*"/g;
  */
 const QUOTES_DIFFER = /\\|--|\/\*|\/\/|#|\$[^\0-\x20$]*\$|\[|`|'''|"""|[\u2018\u2019\u201c\u201d]|(?<![a-z0-9_])n?[eq]'/i;
 
+const COMMENT = /\/\*[^]*?(?:\*\/|$)|(?:--|#)[^\r\n]*/g;
+
 /** A statement without what is in quotes, or null when where a quote ends depends on the database. */
 function withoutQuoted(sql: string): string | null {
   if (!/['"]/.test(sql)) return sql;
@@ -427,14 +429,14 @@ function withoutQuoted(sql: string): string | null {
 
 /** Why a statement isn't sent, or null: one SELECT or WITH is. What it may do is up to the datasource's own database user. */
 export function sqlRefusal(sql: string): string | null {
-  if (!/^(SELECT|WITH)\b/i.test(sql)) return "Only SELECT (or WITH ... SELECT) queries are allowed.";
+  if (!/^(?:-- [ -~]*\r?\n\s*)*(?:SELECT|WITH)\b/i.test(sql)) return "Only SELECT (or WITH ... SELECT) queries are allowed.";
   // A last ";" may have a comment of one line behind it.
-  const statement = sql.replace(/;\s{0,20}--[^\r\n]{0,200}$/, ";");
+  const statement = sql.replace(/;\s{0,20}--[^\r\n;]{0,200}$/, ";");
   const plain = withoutQuoted(statement);
-  const found = (plain === null ? null : WRITE_WORD.exec(plain)) ?? WRITE_PHRASE.exec(sql);
+  const found = (plain === null ? null : WRITE_WORD.exec(plain)) ?? WRITE_PHRASE.exec(sql) ?? WRITE_PHRASE.exec(sql.replace(COMMENT, " "));
   if (found) return `"${found[0].trim().slice(0, 60)}" is not allowed, inside quotes either: only statements that read are sent.`;
-  // Nothing but blanks after a ";". Where quotes aren't clear, one right before a quote is text (`';'`).
-  const next = (plain === null ? /;(?!')([^]*)$/ : /;([^]*)$/).exec(plain ?? statement)?.[1] ?? "";
+  // Nothing but blanks after a ";". Where quotes aren't clear, one right before a quote is text (`';'`, `'; '`).
+  const next = (plain === null ? /;(?!\s?')([^]*)$/ : /;([^]*)$/).exec(plain ?? statement)?.[1] ?? "";
   if (!/[^;\s]/.test(next)) return null;
   return `Send one statement: nothing may follow a semicolon.${plain === null ? " In a statement with a comment, a backslash, a bracket or a special quote, one inside quotes counts too." : ""}`;
 }

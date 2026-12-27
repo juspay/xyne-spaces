@@ -30,6 +30,8 @@ describe("the SQL a Grafana query may send", () => {
     "SELECT * FROM t WHERE k = 'execute' AND p ~ '\\d+' -- all",
     "SELECT GROUP_CONCAT(name SEPARATOR \"; \"), x AS \"Errors; total\" FROM t",
     "SELECT 1; -- done",
+    "-- count users\nSELECT count(*) FROM users",
+    "SELECT GROUP_CONCAT(`name` SEPARATOR '; ') FROM `t`",
   ])("takes %j", (sql) => expect(sqlRefusal(sql)).toBeNull());
 
   it.each([
@@ -81,6 +83,13 @@ describe("the SQL a Grafana query may send", () => {
     'SELECT "setval"(\'ids\', 1)',
     "SELECT pg_terminate_backend(1)",
     "SELECT * FROM dblink_exec('x')",
+    "SELECT ';-- '; VACUUM",
+    "SELECT $$;--$$; VACUUM",
+    "WITH d AS (UPDATE t SET/**/a=1 RETURNING *) SELECT 'x' FROM d",
+    "SELECT * INTO t2/**/FROM t WHERE a = 'b'",
+    "SELECT 'x' INTO -- c\nOUTFILE 'x'",
+    "SELECT setval/**/('s', 1)",
+    "-- a\nVACUUM",
     "DELETE FROM users",
     "CALL refresh()",
   ])("refuses %j, and sends nothing", async (sql) => {
@@ -98,7 +107,7 @@ it("a refusal names what it found, and when a semicolon inside quotes counts", (
 
 it("stays quick on a long statement", () => {
   const at = Date.now();
-  for (const part of ["DELETE ", "UPDATE SET ", "INSERT a (", "GRANT a,", "COPY (", "' ", "1", "DROP a ", "/*", ";--", "MERGE a ", "''"]) sqlRefusal(`SELECT ${part.repeat(200_000 / part.length)}`);
+  for (const part of ["DELETE ", "UPDATE SET ", "INSERT a (", "GRANT a,", "COPY (", "' ", "1", "DROP a ", "/*", ";--", "MERGE a ", "''", "#", `dblink${"1".repeat(31)}`, `pg_create${"1".repeat(31)}`]) sqlRefusal(`SELECT ${part.repeat(200_000 / part.length)}`);
   expect(Date.now() - at).toBeLessThan(5_000);
 });
 

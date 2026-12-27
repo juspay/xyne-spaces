@@ -160,12 +160,9 @@ async function getBuildLogs(
   config: JenkinsConfig,
   branch: string,
   buildNumber: number,
-  stageName?: string,
 ): Promise<string> {
   try {
-    const url = stageName
-      ? `${config.baseUrl}${config.jobPath}/job/${encodeURIComponent(branch)}/${buildNumber}/execution/node/${stageName}/wfapi/log`
-      : `${config.baseUrl}${config.jobPath}/job/${encodeURIComponent(branch)}/${buildNumber}/consoleText`;
+    const url = `${config.baseUrl}${config.jobPath}/job/${encodeURIComponent(branch)}/${buildNumber}/consoleText`;
     const response = await guardedFetch(url, {
       headers: { Authorization: getAuthHeader(config.username, config.apiToken) },
     });
@@ -174,6 +171,36 @@ async function getBuildLogs(
   } catch {
     return "";
   }
+}
+
+/** How many of a stage's steps are read for its log: the last ones. */
+const MAX_STAGE_STEPS = 30;
+
+/** The logs of a stage's steps joined in order (Jenkins keeps none for the stage itself); null when the stage can't be read. */
+async function getStageLogs(
+  config: JenkinsConfig,
+  branch: string,
+  buildNumber: number,
+  stage: string,
+): Promise<string | null> {
+  const read = async (id: string, what: "describe" | "log"): Promise<unknown> => {
+    try {
+      const url = `${config.baseUrl}${config.jobPath}/job/${encodeURIComponent(branch)}/${buildNumber}/execution/node/${id}/wfapi/${what}`;
+      const response = await guardedFetch(url, {
+        headers: { Authorization: getAuthHeader(config.username, config.apiToken) },
+      });
+      return response.ok ? await response.json() : null;
+    } catch {
+      return null;
+    }
+  };
+  const described = (await read(stage, "describe")) as { stageFlowNodes?: { id: string }[] } | null;
+  if (!described) return null;
+  const steps = (described.stageFlowNodes ?? []).map((node) => String(node.id)).filter((id) => /^\d+$/.test(id));
+  const logs = (await Promise.all(steps.slice(-MAX_STAGE_STEPS).map((id) => read(id, "log")))) as ({ text?: string; hasMore?: boolean } | null)[];
+  // Jenkins gives the end of a long log.
+  const joined = logs.flatMap((log) => (log?.text ? [`${log.hasMore ? "(the end of this step's log)\n" : ""}${log.text.trimEnd()}`] : [])).join("\n");
+  return joined && steps.length > MAX_STAGE_STEPS ? `(the last ${MAX_STAGE_STEPS} of ${steps.length} steps)\n${joined}` : joined;
 }
 
 async function listBuilds(
@@ -385,7 +412,9 @@ export const tools: JenkinsTool[] = [
       const buildNumber = buildNumberArg ?? (await getLatestBuild(config, branch))?.number ?? 0;
       if (!buildNumber) return text(`No build found for branch: ${branch}`);
 
-      const logs = await getBuildLogs(config, branch, buildNumber, stageName);
+      const logs = stageName ? await getStageLogs(config, branch, buildNumber, stageName) : await getBuildLogs(config, branch, buildNumber);
+      if (stageName && logs === null) return text(`Stage id ${stageName} of build #${buildNumber} could not be read: jenkins_get_build_status lists each stage of the build with its id`);
+      if (stageName && !logs) return text(`No logs available for stage id ${stageName} of build #${buildNumber}: none of its steps has a log`);
       if (!logs) return text(`No logs available for build #${buildNumber}`);
 
       const lines = logs.split("\n");

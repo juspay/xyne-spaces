@@ -119,7 +119,11 @@ const ClawMcpDetailV2 = (): ReactElement => {
   const canEditCredentials = credentialFields.length > 0;
   const signsIn =
     !!server && (server.oauth || server.type === 'google' || server.type === 'microsoft');
-  const health = useMcpHealth(connected ? connection?.id : undefined, {
+  const meta = server ? mcpConnectorMeta(server) : {};
+  // Custom connectors only: a pending or rejected one runs for no one, so there is nothing to
+  // connect or check yet.
+  const notApproved = !!meta.publishStatus && meta.publishStatus !== 'approved';
+  const health = useMcpHealth(connected && !notApproved ? connection?.id : undefined, {
     serverType: server?.type,
   });
   // The live check is signed by this browser's device; an unapproved browser is approved from
@@ -137,7 +141,6 @@ const ClawMcpDetailV2 = (): ReactElement => {
   };
   const canEditDefinition = server ? canEditMcpDefinition(server, clawUserId, isOrgAdmin) : false;
 
-  const meta = server ? mcpConnectorMeta(server) : {};
   const isPersonal = entry?.scope === 'personal';
   const canRequestPublish =
     isPersonal &&
@@ -370,7 +373,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
                       <Button
                         size='sm'
                         onClick={(): void => void handleConnect()}
-                        disabled={connecting || server.enabled === false}
+                        disabled={connecting || server.enabled === false || notApproved}
                         data-track-category='Claw MCP'
                         data-track-name='ConnectMcp'
                       >
@@ -378,6 +381,13 @@ const ClawMcpDetailV2 = (): ReactElement => {
                       </Button>
                     )}
                   </div>
+                  {notApproved && !connected && (
+                    <span className='max-w-[260px] text-right text-[11px] leading-4 text-muted-foreground'>
+                      {meta.publishStatus === 'rejected'
+                        ? 'An admin declined this connector, so it can’t be connected.'
+                        : 'You can connect it once an admin approves it.'}
+                    </span>
+                  )}
                   {connectError && (
                     <span className='max-w-[260px] text-right text-[11px] leading-4 text-destructive'>
                       {connectError}
@@ -399,7 +409,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
               </p>
             )}
 
-            {connected && connection && (
+            {connected && connection && !notApproved && (
               <div className='flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground'>
                 {health.isFetching ? (
                   <span>Connected, checking…</span>

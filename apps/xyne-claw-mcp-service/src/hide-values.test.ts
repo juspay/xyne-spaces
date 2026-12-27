@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { hideValues } from "./hide-values.js";
 
@@ -49,6 +49,63 @@ describe("hideValues", () => {
   it("hides two fields joined for a Basic header", () => {
     const hide = hideValues({ baseUrl: "https://ci.example.net", username: "me", token: "value-1" });
     for (const encoding of ["base64", "base64url"] as const) expect(hide(`Basic ${Buffer.from("me:value-1").toString(encoding)}`)).toBe("Basic [hidden]");
+  });
+
+  it("hides the secret in a header's value, a setting, a list and a sign-in without a password", () => {
+    const token = `t${randomUUID().replaceAll("-", "")}`;
+    const basic = Buffer.from(`me:${token}`).toString("base64");
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ auth: `Bearer ${token}` }, token],
+      [{ auth: `Basic ${basic}` }, basic],
+      [{ auth: `Basic ${basic}` }, token],
+      [{ token }, Buffer.from(`${token}:`).toString("base64")],
+      [{ token }, Buffer.from(`:${token}`).toString("base64")],
+      [{ cookie: `sid=${token}; a=b` }, token],
+      [{ dsn: "host=db.example.net password=short-1 user=reader" }, "short-1"],
+      [{ url: `jdbc:postgresql://db.example.net/db?user=reader&password=${token}` }, token],
+      [{ url: `https://${token}:x-oauth-basic@git.example.net/` }, token],
+      [{ url: "https://ab12cd34@git.example.net/" }, "ab12cd34"],
+      [{ uri: "mongodb://u:p?ss#w1@a.example.net:1,b.example.net:2/db" }, "p?ss#w1"],
+      [{ keys: `first-one, ${token}` }, token],
+      [{ json: JSON.stringify({ secret: { value: "short-9" }, session_id: token, password: 12345678 }) }, "short-9"],
+      [{ json: JSON.stringify({ session_id: token }) }, token],
+      [{ json: JSON.stringify({ password: 12345678 }) }, "12345678"],
+      [{ pin: 12345678 }, "12345678"],
+    ];
+    for (const [credentials, secret] of cases) expect(hideValues(credentials)(`before ${secret} after`), JSON.stringify(credentials)).toBe("before [hidden] after");
+    expect(hideValues({ dsn: "host=db.example.net password=short-1 user=reader" })("reader on db.example.net")).toBe("reader on db.example.net");
+  });
+
+  it("hides a key whose line breaks were lost", () => {
+    const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString().trim();
+    const line = pem.split("\n")[3]!;
+    for (const between of [" ", "\\n", "\r\n"]) expect(hideValues({ key: pem.replaceAll("\n", between) })(`before ${line} after`)).toBe("before [hidden] after");
+  });
+
+  it("hides a value as Python, Go and a URL's password write it", () => {
+    const value = `ab/c*d(e)'!ä"<&>1`;
+    const quote = encodeURIComponent(value).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+    const url = new URL("https://h/");
+    url.password = value;
+    const hide = hideValues({ value });
+    for (const form of [quote, quote.replaceAll("%2F", "/"), url.password, `ab/c*d(e)'!\\u00e4\\"<&>1`, `ab/c*d(e)'!ä\\"\\u003c\\u0026\\u003e1`]) expect(hide(`before ${form} after`), form).toBe("before [hidden] after");
+  });
+
+  it("hides of the headers only those that sign in", () => {
+    const token = randomUUID();
+    const hide = hideValues({ token }, { Authorization: `Custom ${token}/1`, Accept: "application/json", "X-Read-Only": "true" });
+    expect(hide(`Custom ${token}/1: application/json, true`)).toBe("[hidden]: application/json, true");
+  });
+
+  it("takes many fields, and refuses values nested too deep", () => {
+    const nest = (depth: number): unknown => (depth ? { a: nest(depth - 1) } : "value-1");
+    expect(hideValues({ a: nest(10) })("value-1")).toBe("[hidden]");
+    expect(() => hideValues({ a: nest(5_000) })).toThrow("nested too deep");
+    const brackets = "[".repeat(5_000) + "]".repeat(5_000);
+    expect(hideValues({ brackets })(`before ${brackets} after`)).toBe("before [hidden] after");
+    const started = performance.now();
+    expect(hideValues(Object.fromEntries(Array.from({ length: 2_000 }, (_, i) => [`f${i}`, `value-${i}-`])))("value-1999-")).toBe("[hidden]");
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 
   it("takes values it can't parse", () => {

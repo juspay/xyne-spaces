@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const safeFetch = vi.fn<(url: string) => Promise<Response>>();
 vi.mock("xyne-claw-shared/mcp/safe-fetch", () => ({ safeFetch: (url: string) => safeFetch(url) }));
@@ -14,12 +14,39 @@ beforeEach(() => {
   safeFetch.mockImplementation(async () => new Response("{}"));
 });
 
-it.each([
-  [{ branch: "main", buildNumber: 7, stageName: "12" }, "/7/execution/node/12/wfapi/log"],
-  [{ branch: "main", buildNumber: "7" }, "/7/consoleText"],
-])("reads the log %j asks for", async (args, path) => {
-  await call("jenkins_get_build_logs", args);
-  expect(urls()).toEqual([`https://ci.example.net/job/app/job/main${path}`]);
+it("reads a build's log", async () => {
+  await call("jenkins_get_build_logs", { branch: "main", buildNumber: "7" });
+  expect(urls()).toEqual(["https://ci.example.net/job/app/job/main/7/consoleText"]);
+});
+
+describe("a stage's log", () => {
+  const node = "https://ci.example.net/job/app/job/main/7/execution/node";
+  const jenkins = (steps: number[], logs: Record<string, object>) =>
+    safeFetch.mockImplementation(async (url) => {
+      if (url === `${node}/12/wfapi/describe`) return Response.json({ id: "12", stageFlowNodes: steps.map((id) => ({ id: String(id) })) });
+      const log = logs[/node\/(\d+)\/wfapi\/log$/.exec(url)?.[1] ?? ""];
+      return log ? Response.json(log) : new Response("", { status: 404 });
+    });
+  const stageLog = async () => ((await call("jenkins_get_build_logs", { branch: "main", buildNumber: 7, stageName: "12" })).content[0] as { text: string }).text;
+
+  it("is the logs of its steps, in order", async () => {
+    jenkins([13, 14, 15], { 13: { text: "one\n" }, 14: { length: 0 }, 15: { text: "two\nthree\n", hasMore: true } });
+    expect(await stageLog()).toBe("Logs for build #7, stage id 12\n---\none\n(the end of this step's log)\ntwo\nthree");
+  });
+
+  it("takes the last 30 steps of a long stage", async () => {
+    const steps = Array.from({ length: 40 }, (_, i) => 100 + i);
+    jenkins(steps, Object.fromEntries(steps.map((id) => [id, { text: `step ${id}` }])));
+    expect(await stageLog()).toContain("---\n(the last 30 of 40 steps)\nstep 110\n");
+    expect(safeFetch).toHaveBeenCalledTimes(31);
+  });
+
+  it("says when no step has one, and when the stage can't be read", async () => {
+    jenkins([13], { 13: { length: 0 } });
+    expect(await stageLog()).toBe("No logs available for stage id 12 of build #7: none of its steps has a log");
+    safeFetch.mockImplementation(async () => new Response("", { status: 404 }));
+    expect(await stageLog()).toMatch(/^Stage id 12 of build #7 could not be read/);
+  });
 });
 
 it("takes the latest build when none is named", async () => {

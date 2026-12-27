@@ -9,6 +9,7 @@ import { request, type Server } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { logger } from "xyne-claw-shared";
 import type { SharedState } from "./shared-state.js";
 
@@ -397,6 +398,34 @@ describe("xyne-claw-mcp service", () => {
       logger.level = level;
       for (const s of spies) s.mockRestore();
     }
+  });
+
+  it("answers a dispatch whose credentials are nested deep or have many fields, and goes on", async () => {
+    const d = MCP_SERVICE_PATHS.dispatch;
+    const run = async (opened: string) => {
+      const body = JSON.stringify({ ...dispatchBody("u42:echo", "h", {}), connector: { serverType: "echo", credentials: { opened: "OPENED" } } }).replace('"OPENED"', opened);
+      return rawPostJson(d, body, signedBy({ iss: "xyne-claw-data-plane", kid: "dp-1" }, ENC_PRIVATE_PEM, d, body));
+    };
+    expect(await run(`{"a":${'{"a":'.repeat(3_000)}1${"}".repeat(3_000)}}`)).toEqual({ status: 400, json: { ok: false, code: "bad-request", error: "the credentials can't be read" } });
+    expect((await run(JSON.stringify({ token: "[".repeat(5_000) + "]".repeat(5_000) }))).status).toBe(200);
+    expect((await run(JSON.stringify(Object.fromEntries(Array.from({ length: 1_000 }, (_, i) => [`f${i}`, `value-${i}`]))))).status).toBe(200);
+  });
+
+  it("ends the call of a caller that closed the connection", async () => {
+    const callTool = vi.spyOn(Client.prototype, "callTool");
+    const d = MCP_SERVICE_PATHS.dispatch;
+    const body = JSON.stringify(dispatchBody("u43:echo", "h", {}));
+    callTool.mockImplementationOnce((_args, _schema, options) => new Promise((_resolve, reject) => options!.signal!.addEventListener("abort", () => reject(new Error("aborted")))));
+    const left = new AbortController();
+    const headers = { "content-type": "application/json", ...signedBy({ iss: "xyne-claw-data-plane", kid: "dp-1" }, ENC_PRIVATE_PEM, d, body) };
+    const gone = expect(fetch(`${baseUrl}${d}`, { method: "POST", headers, body, signal: left.signal })).rejects.toThrow();
+    await vi.waitFor(() => expect(callTool).toHaveBeenCalled());
+    const { signal } = callTool.mock.calls[0]![2]!;
+    expect(signal!.aborted).toBe(false);
+    left.abort();
+    await gone;
+    await vi.waitFor(() => expect(signal!.aborted).toBe(true));
+    callTool.mockRestore();
   });
 
   it("refuses a dispatch with an unopened credential, a launch of its own, an unknown connector or bad flags", async () => {

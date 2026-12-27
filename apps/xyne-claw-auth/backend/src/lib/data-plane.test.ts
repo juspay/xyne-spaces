@@ -611,6 +611,26 @@ describe("listRunCredential", () => {
   });
 });
 
+describe("runTools", () => {
+  it("says which server was busy, and only when the data plane does", async () => {
+    fakePlane();
+    await prepareDataPlaneRun({ sessionId: "sess-3", scopeToken: "t", tokenScope: scope([cred("creds/user/claude")]), task: "x", context: undefined, providerConfigs: undefined });
+    const lists = [{ key: "github", error: "later", busy: true }, { key: "jenkins", error: "refused" }];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true, lists }), { status: 200 })));
+    const { runTools } = await import("./data-plane.js");
+    const entries = lists.map(({ key }) => ({
+      key,
+      credential: { org: "org-a", user: "user-1", path: `creds/mcp/user/srv-${key}` },
+      connector: { serverType: key },
+      session: { key: `u1:${key}`, serverType: key, fingerprint: "" },
+    }));
+    expect(Object.fromEntries(await runTools("sess-3", entries as never))).toEqual({
+      github: { error: "later", busy: true },
+      jenkins: { error: "refused" },
+    });
+  });
+});
+
 describe("connectors through the data plane", () => {
   it("sends each request to its route, for the acting person", async () => {
     const plane = await import("./data-plane.js");

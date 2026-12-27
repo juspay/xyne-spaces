@@ -65,7 +65,7 @@ describe("adapter launches vs the MCP service launch policy", () => {
 
   it.each(["db.example.com/app", "mongodb:db.example.com", "mongodb://db.example.com/app?tls=true#x", "mongodb://db.example.com/app?x=1\t&tls=true", "mongodb+srv://a b@db.example.com/", "mongodb+srv://db.example.com/\u0000"])(
     "mongodb starts only with a connection string: %j",
-    (connectionString) => expect(refusal("mongodb", { connectionString }, policyFromEnv({ MCP_ALLOWED_HTTP_HOSTS: "example.com" }))).toBe("address: a MongoDB connection string starts with mongodb:// or mongodb+srv:// and has no spaces, line breaks or #"),
+    (connectionString) => expect(refusal("mongodb", { connectionString }, policyFromEnv({ MCP_ALLOWED_HTTP_HOSTS: "example.com" }))).toBe("address: a MongoDB connection string starts with mongodb:// or mongodb+srv:// and has no spaces, line breaks or #; write a space as %20"),
   );
 
   it.each([
@@ -75,6 +75,15 @@ describe("adapter launches vs the MCP service launch policy", () => {
     ["mongodb", { connectionString: "mongodb://u:p@db.example.net@db.example.com/?tls=true" }, "address: a MongoDB connection string has one @, before its hosts; write one in a user name or password as %40"],
   ])("%s takes a plain address only: %j", (type, credentials, reason) => {
     expect(refusal(type, credentials, policyFromEnv({ MCP_ALLOWED_HTTP_HOSTS: "example.com" }))).toBe(reason);
+  });
+
+  it("says how ClickHouse gets both settings", () => {
+    expect(refusal("clickhouse", { host: "db.example.com", secure: "false" })).toMatch(/ Connect it again to turn both on\.$/);
+  });
+
+  it("a Grafana panel's query is not among the tools that run without approval", () => {
+    expect(STATIC_ADAPTERS["grafana"]!.readTools).toContain("get_dashboard_panel_queries");
+    expect(STATIC_ADAPTERS["grafana"]!.readTools).not.toContain("run_panel_query");
   });
 
   it("takes a listed ClickHouse host only as a plain host name", () => {

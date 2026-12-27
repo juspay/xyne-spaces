@@ -3,7 +3,7 @@
  * session per key, and passes tools/list and tools/call through.
  */
 import path from "node:path";
-import type { Stream } from "node:stream";
+import type { Readable, Stream } from "node:stream";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
@@ -13,6 +13,7 @@ import { childBaseEnv } from "./child-env.js";
 import { sandboxed } from "./child-sandbox.js";
 import { resolveStdioCommand } from "./installed.js";
 import { numberSetting } from "./number-setting.js";
+import { Places, type Place } from "./places.js";
 import { createLogger } from "xyne-claw-shared";
 import { BUNDLED, builtinServerPath } from "./servers/index.js";
 import { policyFromEnv } from "xyne-claw-mcp-common/launch-policy";
@@ -61,17 +62,15 @@ if (!Number.isSafeInteger(MAX_STDIO_SESSIONS) || MAX_STDIO_SESSIONS < 1) {
   throw new Error(`MCP_MAX_SESSIONS must be a positive whole number, not "${process.env["MCP_MAX_SESSIONS"]}"`);
 }
 
-/** How long a new server waits for a place. */
-const PLACE_WAIT_MS = 5_000;
 /** The SDK's close asks a process to end, and kills it after 4 seconds; then this long for its exit. */
 const CLOSE_MS = 4_000;
 const EXIT_WAIT_MS = 2_000;
 
 /**
- * A stdio server's largest message. Not higher: the SDK copies and scans its whole buffer for each
- * chunk, and every session here waits meanwhile.
+ * A server's largest message. Not higher: for a stdio server the SDK copies and scans its whole
+ * buffer for each chunk, and every session here waits meanwhile.
  */
-const MAX_STDIO_MESSAGE_BYTES = 20 * 1024 * 1024;
+const MAX_MESSAGE_BYTES = 20 * 1024 * 1024;
 
 interface PoolSession {
   client: Client;
@@ -85,7 +84,7 @@ interface PoolSession {
   lastUsedAt: number;
   /** Listings and calls running on it now. */
   running: number;
-  /** Its server sent more than MAX_STDIO_MESSAGE_BYTES in one message, and is being closed. */
+  /** Its server sent more than MAX_MESSAGE_BYTES in one message, and is being closed. */
   tooLarge?: boolean;
   /** A stdio server's place among MAX_STDIO_SESSIONS. */
   place?: Place;
@@ -129,26 +128,22 @@ function materialiseFiles(launch: Extract<LaunchSpec, { transport: "stdio" }>): 
 /** A session to use or start; `hide` takes its credential values out of what is logged. */
 export type PoolTarget = SessionTarget & { hide: Hide };
 
-/** Every stdio server the pool may hold is busy: the caller can ask again. */
-export class PoolBusyError extends Error {
-  constructor() {
-    super("Too many connector calls are running at the moment. Try again shortly.");
-    this.name = "PoolBusyError";
-  }
-}
-
-const TOO_LARGE = `The connector's server sent a reply larger than ${MAX_STDIO_MESSAGE_BYTES / 1024 / 1024} MB and was restarted. Ask for less at once; a call that asks for little can be sent again.`;
+const TOO_LARGE = `The connector's server sent a reply larger than ${MAX_MESSAGE_BYTES / 1024 / 1024} MB and its session was closed. Ask for less at once; before sending a call that changes something again, check whether it was done.`;
 const CUT = "The connection was closed while its server was starting. Try again.";
+
+/** The longest line of a server's stderr kept in memory; of a longer one the rest is dropped. */
+const MAX_LINE = 65_536;
 
 /** A server's stderr into this service's debug log (it may hold what its tools read), each line (capped) marked with its session, without its credentials. */
 function logStderr(stream: Stream | null, key: string, hide: Hide): void {
   if (!stream) return;
   let rest = "";
-  stream.on("data", (chunk: Buffer | string) => {
-    const lines = (rest + chunk.toString()).split("\n");
-    rest = lines.pop() ?? "";
-    if (rest.length > 4000) rest = hide(rest).slice(0, 4000);
-    for (const line of lines) if (line.trim()) log.debug(`[mcp-pool] ${key} stderr: ${JSON.stringify(hide(line).slice(0, 2000))}`);
+  // Characters split over two chunks stay whole.
+  (stream as Readable).setEncoding("utf8").on("data", (chunk: string) => {
+    if (!log.isLevelEnabled("debug")) return void (rest = "");
+    const lines = (rest + chunk).split("\n");
+    rest = (lines.pop() ?? "").slice(0, MAX_LINE);
+    for (const line of lines) if (line.trim()) log.debug(`[mcp-pool] ${key} stderr: ${JSON.stringify(hide(line.slice(0, MAX_LINE)).slice(0, 2000))}`);
   });
 }
 
@@ -169,8 +164,10 @@ interface Start {
   callers: number;
   session: Promise<PoolSession>;
   transport?: PoolSession["transport"];
-  /** Its session was closed before it was there: no call uses it. */
-  cut?: boolean;
+  /** The session, once it is there: `running` counts the callers from then on. */
+  started?: PoolSession;
+  /** Aborted when its session is closed before it is there, or no caller waits any more: no call uses it. */
+  cut: AbortController;
 }
 const inflight = new Map<string, Start>();
 // Sessions that no new call uses, whose last calls still run.
@@ -178,59 +175,10 @@ const draining = new Set<PoolSession>();
 
 const slotOf = (owner: string, key: string) => `${owner}\n${key}`;
 
-/** One stdio server's place, from before its start until its process is gone. */
-interface Place {
-  closing: boolean;
-  /** A process was started for it. */
-  process?: boolean;
-}
-const places = new Set<Place>();
-/** Starts waiting for a place, the first one first. */
-const waiting: Array<(place: Place) => void> = [];
-
-function newPlace(): Place {
-  const place: Place = { closing: false };
-  places.add(place);
-  return place;
-}
-
-function freePlace(place: Place): void {
-  if (places.delete(place)) waiting.shift()?.(newPlace());
-}
-
-/** Frees the place of a server that was told to end: its exit does (startSession), or `limitMs`. */
-function freeAfterExit(place: Place, name: string, limitMs: number): void {
-  if (!place.process) return freePlace(place);
-  setTimeout(() => {
-    if (!places.has(place)) return;
-    log.warn(`[mcp-pool] the server of ${name} did not exit in time: its place is used again`);
-    freePlace(place);
-  }, limitMs).unref();
-}
-
-/** Closes the longest idle stdio servers, one for each start that waits; none that runs a call. */
-function makeRoom(): void {
-  let missing = waiting.length - [...places].filter((place) => place.closing).length;
-  if (missing <= 0) return;
+const places = new Places(MAX_STDIO_SESSIONS, (count) => {
   const idle = [...sessions.values()].filter((session) => session.place && session.running === 0).sort((a, b) => a.lastUsedAt - b.lastUsedAt);
-  for (const session of idle) if (missing-- > 0) void closeSession(session, "session cap");
-}
-
-function takePlace(): Place | Promise<Place> {
-  if (places.size < MAX_STDIO_SESSIONS) return newPlace();
-  return new Promise((resolve, reject) => {
-    const take = (place: Place) => {
-      clearTimeout(timer);
-      resolve(place);
-    };
-    const timer = setTimeout(() => {
-      waiting.splice(waiting.indexOf(take), 1);
-      reject(new PoolBusyError());
-    }, PLACE_WAIT_MS);
-    waiting.push(take);
-    makeRoom();
-  });
-}
+  for (const session of idle.slice(0, count)) void closeSession(session, "session cap");
+});
 
 function forget(session: PoolSession): void {
   const slot = slotOf(session.owner, session.key);
@@ -245,7 +193,7 @@ async function closeSession(session: PoolSession, reason: string): Promise<void>
   log.info(`[mcp-pool] closing ${session.key} of ${session.owner} (${reason})`);
   await session.transport.close().catch(() => {});
   removeDir(session.filesDir);
-  if (session.place) freeAfterExit(session.place, session.key, EXIT_WAIT_MS);
+  if (session.place) places.freeAfterExit(session.place, session.key, EXIT_WAIT_MS);
 }
 
 /** Ends a session that no new call may use: now, or after the last call that runs on it. */
@@ -277,12 +225,47 @@ idleSweepTimer.unref();
  */
 const httpFetch = createStreamingFetch({ allowHosts: policyFromEnv().httpHosts, quietMs: MCP_REQUEST_TIMEOUT_MS + 60_000 });
 
+/** Where the last whole event of a stream ends in `chunk`, or -1. */
+function lastEventEnd(chunk: Uint8Array): number {
+  const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+  return Math.max(...["\n\n", "\r\n\r\n"].map((end) => (bytes.includes(end) ? bytes.lastIndexOf(end) + end.length : -1)));
+}
+
+/** httpFetch, with `tooLarge` called once a reply, or one event of a stream, is over MAX_MESSAGE_BYTES. */
+function limitedFetch(tooLarge: () => void): typeof fetch {
+  return async (input, init) => {
+    const res = await httpFetch(input, init);
+    if (!res.body || (res.status >= 300 && res.status < 400)) return res;
+    const events = (res.headers.get("content-type") ?? "").includes("event-stream");
+    let bytes = 0;
+    const counted = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        const end = events ? lastEventEnd(chunk) : -1;
+        bytes = end < 0 ? bytes + chunk.byteLength : chunk.byteLength - end;
+        if (bytes <= MAX_MESSAGE_BYTES) return controller.enqueue(chunk);
+        controller.error(new Error(TOO_LARGE));
+        tooLarge();
+      },
+    });
+    return new Response(res.body.pipeThrough(counted), { status: res.status, statusText: res.statusText, headers: res.headers });
+  };
+}
+
 async function startSession(target: PoolTarget, owner: string, launch: LaunchSpec, starting: Start, place?: Place): Promise<PoolSession> {
   let transport: StdioClientTransport | StreamableHTTPClientTransport;
+  let session: PoolSession | undefined;
+  let large = false;
+  // Closing ends the calls that wait, also one whose reply is a stream.
+  const tooLarge = () => {
+    large = true;
+    if (!session) return void transport.close().catch(() => {});
+    session.tooLarge = true;
+    void closeSession(session, "reply too large");
+  };
   let filesDir: string | undefined;
   if (launch.transport === "http") {
     if (!launch.url) throw new Error(`Missing HTTP URL for ${target.serverType}`);
-    transport = new StreamableHTTPClientTransport(new URL(launch.url), { fetch: httpFetch, requestInit: { headers: launch.headers } });
+    transport = new StreamableHTTPClientTransport(new URL(launch.url), { fetch: limitedFetch(tooLarge), requestInit: { headers: launch.headers } });
     log.info(`[mcp-pool] connecting HTTP session for ${target.key} of ${owner}`);
   } else {
     if (!launch.cmd) throw new Error(`Missing stdio command for ${target.serverType}`);
@@ -307,11 +290,11 @@ async function startSession(target: PoolTarget, owner: string, launch: LaunchSpe
     const env = { ...childBaseEnv(), ...prepared.env, ...(builtin ? { LOG_STREAM: "stderr" } : {}) };
     // Each in its own bubblewrap sandbox (child-sandbox.ts).
     const run = sandboxed(started.command, started.args, { env, filesDir });
-    transport = new StdioClientTransport({ command: run.command, args: run.args, env, cwd: "/tmp", stderr: "pipe", maxBufferSize: MAX_STDIO_MESSAGE_BYTES });
+    transport = new StdioClientTransport({ command: run.command, args: run.args, env, cwd: "/tmp", stderr: "pipe", maxBufferSize: MAX_MESSAGE_BYTES });
     // The server's stderr, line by line under its session: it can't write lines of its own here.
     logStderr(transport.stderr, `${target.key} of ${owner}`, target.hide);
     // The client keeps this handler beside its own: the process is gone, also when the start fails.
-    if (place) transport.onclose = () => freePlace(place);
+    if (place) transport.onclose = () => places.free(place);
     log.info(`[mcp-pool] spawning stdio session for ${target.key} of ${owner}`);
   }
 
@@ -324,15 +307,15 @@ async function startSession(target: PoolTarget, owner: string, launch: LaunchSpe
     const connected = client.connect(transport as Parameters<typeof client.connect>[0], { timeout: MCP_CONNECT_TIMEOUT_MS });
     if (place) place.process = (transport as StdioClientTransport).pid !== null;
     await connected;
-    if (starting.cut) throw new Error(CUT);
+    if (starting.cut.signal.aborted) throw new Error(CUT);
   } catch (err) {
     // Closes the transport when connect fails.
     await transport.close().catch(() => {});
     removeDir(filesDir);
-    throw err;
+    throw large ? new Error(TOO_LARGE) : err;
   }
 
-  const session: PoolSession = {
+  const started: PoolSession = {
     client,
     transport,
     key: target.key,
@@ -344,27 +327,66 @@ async function startSession(target: PoolTarget, owner: string, launch: LaunchSpe
     ...(place ? { place } : {}),
     ...(filesDir ? { filesDir } : {}),
   };
+  session = starting.started = started;
   // The client's own handler fails the calls still waiting on it.
   const failPending = transport.onclose;
   transport.onclose = () => {
     failPending?.();
-    forget(session);
-    removeDir(session.filesDir);
+    forget(started);
+    removeDir(started.filesDir);
   };
   client.onerror = (err) => {
-    if (!err.message.startsWith("ReadBuffer exceeded")) return;
-    session.tooLarge = true;
-    void closeSession(session, "reply too large");
+    if (err.message.startsWith("ReadBuffer exceeded")) tooLarge();
   };
-  sessions.set(slotOf(owner, target.key), session);
-  return session;
+  sessions.set(slotOf(owner, target.key), started);
+  return started;
+}
+
+/** One caller less on a session: a replaced one closes after its last call, an idle one may make room. */
+function release(session: PoolSession): void {
+  session.running--;
+  session.lastUsedAt = performance.now();
+  if (session.running === 0 && draining.has(session)) void closeSession(session, "replaced");
+  else places.makeRoom();
+}
+
+/** `work`, or the signal's reason once the caller is gone. */
+function unlessGone<T>(work: Promise<T>, gone: AbortSignal | undefined): Promise<T> {
+  if (!gone) return work;
+  return new Promise((resolve, reject) => {
+    const leave = () => reject(gone.reason as Error);
+    work.then(resolve, reject).finally(() => gone.removeEventListener("abort", leave));
+    if (gone.aborted) leave();
+    else gone.addEventListener("abort", leave);
+  });
+}
+
+/** Ends a start: its place goes to the next one, and a later call starts anew. */
+function cutStart(slot: string, starting: Start): Promise<void> | undefined {
+  starting.cut.abort();
+  if (inflight.get(slot) === starting) inflight.delete(slot);
+  return starting.transport?.close().catch(() => {});
+}
+
+/** The session of a start this caller waits for; the start ends when its last caller is gone. */
+async function join(slot: string, starting: Start, gone: AbortSignal | undefined): Promise<PoolSession> {
+  starting.callers++;
+  let session: PoolSession | undefined;
+  try {
+    return (session = await unlessGone(starting.session, gone));
+  } finally {
+    if (!session && gone?.aborted) {
+      if (starting.started) release(starting.started);
+      else if (--starting.callers === 0) void cutStart(slot, starting);
+    }
+  }
 }
 
 /**
  * Live session for `target`, started from `target.launch` when needed, with this caller already
  * counted in `running`. Throws LaunchRequiredError when a start is needed and no launch was sent.
  */
-async function getSession(target: PoolTarget, owner: string): Promise<PoolSession> {
+async function getSession(target: PoolTarget, owner: string, gone?: AbortSignal): Promise<PoolSession> {
   const slot = slotOf(owner, target.key);
   const existing = sessions.get(slot);
   // reused only with the very credentials it runs with: an empty fingerprint is a session with
@@ -378,39 +400,36 @@ async function getSession(target: PoolTarget, owner: string): Promise<PoolSessio
   if (pending) {
     // Joins a start with the same fingerprint; waits out one with another
     // fingerprint, then looks the session up again.
-    if (pending.fingerprint === target.fingerprint) {
-      pending.callers++;
-      return pending.session;
-    }
-    await pending.session.catch(() => undefined);
-    return getSession(target, owner);
+    if (pending.fingerprint === target.fingerprint) return join(slot, pending, gone);
+    await unlessGone(pending.session.catch(() => undefined), gone);
+    return getSession(target, owner, gone);
   }
   if (!target.launch) throw new LaunchRequiredError(target.key);
 
   // Registers the start before any await.
   const launch = target.launch;
   if (existing) retire(existing);
-  const starting = { key: target.key, serverType: target.serverType, fingerprint: target.fingerprint, callers: 1 } as Start;
+  const starting = { key: target.key, serverType: target.serverType, fingerprint: target.fingerprint, callers: 0, cut: new AbortController() } as Start;
   inflight.set(slot, starting);
   starting.session = (async () => {
     let place: Place | undefined;
     try {
-      if (launch.transport === "stdio") place = await takePlace();
-      if (starting.cut) throw new Error(CUT);
+      if (launch.transport === "stdio") place = await places.take(starting.cut.signal);
+      if (starting.cut.signal.aborted) throw new Error(CUT);
       return await startSession(target, owner, launch, starting, place);
     } catch (err) {
-      if (place) freeAfterExit(place, target.key, CLOSE_MS + EXIT_WAIT_MS);
-      throw starting.cut ? new Error(CUT) : err;
+      if (place) places.freeAfterExit(place, target.key, CLOSE_MS + EXIT_WAIT_MS);
+      throw starting.cut.signal.aborted ? new Error(CUT) : err;
     } finally {
       if (inflight.get(slot) === starting) inflight.delete(slot);
     }
   })();
-  return starting.session;
+  return join(slot, starting, gone);
 }
 
 /** Runs `use` on the target's session, which is not idle meanwhile. */
-async function withSession<T>(target: PoolTarget, owner: string, use: (client: Client) => Promise<T>): Promise<T> {
-  const session = await getSession(target, owner);
+async function withSession<T>(target: PoolTarget, owner: string, gone: AbortSignal | undefined, use: (client: Client) => Promise<T>): Promise<T> {
+  const session = await getSession(target, owner, gone);
   try {
     return await use(session.client);
   } catch (err) {
@@ -418,20 +437,19 @@ async function withSession<T>(target: PoolTarget, owner: string, use: (client: C
     if (err instanceof StreamableHTTPError && err.code === 404) retire(session);
     throw session.tooLarge ? new Error(TOO_LARGE) : err;
   } finally {
-    session.running--;
-    session.lastUsedAt = performance.now();
-    if (session.running === 0 && draining.has(session)) void closeSession(session, "replaced");
-    else makeRoom();
+    release(session);
   }
 }
 
-/** `owner`: the caller (app.ts), whose sessions alone this may use or start. */
-export async function poolListTools(target: PoolTarget, owner: string): Promise<ToolDescriptor[]> {
-  // Sets both timeout and signal; the SDK default timeout is 60 s.
-  const result = await withSession(target, owner, (client) => client.listTools(undefined, {
-    timeout: MCP_REQUEST_TIMEOUT_MS,
-    signal: AbortSignal.timeout(MCP_REQUEST_TIMEOUT_MS),
-  }));
+/** Both a timeout and a signal: the SDK's default timeout is 60 s. */
+const requestOptions = (gone: AbortSignal | undefined) => {
+  const limit = AbortSignal.timeout(MCP_REQUEST_TIMEOUT_MS);
+  return { timeout: MCP_REQUEST_TIMEOUT_MS, signal: gone ? AbortSignal.any([limit, gone]) : limit };
+};
+
+/** `owner`: the caller (app.ts), whose sessions alone this may use or start. `gone`: it no longer waits for the answer. */
+export async function poolListTools(target: PoolTarget, owner: string, gone?: AbortSignal): Promise<ToolDescriptor[]> {
+  const result = await withSession(target, owner, gone, (client) => client.listTools(undefined, requestOptions(gone)));
   return result.tools.map((t) => ({
     name: t.name,
     description: t.description ?? "",
@@ -446,8 +464,9 @@ async function invokeToolCall(
   client: Client,
   serverType: string,
   args: Parameters<Client["callTool"]>[0],
+  gone: AbortSignal | undefined,
 ): Promise<PoolCallResult> {
-  const options = { timeout: MCP_REQUEST_TIMEOUT_MS, signal: AbortSignal.timeout(MCP_REQUEST_TIMEOUT_MS) };
+  const options = requestOptions(gone);
   const serverTasks = Boolean(client.getServerCapabilities()?.tasks?.requests?.tools?.call);
   if (!serverTasks) return client.callTool(args, undefined, options);
 
@@ -479,18 +498,15 @@ export async function poolCallTool(
   tool: string,
   args: Record<string, unknown>,
   meta?: Record<string, unknown>,
+  gone?: AbortSignal,
 ): Promise<PoolCallResult> {
-  return withSession(target, owner, (client) => invokeToolCall(client, target.serverType, { name: tool, arguments: args, ...(meta ? { _meta: meta } : {}) }));
+  return withSession(target, owner, gone, (client) => invokeToolCall(client, target.serverType, { name: tool, arguments: args, ...(meta ? { _meta: meta } : {}) }, gone));
 }
 
 /** Closes every matching session and start; a call after this gets a new server. Returns how many sessions it closed. */
 async function closeMatching(matches: (session: { key: string; serverType: string }) => boolean, reason: string): Promise<number> {
   const closing = [...sessions.values(), ...draining].filter(matches).map((session) => closeSession(session, reason));
-  const starts = [...inflight].filter(([, starting]) => matches(starting)).map(([slot, starting]) => {
-    starting.cut = true;
-    inflight.delete(slot);
-    return starting.transport?.close().catch(() => {});
-  });
+  const starts = [...inflight].filter(([, starting]) => matches(starting)).map(([slot, starting]) => cutStart(slot, starting));
   await Promise.all([...closing, ...starts]);
   return closing.length;
 }
