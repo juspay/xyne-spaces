@@ -17,9 +17,9 @@
 
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { pausedFor } from "../lib/http.js";
-import { errMsg } from "../lib/errors.js";
+import { errKind, errMsg } from "../lib/errors.js";
 import { editAgentConfig } from "../lib/agent-config.js";
-import { bankIdForAgentOrg, buildRetainMission, DIGITAL_TWIN_BANK_ID, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
+import { bankIdForAgentOrg, buildRetainMission, DIGITAL_TWIN_BANK_ID, getMemoryProvider, isDigitalTwinAgent, isUserMemorySubsystem } from "xyne-claw-shared";
 import type { MemoryRecord, EntityGraphEdge } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { agentRepository } from "../repositories/index.js";
@@ -44,6 +44,7 @@ import {
   MAX_FILE_CHARS,
   MEMORY_FILE_NAME_RE,
 } from "../services/agentMemoryFiles.js";
+import { twinWritesDirectly } from "../services/twinMemoryApproval.js";
 import { ensureTwinBank, twinObservationScopes, VERBATIM_IMPORT_STRATEGY } from "../services/twinMemoryBank.js";
 import { ensureText, isTextOf, textTarget } from "../lib/data-plane.js";
 import { isTextMarker, parseTextMarker, textMarker } from "xyne-claw-shared/text-refs";
@@ -207,7 +208,8 @@ memoryInternalRouter.get("/agent-file", requireAgentRun, guard({ who: ["run"], q
  * Internal (running agent): the mid-chat write-memory-file tool, whose text the data plane writes.
  * `{ …, prepare: true }` first moves a legacy file's text to the data plane (so the run's append
  * keeps it), then `{ …, ref, chars }` stores the marker texts/write returned, once the data plane
- * says it is this file's text. Provenance "agent".
+ * says it is this file's text. Provenance "agent". Both only where the twin writes directly
+ * (twinWritesDirectly); otherwise 403 `memory-file-not-allowed`, before anything is moved.
  */
 memoryInternalRouter.post("/agent-file", requireAgentRun, guard({ who: ["run"], body: { userId: isSelf, agentSlug: memoryBank.write }, required: ["userId"] }), async (req, res) => {
   try {
@@ -224,6 +226,11 @@ memoryInternalRouter.post("/agent-file", requireAgentRun, guard({ who: ["run"], 
     const name = typeof body.name === "string" ? body.name.trim() : "";
     if (!userId || !MEMORY_FILE_NAME_RE.test(name) || (body.prepare !== true && body.ref === undefined)) {
       res.status(400).json({ success: false, error: "userId, valid name, and prepare or ref are required" });
+      return;
+    }
+    const p = principalOf(req);
+    if (p?.kind !== "run" || !(await twinWritesDirectly(p.sessionId, p.userId))) {
+      res.status(403).json({ success: false, error: "This run doesn't change the person's memory files", code: "memory-file-not-allowed" });
       return;
     }
     if (body.prepare === true) {
@@ -247,6 +254,39 @@ memoryInternalRouter.post("/agent-file", requireAgentRun, guard({ who: ["run"], 
     res.json({ success: true, data: { file: { name: file.name, chars: body.chars, maxChars: MAX_FILE_CHARS } } });
   } catch (err) {
     logger.error("[memory] agent-file write failed", { err: errMsg(err) });
+    res.status(500).json({ success: false, error: "Internal error" });
+  }
+});
+
+/** A twin memory the agent writes itself has no curator score: it sorts between the scored ones. */
+const AGENT_MEMORY_SCORE = 0.5;
+
+/**
+ * POST /internal/memory/twin-memory  { agentSlug, userId, text, subsystem }
+ * Internal (running twin): asked by the memory-write tool before it saves. Where the twin writes
+ * directly (twinWritesDirectly), `waits` is false and the tool saves. Otherwise the memory is kept
+ * here as a pending candidate, which the person reviews with the curator's.
+ */
+memoryInternalRouter.post("/twin-memory", requireAgentRun, guard({ who: ["run"], body: { userId: isSelf, agentSlug: memoryBank.write }, required: ["userId", "agentSlug"] }), async (req, res) => {
+  try {
+    const p = principalOf(req);
+    const { text, subsystem } = (req.body ?? {}) as { text?: unknown; subsystem?: unknown };
+    if (p?.kind !== "run" || !isDigitalTwinAgent(runAgent(req)) || typeof text !== "string" || !text.trim() || !isUserMemorySubsystem(subsystem)) {
+      res.status(400).json({ success: false, error: "a Digital Twin run, text and a valid subsystem are required" });
+      return;
+    }
+    const { userId, sessionId } = p;
+    const waits = !(await twinWritesDirectly(sessionId, userId));
+    if (waits) {
+      const memory = { userId, subsystem, text: text.trim(), status: "pending" };
+      // The agent can't see what already waits, so it may write the same memory again.
+      if (!(await prisma.userMemoryCandidate.findFirst({ where: memory, select: { id: true } }))) {
+        await prisma.userMemoryCandidate.create({ data: { ...memory, sourceRefs: [], signalScore: AGENT_MEMORY_SCORE, source: `run:${sessionId}` } });
+      }
+    }
+    res.json({ success: true, data: { waits } });
+  } catch (err) {
+    logger.error("[memory] twin-memory failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
 });
@@ -1833,7 +1873,7 @@ memoryRouter.post("/banks/:agentSlug/upload-md", requireUserAuth, guard({ who: [
     const reviewIds = await curateApprovedTranscript(transcript, reviewDate);
 
     logger.info("[memory] /upload-md curated agent document", {
-      agentSlug, filename, candidatesCreated: reviewIds.length, by: userId,
+      agentSlug, candidatesCreated: reviewIds.length, by: userId,
     });
     res.json({ success: true, data: { filename, candidatesCreated: reviewIds.length } });
   } catch (err) {
@@ -2606,7 +2646,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
         if (process.env["MEMORY_SESSION_INGEST"] !== "0") {
           const parsed = await parseSessionFile({ sessionId, agentSlug, userId, filename, source, rawSession: content, bankId });
           if (!parsed) {
-            logger.warn("[memory] /upload-session parse produced no transcript", { agentSlug, filename, by: userId });
+            logger.warn("[memory] /upload-session parse produced no transcript", { agentSlug, by: userId });
             return;
           }
           await memory.ensureBank(bankId, {
@@ -2651,7 +2691,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
           }
           await memory.retain(bankId, items);
           logger.info("[memory] /upload-session transcript retained for extraction", {
-            agentSlug, filename, by: userId,
+            agentSlug, by: userId,
             transcriptChars: parsed.transcript.length,
             slices: items.length,
             format: parsed.meta.format,
@@ -2663,7 +2703,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
 
         const candidates = await distillSessionFile({ sessionId, agentSlug, userId, filename, source, rawSession: content, bankId });
         if (candidates.length === 0) {
-          logger.info("[memory] /upload-session produced no candidates", { agentSlug, filename, by: userId });
+          logger.info("[memory] /upload-session produced no candidates", { agentSlug, by: userId });
           return;
         }
         const transcript: SessionTranscript = {
@@ -2685,11 +2725,11 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
         };
         const reviewIds = await persistSubsystemReviews(transcript, candidates, reviewDate);
         logger.info(`[memory] /upload-session curated ${source} session`, {
-          agentSlug, filename, candidatesCreated: reviewIds.length, by: userId,
+          agentSlug, candidatesCreated: reviewIds.length, by: userId,
         });
       } catch (err) {
         logger.error("[memory] /upload-session background processing failed", {
-          agentSlug, filename, err: errMsg(err),
+          agentSlug, err: errKind(err),
         });
       }
     });

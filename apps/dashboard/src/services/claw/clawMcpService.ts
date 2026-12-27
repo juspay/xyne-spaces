@@ -10,25 +10,29 @@ import {
   clawConnectionHeaders,
   clawConnectorBox,
   clawOAuthStartSignature,
+  credentialPlace,
   signedInPasskeyUser,
+  type ConnectorRef,
   type CredentialIntake,
+  type CredentialPlace,
 } from './clawDevice';
 import { currentOAuthReturnTo } from '../../routes/AIScreen/library/shared/pickers/mcp/oauthReturnTo';
 import { appHandback } from './clawOAuthHandback';
 
 /**
- * What a save sends for a connector's typed fields: `{ box }`, encrypted in this browser for the
- * data plane (`intakePath` names the row it is for) and signed by its device, also when there was
+ * What a save to `place` sends for a connector's typed fields: `{ box }`, encrypted in this browser
+ * for the data plane (`intakePath` must name `place`) and signed by its device, also when there was
  * nothing to type. claw-auth never sees the values.
  */
 export async function connectorCredentialsBody(
   intakePath: string,
   userId: string,
+  place: CredentialPlace,
   credentials: Record<string, string>,
 ): Promise<{ box: Awaited<ReturnType<typeof clawConnectorBox>> }> {
   const typed = Object.fromEntries(Object.entries(credentials).filter(([, v]) => v.trim() !== ''));
   const intake = await clawApiRequest<CredentialIntake>(intakePath, { userId });
-  return { box: await clawConnectorBox(intake, typed) };
+  return { box: await clawConnectorBox(intake, place, typed) };
 }
 
 /** All registered MCP servers/connectors (the catalog). */
@@ -172,7 +176,7 @@ export async function deleteAgentMcpConnection(
 }
 
 export interface AgentMcpConnectionInput {
-  mcpServerType: string;
+  server: ConnectorRef;
   /** Instance id, `default` for the first; it names the tool prefix at runtime. */
   instanceSlug: string;
   credentials: Record<string, string>;
@@ -182,20 +186,21 @@ export interface AgentMcpConnectionInput {
 
 /** Creates or replaces one agent-pinned instance; the server verifies the credentials first. */
 export async function upsertAgentMcpConnection(
-  slug: string,
+  agent: { id: string; slug: string },
   requesterId: string,
-  { instanceSlug, credentials, ...input }: AgentMcpConnectionInput,
+  { server, instanceSlug, credentials, ...input }: AgentMcpConnectionInput,
 ): Promise<AgentMcpConnectionMeta> {
-  const path = `/agents/${encodeURIComponent(slug)}/mcp/connections`;
-  const query = new URLSearchParams({ mcpServerType: input.mcpServerType, slug: instanceSlug });
+  const path = `/agents/${encodeURIComponent(agent.slug)}/mcp/connections`;
+  const query = new URLSearchParams({ mcpServerType: server.type, slug: instanceSlug });
   const box = await connectorCredentialsBody(
     `${path}/intake?${query.toString()}`,
     requesterId,
+    credentialPlace.agentConnector(agent.id, server, instanceSlug),
     credentials,
   );
   return clawApiRequest<AgentMcpConnectionMeta>(path, {
     method: 'POST',
-    body: JSON.stringify({ ...input, ...box, slug: instanceSlug }),
+    body: JSON.stringify({ ...input, ...box, mcpServerType: server.type, slug: instanceSlug }),
     userId: requesterId,
   });
 }
@@ -252,18 +257,19 @@ export async function startMcpOAuth(userId: string, serverType: string): Promise
  */
 export async function createMcpConnection(
   userId: string,
-  mcpServerId: string,
+  server: ConnectorRef,
   credentials: Record<string, string> = {},
 ): Promise<UserConnection> {
   const path = `/users/${encodeURIComponent(userId)}/connections`;
   const box = await connectorCredentialsBody(
-    `${path}/intake?mcpServerId=${encodeURIComponent(mcpServerId)}`,
+    `${path}/intake?mcpServerId=${encodeURIComponent(server.id)}`,
     userId,
+    credentialPlace.userConnector(server),
     credentials,
   );
   const connection = await clawApiRequest<UserConnection>(path, {
     method: 'POST',
-    body: JSON.stringify({ mcpServerId, ...box }),
+    body: JSON.stringify({ mcpServerId: server.id, ...box }),
     userId,
   });
   void syncMcpConnectionTools(userId, {

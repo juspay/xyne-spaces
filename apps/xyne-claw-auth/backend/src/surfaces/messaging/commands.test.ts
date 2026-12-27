@@ -19,7 +19,7 @@ vi.mock("../../redis.js", () => ({
   },
 }));
 vi.mock("xyne-claw-shared", () => ({
-  IMMEDIATE_TASK_COMMAND_RE: /^\/(?:explainer|record-skill|design|dashboard|spec|review|learn)(?:\s|$)/i,
+  IMMEDIATE_TASK_COMMAND_RE: /^\/(?:explainer|record-skill|design|spec|review|learn)(?:\s|$)/i,
 }));
 const enqueueOutbound = vi.fn(async (..._args: unknown[]) => undefined);
 const typingCancelled = vi.fn(async (..._args: unknown[]) => undefined);

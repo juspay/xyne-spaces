@@ -111,6 +111,7 @@ vi.mock("../lib/queue-notice.js", async (importOriginal) => ({
   refreshQueueNotice: vi.fn(async () => undefined),
   queueNoticeTargetFor: vi.fn(async () => null),
 }));
+vi.mock("../queue/run-recovery-worker.js", async (importOriginal) => ({ ...(await importOriginal<object>()), registerRunRecovery: vi.fn(async () => undefined) }));
 vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), hasPasskey: vi.fn(async () => true) }));
 vi.mock("../surfaces/spaces/post-message.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -129,7 +130,7 @@ vi.mock("./tools.js", () => ({ buildAvailableToolsCatalog: vi.fn(() => ({})) }))
 vi.mock("../services/storageService.js", () => ({ gcsService: {} }));
 
 
-const { drainNextQueued } = await import("./webhook.js");
+const { drainNextQueued, isSendersMessage } = await import("./webhook.js");
 const { drainAgentRunQueues } = await import("../lib/agent-run-queue.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { agentRunConversationId } = await import("../lib/agent-owned-run.js");
@@ -168,15 +169,29 @@ describe("a mention that waited", () => {
   });
 
   it("asks its sender to approve it again when the approval ran out, and starts the next one", async () => {
-    m.queue = [mention(), mention({ eventId: "msg-2", userId: "user-c" })];
+    m.queue = [mention({ alreadyPersisted: true }), mention({ eventId: "msg-2", userId: "user-c" })];
     m.startAnswer = { ok: false, status: 403, error: "approval-required" };
     await drain();
     expect(m.posted).toHaveLength(1);
     expect(m.posted[0]!.metadata!["clawApproval"]).toMatchObject({ userId: "spaces-b", messageId: "msg-1", agent: "app-1", passkey: true });
     const kept = JSON.parse(m.redis.get(`approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`)!);
-    expect(kept.retry).toMatchObject({ userId: "user-b", message: "msg-1", workspaceId: "ws-1" });
+    expect(kept.retry).toMatchObject({ userId: "user-b", message: "msg-1", workspaceId: "ws-1", alreadyPersisted: true });
     expect(m.dispatched.map((d) => d.body["userId"])).toEqual(["user-b", "user-c"]);
     expect(m.released).toBe(0);
+  });
+
+  it("starts as the sender's own message only when it was queued as one", async () => {
+    m.queue = [mention({ startedByPerson: true })];
+    await drain();
+    m.queue = [mention({ dispatchPayload: { userId: "user-b", startedByPerson: true } })];
+    await drain();
+    expect(m.dispatched.map((d) => d.who["startedByPerson"])).toEqual([true, undefined]);
+  });
+
+  it.each([true, undefined])("replays a stored request with the queue's own word for it (%s)", async (startedByPerson) => {
+    m.queue = [mention({ startedByPerson, dispatchPayload: { userId: "user-b", task: "go", startedByPerson: true }, sessionContext: { conversationId: THREAD, agentSlug: "helper" } })];
+    await drain();
+    expect(m.dispatched[0]!.who["startedByPerson"]).toBe(startedByPerson);
   });
 
   it("offers no approval button for a card's click, which can't be approved from the thread", async () => {
@@ -229,5 +244,17 @@ describe("an agent's own automation that waited", () => {
     await drain();
     expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed", error: expect.stringContaining("no capacity") }) }]);
     expect(m.released).toBe(1);
+  });
+});
+
+describe("isSendersMessage", () => {
+  it.each([
+    ["APP_MENTIONED", {}, true],
+    ["DIRECT_MESSAGE", {}, true],
+    ["USER_MENTIONED", {}, false],
+    ["automation", {}, false],
+    ["APP_MENTIONED", { metadata: { resultForwardUrl: "http://spaces.example.internal/draft" } }, false],
+  ])("%s with %j: %s", (eventType, payload, own) => {
+    expect(isSendersMessage({ eventType, payload })).toBe(own);
   });
 });

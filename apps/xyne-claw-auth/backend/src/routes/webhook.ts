@@ -5,13 +5,14 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
+import { UploadBudget } from "../lib/run-files.js";
 import { answerWithFiles, inlineBytes, MAX_CALLBACK_BYTES, MAX_OPENED_BYTES, openFiles, type RunAttachment } from "../lib/delivered-files.js";
 import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser } from "../lib/agent-owned-run.js";
 import { agentAppId, findAgentInstall } from "../lib/spaces-agent-client.js";
 import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
 import { Router, type Request, type Response } from "express";
-import { errMsg } from "../lib/errors.js";
+import { errKind, errMsg } from "../lib/errors.js";
 import {
   deliveredDesignCommand,
   recordDeliveredArtifacts,
@@ -46,7 +47,7 @@ import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/m
 import { type RunDispatchResult } from "../lib/dispatch-run.js";
 import { startRun, type StartRunResult } from "../lib/start-run.js";
 import { sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
-import { dataPlaneRunFor, hasPasskey, heldOwnerOfRun, runInputMarkers, sealHeld } from "../lib/data-plane.js";
+import { dataPlaneRunFor, hasPasskey, heldOwnerOfRun, runInputMarkers, sealHeld, signedCommand, type SignedCommand } from "../lib/data-plane.js";
 import { rememberRunClawUserToken, takeEventClawUserToken } from "../lib/spaces-request-auth.js";
 import { keepApprovalRetry, RUN_APPROVAL_REQUIRED, runApprovalNotice, type ApprovalRetry } from "../lib/approval-retry.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "../lib/run-attachment-store.js";
@@ -69,8 +70,9 @@ import {
   clearQueue,
   queueDepth,
   type QueuedMessage,
+  isSlotBusy,
 } from "../lib/message-queue.js";
-import { createTraceId, createLogger } from "../logger.js";
+import { createTraceId, createLogger, type Logger } from "../logger.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent, type SpacesEvent } from "../lib/spaces-delegation.js";
@@ -134,6 +136,7 @@ import { sendInterimMessage } from "../surfaces/messaging/interim.js";
 import { claimOrQueue } from "../lib/conversation-gate.js";
 import { buildHandoffContext, downloadRootAttachments, mergeHandoffAttachments, toRootAttachmentRefs } from "../lib/workflow-handoff.js";
 import {
+  answersAsBefore,
   getActivePlanCard,
   setActivePlanCard,
   clearActivePlanCard,
@@ -259,6 +262,8 @@ async function scheduleCapacityRetryIfNeeded(
     ...(ctx.resultForwardUrl ? { resultForwardUrl: ctx.resultForwardUrl } : {}),
     ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
     ...(payload.sessionId ? { fromSessionId: payload.sessionId } : {}),
+    // A result that is forwarded isn't an answer in the conversation.
+    ...(ctx.resultForwardUrl ? {} : { responseMode: ctx.responseMode }),
   };
 
   let card: { messageId: string; spacesAppId?: string } | undefined;
@@ -356,7 +361,7 @@ async function judgeChainContinuation(
 
     const data = (await res.json()) as { success: boolean; data?: { action: string; reason: string } };
     if (data.success && data.data) {
-      clog.info(`[chain-judge] ${sourceAgent} → ${targetAgent}: ${data.data.action} (${data.data.reason})`);
+      clog.info(`[chain-judge] ${sourceAgent} → ${targetAgent}: ${data.data.action}`);
       return data.data.action === "continue" ? "continue" : "stop";
     }
 
@@ -560,7 +565,10 @@ import {
 } from "../lib/queue-notice.js";
 import { postGoalPhase, USE_EPHEMERAL_PROGRESS } from "../lib/goal-phase.js";
 import { postGeneratedMarkdownFile } from "../lib/spaces-generated-file.js";
-import { handleWebhookCommands, type PendingGoalStart } from "../lib/webhook-commands/index.js";
+import { handleWebhookCommands, type PendingGoalStart, type WebhookCommandCtx } from "../lib/webhook-commands/index.js";
+import { CommandFailed, CommandNotApproved, CommandUsed } from "../lib/webhook-commands/context.js";
+import { handleSignedCommand } from "../lib/webhook-commands/signed.js";
+import { isControlCommand, QUEUE_MESSAGE_COMMAND } from "xyne-claw-shared/task-command-names";
 import {
   MAX_MESSAGE_CHARS,
   type OutgoingAttachment,
@@ -912,6 +920,41 @@ async function postWriteApprovalAction(args: {
 
 // ── POST /webhook/app/:appId — receive events from Xyne Spaces (verified by verifyAppEvent) ──
 
+/** How a command answers in its Spaces thread, as the agent's bot. */
+function commandReplies(agent: ResolvedAgent, thread: { channelId: string; conversationId: string }, log: Logger): Pick<WebhookCommandCtx, "reply" | "attach"> {
+  const { channelId, conversationId } = thread;
+  return {
+    reply: async (markdownText, failureLabel) => {
+      await postAgentMessage(agent.bot, { channelId, conversationId, markdownText, metadata: { contentFormat: "markdown" } }).catch((err) => {
+        log.warn(failureLabel, { error: errMsg(err) });
+      });
+    },
+    attach: async (file) => {
+      await postGeneratedMarkdownFile({
+        channelId,
+        conversationId,
+        userId: agent.spacesAppUserId,
+        bot: agent.bot,
+        filename: file.fileName,
+        markdown: file.content,
+        mimeType: file.mimeType,
+        summary: file.summary,
+      });
+    },
+  };
+}
+
+/** Carry out a control command `userId` sent `agent` in a Spaces thread (handleSignedCommand). */
+export function runSignedCommand(agent: ResolvedAgent, payload: { conversationId: string; channelId: string; userId: string }, signed: SignedCommand, log: Logger): Promise<void> {
+  return handleSignedCommand({ agent, payload, log, ...commandReplies(agent, payload, log), reconcileStoppedRuns }, signed);
+}
+
+/** Whether the event is a message its sender wrote to the agent. An email auto-draft comes as a mention too, with a forward URL. */
+export function isSendersMessage({ eventType, payload }: Pick<WebhookEvent, "eventType"> & { payload: object }): boolean {
+  return (eventType === "APP_MENTIONED" || eventType === "DIRECT_MESSAGE")
+    && !(payload as { metadata?: Record<string, unknown> }).metadata?.["resultForwardUrl"];
+}
+
 async function handleWebhook(req: Request, res: Response, clawUserToken?: string): Promise<void> {
   const traceId = createTraceId();
   const log = createLogger("webhook", traceId);
@@ -1014,14 +1057,16 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
   const clawRunApproval = typeof rawRunApproval === "string" && payload.messageId ? rawRunApproval : undefined;
   const rawRunAgent = (payload as { clawRunAgent?: unknown }).clawRunAgent;
   const clawRunAgent = typeof rawRunAgent === "string" && rawRunAgent ? rawRunAgent : undefined;
+  // The command this message is, as its sender's device signed it. A control command starts no run.
+  const command = clawRunApproval && !runAsTwin ? signedCommand(clawRunApproval) : undefined;
   // Task commands must reach claw verbatim at byte zero, so strip only THIS
   // agent's leading mention (a generic @-strip would eat user prose) and keep
   // these messages out of the auto-goal/plan transforms below. The command
   // set lives in xyne-claw-shared (task-command-names.ts), shared with claw's
   // TASK_COMMANDS registry.
   const taskCommandText = stripLeadingAgentMention(userText, [agent.name, agent.slug]);
-  const immediateTaskCommand = IMMEDIATE_TASK_COMMAND_RE.test(taskCommandText);
-  const recordSkillCommand = RECORD_SKILL_COMMAND_RE.test(taskCommandText);
+  const immediateTaskCommand = IMMEDIATE_TASK_COMMAND_RE.test(command ?? taskCommandText);
+  const recordSkillCommand = RECORD_SKILL_COMMAND_RE.test(command ?? taskCommandText);
 
   // ── Config flags. autoGoal wraps every non-slash message as `/goal <text>`;
   //   planMode starts non-twin thread mentions in propose-plan-await-approval
@@ -1036,6 +1081,55 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     log.warn("autoGoal config lookup failed — treating as off", {
       error: errMsg(err),
     });
+  }
+  const startedByPerson = isSendersMessage(event);
+  // The agent's reply that asks the sender to approve this message; its button starts it.
+  const askApproval = (message: string) =>
+    postRunRefusal({
+      refusal: RUN_APPROVAL_REQUIRED,
+      agent: { slug: agent.slug, spacesAppId: agent.spacesAppId, bot: agent.bot },
+      retry: { userId: clawSenderId, task: userText, agentSlug: agent.slug, orgId: agent.orgId, conversationId: payload.conversationId, channelId: payload.channelId, eventType, workspaceId: spacesEventWorkspaceId, message, startedByPerson },
+      spacesUserId: payload.userId,
+      context: {
+        mentionedUserId: agent.spacesAppUserId,
+        senderSpacesUserId: spacesSenderId,
+        targetUserId: clawSenderId,
+        senderId: clawSenderId,
+        senderName: payload.senderName ?? spacesSenderId,
+        channelId: payload.channelId,
+        channelName: payload.channelName ?? payload.channelId,
+        conversationId: payload.conversationId,
+        sourceMessageId: message,
+        task: userText,
+        agentId: agent.id,
+        agentOrgId: agent.orgId,
+        agentSlug: agent.slug,
+        agentName: agent.name,
+        responseMode: "conversation",
+        bot: agent.bot,
+        spacesAppId: agent.spacesAppId,
+        spacesAppUserId: agent.spacesAppUserId,
+        traceId,
+        rootAgentSlug: agent.slug,
+        triggerSource: "spaces",
+        ...(spacesEventWorkspaceId ? { workspaceId: spacesEventWorkspaceId } : {}),
+      },
+    });
+  if (command && clawRunApproval && payload.messageId && isControlCommand(command)) {
+    const place = { conversationId: payload.conversationId, channelId: payload.channelId, userId: clawSenderId };
+    const signed = { command, deviceSignature: clawRunApproval, message: payload.messageId, spacesAgent: clawRunAgent };
+    await runSignedCommand(agent, place, signed, log).catch(async (err: unknown) => {
+      if (!(err instanceof CommandNotApproved || err instanceof CommandUsed || err instanceof CommandFailed)) throw err;
+      log.info(`${command} not carried out for ${agent.slug} conv=${payload.conversationId}: ${err.message}`);
+      if (err instanceof CommandNotApproved) await askApproval(signed.message);
+    });
+    return;
+  }
+  // Unsigned, the message can't start a run, nor say whether it is a command: with a run going on,
+  // its sender is asked at once and the run goes on. An email auto-draft waits in the queue instead.
+  if (!clawRunApproval && payload.messageId && startedByPerson && (await isSlotBusy(payload.conversationId, agent.slug))) {
+    await askApproval(payload.messageId);
+    return;
   }
   const commandAgent = agent;
   const commandOutcome = await handleWebhookCommands({
@@ -1054,36 +1148,13 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     immediateTaskCommand,
     autoGoalEnabled,
     isTwin: runAsTwin,
-    reply: async (markdownText, failureLabel) => {
-      await postAgentMessage(
-        commandAgent.bot,
-        {
-          channelId: payload.channelId,
-          conversationId: payload.conversationId,
-          markdownText,
-          metadata: { contentFormat: "markdown" },
-        }
-      ).catch((err) => {
-        log.warn(failureLabel, { error: errMsg(err) });
-      });
-    },
-    attach: async (file) => {
-      await postGeneratedMarkdownFile({
-        channelId: payload.channelId,
-        conversationId: payload.conversationId,
-        userId: commandAgent.spacesAppUserId,
-        bot: commandAgent.bot,
-        filename: file.fileName,
-        markdown: file.content,
-        mimeType: file.mimeType,
-        summary: file.summary,
-      });
-    },
+    ...commandReplies(commandAgent, payload, log),
     reconcileStoppedRuns,
   });
   if (commandOutcome.kind === "handled") return;
 
-  const { compactBeforeRun, explicitQueueOnly, taskCommand } = commandOutcome;
+  const { compactBeforeRun, taskCommand } = commandOutcome;
+  const explicitQueueOnly = commandOutcome.explicitQueueOnly || command === QUEUE_MESSAGE_COMMAND;
   const pendingGoalStart: PendingGoalStart | null = commandOutcome.pendingGoalStart;
   let task = commandOutcome.task;
 
@@ -1126,6 +1197,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         ...(clawRunApproval ? { runApproval: clawRunApproval } : {}),
         ...(clawRunAgent ? { spacesAgent: clawRunAgent } : {}),
         spacesUserId: payload.userId,
+        startedByPerson,
       },
       explicitQueueOnly,
     });
@@ -1229,10 +1301,11 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     const isAllowedAttachment = (att: WebhookAttachment): boolean =>
       isSupportedInboundAttachment(att.fileName ?? "", att.mimeType);
     if (payload.attachments?.length) {
+      const budget = new UploadBudget();
       for (const att of payload.attachments) {
         if (!isAllowedAttachment(att)) {
           log.warn(
-            `Skipping attachment ${att.attachmentId} (${att.fileName}, ${att.mimeType}) — not in the inbound attachment allow-list. Update INBOUND_ATTACHMENT_FAMILIES in xyne-claw-shared/src/attachment-types.ts.`,
+            `Skipping attachment ${att.attachmentId} (${att.mimeType}) — not in the inbound attachment allow-list. Update INBOUND_ATTACHMENT_FAMILIES in xyne-claw-shared/src/attachment-types.ts.`,
           );
           continue;
         }
@@ -1240,7 +1313,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         const isVideoRecording = isVideoAttachment(att.fileName, att.mimeType);
         if (recordSkillCommand && isVideoRecording) {
             const notifyRecordingDropped = (reason: string) => {
-            log.warn(`Skipping /record-skill recording ${att.attachmentId} (${att.fileName}) — ${reason}`);
+            log.warn(`Skipping /record-skill recording ${att.attachmentId} — ${reason}`);
             if (!payload.conversationId) return;
             void postAgentMessage(
               agent.bot,
@@ -1278,18 +1351,25 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
             fileSize,
           });
           log.info(
-            `Deferred /record-skill recording ${att.attachmentId} (${safeFileName}, ${fileSize} bytes, ${normalizedMime}) to sandbox stream`,
+            `Deferred /record-skill recording ${att.attachmentId} (${fileSize} bytes, ${normalizedMime}) to sandbox stream`,
           );
           continue;
         }
         if (isVideoRecording) {
           skippedRecordingNames.push(att.fileName ?? att.attachmentId);
-          log.info(`Skipping video recording ${att.attachmentId} (${att.fileName}) — recording processing disabled for non-/record-skill runs`);
+          log.info(`Skipping video recording ${att.attachmentId} — recording processing disabled for non-/record-skill runs`);
           continue;
         }
         log.info(
-          `Attachment ${att.attachmentId}: fileUrl=${att.fileUrl ? `"${att.fileUrl.slice(0, 120)}"` : "(empty)"} hasAgentToken=${!!userSpacesToken}`,
+          `Attachment ${att.attachmentId}: fileUrl=${att.fileUrl ? "set" : "(empty)"} hasAgentToken=${!!userSpacesToken}`,
         );
+
+        const maxResponseBytes = Math.min(budget.room(att.mimeType, refAttachments), ATTACHMENT_MAX_BYTES);
+        if (Number(att.fileSize) > maxResponseBytes) {
+          failedAttachmentNames.push(att.fileName ?? att.attachmentId);
+          log.warn(`Attachment ${att.attachmentId} is larger than the ${maxResponseBytes} bytes left for this run's files`);
+          continue;
+        }
 
         const safeAttachmentId = safePathSegment(att.attachmentId);
         const sources: Array<{ label: string; url: string; headers?: Record<string, string>; external?: boolean }> = [];
@@ -1329,7 +1409,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
             const dlRes = await (src.external ? safeFetch : internalFetch)(src.url, {
               signal: AbortSignal.timeout(CONFIG.attachmentDownloadTimeoutMs),
               ...(src.headers ? { headers: src.headers } : {}),
-            }, { maxResponseBytes: ATTACHMENT_MAX_BYTES });
+            }, { maxResponseBytes });
             if (dlRes.ok) {
               const buffer = Buffer.from(await dlRes.arrayBuffer());
               const uploaded = refAttachments
@@ -1340,6 +1420,10 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
                     att.mimeType,
                   )
                 : null;
+              if (!budget.add(att.mimeType, buffer.length, !!uploaded)) {
+                failures.push(`${src.label}: no room left for it`);
+                break;
+              }
               if (uploaded) {
                 inboundAttachments.push({
                   fileName: att.fileName,
@@ -1355,30 +1439,31 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
                 });
               }
               log.info(
-                `Downloaded attachment ${att.attachmentId} (${att.fileName}, ${att.mimeType}, ${buffer.length} bytes) via ${src.label}`,
+                `Downloaded attachment ${att.attachmentId} (${att.mimeType}, ${buffer.length} bytes) via ${src.label}`,
               );
               downloaded = true;
               break;
             }
-            const body = await dlRes.text().catch(() => "");
-            failures.push(`${src.label}: HTTP ${dlRes.status} ${body.slice(0, 120)}`);
+            failures.push(`${src.label}: HTTP ${dlRes.status}`);
           } catch (err) {
-            failures.push(`${src.label}: ${errMsg(err)}`);
+            failures.push(`${src.label}: ${errKind(err)}`);
           }
         }
         if (!downloaded) {
           failedAttachmentNames.push(att.fileName ?? att.attachmentId);
           log.warn(
-            `Failed to download attachment ${att.attachmentId} (${att.fileName}); tried ${sources.length} source(s): ${failures.join(" | ")}`,
+            `Failed to download attachment ${att.attachmentId}; tried ${sources.length} source(s): ${failures.join(" | ")}`,
           );
         }
       }
     }
+    // In the context, which a signed run gets too (its task is built from the message itself).
+    const fileNotes: string[] = [];
     if (skippedRecordingNames.length > 0) {
-      task = `${task}\n\n[${skippedRecordingNames.length} video recording(s) attached (${skippedRecordingNames.join(", ")}) were not processed due to compute constraints — tell the user if the recording content matters for their request.]`;
+      fileNotes.push(`[${skippedRecordingNames.length} video recording(s) attached (${skippedRecordingNames.join(", ")}) were not processed due to compute constraints — tell the user if the recording content matters for their request.]`);
     }
     if (failedAttachmentNames.length > 0) {
-      task = `${task}\n\n[${failedAttachmentNames.length} attachment(s) (${failedAttachmentNames.join(", ")}) could not be downloaded — tell the user their content is missing from this run.]`;
+      fileNotes.push(`[${failedAttachmentNames.length} attachment(s) (${failedAttachmentNames.join(", ")}) could not be downloaded or are too large — tell the user their content is missing from this run.]`);
     }
 
     const fastModeEnabled = await resolveFastMode(payload.conversationId, runAgentSlug, agentRow?.config);
@@ -1396,7 +1481,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     // "acknowledging the AI provider card" to questions that never asked for it.
     // suggest-providers decides during the run, and its tool result tells the
     // agent exactly what will render.
-    const dispatchContext = [twinMentionNote, prBindingsBlock]
+    const dispatchContext = [twinMentionNote, prBindingsBlock, ...fileNotes]
       .filter(Boolean)
       .join("\n\n");
 
@@ -1593,6 +1678,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
             ...(approval?.deviceSignature ? { browser: approval } : {}),
             ...(taskCommand ? { taskCommand } : {}),
             ...(payload.messageId ? { replyToMessage: payload.messageId } : {}),
+            startedByPerson,
           },
         );
         body = started.ok
@@ -1735,6 +1821,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
           // What the sender's browser signs at the card (`message`): this message.
           ...(payload.messageId ? { message: payload.messageId } : {}),
           ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
+          startedByPerson,
         },
         spacesUserId: payload.userId,
         context: sessionContext,
@@ -1987,6 +2074,7 @@ async function postRunRefusal(a: {
   retry: ApprovalRetry;
   /** The sender's raw Spaces id: the button is theirs. */
   spacesUserId: string;
+  /** Where the run's answer goes, and whose it is. */
   context: SessionContext;
 }): Promise<void> {
   const { refusal, agent, retry } = a;
@@ -2150,6 +2238,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     fastMode: fastModeEnabled,
   }, {
     userId: msg.userId,
+    startedByPerson: msg.startedByPerson,
     spacesAgent: msg.spacesAgent,
     ...(own && deskCanvasOf(msg.conversationId) ? { canvasConversationId: msg.conversationId } : {}),
     // The sender's approval for this message (it names the message, eventId, or the card it
@@ -2176,6 +2265,8 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
           eventType: msg.eventType,
           message: msg.runMessage ?? msg.eventId,
           ...(workspaceId ? { workspaceId } : {}),
+          ...(msg.startedByPerson ? { startedByPerson: true } : {}),
+          ...(msg.alreadyPersisted ? { alreadyPersisted: true } : {}),
         },
         spacesUserId: msg.spacesUserId,
         context: queuedContext,
@@ -2257,7 +2348,7 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
 async function redispatchStoredQueuedMessage(msg: QueuedMessage): Promise<void> {
   const traceId = createTraceId();
   const dispatch: Record<string, unknown> = { ...(msg.dispatchPayload as Record<string, unknown>), traceId };
-  const body = await runFor(dispatch, { userId: typeof dispatch["userId"] === "string" ? dispatch["userId"] : undefined });
+  const body = await runFor(dispatch, { userId: typeof dispatch["userId"] === "string" ? dispatch["userId"] : undefined, startedByPerson: msg.startedByPerson });
   if (!body.ok) {
     throw new Error(`run for queued twin message failed conv=${msg.conversationId} owner=${msg.twinUserScopeId ?? "?"}: ${body.error}`);
   }
@@ -2411,7 +2502,7 @@ async function handleAutomationWebhookAs(
   const automationOrgId = pathAgentOrgId ?? null;
   if (!automationOrgId) {
     clog.error(
-      `[webhook/automation-run] orgId is required agentSlug=${agentSlug} sessionId=${sessionId} callbackUrl=${callbackUrl ?? "none"}`,
+      `[webhook/automation-run] orgId is required agentSlug=${agentSlug} sessionId=${sessionId} callbackUrl=${callbackUrl ? "set" : "none"}`,
     );
     res.status(400).json({ success: false, error: "orgId is required" });
     return;
@@ -3063,7 +3154,7 @@ async function persistCallbackAttachments(
 }
 
 /**
- * Auto-publish for /design and /dashboard runs delivered into Spaces threads: the thread
+ * Auto-publish for /design runs delivered into Spaces threads: the thread
  * already holds the artifact file, so mint (or refresh) the conversation's
  * stable share link and post it — one click to the rendered design instead of
  * a download. Reuses the Studio share model: per (owner, conversation) row,
@@ -3307,9 +3398,9 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     ctx = await ensureSessionContextOrg(ctx, sessionId);
     resultConversationId = ctx?.conversationId ?? resultConversationId;
     resultAgentSlug = ctx?.agentSlug ?? resultAgentSlug;
-    // Twin runs are drained per-owner (mentionedUserId = the twin owner). Only
-    // digital-twin uses a user-scoped queue; everything else stays unscoped.
-    resultUserScope = ctx?.agentSlug === "digital-twin" ? (ctx?.mentionedUserId ?? "") : "";
+    // A mentioned twin's runs are drained per-owner (mentionedUserId = the twin owner), as its
+    // slot was taken; everything else, a twin that is written to included, stays unscoped.
+    resultUserScope = ctx?.agentSlug === "digital-twin" && ctx.responseMode === "approval" ? (ctx?.mentionedUserId ?? "") : "";
     dedupReleaseConversationId = ctx?.conversationId ?? "";
     dedupReleaseAgentSlug = ctx?.agentSlug ?? "";
 
@@ -3584,6 +3675,9 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         ...(ctx.runMessage && ctx.senderSpacesUserId ? { spacesUserId: ctx.senderSpacesUserId } : {}),
         ...(ctx.resultForwardUrl ? { resultForwardUrl: ctx.resultForwardUrl } : {}),
         ...(ctx.resolveMentions ? { resolveMentions: ctx.resolveMentions } : {}),
+        startedByPerson: await agentRunRepository.startedByPerson(sessionId, ctx.senderId).catch(() => false),
+        // Its first dispatch kept the user's message.
+        alreadyPersisted: true,
         ts: Date.now(),
       };
       const enq = await enqueueMessage(queuedMsg);
@@ -3813,7 +3907,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         });
         if (decision.kind === "terminated") {
           await enqueueOutbound(channelTarget.connectedSurfaceId, { kind: "text", chatId: channelTarget.chatId, text: decision.replyToUser });
-          clog.info(`[goal] terminated for chat conv ${ctx.conversationId}: ${decision.reason}`);
+          clog.info(`[goal] terminated for chat conv ${ctx.conversationId}`);
         } else if (decision.kind === "continue") {
           const { dispatchGoalTurn } = await import("../surfaces/messaging/busy.js");
           const next = await dispatchGoalTurn({
@@ -4945,7 +5039,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
               })
             : { attachments: [], failed: [] };
           if (rootFiles.failed.length > 0) {
-            log.warn(`Chain: could not carry original file(s) to ${targetAgentSlug}: ${rootFiles.failed.join(", ")}`);
+            log.warn(`Chain: could not carry ${rootFiles.failed.length} original file(s) to ${targetAgentSlug}`);
           }
           // The runtime takes the request's files and these in one body of at most 50 MB.
           const answer = await answerWithFiles({ result: storedResultText, attachments: payload.attachments ?? [] }, MAX_OPENED_BYTES - inlineBytes(rootFiles.attachments));
@@ -5373,7 +5467,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
                 metadata: { contentFormat: "markdown" },
               }
             ).catch(() => {});
-            log.info(`[goal] terminated for conv ${ctx.conversationId}: ${decision.reason}`);
+            log.info(`[goal] terminated for conv ${ctx.conversationId}`);
           } else if (decision.kind === "continue") {
             // Per-turn "Turn N/M — reason" rides the ephemeral progress spinner
             // (same surface as tool calls), not a new chat message — only the
@@ -5406,6 +5500,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
               : { ok: false as const, status: 400, error: "the goal names no user or org" };
             if (next.ok) {
               goalContinues = true;
+              await answersAsBefore(next.sessionId, ctx);
               log.info(`[goal] continuing for conv ${ctx.conversationId}`);
             } else {
               // Left active, the person's next message would be judged as this turn.
@@ -6640,7 +6735,7 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
       );
     } else {
       clog.warn(
-        `[webhook/progress] kind:pr REJECTED by coercePrInput sessionId=${sessionId} raw=${JSON.stringify(rawPr)?.slice(0, 300)}`,
+        `[webhook/progress] kind:pr REJECTED by coercePrInput sessionId=${sessionId} fields=${Object.keys(rawPr ?? {}).join(",").slice(0, 300)}`,
       );
     }
     return;

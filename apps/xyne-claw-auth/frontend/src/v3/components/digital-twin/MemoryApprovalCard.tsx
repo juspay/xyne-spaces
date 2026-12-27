@@ -76,7 +76,7 @@ export function MemoryApprovalCard({
           </div>
           <p className="mt-[4px] text-[11px] leading-relaxed text-xyne-fg-tertiary">
             {auto
-              ? "High-confidence memories are saved automatically. Lower-confidence ones still wait for your review."
+              ? "High-confidence memories are saved automatically. Lower-confidence ones, and ones that rest only on calls, canvases or other people’s messages, wait for your review."
               : "Every memory waits in your review queue until you approve it."}
           </p>
         </div>

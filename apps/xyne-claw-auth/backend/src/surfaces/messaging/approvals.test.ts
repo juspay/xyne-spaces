@@ -203,6 +203,32 @@ describe("generic write card", () => {
   });
 });
 
+describe("query card", () => {
+  const target = { channel: "whatsapp-cloud", connectedSurfaceId: "acc", accountKey: "k", chatId: "chat", senderId: "919", isGroup: false } as never;
+  const outbound = async (tool: string, params: Record<string, unknown>) => {
+    enqueueOutbound.mockReset();
+    await enqueueApprovalCards({ target, userId: "u1", pendingActions: [{ serverType: "grafana", tool, userId: "u1", signature: "sig", params }] });
+    expect(enqueueOutbound).toHaveBeenCalledTimes(1);
+    return enqueueOutbound.mock.calls[0]?.[1];
+  };
+
+  it("shows the whole statement and every parameter", async () => {
+    const sql = `SELECT ${"a_column, ".repeat(40)}id FROM merchants`;
+    const query = await outbound("grafana-query-database", { datasourceUid: "ds", datasourceType: "mysql", sql });
+    expect(query.card.body).toBe(`Run *grafana-query-database*\n\ndatasourceUid: ds\ndatasourceType: mysql\nsql: ${sql}`);
+
+    const variables = { merchant: "m".repeat(200) };
+    const panel = await outbound("run_panel_query", { dashboardUid: "d", panelIds: [1], queryIndex: 0, start: "now-1h", end: "now", datasourceType: "mysql", datasourceUid: "ds", variables });
+    expect(panel.card.body).toContain("datasourceUid: ds");
+    expect(panel.card.body).toContain(`variables: ${JSON.stringify(variables)}`);
+  });
+
+  it("asks for approval in Spaces when it doesn't fit", async () => {
+    const sent = await outbound("grafana-query-database", { datasourceUid: "ds", sql: `SELECT ${"a_column, ".repeat(120)}id FROM merchants` });
+    expect(sent).toEqual({ kind: "text", chatId: "chat", text: expect.stringContaining("Xyne Spaces") });
+  });
+});
+
 describe("the reply after an approved write", () => {
   beforeEach(() => {
     created.mockReset();

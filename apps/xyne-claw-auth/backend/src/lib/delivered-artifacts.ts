@@ -32,7 +32,7 @@ export interface DeliveredDesignShare {
 const NO_DESIGN_SHARE: DeliveredDesignShare = { designShareUrl: null, designShareId: null };
 
 export function deliveredDesignCommand(task: string | null | undefined): string | null {
-  return task?.trimStart().toLowerCase().match(/^\/(design|dashboard)(?:\s|$)/)?.[1] ?? null;
+  return task?.trimStart().toLowerCase().match(/^\/(design)(?:\s|$)/)?.[1] ?? null;
 }
 
 function findDeliveredHtml(attachments: DeliveredAttachment[]): DeliveredAttachment | undefined {
@@ -125,7 +125,6 @@ export async function recordDeliveredArtifacts(
       conversationId,
       attachmentId: html.id,
       title,
-      expiresAt: null,
     });
     const link = designShareUrl(share.sharePath);
     await ingestDeliveredArtifact(

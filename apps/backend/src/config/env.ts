@@ -478,7 +478,7 @@ const envSchema = Joi.object({
   DEFAULT_MODEL_NAME: Joi.string().default(''),
   // Default workspace ID for integrations that need it
   DEFAULT_WORKSPACE_ID: Joi.string().allow('').default(''),
-  // Xyne AI Extended (web search, mem0, deep research, etc.)
+  // Xyne AI Extended; when set, Ask AI offers its web search switch
   XYNE_AI_EXTENDED_URL: Joi.string().uri().allow('').default(''),
   // Otel Configuration
   ENABLE_OTEL_METRICS: Joi.boolean().default(true),

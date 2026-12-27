@@ -33,6 +33,7 @@ import {
   type PipelineEventStatus,
   type PipelineRecordPreview,
 } from "./digitalTwinPipelineEvents.js";
+import { autoApproves } from "./twinMemoryApproval.js";
 import { ensureTwinBank, retainTwinMemory, subsystemOfTags } from "./twinMemoryBank.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
 import { usageHeaders } from "../lib/http.js";
@@ -354,7 +355,7 @@ export async function curateAndPersistBatch(args: {
       digitalTwinMemoryAutoApproveMinScore: true,
     },
   });
-  const autoApproveEnabled = user?.digitalTwinMemoryApprovalMode === "auto";
+  const autoApproveEnabled = autoApproves(user);
   const minScore =
     user?.digitalTwinMemoryAutoApproveMinScore ??
     DEFAULT_AUTO_APPROVE_MIN_SCORE;
@@ -379,10 +380,12 @@ export async function curateAndPersistBatch(args: {
   const jevScoreByText = new Map(
     candidates.filter((c) => typeof c.jevScore === "number").map((c) => [c.text, c.jevScore as number]),
   );
+  // Auto-approve also needs a cited line the user wrote; the rest wait for them.
+  const notOwnWords = new Set(candidates.filter((c) => c.ownWords !== true).map((c) => c.text));
   for (const [i, row] of writable.entries()) {
     const sealedRow = { ...row, text: markers[i]! };
     const jevScore = jevScoreByText.get(row.text as string);
-    if (autoApproveEnabled && row.signalScore >= minScore && (jevScore === undefined || jevScore >= 0.5)) {
+    if (autoApproveEnabled && !notOwnWords.has(row.text) && row.signalScore >= minScore && (jevScore === undefined || jevScore >= 0.5)) {
       try {
         const hindsightMemoryId = await retainTwinMemory({
           userId,

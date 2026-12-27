@@ -33,6 +33,7 @@ import {
   listClaudeModels,
   type AgentProviderCredentialStatus,
 } from "../../../../lib/api";
+import { ShareKeySummary } from "../../ShareKeySummary";
 import { SpacesDefaultRowV3 } from "./SpacesDefaultRowV3";
 
 /* ─────────────────────────────────────────────────────────────────────
@@ -383,6 +384,9 @@ export function ProviderTabV3({ agent, userId, onAgentChange }: Props) {
   const [shareBusy, setShareBusy] = useState(false);
   const [shareErr, setShareErr] = useState<string | null>(null);
 
+  /** The shared key this agent already uses for the provider being shared. */
+  const sharedAs = creds.find((c) => c.provider === shareProvider && c.sharedCredentialId);
+
   const openShare = (c: AgentProviderCredentialStatus) => {
     setShareProvider(c.provider);
     setShareName(c.sharedCredentialName ?? `${PROVIDER_DISPLAY[c.provider] ?? c.provider} (shared)`);
@@ -399,7 +403,7 @@ export function ProviderTabV3({ agent, userId, onAgentChange }: Props) {
     setShareBusy(true);
     setShareErr(null);
     try {
-      const { results } = await shareAgentProviderCredential(agent.slug, shareProvider, {
+      const { results } = await shareAgentProviderCredential(agent, shareProvider, {
         name: shareName.trim() || undefined,
         agentIds: [...shareSelected],
       });
@@ -651,7 +655,7 @@ export function ProviderTabV3({ agent, userId, onAgentChange }: Props) {
     setBusy(true);
     try {
       const { setAgentProviderCredential } = await import("../../../../lib/api");
-      await setAgentProviderCredential(agent.slug, {
+      await setAgentProviderCredential(agent, {
         provider: form.provider,
         ...(form.model.trim() ? { model: form.model.trim() } : {}),
         // Endpoint and key type travel only with a new key (they are sealed with it).
@@ -1296,7 +1300,7 @@ export function ProviderTabV3({ agent, userId, onAgentChange }: Props) {
                         setClaudeErr(null);
                         try {
                           const { startAgentClaudeOauth } = await import("../../../../lib/api");
-                          const flow = await startAgentClaudeOauth(agent.slug);
+                          const flow = await startAgentClaudeOauth(agent);
                           setClaudeFlow({ url: flow.url, state: flow.state });
                           window.open(flow.url, "_blank", "noopener,noreferrer");
                         } catch (e) {
@@ -1380,7 +1384,7 @@ export function ProviderTabV3({ agent, userId, onAgentChange }: Props) {
                         setCodexErr(null);
                         try {
                           const { startAgentCodexOauth } = await import("../../../../lib/api");
-                          const flow = await startAgentCodexOauth(agent.slug);
+                          const flow = await startAgentCodexOauth(agent);
                           setCodexFlow({ url: flow.url, state: flow.state });
                           window.open(flow.url, "_blank", "noopener,noreferrer");
                         } catch (e) {
@@ -1672,6 +1676,14 @@ export function ProviderTabV3({ agent, userId, onAgentChange }: Props) {
           <div className="text-[11px] text-xyne-fg-tertiary">
             You can bind agents you own (admins can bind any). Binding replaces the agent's own {shareProvider ? (PROVIDER_DISPLAY[shareProvider] ?? shareProvider) : ""} credential.
           </div>
+          {shareProvider && (
+            <ShareKeySummary
+              source={`${agent.name}'s ${PROVIDER_DISPLAY[shareProvider] ?? shareProvider} key`}
+              target={sharedAs?.sharedCredentialName ?? (shareName.trim() || `${shareProvider} (shared)`)}
+              agents={(shareAgents ?? []).filter((a) => shareSelected.has(a.id)).map((a) => a.name)}
+              copies={!sharedAs}
+            />
+          )}
           {shareErr && <div className="text-[12px] text-xyne-error-fg">{shareErr}</div>}
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setShareProvider(null)} disabled={shareBusy}>

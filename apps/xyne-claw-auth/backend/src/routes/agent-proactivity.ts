@@ -16,6 +16,7 @@ import { proactivityConversationId } from "../lib/conversation-kind.js";
 import { asyncHandler } from "../lib/http.js";
 import { requireSpacesService } from "../lib/service-assertion.js";
 import { runFor } from "../lib/run-control.js";
+import { failChatRun } from "../lib/chat-run-record.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { setSession } from "../lib/session-context.js";
 import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
@@ -152,7 +153,9 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     resolveAgentProviderConfigs(agent as Parameters<typeof resolveAgentProviderConfigs>[0], { headlessBulk: true }),
   );
 
+  const sessionId = randomUUID();
   const dispatched = await runAs(principal, () => runFor({
+    sessionId,
     userId: AGENT_RUN_USER,
     task: sealedTask,
     context: sealedContext,
@@ -177,15 +180,32 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     ...(providerParent ? { provider: providerParent } : {}),
     ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
     ...(providerOrder.length > 1 ? { providerOrder } : {}),
-  }, { userId: AGENT_RUN_USER, spacesAgent })).catch((err: unknown) => {
+  }, {
+    userId: AGENT_RUN_USER,
+    spacesAgent,
+    // Its row, before it is dispatched. No row, no run.
+    onTask: async (marker) => {
+      await agentRunRepository.start({
+        sessionId,
+        userId: AGENT_RUN_USER,
+        agentSlug: agent.slug,
+        orgId: agent.orgId,
+        triggerSource: PROACTIVITY_TRIGGER,
+        task: marker,
+        conversationId: runConversationId,
+        channelId,
+        workspaceId,
+      });
+    },
+  })).catch((err: unknown) => {
     log.warn(`[proactivity] dispatch failed agent=${agent.slug}: ${err instanceof Error ? err.message : err}`);
     return null;
   });
   if (!dispatched?.ok) {
+    await runAs(principal, () => failChatRun(sessionId, dispatched?.error ?? "dispatch failed"));
     res.status(502).json({ success: false, error: dispatched?.error ?? `dispatch failed (${dispatched?.status ?? "network"})` });
     return;
   }
-  const sessionId = dispatched.sessionId;
 
   // Before answering: claw lists tools within milliseconds, and the listing reads this.
   await setSession(
@@ -235,19 +255,6 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
         orgId: agent.orgId,
       })
       .catch((err: unknown) => log.warn(`[proactivity] user ChatMessage failed: ${err instanceof Error ? err.message : err}`));
-    await agentRunRepository
-      .start({
-        sessionId,
-        userId: AGENT_RUN_USER,
-        agentSlug: agent.slug,
-        orgId: agent.orgId,
-        triggerSource: PROACTIVITY_TRIGGER,
-        task: dispatched.task,
-        conversationId: runConversationId,
-        channelId,
-        workspaceId,
-      })
-      .catch((err: unknown) => log.warn(`[proactivity] AgentRun.start failed: ${err instanceof Error ? err.message : err}`));
   });
   log.info(`[proactivity] dispatched agent=${agent.slug} episode=${episodeId} session=${sessionId}`);
 }));

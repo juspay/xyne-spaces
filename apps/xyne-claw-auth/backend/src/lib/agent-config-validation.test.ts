@@ -147,3 +147,10 @@ describe("validateChainConfig", () => {
     expect(validateChainConfig({ onFailure: { notes: "a" } }).error).toBe("chain.onFailure.notes is not a recognized setting");
   });
 });
+
+describe("validateAgentConfig — tools", () => {
+  it("accepts a selection with slugs no tool is registered for", () => {
+    const custom = ["deep-research", "genius-analytics", "genius-investigation", "web-search"];
+    expect(validateAgentConfig({ tools: { custom }, modelSettings: { speed: "fast" } })).toEqual({ ok: true });
+  });
+});

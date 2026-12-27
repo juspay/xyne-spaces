@@ -1,14 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_CAPTURES,
   REARM_AGE_MS,
   bucketStallMs,
-  captureBaseName,
   classifyBlockedIn,
-  captureEpisodeOf,
-  isCaptureFileName,
   nextWatchdogAction,
-  pruneCaptureFiles,
   readWatchdogConfig,
   redisWorkerConfig,
   type WatchdogState,
@@ -21,81 +16,6 @@ import {
   podAliveKey,
   podName,
 } from "../src/run-ownership.js";
-
-function episodeFiles(iso: string): string[] {
-  const base = captureBaseName(new Date(iso));
-  return [`${base}.cpuprofile`, `${base}.report.json`, `${base}.meta.json`];
-}
-
-describe("captureBaseName", () => {
-  it("folds colons and dots out of the ISO timestamp", () => {
-    expect(captureBaseName(new Date("2026-09-03T04:11:22.333Z"))).toBe("2026-09-03T04-11-22-333Z-stall");
-  });
-
-  it("round-trips through the file-name guard", () => {
-    for (const name of episodeFiles("2026-09-03T04:11:22.333Z")) {
-      expect(isCaptureFileName(name)).toBe(true);
-    }
-  });
-});
-
-describe("isCaptureFileName", () => {
-  it("rejects traversal and unrelated files", () => {
-    for (const bad of [
-      "../../etc/passwd",
-      "2026-09-03T04-11-22-333Z-stall.cpuprofile/../../secret",
-      "debug-session.json",
-      "2026-09-03T04-11-22-333Z-stall.txt",
-      "stall.cpuprofile",
-      "",
-    ]) {
-      expect(isCaptureFileName(bad)).toBe(false);
-    }
-  });
-});
-
-describe("captureEpisodeOf", () => {
-  it("groups the three files of one episode under one key", () => {
-    const episodes = new Set(episodeFiles("2026-09-03T04:11:22.333Z").map(captureEpisodeOf));
-    expect([...episodes]).toEqual(["2026-09-03T04-11-22-333Z-stall"]);
-  });
-
-  it("returns null for non-captures", () => {
-    expect(captureEpisodeOf("debug-run-1.json")).toBeNull();
-  });
-});
-
-describe("pruneCaptureFiles", () => {
-  it("keeps nothing to delete below the cap", () => {
-    const names = [...episodeFiles("2026-09-03T04:11:22.333Z"), ...episodeFiles("2026-09-03T05:11:22.333Z")];
-    expect(pruneCaptureFiles(names)).toEqual([]);
-  });
-
-  it("deletes every file of the oldest episodes beyond the cap", () => {
-    const isos = Array.from({ length: MAX_CAPTURES + 3 }, (_, i) => {
-      const hour = String(i).padStart(2, "0");
-      return `2026-09-03T${hour}:00:00.000Z`;
-    });
-    const names = isos.flatMap(episodeFiles);
-
-    const doomed = pruneCaptureFiles(names);
-
-    expect(doomed).toHaveLength(9);
-    const survivors = names.filter((n) => !doomed.includes(n));
-    expect(new Set(survivors.map(captureEpisodeOf)).size).toBe(MAX_CAPTURES);
-    for (const iso of isos.slice(0, 3)) {
-      for (const name of episodeFiles(iso)) expect(doomed).toContain(name);
-    }
-    for (const iso of isos.slice(3)) {
-      for (const name of episodeFiles(iso)) expect(doomed).not.toContain(name);
-    }
-  });
-
-  it("ignores foreign files in the directory", () => {
-    const names = ["README.md", "debug-session.json", ...episodeFiles("2026-09-03T04:11:22.333Z")];
-    expect(pruneCaptureFiles(names, 0)).toEqual(episodeFiles("2026-09-03T04:11:22.333Z").sort());
-  });
-});
 
 describe("nextWatchdogAction", () => {
   const armed: WatchdogState = { phase: "armed", lastCaptureAt: 0 };
@@ -225,7 +145,6 @@ describe("readWatchdogConfig", () => {
     expect(cfg.enabled).toBe(true);
     expect(cfg.stallMs).toBe(10_000);
     expect(cfg.profileMs).toBe(8_000);
-    expect(cfg.dir).toMatch(/sessions[/\\]loop-watchdog$/);
   });
 
   it("disables only on a strict '0'", () => {
@@ -239,9 +158,8 @@ describe("readWatchdogConfig", () => {
     const cfg = readWatchdogConfig({
       LOOP_WATCHDOG_STALL_MS: "30000",
       LOOP_WATCHDOG_PROFILE_MS: "2000",
-      LOOP_WATCHDOG_DIR: "/tmp/wd",
     });
-    expect(cfg).toMatchObject({ stallMs: 30_000, profileMs: 2_000, dir: "/tmp/wd" });
+    expect(cfg).toMatchObject({ stallMs: 30_000, profileMs: 2_000 });
 
     const junk = readWatchdogConfig({ LOOP_WATCHDOG_STALL_MS: "abc", LOOP_WATCHDOG_PROFILE_MS: "-5" });
     expect(junk.stallMs).toBe(10_000);

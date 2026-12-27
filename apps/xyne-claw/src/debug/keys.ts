@@ -18,6 +18,7 @@
  *
  * Guessing remains as a fallback for runs written before the index existed.
  */
+import { createHash } from "node:crypto";
 
 /** Mirrors `safeUserKeySegment` in xyne-claw-shared/tools/sandbox/tools.ts. */
 function safeUserKeySegment(userId: string): string {
@@ -28,6 +29,13 @@ function safeUserKeySegment(userId: string): string {
 /** Filesystem/GCS-safe token: the charset `isSafeId` already enforces. */
 export function safeRunToken(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, "-");
+}
+
+/** safeRunToken as a short name: a value it would change, or a long one, gets a hash of the whole value. */
+export function distinctRunToken(value: string): string {
+  const safe = safeRunToken(value);
+  if (safe === value && value.length <= 64) return value;
+  return `${safe.slice(0, 40)}-${createHash("sha256").update(value).digest("hex").slice(0, 16)}`;
 }
 
 /**
@@ -116,8 +124,7 @@ export function childRunIdFor(startedAtMs: number, name: string, toolCallId: str
 
 /**
  * Legacy v1 artifact name. Preserved EXACTLY — `routes/debug.ts`, the webhook
- * `/debug` command, the claw-auth proxy and the loop-watchdog tests all parse
- * this pattern.
+ * `/debug` command and the claw-auth proxy all parse this pattern.
  */
 export function runFileNameFor(runId: string): string {
   return `debug-run-${runId}.json`;

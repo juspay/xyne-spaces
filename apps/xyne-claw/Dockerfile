@@ -67,6 +67,7 @@ RUN pnpm --filter @xyne/litellm-client run build && \
     pnpm --filter @xyne/redis-iam run build && \
     pnpm --filter @xyne/icons run build && \
     pnpm --filter @xyne/brain-core run build && \
+    pnpm --filter xyne-claw-shared run build:reader && \
     pnpm --filter xyne-claw run typecheck
 
 # The tree the service runs from: production dependencies (tsx starts it), the built workspace

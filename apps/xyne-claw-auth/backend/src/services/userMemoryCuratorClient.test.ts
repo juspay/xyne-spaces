@@ -111,8 +111,8 @@ const cand = (
   text: string,
   groundedOnIds: string[],
   signalScore = 0.8,
-  extra: { jevScore?: number } = {},
-): UserMemoryCandidatePayload => ({ text, subsystem: "style", signalScore, groundedOnIds, ...extra });
+  extra: { jevScore?: number; ownWords?: boolean } = {},
+): UserMemoryCandidatePayload => ({ text, subsystem: "style", signalScore, groundedOnIds, ownWords: true, ...extra });
 
 const trace = (over: Partial<UserMemoryCuratorTrace> = {}): UserMemoryCuratorTrace => ({
   model: "glm",
@@ -617,6 +617,36 @@ describe("curateAndPersistBatch: auto approval", () => {
         pipelineEventId: "pev1",
       },
     ]);
+  });
+
+  it("leaves a candidate that rests on no line of the user's pending, whatever its scores", async () => {
+    setUser({ ...AUTO, digitalTwinMemoryAutoApproveMinScore: 0.7 });
+    const { ownWords: _, ...unmarked } = cand("not marked", ["m1"], 1);
+    script(
+      distillOk([
+        cand("others' words", ["m1"], 1, { jevScore: 1, ownWords: false }),
+        unmarked as UserMemoryCandidatePayload,
+        cand("own words", ["m1"], 0.95),
+      ]),
+    );
+    expect(await run()).toBe(3);
+    expect(createdRows().map((r) => [r["text"], r["status"]])).toEqual([
+      ["others' words", "pending"],
+      ["not marked", "pending"],
+      ["own words", "approved"],
+    ]);
+    // Same row shape as any other waiting memory, so the review queue lists it.
+    expect(createdRows()[0]).toStrictEqual({
+      userId: "u1",
+      subsystem: "style",
+      text: "others' words",
+      sourceRefs: [REF_M1],
+      signalScore: 1,
+      source: SOURCE,
+      status: "pending",
+      pipelineEventId: "pev1",
+    });
+    expect(h.provider.retain).toHaveBeenCalledTimes(1);
   });
 
   it("honours a per-user minimum score", async () => {

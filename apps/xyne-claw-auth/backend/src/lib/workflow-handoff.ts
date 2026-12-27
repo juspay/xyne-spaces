@@ -5,6 +5,7 @@ import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { internalFetch } from "./safe-fetch.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "./run-attachment-store.js";
+import { UploadBudget } from "./run-files.js";
 
 const log = createLogger("workflow-handoff");
 
@@ -48,6 +49,7 @@ export async function downloadRootAttachments(
   const attachments: HandoffAttachment[] = [];
   const failed: string[] = [];
   const useRefs = runAttachmentRefsEnabled();
+  const budget = new UploadBudget();
   for (const ref of refs) {
     const id = encodeURIComponent(ref.attachmentId);
     let buffer: Buffer | null = null;
@@ -59,7 +61,10 @@ export async function downloadRootAttachments(
         headers: { Authorization: `Bearer ${opts.appToken}` },
         signal: AbortSignal.timeout(CONFIG.attachmentDownloadTimeoutMs),
       }, { stream: true });
-      if (res.ok) buffer = Buffer.from(await res.arrayBuffer());
+      if (Number(res.headers.get("content-length") ?? 0) > budget.room(ref.mimeType, useRefs)) {
+        await res.body?.cancel();
+        log.warn(`[handoff] ${ref.attachmentId} left out: over the request's size limit`);
+      } else if (res.ok) buffer = Buffer.from(await res.arrayBuffer());
       else log.warn(`[handoff] download ${ref.attachmentId} via ${path} failed: HTTP ${res.status}`);
     } catch (err) {
       log.warn(`[handoff] download ${ref.attachmentId} via ${path} failed: ${errMsg(err)}`);
@@ -69,6 +74,10 @@ export async function downloadRootAttachments(
       continue;
     }
     const uploaded = useRefs ? await uploadRunAttachment(opts.scopeId, ref.attachmentId, buffer, ref.mimeType) : null;
+    if (!budget.add(ref.mimeType, buffer.length, !!uploaded)) {
+      failed.push(ref.fileName);
+      continue;
+    }
     attachments.push(
       uploaded
         ? { fileName: ref.fileName, mimeType: ref.mimeType, gcsRef: uploaded.gcsRef, sizeBytes: uploaded.sizeBytes }

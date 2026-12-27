@@ -12,13 +12,14 @@ import {
   type SessionEntry,
   type AgentSession,
 } from "@earendil-works/pi-coding-agent";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import { createLogger } from "./logger.js";
 import { buildTwinSystemPrompt, TWIN_DELIVER_NUDGE } from "./twin-prompts.js";
 import { installStopAfterDelivery, recoverTwinDeliveryFromText, TWIN_DELIVER_EXTRACT_FIELDS, TWIN_DELIVER_TOOL_NAME, twinDeliveryFromArgs, type TwinDeliverRef } from "./twin-deliver.js";
 import { checkTwinDelivery } from "./twin-delivery-check.js";
 import { installMidTurnCompaction, forceCompaction } from "./mid-turn-compaction.js";
 import { promoteIfOversized } from "./tool-output.js";
+import { OUTSIDE_TEXT_RULE } from "./outside-text.js";
 import { openSealedSession, type SealedTranscript } from "./sealed-session.js";
 import { begunBefore, lastLlmCall, markRunBegun, resumeNote, stopChildTasks, type RunMark } from "./handover.js";
 import { createReadSkillTool, READ_SKILL } from "./read-skill-tool.js";
@@ -88,7 +89,7 @@ import {
 import { isSafeId } from "./safe-id.js";
 import { remindersExtension, type Reminder } from "./reminders.js";
 import { createCommandGuard } from "./command-guard.js";
-import { writeSessionSkills, deleteSessionSkills } from "./session-skills.js";
+import { writeSessionSkills, deleteSessionSkills, sessionSkillsDir } from "./session-skills.js";
 import { installLlmCallMetrics } from "./llm-call-metrics.js";
 import { withUsageScope } from "./llm-usage.js";
 import { LlmTurnRecorder, type LlmCallStat } from "./llm-turn-stats.js";
@@ -1988,7 +1989,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   }
 
   // NOTE: regenerate is now handled entirely by claw-auth's /clone-session
-  // call with mode="beforeLastUser" BEFORE this run dispatches. The cloned
+  // call BEFORE this run dispatches. The cloned
   // JSONL ends just before the user message being replayed, so PI's normal
   // appendUserMessage(task) on the next turn lands the replayed user entry
   // in the right place — no second append, no re-anchoring needed.
@@ -2084,6 +2085,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     extensionFactories: extensions,
     ...(additionalSkillPaths.length > 0 ? { additionalSkillPaths } : {}),
     ...(personaSystemPrompt ? { systemPrompt: personaSystemPrompt } : {}),
+    appendSystemPrompt: [OUTSIDE_TEXT_RULE],
   });
   await resourceLoader.reload();
 
@@ -2131,7 +2133,8 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   // pi's skill block (file paths); read_skill lists the skills instead.
   // Skills only from where claw put them: the bundled and caller-given dirs, and this
   // session's materialized skills (a resumed turn doesn't re-send them).
-  const skillRoots = [...additionalSkillPaths, ...(sessionId ? [join(PATHS.dataDir, "session-skills", sessionId)] : [])];
+  const ownSkillsDir = sessionId ? sessionSkillsDir(sessionId) : null;
+  const skillRoots = [...additionalSkillPaths, ...(ownSkillsDir ? [ownSkillsDir] : [])];
   const scopedFileTools = [await createReadSkillTool(resourceLoader.getSkills().skills, skillRoots), ...createSavedResultTools()];
   //
   // "bash" is EXCLUDED from the allowlist (and we never register a scoped bash)

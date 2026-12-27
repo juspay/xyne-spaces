@@ -17,7 +17,7 @@ export const SANDBOX_MODE_OPTIONS: Array<{
     value: 'remote',
     label: 'Remote sandbox',
     shortLabel: 'Remote',
-    description: "Runs /design, /dashboard and /spec in Xyne's cloud sandbox",
+    description: "Runs /design and /spec in Xyne's cloud sandbox",
   },
   {
     value: 'local',

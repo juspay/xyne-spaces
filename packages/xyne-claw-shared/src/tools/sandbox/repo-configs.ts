@@ -159,7 +159,7 @@ export interface SbxGitConfig {
   sessionTimeoutMs: number;
   /** Where each repo is checked out inside the shared pod: repoName → path. */
   repoPaths: Record<string, string>;
-  /** Tools that must NOT be offered to a run pinned to this sandbox. */
+  /** Tools that must NOT be offered to a run pinned to this sandbox, or to a plan, brief or proactive run. */
   disabledTools: string[];
 }
 
@@ -177,13 +177,18 @@ export const SBX_GIT: SbxGitConfig = {
     "xyne-spaces": "/workspace/xyne-spaces",
   },
   // Read-only enforcement (belt to the FS suspenders): anything that can mutate
-  // or run code is stripped from the palette for sbx-git-routed runs.
+  // or run code is stripped from the palette for sbx-git-routed runs and the
+  // read-only modes (run.ts), before any subagent gets its tools.
   disabledTools: [
     "sandbox-run",
     "sandbox-run-detached",
     "sandbox-write-file",
+    "sandbox-edit-file",
+    "sandbox-copy-in",
     "sandbox-create",
     "sandbox-destroy",
+    "postman-sbx-run-collection",
+    "create-video-explainer",
     "write",
   ],
 };

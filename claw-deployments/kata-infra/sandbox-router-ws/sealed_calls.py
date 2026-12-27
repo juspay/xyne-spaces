@@ -11,7 +11,8 @@ X-Sandbox-Token, and hands the answer back. Both ways it carries ciphertext.
           data plane and this router know
 
 The router doesn't know the tools: the workspace server in the sandbox runs them (POST /tool,
-agent-workspace/src/tools.ts), and `result` is its JSON answer.
+agent-workspace/src/tools.ts), and `result` is its JSON answer, as it came. It gets the call itself
+too: it can check the data plane's signature, and takes a call once.
 
 A file to deliver that is too large for an answer goes as a stream of records instead
 (`file_records`), each sealed under the call's replyKey, so nobody holds the whole file:
@@ -32,6 +33,7 @@ import json
 import os
 import struct
 import time
+import weakref
 from typing import NamedTuple
 
 import httpx
@@ -65,6 +67,7 @@ class CallRefused(Exception):
 
 class Call(NamedTuple):
     """A sealed call, opened."""
+    signed: str
     id: str
     sandbox: str
     namespace: str
@@ -98,7 +101,7 @@ class SealedCalls:
         self._key = key
         self._point = key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
         self._data_plane_keys = data_plane_keys
-        # Calls this process has run, until they expire. Another replica could run one again.
+        # Calls this process has run, until they expire. The sandbox knows those of every replica.
         self._used = {}
 
     def open(self, call: str, sandbox_id: str, namespace: str) -> Call:
@@ -135,40 +138,45 @@ class SealedCalls:
         if call_id in self._used:
             raise CallRefused("already used")
         self._used[call_id] = claims["exp"] + CLOCK_SKEW_SECONDS
-        return Call(call_id, sandbox_id, namespace, work, max(1, min(timeout, MAX_COMMAND_SECONDS)), reply_key)
+        return Call(call, call_id, sandbox_id, namespace, work, max(1, min(timeout, MAX_COMMAND_SECONDS)), reply_key)
 
     @staticmethod
-    def seal_answer(answer: dict, call: Call) -> str:
+    def seal_answer(answer, call: Call) -> str:
+        """Seal { error }, or { result } around the JSON the workspace server gave: the data plane parses it."""
         iv = os.urandom(12)
-        plain = json.dumps(answer, ensure_ascii=False).encode(errors="replace")
+        plain = json.dumps(answer).encode() if isinstance(answer, dict) else b'{"result":' + answer + b"}"
         return _b64(iv + AESGCM(call.reply_key).encrypt(iv, plain, call.aad(ANSWER_INFO)))
 
 
-async def run_tool(client: httpx.AsyncClient, url: str, headers: dict, work: dict, timeout: float) -> dict:
-    """The workspace server's answer to one tool call, whole within `timeout`. Connection failures are the caller's."""
+# One sandbox has this many answers in the router's memory at once.
+MAX_ANSWERS_READ = 2
+_reading = weakref.WeakValueDictionary()
+
+
+async def run_tool(client: httpx.AsyncClient, url: str, headers: dict, call: Call):
+    """The workspace server's JSON answer to one tool call, or { error }, whole within its time. Connection failures are the caller's."""
     try:
-        return await asyncio.wait_for(_run_tool(client, url, {**headers, "accept-encoding": "identity"}, work, timeout), timeout)
+        return await asyncio.wait_for(_run_tool(client, url, {**headers, "accept-encoding": "identity"}, call), call.timeout)
     except asyncio.TimeoutError:
         return {"error": "timeout"}
 
 
-async def _run_tool(client: httpx.AsyncClient, url: str, headers: dict, work: dict, timeout: float) -> dict:
-    async with client.stream("POST", url, headers=headers, json=work, timeout=httpx.Timeout(timeout, connect=10)) as resp:
+async def _run_tool(client: httpx.AsyncClient, url: str, headers: dict, call: Call):
+    work = {**call.work, "timeoutSeconds": call.timeout, "call": call.signed}
+    reading = _reading.setdefault((call.sandbox, call.namespace), asyncio.Semaphore(MAX_ANSWERS_READ))
+    async with client.stream("POST", url, headers=headers, json=work, timeout=httpx.Timeout(call.timeout, connect=10)) as resp:
         if resp.status_code == 404:
             return {"error": "sandbox-outdated"}  # an image from before POST /tool
         # The limit below is on what is held, so an answer comes as it is.
         if resp.status_code != 200 or "content-encoding" in resp.headers:
             return {"error": "sandbox-error"}
         body = bytearray()
-        async for chunk in resp.aiter_raw():
-            body += chunk
-            if len(body) > MAX_ANSWER_BYTES:
-                return {"error": "output-too-large"}
-    try:
-        result = json.loads(body)
-    except (ValueError, RecursionError):
-        return {"error": "sandbox-error"}
-    return {"result": result} if isinstance(result, dict) else {"error": "sandbox-error"}
+        async with reading:
+            async for chunk in resp.aiter_raw():
+                body += chunk
+                if len(body) > MAX_ANSWER_BYTES:
+                    return {"error": "output-too-large"}
+        return bytes(body)
 
 
 def _seal_record(call: Call, index: int, last: bool, plain: bytes) -> bytes:
@@ -200,10 +208,10 @@ async def _read_at_most(resp: httpx.Response, most: int) -> bytes:
     return bytes(body)
 
 
-async def open_file(client: httpx.AsyncClient, url: str, headers: dict, args: dict, timeout: float) -> tuple:
+async def open_file(client: httpx.AsyncClient, url: str, headers: dict, call: Call) -> tuple:
     """(open response or None, the first record's JSON, deadline). Connection failures are the caller's."""
-    deadline = time.monotonic() + timeout
-    request = client.build_request("POST", url, headers={**headers, "accept-encoding": "identity"}, json=args, timeout=httpx.Timeout(timeout, connect=10))
+    deadline = time.monotonic() + call.timeout
+    request = client.build_request("POST", url, headers={**headers, "accept-encoding": "identity"}, json={**call.work["args"], "call": call.signed}, timeout=httpx.Timeout(call.timeout, connect=10))
     try:
         resp = await _within(deadline, client.send(request, stream=True))
     except asyncio.TimeoutError:

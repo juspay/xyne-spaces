@@ -426,6 +426,27 @@ describe("write tool facts and the call clock", () => {
   });
 });
 
+describe("spaces-emails", () => {
+  it("leaves out the quoted mail and the tags", async () => {
+    const mail = async (body: string) => {
+      mocks.spacesFetch.mockImplementation(async (path: string) =>
+        path.startsWith("/api/email/claw/") ? { emails: [{ id: "m1", type: "DEFAULT", subject: "s", from: "a@x.io", to: ["b@x.io"], createdAt: "2026-12-01T00:00:00Z", body }] } : {});
+      const tool = (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === "spaces-emails")!;
+      const text = (await tool.handler({ conversationId: "c1" }, { userId: "u1", authMode: "user" })).content[0]?.text ?? "";
+      return /Body: (.*)/.exec(text)?.[1];
+    };
+    expect(await mail(`<p>new <b>text</b></p><div class="gmail_quote">old</div>`)).toBe("new text");
+    expect(await mail(`new<div data-class=x class="gmail_quote">old</div>`)).toBe("new");
+    expect(await mail(`new<blockquote class='a gmail_attr'>old</blockquote>`)).toBe("new");
+    expect(await mail(`new<div class="other">kept</div>`)).toBe("new kept");
+    const start = performance.now();
+    await mail(`<div ${"class=".repeat(100_000)}`);
+    await mail("<div".repeat(100_000));
+    expect(performance.now() - start).toBeLessThan(3000);
+    mocks.spacesFetch.mockReset();
+  }, 60_000);
+});
+
 describe("Claw Vespa tools", () => {
   const ctx = { userId: "u1", authMode: "user" as const };
   const run = async (name: string, args: Record<string, unknown>, answer: unknown) => {

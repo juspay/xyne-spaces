@@ -115,7 +115,7 @@ describe("recordDeliveredArtifacts", () => {
 
   it("never throws when the share upsert fails", async () => {
     state.shareFails = true;
-    const result = await recordDeliveredArtifacts({ ...BASE, task: "/dashboard sales", attachments: [HTML] });
+    const result = await recordDeliveredArtifacts({ ...BASE, task: "/design sales", attachments: [HTML] });
 
     expect(result.designShareUrl).toBeNull();
     expect(state.warns.length).toBeGreaterThan(0);

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
-import { xlsxBufferToMarkdown } from "xyne-claw-shared/attachments";
+import { documentBufferToMarkdown } from "xyne-claw-shared/attachments";
 import { writeAttachmentToContext } from "../src/attachment-write.js";
 
 async function workbook(sheets: number): Promise<Buffer> {
@@ -14,7 +14,7 @@ async function workbook(sheets: number): Promise<Buffer> {
 
 describe("large workbooks", () => {
   it("names every sheet left out of the markdown and points at the original", async () => {
-    const md = await xlsxBufferToMarkdown(await workbook(25), "plan.xlsx");
+    const md = await documentBufferToMarkdown(await workbook(25), "plan.xlsx", "");
 
     expect(md).toContain("25 sheets total; showing the first 20");
     expect(md).toContain("Not shown: Sheet 21, Sheet 22, Sheet 23, Sheet 24, Sheet 25.");

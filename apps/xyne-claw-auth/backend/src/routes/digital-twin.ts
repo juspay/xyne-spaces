@@ -38,7 +38,7 @@ import { getOrgId } from "../middleware/agent-acl.js";
 import { TextInput, textSource } from "./texts.js";
 import type { DigitalTwinPipelineEvent, Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
-import { DIGITAL_TWIN_BANK_ID, getMemoryProvider } from "xyne-claw-shared";
+import { DIGITAL_TWIN_BANK_ID, getMemoryProvider, userMemoryText } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { requireUserAuth } from "../middleware/require-auth.js";
@@ -705,7 +705,7 @@ digitalTwinRouter.get("/graph", requireUserAuth, guard({ who: ["user"] }), guard
   const graph = await memory.getMemoryGraph(DIGITAL_TWIN_BANK_ID, { tags: [userTag], limit: 2000 });
   const nodeIds = new Set<string>();
   const nodes = graph.nodes
-    .filter((n) => !n.tags || n.tags.includes(userTag))
+    .filter((n) => n.tags?.includes(userTag))
     .map((n) => {
       nodeIds.add(n.id);
       return {
@@ -1194,7 +1194,7 @@ digitalTwinRouter.post("/upload-md", requireUserAuth, guard({ who: ["user"] }), 
         type: "canvas",
         ts,
         title: filename,
-        text: content.slice(0, 50_000),
+        ...userMemoryText([{ text: content.slice(0, 50_000), own: true }]),
       },
     ],
     source: `upload:${filename}`,

@@ -16,7 +16,8 @@ vi.mock('../../../routes/AIScreen/library/shared/pickers/mcp/oauthReturnTo', () 
 const { connectorCredentialsBody, startMcpOAuth, updateMcpDefinition } =
   await import('../clawMcpService');
 
-const intake = { path: 'creds/mcp/user/srv-1', kind: 'mcp:google' };
+const place = { path: 'creds/mcp/user/srv-1', kind: 'mcp:google' };
+const intake = { ...place };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -28,8 +29,8 @@ beforeEach(() => {
 });
 
 it('signs a box also when there is nothing to type', async () => {
-  const body = await connectorCredentialsBody('/x/intake', 'user-1', { token: ' ' });
-  expect(mocks.box).toHaveBeenCalledWith(intake, {});
+  const body = await connectorCredentialsBody('/x/intake', 'user-1', place, { token: ' ' });
+  expect(mocks.box).toHaveBeenCalledWith(intake, place, {});
   expect(body).toEqual({ box: { sealed: 's', deviceSignature: 'signed' } });
 });
 

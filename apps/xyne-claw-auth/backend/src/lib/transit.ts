@@ -186,7 +186,8 @@ export function sealedTaskFromBody(
   if (!parsed.success) return { ok: false, error: "sealedTask must be { keyId, epk, sealed }: three non-empty strings, sealed at most 262144 characters" };
   const command = body["command"];
   if (command === undefined) return { ok: true, sealedTask: parsed.data };
-  if (typeof command !== "string" || chatCommand(command) !== command) return { ok: false, error: "command must be one chat command, such as /design" };
+  // A page loaded before /dashboard was removed still names it; the runtime runs it as an ordinary task.
+  if (typeof command !== "string" || (command !== "/dashboard" && chatCommand(command) !== command)) return { ok: false, error: "command must be one chat command, such as /design" };
   return { ok: true, sealedTask: parsed.data, command };
 }
 

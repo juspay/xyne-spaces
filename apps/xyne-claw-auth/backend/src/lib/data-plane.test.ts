@@ -40,6 +40,7 @@ vi.mock("./encryption-scope-token.js", () => ({
   MAX_RUN_CREDENTIALS: 64,
   runEncryptionScopeToken: (s: { creds: unknown[] }) => `token-with-${s.creds.length}-creds`,
   mintEncryptionScopeToken: mint,
+  signedRequestScopeToken: () => "scope-signed",
 }));
 
 // A tiny in-memory claw-auth database for ensureText: equality wheres (and Json `equals`).
@@ -157,6 +158,18 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("prepareDataPlaneRun", () => {
+  it("starts a message's run with the command its signature names", async () => {
+    fakePlane();
+    const signature = (claims: object) => `dev.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
+    const start = (claims: object, extra = {}) =>
+      prepareDataPlaneRun({ sessionId: "s", scopeToken: "t", tokenScope: scope(), task: "Reply to message m", context: undefined, providerConfigs: undefined, approval: { deviceSignature: signature(claims), message: "m", ...extra } });
+    const run = await start({ command: "/design" });
+    expect(calls.at(-1)!.body).toMatchObject({ message: "m", command: "/design" });
+    expect(run.taskMeta.command).toBe("/design");
+    await start({});
+    expect(calls.at(-1)!.body).not.toHaveProperty("command");
+  });
+
   it("starts the run under the scope token, seals task and context, and hands out credential handles", async () => {
     fakePlane();
     const [claude, codex, copilot, unlisted] = [cred("creds/user/claude"), cred("creds/user/codex"), cred("creds/user/copilot"), cred("creds/user/openrouter")];
@@ -318,6 +331,11 @@ describe("cancelDataPlaneRun", () => {
     expect(await cancelDataPlaneRun("sess-1")).toBe(true);
     expect(calls.at(-1)).toMatchObject({ path: "/v1/runs/cancel", body: { runId: "run_1" } });
     expect(await cancelDataPlaneRun("unknown")).toBe(false);
+    // With owners, only a run whose token names one of them.
+    const sent = calls.length;
+    expect(await cancelDataPlaneRun("sess-1", ["someone-else"])).toBe(false);
+    expect(calls).toHaveLength(sent);
+    expect(await cancelDataPlaneRun("sess-1", ["alias", scope().userId])).toBe(true);
     vi.unstubAllGlobals();
     fakePlane(500);
     expect(await cancelDataPlaneRun("sess-1")).toBe(false);
@@ -439,13 +457,13 @@ describe("run approvals", () => {
 
   it("a scheduled job's run takes the command from the task the data plane filled", async () => {
     fakePlane();
-    filledCommand = "/dashboard";
+    filledCommand = "/design";
     try {
       const run = await prepareDataPlaneRun({
         sessionId: "s8", scopeToken: "t", tokenScope: convScope(), task: "⟦text:t_000000000000000000000001⟧",
         context: undefined, providerConfigs: undefined, approval: { delegation: { job: "job-1" } },
       });
-      expect(run.taskMeta).toEqual({ ref: run.task.ref, facts: { chars: expect.any(Number), tokens: 1, empty: false }, command: "/dashboard" });
+      expect(run.taskMeta).toEqual({ ref: run.task.ref, facts: { chars: expect.any(Number), tokens: 1, empty: false }, command: "/design" });
     } finally {
       filledCommand = undefined;
     }
@@ -667,6 +685,26 @@ describe("small model tasks and a pass's judge", () => {
     expect(await askTwinGate(owner, { content: "sealed", note: "signed" }, known)).toEqual(answer);
     expect([calls.at(-1)!.path, calls.at(-1)!.body]).toEqual(["/v1/twin-gate", { content: "sealed", note: "signed", ...known }]);
     expect(mint).toHaveBeenCalledWith(expect.objectContaining({ ...owner, ops: ["encrypt", "decrypt"] }));
+  });
+});
+
+describe("runTools", () => {
+  it("says which server was busy, and only when the data plane does", async () => {
+    fakePlane();
+    await prepareDataPlaneRun({ sessionId: "sess-3", scopeToken: "t", tokenScope: scope([cred("creds/user/claude")]), task: "x", context: undefined, providerConfigs: undefined });
+    const lists = [{ key: "github", error: "later", busy: true }, { key: "jenkins", error: "refused" }];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true, lists }), { status: 200 })));
+    const { runTools } = await import("./data-plane.js");
+    const entries = lists.map(({ key }) => ({
+      key,
+      credential: { org: "org-a", user: "user-1", path: `creds/mcp/user/srv-${key}` },
+      connector: { serverType: key },
+      session: { key: `u1:${key}`, serverType: key, fingerprint: "" },
+    }));
+    expect(Object.fromEntries(await runTools("sess-3", entries as never))).toEqual({
+      github: { error: "later", busy: true },
+      jenkins: { error: "refused" },
+    });
   });
 });
 

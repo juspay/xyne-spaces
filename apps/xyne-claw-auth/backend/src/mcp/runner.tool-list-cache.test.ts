@@ -60,7 +60,8 @@ vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-const { listToolsForUser, clearToolListCache, evictSessionLocal, callTool, restartMcpServers } = await import("./runner.js");
+const { DataPlaneError } = await import("../lib/data-plane.js");
+const { listToolsForUser, listStoredConnectionTools, clearToolListCache, evictSessionLocal, callTool, restartMcpServers } = await import("./runner.js");
 
 let run = 0;
 const user = (name: string) => `${name}-${run}`;
@@ -263,6 +264,27 @@ describe("listToolsForUser cutoff for slow or failing servers", () => {
     const tools = await listToolsForUser(user("u1"), "bitbucket", "Bitbucket", {}, undefined, CUT);
     expect(tools.tools).toHaveLength(1);
     expect(state.listCalls).toBe(2);
+  });
+
+  it("lists again right away after a busy answer, even one that came after the cutoff", async () => {
+    vi.useFakeTimers();
+    const busy = () => new Promise<never>((_, reject) => setTimeout(() => reject(new DataPlaneError(429, "too many calls")), 5_000));
+    const own = () => listToolsForUser(user("u1"), "bitbucket", "Bitbucket", {}, undefined, CUT);
+    state.listGate = busy();
+    const first = expect(own()).rejects.toThrow(/exceeded 1000ms/);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await first;
+    state.listGate = null;
+    expect((await own()).tools).toHaveLength(1);
+
+    const sealed = { ciphertext: "ct" } as Parameters<typeof listStoredConnectionTools>[3];
+    const fetchTools = vi.fn(async () => [{ name: "t1", description: "d", inputSchema: {} }]);
+    fetchTools.mockImplementationOnce(busy);
+    const stored = () => listStoredConnectionTools(user("u1"), "jenkins", "Jenkins", sealed, fetchTools, undefined, undefined, CUT);
+    const second = expect(stored()).rejects.toThrow(/exceeded 1000ms/);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await second;
+    expect((await stored()).tools).toHaveLength(1);
   });
 
   it("retries right away after the user reconnects or an admin restarts the server", async () => {

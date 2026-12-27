@@ -402,7 +402,7 @@ export function AgentDetailPage({ userId, isAgentAdmin }: Props) {
           V3 tab's xyne-* tokens to dark regardless of the global theme. */}
       {activeTab === "mcp" && canEdit && agent && (
         <div className="dark">
-          <AgentMcpTabV3 agentSlug={agent.slug} userId={userId} canEdit={canEdit} onSubagentForked={async () => setAgent(await getAgentDetail(agent.slug))} />
+          <AgentMcpTabV3 agent={agent} userId={userId} canEdit={canEdit} onSubagentForked={async () => setAgent(await getAgentDetail(agent.slug))} />
         </div>
       )}
 
@@ -574,7 +574,7 @@ function ProviderTab({ agent, onSave }: { agent: Agent; onSave: () => void }) {
     setBusy(true);
     try {
       const { setAgentProviderCredential } = await import("../lib/api");
-      await setAgentProviderCredential(agent.slug, {
+      await setAgentProviderCredential(agent, {
         provider: form.provider,
         ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
         ...(form.model.trim() ? { model: form.model.trim() } : {}),
@@ -783,7 +783,7 @@ function ProviderTab({ agent, onSave }: { agent: Agent; onSave: () => void }) {
                         setCodexErr(null);
                         try {
                           const { startAgentCodexOauth } = await import("../lib/api");
-                          const flow = await startAgentCodexOauth(agent.slug);
+                          const flow = await startAgentCodexOauth(agent);
                           setCodexFlow({ url: flow.url, state: flow.state });
                           window.open(flow.url, "_blank", "noopener,noreferrer");
                         } catch (e) {

@@ -18,7 +18,7 @@ const typingFinished = vi.fn(async (..._args: unknown[]) => false);
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../../lib/conversation-gate.js", () => ({ claimOrQueue }));
 vi.mock("../../lib/message-queue.js", () => ({ attachSlotSession, releaseSlot }));
-vi.mock("./commands.js", () => ({ rememberChatTarget: vi.fn() }));
+vi.mock("./commands.js", () => ({ rememberActiveRun: vi.fn(async () => undefined), rememberChatTarget: vi.fn(async () => undefined) }));
 vi.mock("./dispatch.js", () => ({ buildChannelRun, postChannelRun }));
 vi.mock("./delivery.js", () => ({ enqueueOutbound, typingFinished }));
 vi.mock("../../routes/webhook.js", () => ({ drainNextQueued }));
@@ -60,6 +60,12 @@ describe("dispatchOrQueueChannelRun", () => {
         sessionContext: { channelDelivery: { channel: "whatsapp-cloud" } },
       },
     });
+  });
+
+  it("queues a message as the sender's own only when it came in as one", async () => {
+    await dispatchOrQueueChannelRun({ ...(input as object), startedByPerson: true } as never);
+    await dispatchOrQueueChannelRun(input);
+    expect(claimOrQueue.mock.calls.map(([call]) => (call["message"] as { startedByPerson?: boolean }).startedByPerson)).toEqual([true, undefined]);
   });
 
   it("hands the slot on when the dispatch itself fails", async () => {

@@ -66,6 +66,8 @@ RUN pnpm --filter @xyne/transform run build
 RUN pnpm --filter @xyne/crypto run build
 RUN pnpm --filter @xyne/shared run build
 RUN pnpm --filter @xyne/icons run build
+# The process files are read in (xyne-claw-shared/reader), bundled: production starts it without tsx.
+RUN pnpm --filter xyne-claw-shared run build:reader
 RUN npx tsc --noEmit
 # The ACL lint (eslint-rules/acl.mjs): CI doesn't run claw-auth's lint, so the image build does.
 COPY apps/xyne-claw-auth/backend/eslint.config.mjs apps/xyne-claw-auth/backend/eslint-suppressions.json ./
