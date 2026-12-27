@@ -803,7 +803,8 @@ function buildAreaClauses(
   // 2a. Workspace isolation — every schema carries workspaceId (top-level, or
   // imported from channelRef on chat_message/ticket). Always scope so a query
   // can never cross tenants, regardless of area or filters.
-  if (workspaceId) clauses.push(`workspaceId contains "${esc(workspaceId)}"`);
+  if (!workspaceId?.trim()) throw new Error("workspaceId is required for workspace enforcement.");
+  clauses.push(`workspaceId contains "${esc(workspaceId)}"`);
 
   // 3. Optional docType narrowing.
   if (params.docType != null && params.docType !== "") {
