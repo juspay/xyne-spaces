@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 const verifyResponse = vi.fn(async () => ({ ok: true, errors: [] }));
-vi.mock("../src/verify-response.js", () => ({ verifyResponse, renderRejection: () => "rejected" }));
+vi.mock("../src/verify-response.js", () => ({ verifyResponse, renderRejection: () => "rejected", sealVerdictText: () => {} }));
 // Runs as inside a data-plane run; drafts here hold no markers.
 vi.mock("../src/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), sealArgsFor: () => {} }));
 
