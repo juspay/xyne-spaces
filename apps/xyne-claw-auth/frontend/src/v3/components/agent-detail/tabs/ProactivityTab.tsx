@@ -137,7 +137,7 @@ export function ProactivityTab({ agent, canEdit, onAgentUpdated }: Props) {
         <span className="text-[12px] text-xyne-fg-tertiary">
           Used instead of the written one when set. Name the product, what it answers and what it is not for, for
           example: “Incidents, deploys and alerts for Xyne Spaces, from Grafana and the runbooks. Not for: app bugs or
-          code changes”.
+          code changes”. Not encrypted: don't put anything secret here.
         </span>
         <textarea
           className="min-h-[80px] rounded-lg border border-xyne-border bg-xyne-surface p-2 text-[13px] text-xyne-fg-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-xyne-border-focus disabled:opacity-60"

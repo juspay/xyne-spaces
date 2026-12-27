@@ -14,6 +14,13 @@ const LABEL = 'text-sm font-medium leading-[1.2] tracking-[-0.1px] text-foregrou
 const FIELD =
   'w-full rounded-2xl border border-border bg-card p-4 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring';
 
+/** The schema and a json template stay readable: the runtime fills the template in itself. */
+const READABLE = (
+  <p className='text-xs text-muted-foreground'>
+    Not encrypted: don&apos;t put anything secret here.
+  </p>
+);
+
 const TYPE_OPTIONS = [
   { value: 'json', label: 'JSON' },
   { value: 'markdown', label: 'Markdown' },
@@ -133,6 +140,7 @@ export function StructuredOutputDialog({
             data-track-name='Agent detail v2: output schema'
             className={`${FIELD} h-[180px] resize-y font-mono text-xs leading-5`}
           />
+          {READABLE}
         </section>
       )}
 
@@ -149,6 +157,7 @@ export function StructuredOutputDialog({
           data-track-name='Agent detail v2: output template'
           className={`${FIELD} h-[86px] resize-y`}
         />
+        {draft.outputType === 'json' && READABLE}
       </section>
 
       <section className='flex w-full flex-col gap-3'>

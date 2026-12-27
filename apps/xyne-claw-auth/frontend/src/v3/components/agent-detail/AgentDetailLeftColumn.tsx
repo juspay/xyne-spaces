@@ -1684,7 +1684,7 @@ export function AgentDetailLeftColumn({
                       className="w-full resize-y rounded-lg border border-xyne-border bg-xyne-surface px-3 py-2.5 font-mono text-[12px] leading-relaxed text-xyne-fg-primary placeholder-xyne-fg-muted focus:border-xyne-border-focus focus:outline-none focus:shadow-[var(--comp-focus-ring)] disabled:opacity-60"
                     />
                     <p className="mt-1 text-[11px] text-xyne-fg-tertiary">
-                      Top-level <code className="text-xyne-fg-tertiary">type</code> is usually <code className="text-xyne-fg-tertiary">"object"</code>. Validated on save.
+                      Top-level <code className="text-xyne-fg-tertiary">type</code> is usually <code className="text-xyne-fg-tertiary">"object"</code>. Validated on save. Not encrypted: don't put anything secret here.
                     </p>
                   </div>
                   <div>
@@ -1701,7 +1701,7 @@ export function AgentDetailLeftColumn({
                       className="w-full resize-y rounded-lg border border-xyne-border bg-xyne-surface px-3 py-2.5 font-mono text-[12px] leading-relaxed text-xyne-fg-primary placeholder-xyne-fg-muted focus:border-xyne-border-focus focus:outline-none focus:shadow-[var(--comp-focus-ring)] disabled:opacity-60"
                     />
                     <p className="mt-1 text-[11px] text-xyne-fg-tertiary">
-                      If set, the chat reply is this template rendered from the JSON ({"{{field}}"}, {"{{#each list}}…{{/each}}"}). Workflow/trigger consumers still get the raw JSON. Leave blank to show raw JSON in chat.
+                      If set, the chat reply is this template rendered from the JSON ({"{{field}}"}, {"{{#each list}}…{{/each}}"}). Workflow/trigger consumers still get the raw JSON. Leave blank to show raw JSON in chat. Not encrypted: don't put anything secret here.
                     </p>
                   </div>
                 </>
