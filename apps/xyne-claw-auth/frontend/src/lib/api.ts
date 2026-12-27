@@ -29,6 +29,7 @@ import {
   type Revoke,
   type ConnectionOwner,
   PASSKEY_SETUP_FAILURES,
+  type SandboxRepoProfile,
 } from "./device";
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
@@ -2104,6 +2105,22 @@ export async function listPushAllowed(): Promise<PushAllowedEntry[]> {
 /** Add or remove one entry with the user's passkey (org admins only); returns the list after it. */
 export async function changePushAllowed(userId: string, orgId: string, change: "add" | "remove", entry: string): Promise<PushAllowedEntry[]> {
   return (await devices.changePushAllowed(currentPasskeyAccount(userId), orgId, change, entry)).entries;
+}
+
+/** A sandbox profile that lists repos, as the org's admins added it. */
+export type SandboxRepoAccess = SandboxRepoProfile & { /** The Claw user id of the admin who added it. */ addedBy: string };
+
+/** The sandbox profiles that list repos the user's org has. */
+export async function listSandboxRepoAccess(): Promise<SandboxRepoAccess[]> {
+  return (await devices.sandboxRepos()).profiles;
+}
+
+/** Add one, or remove one by its key, with the user's passkey (org admins only); returns the list after it. */
+export async function addSandboxRepoAccess(userId: string, orgId: string, profile: SandboxRepoProfile): Promise<SandboxRepoAccess[]> {
+  return (await devices.addSandboxRepos(currentPasskeyAccount(userId), orgId, profile)).profiles;
+}
+export async function removeSandboxRepoAccess(userId: string, orgId: string, profile: string): Promise<SandboxRepoAccess[]> {
+  return (await devices.removeSandboxRepos(currentPasskeyAccount(userId), orgId, profile)).profiles;
 }
 
 /** Make a member an agent admin, or stop them being one (org admins only). */
@@ -8172,6 +8189,8 @@ export interface SandboxRepoConfigRow {
   enabled: boolean;
   active: boolean;
   config: Record<string, unknown>;
+  /** A built-in as the code has it, not the org's edit; null when the org doesn't have it. */
+  ownConfig: Record<string, unknown> | null;
   updatedAt: string | null;
   updatedByUserId: string | null;
   workspaceId: string | null;

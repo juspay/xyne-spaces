@@ -14,6 +14,8 @@ import {
   type RepoSetupConfig,
 } from "xyne-claw-shared";
 import { sandboxRepoConfigRepository } from "../repositories/index.js";
+import { orgSandboxProfiles } from "./data-plane.js";
+import { errMsg } from "./errors.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("sandbox-repo-configs");
@@ -91,8 +93,8 @@ export type RepoConfigParseResult = { ok: true; config: RepoSetupConfig } | { ok
 export function parseRepoSetupConfig(input: unknown): RepoConfigParseResult {
   const parsed = repoSetupConfigSchema.safeParse(input);
   if (parsed.success) {
-    // Ownership lives on the row; a pasted or stored workspaceId must not re-scope the profile.
-    const { workspaceId: _ignored, ...config } = parsed.data;
+    // Ownership lives on the row; a pasted or stored workspaceId must not re-scope the profile, nor `listed` list it.
+    const { workspaceId: _ignored, listed: _listed, ...config } = parsed.data;
     return { ok: true, config: config as RepoSetupConfig };
   }
   const issue = parsed.error.issues[0];
@@ -187,12 +189,15 @@ async function orgRows(orgId: string | null) {
  * is itself part of the record, so its template is on record through it; it
  * still has to list everything the other ownerless profiles on that template
  * list. A workspace's own profile never puts a template on record.
+ * `builtIns` are the code's profiles the org has (builtInsFor): a refusal that rests on one it
+ * doesn't have says only that the template can't be used.
  */
 export function parseRepoSetupConfigForSave(
   input: unknown,
   key: string,
   diskRecord: RepoConfigMap,
   ownerless = false,
+  builtIns: RepoConfigMap = DEFAULT_REPO_CONFIGS,
 ): RepoConfigParseResult {
   const parsed = parseRepoSetupConfig(input);
   if (!parsed.ok) return parsed;
@@ -210,8 +215,12 @@ export function parseRepoSetupConfigForSave(
     gitScopeReposForProfile(parsed.config);
     // the template rule: a sandbox must hold no code other than its profile's repos
     const record = ownerless ? { ...diskRecord, [`${key} (this save)`]: parsed.config } : diskRecord;
-    const templateProblem = templateRuleProblem(record, parsed.config, key || parsed.config.slug);
-    if (templateProblem) return { ok: false, error: templateProblem };
+    const problemBy = (known: RepoConfigMap) => templateRuleProblem(known, parsed.config, key || parsed.config.slug);
+    const templateProblem = problemBy(record);
+    if (templateProblem) {
+      const own = Object.fromEntries(Object.entries(record).filter(([k]) => !Object.hasOwn(DEFAULT_REPO_CONFIGS, k) || Object.hasOwn(builtIns, k)));
+      return { ok: false, error: templateProblem === problemBy(own) ? templateProblem : `template "${parsed.config.template}" can't be used by this profile` };
+    }
   } catch (err) {
     if (err instanceof GitScopeError) return { ok: false, error: err.message };
     throw err;
@@ -242,7 +251,8 @@ export function parseStoredRepoSetupConfig(input: unknown): RepoConfigParseResul
 }
 
 export function repoConfigOverridesFromRows(orgId: string | null, rows: readonly StoredRepoConfigRow[]): RepoConfigOverride[] {
-  return overridesOf(ofOrg(orgId, rows));
+  // a workspace's own row never stands in for a built-in, also one the org doesn't have
+  return overridesOf(ofOrg(orgId, rows).filter((row) => !(row.workspaceId && Object.hasOwn(DEFAULT_REPO_CONFIGS, row.key))));
 }
 
 function overridesOf(rows: readonly StoredRepoConfigRow[]): RepoConfigOverride[] {
@@ -267,19 +277,86 @@ export async function loadRepoConfigOverrides(orgId: string | null): Promise<Rep
   return repoConfigOverridesFromRows(orgId, await orgRows(orgId));
 }
 
-/** The effective profiles of `orgId` from rows already read (see loadEffectiveRepoConfigs for `workspaceId`). */
-export function effectiveRepoConfigsFromRows(
-  orgId: string | null,
-  rows: readonly StoredRepoConfigRow[],
-  workspaceId?: string | null,
-): RepoConfigMap {
-  return buildEffectiveRepoConfigs(repoConfigOverridesFromRows(orgId, rows), DEFAULT_REPO_CONFIGS, workspaceId);
+const CACHE_MS = 30_000;
+const listed = new Map<string, { at: number; keys: ReadonlySet<string> }>();
+
+/** The profile keys the data plane lists for the org. Not answering: none for now, and asked again next time. */
+async function listedProfiles(orgId: string): Promise<ReadonlySet<string>> {
+  const hit = listed.get(orgId);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.keys;
+  try {
+    const entry = { at: Date.now(), keys: new Set((await orgSandboxProfiles(orgId)).map((p) => p.profile)) };
+    listed.set(orgId, entry);
+    return entry.keys;
+  } catch (err) {
+    log.warn(`[sandbox-repo-configs] the data plane's profiles of org ${orgId} are unavailable: ${errMsg(err)}`);
+    return new Set();
+  }
+}
+
+/** Drop the org's kept list: its admins changed it at the data plane (routes/devices.ts). */
+export function forgetSandboxProfiles(orgId: string): void {
+  listed.delete(orgId);
+}
+
+/** The code's built-ins `orgId` has: one that lists repos only while the data plane lists it for the org, any other always. */
+export async function builtInsFor(orgId: string | null): Promise<RepoConfigMap> {
+  return builtInsListed(orgId ? await listedProfiles(orgId) : new Set());
+}
+
+function builtInsListed(keys: ReadonlySet<string>): RepoConfigMap {
+  return Object.fromEntries(Object.entries(DEFAULT_REPO_CONFIGS).filter(([key, profile]) => keys.has(key) || gitScopeReposForProfile(profile).length === 0));
+}
+
+/** A run's agent config without a `sandboxRepo` naming a built-in its org doesn't have, so the agent gets an ordinary sandbox. */
+export async function withoutMissingPin(orgId: string, config: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const { sandboxRepo, ...rest } = config;
+  const key = typeof sandboxRepo === "string" ? sandboxRepo.trim() : "";
+  if (!Object.hasOwn(DEFAULT_REPO_CONFIGS, key) || Object.hasOwn(await builtInsFor(orgId), key)) return config;
+  return rest;
 }
 
 /**
- * The code's built-ins overlaid with the org's rows: its edits of built-ins, and its workspaces'
+ * Why the org can't add `target` ("<profile> <template> <repo>..."): it names no profile the org can have (a
+ * built-in, or one of its workspaces' own), or not that profile's own template and repos.
+ */
+export async function sandboxProfileProblem(orgId: string, target: string): Promise<"unknown-profile" | "profile-mismatch" | undefined> {
+  const key = target.split(" ")[0] ?? "";
+  let profile = Object.hasOwn(DEFAULT_REPO_CONFIGS, key) ? DEFAULT_REPO_CONFIGS[key] : undefined;
+  if (!profile) {
+    const row = await sandboxRepoConfigRepository.find(orgId, key);
+    const parsed = row?.workspaceId ? parseStoredRepoSetupConfig(row.config) : undefined;
+    if (!parsed?.ok) return "unknown-profile";
+    profile = parsed.config;
+  }
+  try {
+    return target === [key, profile.template, ...gitScopeReposForProfile(profile)].join(" ") ? undefined : "profile-mismatch";
+  } catch (err) {
+    if (err instanceof GitScopeError) return "profile-mismatch";
+    throw err;
+  }
+}
+
+/** The effective profiles of `orgId` from rows already read (see loadEffectiveRepoConfigs for `workspaceId`). */
+export async function effectiveRepoConfigsFromRows(
+  orgId: string | null,
+  rows: readonly StoredRepoConfigRow[],
+  workspaceId?: string | null,
+): Promise<RepoConfigMap> {
+  const keys = orgId ? await listedProfiles(orgId) : new Set<string>();
+  const effective = buildEffectiveRepoConfigs(repoConfigOverridesFromRows(orgId, rows), builtInsListed(keys), workspaceId);
+  for (const [key, config] of Object.entries(effective)) {
+    // a workspace's own profile pushes only the conversation's branches, whatever it names
+    const { pushBranches: _named, ...rest } = config;
+    if (config.workspaceId && keys.has(key)) effective[key] = { ...rest, listed: true };
+  }
+  return effective;
+}
+
+/**
+ * The org's built-ins (builtInsFor) overlaid with its rows: its edits of built-ins, and its workspaces'
  * profiles. Omit workspaceId for every workspace of the org; null keeps built-ins only. No org:
- * the code's built-ins only.
+ * the built-ins every org has.
  */
 export async function loadEffectiveRepoConfigs(orgId: string | null, workspaceId?: string | null): Promise<RepoConfigMap> {
   return effectiveRepoConfigsFromRows(orgId, await orgRows(orgId), workspaceId);

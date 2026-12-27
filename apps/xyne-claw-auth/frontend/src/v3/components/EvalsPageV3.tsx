@@ -12,8 +12,7 @@
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useSearchParams } from "react-router-dom";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { AgentMarkdown } from "../../components/AgentMarkdown";
 import {
   FolderIcon,
   FolderOpenIcon,
@@ -320,7 +319,7 @@ function EvalMarkdown({ children, tone = "primary", invocations, onOpenCitation,
             filterUnknownCitations={false}
           />
         )
-        : <Markdown remarkPlugins={[remarkGfm]}>{children}</Markdown>}
+        : <AgentMarkdown>{children}</AgentMarkdown>}
     </div>
   );
 }

@@ -998,7 +998,8 @@ export function AgentChat({ userId }: Props) {
           const byteNumbers = new Array(byteChars.length);
           for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
           const bytes = new Uint8Array(byteNumbers);
-          const blob = new Blob([bytes], { type: att.mimeType });
+          // For downloading only.
+          const blob = new Blob([bytes], { type: "application/octet-stream" });
           const blobUrl = URL.createObjectURL(blob);
           const entry = {
             id: `streaming-${asstId}-${att.fileName}`,

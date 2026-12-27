@@ -22,6 +22,7 @@ import type { AppPrismaClient } from "../db.js";
 import { parseToolsConfig, stripPlatformConfigKeys } from "xyne-claw-shared";
 import { resolveAgentProviderConfigs, type ProviderConfig } from "./agent-provider-config.js";
 import { resolveCustomSubagentsForRun, type CustomSubagentSpec } from "./subagent-resolver.js";
+import { withoutMissingPin } from "./sandbox-repo-configs.js";
 import { createLogger } from "../logger.js";
 import { isOrgAdmin } from "../middleware/agent-acl.js";
 
@@ -105,7 +106,7 @@ export async function hydrateCallableAgentSpec(
   callee: AgentRowWithSkills,
   identityMode: DelegationIdentityMode,
 ): Promise<CallableAgentSpec> {
-  const agentConfig = stripPlatformConfigKeys(callee.config as Record<string, unknown>);
+  const agentConfig = await withoutMissingPin(callee.orgId, stripPlatformConfigKeys(callee.config as Record<string, unknown>));
   const providerResolution = await resolveAgentProviderConfigs({ id: callee.id, config: callee.config });
   const requestedSubagents = parseToolsConfig(agentConfig)?.subagents ?? [];
   const customSubagents = requestedSubagents.length > 0

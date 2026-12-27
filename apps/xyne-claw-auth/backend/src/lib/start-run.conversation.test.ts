@@ -2,12 +2,12 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 const SIGNED = "stop here: the token is all this test is about";
-const m = vi.hoisted(() => ({ mint: vi.fn(), prepareDataPlaneRun: vi.fn(), cancel: vi.fn(), dispatch: vi.fn() }));
+const m = vi.hoisted(() => ({ mint: vi.fn(), prepareDataPlaneRun: vi.fn(), cancel: vi.fn(), dispatch: vi.fn(), profiles: vi.fn(async (): Promise<Array<{ profile: string }>> => []) }));
 vi.mock("./session-tokens.js", () => ({ mintSessionToken: m.mint }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../config.js", () => ({ CONFIG: { internalUrl: "http://auth.local", defaultAgentSlug: "assistant" } }));
 vi.mock("../db.js", () => {
-  const agent = { id: "a1", slug: "helper", orgId: "org-1", enabled: true, config: {}, systemPrompt: "hi", skills: [] };
+  const agent = { id: "a1", slug: "helper", orgId: "org-1", enabled: true, config: { sandboxRepo: "xyne-spaces", style: "short" }, systemPrompt: "hi", skills: [] };
   const user = { id: "u1", orgId: "org-1", name: "U", email: "u@example.com" };
   const table = (row: unknown) => ({ findUnique: async () => row, findFirst: async () => row, findMany: async () => [] });
   return { prisma: { user: table(user), agent: table(agent) } };
@@ -20,11 +20,12 @@ vi.mock("./sdlc-repository-context.js", () => ({ resolveSdlcHubContextForUser: a
 vi.mock("./session-context.js", () => ({ getSessionByConv: async () => null }));
 vi.mock("./fast-mode.js", () => ({ resolveFastMode: async () => false }));
 vi.mock("./spaces-db.js", () => ({ getWorkspaceIdForUser: async () => null, getDmChannelForUserAndAgent: async () => null }));
-vi.mock("./data-plane.js", async (original) => ({ ...(await original<typeof import("./data-plane.js")>()), prepareDataPlaneRun: m.prepareDataPlaneRun, cancelDataPlaneRun: m.cancel }));
+vi.mock("./data-plane.js", async (original) => ({ ...(await original<typeof import("./data-plane.js")>()), orgSandboxProfiles: m.profiles, prepareDataPlaneRun: m.prepareDataPlaneRun, cancelDataPlaneRun: m.cancel }));
 vi.mock("./dispatch-run.js", () => ({ dispatchRun: m.dispatch }));
 vi.mock("../middleware/agent-acl.js", () => ({ isAgentAdmin: async () => false }));
 
 const { prepareRun, startRun } = await import("./start-run.js");
+const { forgetSandboxProfiles } = await import("./sandbox-repo-configs.js");
 
 beforeEach(() => {
   m.mint.mockReset().mockImplementation(() => { throw new Error(SIGNED); });
@@ -74,6 +75,21 @@ it("gives a plain signed turn's rows the data plane's marker before it runs, and
   onTask.mockRejectedValueOnce(new Error("no row"));
   expect(await start()).toMatchObject({ ok: false, status: 500 });
   expect(m.cancel).toHaveBeenCalledTimes(1);
+});
+
+it("leaves out the agent's pinned sandbox profile when its org doesn't have it", async () => {
+  m.mint.mockReset().mockReturnValue("token");
+  m.prepareDataPlaneRun.mockResolvedValue({ runId: "run-1", task: { ref: "r_1", marker: `⟦ref:r_${"a".repeat(24)}⟧` }, taskMeta: {}, platformCredentialRef: "p", classifierCredentialRef: "c" });
+  const pinned = async () => {
+    const started = await prepareRun({ body: { userId: "u1", task: "hi", agentSlug: "helper", conversationId: "chat-1", providerConfigs: {} }, isInternalRun: true, wantsSse: false } as never);
+    return (started as unknown as { prepared: { forwardBody: { agentConfig: Record<string, unknown> } } }).prepared.forwardBody.agentConfig;
+  };
+  forgetSandboxProfiles("org-1");
+  m.profiles.mockResolvedValueOnce([]);
+  expect(await pinned()).toEqual({ style: "short" });
+  forgetSandboxProfiles("org-1");
+  m.profiles.mockResolvedValueOnce([{ profile: "xyne-spaces" }]);
+  expect(await pinned()).toEqual({ style: "short", sandboxRepo: "xyne-spaces" });
 });
 
 it("starts an agent's own run with Spaces' note, and says when that note is refused", async () => {

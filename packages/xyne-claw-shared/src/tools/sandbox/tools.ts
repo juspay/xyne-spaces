@@ -15,7 +15,7 @@ import { cleanRepoAddress, normalizeRepoUrl } from "./repo-url.js";
 import { CUSTOM_PROFILE_NOTE, fetchOnlyNote, requestGitScope, whyNoPush, type PushAnswer, type RunPush } from "./git-scope-signer.js";
 import { readUnverifiedGitScope } from "../../git-scope/token.js";
 import { isSharedSandboxProfileKey } from "./shared-profile-keys.js";
-import { builtInTemplate, isBuiltInProfile } from "./repo-config-source.js";
+import { builtInTemplate, getsSandbox, isBuiltInProfile } from "./repo-config-source.js";
 import { isNoCodeTemplate, NO_CODE_TEMPLATES } from "../../git-scope/template-rule.js";
 import {
   ensureSharedRepoReady,
@@ -491,7 +491,8 @@ function sessionProfile(session: Session): string | undefined {
 }
 
 /** What to do about a refused list, for the agent to pass on; "" when the refusal says enough. */
-function refusalHint(profileKey: string, builtIn: boolean, template: string, refusal: string): string {
+function refusalHint(profileKey: string, config: RepoSetupConfig, template: string, refusal: string): string {
+  const builtIn = isBuiltInProfile(config);
   const own = builtIn ? builtInTemplate(profileKey) : undefined;
   if (own && !isSameTemplateFamily(template, own)) {
     return `This organization's edit of the built-in profile "${profileKey}" uses template "${template}", but a built-in profile only gets a sandbox on its own, "${own}". An admin has to change the template back, or reset the profile.`;
@@ -499,7 +500,7 @@ function refusalHint(profileKey: string, builtIn: boolean, template: string, ref
   if (refusal.includes("template-disk") && builtIn) {
     return `The built-in profile "${profileKey}" shares its template with another one whose repositories aren't on its list, so it gets no sandbox. An org's edit doesn't change that; use another profile.`;
   }
-  return builtIn ? "" : CUSTOM_PROFILE_NOTE;
+  return getsSandbox(config) ? "" : CUSTOM_PROFILE_NOTE;
 }
 
 /**
@@ -507,8 +508,8 @@ function refusalHint(profileKey: string, builtIn: boolean, template: string, ref
  * signs it; the runtime asks the data plane, for the current run. `config` is the profile as the
  * run loaded it. `scope` is what the list allows, set once it is signed.
  *
- * No repository is ever sent: the vault signs its own copy's, for its own copy's template, and
- * refuses a profile it has no copy of. A built-in the org edited is still a built-in
+ * No repository is ever sent: the vault signs the org's record of the profile, and refuses a
+ * profile that has none. A built-in the org edited is still a built-in
  * (isBuiltInProfile): nothing of the edit is sent. A shared read-only sandbox needs a built-in too.
  */
 function gitScopeOptions(context: ToolExecutionContext, profileKey: string, config: RepoSetupConfig, use: { sharedSandbox?: true } = {}) {
@@ -532,7 +533,7 @@ function gitScopeOptions(context: ToolExecutionContext, profileKey: string, conf
           // list never ends before the sandbox does
           exp: Math.ceil(claim.endTime.getTime() / 1000),
         },
-        (refusal) => refusalHint(profileKey, isBuiltInProfile(config), claim.template, refusal),
+        (refusal) => refusalHint(profileKey, config, claim.template, refusal),
       );
       const read = readUnverifiedGitScope(token);
       const repos = read.ok ? read.payload.repos : [];
@@ -1030,6 +1031,8 @@ export interface RepoSetupConfig {
   skipBakedCloneWait?: boolean;
   /** Set by claw-auth on a workspace's own profile; built-ins have none. */
   workspaceId?: string;
+  /** Set by claw-auth on a workspace's own profile the org's admins added at the data plane: it gets a sandbox. */
+  listed?: boolean;
 }
 
 export function buildRepoCloneCommand(
@@ -2402,7 +2405,7 @@ export function unpushedWorkCommand(dirs: string[]): string {
 
 /**
  * What an agent has to know before it names a branch: git-gateway refuses a push to any other. `prefix` is
- * the run's branchPrefix (git-scope/push-branches.ts); without it the note points at the run's instructions.
+ * the run's branchPrefix (git-scope/branch-prefix.ts); without it the note points at the run's instructions.
  */
 export function pushBranchesNote(config: Pick<RepoSetupConfig, "pushBranches">, prefix?: string): string {
   const named = Object.entries(config.pushBranches ?? {}).map(([repo, branches]) => `in ${repo}: ${branches.join(", ")}`);
@@ -3092,7 +3095,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
     },
   };
   // only one setup at a time per chat and profile
-  return withRepoSetupSingleFlight(tool, profileKey, isBuiltInProfile(config) && Boolean(config.repoUrl || config.auxRepos?.length));
+  return withRepoSetupSingleFlight(tool, profileKey, getsSandbox(config) && Boolean(config.repoUrl || config.auxRepos?.length));
 }
 
 // Read-only git for the shared sbx-git sandbox: read ANY branch by ref without
