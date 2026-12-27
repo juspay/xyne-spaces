@@ -1,6 +1,6 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { sealedMcpCredential } from "../lib/mcp-credential-vault.js";
-import { DataPlaneError, TEXT_AGENT, activateText, copyStoredText, deleteNamedTexts, deviceCall, ensureText, storeText, type ConnectionActor, type TextSource } from "../lib/data-plane.js";
+import { DataPlaneError, TEXT_AGENT, activateText, copyStoredText, deviceCall, ensureText, storeText, type ConnectionActor, type TextSource } from "../lib/data-plane.js";
 import { DeviceSignature } from "../lib/transit.js";
 import { SealedTextInput, TextInput, textSource } from "./texts.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
@@ -1653,14 +1653,12 @@ router.delete(
   async (req: Request<{ slug: string; grantId: string }>, res: Response) => {
     try {
       const caller = req.agentContext!.agent;
-      const where = { id: req.params.grantId, callerAgentId: caller.id };
-      const grant = await prisma.agentDelegationGrant.findFirst({ where, select: { requestReason: true } });
-      const deleted = await prisma.agentDelegationGrant.deleteMany({ where });
+      // Its reason stays at the data plane; the pair's next one goes on from it.
+      const deleted = await prisma.agentDelegationGrant.deleteMany({ where: { id: req.params.grantId, callerAgentId: caller.id } });
       if (deleted.count === 0) {
         res.status(404).json({ success: false, error: "Delegation grant not found" });
         return;
       }
-      await deleteNamedTexts({ orgId: caller.orgId, userId: TEXT_AGENT }, [grant?.requestReason]).catch((err: unknown) => log.warn(`[agents/delegation] reason not deleted: ${errMsg(err)}`));
       res.json({ success: true });
     } catch (err) {
       log.error("[agents] delete delegation grant error:", err);

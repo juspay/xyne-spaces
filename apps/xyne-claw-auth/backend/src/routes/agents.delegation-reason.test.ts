@@ -48,7 +48,7 @@ vi.mock("../middleware/agent-acl.js", () => m.stub({
 }));
 vi.mock("../acl/guard.js", () => ({ guard: () => next }));
 vi.mock("../lib/service-assertion.js", () => m.stub({ callerService: () => undefined }));
-vi.mock("../lib/data-plane.js", async (original) => ({ ...(await original<typeof import("../lib/data-plane.js")>()), storeText: m.storeText, deleteNamedTexts: m.deleteTexts }));
+vi.mock("../lib/data-plane.js", async (original) => ({ ...(await original<typeof import("../lib/data-plane.js")>()), storeText: m.storeText, deleteTexts: m.deleteTexts, deleteNamedTexts: m.deleteTexts }));
 for (const path of [
   "../acl/policies/agent-run.js", "../acl/policies/agent.js", "../acl/policies/org.js", "../acl/policies/spaces-target.js", "../awakening/lifecycle.js",
   "../agent-proactivity/card.js", "../crypto.js", "../lib/admin-org-scope.js", "../lib/agent-draft-card.js", "../lib/agent-grants.js", "../lib/agent-run-health.js", "../lib/audit.js",
@@ -72,7 +72,7 @@ for (const path of ["../lib/spaces-bot.js", "../lib/spaces-db.js", "../lib/users
 const { default: exported, ...rest } = (await import("./agents.js")) as Record<string, unknown>;
 const router = (rest["agentsRouter"] ?? exported) as { handle: (req: Request, res: Response, next: (err?: unknown) => void) => void };
 const { errorMiddleware } = await import("../lib/http.js");
-const { DataPlaneError, TEXT_AGENT } = await import("../lib/data-plane.js");
+const { DataPlaneError } = await import("../lib/data-plane.js");
 
 function call(method: string, url: string, body: Record<string, unknown> = {}): Promise<{ status: number; body: Record<string, unknown> }> {
   return new Promise((resolve) => {
@@ -126,11 +126,11 @@ describe("the reason for a delegation request", () => {
     expect(m.upsert).not.toHaveBeenCalled();
   });
 
-  it("stays when the grant is asked for again without one, and goes with the grant", async () => {
+  it("stays when the grant is asked for again without one, and no text is deleted with the grant", async () => {
     m.calleeOwner = "user-1";
     m.grant = { id: "grant-1", status: "approved", requestReason: MARKER };
     expect(await ask()).toMatchObject({ status: 201, body: { data: { requestReason: MARKER } } });
     expect((await call("DELETE", "/helper/delegation-grants/grant-1")).status).toBe(200);
-    expect(m.deleteTexts).toHaveBeenCalledWith({ orgId: "org-1", userId: TEXT_AGENT }, [MARKER]);
+    expect(m.deleteTexts).not.toHaveBeenCalled();
   });
 });
