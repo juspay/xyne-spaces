@@ -175,7 +175,7 @@ import {
   type CallableAgentSpec,
   type NestedAgentRunner,
 } from "../agent-delegation.js";
-import { readsSandboxOnly, sandboxToolsFor } from "../read-only-sandbox.js";
+import { readsSandboxOnly, sandboxToolsFor, withoutSelfStarting } from "../read-only-sandbox.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
   parseToolsConfig,
@@ -2123,7 +2123,13 @@ async function processBoundTask(
       ? (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[meta["sandboxRepo"]]
       : undefined;
     const readOnlySandbox = readsSandboxOnly({ restricted: restrictedMode, forced: forceReadOnlySandbox, readOnlyJob, pinnedProfile });
-    const customToolDefs = sandboxToolsFor(readOnlySandbox, customToolsResult.tools);
+    // The authoritative half of the app limits: claw-auth strips the slugs from tools.custom at
+    // dispatch, but an agent with no tools config gets every tool.
+    const startedBy = {
+      scheduled: isScheduledRun,
+      artifactApp: eventType === "artifact_app" || (conversationId?.startsWith("app_") ?? false),
+    };
+    const customToolDefs = withoutSelfStarting(startedBy, sandboxToolsFor(readOnlySandbox, customToolsResult.tools));
 
     // Extract skill triggers from agent config (needed by both subagent tools and runTask)
     const rawTriggers =
@@ -2538,7 +2544,7 @@ async function processBoundTask(
         });
         calleePendingActions.push(calleeCustom.getPendingActions);
         // Creation and one-shot commands can start without a session.
-        const calleeCustomTools = sandboxToolsFor(calleeMeta["forceReadOnlySandbox"] === "true", calleeCustom.tools);
+        const calleeCustomTools = withoutSelfStarting(startedBy, sandboxToolsFor(calleeMeta["forceReadOnlySandbox"] === "true", calleeCustom.tools));
         const calleeGroupsWithoutKb = calleeMcp.groups.filter((g) => g.serverType !== "knowledge-base");
         const calleeKbTools = calleeMcp.groups.find((g) => g.serverType === "knowledge-base")?.tools ?? [];
         const calleeGroups = calleeGroupsWithoutKb;
@@ -3242,55 +3248,6 @@ async function processBoundTask(
         }),
       );
       log("suggestGoal enabled — injected suggest-goal tool");
-    }
-
-    // A scheduled run must NEVER see the schedule-task tool. Without this,
-    // agents whose task text implies recurrence ("hourly PR report") re-arm
-    // themselves every run — a chain of once-jobs that user deletion can't
-    // kill because the in-flight run respawns the next link (prod 2026-06-11:
-    // doctor-agent re-created its job 90s after a mass-delete). Agents also
-    // abused delayMs=0 "scheduled" jobs as a post-to-channel hack, spawning
-    // 1-3 extra jobs + full agent runs per report. Recurrence belongs to the
-    // ONE originating cron/once job; only interactive runs may create jobs.
-    if (isScheduledRun) {
-      const before = allTools.length;
-      allTools = allTools.filter((t) => t.name !== "schedule-task");
-      if (allTools.length !== before) {
-        log("Scheduled run — schedule-task tool removed (self-scheduling ban)");
-      }
-    }
-
-    // An artifact app must NEVER be able to build another artifact app. Left
-    // alone, an app that asks its agent to "make me a dashboard for this" gets
-    // one, whose agent can be asked again — the same unbounded self-replication
-    // the schedule-task ban above exists to stop, with the same inability to
-    // kill it from the outside once a chain is in flight. Apps also lose
-    // schedule-task, so one cannot arm a cron that keeps invoking agents after
-    // the user has closed and forgotten it.
-    //
-    // This filter is the AUTHORITATIVE half of the guard. claw-auth also strips
-    // both slugs from tools.custom at dispatch, but that alone is not enough:
-    // an agent with no tools config gets every tool by default, so there would
-    // be nothing there to filter.
-    const isArtifactAppRun =
-      eventType === "artifact_app" || (conversationId?.startsWith("app_") ?? false);
-    if (isArtifactAppRun) {
-      const before = allTools.length;
-      // The app tools go with create-app: an app-invoked run acts as the viewer,
-      // so leaving them in would let an app read, rewrite or publish apps —
-      // including itself — on whoever opens it.
-      allTools = allTools.filter(
-        (t) =>
-          t.name !== "create-app" &&
-          t.name !== "read-app-file" &&
-          t.name !== "publish-app" &&
-          t.name !== "schedule-task",
-      );
-      if (allTools.length !== before) {
-        log(
-          "Artifact-app run — create-app + read-app-file + publish-app + schedule-task removed (self-replication ban)",
-        );
-      }
     }
 
     // Default off. Read once here so the palette filter and the search tool's
