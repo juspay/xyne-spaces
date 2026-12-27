@@ -14,6 +14,7 @@
 
 import { Queue } from "bullmq";
 import { errMsg } from "../lib/errors.js";
+import { conflict, G4_PAUSED } from "../lib/http.js";
 import { redisService } from "../redis.js";
 import {
   BACKFILL_SOURCES,
@@ -67,6 +68,7 @@ export async function enqueueDigitalTwinBackfill(args: {
   from: Date;
   to: Date;
 }): Promise<string> {
+  if (G4_PAUSED) throw conflict("memory-curation-paused");
   const data: BackfillJobData = {
     userId: args.userId,
     source: args.source,
