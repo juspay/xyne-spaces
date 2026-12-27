@@ -159,8 +159,9 @@ export const internalRunPayloadSchema = z.looseObject({
   fastMode: z.boolean().optional(),
   resumedFromHandoff: z.boolean().optional(),
   optimizations: z.unknown().optional(),
+  // Still sent by claw-auth, not read: the bank is named by the agent and its org (runMemoryBankId).
   memoryBankId: z.string().optional(),
-  // The org the run acts in; names the agent's memory bank when memoryBankId is absent.
+  // The org the run acts in.
   orgId: z.string().optional(),
   senderName: z.string().optional(),
   channelName: z.string().optional(),

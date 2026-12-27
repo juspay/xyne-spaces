@@ -641,7 +641,6 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     fastMode,
     resumedFromHandoff,
     optimizations,
-    memoryBankId: payloadMemoryBankId,
     senderName,
     channelName,
     mode,
@@ -652,7 +651,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     orgId,
   } = req.body as ValidatedRunPayload;
   // Agent memory banks are per org; the queued path (run-execution.ts) derives it the same way.
-  const memoryBankId = runMemoryBankId(agentSlug, orgId, payloadMemoryBankId);
+  const memoryBankId = runMemoryBankId(agentSlug, orgId);
 
   const experiment = normalizeExperimentContext(rawExperiment);
   beginJudgeRun();
