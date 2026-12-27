@@ -86,6 +86,18 @@ describe("URL ingest SSRF fence", () => {
       .toMatch(/not an allowed storage host/i);
   });
 
+  it("takes plain http only for a host the deployment configured, outside production", async () => {
+    vi.stubEnv("ATTACHMENT_URL_ALLOWED_HOSTS", "fake-gcs.local");
+    try {
+      expect(await reject("http://storage.googleapis.com/bucket/o/a.txt")).toMatch(/must use https/);
+      expect(await reject("http://fake-gcs.local/bucket/o/a.txt")).toMatch(/fetch should not be called/);
+      vi.stubEnv("NODE_ENV", "production");
+      expect(await reject("http://fake-gcs.local/bucket/o/a.txt")).toMatch(/must use https/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("allows a genuine GCS signed URL", async () => {
     const bytes = new TextEncoder().encode("ok");
     vi.stubGlobal("fetch", vi.fn(async () => ({
