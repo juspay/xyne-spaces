@@ -463,13 +463,19 @@ describe("Claw Vespa tools", () => {
     mocks.spacesFetch.mockReset();
     mocks.spacesFetch.mockImplementation(async (path: string) =>
       path.includes("activity-profile")
-        ? { success: true, profile: { name: "ENC:v1|k|c2Vj", email: "ada@x.io", channelWeights: { "channel:c1": 0.5 }, userWeights: {}, channelTimestamps: { "channel:c1": 1_700_000_000_000 }, userTimestamps: {} } }
-        : {},
+        ? { success: true, profile: { name: "ENC:v1|k|c2Vj", email: "ada@x.io", channelWeights: { "channel:c1": 0.5, "channel:c2": 0.4 }, userWeights: { "user:u7": 1 }, channelTimestamps: { "channel:c1": 1_700_000_000_000 }, userTimestamps: {} } }
+        : path.includes("/channels/claw/info")
+          ? { channels: [{ id: "c1", name: "general", scopeType: "DEFAULT", type: "DEFAULT", visibility: "PUBLIC" }] }
+          : {},
     );
     const tool = (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === "spaces-user-activity-context")!;
     const text = (await tool.handler({ userId: "u9" }, ctx)).content.map((c: { text?: string }) => c.text ?? "").join("\n");
     expect(text).toContain("<ada@x.io>");
+    expect(text).toContain("#general");
     expect(text).toContain("channelId: c1");
+    // what could not be looked up is left out
+    expect(text).not.toContain("c2");
+    expect(text).not.toContain("u7");
     expect(text).not.toContain("ENC:");
     mocks.spacesFetch.mockReset();
   });

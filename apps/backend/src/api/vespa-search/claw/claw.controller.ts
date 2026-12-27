@@ -1,4 +1,6 @@
+import type { Prisma } from '@prisma/client';
 import { api, hasText } from '@xyne/spec';
+import { clawReader } from '@/api/clawReader';
 import { CLAW_USER_PREFIX } from '@/framework/clawUser';
 import {
   BrainWriteError,
@@ -42,6 +44,8 @@ import {
   kbDocSearchAnswerOf,
   kbSearchAnswerOf,
   planPackFetches,
+  profileChannelIds,
+  profileShownTo,
   searchAnswerOf,
   validateCorpusScan,
   validateEvidencePack,
@@ -305,7 +309,10 @@ export const clawEvidencePack = controller(
     }),
 );
 
-/** GET /vespaSearch/claw/activity-profile?userId=: a workspace member's activity profile, or null. */
+/**
+ * GET /vespaSearch/claw/activity-profile?userId=: a workspace member's activity profile, or null. It names
+ * only channels the caller can read, and collaborators only in the caller's own profile.
+ */
 export const clawActivityProfile = controller(
   api.vespaSearch.claw.activityProfile,
   { encryptAnswer: true, invalidRequest: invalidVespaRequest },
@@ -315,7 +322,14 @@ export const clawActivityProfile = controller(
       const { encrypted, dropSealed, workspaceId } = policyFor('user', principal, transitCaller);
       const profile = activityProfileOf(await runVespa(buildActivityProfile(query.userId, principal), principal.workspaceId), { encrypted, dropSealed, workspaceId });
       logger.info('[clawVespa] activityProfile', { found: profile !== null });
-      return { success: true as const, profile };
+      if (!profile) return { success: true as const, profile };
+      const reader = clawReader(user);
+      const channels = await reader.db.channel.findMany({
+        where: await reader.scope<Prisma.ChannelWhereInput>('channel', { id: { in: profileChannelIds(profile) } }),
+        select: { id: true },
+      });
+      const readable = new Set(channels.map((c) => c.id));
+      return { success: true as const, profile: profileShownTo(profile, readable, query.userId === principal.userId) };
     }),
 );
 

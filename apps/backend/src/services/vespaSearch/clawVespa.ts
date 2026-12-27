@@ -1184,6 +1184,26 @@ export function activityProfileOf(raw: unknown, policy: Omit<AnswerPolicy, 'sour
   };
 }
 
+type ActivityProfile = NonNullable<ReturnType<typeof activityProfileOf>>;
+
+const idOfKey = (key: string): string => key.replace(/^[a-z]+:/, '');
+
+/** The channels a profile names. */
+export const profileChannelIds = (profile: ActivityProfile): string[] => [
+  ...new Set([...Object.keys(profile.channelWeights), ...Object.keys(profile.channelTimestamps)].map(idOfKey)),
+];
+
+/** The profile with only `readable` channels; collaborators only in the caller's own profile. */
+export function profileShownTo(profile: ActivityProfile, readable: ReadonlySet<string>, own: boolean): ActivityProfile {
+  const kept = (weights: Record<string, number>) => Object.fromEntries(Object.entries(weights).filter(([key]) => readable.has(idOfKey(key))));
+  return {
+    ...profile,
+    channelWeights: kept(profile.channelWeights),
+    channelTimestamps: kept(profile.channelTimestamps),
+    ...(own ? {} : { userWeights: {}, userTimestamps: {} }),
+  };
+}
+
 // ── Knowledge base answers ────────────────────────────────────────────────────
 // guardString checks a text's shape (ciphertext, or plain where stored data is plain), then it is
 // boxed: the response boundary opens it and the answer step re-encrypts it for Claw.
