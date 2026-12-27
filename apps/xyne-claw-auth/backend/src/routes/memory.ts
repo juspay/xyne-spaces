@@ -47,6 +47,7 @@ import {
 import { twinWritesDirectly } from "../services/twinMemoryApproval.js";
 import { ensureTwinBank, twinObservationScopes, VERBATIM_IMPORT_STRATEGY } from "../services/twinMemoryBank.js";
 import { ensureText, isTextOf, textTarget } from "../lib/data-plane.js";
+import { sealTwinTexts } from "../lib/twin-texts.js";
 import { isTextMarker, parseTextMarker, textMarker } from "xyne-claw-shared/text-refs";
 
 /**
@@ -278,11 +279,8 @@ memoryInternalRouter.post("/twin-memory", requireAgentRun, guard({ who: ["run"],
     const { userId, sessionId } = p;
     const waits = !(await twinWritesDirectly(sessionId, userId));
     if (waits) {
-      const memory = { userId, subsystem, text: text.trim(), status: "pending" };
-      // The agent can't see what already waits, so it may write the same memory again.
-      if (!(await prisma.userMemoryCandidate.findFirst({ where: memory, select: { id: true } }))) {
-        await prisma.userMemoryCandidate.create({ data: { ...memory, sourceRefs: [], signalScore: AGENT_MEMORY_SCORE, source: `run:${sessionId}` } });
-      }
+      const sealed = (await sealTwinTexts([text.trim()]))[0]!;
+      await prisma.userMemoryCandidate.create({ data: { userId, subsystem, text: sealed, status: "pending", sourceRefs: [], signalScore: AGENT_MEMORY_SCORE, source: `run:${sessionId}` } });
     }
     res.json({ success: true, data: { waits } });
   } catch (err) {

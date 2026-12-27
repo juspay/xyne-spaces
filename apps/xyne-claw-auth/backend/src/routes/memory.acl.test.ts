@@ -57,12 +57,13 @@ vi.mock("../middleware/agent-acl.js", () => ({
   isOrgAdmin: vi.fn(async () => false),
   getRequesterId: () => undefined,
 }));
-const { isTextOf, ensureText } = vi.hoisted(() => ({
+const { isTextOf, ensureText, sealHeld } = vi.hoisted(() => ({
+  sealHeld: vi.fn(async (_owner: unknown, texts: string[], _reason: string) => texts.map((_t, i) => `⟦ref:r_${String(i).padStart(24, "0")}⟧`)),
   isTextOf: vi.fn(async (_actor: unknown, _id: string, _target: unknown) => true),
   ensureText: vi.fn(async () => undefined),
 }));
-vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), isTextOf, ensureText }));
-vi.mock("../lib/users-jit.js", () => ({ resolveClawUserIdForSpacesIdentity: vi.fn(async () => undefined) }));
+vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), isTextOf, ensureText, sealHeld }));
+vi.mock("../lib/users-jit.js", () => ({ resolveClawUserIdForSpacesIdentity: vi.fn(async () => undefined), resolveCanonicalUserIdOrSelf: async (id: string) => id }));
 // Agent visibility is acl/policies/agent.ts's (its relation filters are beyond the testkit):
 // global agents are seen by the org, shares say who edits.
 vi.mock("../acl/policies/agent.js", () => {
@@ -115,13 +116,22 @@ vi.mock("../services/twinMemoryBank.js", () => ({
   twinObservationScopes: (id: string) => [[`user:${id}`]],
   VERBATIM_IMPORT_STRATEGY: "v",
 }));
-vi.mock("../db.js", async () => {
+vi.mock("../db.js", async (importOriginal) => {
+  const { guardSealedColumns } = await importOriginal<typeof import("../db.js")>();
   const { memoryDb } = await import("../acl/memory-db.testkit.js");
   const db = memoryDb(new Proxy({}, {
     get: (_t, model: string) => state.tables[model],
     set: (_t, model: string, rows) => { state.tables[model] = rows; return true; },
   }) as never);
-  return { prisma: db.client };
+  const candidates = db.client["userMemoryCandidate"] as Record<string, (args: unknown) => unknown>;
+  const checked = {
+    ...candidates,
+    create: (args: unknown) => {
+      guardSealedColumns("UserMemoryCandidate", "create", args);
+      return candidates["create"]!(args);
+    },
+  };
+  return { prisma: new Proxy(db.client, { get: (t, model) => (model === "userMemoryCandidate" ? checked : Reflect.get(t, model)) }) };
 });
 
 const { runAs } = await import("../acl/principal.js");
@@ -438,15 +448,18 @@ describe("internal routes for a running agent", () => {
       twinCase(mode, row);
       expect((await write()).body["data"]).toEqual({ waits: !direct });
       expect(state.tables["UserMemoryCandidate"]).toEqual(direct ? [] : [
-        expect.objectContaining({ userId: "user-a", text: "The user likes tea.", subsystem: "preferences", status: "pending", source: "run:sess-run", sourceRefs: [] }),
+        expect.objectContaining({ userId: "user-a", text: `⟦ref:r_${"0".repeat(24)}⟧`, subsystem: "preferences", status: "pending", source: "run:sess-run", sourceRefs: [] }),
       ]);
       expect(provider.retain).not.toHaveBeenCalled();
     });
 
-    it("waits once however often it is written", async () => {
+    it("waits as a marker sealed for the run's person, and isn't stored when it can't be sealed", async () => {
       twinCase("auto", {});
-      await write();
-      await write();
+      await write({ text: "  The user likes tea. " });
+      expect(sealHeld).toHaveBeenLastCalledWith({ orgId: ORG1, userId: "user-a", conversationId: "twin-memory" }, ["The user likes tea."], "held");
+      expect(JSON.stringify(state.tables["UserMemoryCandidate"])).not.toContain("tea");
+      sealHeld.mockRejectedValueOnce(new Error("down"));
+      expect((await write()).status).toBe(500);
       expect(state.tables["UserMemoryCandidate"]).toHaveLength(1);
     });
 
