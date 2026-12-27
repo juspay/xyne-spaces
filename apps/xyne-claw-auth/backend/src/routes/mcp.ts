@@ -876,8 +876,7 @@ async function loadEffectiveCredentialsWithSpacesFallback(
 
 /**
  * What a run's dispatched call carries: a sealed row by handle (listed in the run's token so
- * the data plane may open it), else the issued or opened credentials. Bitbucket connections
- * without their own baseUrl use this deployment's.
+ * the data plane may open it), else the ones claw-auth issued.
  */
 async function runDispatchCredentials(sessionId: string, serverType: string, effective: EffectiveCredentials): Promise<DispatchCredentials> {
   if (effective.sealed) await listRunCredential(sessionId, effective.sealed.scope);

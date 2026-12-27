@@ -651,9 +651,10 @@ describe("connectors through the data plane", () => {
     const actor = { orgId: "org-a", userId: "u1" };
     const credential = { org: "org-a", user: "u1", path: "creds/mcp/user/srv" };
     const claim = { org: "org-a", sub: "u1", path: "creds/mcp/user/srv" };
+    const box = { keyId: "k", epk: "e", sealed: "s", deviceSignature: "sig" };
 
-    expect(await plane.obtainConnectorCredential(actor, credential, { serverType: "asana", httpTemplate: undefined, box: undefined, required: [], check: undefined })).toBe("ct");
-    expect(await plane.startConnectorGrant(actor, credential, { serverType: "google", redirectUri: "https://claw/cb", state: "s" })).toEqual({ flow: "f", url: "https://provider.test" });
+    expect(await plane.obtainConnectorCredential(actor, credential, { serverType: "asana", httpTemplate: undefined, box, required: [], check: undefined })).toBe("ct");
+    expect(await plane.startConnectorGrant(actor, credential, { serverType: "google", redirectUri: "https://claw/cb", state: "s", deviceSignature: "proof" })).toEqual({ flow: "f", url: "https://provider.test" });
     expect(await plane.finishConnectorGrant(actor, credential, { serverType: "google", flow: "f", code: "c" })).toBe("ct");
     expect(await plane.closeMcpSessions({ scopedKeys: ["u1:slack"] })).toBe(2);
     // An agent's own run has no user row: its agent's org stands in.
@@ -662,8 +663,8 @@ describe("connectors through the data plane", () => {
     await expect(mcpExecutor().listTools("agent", dispatch, "org-a")).rejects.toThrow(/bad \/v1\/mcp\/issued reply/);
 
     expect(sent).toEqual([
-      { path: "/v1/mcp/credentials/obtain", token: "scope-u1-1-creds", body: { credential: claim, serverType: "asana", required: [] } },
-      { path: "/v1/mcp/grant/start", token: "scope-u1-1-creds", body: { credential: claim, serverType: "google", redirectUri: "https://claw/cb", state: "s" } },
+      { path: "/v1/mcp/credentials/obtain", token: "scope-u1-1-creds", body: { credential: claim, serverType: "asana", box, required: [] } },
+      { path: "/v1/mcp/grant/start", token: "scope-u1-1-creds", body: { credential: claim, serverType: "google", redirectUri: "https://claw/cb", state: "s", deviceSignature: "proof" } },
       { path: "/v1/mcp/grant/finish", token: "scope-u1-1-creds", body: { credential: claim, serverType: "google", flow: "f", code: "c" } },
       { path: "/v1/mcp/sessions/close", token: undefined, body: { scopedKeys: ["u1:slack"] } },
       { path: "/v1/mcp/issued", token: "scope-agent-0-creds", body: { dispatch: { tool: "send", action: "list" } } },

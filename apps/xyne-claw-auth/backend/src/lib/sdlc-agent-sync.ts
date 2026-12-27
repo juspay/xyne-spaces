@@ -1,5 +1,6 @@
 import { isTextMarker } from "xyne-claw-shared/text-refs";
-import { TEXT_AGENT, storeText } from "./data-plane.js";
+import { TEXT_AGENT, isPersonsText, storeText } from "./data-plane.js";
+import { createLogger } from "../logger.js";
 import type { AppPrismaClient } from "../db.js";
 import { SDLC_AGENT_PROMPT, SDLC_AGENT_SLUG, sdlcAgentToolProfile } from "xyne-claw-shared";
 import { spacesMcpToolNames } from "xyne-claw-shared/mcp/spaces-tool-names";
@@ -169,15 +170,21 @@ export async function syncSdlcAgent(
 
   const rows: SdlcAgentSyncRow[] = [];
   for (const agent of agents) {
-    const changes = diffSdlcAgent(agent, desired);
+    let changes = diffSdlcAgent(agent, desired);
     if (!options.apply || changes.length === 0) {
       rows.push({ orgId: agent.orgId, agentId: agent.id, changes, applied: false });
       continue;
     }
 
     if (changes.some((change) => change.field === "systemPrompt")) {
-      const put = await storeText({ orgId: agent.orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId: agent.orgId, agentId: agent.id }, { plain: desired.systemPrompt, reason: "sdlc-sync" }, { ifChanged: true });
-      if (put.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put, createdByUserId: options.requesterId ?? null });
+      const put = await storeText({ orgId: agent.orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId: agent.orgId, agentId: agent.id }, { plain: desired.systemPrompt, reason: "sdlc-sync" }, { ifChanged: true }).catch((err: unknown) => {
+        // A person edited this prompt: theirs stays, the rest is synced.
+        if (!isPersonsText(err)) throw err;
+        createLogger("sdlc-sync").info(`[sdlc-sync] agent ${agent.id}: its prompt was edited by a person, kept`);
+        changes = changes.filter((change) => change.field !== "systemPrompt");
+        return undefined;
+      });
+      if (put?.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put, createdByUserId: options.requesterId ?? null });
     }
 
     const { requireSdlcRepository: _retired, ...existingConfig } = record(agent.config);

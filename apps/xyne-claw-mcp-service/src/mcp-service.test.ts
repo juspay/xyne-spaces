@@ -295,8 +295,8 @@ describe("xyne-claw-mcp service", () => {
     const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
     const d = MCP_SERVICE_PATHS.dispatch;
     const base = dispatchBody("u10:echo", "d", { text: "hello" });
-    // Issued credentials win over stored ones; defaults fill only empty fields.
-    const body = JSON.stringify({ ...base, connector: { serverType: "echo", credentials: { opened: { token: "stored" }, inline: { token: "issued" }, defaults: { token: "fallback" } } } });
+    // Issued credentials win over stored ones.
+    const body = JSON.stringify({ ...base, connector: { serverType: "echo", credentials: { opened: { token: "stored" }, inline: { token: "issued" } } } });
     const { status, json } = await rawPostJson(d, body, signedBy(dp, ENC_PRIVATE_PEM, d, body));
     expect(status).toBe(200);
     const result = json["result"] as { content: string };

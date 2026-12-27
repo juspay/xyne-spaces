@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState, type ReactElement } from 'react';
+import { memo, useCallback, useEffect, type ReactElement } from 'react';
 import {
   AppState,
   Pressable,
@@ -15,12 +15,7 @@ import { Button } from '@/src/components/ui/button';
 import { DASHBOARD_ORIGIN } from '@/src/config';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useMcpCatalog } from '@/src/hooks/useMcpCatalog';
-import { useMcpCredentialFields } from '@/src/hooks/useMcpCredentialFields';
-import {
-  createMcpConnection,
-  mcpRequiresCredentials,
-  startMcpOAuth,
-} from '@/src/services/claw/clawMcpService';
+import { workspaceDashboardPath } from '@/src/utils/activeWorkspace';
 import type { FlowComponentLike } from '@/src/utils/flowJsonMarkdown';
 import {
   createMcpSuggestViewModel,
@@ -28,17 +23,14 @@ import {
   type McpSuggestConnector,
   type McpSuggestViewModel,
 } from '@/src/utils/flowMcpSuggestUtils';
+import { showMessageToast } from '@/src/utils/toast';
 
 import { FlowCardBody } from './flow-card';
-
-WebBrowser.maybeCompleteAuthSession();
 
 type FlowMcpSuggestMessageProps = {
   component: FlowComponentLike;
   containerStyle?: StyleProp<ViewStyle>;
 };
-
-const OAUTH_RETURN_TO = `${DASHBOARD_ORIGIN}/`;
 
 const ConnectorLogo = ({
   name,
@@ -70,23 +62,17 @@ const ConnectorLogo = ({
 const ConnectorRow = ({
   connector,
   isConnected,
-  isBusy,
-  hasError,
   canConnect,
   borderColor,
   muted,
-  onConnect,
-  onOpenDetail,
+  onOpen,
 }: {
   connector: McpSuggestConnector;
   isConnected: boolean;
-  isBusy: boolean;
-  hasError: boolean;
   canConnect: boolean;
   borderColor: string;
   muted: string;
-  onConnect: () => void;
-  onOpenDetail: () => void;
+  onOpen: () => void;
 }): ReactElement => (
   <View
     style={{
@@ -100,7 +86,7 @@ const ConnectorRow = ({
     <Pressable
       accessibilityRole='button'
       accessibilityLabel={`Open ${connector.name}`}
-      onPress={onOpenDetail}
+      onPress={onOpen}
       style={{ flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 8, minWidth: 0 }}
     >
       <ConnectorLogo name={connector.name} borderColor={borderColor} muted={muted} />
@@ -113,9 +99,6 @@ const ConnectorRow = ({
             {connector.description}
           </Text>
         ) : null}
-        {hasError ? (
-          <Text className='text-xs leading-5 text-destructive'>Could not connect. Try again.</Text>
-        ) : null}
       </View>
     </Pressable>
 
@@ -125,12 +108,11 @@ const ConnectorRow = ({
       </Text>
     ) : (
       <Button
-        label={isBusy ? 'Connecting…' : 'Connect'}
+        label='Connect'
         variant='secondary'
         size='xs'
-        loading={isBusy}
-        disabled={!canConnect || isBusy}
-        onPress={onConnect}
+        disabled={!canConnect}
+        onPress={onOpen}
         accessibilityLabel={`Connect ${connector.name}`}
       />
     )}
@@ -167,15 +149,6 @@ const BrowseFooter = ({
   </View>
 );
 
-const urlHasConnectedFlag = (url: string): boolean => {
-  try {
-    const params = new URL(url).searchParams;
-    return [...params.keys()].some(key => key.endsWith('_connected') && params.get(key) === 'true');
-  } catch {
-    return false;
-  }
-};
-
 const FlowMcpSuggestMessageComponent = ({
   component,
   containerStyle,
@@ -185,10 +158,6 @@ const FlowMcpSuggestMessageComponent = ({
   const { user } = useAuth();
   const userId = user?.user_id;
   const { connectedServerIds, refetch, serverFor } = useMcpCatalog();
-  const { ensureFieldsFor } = useMcpCredentialFields();
-
-  const [busyType, setBusyType] = useState<string | null>(null);
-  const [errorType, setErrorType] = useState<string | null>(null);
 
   const viewModel = createMcpSuggestViewModel(component);
 
@@ -202,48 +171,12 @@ const FlowMcpSuggestMessageComponent = ({
   const openLibraryUrl = useCallback(
     (path: string): void => {
       // iOS shows it inside the app, which never leaves the foreground: refetch once it closes.
-      void WebBrowser.openBrowserAsync(`${DASHBOARD_ORIGIN}${path}`)
+      const route = workspaceDashboardPath(path, '/claw/v3/mcp');
+      void WebBrowser.openBrowserAsync(`${DASHBOARD_ORIGIN}${route}`)
         .then(() => refetch())
-        .catch(() => {});
+        .catch(() => showMessageToast('Could not open Xyne Spaces', 'error'));
     },
     [refetch],
-  );
-
-  const handleConnect = useCallback(
-    async (serverType: string): Promise<void> => {
-      const server = serverFor(serverType);
-      if (!server || !userId) return;
-      setErrorType(null);
-
-      if (mcpRequiresCredentials(server, await ensureFieldsFor(server))) {
-        // Typed on the dashboard, which encrypts them; coming back refetches.
-        openLibraryUrl(`/ai/library/mcp/${encodeURIComponent(server.type)}`);
-        return;
-      }
-
-      setBusyType(serverType);
-      try {
-        if (server.oauth || server.type === 'google' || server.type === 'microsoft') {
-          const authUrl = await startMcpOAuth(userId, server.type, OAUTH_RETURN_TO);
-          const result = await WebBrowser.openAuthSessionAsync(authUrl, OAUTH_RETURN_TO);
-          if (result.type === 'success' && urlHasConnectedFlag(result.url)) {
-            refetch();
-          } else if (result.type === 'success' || result.type === 'dismiss') {
-            // Browser closed after consent; catalog may already be updated.
-            refetch();
-          }
-          return;
-        } else {
-          await createMcpConnection(userId, server.id);
-          refetch();
-        }
-      } catch {
-        setErrorType(serverType);
-      } finally {
-        setBusyType(null);
-      }
-    },
-    [ensureFieldsFor, openLibraryUrl, refetch, serverFor, userId],
   );
 
   if (!viewModel) return null;
@@ -289,13 +222,10 @@ const FlowMcpSuggestMessageComponent = ({
                   key={connector.serverType}
                   connector={connector}
                   isConnected={isConnected}
-                  isBusy={busyType === connector.serverType}
-                  hasError={errorType === connector.serverType}
                   canConnect={Boolean(server && userId)}
                   borderColor={borderColor}
                   muted={muted}
-                  onConnect={() => void handleConnect(connector.serverType)}
-                  onOpenDetail={() =>
+                  onOpen={() =>
                     openLibraryUrl(`/ai/library/mcp/${encodeURIComponent(connector.serverType)}`)
                   }
                 />

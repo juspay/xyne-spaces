@@ -46,11 +46,12 @@ describe("connector credentials", () => {
     expect(connectorBox({ box })).toEqual(box);
   });
 
-  it("needs a box when a field is required, and checks nothing when none is", async () => {
+  it("needs a signed box also when there is nothing to type, and checks nothing then", async () => {
     await expect(save({ box: undefined })).rejects.toMatchObject({ status: 400 });
-    expect(plane.obtain).not.toHaveBeenCalled();
     definitions.resolve.mockResolvedValue({ credentialFields: [], healthCheck: { name: "x", params: {} } });
-    await save({ box: undefined });
+    await expect(save({ box: undefined })).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Xyne Spaces in your browser/) });
+    expect(plane.obtain).not.toHaveBeenCalled();
+    await save();
     expect(plane.obtain.mock.calls[0]![2]).toMatchObject({ required: [], check: undefined });
   });
 

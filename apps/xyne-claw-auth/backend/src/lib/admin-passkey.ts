@@ -3,7 +3,8 @@
  * target, every time. A stolen admin session or token can't do them on its own, and neither
  * can a script in the admin's browser: the device key signs silently, a passkey doesn't.
  *
- * The browser asks for a challenge (POST /devices/challenge { purpose: "admin", action, target }),
+ * The browser asks for a challenge (POST /devices/challenge { purpose: "admin", action, target }; for
+ * a connector's address, purpose "org-address", which names the org too),
  * the admin approves it with their passkey, and sends the result in the `x-claw-admin-passkey`
  * header: base64url JSON { challenge, assertion }. The data plane checks it (devices.rs
  * admin-confirm) and uses the challenge once; claw-auth only relays it.

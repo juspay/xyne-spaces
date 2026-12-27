@@ -79,6 +79,8 @@ function validateConnectorConfig(input: {
   return null;
 }
 
+const NOT_APPROVABLE = "The connector's URL must start with a fixed https host, and its URL and headers must be plain ASCII text";
+
 type ServerWithCustom = Prisma.McpServerGetPayload<{ include: { custom: true } }>;
 
 /**
@@ -180,6 +182,8 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
     httpConfigTemplate,
   });
   if (validationError) throw badRequest(validationError);
+  // What an admin could never approve isn't saved.
+  if (!(await connectorApprovalTarget(serverType, httpConfigTemplate))) throw badRequest(NOT_APPROVABLE);
 
   const registry = {
     name: name.trim(),
@@ -306,9 +310,9 @@ router.post("/publish-requests/:id/approve", guard({ who: ["user"], params: { id
   if (typeof reviewedAt === "string" && new Date(reviewedAt).getTime() !== server.custom.updatedAt.getTime()) {
     throw conflict("The connector changed since you opened it; review it again");
   }
-  // The admin's passkey approves where it goes; the data plane keeps that address.
-  const target = connectorApprovalTarget(server.type, String(httpTemplate["url"] ?? ""));
-  if (!target) throw badRequest("The connector's URL must start with a fixed https host");
+  // The admin's passkey approves its URL and header templates; the data plane keeps their hash.
+  const target = await connectorApprovalTarget(server.type, httpTemplate);
+  if (!target) throw badRequest(NOT_APPROVABLE);
   await requireAdminPasskey(req, "mcp-connector-approve", target);
   const { count } = await prisma.customConnector.updateMany({
     where: { mcpServerId: server.id, status: "pending", updatedAt: server.custom.updatedAt },

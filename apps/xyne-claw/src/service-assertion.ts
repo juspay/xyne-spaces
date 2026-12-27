@@ -8,7 +8,8 @@
  * run-scoped calls it comes from the run's session token, which claw-auth issued.
  *
  * Header `x-service-assertion: <JWT>`, typ "xyne-service+jwt", ES256, kid.
- * Claims { iss <service>, aud <service>, htm, htu (path, no query), iat, exp ≤ 60 s, jti }.
+ * Claims { iss <service>, aud <service>, htm, htu (path, no query), iat, exp ≤ 60 s, jti, bh (optional:
+ * the request body's hash, which binds it) }.
  *
  * The private key stays in this process: tools and sandboxes get a signing
  * function (serviceAuthHeaders), never the key.
@@ -72,10 +73,13 @@ function signJwt(typ: string, payload: Record<string, unknown>): string {
   return `${input}.${b64url(sign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" }))}`;
 }
 
-/** One-shot assertion from the runtime to `aud` for `method path`. Throws when no key is configured. */
-export function signServiceAssertion(aud: Audience, method: string, path: string): string {
+/**
+ * One-shot assertion from the runtime to `aud` for `method path`, and for one body when given its
+ * hash (as `aud` reads `bh`). Throws when no key is configured.
+ */
+export function signServiceAssertion(aud: Audience, method: string, path: string, bodyHash?: string): string {
   const now = Math.floor(Date.now() / 1000);
-  return signJwt(SERVICE_ASSERTION_TYP, { iss: SELF, aud, iat: now, exp: now + LIFETIME_SECONDS, jti: randomUUID(), htm: method.toUpperCase(), htu: path.split("?")[0] });
+  return signJwt(SERVICE_ASSERTION_TYP, { iss: SELF, aud, iat: now, exp: now + LIFETIME_SECONDS, jti: randomUUID(), htm: method.toUpperCase(), htu: path.split("?")[0], ...(bodyHash ? { bh: bodyHash } : {}) });
 }
 
 /**
@@ -96,10 +100,10 @@ export const signSandboxCall: SandboxCallSigner = ({ sandboxId, namespace, port 
  * Pass a run's session token as `sessionToken` for run-scoped calls; claw-auth
  * takes the user from it, never from x-user-id.
  */
-export function serviceAuthHeaders(method: string, url: string, opts: { aud?: Audience; sessionToken?: string } = {}): Record<string, string> {
+export function serviceAuthHeaders(method: string, url: string, opts: { aud?: Audience; sessionToken?: string; bodyHash?: string } = {}): Record<string, string> {
   const path = /^https?:\/\//i.test(url) ? new URL(url).pathname : (url.split("?")[0] ?? url);
   return {
-    [SERVICE_ASSERTION_HEADER]: signServiceAssertion(opts.aud ?? "xyne-claw-auth", method, path),
+    [SERVICE_ASSERTION_HEADER]: signServiceAssertion(opts.aud ?? "xyne-claw-auth", method, path, opts.bodyHash),
     ...(opts.sessionToken ? { "x-session-token": opts.sessionToken } : {}),
   };
 }
