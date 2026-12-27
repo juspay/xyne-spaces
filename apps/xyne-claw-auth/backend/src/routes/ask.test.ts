@@ -103,6 +103,17 @@ describe("POST /ask", () => {
     });
   });
 
+  it("sends the start of a long description, whole characters only", async () => {
+    const t = { name: "list", description: `  ${"a".repeat(199)}😀😀`, riskLevel: "read" };
+    catalog.mockResolvedValue({ subagents: [{ name: "s", description: "b".repeat(5000), tools: [] }], integrations: [{ slug: "g", label: "G", readTools: [t], writeTools: [t] }], customGroups: [] });
+    await call(person("org-1"), "POST", "/", body({ task: "suggest-tools" }));
+    const cut = { ...t, description: `${"a".repeat(199)}😀` };
+    expect((plane.ask.mock.calls[0]![1] as Row)["context"]).toEqual({
+      subagents: [{ name: "s", description: "b".repeat(200) }],
+      integrations: [{ slug: "g", label: "G", readTools: [cut], writeTools: [cut] }],
+    });
+  });
+
   it("says in words what the data plane refused, with its reason as the code", async () => {
     plane.ask.mockRejectedValue(new DataPlaneError(429, "data plane /v1/ask 429: ask-busy", "ask-busy"));
     expect(await call(person("org-1"), "POST", "/", body())).toEqual({ status: 429, body: { error: "Your earlier request is still running. Try again when it is done.", code: "ask-busy" } });

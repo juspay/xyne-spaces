@@ -51,12 +51,17 @@ function relayError(op: string, err: unknown): never {
   throw new HttpError(err.status, SAID[err.reason ?? ""] ?? (err.status < 500 ? REFUSED : NO_ANSWER), err.reason);
 }
 
+/** Over the 120 characters the data plane shows the model (plane/asks.rs tools_message), so a big catalog stays under its limit. */
+const MAX_DESCRIPTION_CHARS = 200;
+// By code point: half a surrogate pair isn't valid JSON there.
+const short = (description: string): string => [...description.trim()].slice(0, MAX_DESCRIPTION_CHARS).join("");
+
 /** The org's tools as the model picks from them, without the fields it doesn't need. */
 async function toolCatalog(orgId: string): Promise<Record<string, unknown>> {
   const { subagents, integrations } = await buildAvailableToolsCatalog(orgId);
-  const tool = (t: { name: string; description: string; riskLevel: string }) => ({ name: t.name, description: t.description, riskLevel: t.riskLevel });
+  const tool = (t: { name: string; description: string; riskLevel: string }) => ({ name: t.name, description: short(t.description), riskLevel: t.riskLevel });
   return {
-    subagents: subagents.map((s) => ({ name: s.name, description: s.description })),
+    subagents: subagents.map((s) => ({ name: s.name, description: short(s.description) })),
     integrations: integrations.map((i) => ({ slug: i.slug, label: i.label, readTools: i.readTools.map(tool), writeTools: i.writeTools.map(tool) })),
   };
 }
