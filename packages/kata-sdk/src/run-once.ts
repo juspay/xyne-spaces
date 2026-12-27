@@ -1,4 +1,4 @@
-import { AnswerTooLargeError } from "./answers.js";
+import { AnswerTooLargeError, MAX_FILE_BYTES } from "./answers.js";
 import { durationMs, LIFETIME_SLACK_MS, type KataClient } from "./client.js";
 import type { Session } from "./session.js";
 
@@ -17,7 +17,7 @@ export interface RunOnceOptions {
   timeoutMs?: number;
   /** Directory the command starts in. Default: the sandbox user's $HOME. */
   workDir?: string;
-  /** Files new or modified under this directory during the run are returned. Unset: none. */
+  /** Files new or modified under this directory during the run are returned; none when they are too many to list. Unset: none. */
   outputDir?: string;
   /** Output files larger than this are listed in `skippedOutputFiles` instead. Default 25 MiB, at most 100 MiB. */
   maxOutputFileBytes?: number;
@@ -109,7 +109,7 @@ export async function runOnce(client: KataClient, options: RunOnceOptions): Prom
   if (options.command.trim().length === 0) throw new Error("command must be a non-empty string.");
   const timeoutMs = durationMs("timeoutMs", options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const readyTimeoutMs = durationMs("readyTimeoutMs", options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
-  const maxFile = options.maxOutputFileBytes ?? DEFAULT_MAX_OUTPUT_FILE_BYTES;
+  const maxFile = Math.min(options.maxOutputFileBytes ?? DEFAULT_MAX_OUTPUT_FILE_BYTES, MAX_FILE_BYTES);
   const maxTotal = options.maxOutputTotalBytes ?? DEFAULT_MAX_OUTPUT_TOTAL_BYTES;
   if (!(maxFile >= 0) || !(maxTotal >= 0)) throw new Error("The limits on output files must be numbers of bytes.");
 
@@ -127,9 +127,14 @@ export async function runOnce(client: KataClient, options: RunOnceOptions): Prom
       await session.files.write(file.path, file.content);
     }
 
-    const before = options.outputDir
-      ? new Map((await listFiles(session, options.outputDir)).map((f) => [f.path, f.mtime]))
-      : undefined;
+    // Undefined when there are too many, or it takes too long: the command's own result isn't lost for it.
+    const list = (dir: string) =>
+      listFiles(session, dir).catch((err: unknown) => {
+        if (err instanceof AnswerTooLargeError || (err as { name?: string }).name === "TimeoutError") return undefined;
+        throw err;
+      });
+    const there = options.outputDir ? await list(options.outputDir) : undefined;
+    const before = there && new Map(there.map((f) => [f.path, f.mtime]));
 
     const secs = Math.max(1, Math.ceil(timeoutMs / 1000));
     const cd = options.workDir ? `cd ${shellQuote(options.workDir)}` : `cd "$HOME" 2>/dev/null || cd /workspace`;
@@ -162,7 +167,7 @@ export async function runOnce(client: KataClient, options: RunOnceOptions): Prom
     if (options.outputDir && before) {
       const collectUntil = Date.now() + COLLECT_TIMEOUT_MS;
       let total = 0;
-      for (const f of await listFiles(session, options.outputDir)) {
+      for (const f of (await list(options.outputDir)) ?? []) {
         const prev = before.get(f.path);
         if (prev !== undefined && !(f.mtime > prev)) continue;
         if (f.size <= 0) continue;

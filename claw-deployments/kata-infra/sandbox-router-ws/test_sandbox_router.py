@@ -82,6 +82,12 @@ def test_a_signed_call_reaches_its_sandbox_with_the_token(sent):
     assert sent[0].headers["x-sandbox-token"] == signed["X-Sandbox-Token"]
 
 
+def test_a_call_goes_to_its_sandbox_whatever_host_it_names(sent):
+    for host in ("elsewhere.test", "elsewhere.test:99", "elsewhere.test/a?b", "a b"):
+        assert http.get("/list/a%2Fb%3Fc?path=%2Fx&y", headers={**headers(), "host": host}).status_code == 200
+        assert str(sent[-1].url) == "http://box-1.sandboxes.svc.cluster.local:8888/list/a%2Fb%3Fc?path=%2Fx&y"
+
+
 def test_a_token_may_name_the_request(sent):
     named = dict(htm="POST", htu="/list/a%2Fb")
     assert http.post("/list/a%2Fb", headers=headers(**named)).status_code == 200
@@ -295,6 +301,13 @@ def test_a_sealed_call_runs_once_and_its_result_is_sealed(monkeypatch):
     assert "x-sandbox-token" in seen[0].headers
     assert http.post("/sealed/tool", headers=headers(), json={"call": call}).status_code == 403
     assert len(seen) == 1
+
+
+def test_half_a_character_in_a_result_is_replaced(monkeypatch):
+    workspace(monkeypatch, unread(200, b'{"stdout": "cut \\ud83d", "stderr": "whole \\ud83d\\ude00 C:\\\\ud", "exitCode": 0}'))
+    call = sealed_call()
+    r = http.post("/sealed/tool", headers=headers(), json={"call": call})
+    assert opened(call, r) == {"result": {"stdout": "cut ?", "stderr": "whole \U0001f600 C:\\ud", "exitCode": 0}}
 
 
 @pytest.mark.parametrize("call", [

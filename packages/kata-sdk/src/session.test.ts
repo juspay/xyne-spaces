@@ -401,6 +401,15 @@ it("reads a file up to the limit asked for, and 100 MiB at most", async () => {
   expect((failed as Error).message).toMatch(/^The file is over 100 MiB\./);
 });
 
+it("a file the sandbox itself finds too large fails as one", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ message: "/f is 104857601 bytes, over the 104857600 byte limit." }, { status: 413 }));
+  const failed = await session().files.read("/f").catch((err: unknown) => err);
+  expect(failed).toBeInstanceOf(AnswerTooLargeError);
+  expect((failed as Error).message).toMatch(/^The file is over 100 MiB\./);
+  vi.stubGlobal("fetch", async () => Response.json({ message: "That is not a file: /my folder" }, { status: 500 }));
+  await expect(session().files.read("/my folder")).rejects.toThrow("That is not a file: …");
+});
+
 it.each([{ length: 5 }, 5, ["AAAA"], null, undefined])("takes a file's content as text only (%j)", async (content) => {
   vi.stubGlobal("fetch", async () => Response.json({ content }));
   await expect(session().files.read("/f")).rejects.toThrow("invalid file");

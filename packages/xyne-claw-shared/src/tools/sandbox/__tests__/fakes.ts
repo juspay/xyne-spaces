@@ -237,7 +237,7 @@ export async function startFakeRouter(): Promise<FakeRouter> {
       }
       const stdout = router.stdoutFor?.(command);
       if (stdout !== undefined) return send({ stdout, stderr: "", exit_code: 0 });
-      if (command.includes("test -d") && command.includes("echo present")) return send({ stdout: "present\n", stderr: "", exit_code: 0 });
+      if (command.includes("rev-parse") && command.includes("echo present")) return send({ stdout: "present\n", stderr: "", exit_code: 0 });
       if (command.includes("echo current || echo stale")) return send({ stdout: "stale\n", stderr: "", exit_code: 0 });
       return send({ stdout: "", stderr: "", exit_code: 0 });
     }

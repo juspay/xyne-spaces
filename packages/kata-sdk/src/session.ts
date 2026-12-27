@@ -203,7 +203,9 @@ export class Session {
         await response.body?.cancel();
         throw new NoRouteError();
       }
-      throw new Error(await errorMessage(response));
+      const failed = new Error(await errorMessage(response));
+      // too large, which a read of a file looks for
+      throw response.status === 413 ? Object.assign(failed, { status: 413 }) : failed;
     }
 
     return limited(response, maxBytes, ended);

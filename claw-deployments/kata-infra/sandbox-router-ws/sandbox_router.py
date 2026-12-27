@@ -299,9 +299,9 @@ async def proxy_request(request: Request, full_path: str):
     except Refused as e:
         raise HTTPException(status_code=e.status, detail=e.detail)
 
-    target_url = str(
-        request.url.replace(scheme="http", hostname=f"{sandbox_id}.{namespace}.svc.cluster.local", port=port)
-    )
+    # The path and query as they came; nothing of the caller's Host header.
+    path, query = request.scope["raw_path"].decode().split("?")[0], request.scope["query_string"].decode("latin-1")
+    target_url = f"http://{sandbox_id}.{namespace}.svc.cluster.local:{port}{path}" + (f"?{query}" if query else "")
     headers = {key: value for (key, value) in request.headers.items() if key.lower() != 'host'}
     # A loopback Host: the Playwright MCP server takes no other from an address it
     # doesn't know, and the workspace server doesn't care.

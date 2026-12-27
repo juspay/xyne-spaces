@@ -44,7 +44,7 @@ helm-charts/charts/
 ├── xyne-vespa-embedder/       GPU text-embeddings-inference server
 ├── xyne-tei-batch-proxy/      batching proxy in front of the embedder
 ├── xyne-redis/                single-node Redis (StatefulSet)
-├── xyne-sandbox-router/       HTTP/WebSocket router in front of Kata sandboxes
+├── xyne-sandbox-router/       HTTP router in front of Kata sandboxes
 ├── xyne-egress-proxy/         allowlist-only Squid, the sandboxes' only way out
 └── xyne-spaces/               umbrella: installs the above together
 ```
@@ -61,7 +61,7 @@ installer):
 | Database roles and databases | the five databases and the replication role; the schema itself is migrated by the charts (see [Database schema and seeds](#4-database-schema-and-seeds)) |
 | Vespa application package | `xyne-vespa` runs the nodes; the schemas are deployed by the `vespa-core/vespa` chart, or `vespa deploy` |
 | LiveKit | the transcription agent and the backend dial out to a LiveKit server you run |
-| Kata runtime, sandbox controller, SandboxTemplate | the sandbox router and the egress proxy only make sense next to that stack |
+| Kata runtime, sandbox controller, SandboxTemplate | the sandbox router and the egress proxy only make sense next to that stack; set `env.SANDBOX_NAMESPACES` of `xyne-sandbox-router` to the namespaces its sandboxes run in, the router doesn't start without it |
 | Ingress controller, Istio, cert-manager | the charts render Ingress or Istio objects; the controllers are yours |
 
 ## Install on an existing cluster

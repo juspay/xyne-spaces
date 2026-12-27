@@ -153,6 +153,16 @@ MAX_ANSWERS_READ = 2
 _reading = weakref.WeakValueDictionary()
 
 
+def _well_formed(answer: bytes) -> bytes:
+    """The answer without half a character: an older workspace server cuts a long output anywhere, and the data plane takes no such JSON."""
+    if b"\\ud" not in answer:
+        return answer
+    try:
+        return json.dumps(json.loads(answer), ensure_ascii=False, separators=(",", ":")).encode(errors="replace")
+    except (ValueError, RecursionError):
+        return answer
+
+
 async def run_tool(client: httpx.AsyncClient, url: str, headers: dict, call: Call):
     """The workspace server's JSON answer to one tool call, or { error }, whole within its time. Connection failures are the caller's."""
     try:
@@ -176,7 +186,7 @@ async def _run_tool(client: httpx.AsyncClient, url: str, headers: dict, call: Ca
                 body += chunk
                 if len(body) > MAX_ANSWER_BYTES:
                     return {"error": "output-too-large"}
-        return bytes(body)
+        return _well_formed(bytes(body))
 
 
 def _seal_record(call: Call, index: int, last: bool, plain: bytes) -> bytes:

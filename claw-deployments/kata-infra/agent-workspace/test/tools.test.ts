@@ -74,6 +74,14 @@ test("a command that can't be started leaves no job", () => {
   assert.equal(mine.size, 0);
 });
 
+test("the output kept of ended jobs is limited together, the newest first", async () => {
+  const mine: typeof jobs = new Map();
+  for (const id of ["a", "b", "c"]) mine.set(id, { done: true, stdout: "x".repeat(20_000_000), stderr: "x".repeat(20_000_000), exitCode: 0, truncated: false });
+  const last = startJob("echo hi", mine);
+  while (!mine.get(last)!.done) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual([...mine.keys()], ["b", "c", last]);
+});
+
 test("only so many jobs run at once", async () => {
   const mine: typeof jobs = new Map();
   for (let i = 0; i < 100; i++) mine.set(String(i), { done: false, stdout: "", stderr: "", exitCode: null, truncated: false });
@@ -164,6 +172,15 @@ test("a job that drops the start of a long output drops no half of a secret", as
   writeFileSync(at("long"), `${key}\n`.repeat(17_000));
   const job = await jobDone("cat long; echo end");
   assert.ok(job["truncated"] === true && (job["stdout"] as string).endsWith("end\n") && !(job["stdout"] as string).includes("k9k9"));
+});
+
+test("an output cut inside a character is still text", async () => {
+  const [pair, shown] = ["\u{1F600}", "\uFFFD"];
+  writeFileSync(at("faces"), `a${pair.repeat(600_000)}`);
+  const first = (await runTool("run", { command: "cat faces" }))!["stdout"] as string;
+  assert.ok(first.isWellFormed() && first.endsWith(`${pair}${shown}`) && first.length === 1_000_000);
+  const last = (await jobDone("cat faces; echo"))["stdout"] as string;
+  assert.ok(last.isWellFormed() && last.startsWith(`${shown}${pair}`) && last.length === 1_000_000);
 });
 
 test("lines of a large text are read, and not all of it", async () => {
