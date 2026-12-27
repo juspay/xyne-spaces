@@ -1004,11 +1004,15 @@ router.post(
 );
 
 // ── POST /:id/resume — resume a paused job (re-bind to BullMQ) ────────────
+// By the owner in person: a running agent can pause a job, not start it again.
 
 router.post(
   "/:id/resume",
   guard({ who: ["user", "run"], params: { id: job.own } }),
   asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+    if (principalOf(req)?.kind === "run") {
+      throw new HttpError(403, "Only the job's owner can resume it, in the agent's schedules in Spaces");
+    }
     const row = await prisma.scheduledJob.findUnique({
       where: { id: req.params.id },
     });

@@ -343,6 +343,13 @@ describe("POST /scheduled-jobs from a run", () => {
     expect(state.enqueued).toEqual([]);
   });
 
+  it("a run doesn't resume a paused job", async () => {
+    jobs()[0]!["status"] = "paused";
+    expect((await call(runOf("sess-ask", "ws-1"), "POST", "/job-a/resume")).status).toBe(403);
+    expect(jobs()[0]!["status"]).toBe("paused");
+    expect((await call(A, "POST", "/job-a/resume")).status).toBe(200);
+  });
+
   it("schedules nothing when the card can't be posted", async () => {
     state.cardFails = true;
     expect((await call(runOf("sess-ask", "ws-1"), "POST", "/", asked())).status).toBe(502);
