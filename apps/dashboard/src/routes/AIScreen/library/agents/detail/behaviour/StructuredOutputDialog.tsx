@@ -115,6 +115,7 @@ export function StructuredOutputDialog({
         <span className={LABEL}>Format</span>
         <Select
           value={draft.outputType}
+          disabled={saving}
           onValueChange={next => {
             const outputType = next === 'markdown' ? 'markdown' : 'json';
             setTemplates(kept => ({ ...kept, [draft.outputType]: draft.outputTemplate }));
@@ -152,6 +153,7 @@ export function StructuredOutputDialog({
           <textarea
             id='behaviour-output-schema'
             value={draft.outputSchema}
+            readOnly={saving}
             onChange={e => patch({ outputSchema: e.target.value })}
             spellCheck={false}
             placeholder={'{\n  "type": "object",\n  "properties": {}\n}'}
@@ -170,7 +172,7 @@ export function StructuredOutputDialog({
         <ClawSealedText value={draft.outputTemplate} />
         <textarea
           id='behaviour-output-template'
-          {...textInput(draft.outputTemplate)}
+          {...textInput(draft.outputTemplate, saving)}
           onChange={e => patch({ outputTemplate: e.target.value })}
           placeholder='Optional outline the answer should follow'
           data-track-category='Claw Agents'
@@ -187,6 +189,7 @@ export function StructuredOutputDialog({
         <input
           id='behaviour-output-require-tools'
           value={draft.outputRequireTools}
+          readOnly={saving}
           onChange={e => patch({ outputRequireTools: e.target.value })}
           placeholder='search, read-file'
           data-track-category='Claw Agents'

@@ -52,7 +52,8 @@ export function PrivacyTab({ agent, userId, canEdit, onAgentChange }: Props) {
     if (saving) return;
     const stored = readPrivacy(agent.config);
     setMode(stored.mode);
-    setWhitelist(stored.whitelist);
+    // "Everyone" is stored without a list: the one here stays, for a change back to it.
+    if (stored.mode === "whitelist") setWhitelist(stored.whitelist);
   }, [agent.config, saving]);
 
   // Debounced directory search (min 2 chars).

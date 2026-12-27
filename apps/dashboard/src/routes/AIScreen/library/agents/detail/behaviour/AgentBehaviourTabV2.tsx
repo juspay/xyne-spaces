@@ -82,9 +82,13 @@ export function AgentBehaviourTabV2({
   const agentBuilding = readAgentBuilding(agent.config, agent.delegationTier);
 
   const [reminders, setReminders] = useState(behaviour.reminders);
-  // The settings the boxes were filled from: someone else's reminders are never saved over.
+  // The settings the boxes were filled from: someone else's reminders are never saved over, and show while nothing is typed.
   const [filledFrom, setFilledFrom] = useState(agent.config);
-  const remindersDirty = remindersChanged(agent.config, reminders);
+  const remindersDirty = remindersChanged(filledFrom, reminders);
+  if (!remindersDirty && filledFrom !== agent.config) {
+    setFilledFrom(agent.config);
+    if (remindersChanged(filledFrom, behaviour.reminders)) setReminders(behaviour.reminders);
+  }
 
   const persist = async (config: Record<string, unknown>, message: string): Promise<boolean> => {
     if (saving) return false;
@@ -168,7 +172,7 @@ export function AgentBehaviourTabV2({
                 <ClawSealedText value={reminder.content} />
                 <textarea
                   id={i === 0 ? 'behaviour-reminders' : undefined}
-                  {...textInput(reminder.content, !editable)}
+                  {...textInput(reminder.content, !editable || busy)}
                   onChange={e =>
                     setReminders(list =>
                       list.map(r => (r.id === reminder.id ? { ...r, content: e.target.value } : r)),

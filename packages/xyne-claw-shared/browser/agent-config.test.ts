@@ -229,6 +229,27 @@ describe("saveAgent", () => {
     expect(config).toMatchObject({ revision: "r2", planTracking: false, promptInjections: [{ id: expect.any(String), content: "Be brief." }] });
   });
 
+  it("goes on from the reply of the built-in agent, which keeps model settings only", async () => {
+    rememberConfigs({ id: "agent-1", slug: "brain-builder", config: stored });
+    const config = { revision: "r2", modelSettings: { maxTokens: 16384 } };
+    const reply = { name: "Brain", config };
+    expect(await saveAgent("brain-builder", { config: next }, undefined, { ...io, sealPrompt: vi.fn(), read, put: async () => reply })).toBe(reply);
+  });
+
+  it("goes on from the reply when a text this browser couldn't open came back opened, but not when it is another one", async () => {
+    const page = { ...stored, planTracking: false };
+    const reply = async (planModePrompt: string, revision: string) => {
+      io.open.mockResolvedValueOnce(new Map());
+      return saveAgent<{ config: Record<string, unknown> }, { config: Record<string, unknown> }>("helper", { config: page }, undefined, { ...io, sealPrompt: vi.fn(), read, put: async (body) => {
+        const config: Record<string, unknown> = { ...(body as { config: Record<string, unknown> }).config, planModePrompt, revision };
+        rememberConfigs({ id: "agent-1", slug: "helper", config });
+        return { config: opened(config) };
+      } });
+    };
+    expect((await reply(m("a"), "s2")).config).toMatchObject({ revision: "s2", planModePrompt: "Plan first." });
+    expect((await reply(m("e"), "s3")).config).toEqual(page);
+  });
+
   it("throws when some texts weren't saved, and saves again from the same page", async () => {
     const page = { ...opened(stored), planTracking: false, verifyResponseCriteria: "Cite." };
     const half = { ...stored, planTracking: false, verifyResponseCriteria: "", revision: "h2" };

@@ -37,8 +37,8 @@ export function withReminders(config: Record<string, unknown> | null | undefined
   return next.length > 0 ? { ...rest, promptInjections: next } : rest;
 }
 
-const texts = (boxes: AgentReminder[]) => boxes.map((r) => r.content.trim()).filter(Boolean);
+const saved = (boxes: AgentReminder[]) => boxes.map((r) => [r.id, r.label, r.content.trim()]).filter(([, , content]) => content);
 
-/** Whether an edit of the boxes changes what is saved. */
+/** Whether saving the boxes changes a reminder in use: its text, its label, its id or its place. */
 export const remindersChanged = (config: Record<string, unknown> | null | undefined, boxes: AgentReminder[]): boolean =>
-  JSON.stringify(texts(reminderBoxes(config))) !== JSON.stringify(texts(boxes));
+  JSON.stringify(saved(reminderBoxes(config))) !== JSON.stringify(saved(boxes));

@@ -54,6 +54,7 @@ COPY packages/xyne-claw-shared/src/mcp/connector-address.ts packages/xyne-claw-s
 COPY packages/xyne-claw-shared/src/task-command-names.ts packages/xyne-claw-shared/src/task-command-names.ts
 COPY packages/xyne-claw-shared/src/text-refs.ts packages/xyne-claw-shared/src/text-refs.ts
 COPY packages/xyne-claw-shared/src/agent-config-texts.ts packages/xyne-claw-shared/src/agent-config-texts.ts
+COPY packages/xyne-claw-shared/src/built-in-agents.ts packages/xyne-claw-shared/src/built-in-agents.ts
 COPY packages/xyne-claw-shared/src/agent-reminders.ts packages/xyne-claw-shared/src/agent-reminders.ts
 COPY packages/xyne-claw-shared/src/stored-texts.ts packages/xyne-claw-shared/src/stored-texts.ts
 # Card-click run rule and scheduled job approval, imported by relative path from flowActionService

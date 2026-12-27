@@ -5,6 +5,7 @@
  * changed is told from the config as this browser loaded it, never from claw-auth's word at the save.
  */
 import { configRevision, configTexts, withEntryIds } from "../src/agent-config-texts";
+import { BRAIN_BUILD_AGENT_SLUG } from "../src/built-in-agents";
 import { collectTextMarkers, hasAnyMarker, isTextMarker, parseTextMarker } from "../src/text-refs";
 import { assertSealable, canonicalJson, CONFIG_CHANGED, textSlot, type NamedText, type SignedTextDelete } from "./device";
 
@@ -136,7 +137,8 @@ export async function sealAgentSave<P extends { config?: Json | undefined; syste
 /**
  * Saves an agent: `put` sends the sealed body and gives claw-auth's reply, its texts opened. The
  * page goes on from the reply's config only when it holds the settings sent; else from the ones it
- * sent, at the revision they were made on, so that its next save is refused. Throws the reply's
+ * sent, at the revision they were made on, so that its next save is refused. A built-in agent's reply
+ * counts as it is: claw-auth keeps only the model settings of what was sent. Throws the reply's
  * `textsNotSaved`; the page can save again as it is.
  */
 export async function saveAgent<P extends { config?: Json | undefined; systemPrompt?: string | undefined }, A extends { config: Json; textsNotSaved?: string }>(
@@ -152,7 +154,20 @@ export async function saveAgent<P extends { config?: Json | undefined; systemPro
     if (config && settings(withoutTexts(saved.config)) === settings(withoutTexts(config))) goesOnFrom.set(loadedKey(slug, configRevision(config)), configRevision(saved.config));
     throw new Error(saved.textsNotSaved);
   }
-  return config && settings(saved.config) !== settings(config) ? { ...saved, config } : saved;
+  if (!config || slug === BRAIN_BUILD_AGENT_SLUG) return saved;
+  return settings(withMarkersOf(saved.config, config, loadedConfig(slug, saved.config))) === settings(config) ? saved : { ...saved, config };
+}
+
+const loadedConfig = (slug: string, config: Json) => loaded.get(loadedKey(slug, configRevision(config)))?.config;
+
+/** `reply` to compare with `sent`: a text whose marker was sent, as this browser couldn't open it, is the marker the reply `came` with. */
+function withMarkersOf(reply: Json, sent: Json, came: Json | undefined): Json {
+  const unopened = new Set(configTexts(sent).filter((t) => isTextMarker(t.holder[t.field])).map((t) => t.key));
+  if (unopened.size === 0) return reply;
+  const markers = new Map(configTexts(came).map((t) => [t.key, t.holder[t.field]]));
+  const out = structuredClone(reply);
+  for (const t of configTexts(out)) if (unopened.has(t.key)) t.holder[t.field] = markers.get(t.key);
+  return out;
 }
 
 /** A config's settings to compare: not its revision, nor the routing card claw-auth writes. */

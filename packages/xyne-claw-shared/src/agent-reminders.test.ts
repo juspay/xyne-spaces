@@ -18,7 +18,12 @@ describe("an agent's reminders", () => {
     expect(withReminders({ promptInjections: [on] }, [{ ...on, content: " " }])).toEqual({});
   });
 
-  it("changed only when a text did", () => {
+  it("changed when a label, an id or the order did", () => {
+    const other = { id: "c", label: "", content: "Ask first.", enabled: true };
+    for (const boxes of [[{ ...on, label: "Style" }, other], [{ ...on, id: "z" }, other], [other, on]]) expect(remindersChanged({ promptInjections: [on, other] }, boxes)).toBe(true);
+  });
+
+  it("not changed by spaces around a text or an empty box", () => {
     expect(remindersChanged({ promptInjections: [on] }, [{ ...on, content: "Be brief. " }])).toBe(false);
     expect(remindersChanged({}, reminderBoxes({}))).toBe(false);
     expect(remindersChanged({ promptInjections: [on] }, [{ ...on, content: "Be kind." }])).toBe(true);

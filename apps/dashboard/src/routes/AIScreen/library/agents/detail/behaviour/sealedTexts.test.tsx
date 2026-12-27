@@ -68,7 +68,7 @@ afterEach(() => act(() => root.unmount()));
 
 describe('BehaviourTextDialog', () => {
   const onSave = vi.fn();
-  const dialog = (value: string, open = true): ReactElement => (
+  const dialog = (value: string, open = true, saving = false): ReactElement => (
     <BehaviourTextDialog
       open={open}
       onOpenChange={vi.fn()}
@@ -78,7 +78,7 @@ describe('BehaviourTextDialog', () => {
       placeholder=''
       testId='t'
       value={value}
-      saving={false}
+      saving={saving}
       onSave={onSave}
     />
   );
@@ -109,6 +109,11 @@ describe('BehaviourTextDialog', () => {
     show(dialog('Plan first.', false));
     show(dialog('Plan first.'));
     expect(box().value).toBe('Plan first.');
+  });
+
+  it('takes no typing while it saves', () => {
+    show(dialog('Plan first.', true, true));
+    expect(box().readOnly).toBe(true);
   });
 
   it('saves nothing over a text that changed since it opened', () => {
@@ -164,6 +169,21 @@ describe('StructuredOutputDialog', () => {
     act(() => saveButton().click());
     expect(onSave).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain('These settings changed since you opened them');
+  });
+
+  it('takes no typing while it saves', () => {
+    const behaviour = readBehaviourDraft({ outputFormat: { type: 'json', schema: {} } });
+    show(
+      <StructuredOutputDialog
+        open
+        saving
+        behaviour={behaviour}
+        onOpenChange={vi.fn()}
+        onSave={vi.fn()}
+      />,
+    );
+    const fields = [...document.querySelectorAll<HTMLTextAreaElement>('textarea, input')];
+    expect(fields.map(f => f.readOnly)).toEqual([true, true, true]);
   });
 
   it("sends a template that couldn't be opened back as its marker", () => {

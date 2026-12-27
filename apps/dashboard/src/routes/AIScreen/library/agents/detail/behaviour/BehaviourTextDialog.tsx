@@ -94,7 +94,7 @@ export function BehaviourTextDialog({
         <ClawSealedText value={draft} />
         <textarea
           id={`${testId}-field`}
-          {...textInput(draft)}
+          {...textInput(draft, saving)}
           onChange={e => setDraft(e.target.value)}
           placeholder={placeholder}
           data-track-category='Claw Agents'
