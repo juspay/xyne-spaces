@@ -71,6 +71,9 @@ export async function discoverTypes(runId: string): Promise<void> {
 
   await setStage(runId, "FETCHING_MESSAGES");
   const channel = await getChannel(run.channelId);
+  if (!run.workspaceId || channel.workspaceId !== run.workspaceId) {
+    throw new Error(`Channel ${run.channelId} is not in the run's workspace`);
+  }
   const { docs, stats } = await collectDocuments(channel, conf);
 
   if (docs.length === 0) {

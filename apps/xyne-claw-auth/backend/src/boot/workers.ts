@@ -18,7 +18,7 @@ import { closeAgentBackfillQueue } from "../queue/agent-backfill-queue.js";
 import { closeEvalImportWorker } from "../queue/eval-import-worker.js";
 import { initEvalGenerationWorker, closeEvalGenerationWorker } from "../queue/eval-generation-worker.js";
 import { initSearchEvalRunWorker, closeSearchEvalRunWorker } from "../queue/search-eval-run-worker.js";
-import { initEntityExtractionWorker, closeEntityExtractionWorker } from "../queue/entity-extraction-worker.js";
+import { closeEntityExtractionWorker } from "../queue/entity-extraction-worker.js";
 import { closeEntityExtractionQueue } from "../queue/entity-extraction-queue.js";
 import { initEvalJudgeWorker, closeEvalJudgeWorker } from "../queue/eval-judge-worker.js";
 import { closeUsagePatternWorker } from "../queue/usage-pattern-worker.js";
@@ -77,7 +77,8 @@ const WORKERS: WorkerEntry[] = [
   { name: "eval-generation-worker", init: initEvalGenerationWorker, close: closeEvalGenerationWorker },
   { name: "eval-judge-worker", init: initEvalJudgeWorker, close: closeEvalJudgeWorker },
   { name: "search-eval-run-worker", init: initSearchEvalRunWorker, close: closeSearchEvalRunWorker },
-  { name: "entity-extraction-worker", init: initEntityExtractionWorker, close: closeEntityExtractionWorker },
+  // Not started while its route is off (http/routes.ts).
+  { name: "entity-extraction-worker", close: closeEntityExtractionWorker },
   { name: "entity-extraction-queue", close: closeEntityExtractionQueue },
   // Disabled: shared agent memory is off.
   // { name: "memory-cron", init: initMemoryCron },
