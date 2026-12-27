@@ -153,8 +153,8 @@ describe("postOwnCallback", () => {
     await postOwnCallback(runA, own("/scheduled-jobs/job-1/result"), { sessionId: "sess-a" });
     const stored = { sessionId: "sess-a", stored: true };
     const delivered = { ...stored, revealed: true };
-    expect(called("handleAgentChatCallback")[0]!.args).toEqual(["sess-a", { slug: "desk", convId: "conv-1", callbackId: "cb-1", hint: undefined }, stored, delivered]);
-    expect(called("handleRunStreamCallback")[0]!.args).toEqual(["sess-a", "st-1", stored, delivered, "msg-1"]);
+    expect(called("handleAgentChatCallback")[0]!.args).toEqual(["sess-a", { slug: "desk", convId: "conv-1", callbackId: "cb-1" }, stored, delivered]);
+    expect(called("handleRunStreamCallback")[0]!.args).toEqual(["sess-a", "st-1", stored, delivered]);
     expect(called("handleScheduledJobResult")[0]!.args).toEqual([{ sid: "sess-a", uid: "user-a", aslug: "desk" }, "job-1", stored, delivered]);
   });
 

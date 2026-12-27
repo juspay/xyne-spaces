@@ -16,6 +16,7 @@ vi.mock("../redis.js", () => ({
     }),
   },
 }));
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../lib/service-assertion.js", () => ({ requireRuntime: (_q: Request, _s: Response, n: NextFunction) => n() }));
 vi.mock("../middleware/require-auth.js", () => ({ requireAgentRun: (_q: Request, _s: Response, n: NextFunction) => n() }));
@@ -23,6 +24,8 @@ vi.mock("../db.js", () => ({ prisma: {} }));
 
 const { pendingQuestionsRouter } = await import("./pending-questions.js");
 const { runAs } = await import("../acl/principal.js");
+const { readNote, signNote } = await import("../lib/session-note.js");
+const KEY = "sealed:pending-question:q-a";
 
 type Handle = (req: Request, res: Response, next: NextFunction) => unknown;
 const run = (userId: string, orgId: string): Principal => ({ kind: "run", userId, ids: [userId], orgId, sessionId: `s-${userId}`, agentSlug: "bot" });
@@ -55,7 +58,7 @@ beforeEach(() => store.clear());
 describe("pending questions", () => {
   it("stores a question for the run's own person, and only they read it back", async () => {
     expect((await call("post", "/", run("user-a", "org-1"), { body: question })).status).toBe(200);
-    expect(JSON.parse(store.get("pending-question:q-a")!)).toMatchObject({ userId: "user-a" });
+    expect(readNote(KEY, store.get(KEY))).toMatchObject({ userId: "user-a" });
     expect((await call("get", "/:id", run("user-a", "org-1"), { params: { id: "q-a" } })).status).toBe(200);
     for (const other of [run("user-b", "org-1"), run("user-c", "org-2")]) {
       expect((await call("get", "/:id", other, { params: { id: "q-a" } })).status).toBe(404);
@@ -69,17 +72,26 @@ describe("pending questions", () => {
 
   it("refuses a run replacing another person's question, but not its own person's", async () => {
     await call("post", "/", run("user-a", "org-1"), { body: question });
-    const before = store.get("pending-question:q-a");
+    const before = store.get(KEY);
+    expect(before).toBeTruthy();
     const replaced = await call("post", "/", run("user-b", "org-1"), { body: question }).catch((e: { status?: number }) => ({ status: e.status }));
     expect(replaced.status).toBe(404);
-    expect(store.get("pending-question:q-a")).toBe(before);
+    expect(store.get(KEY)).toBe(before);
     expect((await call("post", "/", run("user-a", "org-1"), { body: { ...question, channelId: "c-2" } })).status).toBe(200);
-    expect(JSON.parse(store.get("pending-question:q-a")!)).toMatchObject({ userId: "user-a", channelId: "c-2" });
+    expect(readNote(KEY, store.get(KEY))).toMatchObject({ userId: "user-a", channelId: "c-2" });
   });
 
   it("refuses a caller that is not a run", async () => {
     const service: Principal = { kind: "service", name: "xyne-claw" };
     expect((await call("post", "/", service, { body: question })).status).toBe(403);
     expect(store.size).toBe(0);
+  });
+
+  it("answers with a question kept for its own id only", async () => {
+    const stored = { ...question, userId: "user-a", agentSlug: "bot", channelId: "", conversationId: "", sessionId: "s-user-a" };
+    for (const raw of [JSON.stringify(stored), signNote("sealed:pending-question:q-b", stored)]) {
+      store.set(KEY, raw);
+      expect((await call("get", "/:id", run("user-a", "org-1"), { params: { id: "q-a" } }).catch((err: { status?: number }) => ({ status: err.status }))).status).toBe(404);
+    }
   });
 });

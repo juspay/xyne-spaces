@@ -7,12 +7,14 @@ const redis = {
     store.set(k, (store.get(k) ?? []).slice(start));
   }),
 };
+vi.mock("../../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../../redis.js", () => ({ redisService: { getConnection: () => redis } }));
 
+const { readNote, signNote } = await import("../../lib/session-note.js");
 const { readGroupContext, consumeGroupContext, renderGroupContext } = await import("./group-context.js");
 
-const KEY = "claw:channel:group-ctx:acc/chat".replace("/", ":");
-const line = (text: string) => JSON.stringify({ senderId: "919", text, at: 1 });
+const KEY = "sealed:claw:channel:group-ctx:acc/chat".replace("/", ":");
+const line = (text: string) => signNote(KEY, { senderId: "919", text, at: 1 });
 
 describe("group context", () => {
   beforeEach(() => {
@@ -30,7 +32,15 @@ describe("group context", () => {
     const read = await readGroupContext("acc", "chat");
     store.get(KEY)!.push(line("three")); // said while the run was dispatching
     await consumeGroupContext("acc", "chat", read.length);
-    expect(store.get(KEY)).toEqual([line("three")]);
+    expect(store.get(KEY)!.map((l) => readNote<{ text: string }>(KEY, l)?.text)).toEqual(["three"]);
+  });
+
+  it("drops a line that doesn't open along with the quoted ones", async () => {
+    store.set(KEY, ["{not json", line("one"), line("two")]);
+    const read = await readGroupContext("acc", "chat");
+    store.get(KEY)!.push(line("three"));
+    await consumeGroupContext("acc", "chat", read.length);
+    expect((await readGroupContext("acc", "chat")).map((m) => m.text)).toEqual(["three"]);
   });
 
   it("is a no-op when nothing was quoted", async () => {

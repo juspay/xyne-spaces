@@ -18,6 +18,7 @@
 import { redisService } from "../../redis.js";
 import { createLogger } from "../../logger.js";
 import { GROUP_CONTEXT_TTL_S, REDIS_PREFIX } from "./const.js";
+import { readNote, signNote } from "../../lib/session-note.js";
 
 const log = createLogger("channel-group-context");
 
@@ -29,7 +30,7 @@ interface BufferedMessage {
 }
 
 function key(accountId: string, chatId: string): string {
-  return `${REDIS_PREFIX}:group-ctx:${accountId}:${chatId}`;
+  return `sealed:${REDIS_PREFIX}:group-ctx:${accountId}:${chatId}`;
 }
 
 /** Remember one unaddressed message. Best-effort: context is a nicety, and a
@@ -55,7 +56,7 @@ export async function rememberGroupMessage(input: {
     const k = key(input.accountId, input.chatId);
     await redis
       .multi()
-      .rpush(k, JSON.stringify(entry))
+      .rpush(k, signNote(k, entry))
       .ltrim(k, -input.limit, -1)
       .expire(k, GROUP_CONTEXT_TTL_S)
       .exec();
@@ -70,27 +71,31 @@ export async function rememberGroupMessage(input: {
  *  conversation the retry still needs. */
 export async function readGroupContext(accountId: string, chatId: string): Promise<BufferedMessage[]> {
   try {
-    const raw = await redisService.getConnection().lrange(key(accountId, chatId), 0, -1);
-    return raw.flatMap((line) => {
-      try {
-        return [JSON.parse(line) as BufferedMessage];
-      } catch {
-        return [];
-      }
-    });
+    const k = key(accountId, chatId);
+    const raw = await redisService.getConnection().lrange(k, 0, -1);
+    return raw.flatMap((line) => readNote<BufferedMessage>(k, line) ?? []);
   } catch (err) {
     log.warn(`[group-context] read failed account=${accountId}: ${err instanceof Error ? err.message : err}`);
     return [];
   }
 }
 
-/** Drop the `count` oldest lines — exactly the ones just quoted into a run.
- *  Trimming by count rather than clearing the key keeps anything that arrived
- *  while the run was being dispatched. */
+/** Drop the oldest lines up to the last of the `count` just quoted into a run,
+ *  with any between them that didn't open. Trimming rather than clearing the
+ *  key keeps anything that arrived while the run was being dispatched. */
 export async function consumeGroupContext(accountId: string, chatId: string, count: number): Promise<void> {
   if (count <= 0) return;
   try {
-    await redisService.getConnection().ltrim(key(accountId, chatId), count, -1);
+    const redis = redisService.getConnection();
+    const k = key(accountId, chatId);
+    let quoted = 0;
+    let end = 0;
+    for (const line of await redis.lrange(k, 0, -1)) {
+      if (quoted === count) break;
+      end++;
+      if (readNote(k, line)) quoted++;
+    }
+    await redis.ltrim(k, end, -1);
   } catch (err) {
     log.warn(`[group-context] consume failed account=${accountId}: ${err instanceof Error ? err.message : err}`);
   }

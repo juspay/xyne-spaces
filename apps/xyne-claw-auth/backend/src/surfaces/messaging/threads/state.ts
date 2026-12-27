@@ -2,6 +2,7 @@ import { redisService } from "../../../redis.js";
 import { createLogger } from "../../../logger.js";
 import { errMsg } from "../../../lib/errors.js";
 import { REDIS_PREFIX } from "../const.js";
+import { readNote, signNote } from "../../../lib/session-note.js";
 
 const log = createLogger("channel-threads-state");
 
@@ -15,15 +16,13 @@ export interface ChatState {
 }
 
 function stateKey(accountId: string, chatId: string): string {
-  return `${REDIS_PREFIX}:threads:state:${accountId}:${chatId}`;
+  return `sealed:${REDIS_PREFIX}:threads:state:${accountId}:${chatId}`;
 }
 
 export async function loadChatState(accountId: string, chatId: string): Promise<ChatState> {
   try {
-    const raw = await redisService.getConnection().get(stateKey(accountId, chatId));
-    if (!raw) return { slots: {}, updatedAt: 0 };
-    const parsed = JSON.parse(raw) as Partial<ChatState>;
-    return { slots: parsed.slots ?? {}, updatedAt: parsed.updatedAt ?? 0 };
+    const key = stateKey(accountId, chatId);
+    return readNote<ChatState>(key, await redisService.getConnection().get(key)) ?? { slots: {}, updatedAt: 0 };
   } catch (err) {
     log.warn(`[threads-state] load failed account=${accountId} chat=${chatId}: ${errMsg(err)}`);
     return { slots: {}, updatedAt: 0 };
@@ -60,7 +59,7 @@ export async function mergeChatState(
   try {
     await redisService
       .getConnection()
-      .set(stateKey(accountId, chatId), JSON.stringify(next), "EX", STATE_TTL_S);
+      .set(stateKey(accountId, chatId), signNote(stateKey(accountId, chatId), next), "EX", STATE_TTL_S);
   } catch (err) {
     log.warn(`[threads-state] save failed account=${accountId} chat=${chatId}: ${errMsg(err)}`);
   }

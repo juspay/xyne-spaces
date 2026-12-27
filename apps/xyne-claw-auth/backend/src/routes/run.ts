@@ -42,6 +42,7 @@ import * as conversation from "../acl/policies/conversation.js";
 import * as session from "../acl/policies/session.js";
 import * as agentAcl from "../acl/policies/agent.js";
 import { own as ownRun } from "../acl/policies/agent-run.js";
+import { readNote } from "../lib/session-note.js";
 const log = createLogger("run");
 
 /** Mounted at BASE: the data plane's stream and the runtime's result callback. */
@@ -357,15 +358,9 @@ internalRouter.get(
 
     const redis = redisService.getConnection();
     const storedRaw = await redis.get(`${RECORDING_REF_PREFIX}${sessionId}`).catch(() => null);
-    if (!storedRaw) {
+    const stored = readNote<{ userId?: string; refs?: RunRecordingRef[] }>(`${RECORDING_REF_PREFIX}${sessionId}`, storedRaw);
+    if (!stored) {
       res.status(404).json({ success: false, error: "No recordings are registered for this run" });
-      return;
-    }
-    let stored: { userId?: string; refs?: RunRecordingRef[] };
-    try {
-      stored = JSON.parse(storedRaw) as { userId?: string; refs?: RunRecordingRef[] };
-    } catch {
-      res.status(500).json({ success: false, error: "Recording reference state is invalid" });
       return;
     }
     if (stored.userId !== token.uid) {

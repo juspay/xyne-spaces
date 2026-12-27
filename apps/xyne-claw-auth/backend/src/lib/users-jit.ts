@@ -133,18 +133,19 @@ export async function spacesUserIdForClawUser(
  * written before canonicalization requires the full form set, not one id.
  */
 export async function userIdAliasesFor(userId: string): Promise<string[]> {
+  return everyUserIdOf(userId).catch(() => [userId.trim()]);
+}
+
+/** userIdAliasesFor for a caller that must not miss one: it throws when they can't be looked up. */
+export async function everyUserIdOf(userId: string): Promise<string[]> {
   const id = userId.trim();
   if (!id) return [];
-  try {
-    const canonical = (await resolveClawUserIdForSpacesIdentity(id)) ?? id;
-    const rows = await prisma.userSurfaceIdentity.findMany({
-      where: { surfaceId: "spaces", userId: canonical, status: "ACTIVE" },
-      select: { surfaceUserId: true },
-    });
-    return [...new Set([id, canonical, ...rows.map((row) => row.surfaceUserId)])];
-  } catch {
-    return [id];
-  }
+  const canonical = (await resolveClawUserIdForSpacesIdentity(id)) ?? id;
+  const rows = await prisma.userSurfaceIdentity.findMany({
+    where: { surfaceId: "spaces", userId: canonical, status: "ACTIVE" },
+    select: { surfaceUserId: true },
+  });
+  return [...new Set([id, canonical, ...rows.map((row) => row.surfaceUserId)])];
 }
 
 /**

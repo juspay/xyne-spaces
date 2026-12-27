@@ -12,7 +12,7 @@ const redis = {
   },
 };
 vi.mock("../../redis.js", () => ({ redisService: { getConnection: () => redis } }));
-vi.mock("../../config.js", () => ({ CONFIG: { selfUrl: "https://claw.test", frontendUrl: "https://claw.test/claw/", spacesAppUrl: "https://spaces.test/" } }));
+vi.mock("../../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32), selfUrl: "https://claw.test", frontendUrl: "https://claw.test/claw/", spacesAppUrl: "https://spaces.test/" } }));
 vi.mock("../../middleware/rate-limiters.js", () => ({ oauthLimiter: (_req: unknown, _res: unknown, next: () => void) => next() }));
 const getWorkspaceIdForUser = vi.fn(async (_userId: string): Promise<string | null> => "ws");
 vi.mock("../../lib/spaces-db.js", () => ({ getWorkspaceIdForUser }));

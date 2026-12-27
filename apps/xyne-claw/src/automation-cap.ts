@@ -3,9 +3,21 @@ import { isReadOnlyJob } from "xyne-claw-shared";
 const DEFER_BASE_MS = 5_000;
 const DEFER_JITTER_MS = 5_000;
 
+const DEFAULT_RUN_QUEUE_CONCURRENCY = 40;
+const DEFAULT_AUTOMATION_SHARE = 0.75;
+
+/** How many runs this pod takes from the queue at once. */
+export function runQueueConcurrency(): number {
+  const parsed = Math.floor(Number(process.env["RUN_QUEUE_CONCURRENCY"]));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_RUN_QUEUE_CONCURRENCY;
+}
+
+/** Automations at once on this pod; 0 is no cap. Unset, three quarters, so people's runs keep the rest. */
 function readLimit(): number {
-  const parsed = Math.floor(Number(process.env["RUN_QUEUE_AUTOMATION_CONCURRENCY"]));
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  const raw = process.env["RUN_QUEUE_AUTOMATION_CONCURRENCY"]?.trim();
+  const parsed = raw ? Number(raw) : NaN;
+  if (Number.isInteger(parsed) && parsed >= 0) return parsed;
+  return Math.max(1, Math.floor(runQueueConcurrency() * DEFAULT_AUTOMATION_SHARE));
 }
 
 const limit = readLimit();

@@ -25,6 +25,7 @@ import { newCardToken, parkOptions, type ParkedOption } from "./cards.js";
 import { enqueueOutbound } from "./delivery.js";
 import { getChannel, type ChannelDeliveryTarget, type InteractiveCard, type InteractiveLimits } from "./plugin.js";
 import { getAccount, toChannelAccount } from "./store.js";
+import { readNote, signNote } from "../../lib/session-note.js";
 
 const log = createLogger("channel-questions");
 
@@ -65,23 +66,19 @@ function redis() {
 }
 
 function sessionKey(accountId: string, chatId: string, senderId: string): string {
-  return `${REDIS_PREFIX}:question:${accountId}:${chatId}:${senderId}`;
+  return `sealed:${REDIS_PREFIX}:question:${accountId}:${chatId}:${senderId}`;
 }
 
 async function saveSession(session: QuestionSession): Promise<void> {
-  await redis().set(
-    sessionKey(session.accountId, session.chatId, session.senderId),
-    JSON.stringify(session),
-    "EX",
-    QUESTION_TTL_S,
-  );
+  const key = sessionKey(session.accountId, session.chatId, session.senderId);
+  await redis().set(key, signNote(key, session), "EX", QUESTION_TTL_S);
 }
 
 /** The question set waiting on this person in this chat, if any. */
 export async function pendingQuestion(accountId: string, chatId: string, senderId: string): Promise<QuestionSession | null> {
   try {
-    const raw = await redis().get(sessionKey(accountId, chatId, senderId));
-    return raw ? (JSON.parse(raw) as QuestionSession) : null;
+    const key = sessionKey(accountId, chatId, senderId);
+    return readNote<QuestionSession>(key, await redis().get(key));
   } catch (err) {
     log.warn(`[questions] lookup failed account=${accountId}: ${String(err)}`);
     return null;

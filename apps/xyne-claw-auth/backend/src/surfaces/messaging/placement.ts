@@ -16,6 +16,7 @@ import { hostname } from "node:os";
 import type { Redis } from "ioredis";
 import { redisService } from "../../redis.js";
 import { createLogger } from "../../logger.js";
+import { eventReader, sealEvent } from "../../lib/channel-events.js";
 import { CONTROL_CHANNEL, LEASE_TTL_MS, REDIS_PREFIX } from "./const.js";
 
 const log = createLogger("channel-placement");
@@ -101,7 +102,7 @@ export type ControlMessage =
 
 export async function publishControl(message: ControlMessage): Promise<void> {
   try {
-    await redis().publish(CONTROL_CHANNEL, JSON.stringify(message));
+    await redis().publish(CONTROL_CHANNEL, sealEvent(CONTROL_CHANNEL, message));
   } catch (err) {
     log.warn(`[placement] publish failed:`, err instanceof Error ? err.message : err);
   }
@@ -110,18 +111,15 @@ export async function publishControl(message: ControlMessage): Promise<void> {
 /** Subscribe on a dedicated connection (a subscriber connection can't run
  *  other commands). Returns a disposer. */
 export function subscribeControl(handler: (message: ControlMessage) => void): () => Promise<void> {
+  const readEvent = eventReader();
   const sub = redis().duplicate();
   sub.on("error", (err: Error) => log.warn(`[placement] subscriber error: ${err.message}`));
   void sub.subscribe(CONTROL_CHANNEL).catch((err: unknown) =>
     log.warn(`[placement] subscribe failed:`, err instanceof Error ? err.message : err),
   );
-  sub.on("message", (_channel: string, payload: string) => {
-    try {
-      const parsed = JSON.parse(payload) as ControlMessage;
-      if (parsed && typeof parsed.accountId === "string" && typeof parsed.op === "string") handler(parsed);
-    } catch {
-      // ignore malformed control frames
-    }
+  sub.on("message", (channel: string, payload: string) => {
+    const message = readEvent<ControlMessage>(channel, payload);
+    if (message) handler(message);
   });
   return async () => {
     await sub.quit().catch(() => undefined);

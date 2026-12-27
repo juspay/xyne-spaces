@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../../config.js", () => ({ CONFIG: { internalUrl: "http://localhost" } }));
+vi.mock("../../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32), internalUrl: "http://localhost" } }));
 const clearSession = vi.fn(async (..._args: unknown[]) => ({ status: 200, body: { success: true } as Record<string, unknown> }));
 const cancelRun = vi.fn(async (..._args: unknown[]) => ({ status: 200, body: { success: true } as Record<string, unknown> }));
 vi.mock("../../lib/run-control.js", () => ({ clearSession, cancelRun }));
@@ -180,9 +180,9 @@ describe("runChatSlashCommand", () => {
 
 describe("handleControlCommand /new", () => {
   it("also forgets the threaded path's open tasks and facts, for that chat only", async () => {
-    store.set("claw:channel:threads:tasks:acc-1:chat-1", "{}");
-    store.set("claw:channel:threads:state:acc-1:chat-1", "{}");
-    store.set("claw:channel:threads:tasks:acc-1:chat-2", "{}");
+    store.set("sealed:claw:channel:threads:tasks:acc-1:chat-1", "{}");
+    store.set("sealed:claw:channel:threads:state:acc-1:chat-1", "{}");
+    store.set("sealed:claw:channel:threads:tasks:acc-1:chat-2", "{}");
     const reply = vi.fn(async (_text: string) => undefined);
     await handleControlCommand({
       command: "new",
@@ -192,9 +192,9 @@ describe("handleControlCommand /new", () => {
       agentSlug: "concierge",
       reply,
     });
-    expect(store.has("claw:channel:threads:tasks:acc-1:chat-1")).toBe(false);
-    expect(store.has("claw:channel:threads:state:acc-1:chat-1")).toBe(false);
-    expect(store.has("claw:channel:threads:tasks:acc-1:chat-2")).toBe(true);
+    expect(store.has("sealed:claw:channel:threads:tasks:acc-1:chat-1")).toBe(false);
+    expect(store.has("sealed:claw:channel:threads:state:acc-1:chat-1")).toBe(false);
+    expect(store.has("sealed:claw:channel:threads:tasks:acc-1:chat-2")).toBe(true);
     expect(clearSession).toHaveBeenCalledTimes(1);
     expect(clearSession.mock.calls[0]![0]).toMatchObject({ userId: "u1", agentSlug: "concierge" });
     expect(reply).toHaveBeenCalledWith(expect.stringContaining("Fresh start"));

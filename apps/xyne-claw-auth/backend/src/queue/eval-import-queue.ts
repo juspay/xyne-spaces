@@ -30,7 +30,7 @@ export interface EvalImportProgress {
   cursor?: string;
 }
 
-const q = makeJobQueue<EvalImportJobData, EvalImportProgress>("eval-import", { attempts: 3 });
+const q = makeJobQueue<EvalImportJobData, EvalImportProgress>("eval-import-sealed", { attempts: 3 });
 
 export const enqueueEvalImport = q.enqueue;
 export const getEvalImportStatus = q.getStatus;

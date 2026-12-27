@@ -2,6 +2,7 @@ import { redisService } from "../../../redis.js";
 import { createLogger } from "../../../logger.js";
 import { errMsg } from "../../../lib/errors.js";
 import { REDIS_PREFIX } from "../const.js";
+import { readNote, signNote } from "../../../lib/session-note.js";
 
 const log = createLogger("channel-threads-registry");
 
@@ -17,25 +18,20 @@ export interface ChatTask {
 }
 
 function tasksKey(accountId: string, chatId: string): string {
-  return `${REDIS_PREFIX}:threads:tasks:${accountId}:${chatId}`;
+  return `sealed:${REDIS_PREFIX}:threads:tasks:${accountId}:${chatId}`;
 }
 /** WhatsApp message ids (wamid…) are globally unique, so the sent-message →
  *  conversation map needs no account/chat in its key. */
 function msgMapKey(waMessageId: string): string {
-  return `${REDIS_PREFIX}:threads:msg:${waMessageId}`;
+  return `sealed:${REDIS_PREFIX}:threads:msg:${waMessageId}`;
 }
 
 export async function openTasks(accountId: string, chatId: string): Promise<ChatTask[]> {
   try {
-    const raw = await redisService.getConnection().hvals(tasksKey(accountId, chatId));
-    return raw
-      .map((entry) => {
-        try {
-          return JSON.parse(entry) as ChatTask;
-        } catch {
-          return null;
-        }
-      })
+    const key = tasksKey(accountId, chatId);
+    const raw = await redisService.getConnection().hgetall(key);
+    return Object.entries(raw)
+      .map(([conversationId, entry]) => readNote<ChatTask>(`${key}:${conversationId}`, entry))
       .filter((task): task is ChatTask => task !== null)
       .sort((a, b) => a.createdAt - b.createdAt);
   } catch (err) {
@@ -50,7 +46,7 @@ export async function createTask(accountId: string, chatId: string, task: ChatTa
     await redisService
       .getConnection()
       .multi()
-      .hset(key, task.conversationId, JSON.stringify(task))
+      .hset(key, task.conversationId, signNote(`${key}:${task.conversationId}`, task))
       .expire(key, TASK_TTL_S)
       .exec();
   } catch (err) {
@@ -72,7 +68,7 @@ export async function forgetChatTasks(accountId: string, chatId: string): Promis
 export async function mapSentMessage(waMessageId: string, conversationId: string): Promise<void> {
   if (!waMessageId) return;
   try {
-    await redisService.getConnection().set(msgMapKey(waMessageId), conversationId, "EX", MSGMAP_TTL_S);
+    await redisService.getConnection().set(msgMapKey(waMessageId), signNote(msgMapKey(waMessageId), conversationId), "EX", MSGMAP_TTL_S);
   } catch (err) {
     log.warn(`[threads-registry] map failed msg=${waMessageId}: ${errMsg(err)}`);
   }
@@ -87,10 +83,10 @@ export async function taskForReply(
 ): Promise<ChatTask | null> {
   if (!waMessageId) return null;
   try {
-    const conversationId = await redisService.getConnection().get(msgMapKey(waMessageId));
+    const conversationId = readNote<string>(msgMapKey(waMessageId), await redisService.getConnection().get(msgMapKey(waMessageId)));
     if (!conversationId) return null;
-    const raw = await redisService.getConnection().hget(tasksKey(accountId, chatId), conversationId);
-    return raw ? (JSON.parse(raw) as ChatTask) : null;
+    const key = tasksKey(accountId, chatId);
+    return readNote<ChatTask>(`${key}:${conversationId}`, await redisService.getConnection().hget(key, conversationId));
   } catch (err) {
     log.warn(`[threads-registry] reply lookup failed account=${accountId} chat=${chatId}: ${errMsg(err)}`);
     return null;

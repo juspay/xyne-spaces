@@ -15,6 +15,7 @@ import { Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
+import { openJob, withJobData, type SealedJob } from "./sealed-job.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { runAs } from "../acl/principal.js";
 import { userPrincipal } from "../acl/identity.js";
@@ -53,7 +54,7 @@ interface ProgressPatch {
 }
 
 async function processOneWindow(
-  job: Job<BackfillJobData>,
+  job: Pick<Job, "id">,
   userId: string,
   source: BackfillSource,
   windowFrom: Date,
@@ -176,14 +177,14 @@ async function recoverIncompleteBackfills(): Promise<number> {
  * Initialize the BullMQ worker. Mirrors run-recovery-worker.ts pattern.
  * Call from main.ts at startup.
  */
-export function initDigitalTwinBackfillWorker(): Worker<BackfillJobData> {
-  const worker = new Worker<BackfillJobData>(
+export function initDigitalTwinBackfillWorker(): Worker<SealedJob> {
+  const worker = new Worker<SealedJob>(
     DIGITAL_TWIN_BACKFILL_QUEUE_NAME,
     // A job is one person's backfill and runs as them: what it writes are their twin rows.
-    async (job: Job<BackfillJobData>) => runAs(await userPrincipal(job.data.userId, undefined), async () => {
-      const { userId, source } = job.data;
-      const from = new Date(job.data.from);
-      const to = new Date(job.data.to);
+    withJobData(DIGITAL_TWIN_BACKFILL_QUEUE_NAME, async (job, data: BackfillJobData) => runAs(await userPrincipal(data.userId, undefined), async () => {
+      const { userId, source } = data;
+      const from = new Date(data.from);
+      const to = new Date(data.to);
 
       const state = await readBackfillState(userId);
       const entry = state[source];
@@ -281,7 +282,7 @@ export function initDigitalTwinBackfillWorker(): Worker<BackfillJobData> {
         totalRecords,
       });
       return { candidates: totalCandidates, records: totalRecords, status: "complete" };
-    }),
+    })),
     {
       connection: redisService.getConnection(),
       concurrency: Number(process.env["DIGITAL_TWIN_BACKFILL_CONCURRENCY"] ?? 2),
@@ -299,13 +300,12 @@ export function initDigitalTwinBackfillWorker(): Worker<BackfillJobData> {
   );
 
   worker.on("completed", (job) => {
-    logger.info("[backfill] job completed", { jobId: job.id, userId: job.data.userId, source: job.data.source });
+    logger.info("[backfill] job completed", { jobId: job.id });
   });
   worker.on("failed", (job, err) => {
     logger.warn("[backfill] job failed", {
       jobId: job?.id,
-      userId: job?.data.userId,
-      source: job?.data.source,
+      userId: openJob<BackfillJobData>(DIGITAL_TWIN_BACKFILL_QUEUE_NAME, job)?.userId,
       err: err.message,
     });
   });

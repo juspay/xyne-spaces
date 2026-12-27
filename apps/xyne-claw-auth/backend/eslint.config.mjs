@@ -201,6 +201,7 @@ export default [
       "src/extensions/provider-accounts/service.ts",
       "src/otel/daily-brief-metrics.ts",
       "src/queue/fast-drift-sweeper.ts",
+      "src/queue/key-deletion-sweeper.ts",
       "src/queue/scheduled-jobs-worker.ts",
       "src/services/digitalTwinDailyCron.ts",
       "src/services/localHarnessExpiry.ts",

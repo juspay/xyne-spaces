@@ -8,6 +8,7 @@ import { userPrincipal } from "../acl/identity.js";
 import { runAs } from "../acl/principal.js";
 import { Worker, type Job } from "bullmq";
 import { redisService } from "../redis.js";
+import { withJobData, type SealedJob } from "./sealed-job.js";
 import { judgeEvalTurn, listEvalModels } from "../services/evalJudgeClient.js";
 import { getUserCopilotConfig, COPILOT_MODEL_SENTINEL } from "../services/providerCredentials.js";
 import { evalRepository } from "../repositories/index.js";
@@ -21,7 +22,7 @@ import {
 import { createLogger } from "../logger.js";
 const log = createLogger("eval-judge-worker");
 
-const QUEUE_NAME = "eval-judge";
+const QUEUE_NAME = "eval-judge-sealed";
 const CONCURRENCY = 2;
 
 interface GradableTurn {
@@ -34,12 +35,11 @@ interface GradableTurn {
 }
 
 /** As the person who started it: the run is their org's. */
-async function processJob(job: Job<EvalJudgeJobData>): Promise<EvalJudgeProgress> {
-  return runAs(await userPrincipal(job.data.userId, undefined), () => runJob(job));
+async function processJob(job: Job<SealedJob>, data: EvalJudgeJobData): Promise<EvalJudgeProgress> {
+  return runAs(await userPrincipal(data.userId, undefined), () => runJob(job, data));
 }
 
-async function runJob(job: Job<EvalJudgeJobData>): Promise<EvalJudgeProgress> {
-  const data = job.data;
+async function runJob(job: Job<SealedJob>, data: EvalJudgeJobData): Promise<EvalJudgeProgress> {
   const jobId = job.id!;
 
   const run = await evalRepository.getRun(data.runId);
@@ -153,11 +153,11 @@ async function runJob(job: Job<EvalJudgeJobData>): Promise<EvalJudgeProgress> {
   return progress;
 }
 
-let worker: Worker<EvalJudgeJobData> | undefined;
+let worker: Worker<SealedJob> | undefined;
 
-export function initEvalJudgeWorker(): Worker<EvalJudgeJobData> {
+export function initEvalJudgeWorker(): Worker<SealedJob> {
   if (worker) return worker;
-  worker = new Worker<EvalJudgeJobData>(QUEUE_NAME, processJob, {
+  worker = new Worker<SealedJob>(QUEUE_NAME, withJobData(QUEUE_NAME, processJob), {
     connection: redisService.getConnection(),
     concurrency: 1, // one scoring job at a time → at most CONCURRENCY in-flight LLM calls
   });
