@@ -7,6 +7,7 @@ import {
   deviceClient,
   forgetTaskIntake,
   HttpError,
+  oauthStartSignature,
   sealConnectorFields,
   isSealedText,
   prepareChatTurn,
@@ -317,6 +318,11 @@ export async function listConnections(userId: string): Promise<UserConnection[]>
   return data.data;
 }
 
+/** A refused connect with the refusal in words (proofErrorText) instead of its reason code. */
+function inWords(err: unknown): never {
+  throw err instanceof ApiError ? new ApiError(err.status, proofErrorText(err.message), err.code) : err;
+}
+
 /**
  * Create (or replace) a connection, then sync its tools into the catalog (syncConnectionTools:
  * silent, best-effort, not awaited).
@@ -328,7 +334,7 @@ export async function createConnection(
   const url = `${AUTH_API_URL}/api/v1/users/${userId}/connections`;
   const { mcpServerId, credentials } = payload;
   const box = await connectorCredentialsBody(`${url}/intake?mcpServerId=${encodeURIComponent(mcpServerId)}`, userId, credentials);
-  const data = await request<{ success: boolean; data: UserConnection }>(url, { method: "POST", body: JSON.stringify({ mcpServerId, ...box }) });
+  const data = await request<{ success: boolean; data: UserConnection }>(url, { method: "POST", body: JSON.stringify({ mcpServerId, ...box }) }).catch(inWords);
   void syncConnectionTools(userId, data.data.id, data.data.mcpServer.type);
   return data.data;
 }
@@ -1631,12 +1637,13 @@ export async function registerAgentApp(slug: string): Promise<void> {
   );
 }
 
-/** Start a connector's OAuth sign-in: the consent URL (https) to redirect the browser to. */
+/** Start a connector's OAuth sign-in, signed by this browser: the consent URL (https) to redirect it to. */
 export async function connectOAuth(userId: string, serverType: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/${encodeURIComponent(serverType)}/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
+  const url = `${AUTH_API_URL}/api/v1/users/${userId}/oauth/${encodeURIComponent(serverType)}`;
+  const intake = await request<{ success: boolean; data: CredentialIntake }>(`${url}/intake`);
+  await stillApproved(userId);
+  const deviceSignature = await oauthStartSignature(intake.data, serverType);
+  const data = await request<{ success: boolean; data: { authUrl: string } }>(`${url}/authorize`, { method: "POST", body: JSON.stringify({ deviceSignature }) }).catch(inWords);
   if (!/^https:\/\//i.test(data.data.authUrl)) throw new Error("This connector's sign-in link isn't valid.");
   return data.data.authUrl;
 }
@@ -3401,8 +3408,8 @@ const UNAPPROVED: Record<string, string> = {
   "sign-in-again": "Sign in to Spaces again to set up your passkey, then try again.",
 };
 
-/** This browser approved now, asking whether it still is (it can be revoked elsewhere); a failure in words. */
-async function ensureApproved(userId = ""): Promise<void> {
+/** Asks whether this browser is still approved (it can be revoked elsewhere) before signing. */
+async function stillApproved(userId = ""): Promise<void> {
   await devices.ensure(currentPasskeyAccount(userId), { recheck: true }).catch((err: unknown) => {
     throw err instanceof HttpError && UNAPPROVED[err.reason] ? new Error(UNAPPROVED[err.reason]) : err;
   });
@@ -3416,7 +3423,7 @@ function ask(task: AskTask, input: Record<string, unknown>, approve = true): Pro
     api: async (path, body) =>
       (await request<{ data: unknown }>(`${AUTH_API_URL}/api/v1${path}`, body && { method: "POST", body: JSON.stringify(body) })).data,
     signed: async (sign) => {
-      if (approve) await ensureApproved();
+      if (approve) await stillApproved();
       return sign().catch((err: unknown) => {
         throw err instanceof HttpError && err.reason === "device-not-approved" ? new Error(NOT_APPROVED) : err;
       });
@@ -3425,18 +3432,17 @@ function ask(task: AskTask, input: Record<string, unknown>, approve = true): Pro
 }
 
 async function signedBox(intake: CredentialIntake, box: IntakeBox, userId: string) {
-  await ensureApproved(userId);
+  await stillApproved(userId);
   const deviceSignature = await credentialSignature({ path: intake.path, kind: intake.kind, agent: intake.agent, box: box.sealed });
   return { ...box, deviceSignature };
 }
 
 /**
  * What a save sends for a connector's typed fields: `{ box }`, encrypted here for the data plane
- * and signed by this device; `{}` when nothing was typed. claw-auth never sees the values.
+ * and signed by this device, also when there was nothing to type. claw-auth never sees the values.
  */
 async function connectorCredentialsBody(intakeUrl: string, userId: string, credentials: Record<string, unknown>) {
   const typed = Object.fromEntries(Object.entries(credentials).flatMap(([k, v]) => (typeof v === "string" && v.trim() !== "" ? [[k, v]] : [])));
-  if (Object.keys(typed).length === 0) return {};
   const intake = await request<{ success: boolean; data: CredentialIntake }>(intakeUrl, { headers: { "x-user-id": userId } });
   return { box: await signedBox(intake.data, await sealConnectorFields(intake.data, typed), userId) };
 }
@@ -3532,6 +3538,8 @@ export function proofErrorText(reason: string): string {
     case "device-signature-required":
     case "device-not-approved":
       return "Approve in Spaces from a browser you've approved.";
+    case "device-unknown":
+      return "This browser's approval has expired or was revoked. Try again.";
     case "delegation-missing":
       return "Allow this connection on WhatsApp in its settings.";
     default:
@@ -3910,14 +3918,17 @@ export async function approveChatAction(
   // conversation, agent, subagent), asking for the passkey first when it isn't approved. The
   // data plane runs the write only with it.
   await devices.ensure(currentPasskeyAccount(userId));
-  const deviceSignature = await toolSignature({
-    server: pendingAction.serverType,
-    tool: pendingAction.tool,
-    params: pendingAction.params,
-    conversation: conversationId,
-    agent: slug,
-    subagent: pendingAction.subagentId,
-  });
+  const deviceSignature = await signForOrg((org) =>
+    toolSignature({
+      org,
+      server: pendingAction.serverType,
+      tool: pendingAction.tool,
+      params: pendingAction.params,
+      conversation: conversationId,
+      agent: slug,
+      subagent: pendingAction.subagentId,
+    }),
+  );
   const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat/approve-action`, {
     method: "POST",
     credentials: "include",

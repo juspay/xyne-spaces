@@ -11,7 +11,7 @@ vi.mock("../db.js", () => ({
   prisma: { mcpServer: { findUnique: async () => row(), findFirst: async () => row(), update: async (args: { data: unknown }) => (m.update(args.data), row()), delete: async () => row() } },
 }));
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: async () => undefined }));
-vi.mock("../lib/data-plane.js", async (original) => ({ ...(await original<object>()), storeText: m.storeText, deleteNamedTexts: m.deleteTexts }));
+vi.mock("../lib/data-plane.js", async (original) => ({ ...(await original<object>()), storeText: m.storeText, deleteNamedTexts: m.deleteTexts, forgetConnectorAddress: async () => undefined }));
 
 const { serversRouter: router } = await import("./servers.js");
 const { errorMiddleware } = await import("../lib/http.js");

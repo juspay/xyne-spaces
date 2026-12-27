@@ -8,6 +8,7 @@ import {
   isDeviceKey,
   intakeAad,
   isSealedText,
+  oauthStartSignature,
   ownChallenge,
   sealConnectorFields,
   sealTask,
@@ -139,6 +140,7 @@ describe("boundChallenge", () => {
   });
 
   it("matches the data plane's for a passkey added, removed or reset, and a delegation", async () => {
+    expect(await boundChallenge("org-address", ["org-1", "mcp-connector-approve", "acme https://mcp.acme.example"], "nonce-10")).toBe("XM5QqQ1x0IBP89TqEUEcetkWR5iu_DiEluW6YkzYj3c");
     expect(await boundChallenge("add-passkey", ["ab".repeat(32)], "nonce-6")).toBe("3XZkFS1fKzT8nCVIb5FrupJOjW8FPhV6j3G8tYK4V3c");
     expect(await boundChallenge("remove-passkey", ["cred-1"], "nonce-7")).toBe("1HosrOR2wNgddpN5iuk-aH17S6m_CNr8DqRJEaOQ9NY");
     expect(await boundChallenge("passkeys-reset", ["org-1", "claw-user-2"], "nonce-8")).toBe("NBGWb9UiKvQCcXCl0eiZNO98Uc1ZbsE8eCjjfy8JKa8");
@@ -251,6 +253,13 @@ describe("agent texts", () => {
     ["text-edit", () => textEditSignature("o1", "t_a", 3, [{ oldText: "a", newText: "b" }]), async () => ({ org: "o1", id: "t_a", base: 3, edits: await sha256Hex('[{"newText":"b","oldText":"a"}]') })],
   ])("%s claims", async (op, sign, claims) => {
     expect(await payload(await sign())).toMatchObject({ op, ...(await claims()), v: 1 });
+  });
+
+  it("oauth-start names the picked connector and the credential, and only a person's own", async () => {
+    const google = { keyId: "k", publicKey: "p", org: "org-a", user: "u1", path: "creds/mcp/user/srv-google", kind: "mcp:google" };
+    expect(await payload(await oauthStartSignature(google, "google"))).toMatchObject({ op: "oauth-start", org: "org-a", user: "u1", path: "creds/mcp/user/srv-google", kind: "mcp:google" });
+    await expect(oauthStartSignature(google, "slack")).rejects.toThrow(/another connector/);
+    await expect(oauthStartSignature({ ...google, path: "creds/mcp/global/srv-google" }, "google")).rejects.toThrow(/another connector/);
   });
 
   it("binds the open order and the edits, and carries no edit text", async () => {

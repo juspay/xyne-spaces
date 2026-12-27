@@ -170,7 +170,7 @@ export async function syncSdlcAgent(
 
   const rows: SdlcAgentSyncRow[] = [];
   for (const agent of agents) {
-    const changes = diffSdlcAgent(agent, desired);
+    let changes = diffSdlcAgent(agent, desired);
     if (!options.apply || changes.length === 0) {
       rows.push({ orgId: agent.orgId, agentId: agent.id, changes, applied: false });
       continue;
@@ -181,6 +181,7 @@ export async function syncSdlcAgent(
         // A person edited this prompt: theirs stays, the rest is synced.
         if (!isPersonsText(err)) throw err;
         createLogger("sdlc-sync").info(`[sdlc-sync] agent ${agent.id}: its prompt was edited by a person, kept`);
+        changes = changes.filter((change) => change.field !== "systemPrompt");
         return undefined;
       });
       if (put?.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put, createdByUserId: options.requesterId ?? null });

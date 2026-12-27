@@ -147,10 +147,11 @@ async function consumeGoalAction(actionNonce: string): Promise<boolean> {
   return result === "OK";
 }
 
+const legacyWriteCardKey = (messageId: string, actionId: string): string => `flow-action:legacy-write:${messageId}:${actionId}`;
+
 async function consumeLegacyWriteCard(messageId: string, actionId: string): Promise<boolean> {
   if (!messageId || !actionId) return false;
-  const key = `flow-action:legacy-write:${messageId}:${actionId}`;
-  const result = await redisService.getConnection().set(key, "1", "EX", LEGACY_WRITE_CARD_TTL_SEC, "NX");
+  const result = await redisService.getConnection().set(legacyWriteCardKey(messageId, actionId), "1", "EX", LEGACY_WRITE_CARD_TTL_SEC, "NX");
   return result === "OK";
 }
 
@@ -163,8 +164,8 @@ async function claimWriteCard(card: string): Promise<boolean> {
   return (await redisService.getConnection().set(writeCardKey(card), "1", "EX", WRITE_CARD_CLAIM_TTL_SEC, "NX")) === "OK";
 }
 
-async function releaseWriteCard(card: string): Promise<void> {
-  await redisService.getConnection().del(writeCardKey(card)).catch((err: unknown) => log.warn(`[flow-action] write card not released: ${errMsg(err)}`));
+async function releaseWriteCard(...keys: string[]): Promise<void> {
+  await redisService.getConnection().del(...keys).catch((err: unknown) => log.warn(`[flow-action] write card not released: ${errMsg(err)}`));
 }
 
 /** A proposed plan card is single-use. This closes the replay window between
@@ -1039,7 +1040,9 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // Every branch below answers an unfinished write with an error: the card can be used again.
       const answer = res.json.bind(res);
       res.json = (body: unknown) => {
-        if (!ran && (res.statusCode >= 400 || (body as AppActionResponse | undefined)?.type === "error")) void releaseWriteCard(writeCard);
+        if (!ran && (res.statusCode >= 400 || (body as AppActionResponse | undefined)?.type === "error")) {
+          void releaseWriteCard(writeCardKey(writeCard), ...(legacyWriteCard ? [legacyWriteCardKey(messageId, actionId)] : []));
+        }
         return answer(body);
       };
 

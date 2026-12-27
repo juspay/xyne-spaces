@@ -579,8 +579,6 @@ export interface DispatchCredentials {
   credentials: Record<string, unknown>;
   /** The connection's vault-sealed row: the data plane opens it, claw-auth never does. */
   sealed?: SealedMcpCredential;
-  /** Values for fields the stored credentials leave empty (the deployment's Bitbucket URL). */
-  defaults?: Record<string, unknown>;
 }
 
 /**
@@ -639,10 +637,7 @@ async function buildDispatch(
     // Claw's own tools for the connector run in their own session (connector-tools-server)
     // next to the upstream server's, with the same credentials.
     ...(opts.connectorTools ? { connectorTools: true } : definition.httpTemplate ? { httpTemplate: definition.httpTemplate } : {}),
-    credentials: {
-      ...(creds.sealed ? { sealed: creds.sealed.handle } : { inline }),
-      ...(creds.defaults ? { defaults: creds.defaults } : {}),
-    },
+    credentials: creds.sealed ? { sealed: creds.sealed.handle } : { inline },
   };
   return {
     session: { key: opts.connectorTools ? `${ref.key}${CONNECTOR_TOOLS_KEY_SUFFIX}` : ref.key, serverType: ref.serverType, fingerprint },

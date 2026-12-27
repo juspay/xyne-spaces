@@ -373,6 +373,11 @@ export async function orgSandboxProfiles(orgId: string): Promise<z.infer<typeof 
   return (await call("/v1/orgs/sandbox-profiles", { org: orgId }, SandboxProfiles, {}, PROFILES_TIMEOUT_MS)).profiles;
 }
 
+/** Take back the address approved for an org's connector (its type, as mcp-connector-approve names it). Fine when there is none. */
+export async function forgetConnectorAddress(org: string, server: string): Promise<void> {
+  await call("/v1/connectors/forget-address", { org, server }, z.object({ ok: z.literal(true) }));
+}
+
 const PasskeyList = z.object({ passkeys: z.array(z.unknown()) });
 
 /** Whether the user has a passkey at the data plane; undefined when that can't be told. */
@@ -1076,11 +1081,11 @@ export async function proxyConnection(input: {
 
 const Ciphertext = z.object({ ciphertext: z.string().min(1) });
 
-/** A connector's typed fields opened, tried (`check`) and sealed; a refusal (422) seals nothing. `box` unset: no fields. */
+/** A connector's typed fields opened, tried (`check`) and sealed; a refusal (422) seals nothing. */
 export async function obtainConnectorCredential(
   actor: ConnectionActor,
   credential: CredentialScope,
-  input: { serverType: string; httpTemplate: DispatchRequest["connector"]["httpTemplate"]; box: TypedKeyBox | undefined; required: string[]; check: { name: string; params: Record<string, unknown> } | undefined },
+  input: { serverType: string; httpTemplate: DispatchRequest["connector"]["httpTemplate"]; box: TypedKeyBox; required: string[]; check: { name: string; params: Record<string, unknown> } | undefined },
 ): Promise<string> {
   return (await call("/v1/mcp/credentials/obtain", { credential: credentialClaim(credential), ...input }, Ciphertext, scoped(actor, [credential], ["encrypt"]), CONNECT_TIMEOUT_MS)).ciphertext;
 }
@@ -1088,8 +1093,8 @@ export async function obtainConnectorCredential(
 /** Longer than the data plane's own limits for a check (45 s for the tool, 45 s for a listing after it). */
 const CONNECT_TIMEOUT_MS = 120_000;
 
-/** Start a connector's OAuth sign-in: the consent URL, and the flow that finishes it. */
-export async function startConnectorGrant(actor: ConnectionActor, credential: CredentialScope, input: { serverType: string; redirectUri: string; state: string }): Promise<{ flow: string; url: string }> {
+/** Start a connector's OAuth sign-in, signed by the person's browser: the consent URL, and the flow that finishes it. */
+export async function startConnectorGrant(actor: ConnectionActor, credential: CredentialScope, input: { serverType: string; redirectUri: string; state: string; deviceSignature: string }): Promise<{ flow: string; url: string }> {
   return call("/v1/mcp/grant/start", { credential: credentialClaim(credential), ...input }, z.object({ flow: z.string().min(1), url: z.string().min(1) }), scoped(actor, [credential], ["encrypt"]), CONNECT_TIMEOUT_MS);
 }
 
@@ -1418,8 +1423,8 @@ export async function copyText(
 }
 
 /**
- * The data plane kept a text because a person signed its active version and this server write
- * carries no signature of theirs. (`if-changed-not-allowed`: the same, from an older data plane.)
+ * The data plane kept a text that isn't the server's to replace: a person signed its active
+ * version, or another kind of write made it (`if-changed-not-allowed`).
  */
 export function isPersonsText(err: unknown): boolean {
   return err instanceof DataPlaneError && (err.reason === "text-needs-signature" || err.reason === "if-changed-not-allowed");
@@ -1688,7 +1693,8 @@ export async function ensureText<K extends TextKind>(kind: K, row: TextRows[K]):
 /**
  * Put `source` as `kind`'s text of `row`: a legacy column is imported first (ensureText), so
  * the put is the next version of its history. The put's `marker` is what the column stores;
- * `versionMarker` pins the version (a prompt version row).
+ * `versionMarker` pins the version (a prompt version row). `ifChanged`: no new version when an
+ * existing text already says this.
  */
 export async function storeText<K extends TextKind>(
   actor: TextActor,
@@ -1698,7 +1704,7 @@ export async function storeText<K extends TextKind>(
   opts: { base?: number | undefined; ifChanged?: boolean } = {},
 ): Promise<PutTextResult> {
   const ref = await ensureText(kind, row);
-  return putText(actor, { target: textTarget(kind, row), id: ref?.id, source, base: opts.base, ...(opts.ifChanged ? { ifChanged: true } : {}) });
+  return putText(actor, { target: textTarget(kind, row), id: ref?.id, source, base: opts.base, ...(ref && opts.ifChanged ? { ifChanged: true } : {}) });
 }
 
 /**

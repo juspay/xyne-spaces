@@ -85,7 +85,7 @@ const Challenge = z.object({ challenge: z.string(), nonce: z.string().optional()
  * action that claw-auth put in the request makes another challenge, so Touch ID never signs it.
  */
 type BoundPurpose =
-  | "approve" | "admin" | "org-admin" | "agent-grant" | "llm-endpoint"
+  | "approve" | "admin" | "org-admin" | "org-address" | "agent-grant" | "llm-endpoint"
   | "add-passkey" | "remove-passkey" | "passkeys-reset" | "revoke" | "delegate" | "delegate-connection";
 
 export async function boundChallenge(purpose: BoundPurpose, approved: string[], nonce: string): Promise<string> {
@@ -442,9 +442,10 @@ async function passkeyProof(api: DeviceApi, user: User, vouch: SpacesVouch | nul
  * which checks it and uses it once. Call from a click.
  */
 async function adminPasskey(api: DeviceApi, user: User, vouch: SpacesVouch, action: string, target: string): Promise<string> {
-  const proof = await passkeyProof(api, user, vouch, "admin", { action, target }, [action, target]);
-  return b64url(enc.encode(JSON.stringify(proof)));
+  return passkeyHeader(await passkeyProof(api, user, vouch, "admin", { action, target }, [action, target]));
 }
+
+const passkeyHeader = (proof: PasskeyProof) => b64url(enc.encode(JSON.stringify(proof)));
 
 /** Someone else's connection (`agent:<id>`, `global`, `subagent:<id>`) on a server, for an agent. */
 export type AgentGrant = { server: string; credential: string };
@@ -497,6 +498,14 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
     list: () => api("list", {}, DeviceList),
     /** The `x-claw-admin-passkey` header value for one admin action on one target. */
     adminPasskey: (user: User, action: string, target: string) => adminPasskey(api, user, vouch, action, target),
+    /**
+     * That header's value for approving where one of the connectors of `org`, the user's org, goes
+     * (`target`: connectorApprovalTarget). The passkey signs `org`, the action and `target`.
+     */
+    connectorAddressPasskey: async (user: User, org: string, target: string) => {
+      const action = "mcp-connector-approve";
+      return passkeyHeader(await passkeyProof(api, user, vouch, "org-address", { action, target }, [org, action, target]));
+    },
     /** Grants of others' credentials in the user's org, or only `agentId`'s. */
     agentGrants: (agentId?: string) => api("agent-grants", agentId ? { agent: agentId } : {}, AgentGrantList),
     /**
@@ -801,8 +810,9 @@ export async function argsHash(params: unknown): Promise<string> {
   return sha256Hex(canonicalJson(params ?? {}));
 }
 
-/** A write to approve: the tool call as the pending action names it. */
+/** A write to approve: the tool call as the pending action names it, in `org`, the signer's. */
 export type ToolCall = {
+  org?: string | undefined;
   server: string;
   tool: string;
   params: unknown;
@@ -813,12 +823,13 @@ export type ToolCall = {
 
 /**
  * A signature that approves one write: exactly this tool with these arguments (their canonical
- * SHA-256), in `conversation`, for `agent` / `subagent` when the pending action names them. The
+ * SHA-256), in `org`, in `conversation`, for `agent` / `subagent` when the pending action names them. The
  * data plane runs it once; claw-auth can't change the call.
  */
 export async function toolSignature(call: ToolCall): Promise<string> {
   return deviceSignature({
     op: "tool",
+    ...forOrg(call.org),
     server: call.server,
     tool: call.tool,
     args: await argsHash(call.params),
@@ -1000,6 +1011,20 @@ export async function credentialSignature(c: { path: string; kind: string; agent
   return deviceSignature({ op: "credential", path: c.path, kind: c.kind, ...(c.agent ? { agent: c.agent } : {}), sealed });
 }
 
+/** What a connector's credential is called in a box and a signature (data plane connect.rs `intake_kind`). */
+const connectorKind = (serverType: string) => `mcp:${serverType}`;
+
+/**
+ * This device's signature starting the sign-in to `serverType`, the connector the person picked
+ * (op "oauth-start"), for their own credential named by `intake` (the org, person and path a typed
+ * connector's box is sealed for). An intake for another connector, or not a person's, is not signed.
+ */
+export async function oauthStartSignature(intake: CredentialIntake, serverType: string): Promise<string> {
+  const kind = connectorKind(serverType);
+  if (intake.kind !== kind || !intake.path.startsWith("creds/mcp/user/")) throw new Error("This sign-in is for another connector. Try again.");
+  return deviceSignature({ op: "oauth-start", org: intake.org, user: intake.user, path: intake.path, kind });
+}
+
 /** This device's signature for forking `conversationId` into another of this user's conversations
  *  with the same agent (op "refs-copy"): the data plane copies its history only with it. */
 export async function forkSignature(conversationId: string): Promise<string> {
@@ -1124,12 +1149,13 @@ const orgs = new Map<string, Promise<string | undefined>>();
 
 /**
  * The org this browser's session acts in, which every text signature names, from claw-auth at
- * `baseUrl` (`…/api/v1`). Kept until forgetClawOrg; undefined when claw-auth doesn't say.
+ * `baseUrl` (`…/api/v1`), in the workspace `headers` name if any. Kept until forgetClawOrg; undefined when claw-auth doesn't say.
  */
 export function clawOrg(baseUrl: string, headers: Record<string, string> = {}): Promise<string | undefined> {
-  const known = orgs.get(baseUrl) ?? fetchData(`${baseUrl}/users/me`, Me, undefined, headers).then((me) => me.orgId);
-  orgs.set(baseUrl, known);
-  known.catch(() => orgs.delete(baseUrl));
+  const key = `${baseUrl} ${headers["x-workspace-id"] ?? ""}`;
+  const known = orgs.get(key) ?? fetchData(`${baseUrl}/users/me`, Me, undefined, headers).then((me) => me.orgId);
+  orgs.set(key, known);
+  known.catch(() => orgs.delete(key));
   return known;
 }
 

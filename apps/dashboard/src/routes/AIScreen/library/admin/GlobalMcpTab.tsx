@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/Input';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { clawErrorText } from '@/services/claw/clawRequest';
-import { clawProofErrorText } from '@/services/claw/clawDevice';
+import { clawAdminActionErrorText } from '@/services/claw/clawDevice';
 import {
   deleteMcpGlobalCredentials,
   getMcpGlobalCredentials,
@@ -23,13 +23,6 @@ import { AdminToolbarPortal } from './components/AdminToolbarSlot';
 import { AdminSearchField } from './components/AdminSearchField';
 import { HighlightMatch } from './components/HighlightMatch';
 import { credentialFieldsKey, globalMcpKey } from './hooks/adminQueryKeys';
-
-/** A passkey refusal or cancel in plain words, else the usual claw error copy. */
-function adminActionErrorText(error: unknown, fallback: string): string {
-  const reason =
-    error instanceof Error ? ('reason' in error ? String(error.reason) : error.message) : '';
-  return clawProofErrorText(reason) ?? clawErrorText(error, fallback);
-}
 
 function CredentialsForm({
   userId,
@@ -177,7 +170,7 @@ export function GlobalMcpTab({ userId }: { userId: string }): ReactElement {
       setRevokeTarget(null);
       refresh();
     },
-    onError: error => toast.error(adminActionErrorText(error, 'Could not revoke credentials')),
+    onError: error => toast.error(clawAdminActionErrorText(error, 'Could not revoke credentials')),
   });
 
   const deleteCreds = useMutation({

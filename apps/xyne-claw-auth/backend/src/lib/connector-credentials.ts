@@ -28,7 +28,7 @@ export async function connectorIntake(ref: McpRowRef, serverType: string): Promi
 }
 
 /**
- * The box in a save's body, undefined for a connector with nothing to type. Readable `credentials`
+ * The box in a save's body, undefined when there is none. Readable `credentials`
  * are refused: an app too old to encrypt them must not get used to sending them.
  */
 export function connectorBox(body: unknown): TypedKeyBox | undefined {
@@ -41,6 +41,9 @@ export function connectorBox(body: unknown): TypedKeyBox | undefined {
   if (!parsed.success) throw badRequest("box must be { keyId, epk, sealed, deviceSignature }");
   return parsed.data;
 }
+
+/** A connection asked for without a browser's signature: an app that can't sign, or a page from before it did. */
+export const notSigned = () => new HttpError(409, "Connect from Xyne Spaces in your browser. If you're there already, reload the page and try again.");
 
 /** Have the data plane try and seal a connector's typed credentials: the row's columns. Throws HttpError with what to tell the person. */
 export async function sealTypedConnector(input: {
@@ -57,6 +60,8 @@ export async function sealTypedConnector(input: {
   if (!definition) throw badRequest(`Unknown server type: ${server.type}`);
   const required = definition.credentialFields.filter((f) => !f.optional).map((f) => f.name);
   if (required.length > 0 && !box) throw badRequest(`${server.type} requires '${required[0]}'`);
+  // The browser signs a box also when there is nothing to type.
+  if (!box) throw notSigned();
   const { name, params } = definition.healthCheck;
   const sealed = obtainConnectorCredential(await connectionActor(input.actorUserId), scope, {
     serverType: server.type,

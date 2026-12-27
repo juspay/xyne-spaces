@@ -15,6 +15,7 @@ import type { Request } from "express";
 import { errMsg } from "./errors.js";
 import { prisma } from "../db.js";
 import { workspaceOfBot } from "../acl/identity.js";
+import { currentPrincipal } from "../acl/principal.js";
 import { agentCallsConfigured, agentDirectoryGet, serviceCall, SpacesAgentError, type DirectoryAuth } from "./spaces-agent-client.js";
 import { spacesAppFetch } from "../surfaces/spaces/client.js";
 
@@ -197,7 +198,8 @@ export async function getSpacesUserById(
  * lives on the user row itself, so this session-independent lookup is the
  * reliable fallback. A canonical Claw user with several Spaces memberships
  * must supply its selected workspace; this helper deliberately refuses to
- * choose an arbitrary workspace.
+ * choose an arbitrary workspace. Inside the user's own run it is the workspace
+ * the run started in, unless the caller names one.
  *
  * Returns null when the user is missing, has no workspace, or the lookup fails
  * — callers treat null as "couldn't resolve".
@@ -208,6 +210,8 @@ export async function getWorkspaceIdForUser(
   requestedWorkspaceId?: string | null,
 ): Promise<string | null> {
   if (!userId) return null;
+  const run = currentPrincipal();
+  if (run?.kind === "run" && run.userId === userId) requestedWorkspaceId ??= run.workspaceId;
 
   const started = Date.now();
   try {

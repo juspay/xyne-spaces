@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/Input';
 import Tooltip from '@/components/ui/Tooltip';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { clawErrorText } from '@/services/claw/clawRequest';
+import { clawAdminActionErrorText } from '@/services/claw/clawDevice';
 import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
 import {
   approveAgentRequest,
@@ -35,6 +36,7 @@ import {
 } from '@/services/claw/clawAdminService';
 import { getClawAgentDetail } from '@/services/claw/clawAuthAgentsService';
 import { PromptDiff } from '@/components/flowUI/nodes/agent/UpdateAgentCard';
+import { connectorDefinition as connectorTemplates } from '../../../../../../../packages/xyne-claw-shared/src/mcp/connector-address';
 import { hasAnyMarker } from '../../../../../../../packages/xyne-claw-shared/src/text-refs';
 import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
 import type {
@@ -88,6 +90,8 @@ interface UnifiedRequest {
   isDraft?: boolean;
   approveLabel: string;
   approveDisabled?: boolean;
+  /** What the approver confirms with their passkey, shown before it's asked for. */
+  approveDetail?: ReactNode;
   onApprove: () => void;
   onReject: (note?: string) => void;
   onView?: (() => void) | undefined;
@@ -184,7 +188,7 @@ const DetailPanel = ({
         <span className='text-xs font-medium text-foreground'>{entry.label}</span>
         <span
           className={cn(
-            'wrap-break-word text-xs text-muted-foreground',
+            'whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground',
             entry.scrollable && 'max-h-24 overflow-y-auto',
           )}
         >
@@ -303,6 +307,22 @@ const connectorDefinition = (server: McpPublishRequest): string =>
     2,
   );
 
+/** The URL and headers the admin's passkey approves, exactly as `approveServerPublish` signs them. */
+const ConnectorApprovalDetail = ({ server }: { server: McpPublishRequest }): ReactElement => {
+  const { url, headers } = connectorTemplates(server.httpConfigTemplate);
+  return (
+    <DetailPanel
+      entries={[
+        { label: 'URL', value: url },
+        {
+          label: 'Headers',
+          value: headers.map(([name, value]) => `${name}: ${value}`).join('\n') || 'None',
+        },
+      ]}
+    />
+  );
+};
+
 const mcpOwnerId = (server: McpPublishRequest): string | null => {
   const owner = (server.connectorMeta ?? {})['ownerUserId'];
   if (typeof owner === 'string' && owner) return owner;
@@ -352,6 +372,7 @@ export function RequestsTab({
   const libraryPath = workspaceId ? `/${workspaceId}/ai/library` : '/ai/library';
   const [rejectingKey, setRejectingKey] = useState<string | null>(null);
   const [rejectNote, setRejectNote] = useState('');
+  const [approvingKey, setApprovingKey] = useState<string | null>(null);
   const [kindFilter, setKindFilter] = useState('');
   const [query, setQuery] = useState('');
   const [openDetailKey, setOpenDetailKey] = useState<string | null>(null);
@@ -433,7 +454,11 @@ export function RequestsTab({
       toast.success('Connector published');
       refreshMcp();
     },
-    onError: error => toast.error(clawErrorText(error, 'Approve failed')),
+    onError: error => {
+      toast.error(clawAdminActionErrorText(error, 'Approve failed'));
+      // It may have changed since the list was loaded: show it as it is now.
+      refreshMcp();
+    },
   });
 
   const rejectMcp = useMutation({
@@ -551,6 +576,7 @@ export function RequestsTab({
           </pre>
         ),
         approveLabel: 'Approve',
+        approveDetail: <ConnectorApprovalDetail server={server} />,
         onApprove: () => runApproveMcp(server),
         onReject: note => runRejectMcp({ serverId: server.id, ...(note ? { note } : {}) }),
         rejectPlaceholder: 'Reason for rejection (shown to the connector author)',
@@ -720,8 +746,13 @@ export function RequestsTab({
                         variant='ghost'
                         size='icon'
                         aria-label={row.approveLabel}
+                        aria-expanded={row.approveDetail ? approvingKey === row.key : undefined}
                         disabled={busy || row.approveDisabled}
-                        onClick={row.onApprove}
+                        onClick={() => {
+                          if (!row.approveDetail) return row.onApprove();
+                          setRejectingKey(null);
+                          setApprovingKey(prev => (prev === row.key ? null : row.key));
+                        }}
                         className='size-7 text-muted-foreground hover:text-status-success'
                         data-track-category='Claw Admin'
                         data-track-name={`Approve ${row.kind} request`}
@@ -739,6 +770,7 @@ export function RequestsTab({
                         disabled={busy}
                         onClick={() => {
                           setRejectNote('');
+                          setApprovingKey(null);
                           setRejectingKey(prev => (prev === row.key ? null : row.key));
                         }}
                         className='size-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive'
@@ -775,6 +807,24 @@ export function RequestsTab({
                 Confirm reject
               </Button>
             </div>
+          )}
+
+          {approvingKey === row.key && row.approveDetail && (
+            <>
+              {row.approveDetail}
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                className='mt-2'
+                disabled={busy}
+                onClick={row.onApprove}
+                data-track-category='Claw Admin'
+                data-track-name='Confirm approve request'
+              >
+                Approve with passkey
+              </Button>
+            </>
           )}
 
           {openDetailKey === row.key && row.detail}
