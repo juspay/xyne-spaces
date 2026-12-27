@@ -16,6 +16,10 @@ import {
   shareSignature,
   textSignature,
   textActivateSignature,
+  textDeleteSignature,
+  removedFileTexts,
+  clawOrg,
+  forgetClawOrg,
   aimAtRow,
   withSealedTexts,
   type NewTextRow,
@@ -971,7 +975,7 @@ export async function activatePromptVersion(slug: string, version: number): Prom
   // The data plane activates it on this device's text-activate signature over the prompt's text id.
   const { data: agent } = await request<{ success: boolean; data: Agent }>(`${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}`);
   const id = parseTextMarker(agent.systemPrompt)?.id;
-  const deviceSignature = id ? await signApproved(() => textActivateSignature(id, version, "activate")) : undefined;
+  const deviceSignature = id ? await signForOrg((org) => textActivateSignature(org, id, version, "activate")) : undefined;
   const data = await request<{ success: boolean; data: Agent }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/prompt-versions/${version}/activate`,
     { method: "POST", body: JSON.stringify({ deviceSignature }) },
@@ -3316,6 +3320,12 @@ async function signApproved(sign: () => Promise<string>, userId = ""): Promise<s
   return sign();
 }
 
+/** signApproved with the org this session acts in, asked for afresh. */
+function signForOrg(sign: (org: string | undefined) => Promise<string>): Promise<string> {
+  forgetClawOrg();
+  return signApproved(async () => sign(await clawOrg(`${AUTH_API_URL}/api/v1`)));
+}
+
 /** A route's text field as this browser sends it: sealed for the data plane, signed by this device. */
 export type SealedText = { box: { keyId: string; epk: string; sealed: string }; deviceSignature: string; base?: number };
 
@@ -3330,7 +3340,7 @@ async function sealedText(kind: string, target: Record<string, unknown>, text: s
   });
   const intake = newRow ? aimAtRow(named, newRow) : named;
   const box = await sealText(intake, text);
-  const deviceSignature = await signApproved(() => textSignature({ kind: intake.kind, slot: intake.slot, box: box.sealed, base: intake.base, activate: true }));
+  const deviceSignature = await signApproved(() => textSignature({ org: intake.org, kind: intake.kind, slot: intake.slot, box: box.sealed, base: intake.base, activate: true }));
   return { box, deviceSignature, ...(intake.base ? { base: intake.base } : {}) };
 }
 
@@ -4319,6 +4329,8 @@ export async function deleteSkill(slug: string): Promise<void> {
 export interface SkillFileMeta {
   id: string;
   relativePath: string;
+  /** Its stored text, which a signature names when an upload removes the file. */
+  textId?: string;
   contentType: string | null;
   sizeBytes: number;
   createdAt?: string;
@@ -4350,9 +4362,11 @@ export async function replaceSkillFiles(
   const sealed = await Promise.all(
     files.map((f) => withSealed(f, { content: ["skill-file", { skillFile: { skillSlug: slug, relativePath: f.relativePath } }] })),
   );
+  const removed = removedFileTexts(await listSkillFiles(slug), files);
+  const deleteSignature = removed.length ? await signForOrg((org) => textDeleteSignature(org, removed)) : undefined;
   const data = await request<{ success: boolean; data: SkillFileMeta[] }>(
     `${AUTH_API_URL}/api/v1/skills/${encodeURIComponent(slug)}/files`,
-    { method: "PUT", body: JSON.stringify({ files: sealed }) },
+    { method: "PUT", body: JSON.stringify({ files: sealed, deleteSignature }) },
   );
   return data.data;
 }
@@ -8857,7 +8871,7 @@ export async function rollbackLoopCommand(id: string, version: number): Promise<
   const snapshot = versions.find((v) => v.version === version)?.snapshot ?? {};
   const deviceSignatures: Record<string, string> = {};
   for (const ref of [snapshot.instruction, snapshot.judgeQuestion].map(parseTextMarker)) {
-    if (ref?.version) deviceSignatures[`${ref.id}@${ref.version}`] = await signApproved(() => textActivateSignature(ref.id, ref.version!, "activate"));
+    if (ref?.version) deviceSignatures[`${ref.id}@${ref.version}`] = await signForOrg((org) => textActivateSignature(org, ref.id, ref.version!, "activate"));
   }
   const data = await request<{ success: boolean; data: LoopCommandRow }>(`${AUTH_API_URL}/api/v1/loop-commands/${encodeURIComponent(id)}/rollback`, { method: "POST", body: JSON.stringify({ version, deviceSignatures }) });
   return openStoredTexts(data.data);

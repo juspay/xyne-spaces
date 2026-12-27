@@ -1118,28 +1118,62 @@ export async function withSealedTexts<P extends object>(
   return out as unknown as P;
 }
 
+/** claw-auth's /users/me, for the org this session acts in. */
+const Me = z.object({ orgId: z.string().min(1).optional() });
+const orgs = new Map<string, Promise<string | undefined>>();
+
+/**
+ * The org this browser's session acts in, which every text signature names, from claw-auth at
+ * `baseUrl` (`…/api/v1`). Kept until forgetClawOrg; undefined when claw-auth doesn't say.
+ */
+export function clawOrg(baseUrl: string, headers: Record<string, string> = {}): Promise<string | undefined> {
+  const known = orgs.get(baseUrl) ?? fetchData(`${baseUrl}/users/me`, Me, undefined, headers).then((me) => me.orgId);
+  orgs.set(baseUrl, known);
+  known.catch(() => orgs.delete(baseUrl));
+  return known;
+}
+
+/** Ask for the org again (the data plane said a signature named another one). */
+export const forgetClawOrg = (): void => orgs.clear();
+
+const forOrg = (org: string | undefined) => (org ? { org } : {});
+
 /** Saving one text (op "text"): `box` is sealText's `sealed`; the signature names its SHA-256 hex. */
-export async function textSignature(t: { kind: string; slot: string; box: string; base?: number | undefined; activate: boolean }): Promise<string> {
+export async function textSignature(t: { org: string | undefined; kind: string; slot: string; box: string; base?: number | undefined; activate: boolean }): Promise<string> {
   const sealed = await sha256HexBytes(unb64url(t.box));
-  return deviceSignature({ op: "text", kind: t.kind, slot: t.slot, sealed, ...(t.base !== undefined ? { base: t.base } : {}), activate: t.activate });
+  return deviceSignature({ op: "text", ...forOrg(t.org), kind: t.kind, slot: t.slot, sealed, ...(t.base !== undefined ? { base: t.base } : {}), activate: t.activate });
 }
 
 /** Opening `ids` (`t_…` or `t_…@n`, in request order) for `transitKey` (the `x-claw-transit-key` value). */
-export async function textOpenSignature(transitKey: string, ids: readonly string[]): Promise<string> {
-  return deviceSignature({ op: "text-open", transitKey, texts: await sha256Hex(ids.join("\n")) });
+export async function textOpenSignature(org: string | undefined, transitKey: string, ids: readonly string[]): Promise<string> {
+  return deviceSignature({ op: "text-open", ...forOrg(org), transitKey, texts: await sha256Hex(ids.join("\n")) });
 }
 
 /** Making a saved or proposed version active (a rollback, an approved proposal), or rejecting a proposal. */
-export async function textActivateSignature(id: string, version: number, action: "activate" | "reject"): Promise<string> {
-  return deviceSignature({ op: "text-activate", id, version, action });
+export async function textActivateSignature(org: string | undefined, id: string, version: number, action: "activate" | "reject"): Promise<string> {
+  return deviceSignature({ op: "text-activate", ...forOrg(org), id, version, action });
 }
 
 /** Copying text `from` (`t_…` or `t_…@n`) into the text of slot `toSlot`. */
-export async function textCopySignature(from: string, toSlot: string): Promise<string> {
-  return deviceSignature({ op: "text-copy", from, toSlot });
+export async function textCopySignature(org: string | undefined, from: string, toSlot: string): Promise<string> {
+  return deviceSignature({ op: "text-copy", ...forOrg(org), from, toSlot });
+}
+
+/** A skill file's path as claw-auth stores it (normalizeSkillRelativePath). */
+const storedPath = (path: string) => path.trim().replace(/\\/g, "/").split("/").filter((s) => s && s !== ".").join("/");
+
+/** The texts of the files of a skill (as its file list names them) that an upload of `files` removes. */
+export function removedFileTexts(current: ReadonlyArray<{ relativePath: string; textId?: string | undefined }>, files: ReadonlyArray<{ relativePath: string }>): string[] {
+  const kept = new Set(files.map((f) => storedPath(f.relativePath)));
+  return current.flatMap((f) => (f.textId && !kept.has(f.relativePath) ? [f.textId] : []));
+}
+
+/** Deleting texts `ids` with every version, whatever their order. */
+export async function textDeleteSignature(org: string | undefined, ids: readonly string[]): Promise<string> {
+  return deviceSignature({ op: "text-delete", ...forOrg(org), texts: await sha256Hex([...ids].sort().join("\n")) });
 }
 
 /** Approving anchored edits on version `base` of text `id`: the signature names the edits' canonical SHA-256. */
-export async function textEditSignature(id: string, base: number, edits: ReadonlyArray<{ oldText: string; newText: string }>): Promise<string> {
-  return deviceSignature({ op: "text-edit", id, base, edits: await sha256Hex(canonicalJson(edits)) });
+export async function textEditSignature(org: string | undefined, id: string, base: number, edits: ReadonlyArray<{ oldText: string; newText: string }>): Promise<string> {
+  return deviceSignature({ op: "text-edit", ...forOrg(org), id, base, edits: await sha256Hex(canonicalJson(edits)) });
 }

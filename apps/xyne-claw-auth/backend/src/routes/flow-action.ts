@@ -1154,7 +1154,15 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         const draftOnly = applyToDraft === true && (tool === "create-agent" || tool === "update-agent");
         const outcome = draftOnly
           ? { ok: true as const, message: "Agent setup updated" }
-          : await applyAgentToolAction(tool, params, writeClawUserId);
+          : await applyAgentToolAction(tool, params, writeClawUserId, deviceSignature
+              // What the browser's signature names (dashboard signedWriteAction).
+              ? { deviceSignature, conversation: conversationId, agent: agentSlug, subagent: subagentId }
+              : undefined);
+        if (!outcome.ok && outcome.reason) {
+          // As for a connector's write below: the browser signs again, so the card stays as it is.
+          res.status(403).json({ type: "error", code: outcome.reason, message: outcome.error } satisfies AppActionResponse);
+          return;
+        }
         if (!outcome.ok) {
           resp = { type: "close_screen", finalMessage: `${outcome.error}` };
           if (xyneAiCard) {

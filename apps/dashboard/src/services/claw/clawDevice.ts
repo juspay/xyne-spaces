@@ -16,6 +16,9 @@ import {
   type IntakeBox,
   shareSignature,
   textActivateSignature,
+  textDeleteSignature,
+  clawOrg,
+  forgetClawOrg,
   textSignature,
   type NewTextRow,
   type TextIntake,
@@ -438,6 +441,7 @@ export async function sealClawText(
   const deviceSignature = await signWithClawDevice(
     () =>
       textSignature({
+        org: intake.org,
         kind: intake.kind,
         slot: intake.slot,
         box: box.sealed,
@@ -477,7 +481,21 @@ export function clawTextActivateSignature(
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
   const [id = '', version] = key.split('@');
-  return signWithClawDevice(() => textActivateSignature(id, Number(version), action), user);
+  return signForClawOrg(org => textActivateSignature(org, id, Number(version), action), user);
+}
+
+/** The device signature that deletes stored texts `ids` (a skill's removed files). */
+export function clawTextDeleteSignature(ids: readonly string[]): Promise<string> {
+  return signForClawOrg(org => textDeleteSignature(org, ids));
+}
+
+/** A signature naming the org this session acts in, asked for afresh: a workspace switch changes it. */
+function signForClawOrg(
+  sign: (org: string | undefined) => Promise<string>,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<string> {
+  forgetClawOrg();
+  return signWithClawDevice(async () => sign(await clawOrg(`${CLAW_API_BASE}/api/v1`)), user);
 }
 
 /** What to sign to finish connecting an account, as claw-auth's start reply names it. */
