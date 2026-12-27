@@ -70,7 +70,7 @@ const fakeDb = new Proxy({} as Record<string, unknown>, { get: (_t, k: string) =
 vi.mock("../db.js", () => ({ prisma: fakeDb, asSealedImport: (fn: () => unknown) => fn() }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { textTarget, openOwnToolCall, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers, askForBrowser, judgePass, forgetConnectorAddress } = await import("./data-plane.js");
+const { textTarget, openOwnToolCall, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers, askForBrowser, askTwinGate, judgePass, forgetConnectorAddress } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -657,6 +657,16 @@ describe("small model tasks and a pass's judge", () => {
     const { userId, orgId, agentId, conversationId } = pass;
     expect(mint).toHaveBeenCalledWith(expect.objectContaining({ userId, orgId, agentId, conversationId, ops: ["decrypt"] }));
     await expect(judgePass("no-run", result, { kind: "ui-test" })).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("asks the twin's gate as the twin's owner, and keeps only its decision and markers", async () => {
+    const answer = { respond: true, confidence: 0.8, reason: "⟦ref:a⟧", preview: "⟦ref:b⟧", records: "⟦ref:c⟧", trace: "⟦ref:d⟧" };
+    answering({ ...answer, source: "llm" });
+    const owner = { orgId: "org-a", userId: "u1", conversationId: "twin-memory" };
+    const known = { channelName: "eng", patterns: ["p"], inThread: false };
+    expect(await askTwinGate(owner, { content: "sealed", note: "signed" }, known)).toEqual(answer);
+    expect([calls.at(-1)!.path, calls.at(-1)!.body]).toEqual(["/v1/twin-gate", { content: "sealed", note: "signed", ...known }]);
+    expect(mint).toHaveBeenCalledWith(expect.objectContaining({ ...owner, ops: ["encrypt", "decrypt"] }));
   });
 });
 

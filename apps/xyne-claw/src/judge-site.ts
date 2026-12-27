@@ -110,14 +110,3 @@ export function answerProb(answers: Record<string, XorAnswer>, id: string): numb
   const v = a.noul ?? a.score;
   return typeof v === "number" && Number.isFinite(v) ? v : undefined;
 }
-
-/**
- * Three-way band on a probability: ≥ high → "yes", ≤ low → "no", else null
- * (unsure → caller falls back). The one rule every gating site shares.
- */
-export function band(p: number | undefined, high: number, low: number): "yes" | "no" | null {
-  if (p === undefined) return null;
-  if (p >= high) return "yes";
-  if (p <= low) return "no";
-  return null;
-}

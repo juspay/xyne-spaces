@@ -13,7 +13,7 @@
  * sentence (lib/twin-event-error.ts); any other message goes into the trace.
  */
 
-import type { ClassifierExchange, MemoryUpdateCheck, SynthesizeFileTrace, UserMemoryCuratorTrace } from "xyne-claw-shared";
+import type { MemoryUpdateCheck, SynthesizeFileTrace, UserMemoryCuratorTrace } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
 import { isTwinEventError, personaFilesFailed, TWIN_EVENT_FAILED } from "../lib/twin-event-error.js";
@@ -342,98 +342,64 @@ export async function finishCuratorBatchEvent(
   return done ?? recordPipelineEvent(input);
 }
 
-/** Stored on a runType="gate" event: one respond/ignore decision + (for LLM
- *  decisions) the full exchange, so the pipeline UI can show input message,
- *  system prompt, user prompt, response, and thinking. */
-interface GateTrace {
-  kind: "gate";
-  respond: boolean;
-  confidence: number;
-  reason: string;
-  /** rule-dm / rule-thread / insufficient-data / no-patterns / llm / fail-open */
-  decisionSource: string;
-  incoming: string;
-  channelName?: string;
-  channelType?: string;
-  senderName?: string;
-  // Present only for LLM decisions (the rails have no exchange):
-  systemPrompt?: string;
-  userPrompt?: string;
-  response?: string;
-  thinking?: string;
-  model?: string;
-  /** Set when the gate FAILED (timeout / HTTP error / bad response) and
-   *  fail-opened. Recorded with status="error" so failures are visible in the
-   *  pipeline UI instead of being silently dropped. */
-  error?: string;
-  /** Every classifier (Jev) call the gate made, in full — present whether Jev
-   *  decided or handed off to the LLM. */
-  classifier?: ClassifierExchange[];
-}
+/** What the data plane made of a gate check: `records` and `trace` are markers of JSON sealed for the twin's owner. */
+type GateDecided = { respond: boolean; confidence: number; records: string; trace: string };
 
 /**
  * Record ONE respond/ignore gate decision as a pipeline event (runType="gate")
  * so it shows in the activity feed alongside curator runs, filterable on its own.
  * status = "ok" when the twin replied, "empty" when it stayed silent (reuses the
- * feed's status chip).
+ * feed's status chip), "error" when the gate gave no answer.
  */
 export async function recordGateEvent(input: {
   userId: string;
-  incoming: string;
   channelName?: string;
   senderName?: string;
   sourceMessageId?: string;
-  decision: { respond: boolean; confidence: number; reason: string; source: string };
-  llm?: { systemPrompt: string; userPrompt: string; response: string; thinking?: string; model: string } | null;
-  classifier?: ClassifierExchange[] | null;
-  /** Set when the gate failed (timeout / HTTP error / bad response). Records the
-   *  event with status="error" so it's visible + filterable in the pipeline UI. */
-  error?: string;
   durationMs: number;
-}): Promise<string | null> {
-  return bestEffort("recordGateEvent failed", { userId: input.userId }, null, () => {
+} & ({ decided: GateDecided } | { error: string })): Promise<string | null> {
+  return bestEffort("recordGateEvent failed", { userId: input.userId }, null, async () => {
     const now = new Date();
-    const trace: GateTrace = {
-      kind: "gate",
-      respond: input.decision.respond,
-      confidence: input.decision.confidence,
-      reason: input.decision.reason,
-      decisionSource: input.decision.source,
-      incoming: input.incoming.slice(0, 2000),
-      ...(input.channelName ? { channelName: input.channelName } : {}),
-      ...(input.senderName ? { senderName: input.senderName } : {}),
-      ...(input.error ? { error: input.error } : {}),
-      ...(input.classifier?.length ? { classifier: input.classifier } : {}),
-      ...(input.llm
-        ? {
-            systemPrompt: input.llm.systemPrompt,
-            userPrompt: input.llm.userPrompt,
-            response: input.llm.response,
-            ...(input.llm.thinking ? { thinking: input.llm.thinking } : {}),
-            model: input.llm.model,
-          }
-        : {}),
-    };
-    return insertEvent({
+    const row = {
       userId: input.userId,
       runType: "gate",
       source: `gate:${input.sourceMessageId ?? now.getTime()}`,
       sourceKind: null,
       windowFrom: now,
       windowTo: now,
-      status: input.error ? "error" : input.decision.respond ? "ok" : "empty",
       recordCount: 1,
-      records: [
-        {
-          id: input.sourceMessageId ?? "incoming",
-          type: "mention",
-          ts: now.toISOString(),
-          ...(input.channelName ? { channelName: input.channelName } : {}),
-          textPreview: input.incoming.slice(0, 300),
-        },
-      ],
       durationMs: input.durationMs,
-      trace,
+    };
+    if ("decided" in input) {
+      const { respond, confidence, records, trace } = input.decided;
+      const created = await prisma.digitalTwinPipelineEvent.create({
+        data: {
+          ...row,
+          status: respond ? "ok" : "empty",
+          records: { sealedJson: records },
+          // How the data plane decided is in the sealed trace.
+          trace: { kind: "gate", respond, confidence, decisionSource: "data-plane", sealedJson: trace },
+        },
+        select: { id: true },
+      });
+      return created?.id ?? null;
+    }
+    const names = { ...(input.channelName ? { channelName: input.channelName } : {}) };
+    return insertEvent({
+      ...row,
+      status: "error",
+      records: [{ id: input.sourceMessageId ?? "incoming", type: "mention", ts: now.toISOString(), ...names, textPreview: "" }],
+      trace: {
+        kind: "gate",
+        respond: false,
+        confidence: 0,
+        reason: "gate unavailable — stay silent (fail-closed)",
+        decisionSource: "fail-closed",
+        incoming: "",
+        ...names,
+        ...(input.senderName ? { senderName: input.senderName } : {}),
+        error: input.error,
+      },
     });
   });
 }

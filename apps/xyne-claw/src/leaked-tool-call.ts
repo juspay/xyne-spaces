@@ -1,8 +1,8 @@
 /**
  * Recover tool arguments a model leaked into message text instead of emitting a
  * proper tool_call. glm-via-LiteLLM intermittently does this — the content
- * carries the args as GLM native markup or as a JSON object. Shared by the
- * twin respond-gate and the twin_deliver recovery path.
+ * carries the args as GLM native markup or as a JSON object. For the
+ * twin_deliver recovery path and the follow-up generator.
  */
 
 /** Parse GLM native tool-call markup — `<arg_key>K</arg_key><arg_value>V</arg_value>`

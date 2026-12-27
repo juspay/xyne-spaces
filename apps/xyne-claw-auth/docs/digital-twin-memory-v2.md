@@ -415,11 +415,13 @@ dispatcher on **both** legs (`xyne-claw/src/litellm-retry.ts` + claw-auth
 on the inner call to de-nest the curator×litellm retry loops (which had been multiplying the budget).
 
 ### 7.4 Runtime respond/ignore gate
-Before replying to an @mention, claw-auth runs an LLM **gate** (`shouldTwinRespond` →
-claw `decideRespond`, forced-tool `emit_decision`). The earlier deterministic rails 1–4 were
+Before replying to an @mention, claw-auth asks the data plane's **gate** (`shouldTwinRespond` →
+`POST /v1/twin-gate`: the classifier for clear cases, else an LLM with the forced tool `emit_decision`).
+Spaces seals the message to the data plane; claw-auth gets a yes or no and a confidence, and markers of
+the rest, sealed for the twin's owner. A message is checked once per person. The earlier deterministic rails 1–4 were
 **removed** — every mention now goes through the LLM; DM + thread-participation are fed as strong
-"respond" signals rather than hard short-circuits. **FAIL-OPEN by design** (any error → reply).
-- Model: `TWIN_RESPOND_GATE_MODEL ?? LITELLM_MODEL ?? "claude-haiku-4-5-20251001"`.
+"respond" signals rather than hard short-circuits. **FAIL-CLOSED** (any error → stay silent).
+- Model: the data plane's `CLAW_PLATFORM_MODEL`, and `CLAW_CLASSIFIER_MODEL` for the classifier.
 - Recall is **triage-scoped** (`tags:[user:<id>, subsystem:triage]`) with a broad fallback; the
   user's behavioral **ratio stats** are sent to the gate LLM.
 - Default policy migrated `"always"` → **`"learned"`** for all users (schema

@@ -3,7 +3,6 @@ import type { ClassifierExchange, UserMemoryCuratorTrace } from "xyne-claw-share
 import type { XorAnswer } from "../src/xor.js";
 import { buildTwinDeliverTool, installStopAfterDelivery, type TwinDeliverRef } from "../src/twin-deliver.js";
 import { checkTwinDelivery, twinCheckFromAnswers, twinCheckQuestions } from "../src/twin-delivery-check.js";
-import { decideFromJev } from "../src/twin-respond-gate.js";
 import { pickFromAnswers, pickPersonaFiles, toggledFiles } from "../src/twin-persona.js";
 import { checkFromAnswers, checkMemoryUpdate } from "../src/twin-soul-update-check.js";
 import {
@@ -58,16 +57,6 @@ describe("twin_deliver ends the run", () => {
 
   it("reports false when pi's shape drifted", () => {
     expect(installStopAfterDelivery({}, () => true)).toBe(false);
-  });
-});
-
-// ── R5: respond gate band 0.7 / 0.3 ──────────────────────────────────────────
-describe("twin respond gate via classifier", () => {
-  it("≥0.7 respond, ≤0.3 skip, between → LLM", () => {
-    expect(decideFromJev({ worth: score(0.82) })).toMatchObject({ respond: true });
-    expect(decideFromJev({ worth: score(0.12) })).toMatchObject({ respond: false });
-    expect(decideFromJev({ worth: score(0.5) })).toBeNull();
-    expect(decideFromJev({})).toBeNull();
   });
 });
 

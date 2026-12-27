@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ClassifierExchange, UserMemoryCuratorTrace } from "xyne-claw-shared";
+import type { UserMemoryCuratorTrace } from "xyne-claw-shared";
 
 // Characterization tests: every pipeline-event write is best-effort (a failure is
 // logged + swallowed, never thrown), and the prisma args / warn meta (including
@@ -521,22 +521,12 @@ describe("finishCuratorBatchEvent", () => {
 });
 
 describe("recordGateEvent", () => {
-  const full = {
-    userId: "u1",
-    incoming: "x".repeat(2500),
-    channelName: "eng",
-    senderName: "bob",
-    sourceMessageId: "m1",
-    decision: { respond: true, confidence: 0.8, reason: "r", source: "llm" },
-    llm: { systemPrompt: "s", userPrompt: "u", response: "r", thinking: "t", model: "m" },
-    classifier: [{} as unknown as ClassifierExchange],
-    durationMs: 12,
-  };
+  const ref = (n: number) => `⟦ref:r_${String(n).repeat(24)}⟧`;
+  const decided = { respond: true, confidence: 0.8, reason: ref(1), preview: ref(2), records: ref(3), trace: ref(4) };
 
-  it("full LLM decision -> ok row with truncated incoming + full trace", async () => {
-    await expect(recordGateEvent(full)).resolves.toBe("evt1");
-    const args = calls("create")[0];
-    expect(args).toStrictEqual({
+  it("an answered gate -> ok row, with the data plane's sealed records and trace", async () => {
+    await expect(recordGateEvent({ userId: "u1", channelName: "eng", senderName: "bob", sourceMessageId: "m1", decided, durationMs: 12 })).resolves.toBe("evt1");
+    expect(stored("create")[0]).toStrictEqual({
       data: {
         userId: "u1",
         runType: "gate",
@@ -544,157 +534,42 @@ describe("recordGateEvent", () => {
         sourceKind: null,
         windowFrom: NOW,
         windowTo: NOW,
-        status: "ok",
         recordCount: 1,
-        records: [
-          {
-            id: "m1",
-            type: "mention",
-            ts: "2026-03-03T03:03:03.000Z",
-            channelName: "eng",
-            textPreview: "x".repeat(300),
-          },
-        ],
         durationMs: 12,
-        trace: {
-          kind: "gate",
-          respond: true,
-          confidence: 0.8,
-          reason: "r",
-          decisionSource: "llm",
-          incoming: "x".repeat(2000),
-          channelName: "eng",
-          senderName: "bob",
-          classifier: [{}],
-          systemPrompt: "s",
-          userPrompt: "u",
-          response: "r",
-          thinking: "t",
-          model: "m",
-        },
+        status: "ok",
+        records: { sealedJson: ref(3) },
+        trace: { kind: "gate", respond: true, confidence: 0.8, decisionSource: "data-plane", sealedJson: ref(4) },
       },
       select: { id: true },
     });
-    expect(Object.keys(args.data)).toEqual([
-      "userId",
-      "runType",
-      "source",
-      "sourceKind",
-      "windowFrom",
-      "windowTo",
-      "status",
-      "recordCount",
-      "records",
-      "durationMs",
-      "trace",
-    ]);
-    expect(Object.keys(args.data.records[0])).toEqual(["id", "type", "ts", "channelName", "textPreview"]);
-    expect(Object.keys(args.data.trace)).toEqual([
-      "kind",
-      "respond",
-      "confidence",
-      "reason",
-      "decisionSource",
-      "incoming",
-      "channelName",
-      "senderName",
-      "classifier",
-      "systemPrompt",
-      "userPrompt",
-      "response",
-      "thinking",
-      "model",
-    ]);
   });
 
-  it("failed gate without an llm exchange -> error row keyed by the frozen clock", async () => {
-    await recordGateEvent({
-      userId: "u1",
-      incoming: "hi",
-      decision: { respond: false, confidence: 0.1, reason: "r", source: "rule" },
-      llm: null,
-      classifier: [],
-      error: "timeout",
-      durationMs: 1,
-    });
-    const args = calls("create")[0];
-    expect(args).toStrictEqual({
-      data: {
-        userId: "u1",
-        runType: "gate",
-        source: `gate:${NOW.getTime()}`,
-        sourceKind: null,
-        windowFrom: NOW,
-        windowTo: NOW,
-        status: "error",
-        recordCount: 1,
-        records: [{ id: "incoming", type: "mention", ts: "2026-03-03T03:03:03.000Z", textPreview: "hi" }],
-        durationMs: 1,
-        trace: {
-          kind: "gate",
-          respond: false,
-          confidence: 0.1,
-          reason: "r",
-          decisionSource: "rule",
-          incoming: "hi",
-          error: "timeout",
-        },
-      },
-      select: { id: true },
-    });
-    expect(Object.keys(args.data.trace)).toEqual(["kind", "respond", "confidence", "reason", "decisionSource", "incoming", "error"]);
+  it("a no -> empty status, keyed by the clock without a message id", async () => {
+    await recordGateEvent({ userId: "u1", decided: { ...decided, respond: false }, durationMs: 1 });
+    expect(stored("create")[0].data).toMatchObject({ status: "empty", source: `gate:${NOW.getTime()}` });
   });
 
-  it("silent decision -> empty status; llm without thinking omits the thinking key", async () => {
-    await recordGateEvent({
-      userId: "u1",
-      incoming: "hi",
-      decision: { respond: false, confidence: 0.5, reason: "r", source: "llm" },
-      llm: { systemPrompt: "s", userPrompt: "u", response: "r", model: "m" },
-      durationMs: 2,
-    });
+  it("a gate with no answer -> error row, its error sealed", async () => {
+    await recordGateEvent({ userId: "u1", channelName: "eng", senderName: "bob", sourceMessageId: "m1", error: "timeout", durationMs: 1 });
     const { data } = calls("create")[0];
-    expect(data.status).toBe("empty");
-    expect(Object.keys(data.trace)).toEqual([
-      "kind",
-      "respond",
-      "confidence",
-      "reason",
-      "decisionSource",
-      "incoming",
-      "systemPrompt",
-      "userPrompt",
-      "response",
-      "model",
-    ]);
+    expect(data).toMatchObject({
+      status: "error",
+      records: [{ id: "m1", type: "mention", ts: "2026-03-03T03:03:03.000Z", channelName: "eng", textPreview: "" }],
+      trace: { kind: "gate", respond: false, confidence: 0, decisionSource: "fail-closed", channelName: "eng", senderName: "bob", error: "timeout" },
+    });
+    expect(JSON.stringify(stored("create"))).not.toMatch(/timeout|bob/);
   });
 
   it("swallows a failure and returns null", async () => {
     setMode("reject");
-    await expect(recordGateEvent(full)).resolves.toBeNull();
+    await expect(recordGateEvent({ userId: "u1", decided, durationMs: 1 })).resolves.toBeNull();
     expect(warns()).toEqual([[`${PREFIX} recordGateEvent failed`, { userId: "u1", err: "boom create" }]]);
     expect(metaJson()).toBe('{"userId":"u1","err":"boom create"}');
   });
 });
 
 describe("stored rows", () => {
-  const gate = {
-    userId: "u1",
-    incoming: "lunch at noon?",
-    senderName: "bob",
-    decision: { respond: true, confidence: 0.8, reason: "asks you", source: "llm" },
-    llm: { systemPrompt: "s", userPrompt: "u", response: "r", model: "m" },
-    durationMs: 1,
-  };
   const marker = expect.stringMatching(/^⟦ref:r_[0-9a-f]{24}⟧$/);
-
-  it("hold a gate's texts sealed, with only its decision beside them", async () => {
-    await recordGateEvent(gate);
-    const { data } = stored("create")[0];
-    expect(data.records).toEqual({ sealedJson: marker });
-    expect(data.trace).toEqual({ kind: "gate", respond: true, confidence: 0.8, decisionSource: "llm", sealedJson: marker });
-    expect(JSON.stringify(stored())).not.toMatch(/lunch|bob|asks you/);
-  });
 
   it("hold a batch's records, trace and last error sealed", async () => {
     await finishCuratorBatchEvent("e1", FULL);
@@ -729,10 +604,10 @@ describe("stored rows", () => {
 
   it("are written without their texts when those can't be sealed", async () => {
     h.state.sealFails = true;
-    await expect(recordGateEvent(gate)).resolves.toBe("evt1");
+    await expect(recordGateEvent({ userId: "u1", error: "timeout", durationMs: 1 })).resolves.toBe("evt1");
     const { data } = stored("create")[0];
     expect(data.records).toBeUndefined();
-    expect(data.trace).toEqual({ kind: "gate", respond: true, confidence: 0.8, decisionSource: "llm" });
+    expect(data.trace).toEqual({ kind: "gate", respond: false, confidence: 0, decisionSource: "fail-closed" });
     expect(warns().map(([m]) => m)).toEqual([`${PREFIX} records not stored: sealing failed`, `${PREFIX} trace not stored: sealing failed`]);
   });
 });
@@ -778,7 +653,7 @@ describe("all writes failing", () => {
       await startCuratorBatchEvent({ userId: "u1", source: "daily:2026-01-01:messages", window: WINDOW, recordCount: 1, maxAttempts: 2 }),
       await updateCuratorBatchAttempt("e2", 2, 3, "bad"),
       await finishCuratorBatchEvent("e3", BASE),
-      await recordGateEvent({ userId: "u1", incoming: "hi", decision: { respond: true, confidence: 1, reason: "r", source: "rule" }, durationMs: 1 }),
+      await recordGateEvent({ userId: "u1", error: "timeout", durationMs: 1 }),
       await prunePipelineEvents(),
     ];
     expect(out).toEqual([null, null, undefined, null, undefined, null, null, 0]);

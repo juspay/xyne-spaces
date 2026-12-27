@@ -13,7 +13,6 @@ import { distillUserMemory } from "../user-memory-curator.js";
 import { synthesizeMemoryFile } from "../twin-soul-synthesizer.js";
 import { checkMemoryUpdate } from "../twin-soul-update-check.js";
 import { applyClassifierToTrace, checkMemoryCandidates } from "../user-memory-candidate-check.js";
-import { decideRespond, type RespondGateRequest } from "../twin-respond-gate.js";
 import type {
   ExistingUserMemory,
   SynthesizeFileRequest,
@@ -140,39 +139,5 @@ userMemoryRouter.post("/internal/user-memory/synthesize-file", requireClawAuthSe
   } catch (err) {
     log.error(`[user-memory-route] synthesize-file failed: ${err instanceof Error ? err.message : String(err)}`);
     res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Internal error" });
-  }
-});
-
-/**
- * Respond/ignore gate (Memory v2, gap-2). S2S — claw-auth's webhook passes the
- * incoming mention + the user's learned patterns/stats; claw runs the LLM gate
- * and returns whether the Twin should reply. FAIL-CLOSED (stay silent) on any
- * problem — a wrong post AS the user is not recoverable.
- */
-userMemoryRouter.post("/internal/user-memory/should-respond", requireClawAuthService, async (req: Request, res: Response) => {
-  try {
-    const body = (req.body ?? {}) as Partial<RespondGateRequest>;
-    if (typeof body.incoming !== "string" || !body.incoming.trim()) {
-      // No incoming text to judge → stay silent (fail-closed).
-      res.json({ respond: false, confidence: 0, reason: "no incoming text", source: "fail-closed" });
-      return;
-    }
-    const result = await decideRespond({
-      incoming: body.incoming,
-      ...(typeof body.channelName === "string" ? { channelName: body.channelName } : {}),
-      ...(typeof body.channelType === "string" ? { channelType: body.channelType } : {}),
-      ...(typeof body.senderName === "string" ? { senderName: body.senderName } : {}),
-      patterns: strings(body.patterns),
-      relevantContext: strings(body.relevantContext),
-      ...(typeof body.stats === "string" ? { stats: body.stats } : {}),
-      ...(body.isDirectMessage === true ? { isDirectMessage: true } : {}),
-      ...(body.isThreadParticipant === true ? { isThreadParticipant: true } : {}),
-      ...(body.includeTrace === true ? { includeTrace: true } : {}),
-    });
-    res.json(result);
-  } catch (err) {
-    log.error(`[user-memory-route] should-respond failed: ${err instanceof Error ? err.message : String(err)}`);
-    // Fail-closed on any error — stay silent rather than post as the user.
-    res.json({ respond: false, confidence: 0, reason: "gate error — stay silent", source: "fail-closed" });
   }
 });

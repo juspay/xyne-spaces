@@ -4,7 +4,8 @@
  * Before the webhook dispatches a twin run for an @mention, this consults the
  * user's LEARNED patterns to decide whether the Twin should reply or stay
  * silent. It gathers (a) recalled response/ignore memories and (b) durable
- * behavioural stats (TwinBehaviorSignal), then asks claw's LLM gate. FAIL-CLOSED:
+ * behavioural stats (TwinBehaviorSignal), then asks the data plane's gate, which
+ * opens the message Spaces sealed to it (plane/twin_gate.rs). FAIL-CLOSED:
  * any error / no data → STAY SILENT (the twin only posts confident replies). A
  * wrong silence is recoverable — the daily pipeline reconciles it into a
  * should-have-replied signal if the user answers themselves; a wrong post AS the
@@ -12,43 +13,33 @@
  * "always" skips this entirely.
  */
 
-import type { ClassifierExchange } from "xyne-claw-shared";
 import { DIGITAL_TWIN_BANK_ID, getMemoryProvider } from "xyne-claw-shared";
 import { errMsg } from "../lib/errors.js";
-import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { listClawMessages } from "xyne-claw-shared/mcp/spaces-api/messages";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { resolveAuthForUser } from "./userMemoryFetcher.js";
 import { recordGateEvent } from "./digitalTwinPipelineEvents.js";
 import { createLogger, createTraceId } from "../logger.js";
-import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
-import { internalFetch } from "../lib/safe-fetch.js";
+import type { SealedMention, TwinGateReply } from "../lib/data-plane.js";
+import { twinShouldLook } from "../lib/twin-texts.js";
 
 const logger = createLogger("twin-respond-gate-client", createTraceId());
 const memory = getMemoryProvider();
-// Budget for the S2S call to claw's /should-respond (which runs the gate LLM).
-// MUST exceed claw's own TWIN_RESPOND_GATE_TIMEOUT_MS (default 4min) so claw
-// returns a clean, traced fail-closed decision instead of this client aborting
-// the HTTP call ("operation was aborted due to timeout" — which loses the trace).
-// The shared LiteLLM gateway decodes slowly (~10-14 tok/s), so the gate LLM call
-// legitimately takes ~6-20s and, under load, longer — this is the slow-tail
-// ceiling, not the common case (which returns in seconds). Only wraps the
-// /should-respond fetch, not the memory/stats recalls that precede it.
-const GATE_TIMEOUT_MS = Number(process.env["TWIN_RESPOND_GATE_CLIENT_TIMEOUT_MS"] ?? 270_000);
 
 export interface TwinRespondDecision {
   respond: boolean;
   confidence: number;
-  reason: string;
-  source: string;
+  /** Markers of the reason and of the message's start, sealed for the twin's owner; none when the gate gave no answer. */
+  reason?: string;
+  preview?: string;
 }
 
-/** Fail-CLOSED default: when the gate can't reach a decision (missing S2S key,
- *  recall/LLM error, HTTP failure, unusable response) DON'T post. respond:false
- *  so the webhook stays silent; the silence is recorded as pending and reconciled
- *  later if the user replies themselves. */
-export const FAIL_CLOSED: TwinRespondDecision = { respond: false, confidence: 0, reason: "gate unavailable — stay silent (fail-closed)", source: "fail-closed" };
+/** Fail-CLOSED default: when the gate can't reach a decision (no sealed message,
+ *  data plane or model unavailable) DON'T post. respond:false so the webhook stays
+ *  silent; the silence is recorded as pending and reconciled later if the user
+ *  replies themselves. */
+export const FAIL_CLOSED: TwinRespondDecision = { respond: false, confidence: 0 };
 
 /** Run a read whose failure must never break the gate: any throw → `fallback`. */
 const bestEffort = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => {
@@ -102,6 +93,8 @@ async function isThreadParticipant(userId: string, conversationId: string): Prom
   }, false);
 }
 
+// An earlier message's preview is a marker: the data plane puts its text in, cut to the same 120 characters.
+
 /** Feedback corrections: cases where the gate WRONGLY stayed silent (the twin
  *  didn't reply but the user did). Fed to the gate as high-priority guidance. */
 async function fetchCorrections(userId: string): Promise<string[]> {
@@ -135,7 +128,6 @@ export async function recordTwinSilence(
     channelName?: string;
     senderId?: string;
     occurredAt?: string | number;
-    triggerPreview?: string;
   },
   decision: TwinRespondDecision,
 ): Promise<void> {
@@ -145,7 +137,7 @@ export async function recordTwinSilence(
     const gate = {
       gateDecision: "ignore",
       gateConfidence: decision.confidence,
-      gateReason: decision.reason.slice(0, 300),
+      gateReason: decision.reason ?? null,
       gateAt: new Date(),
     };
     await prisma.twinBehaviorSignal.upsert({
@@ -159,7 +151,7 @@ export async function recordTwinSilence(
         channelType: null,
         actorId: args.senderId ?? null,
         sourceMessageId: args.sourceMessageId,
-        triggerPreview: args.triggerPreview?.slice(0, 240) ?? null,
+        triggerPreview: decision.preview ?? null,
         occurredAt,
         ...gate,
       },
@@ -221,27 +213,9 @@ async function fetchPatterns(userId: string): Promise<string[]> {
   return patterns;
 }
 
-/** Memories semantically RELATED to the incoming message — so the gate knows
- *  what the user knows about THIS topic/project/person (e.g. "actively drives
- *  Project X" → likely responds). Recalled with the message itself as the query. */
-async function fetchRelevantMemories(userId: string, incoming: string): Promise<string[]> {
-  const out: string[] = []; // outside bestEffort: hits collected before a failure are kept
-  await bestEffort(async () => {
-    const hits = await memory.recall(DIGITAL_TWIN_BANK_ID, incoming.slice(0, 800), {
-      budget: "low",
-      tags: [`user:${userId}`],
-      maxTokens: 1200,
-    });
-    for (const m of hits) {
-      if ((m.tags ?? []).includes(`user:${userId}`)) out.push(m.text);
-      if (out.length >= 5) break;
-    }
-  }, undefined);
-  return out;
-}
-
 export interface RespondGateArgs {
-  incoming: string;
+  /** The message as Spaces sealed it; an event without it gets no answer. */
+  mention: SealedMention | undefined;
   channelName?: string;
   channelId?: string;
   conversationId?: string;
@@ -251,88 +225,48 @@ export interface RespondGateArgs {
   sourceMessageId?: string;
 }
 
-type GateLlmTrace = { systemPrompt: string; userPrompt: string; response: string; thinking?: string; model: string };
-
 export async function shouldTwinRespond(userId: string, args: RespondGateArgs): Promise<TwinRespondDecision> {
   const tStart = Date.now();
-  const gateEvent = {
-    userId,
-    incoming: args.incoming,
-    ...(args.channelName ? { channelName: args.channelName } : {}),
-    ...(args.senderName ? { senderName: args.senderName } : {}),
-    ...(args.sourceMessageId ? { sourceMessageId: args.sourceMessageId } : {}),
+  // Record every check, failed ones as status="error", for the pipeline UI. Best-effort; never throws.
+  const record = (outcome: { decided: TwinGateReply } | { error: string }): void => {
+    void recordGateEvent({
+      userId,
+      ...(args.channelName ? { channelName: args.channelName } : {}),
+      ...(args.senderName ? { senderName: args.senderName } : {}),
+      ...(args.sourceMessageId ? { sourceMessageId: args.sourceMessageId } : {}),
+      durationMs: Date.now() - tStart,
+      ...outcome,
+    });
   };
-  // Record a fail-closed as a status="error" gate event so gate FAILURES (recall/
-  // LLM timeout, HTTP error, unusable response) are visible + filterable in the
-  // pipeline UI instead of being silently dropped. Best-effort; never throws.
-  const recordFailure = (error: string, llm: GateLlmTrace | null = null): void => {
-    void recordGateEvent({ ...gateEvent, decision: FAIL_CLOSED, llm, error, durationMs: Date.now() - tStart });
-  };
-
-  if (!serviceCallsConfigured()) return FAIL_CLOSED;
+  if (!args.mention) {
+    record({ error: "the event has no sealed message" });
+    return FAIL_CLOSED;
+  }
 
   try {
-    // EVERY mention goes through the LLM gate — no deterministic short-circuits.
-    // DM + thread-participation are still computed and fed to the LLM as strong
-    // "respond" signals (the LLM leans respond for them) rather than hard rails.
-    const [patterns, corrections, relevant, stats, activeInThread] = await Promise.all([
+    // EVERY mention goes through the gate — no deterministic short-circuits.
+    // Thread-participation is still computed and fed to it as a strong "respond"
+    // signal rather than a hard rail.
+    const [patterns, corrections, stats, inThread] = await Promise.all([
       fetchPatterns(userId),
       fetchCorrections(userId),
-      fetchRelevantMemories(userId, args.incoming),
       fetchStats(userId, args),
       args.conversationId ? isThreadParticipant(userId, args.conversationId) : Promise.resolve(false),
     ]);
-    // Corrections (wrong-silence cases) are the highest-priority guidance.
-    const allPatterns = [...corrections, ...patterns];
-
-    const shouldRespondUrl = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/internal/user-memory/should-respond`;
-    const res = await internalFetch(shouldRespondUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", shouldRespondUrl) },
-      body: JSON.stringify({
-        incoming: args.incoming,
-        ...(args.channelName ? { channelName: args.channelName } : {}),
-        ...(args.senderName ? { senderName: args.senderName } : {}),
-        patterns: allPatterns,
-        relevantContext: relevant,
-        ...(stats ? { stats } : {}),
-        isDirectMessage: false, // kept for claw's contract; the webhook only gates @mentions
-        isThreadParticipant: activeInThread,
-        includeTrace: true,
-      }),
-      signal: AbortSignal.timeout(GATE_TIMEOUT_MS),
+    const decided = await twinShouldLook(args.mention, {
+      ...(args.channelName ? { channelName: args.channelName } : {}),
+      ...(args.senderName ? { senderName: args.senderName } : {}),
+      // Corrections (wrong-silence cases) are the highest-priority guidance.
+      patterns: [...corrections, ...patterns],
+      ...(stats ? { stats } : {}),
+      inThread,
     });
-    if (!res.ok) {
-      recordFailure(`gate LLM HTTP ${res.status}`);
-      return FAIL_CLOSED;
-    }
-    const d = (await res.json()) as Partial<TwinRespondDecision> & {
-      trace?: GateLlmTrace;
-      classifier?: ClassifierExchange[];
-    };
-    if (typeof d.respond !== "boolean") {
-      recordFailure("gate returned no usable decision", d.trace ?? null);
-      return FAIL_CLOSED;
-    }
-    const decision: TwinRespondDecision = {
-      respond: d.respond,
-      confidence: typeof d.confidence === "number" ? d.confidence : 0.5,
-      reason: typeof d.reason === "string" ? d.reason : "",
-      source: typeof d.source === "string" ? d.source : "llm",
-    };
-    // Record the gate decision + LLM exchange for the pipeline UI (best-effort).
-    void recordGateEvent({
-      ...gateEvent,
-      decision,
-      llm: d.trace ?? null,
-      classifier: Array.isArray(d.classifier) ? d.classifier : null,
-      durationMs: Date.now() - tStart,
-    });
-    return decision;
+    record({ decided });
+    return { respond: decided.respond, confidence: decided.confidence, reason: decided.reason, preview: decided.preview };
   } catch (err) {
     const msg = errMsg(err);
-    logger.warn("[twin-respond-gate] client failed — fail-closed (stay silent)", { userId, err: msg });
-    recordFailure(`gate client error: ${msg}`);
+    logger.warn("[twin-respond-gate] no answer — fail-closed (stay silent)", { userId, err: msg });
+    record({ error: `gate error: ${msg}` });
     return FAIL_CLOSED;
   }
 }

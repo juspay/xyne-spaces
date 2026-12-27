@@ -145,6 +145,7 @@ export const RUN_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, R
   AgentWidgetBinding: { data: planData },
   UserMemoryCandidate: { text: refs, editedText: refs },
   DigitalTwinPipelineEvent: { records: sealedJson(), trace: twinTrace, error: (v) => nothing(v) || isTwinEventError(v) },
+  TwinBehaviorSignal: { triggerPreview: refs, gateReason: refs },
   TwinResponseFeedback: { incomingTask: refs, draftMessage: refs, finalMessage: refs },
   ArtifactComment: { body: refs, anchor: (v) => nothing(v) || (isObject(v) && refs(v["quote"])) },
 };

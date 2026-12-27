@@ -1,17 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ principal: undefined as unknown, sealHeld: vi.fn(), sealHeldJson: vi.fn(), openForBrowser: vi.fn(), mint: vi.fn() }));
+const m = vi.hoisted(() => ({ principal: undefined as unknown, sealHeld: vi.fn(), sealHeldJson: vi.fn(), openForBrowser: vi.fn(), mint: vi.fn(), askTwinGate: vi.fn() }));
 vi.mock("./data-plane.js", async (orig) => ({
   ...(await orig<typeof import("./data-plane.js")>()),
   sealHeld: m.sealHeld,
   sealHeldJson: m.sealHeldJson,
   openForBrowser: m.openForBrowser,
+  askTwinGate: m.askTwinGate,
 }));
 vi.mock("./encryption-scope-token.js", async (orig) => ({ ...(await orig<typeof import("./encryption-scope-token.js")>()), runEncryptionScopeToken: m.mint }));
 vi.mock("./users-jit.js", async (orig) => ({ ...(await orig<typeof import("./users-jit.js")>()), resolveCanonicalUserIdOrSelf: async (id: string) => `canonical-${id}` }));
 vi.mock("../acl/principal.js", async (orig) => ({ ...(await orig<typeof import("../acl/principal.js")>()), currentPrincipal: () => m.principal }));
 
-const { openTwinRefs, sealTwinJson, sealTwinTexts } = await import("./twin-texts.js");
+const { openTwinRefs, sealTwinJson, sealTwinTextOnce, sealTwinTexts, twinShouldLook } = await import("./twin-texts.js");
 const { sealedColumnViolations } = await import("../db.js");
 
 const REF = `r_${"a".repeat(24)}`;
@@ -40,6 +41,22 @@ describe("twin texts", () => {
     expect(m.sealHeld).not.toHaveBeenCalled();
   });
 
+  it("are sealed once, and left out when that fails", async () => {
+    m.sealHeld.mockResolvedValue([MARKER]);
+    expect(await sealTwinTextOnce(MARKER, "Lunch?")).toBe(MARKER);
+    expect(m.sealHeld).not.toHaveBeenCalled();
+    expect(await sealTwinTextOnce("Lunch?", "Lunch?")).toBe(MARKER);
+    expect(await sealTwinTextOnce(null, "Lunch?")).toBe(MARKER);
+    m.sealHeld.mockRejectedValue(new Error("down"));
+    expect(await sealTwinTextOnce(null, "Lunch?")).toBeNull();
+  });
+
+  it("of a gate check are sealed for the acting person too", async () => {
+    const mention = { content: "sealed", note: "signed" };
+    await twinShouldLook(mention, { patterns: [], inThread: false });
+    expect(m.askTwinGate).toHaveBeenCalledWith(owner, mention, { patterns: [], inThread: false });
+  });
+
   it("are opened under the same owner they were sealed for", async () => {
     m.mint.mockReturnValue("token");
     m.openForBrowser.mockResolvedValue({ items: {} });
@@ -58,6 +75,12 @@ describe("the twin's stored columns", () => {
     expect(refused("UserMemoryCandidate", { text: "Likes tea", editedText: "Likes coffee" })).toEqual(["text", "editedText"]);
     expect(refused("DigitalTwinPipelineEvent", { records: { sealedJson: MARKER }, trace: { sealedJson: MARKER } })).toEqual([]);
     expect(refused("DigitalTwinPipelineEvent", { records: [{ textPreview: "hi" }], trace: { kind: "gate", incoming: "hi" } })).toEqual(["records", "trace"]);
+  });
+
+  it("take markers only for a mention's preview and reason, which can still be filtered by presence", () => {
+    expect(refused("TwinBehaviorSignal", { triggerPreview: MARKER, gateReason: null })).toEqual([]);
+    expect(refused("TwinBehaviorSignal", { triggerPreview: "Lunch?", gateReason: "Asks you" })).toEqual(["triggerPreview", "gateReason"]);
+    expect(sealedColumnViolations("TwinBehaviorSignal", "findMany", { where: { triggerPreview: { not: null } } })).toEqual([]);
   });
 
   it("let a trace say its kind, attempt and decision", () => {

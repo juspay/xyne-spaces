@@ -524,8 +524,10 @@ interface WebhookEvent {
   payload: {
     conversationId: string;
     messageId: string;
-    content: string;
-    cleanContent: string;
+    /** Neither is in a mention of a person: its text is sealed (`clawTwinMention`). */
+    content?: string;
+    cleanContent?: string;
+    clawTwinMention?: unknown;
     createdAt: string | number;
     userId: string;
     senderName?: string;

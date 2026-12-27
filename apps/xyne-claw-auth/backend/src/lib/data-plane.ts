@@ -813,6 +813,27 @@ export async function judgePass(sessionId: string, result: string, judge: PassJu
   return call("/v1/judge", { runId: run.runId, result: collectRefMarkers(result).slice(-MAX_JUDGE_REFS), judge }, PassJudged, { [ENCRYPTION_SCOPE_TOKEN_HEADER]: token }, JUDGE_TIMEOUT_MS);
 }
 
+/** A mention's text as Spaces sealed it to the data plane, and Spaces' signed note of which message it is and whom it mentions. */
+export const SealedMention = z.object({ content: z.string().min(1), note: z.string().min(1) });
+export type SealedMention = z.infer<typeof SealedMention>;
+
+/** The markers are sealed for the twin's owner; `records` and `trace` each hold a JSON value. */
+const TwinGateReply = z.object({ respond: z.boolean(), confidence: z.number(), reason: z.string(), preview: z.string(), records: z.string(), trace: z.string() });
+export type TwinGateReply = z.infer<typeof TwinGateReply>;
+
+/** Over the data plane's own four minutes for the model, which decodes slowly under load. */
+const TWIN_GATE_TIMEOUT_MS = 270_000;
+
+/** Whether `owner`'s twin should look at a message that mentions them (POST /v1/twin-gate, plane/twin_gate.rs). */
+export async function askTwinGate(
+  owner: HeldOwner,
+  mention: SealedMention,
+  known: { channelName?: string; senderName?: string; patterns: string[]; stats?: string; inThread: boolean },
+): Promise<TwinGateReply> {
+  const token = mintEncryptionScopeToken({ sessionId: `twin-gate-${randomUUID()}`, ...owner, ops: ["encrypt", "decrypt"], ttlSeconds: 600 });
+  return call("/v1/twin-gate", { ...mention, ...known }, TwinGateReply, { [ENCRYPTION_SCOPE_TOKEN_HEADER]: token }, TWIN_GATE_TIMEOUT_MS);
+}
+
 // ── MCP connections ────────────────────────────────────────────────────────────
 //
 // claw-auth never opens a person's MCP connection (lib/mcp-credential-vault.ts). Whatever it
