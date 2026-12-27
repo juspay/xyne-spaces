@@ -251,19 +251,18 @@ router.post("/provider-credentials/:provider/share", guard({ who: ["user"], chec
     // The data plane copies the user's key to a new shared row on their passkey's approval;
     // claw-auth never opens it. First call: the row is made and the browser gets what to
     // approve; the second (with sharedId and the approval) copies.
+    const settings = { model: raw.model, baseUrl: raw.baseUrl, authType: raw.authType, reasoningEffort: raw.reasoningEffort };
     const copied = await copyToShared({
       actor: { orgId: user.orgId, userId },
       from: userCredentialScope(user.orgId, userId, provider),
       sharedId: pendingSharedId,
       approval,
+      settings,
       create: () => sharedProviderCredentialRepository.create({
         orgId: user.orgId,
         provider,
         name: name?.trim() || `${provider} (shared)`,
-        model: raw.model,
-        baseUrl: raw.baseUrl,
-        authType: raw.authType,
-        reasoningEffort: raw.reasoningEffort,
+        ...settings,
         ownerUserId: userId,
       }),
     });

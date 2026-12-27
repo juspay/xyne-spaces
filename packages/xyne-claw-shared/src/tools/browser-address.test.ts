@@ -57,6 +57,9 @@ describe.each([pageNavigate, openUrl, SANDBOX_PW_TOOLS.find((t) => t.slug === "s
     expect(await open(url)).toContain("opened");
     expect(callTool).toHaveBeenCalledWith({ name: "browser_navigate", arguments: { url } });
     expect(judge).toHaveBeenCalledWith([new URL(url).href], "url", expect.any(Number));
+    // A long one is read in pieces, each once.
+    const read = judge.mock.calls.map(([texts]) => JSON.stringify(texts));
+    expect(new Set(read).size).toBe(read.length);
   });
 
   it.each(Object.entries(links.refused))("doesn't open one that carries a secret, and says the person can: %s", async (_what, url) => {

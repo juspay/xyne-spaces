@@ -13,7 +13,7 @@
  */
 
 import { dirname, join, resolve } from "node:path";
-import { mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdir, writeFile, rm, utimes } from "node:fs/promises";
 import { PATHS } from "./config.js";
 import { documentBufferToMarkdown } from "xyne-claw-shared/attachments";
 import { currentDataPlaneRun, skillFileBytes } from "./data-plane.js";
@@ -275,6 +275,8 @@ export async function writeSessionSkills(
     return null;
   }
   await mkdir(skillsDir, { recursive: true });
+  // In use from now, also when a run that stopped left it: workspace.ts sweepRunFolders goes by its age.
+  await utimes(skillsDir, new Date(), new Date()).catch(() => {});
 
   for (const skill of skills) {
     const rawSlug = skill.slug || skill.name.replace(/\.md$/i, "");
