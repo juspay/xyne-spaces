@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { createLogger } from "xyne-claw-shared";
-import { AssertionVerifier, SERVICE_ASSERTION_HEADER } from "./auth.js";
+import { SERVICE_ASSERTION_HEADER, type AssertionError, type AssertionVerifier, type CheckedAssertion } from "./auth.js";
 import { checkLaunch, checkLaunchAddresses, policyFromEnv, type LaunchPolicy } from "xyne-claw-mcp-common/launch-policy";
 import {
   poolCallTool,
@@ -25,10 +25,11 @@ import {
   poolStats,
   type PoolTarget,
 } from "./pool.js";
+import { PoolBusyError } from "./places.js";
 import { localSharedState, type CloseMessage, type SharedState } from "./shared-state.js";
 import { shapeCallResult, ToolResultError, withExtraCitations } from "xyne-claw-shared/mcp/shape";
 import { callBitbucketThrottled } from "./bitbucket-throttle.js";
-import { hideValues, type Hide } from "./hide-values.js";
+import { hideValues, parseJson, type Hide } from "./hide-values.js";
 import { buildConnectorLaunch, connectorCredentials, type ConnectorSpec, type HttpTemplate } from "xyne-claw-shared/mcp/connectors/launch";
 import { callSpacesTool, listSpacesTools, SPACES_SERVERS } from "xyne-claw-shared/mcp/spaces-tools/servers";
 import { callWebfetchTool, listWebfetchTools } from "xyne-claw-shared/mcp/webfetch";
@@ -54,7 +55,7 @@ import {
 
 const log = createLogger("mcp-service");
 
-type RawRequest = Request & { rawBody?: Buffer; caller?: string };
+type RawRequest = Request & { assertion?: CheckedAssertion; caller?: string };
 
 function send<T>(res: Response, status: number, body: ServiceResponse<T>): void {
   res.status(status).json(body);
@@ -202,14 +203,27 @@ function upstreamCitation(serverType: string, tool: string, args: Record<string,
   return null;
 }
 
+/** An error for the log: its type and codes. Its text may hold what the connection's tools read, and goes to the caller. */
+function errorKind(err: unknown): string {
+  if (!(err instanceof Error)) return "error";
+  const codes = [err, err.cause].map((e) => (e as { code?: unknown } | undefined)?.code).filter((code) => typeof code === "string" || typeof code === "number");
+  return [err.name, ...codes].join(" ");
+}
+
 /** `hide` takes the connection's credential values out of the error: a server or a client can repeat them. */
 function handleError(res: Response, err: unknown, label: string, hide: Hide): void {
   if (err instanceof LaunchRequiredError) {
     send(res, 409, { ok: false, code: "launch-required", error: err.message });
     return;
   }
+  if (err instanceof PoolBusyError) {
+    log.warn(`[mcp-service] ${label} refused: every server is busy`);
+    send(res, 429, { ok: false, code: "unavailable", error: err.message });
+    return;
+  }
   const error = hide(errMsg(err));
-  log.warn(`[mcp-service] ${label} failed: ${error}`);
+  log.warn(`[mcp-service] ${label} failed (${errorKind(err)})`);
+  log.debug(`[mcp-service] ${label}: ${error}`);
   send(res, 502, { ok: false, code: "tool-error", error });
 }
 
@@ -245,44 +259,37 @@ export function createMcpServiceApp(
     res.json({ ok: true, ...poolStats() });
   });
 
-  // Keeps the raw body for the body-hash check.
-  app.use(
-    express.json({
-      limit: process.env["MCP_SERVICE_BODY_LIMIT"] ?? "25mb",
-      verify: (req, _res, buf) => {
-        (req as RawRequest).rawBody = Buffer.from(buf);
-      },
-    }),
-  );
+  const refuse = (req: Request, res: Response, error: AssertionError): void => {
+    if (error === "unavailable") return send(res, 503, { ok: false, code: "unavailable", error: "Service authentication unavailable" });
+    log.warn(`[mcp-service] rejected ${req.method} ${req.path} (${error})`);
+    send(res, 401, { ok: false, code: "unauthorized", error: "Unauthorized" });
+  };
 
-  app.use(async (req: Request, res: Response, next: NextFunction) => {
-    const result = await verifier
-      .verify(req.headers[SERVICE_ASSERTION_HEADER], {
-        method: req.method,
-        path: req.path,
-        body: (req as RawRequest).rawBody ?? Buffer.alloc(0),
-      })
-      .catch((err: unknown) => {
-        next(err);
-        return null;
-      });
-    if (!result) return;
-    if (result === "unavailable") {
-      send(res, 503, { ok: false, code: "unavailable", error: "Service authentication unavailable" });
-      return;
+  // The caller first, then its body: read whole, matched to the assertion, and only then parsed.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const assertion = verifier.check(req.headers[SERVICE_ASSERTION_HEADER], { method: req.method, path: req.path });
+    // The connection closes with the refusal: its body stays unread.
+    if (typeof assertion === "string") return refuse(req, res.set("connection", "close"), assertion);
+    if (!CALLER_ROUTES[assertion.caller]?.has(req.path)) {
+      log.warn(`[mcp-service] ${assertion.caller} may not call ${req.method} ${req.path}`);
+      return send(res.set("connection", "close"), 403, { ok: false, code: "unauthorized", error: "Not allowed for this caller" });
     }
-    if (typeof result === "string") {
-      log.warn(`[mcp-service] rejected ${req.method} ${req.path} (${result})`);
-      send(res, 401, { ok: false, code: "unauthorized", error: "Unauthorized" });
-      return;
-    }
-    if (!CALLER_ROUTES[result.caller]?.has(req.path)) {
-      log.warn(`[mcp-service] ${result.caller} may not call ${req.method} ${req.path}`);
-      send(res, 403, { ok: false, code: "unauthorized", error: "Not allowed for this caller" });
-      return;
-    }
-    (req as RawRequest).caller = result.caller;
+    (req as RawRequest).assertion = assertion;
     next();
+  });
+  app.use(express.raw({ type: () => true, limit: process.env["MCP_SERVICE_BODY_LIMIT"] ?? "25mb" }));
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const { assertion } = req as RawRequest;
+    if (!assertion) return refuse(req, res, "missing");
+    const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    verifier.take(assertion, raw).then((error) => {
+      if (error) return refuse(req, res, error);
+      const body = raw.length > 0 ? parseJson(raw.toString("utf8")) : {};
+      if (!isRecord(body)) return send(res, 400, { ok: false, code: "bad-request", error: "the body must be a JSON object" });
+      req.body = body;
+      (req as RawRequest).caller = assertion.caller;
+      next();
+    }).catch(next);
   });
 
   // A call or listing: the launch is built here from the connector and its credentials (opened
@@ -328,15 +335,17 @@ export function createMcpServiceApp(
       return;
     }
     const credentials = connectorCredentials(connector);
-    let hide = hideValues(credentials);
+    // Until the values are known nothing of an error is shown.
+    let hide: Hide = () => "the credentials can't be read";
     let launch: LaunchSpec;
     try {
+      hide = hideValues(credentials);
       launch = buildConnectorLaunch(connector, credentials);
+      // Its headers too: one can join several values (Basic).
+      if (launch.transport === "http") hide = hideValues(credentials, launch.headers);
     } catch (err) {
       return send(res, 400, { ok: false, code: "bad-request", error: hide(errMsg(err)) });
     }
-    // Its headers too: one can join several values (Basic).
-    if (launch.transport === "http") hide = hideValues({ credentials, headers: launch.headers });
     const meta = isRecord(body["meta"]) ? body["meta"] : undefined;
     if (spacesServer) {
       const serverType = connector.serverType;
@@ -371,11 +380,17 @@ export function createMcpServiceApp(
       }
       return;
     }
+    // A caller that ends the connection waits for nothing any more: its call ends too.
+    const gone = new AbortController();
+    const leave = () => void (res.writableEnded || gone.abort());
+    res.on("close", leave);
+    // It may have left while the assertion was checked.
+    if (req.socket.destroyed) leave();
     const target: PoolTarget = { ...session, fingerprint: launchFingerprint(launch), launch, hide };
     if (await launchRefused(res, req, target, policy, check, hide)) return;
     if (action === "list") {
       try {
-        send(res, 200, { ok: true, result: { tools: await poolListTools(target, caller) } });
+        send(res, 200, { ok: true, result: { tools: await poolListTools(target, caller, gone.signal) } });
       } catch (err) {
         handleError(res, err, `list ${target.serverType}`, hide);
       }
@@ -383,7 +398,7 @@ export function createMcpServiceApp(
     }
     const call = async () =>
       shapeCallResult(
-        await poolCallTool(target, caller, tool, args, meta),
+        await poolCallTool(target, caller, tool, args, meta, gone.signal),
         { tool, serverType: target.serverType, forwardFiles: flags.forwardFiles === true },
         (names) => log.warn(`[mcp-service] dropped ${names.length} binary file(s) from ${target.serverType}/${tool}: forwardFiles is off`),
       );

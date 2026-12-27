@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { listStoredConnectionTools, listToolsForUser, prepareDispatch, type DispatchCredentials } from "../mcp/runner.js";
-import { dataPlaneRunFor, listRunCredential, runTools } from "../lib/data-plane.js";
+import { DataPlaneError, dataPlaneRunFor, listRunCredential, runTools } from "../lib/data-plane.js";
 import { connectionTarget } from "../lib/mcp-connection-relay.js";
 import type { SealedMcpCredential } from "../lib/mcp-credential-vault.js";
 import { recordServerTools } from "../tool-sync.js";
@@ -1211,7 +1211,10 @@ async function listStoredForRun(
       const target = await connectionTarget(userId, serverType, sealed, agentSlug, instance);
       const listed = (await runTools(sessionId, [{ key: serverType, credential: sealed.scope, ...target }])).get(serverType);
       if (!listed) throw new Error(`${serverType}: the data plane returned no listing`);
-      if (!Array.isArray(listed)) throw new Error(`${serverType}: ${listed.error}`);
+      if (!Array.isArray(listed)) {
+        const message = `${serverType}: ${listed.error}`;
+        throw listed.busy ? new DataPlaneError(429, message) : new Error(message);
+      }
       void recordServerTools(serverType, listed).catch((err: unknown) => log.warn(`[mcp/tools] catalog record failed for ${serverType}:`, err));
       return listed;
     },

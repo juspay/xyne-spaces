@@ -55,6 +55,9 @@ const THREAD_PREVIEW_CHARS = 160;
  *  without a word, so a card that must say what it left out stays under it. */
 const CARD_BODY_CHARS = 1024;
 
+/** Tools whose parameters are the query itself: their card shows every one whole, or isn't sent. */
+const SHOWN_WHOLE = new Set(["grafana-query-database", "run_panel_query"]);
+
 /** As many addresses as fit in `max` characters, then how many were left off:
  *  a clipped list must never read as the whole list of people being mailed. */
 function recipientList(value: unknown, max: number): string {
@@ -201,6 +204,10 @@ export function describeWriteAction(tool: string, params: Record<string, unknown
     case "spaces-schedule-call":
       return `Schedule a call: ${clamp(str(params["title"]) || "(untitled)", 200)}`;
     default: {
+      if (SHOWN_WHOLE.has(tool)) {
+        const all = Object.entries(params).map(([k, v]) => `${k}: ${paramText(v) || JSON.stringify(v)}`);
+        return `Run *${tool}*\n\n${all.join("\n")}`;
+      }
       // Unknown write tools still have to be describable — never show a card
       // whose body is only a tool name the person has no way to judge.
       const shown = Object.entries(params)
@@ -280,6 +287,11 @@ export async function enqueueApprovalCards(input: {
     const action = parseSignedAction(raw);
     if (!action) {
       log.warn(`[approvals] skipping unparseable pending action on ${input.target.channel}`);
+      continue;
+    }
+    if (SHOWN_WHOLE.has(action.tool) && describeWriteAction(action.tool, action.params).length > CARD_BODY_CHARS) {
+      const text = `*${action.tool}* needs your approval, but its query is too long to show whole here. Ask for it in Xyne Spaces to review and approve it there.`;
+      await enqueueOutbound(input.target.connectedSurfaceId, { kind: "text", chatId: input.target.chatId, text });
       continue;
     }
     const approveToken = newCardToken();
