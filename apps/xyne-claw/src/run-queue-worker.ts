@@ -85,7 +85,8 @@ async function openQueuedRun(job: Job<QueuedRun>): Promise<InternalRunPayload | 
   const sessionId = job.id ?? "";
   const url = `${SERVER.authServiceUrl.replace(/\/$/, "")}/claw/api/v1/sessions/${encodeURIComponent(sessionId)}/queued-run`;
   const res = await internalFetch(url, { method: "POST", headers: clawAuthHeaders("POST", url), signal: AbortSignal.timeout(10_000) });
-  if (res.status === 404) return null;
+  // A 404 without claw-auth's own answer comes from a pod that doesn't have the route (another release).
+  if (res.status === 404 && ((await res.json().catch(() => null)) as { success?: boolean } | null)?.success === false) return null;
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const { run } = (await res.json()) as { run?: InternalRunPayload };
   const sessionToken = run?.sessionToken?.trim();
@@ -292,6 +293,22 @@ export function runQueueConnectionOptions(): (RedisConnectionOptions & { maxRetr
   return connection ? { ...connection, maxRetriesPerRequest: null } : null;
 }
 
+/** Runs the release before left in its own queue aren't started: their thread hears that they have to be sent again. */
+export async function endOldQueuedRun(run: InternalRunPayload): Promise<void> {
+  const { sessionId, sessionToken, callbackUrl, userId, conversationId, agentSlug, idempotencyKey } = run;
+  if (!sessionId?.trim() || !sessionToken?.trim() || !callbackUrl) return;
+  if (await finishedResult(idempotencyKey ?? sessionId, run).catch(() => null)) return;
+  clog.warn(`[run-queue] session=${sessionId} waited in the queue of the release before — telling its thread`);
+  await sendCallback(callbackUrl, sessionToken.trim(), {
+    sessionId,
+    userId: userId ?? null,
+    conversationId: conversationId ?? null,
+    agentSlug: agentSlug ?? null,
+    status: "failed",
+    error: "run_interrupted: Claw was updated while this waited — please send it again",
+  });
+}
+
 export function startRunQueueWorker(): Worker<QueuedRun> | null {
   const connection = runQueueConnectionOptions();
   if (!connection) {
@@ -369,6 +386,10 @@ export function startRunQueueWorker(): Worker<QueuedRun> | null {
       maxStalledCount: 2,
     },
   );
+
+  new Worker<InternalRunPayload>("run-execution", (job) => endOldQueuedRun(job.data), { connection }).on("error", (err: Error) => {
+    clog.warn(`[run-queue] old queue: ${err.message}`);
+  });
 
   startRunControlSubscriber();
 

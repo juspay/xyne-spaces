@@ -363,6 +363,13 @@ describe("xor cache and concurrency", () => {
     expect(xorInFlight()).toMatchObject({ active: 0, waiting: 0 });
   });
 
+  it("an address check with an answer missing counts as not answered", async () => {
+    enable();
+    const { judgeWebEgress } = await import("../src/xor-decide.js");
+    fetchMock.mockImplementation(async () => systemOneReply({}));
+    expect(await judgeWebEgress(["https://a.example/x"], "url", 1000)).toBe("no-answer");
+  });
+
   it("answers the address check while the shared places are full, and stops waiting for one in time", async () => {
     enable();
     const { xorInFlight } = await import("../src/xor.js");

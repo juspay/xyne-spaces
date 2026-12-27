@@ -474,11 +474,12 @@ export async function contextFromRow(sessionId: string): Promise<SessionContext 
   };
 }
 
-/** `sessionId` goes on for the run of `before`: a twin that answered in the conversation does so again. */
-export async function answersAsBefore(sessionId: string, before: Pick<SessionContext, "agentSlug" | "responseMode">): Promise<void> {
-  if (before.agentSlug !== "digital-twin" || before.responseMode !== "conversation") return;
+/** `sessionId` goes on for the run of `before`: a twin that answered in the conversation does so again, and a run that plans first still shows its plan. */
+export async function answersAsBefore(sessionId: string, before: Pick<SessionContext, "agentSlug" | "responseMode" | "mode">): Promise<void> {
+  const { agentSlug, responseMode, mode } = before;
+  if (!mode && (agentSlug !== "digital-twin" || responseMode !== "conversation")) return;
   const own = await contextFromRow(sessionId);
-  if (own) await keepContext(sessionId, { ...own, responseMode: "conversation" });
+  if (own) await keepContext(sessionId, { ...own, responseMode, ...(mode ? { mode } : {}) });
 }
 
 /** Keep `ctx` for a session that has none; the one to use, which is the run's own when that was saved meanwhile. */

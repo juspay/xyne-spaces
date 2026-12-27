@@ -140,7 +140,7 @@ const SERVICE_RIGHTS = [
   "AgentSpacesInstall: xyne-spaces read",
   "AgentTool: xyne-spaces write",
   "AgentWidgetBinding: xyne-spaces write",
-  "ConversationKeyDeletion: scheduler write",
+  "ConversationKeyDeletion: scheduler read",
   "DigitalTwinPipelineEvent: scheduler write",
   "FastSubagentAlert: scheduler write",
   "FastSubagentCall: scheduler read",

@@ -214,11 +214,11 @@ interface Lane {
   active: number;
   waiting: Array<() => void>;
 }
-const lane = (max: number): Lane => ({ max: Math.max(1, max), active: 0, waiting: [] });
+const lane = (places: string | undefined): Lane => ({ max: Math.max(1, Math.floor(Number(places)) || 16), active: 0, waiting: [] });
 /** The places for calls at the same time. The check on web addresses has its own, so others never hold it up. */
 const LANES = {
-  shared: lane(Number(process.env["XOR_MAX_CONCURRENCY"] ?? 16)),
-  egress: lane(Number(process.env["XOR_EGRESS_CONCURRENCY"] ?? 16)),
+  shared: lane(process.env["XOR_MAX_CONCURRENCY"]),
+  egress: lane(process.env["XOR_EGRESS_CONCURRENCY"]),
 };
 
 /** A place in `lane`, or throws once `signal` ends the wait. */
@@ -277,6 +277,7 @@ export async function xor(req: XorRequest): Promise<Record<string, XorAnswer> | 
   const started = Date.now();
   const controller = new AbortController();
   const onAbort = (): void => controller.abort();
+  if (signal?.aborted) controller.abort();
   signal?.addEventListener("abort", onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), cfg.timeoutMs);
   const record = (ms: number, answers: Record<string, XorAnswer> | null, error?: string): void =>

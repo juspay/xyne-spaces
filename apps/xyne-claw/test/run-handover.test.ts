@@ -9,6 +9,7 @@ process.env["RUN_QUEUE_AUTOMATION_CONCURRENCY"] = "1";
 type Hooks = { onDrainRequested: (begun: boolean, stoppedTasks: string[]) => Promise<string> };
 const m = vi.hoisted(() => ({
   process: undefined as undefined | ((job: unknown, token?: string) => Promise<void>),
+  processOld: undefined as undefined | ((job: unknown) => Promise<void>),
   active: {} as Record<string, unknown>,
   processTask: vi.fn(),
   draining: false,
@@ -17,7 +18,7 @@ const m = vi.hoisted(() => ({
 vi.mock("bullmq", () => ({
   DelayedError: class extends Error {},
   Worker: class {
-    constructor(_name: string, process: typeof m.process) { m.process = process; }
+    constructor(name: string, process: typeof m.process) { if (name === "run-execution") m.processOld = process; else m.process = process; }
     on() { return this; }
   },
 }));
@@ -48,10 +49,10 @@ startRunQueueWorker();
 const runToken = (claims: Record<string, unknown>) => `${Buffer.from(JSON.stringify({ exp: Date.now(), ...claims })).toString("base64url")}.sig`;
 const token = runToken({ sid: "s1", uid: "u" });
 /** What claw-auth answers when the pod asks for the run behind a job. */
-let opened: { status: number; run?: Record<string, unknown> };
+let opened: { status: number; run?: Record<string, unknown>; body?: unknown };
 const waiting = (over: Record<string, unknown> = {}) => ({ status: 200, run: { sessionId: "s1", userId: "u", sessionToken: token, callbackUrl: "http://claw.invalid/result", task: "t", ...over } });
 vi.stubGlobal("fetch", vi.fn(async (url: string | URL) =>
-  String(url).endsWith("/claw/api/v1/sessions/s1/queued-run") ? new Response(JSON.stringify({ run: opened.run }), { status: opened.status }) : new Response("{}", { status: 503 })));
+  String(url).endsWith("/claw/api/v1/sessions/s1/queued-run") ? new Response(JSON.stringify(opened.body ?? { run: opened.run }), { status: opened.status }) : new Response("{}", { status: 503 })));
 
 /** Runs the job; how long it was put back for (undefined when it wasn't), and its data after. */
 async function runJob(resume?: unknown) {
@@ -129,8 +130,20 @@ describe("a run put back in the queue", () => {
     expect(m.processTask).not.toHaveBeenCalled();
   });
 
+  it("waits when the claw-auth pod doesn't have the route", async () => {
+    opened = { status: 404, body: {} };
+    expect((await runJob()).delay).toBeGreaterThan(1);
+  });
+
+  it("tells the thread of a run that waited in the queue of the release before, and doesn't start it", async () => {
+    m.sendCallback.mockClear();
+    await m.processOld!({ data: waiting().run });
+    expect(m.sendCallback).toHaveBeenCalledExactlyOnceWith("http://claw.invalid/result", token, expect.objectContaining({ sessionId: "s1", status: "failed", error: expect.stringContaining("send it again") }));
+    expect(m.processTask).not.toHaveBeenCalled();
+  });
+
   it.each([
-    ["claw-auth doesn't know", () => ({ status: 404 })],
+    ["claw-auth doesn't know", () => ({ status: 404, body: { success: false, error: "No such run is waiting" } })],
     ["has another run's id", () => waiting({ sessionId: "s2" })],
     ["has another run's token", () => waiting({ sessionToken: runToken({ sid: "s2", uid: "u" }) })],
     ["has another person's token", () => waiting({ sessionToken: runToken({ sid: "s1", uid: "other" }) })],

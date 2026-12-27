@@ -171,7 +171,7 @@ import {
   isUiWidget,
   withSpacesAppId,
 } from "xyne-claw-shared";
-import { scheduleProviderRetry, stopProviderRetries } from "../queue/provider-retry-worker.js";
+import { expectProviderRetry, scheduleProviderRetry, stopProviderRetries } from "../queue/provider-retry-worker.js";
 import type { TwinDelivery, UiWidget, PrProvider, PrStatus, FlowDefinition } from "xyne-claw-shared";
 import { isAgentInvocableBy } from "xyne-claw-shared";
 import { isSupportedInboundAttachment } from "xyne-claw-shared";
@@ -271,6 +271,7 @@ async function scheduleCapacityRetryIfNeeded(
     ...(ctx.mode ? { mode: ctx.mode } : {}),
   };
 
+  await expectProviderRetry(retryToken, ctx.conversationId, ctx.agentSlug);
   let card: { messageId: string; spacesAppId?: string } | undefined;
   if (interactive) {
     try {
@@ -1845,6 +1846,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
           ...(payload.messageId ? { message: payload.messageId } : {}),
           ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
           startedByPerson,
+          ...planFirst,
         },
         spacesUserId: payload.userId,
         context: sessionContext,
@@ -2006,6 +2008,8 @@ export async function reconcileStoppedRuns(conversationId: string, targetAgentSl
   // Any participant may stop the agent here: a writer of the thread sees its running runs.
   const p = currentPrincipal();
   if (p) await threadRuns(p, conversationId, targetAgentSlug);
+  // First: a retry that starts meanwhile has its row by now, or sees that it was stopped.
+  const retries = await stopProviderRetries(conversationId, targetAgentSlug);
   const runningRuns = (await agentRunRepository.listRunningByConversation(conversationId))
     .filter((run) => run.agentSlug === targetAgentSlug);
   const dropped = await clearQueue(conversationId, targetAgentSlug);
@@ -2017,7 +2021,7 @@ export async function reconcileStoppedRuns(conversationId: string, targetAgentSl
     stopped: 0,
     cleaned: 0,
     queued,
-    retries: await stopProviderRetries(conversationId, targetAgentSlug),
+    retries,
     hadRunningRows: runningRuns.length > 0,
   };
   if (runningRuns.length === 0) return summary;

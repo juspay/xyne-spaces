@@ -33,7 +33,9 @@ vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
       get: async (k: string) => mocks.store.get(k) ?? null,
-      set: async (k: string, v: string) => {
+      eval: async (_lua: string, _n: number, k: string, v: string) => (mocks.store.get(k) === v && mocks.store.delete(k) ? 1 : 0),
+      set: async (k: string, v: string, _ex?: string, _ttl?: number, nx?: string) => {
+        if (nx && mocks.store.has(k)) return null;
         mocks.store.set(k, v);
         return "OK";
       },
@@ -63,7 +65,7 @@ vi.mock("../acl/identity.js", () => ({
     ({ kind: "run", userId: "agent", ids: ["agent"], orgId, sessionId, agentSlug, workspaceId }),
 }));
 
-import { cancelRetryByToken, initProviderRetryWorker, rerun, retryNowByToken, scheduleProviderRetry, stopProviderRetries } from "./provider-retry-worker.js";
+import { cancelRetryByToken, expectProviderRetry, initProviderRetryWorker, rerun, retryNowByToken, scheduleProviderRetry, stopProviderRetries } from "./provider-retry-worker.js";
 import { signNote } from "../lib/session-note.js";
 import { currentPrincipal } from "../acl/principal.js";
 
@@ -297,6 +299,27 @@ describe("/stop while the provider has room again", () => {
     expect(mocks.cancelRun).toHaveBeenCalledWith("started", "claw-user-1");
   });
 
+  it("is not undone by the card's button, before or while that starts the run", async () => {
+    await schedule("tok-click");
+    const job = mocks.added.at(-1)!;
+    mocks.runFor.mockImplementation(async () => {
+      await stopProviderRetries("c-1", "a");
+      return { ok: false, error: "busy" };
+    });
+    expect(await retryNowByToken("tok-click", ["claw-user-1"])).toBe("ended");
+    expect(await retryNowByToken("tok-click", ["claw-user-1"])).toBe("ended");
+    await mocks.process!(job);
+    expect(mocks.runFor).toHaveBeenCalledTimes(1);
+  });
+
+  it("finds a retry whose card is just being shown", async () => {
+    await expectProviderRetry("tok-early", "c-1", "a");
+    expect(await stopProviderRetries("c-1", "a")).toBe(1);
+    await schedule("tok-early");
+    await mocks.process!(mocks.added.at(-1)!);
+    expect(mocks.runFor).not.toHaveBeenCalled();
+  });
+
   it("does not count a retry that its card ended", async () => {
     await schedule("tok-card");
     expect(await cancelRetryByToken("tok-card", ["claw-user-1"])).toBe(true);
@@ -306,6 +329,8 @@ describe("/stop while the provider has room again", () => {
 
 it("a retry plans first when the run before it did", async () => {
   mocks.runFor.mockReset().mockResolvedValue({ ok: true, sessionId: "s" });
-  await rerun({ ...redispatch, mode: "plan" });
+  mocks.answersAsBefore.mockClear();
+  await rerun({ ...redispatch, mode: "plan", responseMode: "conversation" });
   expect(mocks.runFor.mock.calls[0]![0]).toMatchObject({ mode: "plan" });
+  expect(mocks.answersAsBefore).toHaveBeenCalledExactlyOnceWith("s", { agentSlug: "a", responseMode: "conversation", mode: "plan" });
 });

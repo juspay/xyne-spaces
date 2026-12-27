@@ -202,7 +202,10 @@ async function askWebEgressJev(texts: string[], kind: WebEgressKind, timeoutMs: 
     context: webEgressJevContext(kind),
     purpose: "web-egress",
     signal: AbortSignal.timeout(timeoutMs),
-    ask: (req: XorRequest) => xor({ ...req, lane: "egress", ...(apiKey ? { apiKey } : {}) }),
+    ask: async (req: XorRequest) => {
+      const answers = await xor({ ...req, lane: "egress", ...(apiKey ? { apiKey } : {}) });
+      return answers && Object.keys(req.questions).every((q) => answers[q]) ? answers : null;
+    },
   });
   if (result.unavailable > 0) return "no-answer";
   return result.items.map((it) => webEgressJevFinding(it.answers));

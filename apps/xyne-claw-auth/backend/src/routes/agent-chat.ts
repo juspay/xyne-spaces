@@ -4003,7 +4003,8 @@ router.delete("/:slug/chat/:convId", guard(READ_CHAT), async (req: Request<{ slu
     // it, so deleting it from any agent's list removes every agent's turns.
     // For a chat that never switched this deletes exactly the same rows.
     const allAgents = isDirectChatConversation(req.params.convId);
-    const agents = allAgents ? await conversationAgents(userAliases, req.params.convId) : [req.params.slug];
+    const answered = await conversationAgents(userAliases, req.params.convId);
+    const agents = allAgents ? answered : answered.filter((slug) => slug === req.params.slug);
     // Its keys go too (lib/vault-shred.ts), so the sealed history never opens again: noted first, so none is forgotten.
     const keys = await noteKeyDeletions(await resolveCanonicalUserIdOrSelf(userAliases[0]!), getOrgId(req), req.params.convId, agents);
     const count = allAgents

@@ -5,14 +5,17 @@ const m = vi.hoisted(() => ({
   notes: [] as ConversationKeyDeletion[],
   chatLeft: false,
   scopes: [] as unknown[],
+  asked: [] as unknown[],
   answer: 200,
 }));
-vi.mock("../config.js", () => ({ CONFIG: { clawEncryptionUrl: "http://vault.local" } }));
+const config = vi.hoisted(() => ({ clawEncryptionUrl: "http://vault.local" }));
+vi.mock("../config.js", () => ({ CONFIG: config }));
+vi.mock("./users-jit.js", () => ({ userIdAliasesFor: async (id: string) => [id, `spaces-${id}`] }));
 vi.mock("../db.js", () => ({
   prisma: {
     chatMessage: {
       findMany: async () => [{ agentSlug: "ask-ai" }, { agentSlug: "writer" }],
-      findFirst: async () => (m.chatLeft ? { id: "m-1" } : null),
+      findFirst: async (q: { where: unknown }) => (m.asked.push(q.where), m.chatLeft ? { id: "m-1" } : null),
     },
     conversationKeyDeletion: {
       upsert: async ({ create }: { create: ConversationKeyDeletion }) => {
@@ -29,7 +32,7 @@ vi.mock("../db.js", () => ({
   },
 }));
 vi.mock("../repositories/agentRepository.js", () => ({
-  agentRepository: { findBySlugVisibleTo: async (slug: string) => (slug === "gone" ? null : { id: `agent-${slug}`, orgId: "org-1" }) },
+  agentRepository: { findBySlug: async (slug: string) => (slug === "gone" ? null : { id: `agent-${slug}`, orgId: "org-1" }) },
 }));
 vi.mock("../acl/identity.js", () => ({
   servicePrincipal: (name: string) => ({ kind: "service", name }),
@@ -81,10 +84,23 @@ describe("the keys of a deleted conversation", () => {
     expect(m.notes).toEqual([]);
   });
 
-  it("stay while the person's chat is still there", async () => {
+  it("stay while the person's own messages are still there, and go once they are gone", async () => {
     m.chatLeft = true;
     await Promise.all((await note()).map(deleteNotedKey));
     expect(m.scopes).toEqual([]);
+    expect(m.asked[0]).toMatchObject({ userId: { in: ["u1", "spaces-u1"] }, conversationId: "chat-1" });
+    m.chatLeft = false;
+    vi.advanceTimersByTime(60_000);
+    await deleteDueKeys();
+    expect(m.scopes).toHaveLength(2);
     expect(m.notes).toEqual([]);
+  });
+
+  it("are noted while there is no vault address", async () => {
+    config.clawEncryptionUrl = "";
+    await Promise.all((await note()).map(deleteNotedKey));
+    config.clawEncryptionUrl = "http://vault.local";
+    expect(m.scopes).toEqual([]);
+    expect(m.notes).toHaveLength(2);
   });
 });

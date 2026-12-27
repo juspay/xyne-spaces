@@ -14,6 +14,7 @@ import { errMsg } from "./errors.js";
 import type { ConversationKeyDeletion } from "@prisma/client";
 import { agentRepository } from "../repositories/agentRepository.js";
 import { userIdFilter } from "../repositories/userIdFilter.js";
+import { userIdAliasesFor } from "./users-jit.js";
 import { ENCRYPTION_SCOPE_TOKEN_HEADER, runEncryptionScopeToken } from "./encryption-scope-token.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 
@@ -30,11 +31,14 @@ export async function conversationAgents(userIds: string[], conversationId: stri
 
 /** Note the conversation's key for each of `agentSlugs`, for `clawUserId` (its owner). Call it before the rows go. */
 export async function noteKeyDeletions(clawUserId: string, orgId: string | undefined, conversationId: string, agentSlugs: string[]): Promise<ConversationKeyDeletion[]> {
-  if (!CONFIG.clawEncryptionUrl) return [];
   const notes: ConversationKeyDeletion[] = [];
   for (const agentSlug of agentSlugs) {
-    const agent = await agentRepository.findBySlugVisibleTo(agentSlug, orgId, clawUserId);
-    if (!agent?.orgId) continue;
+    // The person's own messages name it, so one that isn't shared with them any more counts too.
+    const agent = await agentRepository.findBySlug(agentSlug, orgId);
+    if (!agent?.orgId) {
+      log.warn(`[vault-shred] ${conversationId}: agent=${agentSlug} doesn't exist any more, its key can't be named`);
+      continue;
+    }
     const key = { orgId: agent.orgId, userId: clawUserId, agentId: agent.id, conversationId };
     // The timer leaves it to the request that deletes the chat for a minute.
     const nextTryAt = new Date(Date.now() + FIRST_RETRY_MS);
@@ -51,11 +55,9 @@ export async function noteKeyDeletions(clawUserId: string, orgId: string | undef
 export async function deleteNotedKey(note: ConversationKeyDeletion): Promise<void> {
   const { id, orgId, userId, agentId, agentSlug, conversationId } = note;
   try {
-    // The person's chat is still there (its rows didn't go) or was written in again: its key stays.
-    if (await prisma.chatMessage.findFirst({ where: { agentSlug, conversationId }, select: { id: true } })) {
-      await prisma.conversationKeyDeletion.deleteMany({ where: { id } });
-      return;
-    }
+    if (!CONFIG.clawEncryptionUrl) throw new Error("no vault address");
+    // The person's own messages are still there: the delete is under way or failed, or they wrote again. The key stays as long.
+    if (await prisma.chatMessage.findFirst({ where: { ...userIdFilter(await userIdAliasesFor(userId)), agentSlug, conversationId }, select: { id: true } })) throw new Error("the chat is still there");
     const token = runEncryptionScopeToken({ sessionId: `shred-${randomUUID()}`, orgId, userId, agentId, conversationId, ttlSeconds: 120 });
     if (!token) throw new Error("no scope token");
     const res = await internalFetch(`${CONFIG.clawEncryptionUrl}${PATH}`, {

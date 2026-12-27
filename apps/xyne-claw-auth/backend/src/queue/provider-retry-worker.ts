@@ -130,6 +130,9 @@ const jobId = (token: string, attempt: number): string => `capacity-retry:${toke
 const cancelKey = (token: string): string => `${CANCEL_PREFIX}${token}`;
 /** What `cancelKey` holds after /stop: a restart already on its way is stopped too. */
 const STOPPED = "stopped";
+const CANCELLED = "1";
+/** The poller goes on, unless /stop came meanwhile. */
+const RESUME_LUA = `if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) end return 0`;
 /** The tokens of the retries that wait for `agentSlug` in a conversation. */
 const waitingKey = (conversationId: string, agentSlug: string): string => `capacity-retry-waiting:${agentSlug}:${conversationId}`;
 const ctxKey = (token: string): string => `${CTX_PREFIX}${token}`;
@@ -145,6 +148,13 @@ interface QueuedRetry {
 async function addProbe(job: ProviderRetryJob): Promise<void> {
   const id = jobId(job.retryToken, job.attempt);
   await getQueue().add("probe", { sealed: signNote(id, job) }, { delay: backoffFor(job.attempt), jobId: id });
+}
+
+/** /stop finds the retry from here on: call it before its card is shown. */
+export async function expectProviderRetry(retryToken: string, conversationId: string, agentSlug: string): Promise<void> {
+  const waiting = waitingKey(conversationId, agentSlug);
+  await redisService.getConnection().sadd(waiting, retryToken);
+  await redisService.getConnection().expire(waiting, CTX_TTL_SECONDS);
 }
 
 /** Schedule the first penny-drop. Returns the retryToken (also the card id). */
@@ -178,9 +188,7 @@ export async function scheduleProviderRetry(params: {
   };
   const key = ctxKey(params.retryToken);
   await redisService.getConnection().set(key, signNote(key, ctx), "EX", CTX_TTL_SECONDS);
-  const waiting = waitingKey(params.stoppedIn, job.redispatch.agentSlug);
-  await redisService.getConnection().sadd(waiting, params.retryToken);
-  await redisService.getConnection().expire(waiting, CTX_TTL_SECONDS);
+  await expectProviderRetry(params.retryToken, params.stoppedIn, job.redispatch.agentSlug);
   await addProbe(job);
   log.info(`[capacity-retry] scheduled token=${params.retryToken} provider=${params.provider} automation=${params.automation}`);
 }
@@ -202,9 +210,11 @@ export async function retryNowByToken(retryToken: string, ownerIds: readonly str
   const ctx = await ownRetry(retryToken, ownerIds);
   if (!ctx) return "ended";
   await cancelProviderRetry(retryToken);
+  if (await isStopped(retryToken)) return "ended";
   const outcome = await redispatch({ ...ctx, attempt: 0, startedAt: Date.now() });
-  if (outcome === "failed") await redisService.getConnection().del(cancelKey(retryToken));
-  return outcome;
+  if (outcome !== "failed") return outcome;
+  const resumed = await redisService.getConnection().eval(RESUME_LUA, 1, cancelKey(retryToken), CANCELLED);
+  return resumed === 1 ? "failed" : "ended";
 }
 
 /** "Stop retrying" button: stop the poller of the person's own retry. False when it isn't theirs (or expired). */
@@ -214,9 +224,9 @@ export async function cancelRetryByToken(retryToken: string, ownerIds: readonly 
   return true;
 }
 
-/** User tapped Stop, or a retry succeeded elsewhere: stop polling. */
+/** User tapped Stop, or a retry succeeded elsewhere: stop polling. A /stop stays one. */
 export async function cancelProviderRetry(retryToken: string): Promise<void> {
-  await redisService.getConnection().set(cancelKey(retryToken), "1", "EX", CANCEL_TTL_SECONDS);
+  await redisService.getConnection().set(cancelKey(retryToken), CANCELLED, "EX", CANCEL_TTL_SECONDS, "NX");
   log.info(`[capacity-retry] cancelled token=${retryToken}`);
 }
 
@@ -353,7 +363,7 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
   }
   if (!started.ok) await failRow(started.error);
   else if (r.responseMode) {
-    await answersAsBefore(started.sessionId, { agentSlug: r.agentSlug, responseMode: r.responseMode }).catch((err: unknown) =>
+    await answersAsBefore(started.sessionId, { agentSlug: r.agentSlug, responseMode: r.responseMode, ...(r.mode ? { mode: r.mode } : {}) }).catch((err: unknown) =>
       log.warn(`[provider-retry] how ${started.sessionId} answers wasn't kept: ${errMsg(err)}`),
     );
   }
