@@ -14,43 +14,62 @@ const PREVIEW_POLICY = [
   "form-action 'none'",
 ].join("; ");
 
-/** `html` with PREVIEW_POLICY ahead of everything in it. The empty icon keeps a tab from asking for /favicon.ico, which the policy refuses. */
+/** `html` with PREVIEW_POLICY ahead of everything in it. */
 const withPolicy = (html: string): string =>
-  `<!doctype html><meta http-equiv="Content-Security-Policy" content="${PREVIEW_POLICY}"><link rel="icon" href="data:,">${html}`;
+  `<!doctype html><meta http-equiv="Content-Security-Policy" content="${PREVIEW_POLICY}">${html}`;
 
 /**
- * The page that shows a previewed file (public/preview.html). It is served sandboxed and without a
- * script policy, so every other Claw page can keep a strict one.
+ * The page that shows a previewed file, in a frame (public/preview.html). It is served sandboxed and
+ * without a script policy, so every other Claw page can keep a strict one.
  */
 export const PREVIEW_PAGE = `${import.meta.env.BASE_URL}preview.html`;
 
-/** Sends `html` to the preview page in `target()` once that page asks for it. Returns a function that stops waiting. */
-export function sendToPreview(target: () => Window | null | undefined, html: string, title?: string): () => void {
+/** Generated scripts execute in an opaque origin and cannot access Claw's cookies or DOM. Never add allow-same-origin. */
+export const PREVIEW_SANDBOX = "allow-scripts allow-forms allow-modals";
+
+/**
+ * Sends `html` to the preview page in `frame()`, which is framed in `page`, each time it asks: at
+ * first, and when the file reloads itself. Returns a function that ends this.
+ */
+export function sendToPreview(page: Window, frame: () => Window | null | undefined, html: string): () => void {
   const onMessage = (event: MessageEvent): void => {
-    if (!event.source || event.source !== target() || event.data?.type !== "xyne-preview-ready") return;
-    stop();
-    // The page has no origin to name here. It is the window we opened, and the file is all it gets.
-    (event.source as Window).postMessage({ type: "xyne-preview-file", html: withPolicy(html), title }, "*");
+    if (!event.source || event.source !== frame() || event.data?.type !== "xyne-preview-ready") return;
+    event.ports[0]?.postMessage(withPolicy(html));
   };
-  const stop = (): void => window.removeEventListener("message", onMessage);
-  window.addEventListener("message", onMessage);
-  return stop;
+  page.addEventListener("message", onMessage);
+  return () => page.removeEventListener("message", onMessage);
 }
 
-/** How long a new tab has to load what it shows. */
-const TAB_LOAD_MS = 60_000;
+/** How long a tab has to load its blob before the URL is revoked. */
+const TAB_URL_MS = 60_000;
 
 function openBlob(blob: Blob): void {
   const url = URL.createObjectURL(blob);
   window.open(url, "_blank", "noopener,noreferrer");
-  window.setTimeout(() => URL.revokeObjectURL(url), TAB_LOAD_MS);
+  window.setTimeout(() => URL.revokeObjectURL(url), TAB_URL_MS);
 }
 
-/** Opens an HTML file in a new tab, on the preview page. That page lets go of this one when it has the file. */
+/**
+ * Opens an HTML file in a new tab: an empty page of ours, under this page's policy, that frames the
+ * preview page. The file is never the tab's own page.
+ */
 export function openHtmlInNewTab(html: string, title: string): void {
-  const tab = window.open(PREVIEW_PAGE, "_blank");
+  const tab = window.open("", "_blank");
   if (!tab) return;
-  window.setTimeout(sendToPreview(() => tab, html, title), TAB_LOAD_MS);
+  tab.opener = null;
+  tab.document.title = title;
+  const viewport = tab.document.createElement("meta");
+  viewport.name = "viewport";
+  viewport.content = "width=device-width, initial-scale=1";
+  tab.document.head.append(viewport);
+  const frame = tab.document.createElement("iframe");
+  frame.title = title;
+  frame.setAttribute("sandbox", PREVIEW_SANDBOX);
+  frame.referrerPolicy = "no-referrer";
+  frame.style.cssText = "position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff";
+  frame.src = PREVIEW_PAGE;
+  sendToPreview(tab, () => frame.contentWindow, html);
+  tab.document.body.append(frame);
 }
 
 /** Types a browser shows without running anything in them. */
@@ -70,5 +89,5 @@ export async function openFileInNewTab(file: Blob, name: string): Promise<void> 
   link.href = URL.createObjectURL(new Blob([file], { type: "application/octet-stream" }));
   link.download = name;
   link.click();
-  window.setTimeout(() => URL.revokeObjectURL(link.href), TAB_LOAD_MS);
+  window.setTimeout(() => URL.revokeObjectURL(link.href), TAB_URL_MS);
 }

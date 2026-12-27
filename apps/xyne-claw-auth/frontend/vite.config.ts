@@ -1,7 +1,14 @@
-import { defineConfig } from "vite";
+import { defineConfig, type PreviewServer, type ViteDevServer } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
+
+function sandboxPreviewPage(server: Pick<ViteDevServer | PreviewServer, "middlewares">): void {
+  server.middlewares.use("/claw/preview.html", (_req, res, next) => {
+    res.setHeader("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-modals; frame-ancestors 'self'");
+    next();
+  });
+}
 
 export default defineConfig({
   base: "/claw/",
@@ -11,12 +18,8 @@ export default defineConfig({
     {
       // As nginx.default.conf: the preview page is always sandboxed.
       name: "preview-page-sandbox",
-      configureServer(server) {
-        server.middlewares.use("/claw/preview.html", (_req, res, next) => {
-          res.setHeader("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-modals; frame-ancestors 'self'");
-          next();
-        });
-      },
+      configureServer: sandboxPreviewPage,
+      configurePreviewServer: sandboxPreviewPage,
     },
   ],
   resolve: {

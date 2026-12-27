@@ -493,10 +493,9 @@ you change `DRAIN_TIMEOUT`. In-flight runs live in one pod's memory, hence the s
 **Storage.** EmptyDirs `repos` at `/repos` and `claw-data` at `/repo/apps/xyne-claw/data`.
 `persistence` is off; enabling it mounts a 20 GiB claim at `/repo/apps/xyne-claw/data/sessions`.
 
-**Security.** The image starts as root and drops to `claw` (uid 1001) with `setpriv`, which needs
-`CAP_SETUID` / `CAP_SETGID`: the chart sets only `allowPrivilegeEscalation: false` and
-`RuntimeDefault` seccomp. Do not add `runAsNonRoot`, `runAsUser` or `capabilities.drop: [ALL]`.
-`privileged` is not needed. `fsGroup: 1001`.
+**Security.** The image is distroless (entrypoint `node`, no shell) and runs as uid 1001. It needs
+no capabilities and no `privileged`. Don't set `runAsUser: 0`: nothing in the image drops it. The
+chart sets `allowPrivilegeEscalation: false`, `RuntimeDefault` seccomp and `fsGroup: 1001`.
 
 **Chart-specific values.** `rbac.create` (default `false`) renders ClusterRole and
 ClusterRoleBinding `<fullname>-sandboxclaims` (`templates/rbac.yaml`): full access to

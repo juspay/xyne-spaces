@@ -281,7 +281,7 @@ migrations:
       command:
         - node
         - -e
-        - require('fs').cpSync('/repo/apps/xyne-claw/skills', '/skills', { recursive: true })
+        - "require('fs').cpSync('/repo/apps/xyne-claw/skills', '/skills', { recursive: true })"
       volumeMounts:
         - name: claw-skills
           mountPath: /skills

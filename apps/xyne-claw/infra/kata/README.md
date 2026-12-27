@@ -51,7 +51,6 @@ The xyne-claw deployment needs:
 - `runtimeClassName: kata-fc`
 - `nodeAffinity` pointing to `kata-sandbox-ng` pool
 - Toleration for `workload=xyne-claw:NoSchedule`
-- Dockerfile updated to run full `dockerd` (not just CLI)
 
 ## Files
 | File | Purpose |
