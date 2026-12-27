@@ -67,13 +67,13 @@ function CopyRow({ label, value }: { label: string; value: string }): React.Reac
       </code>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         aria-label={`Copy ${label}`}
         onClick={copy}
         data-track-category='automation-builder'
         data-track-name='CopyWebhookEndpointValue'
-        className='flex shrink-0 items-center justify-center size-6'
+        className='flex shrink-0 items-center justify-center'
       >
         {copied ? <Check className='size-3.5' /> : <Copy className='size-3.5' />}
       </Button>

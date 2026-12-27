@@ -100,11 +100,11 @@ export const CreateAppDialog = ({
               </h2>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 type='button'
                 onClick={close}
                 aria-label='Close'
-                className='-mr-1 shrink-0 size-7'
+                className='-mr-1 shrink-0'
                 data-track-category='Apps'
                 data-track-name='CreateAppCommandClose'
               >
@@ -117,6 +117,7 @@ export const CreateAppDialog = ({
             </p>
             <div className='flex justify-end'>
               <Button
+                size='lg'
                 variant='secondary'
                 type='button'
                 onClick={copy}
@@ -167,11 +168,11 @@ export const CreateAppDialog = ({
             </div>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={close}
               aria-label='Close'
-              className='-mr-1 shrink-0 size-7'
+              className='-mr-1 shrink-0'
               data-track-category='Apps'
               data-track-name='CreateAppClose'
             >
@@ -224,6 +225,7 @@ export const CreateAppDialog = ({
 
           <div className='flex justify-end gap-2'>
             <Button
+              size='lg'
               type='button'
               variant='outline'
               onClick={close}
@@ -233,6 +235,7 @@ export const CreateAppDialog = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               type='submit'
               disabled={!canCreate}
               data-track-category='Apps'

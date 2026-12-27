@@ -54,7 +54,7 @@ export function SdlcHubSwitcher(props: {
               />
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 type='button'
                 onClick={() => {
                   props.onOpenChange(false);
@@ -62,7 +62,7 @@ export function SdlcHubSwitcher(props: {
                 }}
                 title='New hub'
                 aria-label='New hub'
-                className='flex shrink-0 items-center justify-center size-7'
+                className='flex shrink-0 items-center justify-center'
                 data-track-category='SdlcHub'
                 data-track-name='NewHubOpened'
                 data-track-metadata={JSON.stringify({ place: 'hub-switcher' })}

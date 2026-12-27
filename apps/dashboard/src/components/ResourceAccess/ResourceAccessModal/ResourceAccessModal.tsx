@@ -310,7 +310,7 @@ export const ResourceAccessModal = ({
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             onClick={onClose}
             aria-label='Close'
             data-track-category='RESOURCE_ACCESS'
@@ -333,7 +333,7 @@ export const ResourceAccessModal = ({
             {selectedUser?.status === UserStatus.INACTIVE ? (
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 onClick={handleActivateClick}
                 disabled={activationLoading}
                 className='gap-1.5'
@@ -346,7 +346,7 @@ export const ResourceAccessModal = ({
             ) : (
               <Button
                 variant='destructive'
-                size='sm'
+                size='default'
                 onClick={handleDeactivateClick}
                 disabled={activationLoading}
                 className='gap-1.5'
@@ -408,7 +408,7 @@ export const ResourceAccessModal = ({
                           <Button
                             variant='outline'
                             size='sm'
-                            className='h-7 w-full justify-between text-xs'
+                            className='w-full justify-between text-xs'
                             disabled={loading}
                           >
                             <span className='truncate'>
@@ -456,6 +456,7 @@ export const ResourceAccessModal = ({
         {/* Footer */}
         <div className='border-t border-border p-6 flex gap-3 justify-end bg-background'>
           <Button
+            size='lg'
             variant='outline'
             onClick={onClose}
             data-track-category='RESOURCE_ACCESS'
@@ -465,6 +466,7 @@ export const ResourceAccessModal = ({
             Cancel
           </Button>
           <Button
+            size='lg'
             onClick={() => void handleSave()}
             data-track-category='RESOURCE_ACCESS'
             data-track-name='SAVE_RESOURCE_ACCESS'
@@ -488,6 +490,7 @@ export const ResourceAccessModal = ({
               </p>
               <div className='flex gap-3 justify-end'>
                 <Button
+                  size='lg'
                   variant='outline'
                   onClick={handleCancelAction}
                   data-track-category='USER_ACTIVATION'
@@ -497,6 +500,7 @@ export const ResourceAccessModal = ({
                   Cancel
                 </Button>
                 <Button
+                  size='lg'
                   variant={pendingAction === 'activate' ? 'default' : 'destructive'}
                   onClick={() => void handleConfirmAction()}
                   data-track-category='USER_ACTIVATION'

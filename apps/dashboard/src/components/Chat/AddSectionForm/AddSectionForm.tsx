@@ -66,13 +66,13 @@ export const AddSectionForm = ({
         <div className='text-xl font-medium text-foreground'>{title}</div>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={onCancel}
           aria-label='Close'
           data-track-category='CHAT_SIDEBAR'
           data-track-name='CLOSE_RENAME_SECTION'
-          className='-mr-1 -mt-1 shrink-0 size-6'
+          className='-mr-1 -mt-1 shrink-0'
         >
           <X className='size-5' />
         </Button>
@@ -123,7 +123,7 @@ export const AddSectionForm = ({
       <div className='flex justify-end gap-3 pt-2'>
         <Button
           variant='outline'
-          size='default'
+          size='lg'
           type='button'
           onClick={onCancel}
           data-track-category='CHAT_SIDEBAR'
@@ -135,7 +135,7 @@ export const AddSectionForm = ({
           <span className='inline-flex'>
             <Button
               variant='default'
-              size='default'
+              size='lg'
               type='submit'
               loading={loading}
               trackId='save_section'

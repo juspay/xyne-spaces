@@ -171,7 +171,7 @@ export function OrganizationServiceTokensSection({
           </div>
           {canManage && (
             <Button
-              size='sm'
+              size='default'
               onClick={() => setCreateOpen(true)}
               data-track-category='Claw Organization'
               data-track-name='Organization: new service token'
@@ -191,7 +191,7 @@ export function OrganizationServiceTokensSection({
             <p className='text-sm text-muted-foreground'>Couldn’t load service tokens.</p>
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               onClick={() => void tokens.refetch()}
               data-track-category='Claw Organization'
               data-track-name='Organization: retry service tokens'
@@ -232,7 +232,7 @@ export function OrganizationServiceTokensSection({
                   {!inactive && (
                     <Button
                       variant='ghost'
-                      size='icon'
+                      size='icon-lg'
                       aria-label={`Revoke ${token.name ?? token.prefix}`}
                       onClick={() => setRevokeTarget(token)}
                       data-track-category='Claw Organization'
@@ -267,6 +267,7 @@ export function OrganizationServiceTokensSection({
         footer={
           minted ? (
             <Button
+              size='lg'
               onClick={closeCreate}
               data-track-category='Claw Organization'
               data-track-name='Organization: close minted token dialog'
@@ -276,6 +277,7 @@ export function OrganizationServiceTokensSection({
           ) : (
             <>
               <Button
+                size='lg'
                 variant='outline'
                 onClick={closeCreate}
                 data-track-category='Claw Organization'
@@ -285,6 +287,7 @@ export function OrganizationServiceTokensSection({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 onClick={() => void createToken()}
                 data-track-category='Claw Organization'
                 data-track-name='Organization: create service token'
@@ -313,7 +316,7 @@ export function OrganizationServiceTokensSection({
               </code>
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 onClick={() => void copyToken()}
                 data-track-category='Claw Organization'
                 data-track-name='Organization: copy service token'
@@ -427,7 +430,7 @@ export function OrganizationServiceTokensSection({
                       {slug}
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon'
                         type='button'
                         onClick={() => toggleAgent(slug, false)}
                         aria-label={`Remove ${slug}`}

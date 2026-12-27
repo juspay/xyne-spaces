@@ -116,7 +116,7 @@ export function SkillDetailPanel({
             }
             data-track-category='Claw Agents'
             data-track-name='Create agent v2: toggle skill from detail'
-            className='h-7 shrink-0'
+            className='shrink-0'
           >
             {selected ? 'Remove' : 'Add'}
           </Button>

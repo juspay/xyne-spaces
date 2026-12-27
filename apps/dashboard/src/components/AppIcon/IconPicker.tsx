@@ -137,7 +137,7 @@ export const IconPicker = ({
         trigger: (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             disabled={disabled}
             aria-label={
@@ -168,11 +168,11 @@ export const IconPicker = ({
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={() => setOpen(false)}
             aria-label='Close'
-            className='-mr-1 shrink-0 size-7'
+            className='-mr-1 shrink-0'
             data-track-category={trackCategory}
             data-track-name={`${trackPrefix}IconPickerClose`}
           >
@@ -194,7 +194,7 @@ export const IconPicker = ({
             {value && (
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 type='button'
                 onClick={() => pick(null)}
                 className='text-xs flex shrink-0 items-center gap-1.5'

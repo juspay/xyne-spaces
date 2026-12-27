@@ -617,6 +617,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
                       />
                     </div>
                     <Button
+                      size='lg'
                       onClick={() => void handleStage()}
                       data-track-category='whatsapp-migration'
                       data-track-name='STAGE_MIGRATION'
@@ -712,6 +713,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
                     </div>
                     <div className='flex items-center gap-3'>
                       <Button
+                        size='lg'
                         onClick={() => void handlePreview()}
                         data-track-category='whatsapp-migration'
                         data-track-name='PREVIEW_MIGRATION'
@@ -723,6 +725,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
                         {isPreviewing ? 'Previewing…' : 'Preview Batch'}
                       </Button>
                       <Button
+                        size='lg'
                         onClick={() => void handleStart()}
                         data-track-category='whatsapp-migration'
                         data-track-name='START_MIGRATION'
@@ -989,6 +992,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
 
                 <div className='mt-4 flex flex-wrap justify-end gap-3'>
                   <Button
+                    size='lg'
                     variant='outline'
                     onClick={() => void handlePurgePreview()}
                     data-track-category='whatsapp-migration'
@@ -998,6 +1002,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
                     {isPurgeLoading ? 'Checking…' : 'Preview Delete'}
                   </Button>
                   <Button
+                    size='lg'
                     variant='destructive'
                     onClick={() => void handlePurgeExecute()}
                     data-track-category='whatsapp-migration'

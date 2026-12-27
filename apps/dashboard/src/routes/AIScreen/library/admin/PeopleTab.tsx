@@ -77,6 +77,7 @@ export function PeopleTab({ userId }: { userId: string }): ReactElement {
           credentials across all organisations.
         </p>
         <Button
+          size='lg'
           onClick={() => setAdding(true)}
           className='shrink-0 gap-2'
           data-track-category='Claw Admin'
@@ -98,7 +99,7 @@ export function PeopleTab({ userId }: { userId: string }): ReactElement {
           <p className='text-sm text-muted-foreground'>Could not load platform admins.</p>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={() => void refetch()}
             data-track-category='Claw Admin'
             data-track-name='Admin people: retry'
@@ -120,7 +121,7 @@ export function PeopleTab({ userId }: { userId: string }): ReactElement {
                 isSelf(admin) ? undefined : (
                   <Button
                     variant='ghost'
-                    size='sm'
+                    size='default'
                     onClick={() => setRevokeTarget(admin)}
                     data-track-category='Claw Admin'
                     data-track-name='Admin people: revoke admin'

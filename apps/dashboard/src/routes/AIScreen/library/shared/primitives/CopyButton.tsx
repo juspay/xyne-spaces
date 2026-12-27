@@ -27,14 +27,14 @@ export function CopyButton({
   return (
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon-sm'
       type='button'
       onClick={() => void copy()}
       aria-label={label}
       title={label}
       data-track-category='Claw Agents'
       data-track-name={trackName}
-      className='flex shrink-0 items-center justify-center size-7'
+      className='flex shrink-0 items-center justify-center'
     >
       {copied ? (
         <CopyCopied className='size-4' aria-hidden />

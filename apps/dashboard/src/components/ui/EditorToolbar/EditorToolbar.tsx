@@ -290,13 +290,12 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
           <Tooltip content='Clear Formatting (⌘\\)' delayDuration={1000} skipDelayDuration={1000}>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={handleClearFormatting}
               data-track-category='EDITOR_TOOLBAR'
               data-track-name='CLEAR_FORMATTING'
               onMouseDown={e => e.preventDefault()}
-              className={variant === 'compact' ? 'h-7 w-8' : 'size-7'}
               aria-label='Clear formatting'
             >
               <TextClear className='size-4 h-4 w-4' />
@@ -366,7 +365,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
               <Tooltip content='Insert Image' delayDuration={1000} skipDelayDuration={1000}>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   type='button'
                   onClick={() => {
                     setImageTab('upload');
@@ -374,7 +373,6 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
                   }}
                   data-track-category='EDITOR_TOOLBAR'
                   data-track-name='OPEN_IMAGE_MENU'
-                  className={variant === 'compact' ? 'h-7 w-8' : 'size-7'}
                   aria-label='Insert image'
                   aria-haspopup='dialog'
                   aria-expanded={imageOpen}
@@ -418,7 +416,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
                     {imageTab === 'upload' ? (
                       <Button
                         variant='ghost'
-                        size='sm'
+                        size='default'
                         type='button'
                         onClick={() => fileInputRef.current?.click()}
                         data-track-category='EDITOR_TOOLBAR'

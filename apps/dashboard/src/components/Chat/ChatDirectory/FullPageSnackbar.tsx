@@ -55,11 +55,10 @@ export function FullPageSnackbar({ onUndo, onDismiss }: FullPageSnackbarProps): 
         </Button>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           aria-label='Dismiss'
           onClick={onDismiss}
-          className='size-5'
           data-track-category='SEARCH_RESULTS'
           data-track-name='FULL_PAGE_SNACKBAR_DISMISS'
         >

@@ -196,7 +196,7 @@ export const LiveTranscriptList = ({
               <Button
                 type='button'
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 onClick={search.goToPrevious}
                 disabled={search.matchCount === 0}
                 className={styles.searchButton}
@@ -209,7 +209,7 @@ export const LiveTranscriptList = ({
               <Button
                 type='button'
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 onClick={search.goToNext}
                 disabled={search.matchCount === 0}
                 className={styles.searchButton}
@@ -222,7 +222,7 @@ export const LiveTranscriptList = ({
               <Button
                 type='button'
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 onClick={search.close}
                 className={cn(styles.searchButton, 'disabled:opacity-100')}
                 aria-label='Clear transcript search'
@@ -260,7 +260,7 @@ export const LiveTranscriptList = ({
                   variant='secondary'
                   size='sm'
                   onClick={() => scrollToCurrent()}
-                  className='pointer-events-auto flex h-7 items-center gap-1.5 rounded-full border border-border/70 bg-foreground px-3 text-xs font-medium text-background shadow-lg backdrop-blur-xs outline-hidden transition-colors hover:text-background'
+                  className='pointer-events-auto flex items-center gap-1.5 rounded-full border border-border/70 bg-foreground px-3 text-xs font-medium text-background shadow-lg backdrop-blur-xs outline-hidden transition-colors hover:text-background'
                   data-track-category={trackCategory}
                   data-track-name='return_to_current'
                 >

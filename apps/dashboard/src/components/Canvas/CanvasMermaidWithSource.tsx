@@ -122,10 +122,10 @@ export function CanvasMermaidWithSource(props: {
         {renderable && (
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={() => setEditing(false)}
-            className='absolute right-2 top-2 z-10 flex items-center size-6'
+            className='absolute right-2 top-2 z-10 flex items-center'
             title='Done editing'
             aria-label='Done editing'
             data-track-category='Mermaid'

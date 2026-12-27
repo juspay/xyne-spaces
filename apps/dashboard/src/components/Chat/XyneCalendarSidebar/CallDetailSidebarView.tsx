@@ -133,7 +133,7 @@ function CallDetailHeader({
         aria-label={`Back to ${dayLabel}`}
         data-track-category='Calendar'
         data-track-name='CALL_DETAIL_BACK'
-        className='h-7 min-w-0 gap-0.5 rounded-lg pl-1! text-sm font-semibold text-foreground'
+        className='min-w-0 gap-0.5 rounded-lg pl-1! text-sm font-semibold text-foreground'
       >
         <ChevronLeft className='size-5' aria-hidden='true' />
         {dayLabel}
@@ -144,13 +144,13 @@ function CallDetailHeader({
       {onEdit && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           title='Edit call'
           aria-label='Edit call'
           onClick={onEdit}
           data-track-category='Calendar'
           data-track-name='CALL_DETAIL_EDIT'
-          className='size-7 rounded-lg text-muted-foreground'
+          className='rounded-lg text-muted-foreground'
         >
           <PencilEdit className='size-4' aria-hidden='true' />
         </Button>
@@ -159,13 +159,13 @@ function CallDetailHeader({
       {onDelete && (
         <Button
           variant='destructive'
-          size='iconSm'
+          size='icon-sm'
           title='Delete call'
           aria-label='Delete call'
           onClick={onDelete}
           data-track-category='Calendar'
           data-track-name='CALL_DETAIL_DELETE'
-          className='size-7 rounded-lg'
+          className='rounded-lg'
         >
           <DeleteDustbin02 className='size-4' aria-hidden='true' />
         </Button>
@@ -173,13 +173,13 @@ function CallDetailHeader({
 
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         title='Close'
         aria-label='Close Calendar sidebar'
         onClick={onClose}
         data-track-category='Calendar'
         data-track-name='CALL_DETAIL_CLOSE'
-        className='size-7 rounded-lg text-muted-foreground'
+        className='rounded-lg text-muted-foreground'
       >
         <MultipleCrossCancelDefault className='size-4' strokeWidth={2} aria-hidden='true' />
       </Button>
@@ -392,7 +392,7 @@ function CallLocationSection({
               onClick={handleCopyLink}
               data-track-category='Calendar'
               data-track-name='CALL_DETAIL_COPY_LINK'
-              className='w-24! h-7 shrink-0 rounded-lg border-border bg-background px-2.5 text-xs font-semibold text-foreground shadow-none hover:bg-muted'
+              className='w-24! shrink-0 rounded-lg border-border bg-background px-2.5 text-xs font-semibold text-foreground shadow-none hover:bg-muted'
             >
               <span className='relative flex size-3.5 shrink-0 items-center justify-center'>
                 <CopyDefault
@@ -658,12 +658,13 @@ const CallDetailSidebarView = ({
         {/* ── Primary action ── */}
         {canJoin && (
           <Button
+            size='lg'
             variant='secondary'
             onClick={onJoinCall}
             disabled={isCurrentUserInCall}
             data-track-category='Calendar'
             data-track-name='CALL_DETAIL_JOIN_CALL'
-            className='mt-3 h-9 w-full rounded-lg text-sm font-semibold bg-foreground text-background hover:bg-foreground/90 disabled:bg-muted disabled:text-muted-foreground'
+            className='mt-3 w-full rounded-lg text-sm font-semibold bg-foreground text-background hover:bg-foreground/90 disabled:bg-muted disabled:text-muted-foreground'
           >
             {isCurrentUserInCall ? (
               <SpeakerOn className='size-4' strokeWidth={2} aria-hidden='true' />
@@ -695,6 +696,7 @@ const CallDetailSidebarView = ({
         {/* A calendar meeting's own page: shows its Google Meet transcript once Xyne has fetched it. */}
         {isExternalCalendar && (
           <Button
+            size='default'
             variant='outline'
             onClick={() =>
               void navigate(
@@ -703,7 +705,7 @@ const CallDetailSidebarView = ({
             }
             data-track-category='Calendar'
             data-track-name='CALL_DETAIL_VIEW_EXTERNAL'
-            className='mt-2 h-8 w-full rounded-lg text-xs font-medium'
+            className='mt-2 w-full rounded-lg text-xs font-medium'
           >
             View
           </Button>
@@ -712,11 +714,12 @@ const CallDetailSidebarView = ({
         {/* ── Ended call resources ── */}
         {isEnded && onOpenCallThread && (
           <Button
+            size='default'
             variant='secondary'
             onClick={onOpenCallThread}
             data-track-category='Calendar'
             data-track-name='CALL_DETAIL_OPEN_CALL_THREAD'
-            className='mt-4 h-8 w-full rounded-lg bg-foreground text-xs font-semibold text-background hover:bg-foreground/90'
+            className='mt-4 w-full rounded-lg bg-foreground text-xs font-semibold text-background hover:bg-foreground/90'
           >
             <Translate className='size-4' aria-hidden='true' />
             View summary &amp; transcript
@@ -725,11 +728,12 @@ const CallDetailSidebarView = ({
 
         {canDownloadTranscript && (
           <Button
+            size='default'
             variant='outline'
             onClick={onDownloadTranscript}
             data-track-category='Calendar'
             data-track-name='CALL_DETAIL_DOWNLOAD_TRANSCRIPT'
-            className='mt-2 h-8 w-full rounded-lg text-xs font-medium'
+            className='mt-2 w-full rounded-lg text-xs font-medium'
           >
             <DownloadDown className='size-3.5' aria-hidden='true' />
             Download transcript
@@ -772,22 +776,22 @@ const CallDetailSidebarView = ({
                 <div className='mt-2 flex gap-2'>
                   <Button
                     variant='outline'
-                    size='sm'
+                    size='default'
                     disabled={isSubmittingRsvp}
                     onClick={() => void submitRsvp(seriesPrompt, false)}
                     data-track-category='Calendar'
                     data-track-name='CALL_DETAIL_RSVP_THIS_CALL'
-                    className='h-8 flex-1 rounded-lg text-xs'
+                    className='flex-1 rounded-lg text-xs'
                   >
                     This call
                   </Button>
                   <Button
-                    size='sm'
+                    size='default'
                     disabled={isSubmittingRsvp}
                     onClick={() => void submitRsvp(seriesPrompt, true)}
                     data-track-category='Calendar'
                     data-track-name='CALL_DETAIL_RSVP_ALL_CALLS'
-                    className='h-8 flex-1 rounded-lg text-xs'
+                    className='flex-1 rounded-lg text-xs'
                   >
                     All calls
                   </Button>
@@ -893,14 +897,14 @@ function RsvpButton({
   return (
     <Button
       variant='outline'
-      size='sm'
+      size='default'
       disabled={isDisabled}
       onClick={onClick}
       aria-pressed={isSelected}
       data-track-category='Calendar'
       data-track-name={trackName}
       className={cn(
-        'h-8 min-w-0 flex-1 rounded-lg border-border bg-background px-2 text-xs font-semibold text-foreground shadow-none hover:bg-muted',
+        'min-w-0 flex-1 rounded-lg border-border bg-background px-2 text-xs font-semibold text-foreground shadow-none hover:bg-muted',
         isSelected &&
           'border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background',
       )}

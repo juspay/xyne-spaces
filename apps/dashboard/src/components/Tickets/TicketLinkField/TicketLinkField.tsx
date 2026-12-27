@@ -596,6 +596,7 @@ export const TicketLinkField: React.FC<TicketLinkFieldProps> = ({
               </p>
               <div className='flex gap-2'>
                 <Button
+                  size='lg'
                   variant='outline'
                   type='button'
                   onClick={() => {
@@ -612,6 +613,7 @@ export const TicketLinkField: React.FC<TicketLinkFieldProps> = ({
                   Try again
                 </Button>
                 <Button
+                  size='lg'
                   variant='outline'
                   type='button'
                   onClick={() => {

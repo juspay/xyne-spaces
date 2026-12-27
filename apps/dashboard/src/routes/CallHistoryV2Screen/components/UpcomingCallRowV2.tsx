@@ -171,7 +171,7 @@ export function UpcomingCallRowV2({
       <div className='flex shrink-0 items-center gap-1'>
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={handleCopyLink}
           data-track-category='CALLS'
@@ -187,6 +187,7 @@ export function UpcomingCallRowV2({
         </Button>
         {!isEnded && isUserInvited && (
           <Button
+            size='default'
             onClick={e => {
               e.stopPropagation();
               onJoinCall(call);
@@ -195,7 +196,7 @@ export function UpcomingCallRowV2({
             data-track-category='CALLS'
             data-track-name='JOIN_UPCOMING_CALL'
             variant={isActive ? 'default' : 'outline'}
-            className='h-8 shrink-0 rounded-lg px-3.5 py-0 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60'
+            className='shrink-0 rounded-lg px-3.5 py-0 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60'
           >
             {isUserInThisDevice ? 'Joined' : hasCurrentUserJoined ? 'Switch' : 'Join'}
           </Button>
@@ -206,7 +207,7 @@ export function UpcomingCallRowV2({
               <Button
                 variant='outline'
                 size='icon'
-                className='size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground'
+                className='shrink-0 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground'
                 onClick={e => e.stopPropagation()}
                 data-track-category='CALLS'
                 data-track-name='upcoming-call-more-options'

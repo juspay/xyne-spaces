@@ -226,26 +226,24 @@ export const CalendarView: React.FC<{
       <div className='flex items-center justify-between mb-2'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           aria-label='Previous month'
           onClick={prevMonth}
           data-track-category='DATE_RANGE_FILTER'
           data-track-name='PREV_MONTH'
-          className='size-6'
         >
           <ChevronLeft className='size-4' />
         </Button>
         <span className='text-sm font-medium text-foreground'>{monthLabel}</span>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           aria-label='Next month'
           onClick={nextMonth}
           data-track-category='DATE_RANGE_FILTER'
           data-track-name='NEXT_MONTH'
-          className='size-6'
         >
           <ChevronRight className='size-4' />
         </Button>
@@ -389,7 +387,7 @@ export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
         <Popover.Trigger asChild>
           <Button
             variant='ghost'
-            size='lg'
+            size='xl'
             type='button'
             data-id='date-range-preset-trigger'
             className='flex items-center gap-1 whitespace-nowrap h-full'
@@ -433,7 +431,7 @@ export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
         <Popover.Trigger asChild>
           <Button
             variant='ghost'
-            size='lg'
+            size='xl'
             type='button'
             data-id='date-range-calendar-trigger'
             className='flex items-center gap-1.5 whitespace-nowrap h-full'
@@ -445,14 +443,14 @@ export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
             {dateRange && clearable && (
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 aria-label='Clear date range'
                 data-id='date-range-clear'
                 onClick={handleClear}
                 data-track-category='DATE_RANGE_FILTER'
                 data-track-name='CLEAR_RANGE'
-                className='rounded-full size-5'
+                className='rounded-full'
               >
                 <X className='size-3' />
               </Button>

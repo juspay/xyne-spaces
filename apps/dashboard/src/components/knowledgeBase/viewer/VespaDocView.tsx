@@ -427,12 +427,12 @@ export const VespaDocView: React.FC<{ itemId: string; name: string }> = ({ itemI
         <div className='pt-2'>
           <Button
             variant='outline'
-            size='sm'
+            size='xs'
             type='button'
             onClick={() => setRawOpen(value => !value)}
             data-track-category='knowledge-base'
             data-track-name='vespa-doc-raw-fields-toggle'
-            className='text-[11px] inline-flex items-center h-6'
+            className='text-[11px] inline-flex items-center'
           >
             {rawOpen ? 'Hide raw Vespa fields' : 'Show raw Vespa fields'}
           </Button>

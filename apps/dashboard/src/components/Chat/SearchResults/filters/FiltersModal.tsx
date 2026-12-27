@@ -311,7 +311,7 @@ export function FiltersModal({
       trigger={
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           className={cn(CHIP_BASE, appliedCount > 0 && CHIP_ACTIVE)}
           data-track-category='SEARCH_FILTERS'
           data-track-name='OPEN_FILTERS'
@@ -330,10 +330,9 @@ export function FiltersModal({
         <h2 className='text-base font-bold'>Filter by</h2>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={() => onOpenChange(false)}
-          className='size-6'
           aria-label='Close filters'
           data-track-category='SEARCH_FILTERS'
           data-track-name='CLOSE_FILTERS'
@@ -379,19 +378,19 @@ export function FiltersModal({
               first filter would shift Search out from under the cursor. */}
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={clearFilters}
             disabled={draftCount === 0}
-            className='h-8 rounded-lg text-[13px] font-medium'
+            className='rounded-lg text-[13px] font-medium'
             data-track-category='SEARCH_FILTERS'
             data-track-name='CLEAR_ALL_FILTERS'
           >
             {draftCount > 0 ? `Clear filters (${draftCount})` : 'Clear filters'}
           </Button>
           <Button
-            size='sm'
+            size='default'
             onClick={applyAndClose}
-            className='h-8 rounded-lg text-[13px] font-medium'
+            className='rounded-lg text-[13px] font-medium'
             data-track-category='SEARCH_FILTERS'
             data-track-name='APPLY_FILTERS'
           >
@@ -409,7 +408,7 @@ function CarriedChip({ label, onRemove }: { label: string; onRemove: () => void 
       <span className='truncate max-w-[140px]'>{label}</span>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon'
         aria-label={`Remove ${label}`}
         onClick={onRemove}
         data-track-category='SEARCH_FILTERS'

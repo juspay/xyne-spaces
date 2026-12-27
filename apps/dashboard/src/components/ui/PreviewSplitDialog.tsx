@@ -198,7 +198,7 @@ export const PreviewThreadPanel: React.FC<{
       <h3 className='font-semibold text-foreground'>Threads</h3>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon'
         onClick={onClose}
         data-track-category='FileViewer'
         data-track-name='CloseThreadPanel'

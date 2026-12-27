@@ -125,7 +125,7 @@ export function ChangeOwnerDialog({
           <Button
             type='button'
             variant='outline'
-            size='sm'
+            size='default'
             onClick={onClose}
             disabled={changeOwner.isPending}
             data-track-category={CALLS_ADMIN_TRACK}
@@ -135,7 +135,7 @@ export function ChangeOwnerDialog({
           </Button>
           <Button
             type='button'
-            size='sm'
+            size='default'
             disabled={!newOwner}
             loading={changeOwner.isPending}
             onClick={() => {

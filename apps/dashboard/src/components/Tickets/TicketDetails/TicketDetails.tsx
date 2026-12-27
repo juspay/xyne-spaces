@@ -3488,9 +3488,9 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
         {allowEdit && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
-            className='focus-visible:opacity-100 transition-[opacity,background-color,color] duration-150 flex w-7 shrink-0 items-center justify-center opacity-0 group-hover:opacity-100 size-7'
+            className='focus-visible:opacity-100 transition-[opacity,background-color,color] duration-150 flex w-7 shrink-0 items-center justify-center opacity-0 group-hover:opacity-100'
             onClick={() => handleRemoveReference(reference.id)}
             data-ph-capture-attribute-track-id='remove_ticket_reference'
             aria-label={`Unlink ${relatedTicket?.xyneId ?? 'ticket'}`}
@@ -3621,9 +3621,9 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
             {canExpand ? (
               <Button
                 variant='ghost'
-                size='sm'
+                size='icon-xs'
                 type='button'
-                className='flex shrink-0 items-center justify-center h-5 w-5'
+                className='flex shrink-0 items-center justify-center w-5'
                 onClick={event => {
                   event.stopPropagation();
                   if (mappedTicketId) toggleSubTicketBranch(mappedTicketId);
@@ -3658,9 +3658,9 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
               <Tooltip content='Open ticket'>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   type='button'
-                  className='flex items-center justify-center size-7'
+                  className='flex items-center justify-center'
                   onClick={event => {
                     event.stopPropagation();
                     openMappedSubTicket(mappedTicketId, mappedTicket);
@@ -3682,10 +3682,10 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
               <Tooltip content='Unlink sub-ticket'>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   type='button'
                   disabled={isUnlinking}
-                  className='size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
+                  className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                   onClick={event => {
                     event.stopPropagation();
                     handleUnlinkSubTicket(node.mappingId);
@@ -3816,9 +3816,9 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
           <Tooltip content='Open ticket'>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
-              className='flex items-center justify-center size-7'
+              className='flex items-center justify-center'
               onClick={event => {
                 event.stopPropagation();
                 openParentTicket();
@@ -3976,11 +3976,11 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
               <>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   type='button'
                   onClick={handleBackFromExpandedView}
                   aria-label='Back'
-                  className='duration-150 -ml-2 flex shrink-0 items-center justify-center size-7'
+                  className='duration-150 -ml-2 flex shrink-0 items-center justify-center'
                   data-track-category='Tickets'
                   data-track-name='BackFromExpandedView'
                 >
@@ -4018,7 +4018,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
             {metaPinned && (
               <Button
                 variant='ghost'
-                size='sm'
+                size='default'
                 type='button'
                 onClick={() => scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
                 title='Back to ticket properties'
@@ -4131,6 +4131,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                 <div className='flex flex-wrap gap-2'>
                   {pendingApprovalForMe.item.formId ? (
                     <Button
+                      size='lg'
                       onClick={() =>
                         setStageFormModal({
                           ticket,
@@ -4157,6 +4158,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                   ) : (
                     <>
                       <Button
+                        size='lg'
                         onClick={() => {
                           setNonFormReviewComment('');
                           setNonFormReviewDialog({
@@ -4172,6 +4174,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                         Approve
                       </Button>
                       <Button
+                        size='lg'
                         variant='secondary'
                         onClick={() => {
                           setNonFormReviewComment('');
@@ -4584,10 +4587,10 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                 {tag.tagName}
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   onClick={() => void handleRemoveTag(tag.id)}
                   data-ph-capture-attribute-track-id='remove_ticket_tag'
-                  className='-mr-1 size-5'
+                  className='-mr-1'
                   aria-label='Remove label'
                   data-track-category='Tickets'
                   data-track-name='RemoveTag'
@@ -4748,6 +4751,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                 </div>
                 {!showAcknowledgeInput && (
                   <Button
+                    size='lg'
                     variant='secondary'
                     onClick={() => setShowAcknowledgeInput(true)}
                     data-track-category='TicketDetails'
@@ -4771,6 +4775,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                     data-track-name='AcknowledgeEtaRiskReasonInput'
                   />
                   <Button
+                    size='lg'
                     variant='secondary'
                     onClick={() => void handleAcknowledgeRisk()}
                     disabled={submittingAcknowledge || !acknowledgeReason.trim()}
@@ -4780,6 +4785,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                     {submittingAcknowledge ? 'Saving...' : 'Confirm'}
                   </Button>
                   <Button
+                    size='lg'
                     variant='ghost'
                     onClick={() => {
                       setShowAcknowledgeInput(false);
@@ -4818,6 +4824,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
               />
               <div className='flex items-center gap-[9px] border-t border-border/60 px-[14px] py-2.5'>
                 <Button
+                  size='lg'
                   onClick={handleSaveDescription}
                   data-track-category='Tickets'
                   data-track-name='SaveDescription'
@@ -5154,6 +5161,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                       }
                     >
                       <Button
+                        size='lg'
                         onClick={() => handleStageChange(nextStageDetailsConfig.targetStage.name)}
                         data-track-category='Tickets'
                         data-track-name='MoveToNextStageFromDetails'
@@ -5324,7 +5332,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                                       {!isApprover && (
                                         <Button
                                           variant='outline'
-                                          size='iconSm'
+                                          size='icon-sm'
                                           onClick={() =>
                                             setStageFormModal({
                                               ticket,
@@ -5342,7 +5350,6 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                                               hasApprovers: true,
                                             })
                                           }
-                                          className='size-7'
                                           aria-label={`View form for ${previousStage?.name || 'Unknown Stage'}`}
                                           data-track-category='Tickets'
                                           data-track-name='ViewStageForm'
@@ -5356,7 +5363,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                                       )}
                                       {isApprover && (
                                         <Button
-                                          size='sm'
+                                          size='default'
                                           variant='default'
                                           onClick={() =>
                                             setStageFormModal({
@@ -5392,7 +5399,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                                   {isApproved && item.formId && (
                                     <Button
                                       variant='outline'
-                                      size='iconSm'
+                                      size='icon-sm'
                                       onClick={() =>
                                         setStageFormModal({
                                           ticket,
@@ -5410,7 +5417,6 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                                           existingRequest: item.request!,
                                         })
                                       }
-                                      className='size-7'
                                       aria-label={`View form for ${previousStage?.name || 'Unknown Stage'}`}
                                       data-track-category='Tickets'
                                       data-track-name='ViewApprovedStageForm'
@@ -5425,7 +5431,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                                   {isSubmitted && !item.formId && isApprover && (
                                     <>
                                       <Button
-                                        size='sm'
+                                        size='default'
                                         variant='default'
                                         onClick={() => {
                                           setNonFormReviewComment('');
@@ -5446,7 +5452,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                                         Approve
                                       </Button>
                                       <Button
-                                        size='sm'
+                                        size='default'
                                         variant='destructive'
                                         onClick={() => {
                                           setNonFormReviewComment('');
@@ -5536,7 +5542,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                                 // Stages WITHOUT approvers: Just show View Form button
                                 <Button
                                   variant='outline'
-                                  size='iconSm'
+                                  size='icon-sm'
                                   onClick={() => {
                                     setStageFormModal({
                                       ticket,
@@ -5555,7 +5561,6 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                                       showPersistedDocValues: item.type === 'form',
                                     });
                                   }}
-                                  className='size-7'
                                   aria-label={`View form for ${previousStage?.name || 'Unknown Stage'}`}
                                   data-track-category='Tickets'
                                   data-track-name='ViewStageFormNoApprovers'
@@ -5914,6 +5919,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
             />
             <div className='mt-4 flex justify-end gap-3'>
               <Button
+                size='lg'
                 variant='secondary'
                 onClick={() => setNonFormReviewDialog(null)}
                 data-track-category='Tickets'
@@ -5922,6 +5928,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 onClick={() => {
                   void handleNonFormReviewSubmit();
                 }}
@@ -5953,6 +5960,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
 
             <div className='flex justify-end gap-3'>
               <Button
+                size='lg'
                 variant='secondary'
                 onClick={() => setShowBackwardConfirmDialog(false)}
                 data-track-category='Tickets'
@@ -5961,6 +5969,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 onClick={() => {
                   if (backwardStageChange) {
                     // Clean up stage approvals and form entity values for stages being skipped
@@ -6032,6 +6041,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
 
             <div className='flex justify-end gap-3'>
               <Button
+                size='lg'
                 variant='secondary'
                 onClick={() => setShowArchiveConfirmDialog(false)}
                 data-track-category='Tickets'
@@ -6040,6 +6050,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 variant='destructive'
                 onClick={handleArchiveTicket}
                 data-track-category='Tickets'
@@ -6068,6 +6079,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
             </p>
             <div className='flex justify-end gap-3'>
               <Button
+                size='lg'
                 variant='secondary'
                 onClick={() => {
                   setTitleValue(ticket.title);
@@ -6079,6 +6091,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 onClick={() => {
                   void zero.mutate(
                     mutators.ticket.update({
@@ -6114,6 +6127,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
 
             <div className='flex justify-end gap-3'>
               <Button
+                size='lg'
                 variant='secondary'
                 onClick={() => setShowBoardChangeConfirmDialog(false)}
                 data-track-category='Tickets'
@@ -6122,6 +6136,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 onClick={confirmBoardChange}
                 data-track-category='Tickets'
                 data-track-name='CONFIRM_BOARD_CHANGE'

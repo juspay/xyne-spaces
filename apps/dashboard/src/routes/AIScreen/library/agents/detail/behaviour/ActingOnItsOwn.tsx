@@ -503,6 +503,7 @@ function UnpromptedRows({ agent, editable, busy, persist }: GroupProps): ReactEl
               {editable && (
                 <div className='flex items-center justify-end gap-3'>
                   <Button
+                    size='lg'
                     variant='ghost'
                     onClick={() => {
                       setDraft('');
@@ -517,6 +518,7 @@ function UnpromptedRows({ agent, editable, busy, persist }: GroupProps): ReactEl
                     Use the written scope
                   </Button>
                   <Button
+                    size='lg'
                     variant='secondary'
                     onClick={() => saveOwn(draft)}
                     disabled={busy || draft.trim() === own}
@@ -539,6 +541,7 @@ function UnpromptedRows({ agent, editable, busy, persist }: GroupProps): ReactEl
               {editable && (
                 <div className='flex items-center justify-end gap-3'>
                   <Button
+                    size='lg'
                     variant='ghost'
                     onClick={() => {
                       setDraft(card);
@@ -552,6 +555,7 @@ function UnpromptedRows({ agent, editable, busy, persist }: GroupProps): ReactEl
                     Write my own
                   </Button>
                   <Button
+                    size='lg'
                     variant='ghost'
                     onClick={() => void regenerate()}
                     disabled={busy || regenerating}
@@ -704,6 +708,7 @@ export function OptimizationsSection({
           {changed.length > 0 && (
             <div className='flex justify-end px-4 py-3'>
               <Button
+                size='lg'
                 variant='ghost'
                 onClick={resetAll}
                 disabled={busy}

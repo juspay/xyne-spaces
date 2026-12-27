@@ -1416,11 +1416,11 @@ const SearchResults = (): ReactElement => {
               entry, which reopens cmd+K with the search still in it. */}
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             aria-label='Back'
             onClick={() => void navigate(-1)}
-            className='shrink-0 flex items-center justify-center size-7'
+            className='shrink-0 flex items-center justify-center'
             data-track-category='SEARCH_RESULTS'
             data-track-name='GO_BACK'
           >
@@ -1432,11 +1432,11 @@ const SearchResults = (): ReactElement => {
               is a harmless no-op. */}
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             aria-label='Forward'
             onClick={() => void navigate(1)}
-            className='shrink-0 flex items-center justify-center size-7'
+            className='shrink-0 flex items-center justify-center'
             data-track-category='SEARCH_RESULTS'
             data-track-name='GO_FORWARD'
           >
@@ -1460,12 +1460,12 @@ const SearchResults = (): ReactElement => {
               <Tooltip content={<span>Collapse to modal</span>} side='bottom'>
                 <Button
                   variant='outline'
-                  size='iconSm'
+                  size='icon-sm'
                   type='button'
                   aria-label='Collapse to modal'
                   onPointerEnter={drawPageUnderFullPage}
                   onClick={handleCollapseToModal}
-                  className='shrink-0 flex items-center justify-center size-7'
+                  className='shrink-0 flex items-center justify-center'
                   data-track-category='SEARCH_RESULTS'
                   data-track-name='COLLAPSE_TO_MODAL'
                 >
@@ -2302,7 +2302,7 @@ function ResultsBody({
           {hasMore && (
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               onClick={() => toggleSection(sectionKey, isExpanded)}
               className='text-xs mt-2'
               data-track-category='SEARCH_RESULTS'
@@ -2336,7 +2336,7 @@ function ResultsBody({
           {hasMore && (
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               onClick={() => toggleSection('user', isExpanded)}
               className='text-xs mt-2'
               data-track-category='SEARCH_RESULTS'
@@ -2581,7 +2581,7 @@ function MobileLayout({ selectedPanel, onClose, resultsColumn }: LayoutProps): R
             <div className='flex items-center justify-end p-2 border-b border-border'>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 onClick={onClose}
                 aria-label='Close thread'
                 data-track-category='SEARCH_RESULTS'

@@ -157,7 +157,7 @@ export function SwitchCard({
           <Button
             type='button'
             variant='ghost'
-            size='iconSm'
+            size='icon'
             onClick={onMoveUp}
             disabled={index === 1}
             aria-label='Move up'
@@ -169,7 +169,7 @@ export function SwitchCard({
           <Button
             type='button'
             variant='ghost'
-            size='iconSm'
+            size='icon'
             onClick={onMoveDown}
             disabled={index === total}
             aria-label='Move down'
@@ -188,7 +188,7 @@ export function SwitchCard({
             trigger={
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 type='button'
                 aria-label='Step actions'
                 className='flex items-center justify-center'
@@ -238,20 +238,20 @@ export function SwitchCard({
                         onClick={() => setEditingCaseIndex(caseIndex)}
                         data-track-category='automation-builder'
                         data-track-name='switch-open-case-editor'
-                        className='justify-start text-left gap-1 h-7 text-xs'
+                        className='justify-start text-left gap-1 text-xs'
                       >
                         <Pencil className='size-3' />
                         {caseConditionUnset ? 'Set' : 'Edit'}
                       </Button>
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-sm'
                         type='button'
                         onClick={() => handleRemoveCase(caseIndex)}
                         aria-label={`Remove case ${caseIndex + 1}`}
                         data-track-category='automation-builder'
                         data-track-name='switch-remove-case'
-                        className='flex items-center justify-center size-7'
+                        className='flex items-center justify-center'
                       >
                         <X className='size-3.5' />
                       </Button>
@@ -323,7 +323,7 @@ export function SwitchCard({
           {/* Add case button */}
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={handleAddCase}
             className='gap-1.5 self-start'
             data-track-category='automation-builder'
@@ -366,7 +366,7 @@ export function SwitchCard({
             <div className='flex justify-end gap-2'>
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 onClick={() => {
                   setTagConditionError(null);
                   setEditingCaseIndex(null);
@@ -377,7 +377,7 @@ export function SwitchCard({
                 Cancel
               </Button>
               <Button
-                size='sm'
+                size='default'
                 onClick={handleCaseConditionSave}
                 data-track-category='automation-builder'
                 data-track-name='SAVE_SWITCH_CASE'

@@ -50,13 +50,13 @@ export function AdminSearchField({
       {value && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={() => onChange('')}
           aria-label={`Clear ${ariaLabel.toLowerCase()}`}
           data-track-category={trackCategory}
           data-track-name={`${trackName}: clear`}
-          className='flex shrink-0 items-center justify-center rounded-full size-5'
+          className='flex shrink-0 items-center justify-center rounded-full'
         >
           <MultipleCrossCancelDefault className='size-3.5' aria-hidden />
         </Button>

@@ -269,7 +269,7 @@ export const XDeskIntegrationCard = ({
           <Button
             type='button'
             variant='outline'
-            size='sm'
+            size='default'
             loading={busyKey === `xchat:${account.id}`}
             disabled={busyKey !== null}
             onClick={() => {
@@ -305,7 +305,7 @@ export const XDeskIntegrationCard = ({
             <Button
               type='button'
               variant='outline'
-              size='sm'
+              size='default'
               onClick={openKeysDialog}
               data-track-category={TRACK}
               data-track-name='update-x-app-keys'
@@ -320,7 +320,7 @@ export const XDeskIntegrationCard = ({
               <Button
                 type='button'
                 variant='outline'
-                size='sm'
+                size='default'
                 loading={accountsLoading}
                 onClick={() => void refetchAccounts()}
                 data-track-category={TRACK}
@@ -355,10 +355,16 @@ export const XDeskIntegrationCard = ({
             </p>
           </div>
           <div className='flex justify-end gap-2'>
-            <Button type='button' variant='outline' onClick={() => setConnectDialog(null)}>
+            <Button
+              size='lg'
+              type='button'
+              variant='outline'
+              onClick={() => setConnectDialog(null)}
+            >
               Cancel
             </Button>
             <Button
+              size='lg'
               type='button'
               loading={isRedirecting}
               onClick={() => void handleContinueToX()}
@@ -403,6 +409,7 @@ export const XDeskIntegrationCard = ({
           {keysError && <p className='text-xs text-destructive'>{keysError}</p>}
           <div className='flex justify-end gap-2'>
             <Button
+              size='lg'
               type='button'
               variant='outline'
               disabled={isSavingKeys}
@@ -411,6 +418,7 @@ export const XDeskIntegrationCard = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               type='submit'
               loading={isSavingKeys}
               disabled={!isXAppKeysComplete(keys)}
@@ -474,10 +482,11 @@ export const XDeskIntegrationCard = ({
           </label>
           {xchatError && <p className='text-xs text-destructive'>{xchatError}</p>}
           <div className='flex justify-end gap-2'>
-            <Button type='button' variant='outline' onClick={closeXChatDialog}>
+            <Button size='lg' type='button' variant='outline' onClick={closeXChatDialog}>
               Cancel
             </Button>
             <Button
+              size='lg'
               type='submit'
               loading={isEnablingXChat}
               disabled={!passcode}

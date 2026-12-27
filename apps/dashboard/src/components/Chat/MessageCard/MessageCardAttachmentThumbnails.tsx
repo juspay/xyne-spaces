@@ -250,7 +250,7 @@ export function MessageCardAttachmentThumbnails({
           return (
             <Button
               variant='secondary'
-              size='iconSm'
+              size='icon'
               key={att.id}
               type='button'
               onClick={openViewer(att.id)}
@@ -279,7 +279,7 @@ export function MessageCardAttachmentThumbnails({
           return (
             <Button
               variant='secondary'
-              size='sm'
+              size='default'
               key={att.id}
               type='button'
               onClick={openViewer(att.id)}
@@ -312,6 +312,7 @@ export function MessageCardAttachmentThumbnails({
         const { extension, label, badgeClassName, iconSrc } = getFileThumbMeta(att.mimetype);
         return (
           <Button
+            size='lg'
             variant='outline'
             key={att.id}
             type='button'

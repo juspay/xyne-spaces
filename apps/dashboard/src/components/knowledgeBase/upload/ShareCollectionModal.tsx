@@ -488,10 +488,9 @@ export const ShareCollectionModal = ({
           <h2 className='text-lg font-semibold text-foreground'>Share Collection</h2>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             aria-label='Close share collection dialog'
             onClick={handleClose}
-            className='size-7'
             disabled={isLoading}
             data-track-category='knowledge-base'
             data-track-name='close-modal'
@@ -695,14 +694,13 @@ export const ShareCollectionModal = ({
                         )}
                         <Button
                           variant='ghost'
-                          size='iconSm'
+                          size='icon-xs'
                           type='button'
                           onClick={() => removeUser(user.id)}
                           disabled={isLoading}
                           aria-label={`Remove ${user.name || user.email || 'user'}`}
                           data-track-category='knowledge-base'
                           data-track-name='remove-pending-user'
-                          className='size-6'
                         >
                           <X className='size-3.5' size={14} />
                         </Button>
@@ -770,14 +768,13 @@ export const ShareCollectionModal = ({
                         )}
                         <Button
                           variant='ghost'
-                          size='iconSm'
+                          size='icon-xs'
                           type='button'
                           onClick={() => removeGroup(group.id)}
                           disabled={isLoading}
                           aria-label={`Remove ${group.name}`}
                           data-track-category='knowledge-base'
                           data-track-name='remove-pending-group'
-                          className='size-6'
                         >
                           <X className='size-3.5' size={14} />
                         </Button>
@@ -808,14 +805,13 @@ export const ShareCollectionModal = ({
                         </span>
                         <Button
                           variant='ghost'
-                          size='iconSm'
+                          size='icon-xs'
                           type='button'
                           onClick={() => removeChannel(channel.id)}
                           disabled={isLoading}
                           aria-label={`Remove ${channel.name}`}
                           data-track-category='knowledge-base'
                           data-track-name='remove-pending-channel'
-                          className='size-6'
                         >
                           <X className='size-3.5' size={14} />
                         </Button>
@@ -902,14 +898,13 @@ export const ShareCollectionModal = ({
                           {collectionRole === 'OWNER' && (
                             <Button
                               variant='ghost'
-                              size='iconSm'
+                              size='icon-xs'
                               type='button'
                               onClick={() => handleRemoveAccess(row)}
                               data-ph-capture-attribute-track-id='remove_collection_access'
                               aria-label={`Remove ${row.channel?.name || 'channel'} access`}
                               data-track-category='knowledge-base'
                               data-track-name='access-remove-channel'
-                              className='size-6'
                             >
                               <X className='size-3.5' size={14} />
                             </Button>
@@ -1095,7 +1090,7 @@ export const ShareCollectionModal = ({
         <div className='flex items-center justify-between gap-3 border-t border-border pt-4'>
           {link ? (
             <Button
-              size='sm'
+              size='default'
               variant='ghost'
               type='button'
               onClick={handleCopyLink}
@@ -1115,6 +1110,7 @@ export const ShareCollectionModal = ({
                 <span className='text-xs italic text-muted-foreground'>Unsaved changes</span>
               ) : null}
               <Button
+                size='lg'
                 disabled={!canSubmit}
                 loading={isLoading}
                 onClick={() => {
@@ -1131,6 +1127,7 @@ export const ShareCollectionModal = ({
             </div>
           ) : (
             <Button
+              size='lg'
               onClick={handleClose}
               data-track-category='knowledge-base'
               data-track-name='CANCEL_SHARE_COLLECTION'

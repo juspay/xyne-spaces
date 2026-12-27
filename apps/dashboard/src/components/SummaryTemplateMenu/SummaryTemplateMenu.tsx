@@ -128,7 +128,7 @@ export function SummaryTemplateMenu({
         </span>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           disabled={isRegenerating || !canRegenerate}
           onClick={() => {
@@ -138,7 +138,7 @@ export function SummaryTemplateMenu({
           data-ph-capture-attribute-track-id='regenerate_selected_summary_template'
           data-ph-capture-attribute-track-category={trackCategory}
           aria-label={`Regenerate with ${fullLabel}`}
-          className='flex shrink-0 items-center justify-center size-7'
+          className='flex shrink-0 items-center justify-center'
           data-track-category={trackCategory}
           data-track-name='regenerate_selected_summary_template'
         >

@@ -21,7 +21,7 @@ interface DownloadButtonProps {
 const VARIANT_STYLES: Record<DownloadButtonVariant, string> = {
   default: 'shrink-0',
   overlay:
-    'size-[34px] text-foreground hover:bg-muted border-transparent bg-transparent shadow-none dark:border-transparent dark:bg-transparent dark:hover:bg-muted',
+    'text-foreground hover:bg-muted border-transparent bg-transparent shadow-none dark:border-transparent dark:bg-transparent dark:hover:bg-muted',
 } as const;
 
 const ICON_CLASSES: Record<DownloadButtonVariant, string> = {
@@ -76,7 +76,7 @@ export const DownloadButton = memo<DownloadButtonProps>(
     return (
       <Button
         variant={variant === 'overlay' ? 'outline' : 'ghost'}
-        size={showLabel ? 'sm' : 'iconSm'}
+        size={showLabel ? 'default' : 'icon'}
         type='button'
         onClick={e => void handleDownload(e)}
         disabled={isDownloading}

@@ -213,10 +213,10 @@ const DelayedMessageRow = ({
               </h2>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 onClick={() => setShowSendNowConfirm(false)}
-                className='shrink-0 size-6'
+                className='shrink-0'
                 aria-label='Close'
                 data-track-category='delayed-messages'
                 data-track-name='close-send-now-dialog'
@@ -230,6 +230,7 @@ const DelayedMessageRow = ({
             </p>
             <div className='flex justify-end gap-2 px-5 py-4 bg-muted/20'>
               <Button
+                size='lg'
                 variant='outline'
                 type='button'
                 onClick={() => setShowSendNowConfirm(false)}
@@ -239,6 +240,7 @@ const DelayedMessageRow = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 variant='default'
                 type='button'
                 onClick={() => void performSendNow()}
@@ -274,10 +276,10 @@ const DelayedMessageRow = ({
               </h2>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 onClick={() => setShowDeleteConfirm(false)}
-                className='shrink-0 size-6'
+                className='shrink-0'
                 aria-label='Close'
                 data-track-category='delayed-messages'
                 data-track-name='close-delete-scheduled-dialog'
@@ -291,6 +293,7 @@ const DelayedMessageRow = ({
             </p>
             <div className='flex justify-end gap-2 px-5 py-4'>
               <Button
+                size='lg'
                 variant='outline'
                 type='button'
                 onClick={() => setShowDeleteConfirm(false)}
@@ -300,6 +303,7 @@ const DelayedMessageRow = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 className='font-bold'
                 variant='destructive'
                 type='button'

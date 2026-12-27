@@ -158,7 +158,7 @@ export const UpdateAgentCard: React.FC<{ node: FlowComponent; props: AgentUpdate
           size='sm'
           onClick={() => void submit('decline-write')}
           disabled={locked}
-          className='h-7 font-semibold'
+          className='font-semibold'
           data-track-category='AGENT_ARTIFACT'
           data-track-name='CLICK_DECLINE_UPDATE'
           data-ph-capture-attribute-track-id='agent_update_decline'
@@ -172,7 +172,7 @@ export const UpdateAgentCard: React.FC<{ node: FlowComponent; props: AgentUpdate
           size='sm'
           onClick={() => void submit('approve-write')}
           disabled={locked}
-          className='h-7 font-semibold'
+          className='font-semibold'
           data-track-category='AGENT_ARTIFACT'
           data-track-name='CLICK_APPROVE_UPDATE'
           data-ph-capture-attribute-track-id='agent_update_approve'

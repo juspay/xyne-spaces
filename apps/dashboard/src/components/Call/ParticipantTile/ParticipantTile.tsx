@@ -265,7 +265,7 @@ export function ParticipantTile({
               data-track-category='CALLS'
               data-track-name='Expand_Participant_Tile'
               data-track-metadata={JSON.stringify({ participantIdentity: participant.identity })}
-              className='text-xs flex items-center gap-1 rounded-full h-7 text-white hover:bg-white/15 hover:text-white dark:hover:bg-white/15 focus-visible:ring-white/60'
+              className='text-xs flex items-center gap-1 rounded-full text-white hover:bg-white/15 hover:text-white dark:hover:bg-white/15 focus-visible:ring-white/60'
             >
               <Pin className='size-3.5' />
               <span>Pin</span>

@@ -97,7 +97,7 @@ export function StepCard({
           <Button
             type='button'
             variant='ghost'
-            size='iconSm'
+            size='icon'
             onClick={onMoveUp}
             disabled={index === 1}
             aria-label={`Move step ${index} up`}
@@ -109,7 +109,7 @@ export function StepCard({
           <Button
             type='button'
             variant='ghost'
-            size='iconSm'
+            size='icon'
             onClick={onMoveDown}
             disabled={index === total}
             aria-label={`Move step ${index} down`}
@@ -129,7 +129,7 @@ export function StepCard({
               <Button
                 type='button'
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 aria-label={`Actions for step ${index}`}
                 aria-haspopup='menu'
                 aria-expanded={menuOpen}

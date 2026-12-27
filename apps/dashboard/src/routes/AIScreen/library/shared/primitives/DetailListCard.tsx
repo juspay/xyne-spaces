@@ -87,14 +87,14 @@ export function DetailListRow({
         {canEdit && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={onRemove}
             aria-label={removeLabel}
             title={removeLabel}
             data-track-category='Claw Agents'
             data-track-name='Agent detail v2: remove list item'
-            className='flex shrink-0 items-center justify-center size-7'
+            className='flex shrink-0 items-center justify-center'
           >
             <MultipleCrossCancelDefault className='size-4' aria-hidden />
           </Button>

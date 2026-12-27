@@ -76,7 +76,7 @@ export function BriefHistoryMenu({
       trigger={
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           aria-label='Brief history'
           style={APP_NO_DRAG_STYLE}

@@ -28,7 +28,7 @@ export function ScheduleActions({
         <Button
           type='button'
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           onClick={onEdit}
           disabled={busy}
           aria-label={`Edit ${name}`}
@@ -36,7 +36,6 @@ export function ScheduleActions({
           data-track-category='Claw Agents'
           data-track-name='Schedule: open edit'
           data-testid='schedule-edit'
-          className='size-7'
         >
           <Pencil className='size-3.5' aria-hidden />
         </Button>
@@ -45,7 +44,7 @@ export function ScheduleActions({
         <Button
           type='button'
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           onClick={onPause}
           disabled={busy}
           aria-label={`Pause ${name}`}
@@ -53,7 +52,6 @@ export function ScheduleActions({
           data-track-category='Claw Agents'
           data-track-name='Schedule: pause'
           data-testid='schedule-pause'
-          className='size-7'
         >
           <Pause className='size-3.5' aria-hidden />
         </Button>
@@ -62,7 +60,7 @@ export function ScheduleActions({
         <Button
           type='button'
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           onClick={onResume}
           disabled={busy}
           aria-label={`Resume ${name}`}
@@ -70,7 +68,6 @@ export function ScheduleActions({
           data-track-category='Claw Agents'
           data-track-name='Schedule: resume'
           data-testid='schedule-resume'
-          className='size-7'
         >
           <Play className='size-3.5' aria-hidden />
         </Button>

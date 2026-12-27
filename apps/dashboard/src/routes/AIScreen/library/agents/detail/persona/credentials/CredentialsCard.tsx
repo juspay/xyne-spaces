@@ -61,6 +61,7 @@ export function CredentialsCard({ slug, canRead, canManage }: CredentialsCardPro
         >
           {canRead ? (
             <Button
+              size='lg'
               variant='outline'
               type='button'
               onClick={() => setKeysOpen(true)}

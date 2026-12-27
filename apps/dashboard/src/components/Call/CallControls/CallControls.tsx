@@ -432,7 +432,7 @@ export function CallControls({
         {isFullView && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={() => setShowMicMenu(!showMicMenu)}
             className={deviceChevronClass}
@@ -510,7 +510,7 @@ export function CallControls({
         {isFullView && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={() => {
               setShowCameraMenu(!showCameraMenu);
@@ -576,7 +576,7 @@ export function CallControls({
             {!isNativeMode && (
               <Button
                 variant='ghost'
-                size='lg'
+                size='xl'
                 type='button'
                 onClick={() => {
                   setShowCameraMenu(false);
@@ -588,7 +588,7 @@ export function CallControls({
                 data-track-metadata={JSON.stringify({ callId })}
                 className={cn(
                   'justify-start',
-                  'h-11 gap-2 px-4',
+                  'gap-2 px-4',
                   isMobile ? 'w-full rounded-lg' : 'rounded-full',
                   hasBackgroundEffect
                     ? 'bg-[#a8c7fa] text-[#062e6f] hover:bg-[#bcd4fb] hover:text-[#062e6f] dark:hover:bg-[#bcd4fb]'
@@ -698,6 +698,7 @@ export function CallControls({
         >
           {REACTION_EMOJIS.map(emoji => (
             <Button
+              size='icon-xl'
               variant='ghost'
               type='button'
               key={emoji}
@@ -705,7 +706,7 @@ export function CallControls({
                 onSendReaction(emoji);
                 setShowReactionPicker(false);
               }}
-              className='duration-150 size-10 rounded-full text-2xl leading-none text-inherit hover:scale-125 hover:bg-white/10 hover:text-inherit dark:hover:bg-white/10'
+              className='duration-150 rounded-full text-2xl leading-none text-inherit hover:scale-125 hover:bg-white/10 hover:text-inherit dark:hover:bg-white/10'
               title={emoji}
               data-ph-capture-attribute-track-id='send_reaction'
               data-track-category='CALLS'

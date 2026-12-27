@@ -68,10 +68,10 @@ export function ExportChatDialog({
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={onClose}
-            className='shrink-0 size-6'
+            className='shrink-0'
             aria-label='Close'
             data-track-category='XyneAI'
             data-track-name='CLOSE_EXPORT_SESSION_DIALOG'

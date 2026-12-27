@@ -266,6 +266,7 @@ export function RecordingOverlay(): React.ReactElement | null {
 
             <div className='flex items-center gap-2 shrink-0'>
               <Button
+                size='lg'
                 variant='ghost'
                 aria-label={isPaused ? 'Resume recording' : 'Pause recording'}
                 onClick={handlePauseResume}
@@ -283,7 +284,7 @@ export function RecordingOverlay(): React.ReactElement | null {
 
               <Button
                 variant='destructive'
-                size='iconLg'
+                size='icon-xl'
                 aria-label='Stop recording'
                 onClick={handleStop}
                 disabled={isStarting}
@@ -325,7 +326,7 @@ export function RecordingOverlay(): React.ReactElement | null {
             <Button
               className='flex-1 gap-1.5 text-xs rounded-lg'
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => setShowTranscript(prev => !prev)}
               data-track-category='RecordingOverlay'
               data-track-name='toggle_live_transcript'
@@ -337,7 +338,7 @@ export function RecordingOverlay(): React.ReactElement | null {
               aria-label='Go to recordings'
               className='w-8 text-primary-foreground hover:text-primary-foreground transition-colors rounded-lg'
               variant='default'
-              size='sm'
+              size='default'
               onClick={() => void navigate('/recordings')}
               data-track-category='RecordingOverlay'
               data-track-name='go_to_recordings'

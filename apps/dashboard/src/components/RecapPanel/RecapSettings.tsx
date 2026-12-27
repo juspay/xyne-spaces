@@ -130,7 +130,7 @@ const ChannelListItem = ({
             trigger={
               <Button
                 variant='ghost'
-                size='iconLg'
+                size='icon-xl'
                 type='button'
                 className='shrink-0'
                 title={customPrompt ? 'Edit custom recap prompt' : 'Add custom recap prompt'}
@@ -380,9 +380,9 @@ const RecapSettings = ({ isOpen, onClose, onSaved }: RecapSettingsProps): ReactE
           <h3 className='font-bold text-foreground text-xl'>Choose your channels</h3>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             onClick={handleCancel}
-            className='duration-200 size-7'
+            className='duration-200'
             aria-label='Close'
             title='Close'
             data-track-category='RECAP_SETTINGS'
@@ -462,6 +462,7 @@ const RecapSettings = ({ isOpen, onClose, onSaved }: RecapSettingsProps): ReactE
         {/* Footer */}
         <div className='flex justify-end gap-3 p-4 border-t border-border bg-background rounded-b-xl'>
           <Button
+            size='lg'
             variant='ghost'
             onClick={handleCancel}
             data-track-category='RECAP_SETTINGS'
@@ -470,6 +471,7 @@ const RecapSettings = ({ isOpen, onClose, onSaved }: RecapSettingsProps): ReactE
             Cancel
           </Button>
           <Button
+            size='lg'
             onClick={() => void handleSave()}
             data-track-category='RECAP_SETTINGS'
             data-track-name='SAVE_SUBSCRIPTIONS'

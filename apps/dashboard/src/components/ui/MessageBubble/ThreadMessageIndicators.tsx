@@ -88,6 +88,7 @@ export const AlsoSentToChannelIndicator: React.FC<AlsoSentToChannelIndicatorProp
   return (
     <div className='flex justify-start'>
       <Button
+        size='lg'
         variant='ghost'
         onClick={() => {
           const messageLink = `/chat/dir/${channelId}#origin=${childConversationId}`;

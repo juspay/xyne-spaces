@@ -276,10 +276,10 @@ export const InternalXyneLink = ({
       )}
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         onClick={handleCopy}
-        className='inline-flex shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/internal-link:opacity-100 focus-visible:opacity-100 size-5'
+        className='inline-flex shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/internal-link:opacity-100 focus-visible:opacity-100'
         aria-label='Copy original link'
         title='Copy original link'
         data-track-category='MESSAGE'
@@ -598,6 +598,7 @@ function CollapsibleConversationHistory({
   return (
     <div className='conversation-history-container' key={`${keyPrefix}-conversation-history`}>
       <Button
+        size='lg'
         variant='link'
         type='button'
         onClick={toggleExpanded}

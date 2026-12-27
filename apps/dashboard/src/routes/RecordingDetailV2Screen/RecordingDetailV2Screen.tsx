@@ -1348,9 +1348,9 @@ export default function RecordingDetailV2Screen({
               <Button
                 type='button'
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 onClick={() => goBack({ replace: true })}
-                className='size-8 shrink-0 rounded-lg text-muted-foreground hover:text-foreground'
+                className='shrink-0 rounded-lg text-muted-foreground hover:text-foreground'
                 aria-label='Back to activity'
                 data-track-category='RecordingDetailV2'
                 data-track-name='back_to_activity'
@@ -1395,9 +1395,9 @@ export default function RecordingDetailV2Screen({
                   <Button
                     type='button'
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     onClick={() => setShowShareModal(true)}
-                    className='size-8 rounded-lg text-muted-foreground hover:text-foreground'
+                    className='rounded-lg text-muted-foreground hover:text-foreground'
                     aria-label='Share recording'
                     data-track-category='RecordingDetailV2'
                     data-track-name='share_recording'
@@ -1411,9 +1411,9 @@ export default function RecordingDetailV2Screen({
                   <Button
                     type='button'
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     onClick={handleAskAI}
-                    className='size-8 rounded-lg text-muted-foreground hover:text-foreground'
+                    className='rounded-lg text-muted-foreground hover:text-foreground'
                     aria-label='Ask AI about this recording'
                     data-track-category='RecordingDetailV2'
                     data-track-name='ask_ai_recording'
@@ -1564,10 +1564,10 @@ export default function RecordingDetailV2Screen({
                 <Button
                   type='button'
                   variant='outline'
-                  size='sm'
+                  size='default'
                   onClick={markMoment}
                   disabled={!ownsLiveSession}
-                  className='h-8 gap-2 rounded-full px-5 text-sm font-medium disabled:pointer-events-auto disabled:cursor-not-allowed'
+                  className='gap-2 rounded-full px-5 text-sm font-medium disabled:pointer-events-auto disabled:cursor-not-allowed'
                   title={
                     ownsLiveSession
                       ? 'Mark this moment'

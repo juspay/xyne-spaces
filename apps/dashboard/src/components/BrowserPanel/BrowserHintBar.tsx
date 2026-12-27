@@ -50,12 +50,12 @@ export function BrowserHintBar({
           </p>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             aria-label='Dismiss'
             title='Dismiss'
             onClick={onDismiss}
-            className='mt-px shrink-0 size-5'
+            className='mt-px shrink-0'
             data-track-category='BROWSER'
             data-track-name='DismissLinkHint'
           >

@@ -167,7 +167,7 @@ const ProposedCall: React.FC<{
         <Button
           type='button'
           variant='outline'
-          size='sm'
+          size='default'
           disabled={state.submitting}
           onClick={() => void approve()}
           data-track-category='CALL_SCHEDULE_ARTIFACT'
@@ -179,7 +179,7 @@ const ProposedCall: React.FC<{
         </Button>
         {/* v1: inert placeholder — no backend manual-scheduler yet. */}
         <Button
-          size='sm'
+          size='default'
           variant='ghost'
           type='button'
           data-track-category='CALL_SCHEDULE_ARTIFACT'

@@ -68,7 +68,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ userId, isOpen, onCl
           <h1 className='text-lg font-semibold text-foreground truncate flex-1'>{title}</h1>
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={onClose}
             className='p-2! border border-border rounded-md hover:bg-accent'
             title='Close'

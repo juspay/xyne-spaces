@@ -51,6 +51,7 @@ export const AvatarPopover: React.FC<AvatarPopoverProps> = ({ userId }) => {
       <Popover.Root open={isPopoverOpen} onOpenChange={setIsPopoverOpen}>
         <Popover.Trigger asChild>
           <Button
+            size='lg'
             variant='ghost'
             className='focus:outline-hidden flex flex-col items-center gap-1 p-0 h-auto'
           >
@@ -105,7 +106,7 @@ export const AvatarPopover: React.FC<AvatarPopoverProps> = ({ userId }) => {
                   </div>
                   <Button
                     variant='ghost'
-                    size='sm'
+                    size='default'
                     onClick={handleClearStatus}
                     className='shrink-0 p-1 h-auto'
                     title='Clear status'

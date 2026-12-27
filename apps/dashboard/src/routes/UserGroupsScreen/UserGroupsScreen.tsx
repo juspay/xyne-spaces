@@ -190,6 +190,7 @@ const UserGroupsScreen = (): ReactElement => {
             </div>
             {canCreateUserGroup && (
               <Button
+                size='lg'
                 className='h-auto shrink-0 gap-1.5 rounded-lg p-2 text-sm'
                 onClick={() => setShowCreateModal(true)}
                 data-track-category='UserGroups'

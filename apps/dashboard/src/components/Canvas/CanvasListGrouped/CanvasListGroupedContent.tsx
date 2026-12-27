@@ -284,7 +284,7 @@ const FolderGroupSection: React.FC<FolderGroupSectionProps> = ({
           )}
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             className={FOLDER_CREATE_ACTION_CLASS}
             onClick={() => void onCreateCanvasInFolder(folderGroup.folder)}
             disabled={isCreatingCanvas}
@@ -301,7 +301,7 @@ const FolderGroupSection: React.FC<FolderGroupSectionProps> = ({
               <DropdownMenuTrigger asChild>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   className={HOVER_ACTION_CLASS}
                   onClick={event => event.stopPropagation()}
                   title='Folder actions'
@@ -540,7 +540,7 @@ const ChannelSection: React.FC<ChannelSectionProps> = ({
           </button>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             className={HOVER_ACTION_CLASS}
             onClick={() => onOpenChannelCreateDialog(channelGroup.channel, channelFolders)}
             disabled={isCreatingCanvas || !!channelGroup.channel.isArchived}
@@ -761,7 +761,7 @@ const ProjectSection: React.FC<ProjectSectionProps> = ({
             <DropdownMenuTrigger asChild>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 className={HOVER_ACTION_CLASS}
                 onClick={event => event.stopPropagation()}
                 title='Create canvas or folder'
@@ -1193,7 +1193,7 @@ export const CanvasListGroupedContent: React.FC<CanvasListGroupedContentProps> =
             <DropdownMenuTrigger asChild>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 className={HOVER_ACTION_CLASS}
                 onClick={event => event.stopPropagation()}
                 title='Create personal canvas or folder'

@@ -98,7 +98,7 @@ export function LoadError(props: {
         <div className='mt-5 flex items-center gap-2'>
           <Button
             variant='secondary'
-            size='sm'
+            size='default'
             type='button'
             onClick={props.onRetry}
             className='flex items-center transition-opacity bg-foreground text-[13px] text-background'
@@ -110,7 +110,7 @@ export function LoadError(props: {
           {props.error.url && (
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               type='button'
               onClick={() => openLink(props.error.url, null, { force: 'external' })}
               className='text-[13px] flex items-center'

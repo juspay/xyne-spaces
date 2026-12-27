@@ -66,7 +66,7 @@ const GroupCard = ({
 
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon-sm'
       type='button'
       onClick={onToggle}
       aria-label={`${enabled ? 'Remove' : 'Add'} ${humanizeSource(group.source)}`}
@@ -77,7 +77,7 @@ const GroupCard = ({
       }
       data-track-category='Claw Agents'
       data-track-name='Create subagent v2: quick toggle tool group'
-      className='absolute right-4 top-4 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 size-7'
+      className='absolute right-4 top-4 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100'
     >
       {enabled ? (
         <MultipleCrossCancelDefault className='size-4' aria-hidden />

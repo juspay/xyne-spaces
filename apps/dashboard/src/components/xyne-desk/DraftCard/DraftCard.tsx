@@ -358,10 +358,10 @@ export const DraftCard = ({
             {onCollapse && !isStreaming && (
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 type='button'
                 onClick={onCollapse}
-                className='flex items-center justify-center size-7'
+                className='flex items-center justify-center'
                 aria-label='Collapse AI draft'
                 title='Collapse (keeps the draft)'
                 data-track-category='AIDraft'
@@ -376,7 +376,7 @@ export const DraftCard = ({
                 size='sm'
                 type='button'
                 onClick={onReject}
-                className='text-xs inline-flex items-center gap-1 h-7'
+                className='text-xs inline-flex items-center gap-1'
                 aria-label='Stop generating'
                 title='Stop generating'
                 data-track-category='AIDraft'
@@ -389,10 +389,10 @@ export const DraftCard = ({
             ) : (
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 type='button'
                 onClick={onReject}
-                className='flex items-center justify-center size-7'
+                className='flex items-center justify-center'
                 aria-label='Discard draft'
                 title='Discard draft'
                 data-track-category='AIDraft'
@@ -454,10 +454,10 @@ export const DraftCard = ({
                   </div>
                   <Button
                     variant='destructive'
-                    size='iconSm'
+                    size='icon-sm'
                     type='button'
                     onClick={clearSelectedText}
-                    className='mt-0.5 inline-flex items-center justify-center size-7'
+                    className='mt-0.5 inline-flex items-center justify-center'
                     aria-label='Clear selected text'
                     title='Clear selected text'
                     data-track-category='AIDraft'
@@ -483,7 +483,7 @@ export const DraftCard = ({
           <div className='relative' ref={refineMenuRef}>
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               type='button'
               onClick={() => setRefineMenuOpen(open => !open)}
               disabled={isStreaming}
@@ -527,7 +527,7 @@ export const DraftCard = ({
           {onSeeSources && (
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               type='button'
               onClick={onSeeSources}
               className='ml-auto inline-flex items-center gap-1.5 rounded-full'
@@ -542,7 +542,7 @@ export const DraftCard = ({
           <div className={cn('relative flex items-center', !onSeeSources && 'ml-auto')}>
             <Button
               variant='default'
-              size='sm'
+              size='default'
               type='button'
               data-ph-capture-attribute-track-id='accept_ai_draft'
               onClick={onAccept}

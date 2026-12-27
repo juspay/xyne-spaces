@@ -100,7 +100,7 @@ export function DeliveredArtifactChip({
       {attachmentId && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={() => {
             void downloadFile(
@@ -110,7 +110,7 @@ export function DeliveredArtifactChip({
           }}
           aria-label='Download'
           title='Download'
-          className='grid shrink-0 place-items-center size-7'
+          className='grid shrink-0 place-items-center'
           data-track-category='AskAI'
           data-track-name='DeliveredArtifactDownload'
         >

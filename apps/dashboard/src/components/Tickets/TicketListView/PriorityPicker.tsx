@@ -64,7 +64,7 @@ export function PriorityPicker({
   const trigger = (
     <Button
       variant={compact ? 'ghost' : 'secondary'}
-      size={compact ? 'iconSm' : 'inline'}
+      size={compact ? 'icon-xs' : 'inline'}
       type='button'
       onClick={e => {
         e.stopPropagation();
@@ -73,7 +73,7 @@ export function PriorityPicker({
       onKeyDown={e => e.stopPropagation()}
       className={cn(
         "[&_svg:not([class*='size-'])]:size-auto",
-        compact ? 'size-5' : 'gap-1 px-2 py-0.5 text-xs',
+        !compact && 'gap-1 px-2 py-0.5 text-xs',
       )}
       aria-label='Change priority'
       data-track-category='Tickets'

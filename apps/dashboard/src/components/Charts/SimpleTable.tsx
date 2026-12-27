@@ -134,7 +134,7 @@ const SimpleTable: React.FC<SimpleTableProps> = ({ data, className, style }) => 
           <div className='flex items-center gap-1'>
             <Button
               variant='ghost'
-              size='sm'
+              size='xs'
               onClick={() => setPage(p => Math.max(1, p - 1))}
               disabled={page === 1}
               data-track-category='Charts'
@@ -177,7 +177,7 @@ const SimpleTable: React.FC<SimpleTableProps> = ({ data, className, style }) => 
               )}
             <Button
               variant='ghost'
-              size='sm'
+              size='xs'
               onClick={() => setPage(p => Math.min(totalPages, p + 1))}
               disabled={page === totalPages}
               data-track-category='Charts'

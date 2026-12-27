@@ -203,7 +203,7 @@ export const MobileEditor: React.FC<MobileEditorProps> = ({
         >
           <Button
             variant='ghost'
-            size='icon'
+            size='icon-lg'
             type='button'
             onClick={e => {
               e.stopPropagation();
@@ -241,7 +241,7 @@ export const MobileEditor: React.FC<MobileEditorProps> = ({
           {showVoiceInput && onVoiceToggle && (
             <Button
               variant={isVoiceRecording ? 'destructive' : 'ghost'}
-              size='icon'
+              size='icon-lg'
               type='button'
               onClick={e => {
                 e.stopPropagation();
@@ -263,7 +263,7 @@ export const MobileEditor: React.FC<MobileEditorProps> = ({
 
           <Button
             variant='secondary'
-            size='icon'
+            size='icon-lg'
             type='button'
             disabled={true}
             className='rounded-full cursor-not-allowed scale-90 opacity-70 disabled:opacity-70 flex items-center justify-center shrink-0'
@@ -283,7 +283,7 @@ export const MobileEditor: React.FC<MobileEditorProps> = ({
               {showAttachButton && (
                 <Button
                   variant='ghost'
-                  size='icon'
+                  size='icon-lg'
                   type='button'
                   onClick={onAttachClick}
                   data-track-category='CHAT_INPUT'
@@ -380,7 +380,7 @@ export const MobileEditor: React.FC<MobileEditorProps> = ({
               {showVoiceInput && onVoiceToggle && (
                 <Button
                   variant={isVoiceRecording ? 'destructive' : 'ghost'}
-                  size='icon'
+                  size='icon-lg'
                   type='button'
                   onClick={onVoiceToggle}
                   data-track-category='CHAT_INPUT'
@@ -404,7 +404,7 @@ export const MobileEditor: React.FC<MobileEditorProps> = ({
               {!hideSendButton && (
                 <Button
                   variant={hasContent ? 'default' : 'secondary'}
-                  size='icon'
+                  size='icon-lg'
                   type='button'
                   onClick={onSend}
                   data-track-category='CHAT_INPUT'

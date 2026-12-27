@@ -105,7 +105,7 @@ export function SearchCompareDialog({
               </div>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 onClick={onClose}
                 data-track-category='SEARCH_COMPARE'
                 data-track-name='CLOSE_COMPARE_DIALOG'
@@ -170,7 +170,7 @@ export function SearchCompareDialog({
                           </span>
                           <Button
                             variant='ghost'
-                            size='iconSm'
+                            size='icon-xs'
                             onClick={() => onToggleRelevant(r.id)}
                             data-track-category='SEARCH_COMPARE'
                             data-track-name='TOGGLE_RESULT_RELEVANT'
@@ -180,7 +180,7 @@ export function SearchCompareDialog({
                             aria-label={
                               isRelevant ? 'Unmark relevant' : 'Mark as a correct / relevant result'
                             }
-                            className='shrink-0 size-6'
+                            className='shrink-0'
                           >
                             <Star
                               size={14}
@@ -194,13 +194,13 @@ export function SearchCompareDialog({
                           </Button>
                           <Button
                             variant='ghost'
-                            size='iconSm'
+                            size='icon-xs'
                             onClick={() => onRemove(r.id)}
                             data-track-category='SEARCH_COMPARE'
                             data-track-name='REMOVE_FROM_COMPARISON'
                             title='Remove from comparison'
                             aria-label='Remove from comparison'
-                            className='ml-auto shrink-0 size-6'
+                            className='ml-auto shrink-0'
                           >
                             <X className='size-[13px]' size={13} />
                           </Button>

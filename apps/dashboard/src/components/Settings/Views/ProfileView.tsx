@@ -355,7 +355,7 @@ const ProfileView = ({
               </div>
               <Button
                 variant='ghost'
-                size='lg'
+                size='xl'
                 onClick={handleClearStatus}
                 trackId='clear_user_status'
                 data-track-category='PROFILE'
@@ -394,7 +394,7 @@ const ProfileView = ({
               </div>
               <Button
                 variant='ghost'
-                size='lg'
+                size='xl'
                 className='shrink-0 p-1 h-auto hover:bg-accent min-w-[20px]'
                 title='Resume notifications'
                 aria-label='Resume notifications'
@@ -514,9 +514,10 @@ const ProfileView = ({
 
       <div className='space-y-2'>
         <Button
+          size='xl'
           variant='destructive'
           type='button'
-          className='w-full rounded-3xl h-[44px] active:scale-[0.97] transition-transform duration-200'
+          className='w-full rounded-3xl active:scale-[0.97] transition-transform duration-200'
           onClick={handleLogout}
           trackId='logout'
           data-track-category='PROFILE'

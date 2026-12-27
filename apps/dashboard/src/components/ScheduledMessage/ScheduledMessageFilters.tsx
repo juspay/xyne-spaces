@@ -82,7 +82,7 @@ export const ScheduledMessageFilters = ({
             data-track-category='scheduled-message'
             data-track-name='CLEAR_SCHEDULED_MESSAGE_FILTERS'
             variant='ghost'
-            size='sm'
+            size='default'
             className='ml-auto flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground'
           >
             <X className='w-3 h-3' />

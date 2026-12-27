@@ -95,6 +95,7 @@ export function SaveTitleModal({
 
         <div className='flex items-center justify-end gap-3 mt-5'>
           <Button
+            size='lg'
             variant='default'
             onClick={handleSave}
             disabled={isSaving}

@@ -172,7 +172,7 @@ export const AppStoreDeskIntegrationCard = ({
                 <Button
                   type='button'
                   variant='outline'
-                  size='sm'
+                  size='default'
                   loading={appAction === connectionAction}
                   disabled={appAction !== null}
                   onClick={() => void handleAppConnection(app.id, !app.isActive)}
@@ -192,7 +192,7 @@ export const AppStoreDeskIntegrationCard = ({
         <Button
           type='button'
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => {
             setBundleIdRows([createBundleIdRow()]);
             setShowAddApps(true);
@@ -206,7 +206,7 @@ export const AppStoreDeskIntegrationCard = ({
         <Button
           type='button'
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => setShowRotateKey(true)}
           data-track-category='app-store-desk-integration'
           data-track-name='rotate-app-store-key'
@@ -243,7 +243,7 @@ export const AppStoreDeskIntegrationCard = ({
               {bundleIdRows.length > 1 && (
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   type='button'
                   onClick={() =>
                     setBundleIdRows(rows => rows.filter((_, rowIndex) => rowIndex !== index))
@@ -272,10 +272,11 @@ export const AppStoreDeskIntegrationCard = ({
             Add another
           </Button>
           <div className='flex justify-end gap-2'>
-            <Button type='button' variant='outline' onClick={() => setShowAddApps(false)}>
+            <Button size='lg' type='button' variant='outline' onClick={() => setShowAddApps(false)}>
               Cancel
             </Button>
             <Button
+              size='lg'
               type='button'
               loading={isBusy}
               disabled={!canAddApps}
@@ -319,10 +320,11 @@ export const AppStoreDeskIntegrationCard = ({
             className='w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-ring'
           />
           <div className='flex justify-end gap-2'>
-            <Button type='button' variant='outline' onClick={closeRotateKey}>
+            <Button size='lg' type='button' variant='outline' onClick={closeRotateKey}>
               Cancel
             </Button>
             <Button
+              size='lg'
               type='button'
               loading={isBusy}
               disabled={!canRotateKey}

@@ -79,14 +79,14 @@ export const ButtonNode: React.FC<ButtonNodeProps> = ({ node }) => {
   };
 
   const getSize = () => {
-    if (compact) return 'sm';
+    if (compact) return 'default';
     switch (props?.size) {
       case 'sm':
-        return 'sm';
-      case 'lg':
         return 'default';
+      case 'lg':
+        return 'lg';
       default:
-        return 'sm';
+        return 'default';
     }
   };
 

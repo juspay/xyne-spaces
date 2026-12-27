@@ -343,7 +343,7 @@ const ImageViewer: React.FC<BaseViewerProps> = ({
             >
               <Button
                 variant='ghost'
-                size='icon'
+                size='icon-lg'
                 onClick={handleRotate}
                 className='inline-flex items-center justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
                 aria-label='Rotate'
@@ -362,7 +362,7 @@ const ImageViewer: React.FC<BaseViewerProps> = ({
             >
               <Button
                 variant='ghost'
-                size='icon'
+                size='icon-lg'
                 onClick={handleZoomOut}
                 className='inline-flex items-center justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
                 aria-label='Zoom out'
@@ -382,7 +382,7 @@ const ImageViewer: React.FC<BaseViewerProps> = ({
             >
               <Button
                 variant='ghost'
-                size='icon'
+                size='icon-lg'
                 onClick={handleZoomIn}
                 className='inline-flex items-center justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
                 aria-label='Zoom in'
@@ -404,7 +404,7 @@ const ImageViewer: React.FC<BaseViewerProps> = ({
             <Tooltip content={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} side='top'>
               <Button
                 variant='ghost'
-                size='icon'
+                size='icon-lg'
                 onClick={handleFullscreenToggle}
                 className='inline-flex items-center justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
                 aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
@@ -418,7 +418,7 @@ const ImageViewer: React.FC<BaseViewerProps> = ({
 
             <Button
               variant='ghost'
-              size='icon'
+              size='icon-lg'
               onClick={handleOpenInNewWindow}
               className='inline-flex items-center justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
               title='Open in New Window'

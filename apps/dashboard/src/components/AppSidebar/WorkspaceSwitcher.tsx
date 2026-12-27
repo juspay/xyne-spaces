@@ -512,7 +512,7 @@ export const WorkspaceSwitcher: React.FC = () => {
                 <div className='flex gap-2'>
                   <Button
                     variant='default'
-                    size='sm'
+                    size='default'
                     type='submit'
                     data-ph-capture-attribute-track-id='create_workspace'
                     disabled={creating || !workspaceName.trim()}
@@ -524,7 +524,7 @@ export const WorkspaceSwitcher: React.FC = () => {
                   </Button>
                   <Button
                     variant='outline'
-                    size='sm'
+                    size='default'
                     type='button'
                     onClick={() => {
                       setShowCreateForm(false);

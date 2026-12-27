@@ -47,6 +47,7 @@ export const AIOnboardingOverlay = (): ReactElement | null => {
       data-track-name='OverlayClick'
     >
       <Button
+        size='lg'
         variant='outline'
         onClick={e => {
           e.stopPropagation();

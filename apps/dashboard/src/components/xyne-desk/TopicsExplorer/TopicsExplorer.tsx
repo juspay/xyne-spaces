@@ -703,7 +703,7 @@ export const TopicsExplorer = ({
                   {activeDims.length > 1 && (
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon-xs'
                       type='button'
                       onClick={() =>
                         regroup(
@@ -712,7 +712,7 @@ export const TopicsExplorer = ({
                         )
                       }
                       // 24x24 hit area: the bare glyph was under the WCAG 2.5.8 minimum.
-                      className='flex items-center justify-center size-6'
+                      className='flex items-center justify-center'
                       aria-label={`Remove level ${level + 1}`}
                       data-track-category='TOPICS_EXPLORER'
                       data-track-name='REMOVE_LEVEL'
@@ -726,7 +726,7 @@ export const TopicsExplorer = ({
               {activeDims.length < MAX_DEPTH && available.some(k => !activeDims.includes(k)) && (
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   type='button'
                   onClick={() => {
                     const unused = available.find(k => !activeDims.includes(k));
@@ -819,12 +819,11 @@ export const TopicsExplorer = ({
                     <span className='flex items-center gap-1'>
                       <Button
                         variant='outline'
-                        size='iconSm'
+                        size='icon-xs'
                         ref={prevPageRef}
                         type='button'
                         onClick={() => goToPage(safePage - 1)}
                         disabled={safePage === 0}
-                        className='size-6'
                         aria-label='Previous page'
                         data-track-category='TOPICS_EXPLORER'
                         data-track-name='PREV_PAGE'
@@ -836,12 +835,11 @@ export const TopicsExplorer = ({
                       </span>
                       <Button
                         variant='outline'
-                        size='iconSm'
+                        size='icon-xs'
                         ref={nextPageRef}
                         type='button'
                         onClick={() => goToPage(safePage + 1)}
                         disabled={safePage >= pageCount - 1}
-                        className='size-6'
                         aria-label='Next page'
                         data-track-category='TOPICS_EXPLORER'
                         data-track-name='NEXT_PAGE'

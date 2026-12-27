@@ -42,7 +42,7 @@ const JsonBlock = ({ value, title, subtitle }: JsonBlockProps): ReactElement => 
           size='sm'
           type='button'
           onClick={() => copy(text)}
-          className='text-[12px] inline-flex items-center gap-1.5 h-7'
+          className='text-[12px] inline-flex items-center gap-1.5'
           data-track-category='DYNAMIC_DASHBOARD'
           data-track-name='Copy_Component_Plan'
         >

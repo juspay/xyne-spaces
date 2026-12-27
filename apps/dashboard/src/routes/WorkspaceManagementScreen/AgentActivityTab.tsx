@@ -190,7 +190,7 @@ export const AgentActivityTab = ({ isActive }: { isActive: boolean }): ReactElem
         </div>
         <Button
           variant='ghost'
-          size='sm'
+          size='default'
           onClick={() => void load(cursors[cursors.length - 1])}
           disabled={isLoading}
           aria-label='Refresh'
@@ -330,7 +330,7 @@ export const AgentActivityTab = ({ isActive }: { isActive: boolean }): ReactElem
             <div className='flex gap-1'>
               <Button
                 variant='ghost'
-                size='sm'
+                size='default'
                 onClick={newer}
                 disabled={isLoading || cursors.length === 0}
                 className='gap-1 text-xs'
@@ -342,7 +342,7 @@ export const AgentActivityTab = ({ isActive }: { isActive: boolean }): ReactElem
               </Button>
               <Button
                 variant='ghost'
-                size='sm'
+                size='default'
                 onClick={older}
                 disabled={isLoading || !page?.nextBefore}
                 className='gap-1 text-xs'

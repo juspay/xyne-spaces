@@ -214,6 +214,7 @@ export const McpDefinitionDialog = ({
       footer={
         <>
           <Button
+            size='lg'
             variant='ghost'
             onClick={(): void => onOpenChange(false)}
             data-track-category='Claw MCP'
@@ -222,6 +223,7 @@ export const McpDefinitionDialog = ({
             Cancel
           </Button>
           <Button
+            size='lg'
             onClick={(): void => void handleSubmit()}
             disabled={submitting || (!creating && !patch.name.trim())}
             data-track-category='Claw MCP'
@@ -317,7 +319,7 @@ export const McpDefinitionDialog = ({
                   data-track-name='ToggleMcpHeaderSecret'
                 />
                 <Button
-                  size='sm'
+                  size='default'
                   variant='ghost'
                   onClick={(): void => setHeaders(prev => prev.filter((_, j) => j !== i))}
                   data-track-category='Claw MCP'
@@ -331,7 +333,7 @@ export const McpDefinitionDialog = ({
               <p className='text-xs leading-4 text-destructive'>{shown('headers')}</p>
             )}
             <Button
-              size='sm'
+              size='default'
               variant='ghost'
               className='w-fit'
               onClick={(): void => setHeaders(prev => [...prev, { name: '', secret: true }])}

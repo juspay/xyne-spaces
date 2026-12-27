@@ -168,7 +168,7 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
               >
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   type='button'
                   aria-label='About the draft agent'
                 >
@@ -230,7 +230,7 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
               >
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   type='button'
                   aria-label='About the desk report'
                 >
@@ -360,6 +360,7 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
           </div>
           <span className={!canManage ? 'shrink-0 cursor-not-allowed' : 'shrink-0'}>
             <Button
+              size='lg'
               variant='outline'
               type='button'
               disabled={!canManage}
@@ -394,6 +395,7 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
           </div>
           <span className={!canManage ? 'shrink-0 cursor-not-allowed' : 'shrink-0'}>
             <Button
+              size='lg'
               variant='outline'
               type='button'
               disabled={!canManage}
@@ -707,6 +709,7 @@ const AiSyncSection: React.FC<AiSyncSectionProps> = ({
       <MaybeTooltip side='bottom'>
         <span className='inline-flex self-start'>
           <Button
+            size='lg'
             variant='outline'
             type='button'
             data-ph-capture-attribute-track-id='run_ai_sync'

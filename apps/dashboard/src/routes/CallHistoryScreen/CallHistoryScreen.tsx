@@ -934,7 +934,7 @@ const CallHistoryScreen = (): ReactElement => {
                       <>
                         <Button
                           variant='ghost'
-                          size='iconSm'
+                          size='icon-sm'
                           onClick={() =>
                             setUpcomingDay(d => {
                               const prev = new Date(d);
@@ -945,14 +945,13 @@ const CallHistoryScreen = (): ReactElement => {
                           disabled={isPrevDisabled}
                           data-track-category='CALLS'
                           data-track-name='upcoming-prev-day'
-                          className='size-7'
                           aria-label='Previous day'
                         >
                           <ChevronDown className='size-4 rotate-90' />
                         </Button>
                         <Button
                           variant='ghost'
-                          size='iconSm'
+                          size='icon-sm'
                           onClick={() =>
                             setUpcomingDay(d => {
                               const next = new Date(d);
@@ -962,7 +961,6 @@ const CallHistoryScreen = (): ReactElement => {
                           }
                           data-track-category='CALLS'
                           data-track-name='upcoming-next-day'
-                          className='size-7'
                           aria-label='Next day'
                         >
                           <ChevronDown className='size-4 -rotate-90' />
@@ -979,23 +977,21 @@ const CallHistoryScreen = (): ReactElement => {
                     <div className='flex items-center'>
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-sm'
                         onClick={handleCalendarPrev}
                         data-track-category='CALLS'
                         data-track-name='calendar-prev'
-                        className='size-7'
                         aria-label='Previous'
                       >
                         <ChevronDown className='size-4 rotate-90' />
                       </Button>
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-sm'
                         onClick={handleCalendarNext}
                         disabled={isNextDisabled}
                         data-track-category='CALLS'
                         data-track-name='calendar-next'
-                        className='size-7'
                         aria-label='Next'
                       >
                         <ChevronDown className='size-4 -rotate-90' />
@@ -1016,8 +1012,7 @@ const CallHistoryScreen = (): ReactElement => {
                     <div className='w-px h-6 bg-border shrink-0 hidden sm:block' />
                     <Button
                       variant='outline'
-                      size='sm'
-                      className='h-[34px]'
+                      size='default'
                       onClick={handleCalendarToday}
                       disabled={isTodayDisabled}
                       data-track-category='CALLS'
@@ -1027,7 +1022,7 @@ const CallHistoryScreen = (): ReactElement => {
                     </Button>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant='outline' className='flex items-center gap-1.5'>
+                        <Button size='lg' variant='outline' className='flex items-center gap-1.5'>
                           {calendarSubView.charAt(0).toUpperCase() + calendarSubView.slice(1)}
                           <ChevronDown className='size-3.5' />
                         </Button>
@@ -1179,7 +1174,7 @@ const CallHistoryScreen = (): ReactElement => {
                   />
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant='outline' size='sm' className='flex items-center gap-1'>
+                      <Button variant='outline' size='default' className='flex items-center gap-1'>
                         {FILTER_LABELS[recentCallFilter]}
                         <ChevronDown className='size-3' />
                       </Button>

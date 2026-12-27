@@ -171,9 +171,8 @@ export const MobileAttachmentsGrid: React.FC<MobileAttachmentsGridProps> = ({ at
                         {formatAttachmentSummary(attachments)}
                       </span>
                       <Button
-                        className='size-[40px]'
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xl'
                         type='button'
                         aria-label='Close attachments'
                         onClick={handleClose}

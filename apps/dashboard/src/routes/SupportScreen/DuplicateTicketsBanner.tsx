@@ -105,11 +105,11 @@ const DuplicateTicketsBanner = ({ ticketId }: DuplicateTicketsBannerProps): Reac
         </button>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={() => setIsDismissed(true)}
           aria-label='Dismiss duplicate warning'
-          className='-mr-1 flex shrink-0 items-center justify-center size-5'
+          className='-mr-1 flex shrink-0 items-center justify-center'
           data-track-category='Support'
           data-track-name='DismissDuplicateBanner'
         >

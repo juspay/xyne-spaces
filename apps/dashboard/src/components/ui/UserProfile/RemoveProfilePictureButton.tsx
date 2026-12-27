@@ -60,14 +60,14 @@ export const RemoveProfilePictureButton = ({
       trigger={
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           aria-label='Remove profile picture'
           onClick={stop}
           onKeyDown={stop}
           disabled={isDisabled}
           className={cn(
-            'absolute top-1 right-1 z-10 size-6 rounded-full',
+            'absolute top-1 right-1 z-10 rounded-full',
             'bg-background/90 backdrop-blur-xs',
             'hover:border-destructive hover:bg-destructive hover:text-white',
             'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
@@ -87,12 +87,12 @@ export const RemoveProfilePictureButton = ({
           Your initials will be shown instead. You can upload a new picture anytime.
         </p>
         <div className='mt-3 flex justify-end gap-2'>
-          <Button variant='ghost' size='sm' onClick={() => setOpen(false)}>
+          <Button variant='ghost' size='default' onClick={() => setOpen(false)}>
             Cancel
           </Button>
           <Button
             variant='destructive'
-            size='sm'
+            size='default'
             disabled={isDisabled}
             onClick={() => {
               void handleRemove();

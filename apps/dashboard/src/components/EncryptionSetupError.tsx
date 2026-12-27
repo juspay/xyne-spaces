@@ -39,6 +39,7 @@ export function EncryptionSetupError({ error, onRetry }: EncryptionSetupErrorPro
           </p>
         </div>
         <Button
+          size='lg'
           onClick={onRetry}
           trackId='retry_encryption_setup'
           data-track-category='EncryptionSetupError'

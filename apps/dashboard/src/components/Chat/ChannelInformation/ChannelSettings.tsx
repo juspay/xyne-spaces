@@ -341,6 +341,7 @@ export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
               {canManageChannelEmail && (
                 <div className='mt-3 flex flex-wrap gap-2'>
                   <Button
+                    size='lg'
                     variant='secondary'
                     onClick={handleOpenWorkspaceSettings}
                     data-track-category='CHANNEL_SETTINGS'
@@ -355,6 +356,7 @@ export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
             <div className='flex shrink-0 items-center gap-2'>
               {emailAlias && (
                 <Button
+                  size='lg'
                   variant='secondary'
                   onClick={() => void handleCopyChannelEmail()}
                   data-track-category='CHANNEL_SETTINGS'
@@ -412,6 +414,7 @@ export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
                       Anyone in your workspace will be able to find and join this channel.
                     </p>
                     <Button
+                      size='lg'
                       variant='outline'
                       type='button'
                       onClick={handleMakePublic}
@@ -445,6 +448,7 @@ export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
                   This will restore the channel to the sidebar and allow new messages to be sent.
                 </p>
                 <Button
+                  size='lg'
                   variant='outline'
                   type='button'
                   onClick={() => setShowUnarchiveDialog(true)}
@@ -472,6 +476,7 @@ export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
                   searchable. You can unarchive it later.
                 </p>
                 <Button
+                  size='lg'
                   variant='destructive'
                   type='button'
                   onClick={() => setShowArchiveDialog(true)}
@@ -508,6 +513,7 @@ export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
             </p>
             <div className='flex justify-end gap-3'>
               <Button
+                size='lg'
                 variant='secondary'
                 onClick={() => setShowUnarchiveDialog(false)}
                 data-track-category='CHANNEL_SETTINGS'
@@ -516,6 +522,7 @@ export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 variant='default'
                 onClick={handleUnarchiveChannel}
                 data-track-category='CHANNEL_SETTINGS'
@@ -548,6 +555,7 @@ export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
             </p>
             <div className='flex justify-end gap-3'>
               <Button
+                size='lg'
                 variant='secondary'
                 onClick={() => setShowArchiveDialog(false)}
                 data-track-category='CHANNEL_SETTINGS'
@@ -556,6 +564,7 @@ export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 variant='default'
                 onClick={handleArchiveChannel}
                 data-track-category='CHANNEL_SETTINGS'

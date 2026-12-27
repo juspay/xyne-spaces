@@ -183,10 +183,10 @@ export const CanvasRow: React.FC<CanvasRowProps> = ({
             <Button
               type='button'
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               className={cn(
                 "[&_svg:not([class*='size-'])]:size-3.5",
-                'size-6 shrink-0',
+                'shrink-0',
                 // Display (not opacity) so a hidden control reserves no width and
                 // the title truncates only when it genuinely runs out of room.
                 canvas.isStarred ? 'flex' : 'hidden group-hover:flex',
@@ -214,8 +214,8 @@ export const CanvasRow: React.FC<CanvasRowProps> = ({
               <Button
                 type='button'
                 variant='ghost'
-                size='iconSm'
-                className={cn('size-6 shrink-0', menuOpen ? 'flex' : 'hidden group-hover:flex')}
+                size='icon-xs'
+                className={cn('shrink-0', menuOpen ? 'flex' : 'hidden group-hover:flex')}
                 onClick={event => event.stopPropagation()}
                 aria-label={`More actions for ${canvas.title || 'Untitled'}`}
                 data-track-category='CANVAS'

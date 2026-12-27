@@ -980,7 +980,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
                   <Button
                     variant='outline'
                     size='sm'
-                    className='h-7 shrink-0 gap-1.5 px-2.5 text-xs'
+                    className='shrink-0 gap-1.5 px-2.5 text-xs'
                     onClick={openCreateFolderDialog}
                     disabled={isCreatingFolder || isChannelArchived}
                     data-track-category='CANVAS'
@@ -997,7 +997,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
                   <Button
                     variant='default'
                     size='sm'
-                    className='h-7 shrink-0 gap-1.5 px-2.5 text-xs'
+                    className='shrink-0 gap-1.5 px-2.5 text-xs'
                     onClick={() => void handleCreateCanvas()}
                     disabled={isCreatingCanvas || isChannelArchived}
                     data-track-category='CANVAS'
@@ -1115,6 +1115,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
 
             <div className='flex justify-end gap-2 border-t border-border pt-4'>
               <Button
+                size='lg'
                 variant='outline'
                 onClick={() => {
                   setShowCreateFolderDialog(false);
@@ -1126,6 +1127,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
                 Cancel
               </Button>
               <Button
+                size='lg'
                 onClick={handleCreateFolder}
                 disabled={isCreatingFolder || isChannelArchived}
                 loading={isCreatingFolder}
@@ -1187,7 +1189,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
         <div className='border-b border-border py-2 px-2 md:px-4 flex items-center gap-1 md:gap-2 mx-2 md:mx-4 mb-4 sticky top-0 bg-background'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             onClick={handleLeaveEditor}
             aria-label='Go back'
             data-track-category='CANVAS'
@@ -1248,7 +1250,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
               {canvasCallId && (
                 <Button
                   variant='secondary'
-                  size='iconSm'
+                  size='icon'
                   onClick={handleOpenRecordingNotes}
                   title={canvasIsRecording ? 'Open recording notes' : 'Open call notes'}
                   aria-label={canvasIsRecording ? 'Open recording notes' : 'Open call notes'}
@@ -1269,7 +1271,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
               )}
               <Button
                 variant='secondary'
-                size='sm'
+                size='default'
                 onClick={() => setShowVersionHistory(true)}
                 title='Version history'
                 data-track-category='CANVAS'
@@ -1281,7 +1283,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
               </Button>
               <Button
                 variant='secondary'
-                size='sm'
+                size='default'
                 onClick={() => editorRef.current?.toggleComments()}
                 title='Comments'
                 aria-label='Open comment activity'
@@ -1301,7 +1303,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
               </Button>
               <Button
                 variant='default'
-                size='sm'
+                size='default'
                 onClick={() => setShowShareModal(true)}
                 data-testid='canvas-share-button'
                 data-track-category='CANVAS'
@@ -1323,7 +1325,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
             <div className='flex items-center gap-2'>
               <Button
                 variant='secondary'
-                size='sm'
+                size='default'
                 onClick={handleBackToCurrentVersion}
                 data-track-category='CANVAS'
                 data-track-name='BACK_TO_CURRENT_VERSION'
@@ -1343,7 +1345,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
               {canEdit && !isPreviewSameAsCurrent && (
                 <Button
                   variant='default'
-                  size='sm'
+                  size='default'
                   onClick={() => void handleRestoreVersion(previewVersion)}
                   data-track-category='CANVAS'
                   data-track-name='RESTORE_CANVAS_VERSION'
@@ -1369,7 +1371,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
             {canArchiveCanvas && (
               <Button
                 variant='secondary'
-                size='sm'
+                size='default'
                 onClick={handleUnarchiveCurrentCanvas}
                 data-track-category='CANVAS'
                 data-track-name='UNARCHIVE_CHANNEL_CANVAS_FROM_BANNER'

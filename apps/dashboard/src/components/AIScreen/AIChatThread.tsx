@@ -300,7 +300,7 @@ function ChatTopbar({
     >
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon'
         type='button'
         onClick={onOpenSidebar}
         aria-label='Open sidebar'
@@ -317,7 +317,7 @@ function ChatTopbar({
       {onToggleSidebar && sidebarCollapsed && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={onToggleSidebar}
           aria-label='Expand sidebar'
@@ -548,11 +548,10 @@ function BranchNavigator({
     <div className='flex items-center gap-0.5 text-xs text-muted-foreground'>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         aria-label='Previous version'
         onClick={() => onNavigate('prev')}
-        className='size-5'
         data-track-category='XyneAI'
         data-track-name='BRANCH_NAVIGATE_PREV'
       >
@@ -563,11 +562,10 @@ function BranchNavigator({
       </span>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         aria-label='Next version'
         onClick={() => onNavigate('next')}
-        className='size-5'
         data-track-category='XyneAI'
         data-track-name='BRANCH_NAVIGATE_NEXT'
       >
@@ -1139,7 +1137,7 @@ function ChatMessageBubble({
                       variant='outline'
                       size='sm'
                       onClick={() => setIsEditing(false)}
-                      className='text-xs h-7 rounded-full'
+                      className='text-xs rounded-full'
                       data-track-category='XyneAI'
                       data-track-name='EDIT_CANCEL'
                     >
@@ -1157,7 +1155,7 @@ function ChatMessageBubble({
                         }
                       }}
                       disabled={!editText.trim()}
-                      className='transition-opacity text-xs h-7 rounded-full bg-foreground text-background hover:bg-foreground/90'
+                      className='transition-opacity text-xs rounded-full bg-foreground text-background hover:bg-foreground/90'
                       data-track-category='XyneAI'
                       data-track-name='EDIT_SUBMIT'
                     >
@@ -1215,14 +1213,14 @@ function ChatMessageBubble({
                 {hasUserContent && (
                   <Button
                     variant='ghost'
-                    size='sm'
+                    size='icon-sm'
                     type='button'
                     onClick={(): void => {
                       void navigator.clipboard
                         .writeText(processTextForCopy(userStrippedContent, resolveMention))
                         .then(markCopied);
                     }}
-                    className='inline-flex items-center justify-center h-7 w-7'
+                    className='inline-flex items-center justify-center'
                     title={copied ? 'Copied!' : 'Copy'}
                     data-track-category='XyneAI'
                     data-track-name='COPY_USER_MESSAGE'
@@ -1238,14 +1236,14 @@ function ChatMessageBubble({
                 {onEditSubmit && (
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-sm'
                     type='button'
                     onClick={() => {
                       setEditText(message.content);
                       setIsEditing(true);
                       setTimeout(() => editTextareaRef.current?.focus(), 0);
                     }}
-                    className='inline-flex items-center justify-center size-7'
+                    className='inline-flex items-center justify-center'
                     title='Edit message'
                     data-track-category='XyneAI'
                     data-track-name='EDIT_MESSAGE'
@@ -1403,7 +1401,7 @@ function ChatMessageBubble({
               {onDebug && (
                 <Button
                   variant='ghost'
-                  size='sm'
+                  size='xs'
                   type='button'
                   onClick={onDebug}
                   className='-ml-1.5 inline-flex w-fit items-center gap-1'
@@ -1422,14 +1420,14 @@ function ChatMessageBubble({
             <div className='mt-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100'>
               <Button
                 variant='ghost'
-                size='sm'
+                size='icon-sm'
                 type='button'
                 onClick={(): void => {
                   onCopy?.();
                   markCopied();
                 }}
                 title={copied ? 'Copied!' : 'Copy'}
-                className='inline-flex items-center justify-center h-7 w-7'
+                className='inline-flex items-center justify-center'
                 data-track-category='XyneAI'
                 data-track-name='COPY_MESSAGE'
                 data-track-metadata={JSON.stringify({ ...trackContext, messageId: message.id })}
@@ -1499,12 +1497,12 @@ function ChatMessageBubble({
               {onRegenerate && (
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   data-ph-capture-attribute-track-id='ai_chat_regenerate'
                   type='button'
                   onClick={onRegenerate}
                   title='Regenerate response'
-                  className='inline-flex items-center justify-center size-7'
+                  className='inline-flex items-center justify-center'
                   data-track-category='XyneAI'
                   data-track-name='REGENERATE_MESSAGE'
                   data-track-metadata={JSON.stringify({ ...trackContext, messageId: message.id })}

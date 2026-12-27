@@ -381,7 +381,7 @@ export const TagGenerationConfig: React.FC<TagGenerationConfigProps> = ({
                 <div className='flex items-center gap-2 shrink-0'>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     type='button'
                     aria-label={`Edit ${name}`}
                     onClick={() => startEdit(name)}
@@ -393,11 +393,10 @@ export const TagGenerationConfig: React.FC<TagGenerationConfigProps> = ({
                   </Button>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-xs'
                     type='button'
                     aria-label={`Delete ${name}`}
                     data-ph-capture-attribute-track-id='delete_tag_category'
-                    className='size-4'
                     onClick={() => void handleDelete(name)}
                     disabled={editingName !== null || isSaving}
                     data-track-category='DeskSettings'
@@ -620,6 +619,7 @@ export const TagGenerationConfig: React.FC<TagGenerationConfigProps> = ({
             {/* Save / Cancel */}
             <div className='flex items-center gap-2'>
               <Button
+                size='lg'
                 variant='default'
                 type='button'
                 data-ph-capture-attribute-track-id='save_tag_category'
@@ -640,6 +640,7 @@ export const TagGenerationConfig: React.FC<TagGenerationConfigProps> = ({
                 Save
               </Button>
               <Button
+                size='lg'
                 variant='outline'
                 type='button'
                 onClick={cancelEdit}

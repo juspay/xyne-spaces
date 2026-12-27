@@ -40,13 +40,13 @@ function ManageButton({ label, onClick }: { label: string; onClick: () => void }
   return (
     <Button
       variant='secondary'
-      size='sm'
+      size='xs'
       type='button'
       onClick={onClick}
       aria-label={label}
       data-track-category='AGENT_ARTIFACT'
       data-track-name='MANAGE_DRAFT_TOOLS'
-      className='flex shrink-0 items-center h-6'
+      className='flex shrink-0 items-center'
     >
       Manage
     </Button>

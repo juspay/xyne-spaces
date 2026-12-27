@@ -63,6 +63,7 @@ export function AdminPager({
       </span>
       <div className='flex items-center gap-2'>
         <Button
+          size='lg'
           type='button'
           variant='outline'
           onClick={onPrev}
@@ -75,6 +76,7 @@ export function AdminPager({
           Prev
         </Button>
         <Button
+          size='lg'
           type='button'
           variant='outline'
           onClick={onNext}

@@ -121,11 +121,11 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
           {!insidePreview && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={() => setExpanded(true)}
               aria-label='Expand diff'
-              className='shrink-0 size-5'
+              className='shrink-0'
               data-track-category='DIFF_ARTIFACT'
               data-track-name='EXPAND_DIFF'
             >

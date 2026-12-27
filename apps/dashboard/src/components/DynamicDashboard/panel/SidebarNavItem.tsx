@@ -17,6 +17,7 @@ export const SidebarNavItem = ({
   trackName,
 }: SidebarNavItemProps): ReactElement => (
   <Button
+    size='lg'
     variant='ghost'
     type='button'
     onClick={onClick}

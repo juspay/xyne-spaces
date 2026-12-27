@@ -214,6 +214,7 @@ export const DynamicFieldSubmenu = ({
             <div className='space-y-0.5'>
               {canAddTyped && (
                 <Button
+                  size='lg'
                   variant='outline'
                   type='button'
                   onClick={addTypedValue}
@@ -378,7 +379,7 @@ export const DynamicFieldSubmenu = ({
                   onChange({});
                 }}
                 variant='ghost'
-                size='sm'
+                size='default'
                 className='w-full'
                 data-track-category='Tickets'
                 data-track-name='ClearDynamicDateRange'

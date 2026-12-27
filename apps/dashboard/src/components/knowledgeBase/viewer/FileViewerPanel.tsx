@@ -220,6 +220,7 @@ export const FileViewerPanel: React.FC<{
         <div className='text-center'>
           <p className='text-muted-foreground'>No file selected</p>
           <Button
+            size='lg'
             variant='outline'
             className='mt-4'
             onClick={() => {
@@ -256,6 +257,7 @@ export const FileViewerPanel: React.FC<{
           <div className='text-center'>
             <p className='text-destructive mb-4'>{error}</p>
             <Button
+              size='lg'
               variant='outline'
               onClick={() => {
                 handleBackNavigation();
@@ -332,7 +334,7 @@ export const FileViewerPanel: React.FC<{
           <Tooltip content='Ask AI about this file' side='bottom'>
             <Button
               variant='outline'
-              size='iconLg'
+              size='icon-xl'
               type='button'
               onClick={() => onOpenChat(file.fileId, file.name)}
               aria-label='Ask AI'
@@ -360,7 +362,7 @@ export const FileViewerPanel: React.FC<{
         <Tooltip content='Share' side='bottom'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={() => setShareOpen(true)}
             aria-label='Share'
@@ -374,7 +376,7 @@ export const FileViewerPanel: React.FC<{
 
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={() => {
             void handleDownload();
@@ -393,12 +395,12 @@ export const FileViewerPanel: React.FC<{
       <div className='flex min-w-0 items-center gap-2 px-5 py-2.5'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={handleBackNavigation}
           aria-label='Back'
           title='Back'
-          className='grid shrink-0 place-items-center size-7'
+          className='grid shrink-0 place-items-center'
           data-track-category='knowledge-base'
           data-track-name='file-viewer-back'
         >
@@ -429,14 +431,14 @@ export const FileViewerPanel: React.FC<{
               </div>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 type='button'
                 onClick={() => setVespaInspectorOpen(false)}
                 aria-label='Close Vespa document inspector'
                 title='Close'
                 data-track-category='knowledge-base'
                 data-track-name='file-viewer-close-vespa-document'
-                className='grid place-items-center size-7'
+                className='grid place-items-center'
               >
                 <X className='size-4 h-4 w-4' strokeWidth={1.75} />
               </Button>

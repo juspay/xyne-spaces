@@ -377,6 +377,7 @@ const ImageWithDownload = ({
     <div className='relative inline-block max-w-full group'>
       <img src={src} alt={alt} className={className || 'max-w-full h-auto'} loading='lazy' />
       <Button
+        size='lg'
         variant='outline'
         onClick={handleDownload}
         className='duration-200 absolute top-2 right-2 opacity-0 group-hover:opacity-100 z-10'
@@ -847,6 +848,7 @@ const AttachmentImagePreview = ({
       <img src={imageUrl} alt={displayName} className='w-full h-auto' loading='lazy' />
       {/* Download button overlay */}
       <Button
+        size='lg'
         variant='outline'
         onClick={onDownload}
         disabled={isDownloading}
@@ -1104,10 +1106,10 @@ const SelectionContextPreview = ({
       {card}
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         onClick={onRemove}
-        className='absolute right-1 top-1 size-6'
+        className='absolute right-1 top-1'
         title='Remove this context'
         aria-label='Remove this context'
         data-track-category='XyneAI'
@@ -1132,11 +1134,10 @@ const BranchNavigator = ({
   <div className='flex items-center gap-0.5 text-xs text-muted-foreground'>
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon-xs'
       type='button'
       aria-label='Previous version'
       onClick={() => onNavigate('prev')}
-      className='size-5'
       data-track-category='XyneAI'
       data-track-name='BRANCH_NAVIGATE_PREV'
     >
@@ -1147,11 +1148,10 @@ const BranchNavigator = ({
     </span>
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon-xs'
       type='button'
       aria-label='Next version'
       onClick={() => onNavigate('next')}
-      className='size-5'
       data-track-category='XyneAI'
       data-track-name='BRANCH_NAVIGATE_NEXT'
     >
@@ -1383,12 +1383,12 @@ export const MessageItem = React.memo(
                         <AttachmentPreview attachment={attachment} />
                         <Button
                           variant='ghost'
-                          size='iconSm'
+                          size='icon-xs'
                           type='button'
                           onClick={() =>
                             setEditAttachments(previous => previous.filter((_, at) => at !== index))
                           }
-                          className='absolute right-1 top-1 size-6'
+                          className='absolute right-1 top-1'
                           title='Remove this attachment'
                           aria-label='Remove this attachment'
                           data-track-category='XyneAI'
@@ -1682,7 +1682,7 @@ export const MessageItem = React.memo(
               <div className='flex items-center gap-1 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100'>
                 {Boolean(message.content || message.streamingContent) && (
                   <Button
-                    size='sm'
+                    size='default'
                     variant='ghost'
                     onClick={handleCopy}
                     title={copied ? 'Copied!' : 'Copy'}
@@ -1701,7 +1701,7 @@ export const MessageItem = React.memo(
                 {(onEditSubmit || onEditMobile) && (
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-sm'
                     onClick={() => {
                       if (onEditMobile) {
                         onEditMobile();
@@ -1709,7 +1709,6 @@ export const MessageItem = React.memo(
                         startEditing();
                       }
                     }}
-                    className='size-7'
                     title='Edit message'
                     aria-label='Edit message'
                     data-track-category='XyneAI'
@@ -2515,14 +2514,14 @@ const SummarizerContent = ({
                             {' '}
                             <Button
                               variant='secondary'
-                              size='sm'
+                              size='xs'
                               type='button'
                               onClick={(): void => {
                                 if (keyPoint.citation) {
                                   onSummarizerCitationClick(keyPoint.citation);
                                 }
                               }}
-                              className='text-[10px] inline-flex justify-center items-center h-5'
+                              className='text-[10px] inline-flex justify-center items-center'
                               title={`Jump to ${keyPoint.citation.entityType || 'message'} ${keyPoint.citation.messageIndex}`}
                               data-track-category='XyneAI'
                               data-track-name='SUMMARIZER_CITATION_CLICK'
@@ -2642,7 +2641,7 @@ const GeniusKeyPoints = ({
               {hasValidCitation && messageNumber && !message.isStreaming && (
                 <Button
                   variant='secondary'
-                  size='sm'
+                  size='xs'
                   type='button'
                   onClick={(): void =>
                     onCitationClick(
@@ -2652,7 +2651,7 @@ const GeniusKeyPoints = ({
                       message.channelIdMapping,
                     )
                   }
-                  className='text-[10px] ml-1 inline-flex justify-center items-center h-5'
+                  className='text-[10px] ml-1 inline-flex justify-center items-center'
                   title={`Jump to message ${keypointNum}`}
                   data-track-category='XyneAI'
                   data-track-name='KEY_POINT_CITATION_CLICK'
@@ -2780,7 +2779,7 @@ const MessageActions = ({
     <div className='flex items-center gap-1'>
       {/* Copy Button */}
       <Button
-        size='sm'
+        size='default'
         variant='ghost'
         onClick={onCopy}
         title={copied ? 'Copied!' : 'Copy'}
@@ -2799,10 +2798,9 @@ const MessageActions = ({
       {onRegenerate && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           onClick={onRegenerate}
           data-ph-capture-attribute-track-id='regenerate_message'
-          className='size-7'
           title='Regenerate response'
           aria-label='Regenerate response'
           data-track-category='XyneAI'

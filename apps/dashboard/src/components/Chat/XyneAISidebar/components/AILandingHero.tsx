@@ -381,10 +381,10 @@ export const AILandingHero = ({ renderInput, className }: AILandingHeroProps): R
               </div>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 onClick={() => setSelectedCard(null)}
-                className='flex items-center justify-center rounded-full size-6'
+                className='flex items-center justify-center rounded-full'
                 aria-label='Close'
                 data-track-category='AILanding'
                 data-track-name='CloseRecapPreview'
@@ -410,7 +410,7 @@ export const AILandingHero = ({ renderInput, className }: AILandingHeroProps): R
                     />
                     <Button
                       variant='secondary'
-                      size='sm'
+                      size='xs'
                       type='button'
                       onClick={() =>
                         handleRecapCitationClick(
@@ -420,7 +420,7 @@ export const AILandingHero = ({ renderInput, className }: AILandingHeroProps): R
                           selectedCard.drilldown,
                         )
                       }
-                      className='text-[10px] ml-1 inline-flex justify-center items-center h-5'
+                      className='text-[10px] ml-1 inline-flex justify-center items-center'
                       title={`View source for point ${idx + 1}`}
                       data-track-category='AILanding'
                       data-track-name='ViewRecapCitation'

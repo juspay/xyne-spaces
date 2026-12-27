@@ -158,11 +158,11 @@ export const ShareViewDialog = ({
         </div>
 
         <div className='flex justify-end gap-2'>
-          <Button variant='ghost' size='sm' onClick={onClose}>
+          <Button variant='ghost' size='default' onClick={onClose}>
             Cancel
           </Button>
           <Button
-            size='sm'
+            size='default'
             onClick={() => void handleShare()}
             disabled={selectedUserIds.size === 0 || isSharing}
           >

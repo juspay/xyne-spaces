@@ -135,7 +135,7 @@ const AIAgentCreateScreen = (): ReactElement => {
             </p>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               type='button'
               onClick={() => void refetchCreatedAgent()}
               className='shrink-0'

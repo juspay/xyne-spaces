@@ -168,10 +168,9 @@ export const ArtifactAppHost = ({
   const backButton = onBack ? (
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon-xs'
       type='button'
       onClick={onBack}
-      className='size-6'
       aria-label='Back to apps'
       data-track-category='AskAI'
       data-track-name='ArtifactAppBack'
@@ -190,6 +189,7 @@ export const ArtifactAppHost = ({
             It may have been removed, made private, or the connection dropped.
           </p>
           <Button
+            size='lg'
             variant='secondary'
             onClick={() => void refetch()}
             data-track-category='AskAI'
@@ -222,6 +222,7 @@ export const ArtifactAppHost = ({
 
       {app.isOwner && shown && (
         <Button
+          size='lg'
           variant={isPublished ? 'secondary' : 'default'}
           disabled={busy}
           onClick={() => {
@@ -267,7 +268,7 @@ export const ArtifactAppHost = ({
                       {command}
                     </pre>
                     <Button
-                      size='sm'
+                      size='default'
                       variant='ghost'
                       type='button'
                       onClick={() => {
@@ -293,6 +294,7 @@ export const ArtifactAppHost = ({
                   </pre>
                 </div>
                 <Button
+                  size='lg'
                   variant='secondary'
                   className='self-start'
                   onClick={() => void refetch()}
@@ -322,6 +324,7 @@ export const ArtifactAppHost = ({
             Hub.
           </p>
           <Button
+            size='lg'
             variant='secondary'
             onClick={() => void navigate(libraryAppPath(app.id))}
             data-track-category='AskAI'

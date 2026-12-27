@@ -102,7 +102,7 @@ export function ConditionalCard({
           <Button
             type='button'
             variant='ghost'
-            size='iconSm'
+            size='icon'
             onClick={onMoveUp}
             disabled={index === 1}
             aria-label='Move up'
@@ -114,7 +114,7 @@ export function ConditionalCard({
           <Button
             type='button'
             variant='ghost'
-            size='iconSm'
+            size='icon'
             onClick={onMoveDown}
             disabled={index === total}
             aria-label='Move down'
@@ -133,7 +133,7 @@ export function ConditionalCard({
             trigger={
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 type='button'
                 aria-label='Step actions'
                 className='flex items-center justify-center'
@@ -166,7 +166,7 @@ export function ConditionalCard({
               <span className='text-xs font-medium text-foreground'>Condition</span>
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 onClick={() => setEditorOpen(true)}
                 data-track-category='automation-builder'
                 data-track-name='conditional-open-editor'
@@ -220,7 +220,7 @@ export function ConditionalCard({
                 <div className='flex justify-end gap-2'>
                   <Button
                     variant='outline'
-                    size='sm'
+                    size='default'
                     onClick={() => {
                       setTagConditionError(null);
                       setEditorOpen(false);
@@ -231,7 +231,7 @@ export function ConditionalCard({
                     Cancel
                   </Button>
                   <Button
-                    size='sm'
+                    size='default'
                     data-track-category='automation-builder'
                     data-track-name='conditional-save-condition'
                     onClick={() => {

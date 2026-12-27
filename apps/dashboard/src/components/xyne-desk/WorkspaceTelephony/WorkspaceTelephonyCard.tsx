@@ -81,11 +81,11 @@ export const WorkspaceTelephonyCard = (): ReactElement => {
           <p className='text-sm font-medium text-foreground'>Call connections</p>
           <Button
             variant='outline'
-            size='sm'
+            size='xs'
             type='button'
             onClick={() => setDialog({ open: true, connectionId: null })}
             disabled={providers.length === 0}
-            className='text-xs h-6'
+            className='text-xs'
             data-track-category='workspace-telephony'
             data-track-name='AddConnection'
           >
@@ -121,10 +121,10 @@ export const WorkspaceTelephonyCard = (): ReactElement => {
                   <div className='ml-auto flex shrink-0 items-center gap-1.5'>
                     <Button
                       variant='outline'
-                      size='sm'
+                      size='xs'
                       type='button'
                       onClick={() => setDialog({ open: true, connectionId: connection.id })}
-                      className='text-xs h-6'
+                      className='text-xs'
                       data-track-category='workspace-telephony'
                       data-track-name='ManageConnection'
                     >
@@ -133,12 +133,12 @@ export const WorkspaceTelephonyCard = (): ReactElement => {
                     </Button>
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon-xs'
                       type='button'
                       onClick={() => void onRemove(connection)}
                       disabled={removeMutation.isPending}
                       aria-label={`Remove ${connection.name}`}
-                      className='text-xs size-6'
+                      className='text-xs'
                       data-track-category='workspace-telephony'
                       data-track-name='RemoveConnection'
                     >

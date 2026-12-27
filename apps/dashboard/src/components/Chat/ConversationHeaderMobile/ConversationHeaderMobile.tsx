@@ -188,9 +188,9 @@ const ConversationHeaderMobile = ({
             <div className='flex items-center justify-between gap-2'>
               <Button
                 variant='ghost'
-                size='inline'
+                size='default'
                 onClick={() => setIsAddPeopleDrawerOpen(true)}
-                className='text-inherit hover:bg-transparent dark:hover:bg-transparent hover:text-inherit shrink w-full border border-border flex items-center justify-center gap-2 rounded-lg py-1.5 px-2  h-[34px]'
+                className='text-inherit hover:bg-transparent dark:hover:bg-transparent hover:text-inherit shrink w-full border border-border flex items-center justify-center gap-2 rounded-lg py-1.5 px-2'
                 data-track-category='CHANNELS_MOBILE_VIEW'
                 data-track-name='ADD_PEOPLE_MOBILE'
                 data-track-metadata={JSON.stringify({ channelId: channel.id })}
@@ -223,10 +223,10 @@ const ConversationHeaderMobile = ({
               </button>
               <Button
                 variant='ghost'
-                size='inline'
+                size='default'
                 onClick={(): void => void navigate('/chat/search')}
                 disabled={true}
-                className='text-inherit hover:bg-transparent dark:hover:bg-transparent hover:text-inherit shrink w-full border border-border flex items-center justify-center gap-2 rounded-lg py-1.5 px-2 h-[34px] disabled:opacity-50 disabled:cursor-not-allowed'
+                className='text-inherit hover:bg-transparent dark:hover:bg-transparent hover:text-inherit shrink w-full border border-border flex items-center justify-center gap-2 rounded-lg py-1.5 px-2 disabled:opacity-50 disabled:cursor-not-allowed'
                 data-track-category='CHANNELS_MOBILE_VIEW'
                 data-track-name='SEARCH_MOBILE'
                 data-track-metadata={JSON.stringify({ channelId: channel.id })}
@@ -321,7 +321,7 @@ const ConversationHeaderMobile = ({
         </div>
         <Button
           variant='outline'
-          size='iconLg'
+          size='icon-xl'
           aria-label='Ask AI'
           onClick={() => {
             xyneAIActor.send({

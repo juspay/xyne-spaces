@@ -274,14 +274,14 @@ const BreakdownToggle = ({
 }): ReactElement => (
   <Button
     variant='ghost'
-    size='sm'
+    size='xs'
     type='button'
     aria-expanded={open}
     aria-controls='cost-breakdown'
     onClick={onToggle}
     data-track-category={TRACK}
     data-track-name='kpi-breakdown'
-    className='text-xs -my-1 inline-flex items-center gap-1 h-6'
+    className='text-xs -my-1 inline-flex items-center gap-1'
   >
     Breakdown
     <ChevronDown
@@ -365,7 +365,7 @@ const CoverageBanners = ({
         isAdmin ? (
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={onSetPrices}
             data-track-category={TRACK}
             data-track-name='banner-set-prices'
@@ -457,7 +457,7 @@ const DailyChart = ({ cp, isAdmin }: { cp: ControlPanel; isAdmin: boolean }): Re
             </p>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => update({ metric: 'tokens' })}
               data-track-category={TRACK}
               data-track-name='chart-show-tokens'

@@ -20,7 +20,7 @@ interface DeleteButtonProps {
 const VARIANT_STYLES: Record<DeleteButtonVariant, string> = {
   default: 'shrink-0',
   overlay:
-    'size-[34px] text-foreground hover:bg-muted hover:text-destructive border-transparent bg-transparent shadow-none dark:border-transparent dark:bg-transparent dark:hover:bg-muted',
+    'text-foreground hover:bg-muted hover:text-destructive border-transparent bg-transparent shadow-none dark:border-transparent dark:bg-transparent dark:hover:bg-muted',
 } as const;
 
 const ICON_CLASSES: Record<DeleteButtonVariant, string> = {
@@ -75,7 +75,7 @@ export const DeleteButton = memo<DeleteButtonProps>(
       <>
         <Button
           variant={variant === 'overlay' ? 'outline' : showLabel ? 'destructive' : 'ghost'}
-          size={showLabel ? 'sm' : 'iconSm'}
+          size={showLabel ? 'default' : 'icon'}
           type='button'
           onClick={handleDelete}
           disabled={isDeleting}
@@ -122,6 +122,7 @@ export const DeleteButton = memo<DeleteButtonProps>(
                 </p>
               </div>
               <Button
+                size='lg'
                 type='button'
                 onClick={e => {
                   e.stopPropagation();
@@ -147,6 +148,7 @@ export const DeleteButton = memo<DeleteButtonProps>(
 
             <div className='flex gap-3 justify-end'>
               <Button
+                size='lg'
                 type='button'
                 onClick={e => {
                   e.stopPropagation();
@@ -160,6 +162,7 @@ export const DeleteButton = memo<DeleteButtonProps>(
                 Cancel
               </Button>
               <Button
+                size='lg'
                 type='button'
                 onClick={e => {
                   e.stopPropagation();

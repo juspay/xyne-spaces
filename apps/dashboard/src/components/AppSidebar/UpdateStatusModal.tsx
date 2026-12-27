@@ -276,9 +276,9 @@ export const UpdateStatusModal: React.FC<UpdateStatusModalProps> = ({
           <Button
             aria-label='Close status dialog'
             variant='ghost'
-            size='sm'
+            size='icon-sm'
             onClick={onClose}
-            className='size-7 p-0 text-muted-foreground hover:text-foreground rounded-lg border border-border hover:bg-muted'
+            className='p-0 text-muted-foreground hover:text-foreground rounded-lg border border-border hover:bg-muted'
             data-track-category='Update_User_Status_Modal'
             data-track-name='Close_Status_Modal'
           >
@@ -456,6 +456,7 @@ export const UpdateStatusModal: React.FC<UpdateStatusModalProps> = ({
 
               {isEditingMode && (
                 <Button
+                  size='lg'
                   variant='ghost'
                   onClick={handleClearStatus}
                   data-ph-capture-attribute-track-id='clear_user_status'
@@ -534,6 +535,7 @@ export const UpdateStatusModal: React.FC<UpdateStatusModalProps> = ({
             {/* Action Buttons */}
             <div className='flex gap-3 pt-2'>
               <Button
+                size='lg'
                 variant='ghost'
                 onClick={onClose}
                 className='text-foreground hover:bg-muted'
@@ -543,6 +545,7 @@ export const UpdateStatusModal: React.FC<UpdateStatusModalProps> = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 variant='default'
                 onClick={() => {
                   void handleSave();

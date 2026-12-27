@@ -118,11 +118,11 @@ export const MailboxActions = ({
       <Tooltip side='bottom' delayDuration={500} content={starred ? 'Unstar' : 'Star'}>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={() => void toggleStar()}
           aria-label={starred ? 'Unstar' : 'Star'}
-          className='size-[26px] shrink-0'
+          className='shrink-0'
           data-track-category='Support'
           data-track-name='ToggleMailboxStar'
         >
@@ -144,11 +144,10 @@ export const MailboxActions = ({
           <Tooltip side='bottom' delayDuration={500} content='Move to Inbox'>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={() => void setState(MailboxState.INBOX)}
               aria-label='Move to Inbox'
-              className='size-6'
               data-track-category='Support'
               data-track-name='MailboxToInbox'
             >
@@ -160,11 +159,10 @@ export const MailboxActions = ({
           <Tooltip side='bottom' delayDuration={500} content='Report spam'>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={() => void setState(MailboxState.SPAM)}
               aria-label='Report spam'
-              className='size-6'
               data-track-category='Support'
               data-track-name='MailboxSpam'
             >

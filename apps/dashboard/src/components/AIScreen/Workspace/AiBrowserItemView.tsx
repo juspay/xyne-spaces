@@ -167,9 +167,9 @@ function AiBrowserItem({ item, shown = true }: AiBrowserItemViewProps): ReactEle
         <Button
           type='button'
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           onClick={event => openLink(url, event, { force: 'external' })}
-          className={isLink ? 'size-6' : 'ml-auto size-6'}
+          className={isLink ? undefined : 'ml-auto'}
           title='Open in browser'
           data-track-category='AskAI'
           data-track-name='workspace-page-open-external'

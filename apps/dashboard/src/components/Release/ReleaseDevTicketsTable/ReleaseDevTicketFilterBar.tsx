@@ -34,7 +34,7 @@ const Facet = ({
       listAriaLabel={label}
       emptyMessage='No values'
       trigger={
-        <Button variant='outline' type='button'>
+        <Button size='lg' variant='outline' type='button'>
           {label}
           {selected.length > 0 && (
             <span className='rounded bg-primary px-1.5 text-xs text-primary-foreground'>
@@ -125,6 +125,7 @@ export const ReleaseDevTicketFilterBar = ({
       )}
       {filtersActive && (
         <Button
+          size='lg'
           variant='ghost'
           type='button'
           onClick={onClear}

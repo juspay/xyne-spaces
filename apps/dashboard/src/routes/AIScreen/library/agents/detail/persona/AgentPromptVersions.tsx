@@ -262,7 +262,7 @@ export function AgentPromptVersions({
                           onClick={() => setExpandedId(isExpanded ? null : entry.id)}
                           data-track-category='Claw Agents'
                           data-track-name='Agent detail v2: view prompt version'
-                          className='flex shrink-0 items-center h-7'
+                          className='flex shrink-0 items-center'
                         >
                           {isExpanded ? 'Hide' : 'View'}
                         </Button>
@@ -275,7 +275,7 @@ export function AgentPromptVersions({
                             disabled={activate.isPending}
                             data-track-category='Claw Agents'
                             data-track-name='Agent detail v2: restore prompt version'
-                            className='flex shrink-0 items-center gap-1.5 h-7'
+                            className='flex shrink-0 items-center gap-1.5'
                           >
                             {restoring === entry.version && (
                               <Loader2 className='size-3.5 animate-spin' aria-hidden />

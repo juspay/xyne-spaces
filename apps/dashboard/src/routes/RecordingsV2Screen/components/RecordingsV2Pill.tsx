@@ -162,10 +162,11 @@ export const RecordingsV2LivePill = ({
       </span>
 
       <Button
+        size='lg'
         type='button'
         variant='secondary'
         onClick={onOpenWindow}
-        className='h-9 shrink-0 rounded-xl bg-foreground px-3 text-sm text-background hover:bg-foreground/90 hover:text-background'
+        className='shrink-0 rounded-xl bg-foreground px-3 text-sm text-background hover:bg-foreground/90 hover:text-background'
         data-track-category='RecordingsV2'
         data-track-name='open_live_recording_window'
       >
@@ -412,9 +413,9 @@ const RecordingsV2Pill = ({
                 <Button
                   type='button'
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   className={cn(
-                    'shrink-0 rounded-xl size-8 bg-muted text-muted-foreground opacity-0 transition-opacity duration-150 hover:bg-border hover:text-foreground data-[state=open]:bg-border group-hover:opacity-100 group-has-focus-visible:opacity-100',
+                    'shrink-0 rounded-xl bg-muted text-muted-foreground opacity-0 transition-opacity duration-150 hover:bg-border hover:text-foreground data-[state=open]:bg-border group-hover:opacity-100 group-has-focus-visible:opacity-100',
                     menuOpen && 'opacity-100',
                   )}
                   onClick={event => event.stopPropagation()}

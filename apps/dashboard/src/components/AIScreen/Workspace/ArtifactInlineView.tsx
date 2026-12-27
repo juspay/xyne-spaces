@@ -30,14 +30,14 @@ export function artifactInlineActions(artifact: ConversationArtifact): ReactElem
     return (
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         onClick={() => {
           void downloadFile(attachmentDownloadUrl(artifact.openRef.refId), artifact.title);
         }}
         aria-label='Download'
         title='Download'
-        className='grid place-items-center size-7'
+        className='grid place-items-center'
         data-track-category='AskAI'
         data-track-name='workspace-artifact-download'
       >
@@ -64,12 +64,12 @@ export function artifactInlineActions(artifact: ConversationArtifact): ReactElem
     return (
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         onClick={event => openLink(url, event, { force: 'external' })}
         aria-label='Open in a new tab'
         title='Open in a new tab'
-        className='grid place-items-center size-7'
+        className='grid place-items-center'
         data-track-category='AskAI'
         data-track-name='workspace-artifact-open-tab'
       >

@@ -104,7 +104,7 @@ export const RenameHandleDialog = ({
           <Button
             type='button'
             variant='outline'
-            size='sm'
+            size='default'
             onClick={() => onOpenChange(false)}
             data-track-category='Claw Agents'
             data-track-name='CANCEL_RENAME_HANDLE'
@@ -112,7 +112,7 @@ export const RenameHandleDialog = ({
           >
             Cancel
           </Button>
-          <Button type='submit' size='sm' loading={submitting} disabled={!canSubmit}>
+          <Button type='submit' size='default' loading={submitting} disabled={!canSubmit}>
             Rename
           </Button>
         </div>

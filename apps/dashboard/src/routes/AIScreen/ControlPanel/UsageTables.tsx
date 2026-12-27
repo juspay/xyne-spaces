@@ -190,7 +190,7 @@ const SearchBox = ({
 export const ExportButton = ({ onExport }: { onExport: () => Promise<void> }): ReactElement => (
   <Button
     variant='outline'
-    size='sm'
+    size='default'
     trackAction={async () => {
       try {
         await onExport();
@@ -267,14 +267,14 @@ const AppliedFilters = ({
           <span className='max-w-[14rem] truncate font-medium'>{label}</span>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             aria-label={`Remove ${FILTER_NOUN[k].toLowerCase()} filter ${label}`}
             title='Remove'
             onClick={() => update({ [k]: view[k].filter(x => x !== v) }, { push: true })}
             data-track-category={TRACK}
             data-track-name={`filter-chip-remove-${k}`}
-            className='inline-flex shrink-0 items-center justify-center rounded-full size-6'
+            className='inline-flex shrink-0 items-center justify-center rounded-full'
           >
             <MultipleCrossCancelDefault className='size-3' aria-hidden />
           </Button>
@@ -288,7 +288,7 @@ const AppliedFilters = ({
           onClick={() => update(Object.fromEntries(FILTER_KEYS.map(k => [k, []])), { push: true })}
           data-track-category={TRACK}
           data-track-name='filter-clear-all'
-          className='text-xs h-7'
+          className='text-xs'
         >
           Clear all
         </Button>

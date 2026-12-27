@@ -530,7 +530,7 @@ const RecapPanel = (): ReactElement => {
                     />
                     <Button
                       variant='secondary'
-                      size='sm'
+                      size='xs'
                       onClick={() =>
                         handleCitationClick(
                           card.channelId,
@@ -539,7 +539,7 @@ const RecapPanel = (): ReactElement => {
                           displayDrilldown,
                         )
                       }
-                      className='text-[10px] ml-1 inline-flex justify-center items-center h-5'
+                      className='text-[10px] ml-1 inline-flex justify-center items-center'
                       title={`View source for point ${idx + 1}`}
                       data-track-category='RECAP_PANEL'
                       data-track-name='CLICK_CITATION'
@@ -581,7 +581,6 @@ const RecapPanel = (): ReactElement => {
                   variant='outline'
                   size='sm'
                   onClick={() => void handleToggleRead(card.channelId, isRead)}
-                  className='h-7'
                   data-track-category='RECAP_PANEL'
                   data-track-name={isRead ? 'MARK_AS_UNREAD' : 'MARK_AS_READ'}
                   data-ph-capture-attribute-track-id={
@@ -726,6 +725,7 @@ const RecapPanel = (): ReactElement => {
             highlighting key discussions, decisions, and important information.
           </p>
           <Button
+            size='xl'
             className='duration-200'
             variant='default'
             onClick={handleOpenSettings}
@@ -759,9 +759,8 @@ const RecapPanel = (): ReactElement => {
                 {selectedDate && (
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-sm'
                     onClick={handleBackToCurrent}
-                    className='size-7'
                     title='Back to today'
                     aria-label='Back to today'
                     data-track-category='RECAP_PANEL'
@@ -816,9 +815,9 @@ const RecapPanel = (): ReactElement => {
 
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-sm'
                     onClick={handleOpenSettings}
-                    className='duration-200 size-7'
+                    className='duration-200'
                     aria-label='Settings'
                     title='Manage channels'
                     data-track-category='RECAP_PANEL'

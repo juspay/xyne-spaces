@@ -607,7 +607,7 @@ export const FormBuilder = ({
             onClick={handleAddField}
             disabled={inputsDisabled}
             variant='ghost'
-            size='sm'
+            size='default'
             className='font-medium w-fit'
             data-track-category={trackingCategory}
             data-track-name='add_question'
@@ -648,6 +648,7 @@ export const FormBuilder = ({
           <div className='flex gap-2'>
             {onCancel && (
               <Button
+                size='lg'
                 type='button'
                 variant='outline'
                 onClick={onCancel}
@@ -660,6 +661,7 @@ export const FormBuilder = ({
               </Button>
             )}
             <Button
+              size='lg'
               variant='default'
               type='button'
               trackId={mode === 'edit' ? 'update_form' : 'save_form'}

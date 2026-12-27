@@ -87,12 +87,12 @@ const ClawSkillCreateV2 = (props: {
         {hub && (
           <Button
             variant='ghost'
-            size='inline'
+            size='sm'
             type='button'
             onClick={hub.onClose}
             data-track-category='Claw Agents'
             data-track-name='Create skill v2: back'
-            className='-mb-2 flex shrink-0 items-center self-start h-7 pr-2 gap-0 text-muted-foreground hover:text-foreground'
+            className='-mb-2 flex shrink-0 items-center self-start pl-0 pr-2 gap-0 text-muted-foreground hover:text-foreground'
           >
             <span className='flex h-7 w-[22px] shrink-0 items-center justify-center'>
               <ChevronBigLeft className='size-4' aria-hidden />
@@ -208,6 +208,7 @@ const ClawSkillCreateV2 = (props: {
 
         <div className='flex w-full items-center justify-end gap-3'>
           <Button
+            size='lg'
             variant={hub ? 'outline' : 'ghost'}
             onClick={() => (hub ? hub.onClose() : void navigate(libraryPath))}
             className={hub ? undefined : 'h-auto rounded-xl px-3 py-2.5 text-[15px]'}
@@ -217,6 +218,7 @@ const ClawSkillCreateV2 = (props: {
             Cancel
           </Button>
           <Button
+            size='lg'
             onClick={handleCreate}
             loading={create.isPending}
             className={

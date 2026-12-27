@@ -507,12 +507,12 @@ function WorkspacePaneInner({
           <>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={goBack}
               aria-label='Back'
               title='Back'
-              className='grid shrink-0 place-items-center size-7'
+              className='grid shrink-0 place-items-center'
               data-track-category='AskAI'
               data-track-name='workspace-artifact-back'
             >
@@ -556,12 +556,12 @@ function WorkspacePaneInner({
         {
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={onToggleMaximize}
             aria-label={maximized ? 'Restore workspace width' : 'Maximise workspace'}
             title={maximized ? 'Restore workspace width' : 'Maximise workspace'}
-            className='grid shrink-0 place-items-center size-7'
+            className='grid shrink-0 place-items-center'
             data-track-category='AskAI'
             data-track-name='workspace-maximize'
           >
@@ -575,12 +575,12 @@ function WorkspacePaneInner({
         {onCollapse && !maximized && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={onCollapse}
             aria-label='Collapse workspace'
             title='Collapse workspace'
-            className='grid shrink-0 place-items-center size-7'
+            className='grid shrink-0 place-items-center'
             data-track-category='AskAI'
             data-track-name='workspace-collapse'
           >

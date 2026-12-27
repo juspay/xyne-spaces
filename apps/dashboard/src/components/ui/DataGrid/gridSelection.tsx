@@ -110,9 +110,9 @@ export function createGridSelectionRenderers<T>(
         {isSelected ? (
           <Button
             variant='default'
-            size='iconSm'
+            size='icon-xs'
             aria-label='Deselect row'
-            className='flex items-center justify-center size-4'
+            className='flex items-center justify-center'
             onClick={e => {
               e.stopPropagation();
               params.node.setSelected(false);

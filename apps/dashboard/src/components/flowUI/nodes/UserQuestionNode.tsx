@@ -350,7 +350,7 @@ export const UserQuestionNode: React.FC<UserQuestionNodeProps> = ({ node }) => {
           data-track-name='SKIP_QUESTION'
           onClick={skip}
           disabled={disabled}
-          className='font-semibold flex items-center h-7'
+          className='font-semibold flex items-center'
         >
           <span className='px-1'>Skip</span>
         </Button>
@@ -364,7 +364,7 @@ export const UserQuestionNode: React.FC<UserQuestionNodeProps> = ({ node }) => {
               data-track-name='PREVIOUS_QUESTION'
               onClick={() => setActiveIndex(activeIndex - 1)}
               disabled={disabled}
-              className='font-semibold flex items-center h-7'
+              className='font-semibold flex items-center'
             >
               <span className='px-1'>Back</span>
             </Button>
@@ -377,7 +377,7 @@ export const UserQuestionNode: React.FC<UserQuestionNodeProps> = ({ node }) => {
             data-track-name={isLast ? 'SUBMIT_ANSWERS' : 'NEXT_QUESTION'}
             onClick={advance}
             disabled={disabled}
-            className='font-semibold flex items-center h-7'
+            className='font-semibold flex items-center'
             data-ph-capture-attribute-track-id='user_question_submit'
           >
             <span className='px-1'>{isLast ? 'Submit' : 'Next'}</span>

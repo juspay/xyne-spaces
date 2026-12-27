@@ -225,6 +225,7 @@ export const ScheduleMessageDialog = ({
           </div>
           <div className='flex justify-end gap-2 px-6 py-5'>
             <Button
+              size='lg'
               variant='outline'
               type='button'
               onClick={() => handleOpenChange(false)}
@@ -234,6 +235,7 @@ export const ScheduleMessageDialog = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='default'
               type='button'
               onClick={() => {
@@ -257,10 +259,10 @@ export const ScheduleMessageDialog = ({
             </h2>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={() => handleOpenChange(false)}
-              className='shrink-0 size-6'
+              className='shrink-0'
               aria-label='Close'
               data-track-category={trackCategory}
               data-track-name='close-schedule-confirm'
@@ -277,6 +279,7 @@ export const ScheduleMessageDialog = ({
           </p>
           <div className='flex justify-end gap-2 px-5 py-4 bg-muted/20'>
             <Button
+              size='lg'
               variant='outline'
               type='button'
               onClick={() => handleOpenChange(false)}
@@ -286,6 +289,7 @@ export const ScheduleMessageDialog = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='default'
               type='button'
               onClick={() => {

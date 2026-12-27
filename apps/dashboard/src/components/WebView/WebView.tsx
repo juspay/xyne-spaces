@@ -69,6 +69,7 @@ const WebView = (): ReactElement => {
 
               {/* Close button */}
               <Button
+                size='lg'
                 variant='destructive'
                 onClick={e => {
                   e.stopPropagation();

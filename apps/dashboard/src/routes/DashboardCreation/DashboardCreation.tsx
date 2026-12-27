@@ -93,6 +93,7 @@ export const DashboardCreation: React.FC = () => {
               />
             </div>
             <Button
+              size='lg'
               onClick={() => void handleCreateDashboard()}
               disabled={!formData.name.trim()}
               className='w-full'
@@ -148,10 +149,9 @@ export const DashboardCreation: React.FC = () => {
                     </button>
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon-xs'
                       aria-label={`Delete ${dashboard.name}`}
                       onClick={() => void handleDeleteDashboard(dashboard.id)}
-                      className='size-6'
                       data-track-category='Dashboards'
                       data-track-name='DeleteDashboard'
                       data-track-metadata={JSON.stringify({ dashboardId: dashboard.id })}

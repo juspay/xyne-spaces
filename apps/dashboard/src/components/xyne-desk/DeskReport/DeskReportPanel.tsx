@@ -226,6 +226,7 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
             <div className='flex shrink-0 items-center gap-2 pr-12'>
               {report?.status === 'completed' && report.url && (
                 <Button
+                  size='lg'
                   variant='outline'
                   type='button'
                   onClick={() => void handleDownload()}
@@ -245,7 +246,7 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
               )}
               {canGenerate && (
                 <Button
-                  size='sm'
+                  size='default'
                   variant='default'
                   type='button'
                   onClick={() => void handleGenerateNow()}

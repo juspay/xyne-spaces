@@ -91,7 +91,7 @@ function ItemChip({
       trigger={
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           type='button'
           data-track-category='Claw Agents'
           data-track-name={`${trackName} (open item)`}
@@ -141,7 +141,7 @@ function ItemChip({
         <div className='flex items-center justify-end gap-2 border-t border-border px-3 py-2.5'>
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={() => run(onRemove)}
             data-track-category='Claw Agents'
             data-track-name={`${trackName} (remove item)`}
@@ -151,7 +151,7 @@ function ItemChip({
           {edit && (
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => run(edit.onClick)}
               data-track-category='Claw Agents'
               data-track-name={`${trackName} (edit item)`}
@@ -230,7 +230,7 @@ export function CapabilitySection({
       ))}
       {items.length === 0 ? (
         <Button
-          size='sm'
+          size='default'
           variant='ghost'
           type='button'
           onClick={onAdd}
@@ -243,7 +243,7 @@ export function CapabilitySection({
       ) : (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={onAdd}
           aria-label={addLabel}

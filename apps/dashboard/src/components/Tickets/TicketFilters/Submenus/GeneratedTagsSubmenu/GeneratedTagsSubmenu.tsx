@@ -151,10 +151,10 @@ export const GeneratedTagsSubmenu = ({
         <div className='flex items-center gap-2 px-3 py-2.5 border-b bg-background'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={handleBack}
-            className='flex items-center justify-center size-6'
+            className='flex items-center justify-center'
             aria-label='Back to categories'
             data-track-category='Tickets'
             data-track-name='BackToGeneratedTagCategories'

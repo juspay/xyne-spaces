@@ -42,7 +42,7 @@ export function VersionHistory({
       <div className='flex items-center gap-3 border-b border-border px-6 py-4'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={onBack}
           aria-label='Back'
@@ -56,7 +56,7 @@ export function VersionHistory({
         {versions.length > 1 && (
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={handleCompareClick}
             data-track-category='automation-versions'
             data-track-name='version-history-compare'

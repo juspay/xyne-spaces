@@ -750,7 +750,7 @@ export function FullCallView({
           {!hideMinimize && (
             <Button
               variant='ghost'
-              size='lg'
+              size='xl'
               type='button'
               onClick={onMinimize}
               className='flex items-center gap-2 rounded-full bg-[#333537] text-[#e3e3e3] hover:bg-[#404245] hover:text-[#e3e3e3] focus-visible:border-transparent focus-visible:ring-[#a8c7fa] focus-visible:ring-offset-2 focus-visible:ring-offset-[#131314] dark:hover:bg-[#404245]'

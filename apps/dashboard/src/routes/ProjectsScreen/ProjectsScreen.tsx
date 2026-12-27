@@ -86,12 +86,12 @@ const ProjectsScreen = (): ReactElement => {
         <Tooltip content='Show ticket views' side='bottom' delayDuration={300}>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={toggleSidebar}
             aria-label='Expand sidebar'
             aria-controls='projects-sidebar-region'
-            className='size-[30px] -ml-1 flex shrink-0 items-center justify-center'
+            className='-ml-1 flex shrink-0 items-center justify-center'
             data-track-category='Projects'
             data-track-name='ToggleProjectsSidebar'
           >

@@ -208,7 +208,7 @@ export const IntentCallSuggestionCard: React.FC<IntentCallSuggestionCardProps> =
     <div className='mt-3 flex flex-col items-start gap-3' data-testid='intent-call-suggestion'>
       <Button
         variant='outline'
-        size='sm'
+        size='default'
         type='button'
         onClick={toggleExpanded}
         aria-expanded={expanded}
@@ -229,8 +229,8 @@ export const IntentCallSuggestionCard: React.FC<IntentCallSuggestionCardProps> =
             </span>
             <Button
               variant='ghost'
-              size='icon'
-              className='-mr-2 size-7 text-muted-foreground hover:text-foreground'
+              size='icon-sm'
+              className='-mr-2 text-muted-foreground hover:text-foreground'
               onClick={onDismiss}
               aria-label='Dismiss suggestion'
             >
@@ -256,8 +256,9 @@ export const IntentCallSuggestionCard: React.FC<IntentCallSuggestionCardProps> =
 
           <div className='mt-4 flex justify-end gap-3'>
             <Button
+              size='xl'
               variant='outline'
-              className='h-10 gap-2 rounded-lg px-4 text-sm font-medium'
+              className='gap-2 rounded-lg px-4 text-sm font-medium'
               onClick={onSchedule}
             >
               <CalendarDefault size={18} />
@@ -276,8 +277,9 @@ export const IntentCallSuggestionCard: React.FC<IntentCallSuggestionCardProps> =
             >
               <span>
                 <Button
+                  size='xl'
                   className={cn(
-                    'h-10 gap-2 rounded-lg px-4 text-sm font-medium',
+                    'gap-2 rounded-lg px-4 text-sm font-medium',
                     startDisabled && 'pointer-events-none',
                   )}
                   disabled={startDisabled}

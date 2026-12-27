@@ -483,12 +483,12 @@ export const AttachmentPreview: React.FC<AttachmentPreviewProps> = ({
           <div className='relative max-w-4xl w-full mx-4'>
             <Button
               variant='outline'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={() => setVideoLightboxUrl(null)}
               data-track-category='MESSAGE_ATTACHMENT'
               data-track-name='CLOSE_VIDEO_LIGHTBOX'
-              className='absolute -top-3 -right-3 z-10 flex items-center justify-center rounded-full bg-black/70 hover:bg-black text-white border border-white/20 size-7'
+              className='absolute -top-3 -right-3 z-10 flex items-center justify-center rounded-full bg-black/70 hover:bg-black text-white border border-white/20'
               aria-label='Close video'
             >
               <X className='size-4' />
@@ -548,7 +548,7 @@ export const AttachmentPreview: React.FC<AttachmentPreviewProps> = ({
         {!isUploading && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={e => {
               e.stopPropagation();
@@ -556,7 +556,7 @@ export const AttachmentPreview: React.FC<AttachmentPreviewProps> = ({
             }}
             data-track-category='MESSAGE_ATTACHMENT'
             data-track-name='REMOVE_ATTACHMENT'
-            className={`absolute -top-2 -right-2 size-6 rounded-full z-10 ${
+            className={`absolute -top-2 -right-2 rounded-full z-10 ${
               isMobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
             }`}
             title='Remove attachment'

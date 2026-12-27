@@ -45,10 +45,10 @@ const HiddenColumnRow: React.FC<{
       <DropdownMenuTrigger asChild>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           aria-label={`${stage.name} hidden column options`}
-          className='flex shrink-0 items-center justify-center size-7'
+          className='flex shrink-0 items-center justify-center'
           data-track-category='Tickets'
           data-track-name='OpenHiddenKanbanColumnMenu'
           data-track-metadata={JSON.stringify({ stageId: stage.id, stageName: stage.name })}

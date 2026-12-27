@@ -487,6 +487,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
 
               <div className='flex flex-wrap justify-end gap-3'>
                 <Button
+                  size='lg'
                   variant='outline'
                   onClick={() => void handlePreview()}
                   data-track-category='whatsapp-migration'
@@ -496,6 +497,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
                   {isPreviewLoading ? 'Previewing…' : 'Preview Import'}
                 </Button>
                 <Button
+                  size='lg'
                   onClick={() => void handleExecute()}
                   data-track-category='whatsapp-migration'
                   data-track-name='EXECUTE_MIGRATION'
@@ -618,6 +620,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
                 </p>
                 <div className='flex flex-wrap justify-end gap-3'>
                   <Button
+                    size='lg'
                     variant='outline'
                     onClick={() => void handlePurgePreview()}
                     data-track-category='whatsapp-migration'
@@ -627,6 +630,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
                     {isPurgeLoading ? 'Checking…' : 'Preview Delete'}
                   </Button>
                   <Button
+                    size='lg'
                     variant='destructive'
                     onClick={() => void handlePurgeExecute()}
                     data-track-category='whatsapp-migration'

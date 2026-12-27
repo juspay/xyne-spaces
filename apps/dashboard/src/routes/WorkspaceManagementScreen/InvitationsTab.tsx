@@ -226,11 +226,7 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
           <div className='flex gap-3 flex-wrap pt-1'>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button
-                  variant='outline'
-                  size='default'
-                  className='gap-2 min-w-[100px] justify-between'
-                >
+                <Button variant='outline' size='lg' className='gap-2 min-w-[100px] justify-between'>
                   <span className='capitalize'>{role.toLowerCase()}</span>
                   <ChevronDown className='w-4 h-4' />
                 </Button>
@@ -271,6 +267,7 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
               </DropdownMenuContent>
             </DropdownMenu>
             <Button
+              size='lg'
               onClick={openConfirmDialog}
               data-track-category='workspace-management'
               data-track-name='OPEN_INVITE_CONFIRM'
@@ -388,6 +385,7 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
 
           <div className='flex gap-3 justify-end pt-2'>
             <Button
+              size='lg'
               variant='outline'
               onClick={() => setShowConfirmDialog(false)}
               data-track-category='workspace-management'
@@ -397,6 +395,7 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
               Cancel
             </Button>
             <Button
+              size='lg'
               onClick={() => void handleSendInvitation()}
               data-track-category='workspace-management'
               data-track-name='SEND_INVITATION'
@@ -456,7 +455,7 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
                 ) : isInvitationRevocable(invitation) ? (
                   <Button
                     variant='destructive'
-                    size='sm'
+                    size='default'
                     onClick={() => handleRevokeInvitation(invitation.id)}
                     data-track-category='workspace-management'
                     data-track-name='REVOKE_INVITATION'

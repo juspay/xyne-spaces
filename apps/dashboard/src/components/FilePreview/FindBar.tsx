@@ -135,14 +135,14 @@ export function useFindBar(finder: FindProvider | null): {
         ).map(action => (
           <Button
             variant='ghost'
-            size='sm'
+            size='icon-sm'
             key={action.track}
             type='button'
             title={action.title}
             aria-label={action.title}
             disabled={found.count === 0}
             onClick={() => step(action.by)}
-            className='flex items-center justify-center h-7 size-7'
+            className='flex items-center justify-center'
             data-track-category='FilePreview'
             data-track-name={action.track}
           >
@@ -151,12 +151,12 @@ export function useFindBar(finder: FindProvider | null): {
         ))}
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           title='Close (Esc)'
           aria-label='Close find'
           onClick={close}
-          className='flex items-center justify-center size-7'
+          className='flex items-center justify-center'
           data-track-category='FilePreview'
           data-track-name='PreviewFindClosed'
         >

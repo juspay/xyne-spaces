@@ -114,11 +114,10 @@ export const RangeCalendar: React.FC<RangeCalendarProps> = ({
           <div className='flex items-center gap-1'>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               aria-label='Previous month'
               onClick={() => setDisplayDate(new Date(year, month - 1, 1))}
-              className='size-6'
               data-track-category='Support'
               data-track-name='RefetchCalendarPrev'
             >
@@ -126,11 +125,10 @@ export const RangeCalendar: React.FC<RangeCalendarProps> = ({
             </Button>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               aria-label='Next month'
               onClick={() => setDisplayDate(new Date(year, month + 1, 1))}
-              className='size-6'
               data-track-category='Support'
               data-track-name='RefetchCalendarNext'
             >
@@ -239,11 +237,10 @@ export const RangeCalendar: React.FC<RangeCalendarProps> = ({
         <div className='flex items-center gap-1'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             aria-label='Previous year'
             onClick={() => setDisplayDate(new Date(year - 1, month, 1))}
-            className='size-6'
             data-track-category='Support'
             data-track-name='RefetchCalendarPrevYear'
           >
@@ -251,11 +248,10 @@ export const RangeCalendar: React.FC<RangeCalendarProps> = ({
           </Button>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             aria-label='Next year'
             onClick={() => setDisplayDate(new Date(year + 1, month, 1))}
-            className='size-6'
             data-track-category='Support'
             data-track-name='RefetchCalendarNextYear'
           >
@@ -303,13 +299,12 @@ export const RangeCalendar: React.FC<RangeCalendarProps> = ({
           <div className='flex items-center gap-1'>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               aria-label='Previous 12 years'
               onClick={() =>
                 setDisplayDate(new Date(baseStart - 12 + (year - baseStart), month, 1))
               }
-              className='size-6'
               data-track-category='Support'
               data-track-name='RefetchCalendarPrevDecade'
             >
@@ -317,13 +312,12 @@ export const RangeCalendar: React.FC<RangeCalendarProps> = ({
             </Button>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               aria-label='Next 12 years'
               onClick={() =>
                 setDisplayDate(new Date(baseStart + 12 + (year - baseStart), month, 1))
               }
-              className='size-6'
               data-track-category='Support'
               data-track-name='RefetchCalendarNextDecade'
             >

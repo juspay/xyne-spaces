@@ -74,13 +74,12 @@ export const FlowDecisionConfigPanel: React.FC<FlowDecisionConfigPanelProps> = (
         </span>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           aria-label='Close decision settings'
           onClick={onClose}
           data-track-category='flow_plan_editor'
           data-track-name='close_decision_config'
-          className='size-7'
         >
           <X className='size-[13px]' size={13} />
         </Button>
@@ -217,7 +216,7 @@ export const FlowDecisionConfigPanel: React.FC<FlowDecisionConfigPanelProps> = (
                         <Button
                           className='text-[10px]'
                           variant='outline'
-                          size='sm'
+                          size='default'
                           type='button'
                           onClick={() => onCreateTarget(route.key, 'confirmation')}
                           data-track-category='flow_plan_editor'
@@ -228,7 +227,7 @@ export const FlowDecisionConfigPanel: React.FC<FlowDecisionConfigPanelProps> = (
                         <Button
                           className='text-[10px]'
                           variant='outline'
-                          size='sm'
+                          size='default'
                           type='button'
                           onClick={() => onCreateTarget(route.key, 'form')}
                           data-track-category='flow_plan_editor'
@@ -240,7 +239,7 @@ export const FlowDecisionConfigPanel: React.FC<FlowDecisionConfigPanelProps> = (
                           <Button
                             className='text-[10px]'
                             variant='outline'
-                            size='sm'
+                            size='default'
                             type='button'
                             onClick={() => onCreateTarget(route.key, 'group')}
                             data-track-category='flow_plan_editor'
@@ -259,7 +258,7 @@ export const FlowDecisionConfigPanel: React.FC<FlowDecisionConfigPanelProps> = (
         )}
       </div>
       <div className='sticky bottom-0 mt-auto border-t border-border bg-background px-4 py-3'>
-        <Button variant='default' size='sm' className='w-full' onClick={onClose}>
+        <Button variant='default' size='default' className='w-full' onClick={onClose}>
           Done
         </Button>
       </div>

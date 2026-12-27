@@ -179,10 +179,10 @@ export const AddThreadToCanvasDialog = ({
                   <span className='text-xs text-foreground truncate'>{label}</span>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-xs'
                     type='button'
                     onClick={() => removeLabel(label)}
-                    className='rounded-full shrink-0 size-5'
+                    className='rounded-full shrink-0'
                     aria-label={`Remove label ${label}`}
                     data-track-category='Support'
                     data-track-name='AddThreadToCanvasRemoveLabel'
@@ -242,6 +242,7 @@ export const AddThreadToCanvasDialog = ({
 
         <div className='flex justify-end gap-3'>
           <Button
+            size='lg'
             variant='outline'
             onClick={() => onOpenChange(false)}
             data-track-category='Support'
@@ -250,6 +251,7 @@ export const AddThreadToCanvasDialog = ({
             Cancel
           </Button>
           <Button
+            size='lg'
             variant='default'
             onClick={() => void handleSubmit()}
             disabled={isSubmitting}

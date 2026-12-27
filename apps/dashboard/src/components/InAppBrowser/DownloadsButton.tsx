@@ -37,12 +37,12 @@ function RowButton(props: {
   return (
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon-xs'
       type='button'
       title={props.label}
       aria-label={props.label}
       onClick={props.onClick}
-      className='flex shrink-0 items-center justify-center size-6'
+      className='flex shrink-0 items-center justify-center'
       data-track-category='BROWSER'
       data-track-name={props.trackName}
     >
@@ -122,6 +122,7 @@ export function DownloadsButton(props: {
         <p className='text-[12.5px] font-medium text-foreground'>Downloads</p>
         {downloads.some(download => download.state !== 'progressing') && (
           <Button
+            size='lg'
             className='text-[11.5px]'
             variant='ghost'
             type='button'

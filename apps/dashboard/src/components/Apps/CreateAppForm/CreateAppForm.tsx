@@ -119,6 +119,7 @@ export const CreateAppForm = ({ onSuccess, onCancel }: CreateAppFormProps): Reac
 
       <div className='flex gap-2 justify-end p-6 border-t border-border bg-background'>
         <Button
+          size='lg'
           variant='outline'
           onClick={onCancel}
           data-track-category='Apps'
@@ -129,6 +130,7 @@ export const CreateAppForm = ({ onSuccess, onCancel }: CreateAppFormProps): Reac
           Cancel
         </Button>
         <Button
+          size='lg'
           type='submit'
           disabled={createAppMutation.isPending}
           data-track-category='Apps'

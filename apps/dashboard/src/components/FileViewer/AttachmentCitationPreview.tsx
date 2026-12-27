@@ -341,9 +341,8 @@ const AttachmentCitationPreviewInner: React.FC = () => {
             <div className='flex items-center gap-2 shrink-0'>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 onClick={handleDownload}
-                className='size-7'
                 title='Download'
                 aria-label='Download'
                 data-track-category='CitationPreview'
@@ -352,13 +351,7 @@ const AttachmentCitationPreviewInner: React.FC = () => {
                 <Download className='size-4 h-4 w-4' />
               </Button>
               <Dialog.Close asChild>
-                <Button
-                  variant='ghost'
-                  size='iconSm'
-                  className='size-7'
-                  title='Close'
-                  aria-label='Close'
-                >
+                <Button variant='ghost' size='icon-sm' title='Close' aria-label='Close'>
                   <X className='size-4 h-4 w-4' />
                 </Button>
               </Dialog.Close>

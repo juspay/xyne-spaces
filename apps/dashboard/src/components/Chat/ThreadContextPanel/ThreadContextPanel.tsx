@@ -32,7 +32,7 @@ const ContextItemRow = ({
     <span className='flex-1 min-w-0 text-xs text-foreground truncate'>{item.title}</span>
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon'
       onClick={() => onRemove(item.id)}
       className='shrink-0 opacity-0 group-hover:opacity-100 transition-opacity'
       aria-label={`Remove ${item.title}`}
@@ -94,7 +94,7 @@ const ThreadContextPanel = ({
       <div className='px-3 pb-3 pt-2 border-t border-border'>
         <Button
           variant='default'
-          size='sm'
+          size='default'
           className='w-full text-xs'
           disabled={items.length === 0}
           onClick={onConfirm}

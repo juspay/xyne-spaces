@@ -43,13 +43,13 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
       <div className='flex items-center gap-2'>
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon-sm'
           aria-label='Previous page'
           onClick={() => onPageChange(currentPage - 1)}
           data-track-category='TABLE'
           data-track-name='PREV_PAGE'
           disabled={currentPage <= 1}
-          className='rounded-full size-7'
+          className='rounded-full'
         >
           <ChevronLeft className='size-3.5' size={14} />
         </Button>
@@ -58,13 +58,13 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
         </span>
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon-sm'
           aria-label='Next page'
           onClick={() => onPageChange(currentPage + 1)}
           data-track-category='TABLE'
           data-track-name='NEXT_PAGE'
           disabled={currentPage >= totalPages}
-          className='rounded-full size-7'
+          className='rounded-full'
         >
           <ChevronRight className='size-3.5' size={14} />
         </Button>

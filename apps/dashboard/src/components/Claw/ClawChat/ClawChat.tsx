@@ -80,20 +80,20 @@ function ClawChat({ onRequestClose }: ClawChatProps = {}): ReactElement {
           <div className='flex shrink-0 items-center gap-1'>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={newChat}
               aria-label='New chat'
               title='New chat'
               data-track-category='CLAW_CHAT'
               data-track-name='NEW_CHAT'
-              className='flex shrink-0 items-center justify-center rounded-full size-7'
+              className='flex shrink-0 items-center justify-center rounded-full'
             >
               <SquarePen className='size-4' />
             </Button>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={() => {
                 setShowSettings(false);
@@ -103,13 +103,13 @@ function ClawChat({ onRequestClose }: ClawChatProps = {}): ReactElement {
               title='Conversation history'
               data-track-category='CLAW_CHAT'
               data-track-name='TOGGLE_HISTORY'
-              className='flex shrink-0 items-center justify-center rounded-full size-7'
+              className='flex shrink-0 items-center justify-center rounded-full'
             >
               <History className='size-4' />
             </Button>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={() => {
                 setShowHistory(false);
@@ -119,7 +119,7 @@ function ClawChat({ onRequestClose }: ClawChatProps = {}): ReactElement {
               title='Settings'
               data-track-category='CLAW_CHAT'
               data-track-name='TOGGLE_SETTINGS'
-              className='flex shrink-0 items-center justify-center rounded-full size-7'
+              className='flex shrink-0 items-center justify-center rounded-full'
             >
               <Settings className='size-4' />
             </Button>

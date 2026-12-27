@@ -39,7 +39,7 @@ export const FrequentEmojiRow = ({
           <Button
             key={emoji}
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={() => onSelect(emoji)}
             title={getEmojiDisplayName(emoji)}
@@ -47,7 +47,6 @@ export const FrequentEmojiRow = ({
             data-track-category='HOVER_ACTIONS_TOOLBAR'
             data-track-name='FREQUENT_EMOJI_SELECTED'
             data-track-metadata={trackMetadata}
-            className='size-7'
           >
             {renderEmoji(emoji, 'w-5 h-5', 'text-lg')}
           </Button>

@@ -125,10 +125,10 @@ export function ThreadCitationModal(): ReactElement | null {
       <div className='flex items-center justify-between px-3 py-2 border-b border-border/60 shrink-0'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={close}
-          className='inline-flex items-center justify-center rounded-full size-7'
+          className='inline-flex items-center justify-center rounded-full'
           aria-label='Back'
           data-track-category='AIDraft'
           data-track-name='ThreadCitationBack'
@@ -140,10 +140,10 @@ export function ThreadCitationModal(): ReactElement | null {
         </span>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={close}
-          className='inline-flex items-center justify-center rounded-full size-7'
+          className='inline-flex items-center justify-center rounded-full'
           aria-label='Close source preview'
           data-track-category='AIDraft'
           data-track-name='ThreadCitationClose'

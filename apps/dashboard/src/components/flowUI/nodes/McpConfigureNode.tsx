@@ -143,6 +143,7 @@ export const McpConfigureNode: React.FC<McpConfigureNodeProps> = ({ node }) => {
 
       <div className='mt-3 flex justify-end'>
         <Button
+          size='lg'
           type='button'
           variant='outline'
           onClick={() => {

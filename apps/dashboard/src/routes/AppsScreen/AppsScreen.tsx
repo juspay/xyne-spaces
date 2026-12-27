@@ -416,6 +416,7 @@ const AppsScreen = (): ReactElement => {
                 </div>
                 {canCreateApp && (
                   <Button
+                    size='lg'
                     onClick={() => setIsCreateModalOpen(true)}
                     data-track-category='Apps'
                     data-track-name='OpenCreateAppModal'
@@ -538,7 +539,7 @@ const AppsScreen = (): ReactElement => {
                   {hasMore && (
                     <Button
                       variant='outline'
-                      size='sm'
+                      size='default'
                       onClick={loadMore}
                       data-track-category='Apps'
                       data-track-name='LOAD_MORE_APPS'
@@ -555,7 +556,7 @@ const AppsScreen = (): ReactElement => {
                 <div className='flex items-center justify-between px-6 py-3 border-t border-border bg-muted'>
                   <Button
                     variant='outline'
-                    size='sm'
+                    size='default'
                     onClick={handlePreviousPage}
                     data-track-category='Apps'
                     data-track-name='APPS_PREV_PAGE'
@@ -568,7 +569,7 @@ const AppsScreen = (): ReactElement => {
                   <span className='text-sm text-muted-foreground'>Page {currentPage}</span>
                   <Button
                     variant='outline'
-                    size='sm'
+                    size='default'
                     onClick={handleNextPage}
                     data-track-category='Apps'
                     data-track-name='APPS_NEXT_PAGE'
@@ -617,12 +618,11 @@ const AppsScreen = (): ReactElement => {
                     </a>
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon-xs'
                       type='button'
                       onClick={() => setIsGuideOpen(false)}
                       aria-label='Close guide'
                       title='Close'
-                      className='size-6'
                       data-track-category='Apps'
                       data-track-name='CloseAppsGuide'
                     >

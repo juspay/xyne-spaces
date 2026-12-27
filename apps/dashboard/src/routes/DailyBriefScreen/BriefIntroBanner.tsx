@@ -30,13 +30,13 @@ export function BriefIntroBanner({
     >
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         aria-label='Dismiss'
         onClick={onDismiss}
         data-track-category='DailyBrief'
         data-track-name='daily-brief-intro-dismiss'
-        className='absolute right-3 top-3 flex items-center justify-center size-6'
+        className='absolute right-3 top-3 flex items-center justify-center'
       >
         <MultipleCrossCancelDefault className='size-3.5' size={14} />
       </Button>
@@ -62,7 +62,7 @@ export function BriefIntroBanner({
               disabled={enabling}
               data-track-category='DailyBrief'
               data-track-name='daily-brief-intro-enable'
-              className='font-semibold flex items-center transition-opacity bg-foreground text-[14px] text-background shadow-xs h-7'
+              className='font-semibold flex items-center transition-opacity bg-foreground text-[14px] text-background shadow-xs'
             >
               {enabling ? 'Turning on…' : 'Turn on morning brief'}
             </Button>
@@ -74,7 +74,7 @@ export function BriefIntroBanner({
             onClick={onSeeMore}
             data-track-category='DailyBrief'
             data-track-name='daily-brief-intro-see-more'
-            className='font-semibold text-[14px] flex items-center h-7'
+            className='font-semibold text-[14px] flex items-center'
           >
             Learn more
           </Button>

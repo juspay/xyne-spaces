@@ -37,9 +37,9 @@ export const AddFilterChip = ({
       <PopoverPrimitive.Trigger asChild>
         <Button
           variant='outline'
-          size='sm'
+          size='xs'
           type='button'
-          className='group inline-flex h-[26px] shrink-0 items-center gap-1.5 rounded-[9px] border-dashed px-[10px] text-[12px] font-medium text-muted-foreground hover:border-muted-foreground/40 hover:text-foreground'
+          className='group inline-flex shrink-0 items-center gap-1.5 rounded-[9px] border-dashed px-[10px] text-[12px] font-medium text-muted-foreground hover:border-muted-foreground/40 hover:text-foreground'
           data-testid='more-filters-btn'
           data-track-category='Tickets'
           data-track-name='OpenAddFilter'

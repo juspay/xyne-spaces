@@ -71,7 +71,7 @@ export const TagReviewFilter = ({
       trigger={
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           className={cn(
             'rounded-[10px] border-border hover:bg-muted text-muted-foreground',
             active && 'text-foreground border-primary/40 bg-primary/5',
@@ -161,7 +161,7 @@ export const TagReviewFilter = ({
 export const ClearFiltersPill = ({ onClear }: { onClear: () => void }): JSX.Element => (
   <Button
     variant='ghost'
-    size='sm'
+    size='default'
     onClick={onClear}
     data-track-category='TagReview'
     data-track-name='ClearFilters'

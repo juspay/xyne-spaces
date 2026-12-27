@@ -433,8 +433,7 @@ function CallTranscriptViewer({
               <Button
                 type='button'
                 variant='outline'
-                size='inline'
-                className='h-6 px-2 text-xs'
+                size='xs'
                 onClick={() => void loadTranscript()}
                 data-track-category='Support'
                 data-track-name='RetryLoadCallTranscript'

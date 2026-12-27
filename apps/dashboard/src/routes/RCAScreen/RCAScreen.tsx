@@ -295,6 +295,7 @@ const RCADetailScreen = () => {
           <ClipboardCheck className='h-12 w-12 text-muted' />
           <p className='text-sm'>RCA not found.</p>
           <Button
+            size='lg'
             variant='outline'
             type='button'
             onClick={() => void navigate('/rca')}
@@ -412,6 +413,7 @@ const RCADetailScreen = () => {
           <p className='mt-2 text-sm text-muted-foreground'>{confirmDialog.message}</p>
           <div className='mt-6 flex justify-end gap-2'>
             <Button
+              size='lg'
               type='button'
               variant='outline'
               onClick={() => closeConfirmDialog(false)}
@@ -421,6 +423,7 @@ const RCADetailScreen = () => {
               Skip Save
             </Button>
             <Button
+              size='lg'
               type='button'
               onClick={() => closeConfirmDialog(true)}
               data-track-category='RCA'
@@ -442,6 +445,7 @@ const RCADetailScreen = () => {
             </div>
             <div className='flex flex-wrap items-center gap-2 text-xs text-muted-foreground'>
               <Button
+                size='lg'
                 variant='outline'
                 type='button'
                 onClick={() => void navigate('/rca')}

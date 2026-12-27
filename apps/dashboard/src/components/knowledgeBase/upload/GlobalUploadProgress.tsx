@@ -204,7 +204,7 @@ export function GlobalUploadProgress(): React.ReactElement | null {
             <Tooltip content='Dismiss' side='top'>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 aria-label='Dismiss'
                 onClick={e => {
                   e.stopPropagation();
@@ -214,7 +214,6 @@ export function GlobalUploadProgress(): React.ReactElement | null {
                 onTouchStart={e => e.stopPropagation()}
                 data-track-category='knowledge-base'
                 data-track-name='dismiss-upload-progress'
-                className='size-6'
               >
                 <X className='size-3.5' size={14} />
               </Button>

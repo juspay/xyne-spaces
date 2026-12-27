@@ -260,7 +260,7 @@ const StreamSwitcher = ({
         <DropdownMenuTrigger asChild>
           <Button
             variant='ghost'
-            size='sm'
+            size='xs'
             type='button'
             // `min-w-0` and a cap, so a stream called something long truncates
             // rather than pushing the stream nav and the verbs off the right edge.
@@ -276,7 +276,7 @@ const StreamSwitcher = ({
             //
             // The title keeps its own size and weight: it is the stream's name, not a
             // button label, and it is deliberately a step below the column titles.
-            className='justify-start -ml-1.5 h-6 min-w-0 max-w-[16rem] shrink-0 gap-1 px-1.5 text-[13px] font-semibold'
+            className='justify-start -ml-1.5 min-w-0 max-w-[16rem] shrink-0 gap-1 px-1.5 text-[13px] font-semibold'
             aria-label={`Stream: ${current?.name ?? 'none'}. Switch stream`}
             data-track-category='Streams'
             data-track-name='OpenStreamSwitcher'

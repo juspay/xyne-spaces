@@ -346,7 +346,7 @@ export const FlowNodeSidePanel: React.FC<FlowNodeSidePanelProps> = ({
       <DropdownMenu.Trigger asChild>
         <Button
           variant='secondary'
-          size='sm'
+          size='default'
           type='button'
           aria-label='More step actions'
           data-track-category='flow_board'
@@ -443,13 +443,12 @@ export const FlowNodeSidePanel: React.FC<FlowNodeSidePanelProps> = ({
               <Tooltip content='Show details' side='bottom' sideOffset={6}>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   type='button'
                   aria-label='Show details'
                   onClick={() => onShowDetails(ticket)}
                   data-track-category='flow_board'
                   data-track-name='show_node_details'
-                  className='size-7'
                 >
                   <PanelRight className='size-3.5' size={14} />
                 </Button>
@@ -459,7 +458,7 @@ export const FlowNodeSidePanel: React.FC<FlowNodeSidePanelProps> = ({
               <Tooltip content='Go to channel' side='bottom' sideOffset={6}>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   type='button'
                   aria-label='Go to channel'
                   onClick={() =>
@@ -469,7 +468,6 @@ export const FlowNodeSidePanel: React.FC<FlowNodeSidePanelProps> = ({
                   }
                   data-track-category='flow_board'
                   data-track-name='go_to_node_channel'
-                  className='size-7'
                 >
                   <Hash className='size-3.5' size={14} />
                 </Button>
@@ -480,13 +478,12 @@ export const FlowNodeSidePanel: React.FC<FlowNodeSidePanelProps> = ({
         <Tooltip content='Close panel' side='bottom' sideOffset={6}>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             aria-label='Close panel'
             onClick={onClose}
             data-track-category='flow_board'
             data-track-name='close_node_panel'
-            className='size-7'
           >
             <X className='size-[13px]' size={13} />
           </Button>
@@ -517,7 +514,7 @@ export const FlowNodeSidePanel: React.FC<FlowNodeSidePanelProps> = ({
                   <Button
                     key={action.to}
                     variant='secondary'
-                    size='sm'
+                    size='default'
                     className={action.to === TicketStatusV2.CANCELLED ? undefined : 'flex-1'}
                     onClick={() => void handleStatusAction(ticket.id, action.to)}
                     data-track-category='flow_board'
@@ -546,6 +543,7 @@ export const FlowNodeSidePanel: React.FC<FlowNodeSidePanelProps> = ({
                 <div className='flex flex-col gap-1.5'>
                   {backlogSteps.map(step => (
                     <Button
+                      size='lg'
                       variant='outline'
                       key={step.planNode?.id ?? step.ticket?.id}
                       type='button'
@@ -590,7 +588,7 @@ export const FlowNodeSidePanel: React.FC<FlowNodeSidePanelProps> = ({
                 <div className='flex flex-col gap-2 pt-0.5'>
                   <Button
                     variant='default'
-                    size='sm'
+                    size='default'
                     className='w-full'
                     onClick={() => void handleStatusAction(ticket.id, TicketStatusV2.COMPLETED)}
                     data-track-category='flow_board'

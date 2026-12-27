@@ -129,7 +129,7 @@ export function TagValueInput({ value, onChange }: TagValueInputProps): React.Re
             {tag}
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon'
               type='button'
               onClick={e => {
                 e.stopPropagation();

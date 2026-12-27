@@ -129,6 +129,7 @@ export const CanvasAttachmentModal: React.FC<CanvasAttachmentModalProps> = ({
         {/* Footer */}
         <div className='flex items-center justify-between px-6 py-4 border-t border-border bg-muted/50 rounded-b-lg'>
           <Button
+            size='lg'
             variant='outline'
             // Disables the button and shows a spinner until the canvas is created,
             // so repeated clicks can't create duplicates.
@@ -143,6 +144,7 @@ export const CanvasAttachmentModal: React.FC<CanvasAttachmentModalProps> = ({
 
           <div className='flex items-center gap-3'>
             <Button
+              size='lg'
               variant='secondary'
               onClick={handleClose}
               data-track-category='CANVAS'
@@ -151,6 +153,7 @@ export const CanvasAttachmentModal: React.FC<CanvasAttachmentModalProps> = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='default'
               onClick={handleInsert}
               disabled={!selectedCanvas}

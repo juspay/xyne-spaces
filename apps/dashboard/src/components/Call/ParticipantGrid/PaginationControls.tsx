@@ -29,11 +29,10 @@ export function PaginationControls({
       {currentPage > 0 && (
         <Button
           variant='outline'
-          size={compact ? 'iconSm' : 'icon'}
+          size={compact ? 'icon-xs' : 'icon-lg'}
           onClick={onPrevPage}
           className={cn(
             'absolute z-10 rounded-full backdrop-blur-xs',
-            compact && 'size-6',
             vertical ? 'left-1/2 -translate-x-1/2 top-2' : 'left-2 top-1/2 -translate-y-1/2',
           )}
           aria-label={vertical ? 'Previous page (up)' : 'Previous page (left)'}
@@ -47,11 +46,10 @@ export function PaginationControls({
       {currentPage < totalPageCount - 1 && (
         <Button
           variant='outline'
-          size={compact ? 'iconSm' : 'icon'}
+          size={compact ? 'icon-xs' : 'icon-lg'}
           onClick={onNextPage}
           className={cn(
             'absolute z-10 rounded-full backdrop-blur-xs',
-            compact && 'size-6',
             vertical ? 'left-1/2 -translate-x-1/2 bottom-2' : 'right-2 top-1/2 -translate-y-1/2',
           )}
           aria-label={vertical ? 'Next page (down)' : 'Next page (right)'}

@@ -203,7 +203,7 @@ export function PresentationModeOverlay({
           {isTelepresenceToggleEnable && (
             <Button
               variant='outline'
-              size='iconLg'
+              size='icon-xl'
               onClick={e => {
                 e.stopPropagation();
               }}
@@ -222,7 +222,7 @@ export function PresentationModeOverlay({
           {fullscreenFailed && (
             <Button
               variant='outline'
-              size='iconLg'
+              size='icon-xl'
               onClick={e => {
                 e.stopPropagation();
                 onExit();

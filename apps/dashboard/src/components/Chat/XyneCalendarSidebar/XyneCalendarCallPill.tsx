@@ -144,6 +144,7 @@ const XyneCalendarCallPillComponent = ({
         />
       )}
       <Button
+        size='lg'
         type='button'
         variant='ghost'
         onClick={() => onSelect(callId)}
@@ -224,13 +225,13 @@ const XyneCalendarCallPillComponent = ({
       {joinable && onJoin && (
         <Button
           type='button'
-          size='sm'
+          size='xs'
           onClick={() => onJoin(callId)}
           disabled={joinDisabled}
           data-track-category='Calendar'
           data-track-name='JOIN_CALL_PILL'
           className={cn(
-            'mr-2 h-6 rounded-full px-3 text-xs',
+            'mr-2 rounded-full px-3 text-xs',
             joinDisabled
               ? 'bg-muted text-muted-foreground cursor-not-allowed'
               : 'bg-foreground text-background hover:bg-foreground/90',

@@ -275,7 +275,7 @@ const Settings = ({
               </div>
               <Button
                 variant='ghost'
-                size='lg'
+                size='xl'
                 onClick={handleClearStatus}
                 trackId='clear_user_status'
                 className='shrink-0 p-1 h-auto hover:bg-accent min-w-[20px]'
@@ -310,7 +310,7 @@ const Settings = ({
               </div>
               <Button
                 variant='ghost'
-                size='lg'
+                size='xl'
                 className='shrink-0 p-1 h-auto hover:bg-accent min-w-[20px]'
                 title='Resume notifications'
                 aria-label='Resume notifications'
@@ -401,6 +401,7 @@ const Settings = ({
       {/* Navigation links */}
       <div className='space-y-1'>
         <Button
+          size='lg'
           type='button'
           variant='ghost'
           className='w-full text-left hover:bg-muted rounded-md justify-start gap-2'
@@ -413,6 +414,7 @@ const Settings = ({
         </Button>
 
         <Button
+          size='lg'
           type='button'
           variant='ghost'
           className='w-full text-left hover:bg-muted rounded-md justify-start gap-2'
@@ -430,6 +432,7 @@ const Settings = ({
 
       <div className='space-y-2'>
         <Button
+          size='lg'
           type='button'
           variant='destructive'
           className='justify-start w-full text-left rounded-md'

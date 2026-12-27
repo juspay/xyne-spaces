@@ -145,11 +145,11 @@ export const StatusSuggestionsView: React.FC<StatusViewProps> = ({ setView }) =>
         <Button
           aria-label='Back'
           variant='ghost'
-          size='sm'
+          size='icon-sm'
           onClick={() => setView('default')}
           data-track-category='STATUS'
           data-track-name='BACK_TO_STATUS_DEFAULT'
-          className='size-7 p-0 text-muted-foreground hover:text-foreground rounded-lg border border-border hover:bg-muted'
+          className='p-0 text-muted-foreground hover:text-foreground rounded-lg border border-border hover:bg-muted'
         >
           <ChevronLeft className='size-4' />
         </Button>
@@ -424,11 +424,11 @@ export const StatusEditView: React.FC<StatusEditViewProps> = ({ setView, initial
         <Button
           aria-label='Close'
           variant='ghost'
-          size='sm'
+          size='icon-sm'
           onClick={() => setView('default')}
           data-track-category='STATUS'
           data-track-name='BACK_TO_STATUS_DEFAULT'
-          className='size-7 p-0 text-muted-foreground hover:text-foreground rounded-lg border border-border hover:bg-muted'
+          className='p-0 text-muted-foreground hover:text-foreground rounded-lg border border-border hover:bg-muted'
         >
           <X className='size-4' />
         </Button>
@@ -489,7 +489,7 @@ export const StatusEditView: React.FC<StatusEditViewProps> = ({ setView, initial
         {isEditingMode && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             aria-label='Clear status'
             onClick={handleClearStatus}
             className='shrink-0'
@@ -566,6 +566,7 @@ export const StatusEditView: React.FC<StatusEditViewProps> = ({ setView, initial
       {/* Action Buttons */}
       <div className='flex gap-3 pt-2'>
         <Button
+          size='lg'
           variant='ghost'
           onClick={() => setView('default')}
           data-track-category='STATUS'
@@ -575,6 +576,7 @@ export const StatusEditView: React.FC<StatusEditViewProps> = ({ setView, initial
           Cancel
         </Button>
         <Button
+          size='lg'
           variant='default'
           onClick={() => {
             void handleSave();

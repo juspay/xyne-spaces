@@ -400,10 +400,10 @@ export function SdlcCalls(props: {
           {props.onDiscussTrack && (
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               type='button'
               onClick={props.onDiscussTrack}
-              className='h-[30px] font-semibold text-[12.5px] flex shrink-0 items-center gap-1.5 whitespace-nowrap'
+              className='font-semibold text-[12.5px] flex shrink-0 items-center gap-1.5 whitespace-nowrap'
               data-track-category='SdlcHub'
               data-track-name='TrackCallsChatOpened'
             >
@@ -414,10 +414,10 @@ export function SdlcCalls(props: {
           {props.onStartCall && (
             <Button
               variant='default'
-              size='sm'
+              size='default'
               type='button'
               onClick={props.onStartCall}
-              className='h-[30px] font-semibold text-[12.5px] flex shrink-0 items-center gap-1.5 whitespace-nowrap'
+              className='font-semibold text-[12.5px] flex shrink-0 items-center gap-1.5 whitespace-nowrap'
               data-track-category='SdlcHub'
               data-track-name='SdlcCallsStartCallOpened'
             >

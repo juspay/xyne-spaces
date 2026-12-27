@@ -24,7 +24,7 @@ export function IconButton({
       <Button
         type='button'
         variant='ghost'
-        size='icon'
+        size='icon-lg'
         aria-label={label}
         className={cn('rounded-full text-muted-foreground hover:text-foreground', className)}
         {...props}
@@ -156,7 +156,7 @@ export function TapToHearButton({ onClick }: { onClick: () => void }): ReactElem
     <Button
       type='button'
       variant='secondary'
-      size='sm'
+      size='default'
       onClick={onClick}
       data-track-category='XyneAI'
       data-track-name='VOICE_MODE_TAP_TO_HEAR'

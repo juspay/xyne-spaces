@@ -74,13 +74,13 @@ export function Composer({ isStreaming, onSend, onStop }: ComposerProps): ReactE
         {isStreaming ? (
           <Button
             variant='secondary'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={onStop}
             aria-label='Stop generating'
             data-track-category='CLAW_CHAT'
             data-track-name='STOP_GENERATION'
-            className='flex shrink-0 items-center justify-center rounded-full size-7'
+            className='flex shrink-0 items-center justify-center rounded-full'
           >
             <Square className='size-3 fill-current' />
           </Button>
@@ -88,14 +88,14 @@ export function Composer({ isStreaming, onSend, onStop }: ComposerProps): ReactE
           <Button
             type='button'
             variant={canSend ? 'default' : 'secondary'}
-            size='iconSm'
+            size='icon-sm'
             onClick={handleSubmit}
             disabled={!canSend}
             aria-label='Send message'
             data-ph-capture-attribute-track-id='claw_send_message'
             data-track-category='CLAW_CHAT'
             data-track-name='SEND_MESSAGE'
-            className='size-7 shrink-0 rounded-full'
+            className='shrink-0 rounded-full'
           >
             <ArrowUp className='size-4' />
           </Button>

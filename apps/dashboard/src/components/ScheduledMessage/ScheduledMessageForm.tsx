@@ -760,6 +760,7 @@ const ScheduledMessageForm = ({
           <div>
             {isEditMode && canEdit && (
               <Button
+                size='lg'
                 type='button'
                 onClick={() => void handleDelete()}
                 data-track-category='scheduled-message'
@@ -772,6 +773,7 @@ const ScheduledMessageForm = ({
           <div className='flex gap-2'>
             {onCancel && (
               <Button
+                size='lg'
                 type='button'
                 onClick={handleCancelClick}
                 data-track-category='scheduled-message'
@@ -780,7 +782,7 @@ const ScheduledMessageForm = ({
                 Cancel
               </Button>
             )}
-            <Button type='submit' disabled={(!canEdit && isEditMode) || isSubmitting}>
+            <Button size='lg' type='submit' disabled={(!canEdit && isEditMode) || isSubmitting}>
               {isSubmitting ? 'Saving...' : isEditMode ? 'Save' : 'Create'}
             </Button>
           </div>

@@ -88,9 +88,9 @@ export const BulkActionToolbar: React.FC<BulkActionToolbarProps> = ({
         <div className='flex items-center gap-2 pb-2 sm:pb-0 sm:pr-4 flex-1 sm:flex-none min-w-0'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             onClick={onClearSelection}
-            className='shrink-0 size-6'
+            className='shrink-0'
             title='Clear selection'
             aria-label='Clear selection'
             data-track-category='Tickets'

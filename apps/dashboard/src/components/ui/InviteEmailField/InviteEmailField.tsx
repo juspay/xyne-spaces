@@ -154,7 +154,7 @@ export const InviteEmailField = ({
                   ) : (
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon-xs'
                       type='button'
                       aria-label={`Remove ${entry.email || entry.label}`}
                       disabled={disabled}
@@ -162,7 +162,7 @@ export const InviteEmailField = ({
                         event.stopPropagation();
                         onRemove(entry.id);
                       }}
-                      className='duration-150 relative inline-flex shrink-0 items-center justify-center size-5 after:absolute after:-inset-1'
+                      className='duration-150 relative inline-flex shrink-0 items-center justify-center after:absolute after:-inset-1'
                       data-track-category={trackCategory}
                       data-track-name='RemoveEmail'
                     >
@@ -276,6 +276,7 @@ export const InviteEmailField = ({
         </div>
         {entries.length > 1 && !disabled && (
           <Button
+            size='lg'
             variant='ghost'
             type='button'
             onClick={invite.clearAll}

@@ -363,6 +363,7 @@ const AuthScreen = (): ReactElement | null => {
   const googleSignInButton = (
     <div className='relative rounded-md overflow-hidden max-w-[280px]'>
       <Button
+        size='lg'
         variant='outline'
         className='text-base w-full gap-3 inline-flex items-center justify-center whitespace-nowrap shrink-0'
         onClick={handleGoogleSignIn}
@@ -743,10 +744,11 @@ const AuthScreen = (): ReactElement | null => {
                   </div>
 
                   <Button
+                    size='xl'
                     variant='secondary'
                     type='submit'
                     disabled={isLoading || !orgName.trim() || !workspaceName.trim()}
-                    className='h-10 w-full rounded-lg bg-black text-white hover:bg-neutral-800'
+                    className='w-full rounded-lg bg-black text-white hover:bg-neutral-800'
                     data-track-category='Auth'
                     data-track-name='CreateOrganization'
                   >
@@ -776,10 +778,10 @@ const AuthScreen = (): ReactElement | null => {
                       <div className='w-full max-w-[280px] md:max-w-[320px]'>
                         <Button
                           variant='secondary'
-                          size='lg'
+                          size='xl'
                           disabled={isLoading}
                           onClick={handleGoogleSignIn}
-                          className="overflow-hidden whitespace-normal opacity-100 flex items-center justify-center gap-4 w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] h-12 [&_svg:not([class*='size-'])]:size-auto"
+                          className="overflow-hidden whitespace-normal opacity-100 flex items-center justify-center gap-4 w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] [&_svg:not([class*='size-'])]:size-auto"
                           data-track-category='Auth'
                           data-track-name='GoogleSignIn'
                         >
@@ -799,10 +801,10 @@ const AuthScreen = (): ReactElement | null => {
                         <div className='w-full max-w-[280px] md:max-w-[320px]'>
                           <Button
                             variant='secondary'
-                            size='lg'
+                            size='xl'
                             disabled={isLoading}
                             onClick={handleMicrosoftSignIn}
-                            className="overflow-hidden whitespace-normal opacity-100 flex items-center justify-center gap-4 w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] h-12 [&_svg:not([class*='size-'])]:size-auto"
+                            className="overflow-hidden whitespace-normal opacity-100 flex items-center justify-center gap-4 w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] [&_svg:not([class*='size-'])]:size-auto"
                             data-track-category='Auth'
                             data-track-name='MicrosoftSignIn'
                           >
@@ -853,10 +855,11 @@ const AuthScreen = (): ReactElement | null => {
                               {fpError && <p className='text-xs text-red-600'>{fpError}</p>}
                               {fpMessage && <p className='text-xs text-green-600'>{fpMessage}</p>}
                               <Button
+                                size='xl'
                                 variant='secondary'
                                 type='submit'
                                 disabled={fpLoading}
-                                className='h-10 w-full rounded-lg bg-black text-white hover:bg-neutral-800 text-sm font-medium'
+                                className='w-full rounded-lg bg-black text-white hover:bg-neutral-800 text-sm font-medium'
                                 data-track-category='Auth'
                                 data-track-name='SendResetCode'
                               >
@@ -914,10 +917,11 @@ const AuthScreen = (): ReactElement | null => {
                               />
                               {fpError && <p className='text-xs text-red-600'>{fpError}</p>}
                               <Button
+                                size='xl'
                                 variant='secondary'
                                 type='submit'
                                 disabled={fpLoading}
-                                className='h-10 w-full rounded-lg bg-black text-white hover:bg-neutral-800 text-sm font-medium'
+                                className='w-full rounded-lg bg-black text-white hover:bg-neutral-800 text-sm font-medium'
                                 data-track-category='Auth'
                                 data-track-name='ResetPassword'
                               >
@@ -1001,10 +1005,11 @@ const AuthScreen = (): ReactElement | null => {
                             Forgot password?
                           </Button>
                           <Button
+                            size='xl'
                             variant='secondary'
                             type='submit'
                             disabled={isLoading}
-                            className='h-10 w-full rounded-lg bg-black text-white hover:bg-neutral-800 text-sm font-medium'
+                            className='w-full rounded-lg bg-black text-white hover:bg-neutral-800 text-sm font-medium'
                             data-track-category='Auth'
                             data-track-name='EmailSignInSubmit'
                           >

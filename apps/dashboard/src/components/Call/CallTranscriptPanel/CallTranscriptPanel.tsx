@@ -58,9 +58,9 @@ export function CallTranscriptPanel({
         </div>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           onClick={onClose}
-          className='rounded-full size-6'
+          className='rounded-full'
           title='Close'
           aria-label='Close transcript'
           data-track-category='CALLS'

@@ -50,12 +50,12 @@ export const DeleteCallModal: React.FC<DeleteCallModalProps> = ({
           </div>
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon-sm'
             aria-label='Close delete call dialog'
             onClick={onClose}
             data-track-category='CALLS'
             data-track-name='close-delete-modal'
-            className='flex items-center justify-center size-7'
+            className='flex items-center justify-center'
           >
             <X className='size-3.5 text-primary' />
           </Button>
@@ -97,8 +97,9 @@ export const DeleteCallModal: React.FC<DeleteCallModalProps> = ({
           {/* Buttons */}
           <div className='flex items-center justify-between pt-1'>
             <Button
+              size='lg'
               variant='outline'
-              className='h-9 rounded-[8px] px-5 py-2.5 gap-2'
+              className='rounded-[8px] px-5 py-2.5 gap-2'
               onClick={onClose}
               data-track-category='CALLS'
               data-track-name='CANCEL_DELETE_CALL'
@@ -106,8 +107,9 @@ export const DeleteCallModal: React.FC<DeleteCallModalProps> = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
-              className='h-9 rounded-[8px] px-5 py-2.5 gap-2 border-0'
+              className='rounded-[8px] px-5 py-2.5 gap-2 border-0'
               onClick={handleConfirm}
               data-track-category='CALLS'
               data-track-name='CONFIRM_DELETE_CALL'

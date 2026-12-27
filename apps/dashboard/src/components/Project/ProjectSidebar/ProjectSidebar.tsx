@@ -29,13 +29,13 @@ const ProjectSidebar = ({ onToggleCollapse }: ProjectSidebarProps): ReactElement
             {onToggleCollapse && (
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 type='button'
                 onClick={onToggleCollapse}
                 aria-label='Collapse sidebar'
                 aria-controls='projects-sidebar-region'
                 title='Collapse sidebar'
-                className='grid shrink-0 place-items-center size-7'
+                className='grid shrink-0 place-items-center'
                 data-track-category='Projects'
                 data-track-name='ToggleProjectsSidebar'
               >
@@ -44,12 +44,12 @@ const ProjectSidebar = ({ onToggleCollapse }: ProjectSidebarProps): ReactElement
             )}
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={() => void navigate('/projects/views/new')}
               aria-label='Create new view'
               title='Create new view'
-              className='grid shrink-0 place-items-center size-7'
+              className='grid shrink-0 place-items-center'
               data-track-category='Projects'
               data-track-name='CreateNewView'
             >

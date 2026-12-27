@@ -46,7 +46,7 @@ export function DayTicketsModal({
           </div>
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={onClose}
             aria-label='Close'

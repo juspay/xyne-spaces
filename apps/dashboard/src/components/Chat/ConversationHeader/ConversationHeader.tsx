@@ -153,7 +153,7 @@ const UnpublishTabButton = ({
     <Tooltip content='Unpublish — remove from everyone’s tabs' side='bottom'>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         aria-label={`Unpublish ${label} from everyone's tabs`}
         onPointerDown={event => event.stopPropagation()}
@@ -163,7 +163,7 @@ const UnpublishTabButton = ({
           const appId = appIdOf(tab.value);
           if (appId) publish.setPublished(appId, false, label);
         }}
-        className='absolute right-1.5 top-1/2 z-1 flex items-center justify-center rounded-full size-5'
+        className='absolute right-1.5 top-1/2 z-1 flex items-center justify-center rounded-full'
         data-track-category='CHANNELS'
         data-track-name='UnpublishChannelAppFromTab'
         data-track-metadata={JSON.stringify({ tab: tab.value })}
@@ -456,14 +456,14 @@ const ConversationHeader = ({
             <Button
               aria-label={channelUserStatus?.isStarred ? 'Unstar' : 'Star'}
               variant='ghost'
-              size='sm'
+              size='icon-sm'
               onClick={e => {
                 e.preventDefault();
                 e.stopPropagation();
                 handleStarToggle();
               }}
               trackId='toggle_star_channel'
-              className={cn('h-7 w-7 rounded-lg shrink-0', actionIconClass)}
+              className={cn('rounded-lg shrink-0', actionIconClass)}
               style={APP_NO_DRAG_STYLE}
               data-track-category='CHANNELS'
               data-track-name='TOGGLE_STAR_CHANNEL'
@@ -496,7 +496,7 @@ const ConversationHeader = ({
                 setInfoDefaultTab('about');
                 setIsInfoOpen(true);
               }}
-              className="duration-100 justify-start font-semibold text-base tracking-[-0.32px] flex items-center gap-2 min-w-0 h-7 px-1.5 [&_svg:not([class*='size-'])]:size-auto"
+              className="duration-100 justify-start font-semibold text-base tracking-[-0.32px] flex items-center gap-2 min-w-0 px-1.5 [&_svg:not([class*='size-'])]:size-auto"
               style={APP_NO_DRAG_STYLE}
               data-testid='channel-info-trigger'
               data-track-category='CHANNELS'
@@ -538,7 +538,7 @@ const ConversationHeader = ({
                         setInfoDefaultTab('members');
                         setIsInfoOpen(true);
                       }}
-                      className={cn('h-7 gap-1.5 px-2 rounded-[10px]', actionIconClass)}
+                      className={cn('gap-1.5 px-2 rounded-[10px]', actionIconClass)}
                       aria-label={`Channel members (${channel.channelStats?.participantCount ?? 0})`}
                       data-track-category='CHANNELS'
                       data-track-name='VIEW_MEMBERS'
@@ -558,14 +558,14 @@ const ConversationHeader = ({
                   <Button
                     aria-label='Notifications'
                     variant='ghost'
-                    size='sm'
+                    size='icon-sm'
                     onClick={() => {
                       setInfoDefaultTab('notifications');
                       setIsInfoOpen(true);
                     }}
                     data-track-category='CHANNELS'
                     data-track-name='OPEN_CHANNEL_NOTIFICATIONS'
-                    className={cn('h-7 w-7 rounded-lg', actionIconClass)}
+                    className={cn('rounded-lg', actionIconClass)}
                   >
                     <span className='shrink-0'>
                       <NotificationBellOn size={16} />
@@ -576,14 +576,14 @@ const ConversationHeader = ({
               <Tooltip content='Check Your Calendar' side='bottom'>
                 <Button
                   variant='ghost'
-                  size='sm'
+                  size='icon-sm'
                   onClick={() => {
                     if (isAIOnboardingActive()) return;
                     xyneCalendarActor.send({
                       type: xyneCalendarActor.getSnapshot().matches('open') ? 'CLOSE' : 'OPEN',
                     });
                   }}
-                  className={cn('h-7 w-7 rounded-lg', actionIconClass)}
+                  className={cn('rounded-lg', actionIconClass)}
                   aria-label='Toggle Calendar sidebar'
                   data-track-category='CHANNELS'
                   data-track-name='TOGGLE_CALENDAR_SIDEBAR'
@@ -600,14 +600,14 @@ const ConversationHeader = ({
                   <Button
                     aria-label='Ask AI'
                     variant='ghost'
-                    size='sm'
+                    size='icon-sm'
                     onClick={() => {
                       // Trigger xstate machine to open XyneAI. The otel
                       // ask_ai_opened counter fires from the sidebar's open effect
                       // so every entry point counts, not just this one.
                       xyneAIActor.send({ type: 'OPEN', channelId, trackSource: 'channel_header' });
                     }}
-                    className='h-7 w-7 rounded-lg'
+                    className='rounded-lg'
                     data-track-category='CHANNELS'
                     data-track-name='OPEN_XYNE_AI'
                     data-track-metadata={JSON.stringify({ channelId })}
@@ -620,9 +620,9 @@ const ConversationHeader = ({
                 <ShortcutTooltip label='Search in this channel' shortcut='global.findInChannel'>
                   <Button
                     variant='ghost'
-                    size='sm'
+                    size='icon-sm'
                     onClick={() => invokeShortcut('mod+f')}
-                    className={cn('h-7 w-7 rounded-lg', actionIconClass)}
+                    className={cn('rounded-lg', actionIconClass)}
                     aria-label='Search in this channel'
                     data-track-category='CHANNELS'
                     data-track-name='SEARCH_IN_CHANNEL'
@@ -654,8 +654,8 @@ const ConversationHeader = ({
                   <DropdownMenuTrigger asChild>
                     <Button
                       variant='ghost'
-                      size='sm'
-                      className={cn('h-7 w-7 rounded-lg', actionIconClass)}
+                      size='icon-sm'
+                      className={cn('rounded-lg', actionIconClass)}
                       aria-label='Channel options'
                       data-track-category='CHANNELS'
                       data-track-name='OPEN_CHANNEL_MENU'
@@ -741,11 +741,11 @@ const ConversationHeader = ({
           {onClose && (
             <Button
               variant='ghost'
-              size='sm'
+              size='icon-sm'
               onClick={onClose}
               data-track-category='CHANNELS'
               data-track-name='CLOSE_CONVERSATION_HEADER'
-              className={cn('h-7 w-7 rounded-lg', actionIconClass)}
+              className={cn('rounded-lg', actionIconClass)}
               aria-label='Close'
             >
               <MultipleCrossCancelDefault size={16} />

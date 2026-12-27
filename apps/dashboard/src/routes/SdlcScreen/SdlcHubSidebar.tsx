@@ -207,12 +207,12 @@ export function SdlcSidebarGroup(props: {
         {props.action && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={props.action.onClick}
             title={props.action.label}
             aria-label={props.action.label}
-            className='duration-150 flex shrink-0 items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 size-6'
+            className='duration-150 flex shrink-0 items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100'
             data-track-category='SdlcHub'
             data-track-name={props.action.trackName}
           >
@@ -242,12 +242,11 @@ export function SdlcHubHeader(props: {
   const toggle = (
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon-sm'
       type='button'
       onClick={props.onToggleRail}
       title={props.collapsed ? 'Pin the sidebar open' : 'Collapse to icons'}
       aria-label={props.collapsed ? 'Pin the sidebar open' : 'Collapse to icons'}
-      className='size-7'
       data-track-category='SdlcHub'
       data-track-name='SidebarRailToggled'
     >
@@ -279,12 +278,11 @@ export function SdlcHubHeader(props: {
       </button>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         onClick={props.onAddMembers}
         title='Add members'
         aria-label='Add members'
-        className='size-7'
         data-track-category='SdlcHub'
         data-track-name='HeaderMembersClicked'
         data-track-metadata={JSON.stringify({ place: 'hub-header' })}
@@ -310,12 +308,11 @@ export function SdlcExplorerHeader(props: {
   const toggle = (
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon-sm'
       type='button'
       onClick={props.onToggleRail}
       title={props.collapsed ? 'Pin the sidebar open' : 'Collapse to icons'}
       aria-label={props.collapsed ? 'Pin the sidebar open' : 'Collapse to icons'}
-      className='size-7'
       data-track-category='SdlcHub'
       data-track-name='SidebarRailToggled'
     >

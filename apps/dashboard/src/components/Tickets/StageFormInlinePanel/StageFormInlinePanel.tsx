@@ -175,6 +175,7 @@ export const StageFormInlinePanel: React.FC<StageFormInlinePanelProps> = ({
         }
       >
         <Button
+          size='lg'
           variant='outline'
           className={embedded ? 'flex-1' : undefined}
           onClick={() => void handleSave()}
@@ -199,6 +200,7 @@ export const StageFormInlinePanel: React.FC<StageFormInlinePanelProps> = ({
           }
         >
           <Button
+            size='lg'
             className={embedded ? 'flex-1' : undefined}
             onClick={() => void handleMove()}
             disabled={!canMove || isMoving || isSaving || isUploadingDocs || conflict.isConfirming}
@@ -228,7 +230,7 @@ export const StageFormInlinePanel: React.FC<StageFormInlinePanelProps> = ({
     <Tooltip content='Edit submitted form'>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon'
         type='button'
         onClick={() => setIsEditing(true)}
         className='inline-flex shrink-0 items-center justify-center'

@@ -182,11 +182,11 @@ export function GoogleDocPreviewModal({
         </div>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={onClose}
           disabled={isExporting || isConnecting}
-          className='size-[30px] inline-flex shrink-0 items-center justify-center'
+          className='inline-flex shrink-0 items-center justify-center'
           aria-label='Close Google Docs preview'
           data-track-category={trackCategory}
           data-track-name='close_google_doc_preview'
@@ -221,12 +221,12 @@ export function GoogleDocPreviewModal({
             </div>
             <Button
               variant='outline'
-              size='iconSm'
+              size='icon'
               type='button'
               onClick={() => void copyDocLink(latestDoc.url)}
               title='Copy link'
               aria-label='Copy document link'
-              className='size-[30px] inline-flex shrink-0 items-center justify-center'
+              className='inline-flex shrink-0 items-center justify-center'
               data-track-category={trackCategory}
               data-track-name='copy_recording_google_doc_link'
             >
@@ -326,6 +326,7 @@ export function GoogleDocPreviewModal({
               <span>{context?.unavailableReason ?? connectPrompt(entityLabel)}</span>
             </p>
             <Button
+              size='lg'
               variant='secondary'
               className='bg-foreground text-background hover:bg-foreground/90'
               onClick={() => void connectGoogleDoc()}
@@ -345,6 +346,7 @@ export function GoogleDocPreviewModal({
                 : null}
             </p>
             <Button
+              size='lg'
               variant='outline'
               onClick={onClose}
               data-track-category={trackCategory}
@@ -354,6 +356,7 @@ export function GoogleDocPreviewModal({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant={latestDoc ? 'outline' : 'default'}
               // The design's create action is the inverted (foreground) button, not the
               // red primary — `default` only carries the size/shape here.

@@ -80,10 +80,10 @@ export const BarAddMenu = ({
           trigger ?? (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               aria-label='Add to this bar'
-              className='flex items-center justify-center size-7'
+              className='flex items-center justify-center'
               data-track-category={trackCategory}
               data-track-name='OpenBarAddMenu'
             >

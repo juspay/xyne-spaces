@@ -124,14 +124,13 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
     <>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         onClick={e => {
           e.preventDefault();
           e.stopPropagation();
           handleClick();
         }}
-        className='size-7'
         aria-label='Edit draft'
         data-track-category='DRAFTS_PANEL'
         data-track-name='EDIT_DRAFT'
@@ -140,10 +139,9 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
       </Button>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         onClick={handleSend}
-        className='size-7'
         aria-label='Send draft'
         data-track-category='DRAFTS_PANEL'
         data-track-name='SEND_DRAFT'
@@ -152,10 +150,9 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
       </Button>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         onClick={handleSchedule}
-        className='size-7'
         aria-label='Schedule draft'
         data-track-category='DRAFTS_PANEL'
         data-track-name='SCHEDULE_DRAFT'
@@ -164,10 +161,9 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
       </Button>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         onClick={handleDelete}
-        className='size-7'
         aria-label='Delete draft'
         data-track-category='DRAFTS_PANEL'
         data-track-name='DELETE_DRAFT'
@@ -218,10 +214,10 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
               </h2>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 onClick={() => setConfirmDialog(null)}
-                className='shrink-0 size-6'
+                className='shrink-0'
                 aria-label='Close'
                 data-track-category='DRAFTS_PANEL'
                 data-track-name='close-delete-draft-dialog'
@@ -235,6 +231,7 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
             </p>
             <div className='flex justify-end gap-2 px-5 py-4'>
               <Button
+                size='lg'
                 variant='outline'
                 type='button'
                 onClick={() => setConfirmDialog(null)}
@@ -244,6 +241,7 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
                 Cancel
               </Button>
               <Button
+                size='lg'
                 className='font-bold'
                 variant='destructive'
                 type='button'
@@ -277,10 +275,10 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
               </h2>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 onClick={() => setConfirmDialog(null)}
-                className='shrink-0 size-6'
+                className='shrink-0'
                 aria-label='Close'
                 data-track-category='DRAFTS_PANEL'
                 data-track-name='close-send-draft-dialog'
@@ -294,6 +292,7 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
             </p>
             <div className='flex justify-end gap-2 px-5 py-4 bg-muted/20'>
               <Button
+                size='lg'
                 variant='outline'
                 type='button'
                 onClick={() => setConfirmDialog(null)}
@@ -303,6 +302,7 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
                 Cancel
               </Button>
               <Button
+                size='lg'
                 variant='default'
                 type='button'
                 onClick={() => void performSend()}

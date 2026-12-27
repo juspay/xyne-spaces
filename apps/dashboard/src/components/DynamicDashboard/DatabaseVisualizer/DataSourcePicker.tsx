@@ -48,6 +48,7 @@ export function DataSourcePicker({
       className='p-0'
       trigger={
         <Button
+          size='lg'
           variant='outline'
           type='button'
           data-track-category='DYNAMIC_DASHBOARD'

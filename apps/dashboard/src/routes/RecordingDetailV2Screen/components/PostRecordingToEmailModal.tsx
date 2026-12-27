@@ -404,7 +404,7 @@ export const PostRecordingToEmailModal = ({
         <Tooltip content='Close'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={onClose}
             disabled={isSending}
@@ -476,13 +476,13 @@ export const PostRecordingToEmailModal = ({
             actions={
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 onClick={() => {
                   setCcEmails([]);
                   setShowCc(false);
                 }}
-                className='inline-flex items-center justify-center size-6'
+                className='inline-flex items-center justify-center'
                 aria-label='Remove Cc field'
                 data-track-category={trackCategory}
                 data-track-name='recording_email_remove_cc'
@@ -513,7 +513,7 @@ export const PostRecordingToEmailModal = ({
             <div className='flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3'>
               <p>{context.unavailableReason ?? 'No outbound email account is available.'}</p>
               <Button
-                size='sm'
+                size='default'
                 variant='outline'
                 onClick={() => void handleConnectGoogle()}
                 disabled={isConnectingGoogle || isSending}
@@ -554,7 +554,7 @@ export const PostRecordingToEmailModal = ({
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant='outline'
-                    size='iconSm'
+                    size='icon'
                     type='button'
                     className='inline-flex items-center justify-center'
                     aria-label='Add attachment'
@@ -599,10 +599,10 @@ export const PostRecordingToEmailModal = ({
                   </span>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-xs'
                     type='button'
                     onClick={() => removeAttachment(attachment.kind)}
-                    className='inline-flex shrink-0 items-center justify-center size-6'
+                    className='inline-flex shrink-0 items-center justify-center'
                     aria-label={`Remove ${attachment.label}`}
                     disabled={isSending}
                     data-track-category={trackCategory}
@@ -625,10 +625,11 @@ export const PostRecordingToEmailModal = ({
           Nothing sends until you hit Send
         </span>
         <div className='flex items-center justify-end gap-2'>
-          <Button variant='outline' onClick={onClose} disabled={isSending}>
+          <Button size='lg' variant='outline' onClick={onClose} disabled={isSending}>
             Cancel
           </Button>
           <Button
+            size='lg'
             onClick={() => void handleSend()}
             disabled={!canSend}
             className='min-w-[164px] gap-2'

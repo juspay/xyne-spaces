@@ -90,6 +90,7 @@ const ApproverDropdown = ({
     <DropdownMenu>
       <DropdownMenuTrigger asChild disabled={disabled}>
         <Button
+          size='lg'
           variant='outline'
           type='button'
           className='text-[13px] w-[160px] text-left flex items-start justify-between'
@@ -365,7 +366,7 @@ export const ConditionBuilder = ({
           aria-label='Close condition builder'
           onClick={onClose}
           variant='ghost'
-          size='iconSm'
+          size='icon'
           className='text-muted-foreground hover:text-foreground'
           data-track-category='board_config'
           data-track-name='close_condition_builder'
@@ -542,7 +543,7 @@ export const ConditionBuilder = ({
         <div>
           {condition?.id && onDelete && (
             <Button
-              size='sm'
+              size='default'
               className='text-[13px]'
               variant='destructive'
               onClick={handleDelete}
@@ -555,7 +556,7 @@ export const ConditionBuilder = ({
         </div>
         <div className='flex items-center gap-2'>
           <Button
-            size='sm'
+            size='default'
             className='text-[13px]'
             variant='ghost'
             onClick={onClose}
@@ -565,7 +566,7 @@ export const ConditionBuilder = ({
             Cancel
           </Button>
           <Button
-            size='sm'
+            size='default'
             className='text-[13px]'
             variant='default'
             onClick={handleSave}

@@ -72,11 +72,11 @@ export const SortableBarRow = ({
       ) : (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={onRemove}
           aria-label={`Remove ${label}`}
-          className='flex shrink-0 items-center justify-center size-7'
+          className='flex shrink-0 items-center justify-center'
           data-track-category={trackCategory}
           data-track-name='RemoveBarItem'
           data-track-metadata={JSON.stringify({ id })}

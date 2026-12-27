@@ -203,7 +203,7 @@ export const SocialMediaDeskIntegrationCard = ({
                 <Button
                   type='button'
                   variant='outline'
-                  size='sm'
+                  size='default'
                   loading={appAction === connectionAction}
                   disabled={appAction !== null}
                   onClick={() => void handleAppConnection(app.id, !app.isActive)}
@@ -224,7 +224,7 @@ export const SocialMediaDeskIntegrationCard = ({
           <Button
             type='button'
             variant='outline'
-            size='sm'
+            size='default'
             onClick={() => {
               setApplications([createGooglePlayApplication()]);
               setShowAddApps(true);
@@ -238,7 +238,7 @@ export const SocialMediaDeskIntegrationCard = ({
           <Button
             type='button'
             variant='outline'
-            size='sm'
+            size='default'
             onClick={() => void openReplaceKey()}
             data-track-category='social-media-desk-integration'
             data-track-name='replace-google-play-key'
@@ -307,7 +307,7 @@ export const SocialMediaDeskIntegrationCard = ({
                 <Button
                   type='button'
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   aria-label={`Remove application ${index + 1}`}
                   disabled={applications.length === 1}
                   onClick={() =>
@@ -332,7 +332,7 @@ export const SocialMediaDeskIntegrationCard = ({
             <Button
               type='button'
               variant='ghost'
-              size='sm'
+              size='default'
               disabled={applications.length >= 20}
               onClick={() =>
                 setApplications(current => [...current, createGooglePlayApplication()])
@@ -347,7 +347,7 @@ export const SocialMediaDeskIntegrationCard = ({
               <Button
                 type='button'
                 variant='secondary'
-                size='sm'
+                size='default'
                 disabled={isAdding}
                 onClick={() => setShowAddApps(false)}
                 data-track-category='social-media-desk-integration'
@@ -357,7 +357,7 @@ export const SocialMediaDeskIntegrationCard = ({
               </Button>
               <Button
                 type='button'
-                size='sm'
+                size='default'
                 loading={isAdding}
                 disabled={!canAdd}
                 onClick={() => void handleAddApplications()}
@@ -388,10 +388,16 @@ export const SocialMediaDeskIntegrationCard = ({
             trackCategory='social-media-desk-integration'
           />
           <div className='flex justify-end gap-2'>
-            <Button type='button' variant='outline' onClick={() => setShowReplaceKey(false)}>
+            <Button
+              size='lg'
+              type='button'
+              variant='outline'
+              onClick={() => setShowReplaceKey(false)}
+            >
               Cancel
             </Button>
             <Button
+              size='lg'
               type='button'
               loading={isReplacingKey}
               disabled={!getServiceAccountEmail(serviceAccountKey)}

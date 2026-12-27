@@ -350,7 +350,7 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             aria-label='Close settings'
             onClick={onClose}
             disabled={isSaving}
@@ -579,7 +579,7 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
               {/* Add New Button */}
               <div className='flex justify-end'>
                 <Button
-                  size='sm'
+                  size='default'
                   variant='default'
                   onClick={() => handleAddNewSkill()}
                   className='flex items-center gap-2'
@@ -619,9 +619,8 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
                         <div className='flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity'>
                           <Button
                             variant='ghost'
-                            size='iconSm'
+                            size='icon-sm'
                             onClick={() => setPreviewingSkill(skill)}
-                            className='size-7'
                             title='View'
                             aria-label='View'
                             data-track-category='XyneAI'
@@ -654,9 +653,8 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
                           </label>
                           <Button
                             variant='ghost'
-                            size='iconSm'
+                            size='icon-sm'
                             onClick={() => handleEditSkill(skill)}
-                            className='size-7'
                             title='Edit'
                             aria-label='Edit'
                             data-track-category='XyneAI'
@@ -666,12 +664,11 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
                           </Button>
                           <Button
                             variant='destructive'
-                            size='iconSm'
+                            size='icon-sm'
                             onClick={() => {
                               void handleDeleteSkill(skill.name);
                             }}
                             data-ph-capture-attribute-track-id='delete_skill'
-                            className='size-7'
                             title='Delete'
                             aria-label='Delete'
                             data-track-category='XyneAI'
@@ -695,6 +692,7 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
             // Custom Instructions Footer
             <>
               <Button
+                size='lg'
                 variant='destructive'
                 onClick={() => void handleClearInstruction()}
                 data-ph-capture-attribute-track-id='clear_custom_instructions'
@@ -706,6 +704,7 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
               </Button>
               <div className='flex gap-2'>
                 <Button
+                  size='lg'
                   variant='ghost'
                   onClick={onClose}
                   disabled={isSaving}
@@ -715,6 +714,7 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
                   Cancel
                 </Button>
                 <Button
+                  size='lg'
                   variant='default'
                   onClick={() => void handleSaveInstruction()}
                   data-ph-capture-attribute-track-id='save_custom_instructions'
@@ -735,6 +735,7 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
             <>
               <div />
               <Button
+                size='lg'
                 variant='default'
                 onClick={() => setPreviewingSkill(null)}
                 data-track-category='XyneAI'
@@ -747,6 +748,7 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
             // Skill Form Footer
             <>
               <Button
+                size='lg'
                 variant='ghost'
                 onClick={() => resetSkillForm()}
                 disabled={isSavingSkill}
@@ -756,6 +758,7 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
                 Cancel
               </Button>
               <Button
+                size='lg'
                 variant='default'
                 onClick={() => void handleSaveSkill()}
                 data-ph-capture-attribute-track-id={
@@ -773,6 +776,7 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
             <>
               <div /> {/* Spacer */}
               <Button
+                size='lg'
                 variant='default'
                 onClick={onClose}
                 data-track-category='XyneAI'

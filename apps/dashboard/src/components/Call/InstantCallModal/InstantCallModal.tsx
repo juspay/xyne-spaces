@@ -204,9 +204,9 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
             <Button
               aria-label='Close instant call dialog'
               variant='outline'
-              size='icon'
+              size='icon-sm'
               tabIndex={-1}
-              className='size-7 rounded-lg'
+              className='rounded-lg'
               onClick={handleClose}
               data-track-category='CALLS'
               data-track-name='CLOSE_INSTANT_CALL_MODAL'
@@ -234,7 +234,7 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
             <div className='flex items-center justify-between'>
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 className='rounded-lg text-[13px]'
                 onClick={handleClose}
                 data-track-category='CALLS'
@@ -247,7 +247,7 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
                 Cancel
               </Button>
               <Button
-                size='sm'
+                size='default'
                 type='submit'
                 onClick={handleSubmit}
                 data-track-category='CALLS'

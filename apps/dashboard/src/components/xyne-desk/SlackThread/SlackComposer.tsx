@@ -366,7 +366,7 @@ const SlackComposer = ({
                 <span className='truncate'>{a.name}</span>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   type='button'
                   onClick={() => removeAttachment(a.id)}
                   className='shrink-0'
@@ -392,6 +392,7 @@ const SlackComposer = ({
               onChange={e => void handleFilesSelected(e)}
             />
             <Button
+              size='lg'
               variant='ghost'
               type='button'
               onClick={() => fileInputRef.current?.click()}
@@ -409,7 +410,7 @@ const SlackComposer = ({
             return (
               <Button
                 variant='default'
-                size='iconSm'
+                size='icon'
                 type='button'
                 onClick={() => void handleSend()}
                 disabled={!canSend}

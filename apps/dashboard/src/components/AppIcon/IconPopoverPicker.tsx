@@ -53,10 +53,10 @@ export const IconPopoverPicker = ({
       trigger={
         <Button
           variant='outline'
-          size='iconLg'
+          size='icon-xl'
           type='button'
           aria-label={value ? `Icon: ${value}. Change icon` : `Choose an icon for this ${subject}`}
-          className='flex shrink-0 items-center justify-center size-12'
+          className='flex shrink-0 items-center justify-center'
           data-track-category={trackCategory}
           data-track-name={`${trackPrefix}IconPickerOpen`}
         >

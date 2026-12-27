@@ -45,6 +45,7 @@ export const ConfirmDialog = ({
       )}
       <div className={cn('flex justify-end gap-3', !description && 'mt-6')}>
         <Button
+          size='lg'
           type='button'
           variant='secondary'
           onClick={() => onOpenChange(false)}
@@ -55,6 +56,7 @@ export const ConfirmDialog = ({
           {cancelLabel}
         </Button>
         <Button
+          size='lg'
           type='button'
           variant={danger ? 'destructive' : 'default'}
           loading={loading}

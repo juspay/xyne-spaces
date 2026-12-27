@@ -578,10 +578,11 @@ const RecordingsV2Screen = (): ReactElement => {
                   // </Button>
                 }
                 <Button
+                  size='lg'
                   type='button'
                   variant='outline'
                   onClick={handleOpenAskAI}
-                  className='h-9 gap-1.5 whitespace-nowrap rounded-xl border-border px-4 font-semibold hover:bg-muted/70'
+                  className='gap-1.5 whitespace-nowrap rounded-xl border-border px-4 font-semibold hover:bg-muted/70'
                   data-track-category='RecordingsV2'
                   data-track-name='open_ask_ai'
                 >
@@ -654,6 +655,7 @@ const RecordingsV2Screen = (): ReactElement => {
                   Something went wrong while loading recordings.
                 </p>
                 <Button
+                  size='lg'
                   type='button'
                   onClick={refreshRecordings}
                   className='mt-5 rounded-3xl px-4 font-semibold shadow-xs'

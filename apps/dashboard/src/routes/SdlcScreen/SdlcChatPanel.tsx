@@ -284,12 +284,12 @@ export function SdlcChatPanel({
       {back && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={back.run}
           title={back.label}
           aria-label={back.label}
-          className='shrink-0 size-5'
+          className='shrink-0'
           data-track-category='SdlcHub'
           data-track-name={back.trackName}
         >
@@ -357,12 +357,12 @@ export function SdlcChatPanel({
       />
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         onClick={onClose}
         title='Close'
         aria-label='Close discussions'
-        className='shrink-0 size-6'
+        className='shrink-0'
         data-track-category='SdlcHub'
         data-track-name='SdlcChatClosed'
       >

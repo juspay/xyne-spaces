@@ -95,7 +95,7 @@ export function VersionDiffView({
         <Tooltip content='Back to version history' side='bottom'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={onClose}
             aria-label='Back to version history'

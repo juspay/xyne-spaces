@@ -480,7 +480,7 @@ const CalendarMonthView = ({
                             <PopoverPrimitive.Trigger asChild>
                               <Button
                                 variant='link'
-                                size='sm'
+                                size='default'
                                 onClick={e => e.stopPropagation()}
                                 data-track-category='CALLS'
                                 data-track-name='calendar-month-overflow'
@@ -509,7 +509,7 @@ const CalendarMonthView = ({
                                   </div>
                                   <Button
                                     variant='ghost'
-                                    size='iconSm'
+                                    size='icon-xs'
                                     aria-label='Close'
                                     onClick={() => {
                                       setOpenOverflowDay(null);
@@ -517,7 +517,6 @@ const CalendarMonthView = ({
                                     }}
                                     data-track-category='CALLS'
                                     data-track-name='calendar-overflow-close'
-                                    className='size-5'
                                   >
                                     <X className='size-4' />
                                   </Button>

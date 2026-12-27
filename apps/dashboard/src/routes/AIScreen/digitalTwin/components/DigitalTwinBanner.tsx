@@ -67,6 +67,7 @@ export const DigitalTwinBanner = ({
             </div>
           </div>
           <Button
+            size='lg'
             variant='default'
             type='button'
             onClick={onEnable}
@@ -147,7 +148,7 @@ export const DigitalTwinBanner = ({
           <Button
             type='button'
             variant='outline'
-            size='sm'
+            size='default'
             className='ml-auto'
             loading={pause.isPending || resume.isPending}
             onClick={() => (paused || backfillStalled ? resume.mutate() : pause.mutate())}

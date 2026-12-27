@@ -194,6 +194,7 @@ function CombinedImportCard({
             />
           </div>
           <Button
+            size='lg'
             disabled={starting || !TOKEN_PATTERN.test(token.trim())}
             loading={starting}
             trackId='notion_migration_combined_continue'
@@ -344,7 +345,7 @@ function HistoryRow({
                 <div className='flex shrink-0 items-center gap-2'>
                   <Button
                     variant='outline'
-                    size='sm'
+                    size='default'
                     disabled={discarding}
                     loading={discarding}
                     onClick={() => void discard()}
@@ -354,7 +355,7 @@ function HistoryRow({
                     Discard
                   </Button>
                   <Button
-                    size='sm'
+                    size='default'
                     disabled={discarding}
                     onClick={onOrganise}
                     data-track-category='NOTION_MIGRATION'

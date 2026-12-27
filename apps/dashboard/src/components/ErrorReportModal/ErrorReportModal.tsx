@@ -362,7 +362,7 @@ export const ErrorReportModal = ({
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={handleDiscard}
             aria-label='Close'
@@ -495,7 +495,7 @@ export const ErrorReportModal = ({
                         </Toggle>
                         <Button
                           variant='ghost'
-                          size='iconSm'
+                          size='icon'
                           type='button'
                           onClick={() => setIsPicking(false)}
                           aria-label='Cancel picker'
@@ -621,6 +621,7 @@ export const ErrorReportModal = ({
               </p>
               <div className='flex items-center gap-2'>
                 <Button
+                  size='lg'
                   type='button'
                   variant='ghost'
                   onClick={handleDiscard}
@@ -631,6 +632,7 @@ export const ErrorReportModal = ({
                   Cancel
                 </Button>
                 <Button
+                  size='lg'
                   variant='default'
                   type='button'
                   onClick={() => void handleSubmit()}

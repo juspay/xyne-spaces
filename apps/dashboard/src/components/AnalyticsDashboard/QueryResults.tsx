@@ -455,7 +455,7 @@ const QueryResults: React.FC<QueryResultsProps> = ({
                           !r.visualType) && (
                           <Button
                             variant='ghost'
-                            size='iconSm'
+                            size='icon'
                             onClick={() => setExpandedQueryId(r.queryId)}
                             title='Expand view'
                             aria-label='Expand view'
@@ -472,7 +472,7 @@ const QueryResults: React.FC<QueryResultsProps> = ({
                         )}
                         <Button
                           variant='ghost'
-                          size='iconSm'
+                          size='icon'
                           onClick={() => {
                             const query = queriesData.find(q2 => q2.id === r.queryId);
                             if (query) handleRefreshQuery(r.queryId, r.mappingId, query.queryJson);
@@ -489,7 +489,7 @@ const QueryResults: React.FC<QueryResultsProps> = ({
                         {onEditQuery && (
                           <Button
                             variant='ghost'
-                            size='iconSm'
+                            size='icon'
                             onClick={() => {
                               const query = queriesData.find(q2 => q2.id === r.queryId);
                               if (query)
@@ -512,7 +512,7 @@ const QueryResults: React.FC<QueryResultsProps> = ({
                         )}
                         <Button
                           variant='ghost'
-                          size='iconSm'
+                          size='icon'
                           onClick={() => void handleDelete(r.queryId)}
                           title='Delete query'
                           aria-label='Delete query'
@@ -589,7 +589,7 @@ const QueryResults: React.FC<QueryResultsProps> = ({
               <h2 className='text-lg font-bold truncate pr-4'>{expandedResult.queryTitle}</h2>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 onClick={() => setExpandedQueryId(null)}
                 title='Close'
                 aria-label='Close'

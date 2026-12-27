@@ -68,10 +68,9 @@ function EmbedActions({ url, onUnembed, onDelete, editable }: EmbedActionsProps)
       <Button
         type='button'
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         title='Open in new tab'
         aria-label='Open in new tab'
-        className='size-6'
         onMouseDown={action(() => openInNewTab(url))}
       >
         <ExternalLink className='size-[13px]' size={13} />
@@ -79,10 +78,9 @@ function EmbedActions({ url, onUnembed, onDelete, editable }: EmbedActionsProps)
       <Button
         type='button'
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         title='Copy link'
         aria-label='Copy link'
-        className='size-6'
         onMouseDown={action(() => {
           void copy(url);
           toast.success('Link copied');
@@ -95,10 +93,9 @@ function EmbedActions({ url, onUnembed, onDelete, editable }: EmbedActionsProps)
           <Button
             type='button'
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             title='Convert back to link'
             aria-label='Convert back to link'
-            className='size-6'
             onMouseDown={action(onUnembed)}
           >
             <Unlink className='size-[13px]' size={13} />
@@ -106,10 +103,9 @@ function EmbedActions({ url, onUnembed, onDelete, editable }: EmbedActionsProps)
           <Button
             type='button'
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             title='Delete'
             aria-label='Delete'
-            className='size-6'
             onMouseDown={action(onDelete)}
           >
             <Trash2 className='size-[13px]' size={13} />

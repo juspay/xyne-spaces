@@ -96,7 +96,7 @@ export const DeskConnectionCard = ({
           ? !hideDisconnect && (
               <Button
                 variant='destructive'
-                size='sm'
+                size='default'
                 type='button'
                 onClick={() => setShowDisconnectConfirm(true)}
                 disabled={isDisconnecting}
@@ -110,6 +110,7 @@ export const DeskConnectionCard = ({
             )
           : onReconnect && (
               <Button
+                size='lg'
                 variant='outline'
                 type='button'
                 data-ph-capture-attribute-track-id='desk_reconnect_integration'

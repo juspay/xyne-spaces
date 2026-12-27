@@ -45,7 +45,7 @@ function GateToast({
         size='icon-xs'
         aria-label='Close'
         onClick={() => toast.dismiss(toastId)}
-        className='absolute right-0 top-0 size-5'
+        className='absolute right-0 top-0'
         data-track-category='Tickets'
         data-track-name='CloseAssignGateToast'
       >

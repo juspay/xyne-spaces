@@ -351,7 +351,7 @@ function CollectionBrowser({
       {onOpen && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           tabIndex={-1}
           aria-label={`Open ${item.name}`}
@@ -362,7 +362,7 @@ function CollectionBrowser({
             e.stopPropagation();
             onOpen();
           }}
-          className='grid shrink-0 place-items-center size-7'
+          className='grid shrink-0 place-items-center'
           data-track-category='XyneAI'
           data-track-name='OPEN_KB_FOLDER'
         >
@@ -435,12 +435,12 @@ function CollectionBrowser({
         {inFolder && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={back}
             aria-label='Back'
             title='Back'
-            className='grid shrink-0 place-items-center size-7'
+            className='grid shrink-0 place-items-center'
             data-track-category='XyneAI'
             data-track-name='KB_FOLDER_BACK'
           >

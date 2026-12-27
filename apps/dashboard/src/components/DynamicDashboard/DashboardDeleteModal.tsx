@@ -24,6 +24,7 @@ export const DashboardDeleteModal = ({
       </p>
       <div className='flex justify-end gap-3'>
         <Button
+          size='lg'
           variant='secondary'
           onClick={onClose}
           disabled={isDeleting}
@@ -33,6 +34,7 @@ export const DashboardDeleteModal = ({
           Cancel
         </Button>
         <Button
+          size='lg'
           variant='destructive'
           onClick={onConfirm}
           disabled={isDeleting}

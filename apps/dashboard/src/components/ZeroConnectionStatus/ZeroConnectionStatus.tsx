@@ -105,7 +105,7 @@ export const ZeroConnectionStatus = ({
       {status.actionable ? (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={refreshConnection}
           data-ph-capture-attribute-track-id='reconnect_zero_connection'

@@ -85,7 +85,7 @@ function FileCard({ url, name }: { url: string; name: string }): ReactElement {
       </span>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon'
         type='button'
         title='Download'
         aria-label={`Download ${label}`}

@@ -93,13 +93,12 @@ export function FlowStepConfigPanel({
         </span>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           aria-label='Close gate settings'
           onClick={onClose}
           data-track-category='flow_plan_editor'
           data-track-name='close_gate_config'
-          className='size-7'
         >
           <X className='size-[13px]' size={13} />
         </Button>
@@ -212,27 +211,25 @@ export function FlowStepConfigPanel({
                 <div className='flex items-center gap-1'>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-xs'
                     type='button'
                     title='Edit form'
                     aria-label='Edit form'
                     onClick={() => void handleOpenAttachedForm()}
                     data-track-category='flow_plan_editor'
                     data-track-name='edit_gate_form'
-                    className='size-6'
                   >
                     <Settings2 className='size-3' size={12} />
                   </Button>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-xs'
                     type='button'
                     title='Detach form'
                     aria-label='Detach form'
                     onClick={() => setDraftFormGate({ type: 'form', formId: '' })}
                     data-track-category='flow_plan_editor'
                     data-track-name='remove_gate_form'
-                    className='size-6'
                   >
                     <X className='size-[11px]' size={11} />
                   </Button>
@@ -286,7 +283,7 @@ export function FlowStepConfigPanel({
       <div className='sticky bottom-0 mt-auto flex gap-2 border-t border-border bg-background px-4 py-3'>
         <Button
           variant='secondary'
-          size='sm'
+          size='default'
           className='flex-1'
           onClick={onClose}
           data-track-category='flow_plan_editor'
@@ -296,7 +293,7 @@ export function FlowStepConfigPanel({
         </Button>
         <Button
           variant='default'
-          size='sm'
+          size='default'
           className='flex-1'
           disabled={!canSavePanel}
           onClick={handleSavePanel}

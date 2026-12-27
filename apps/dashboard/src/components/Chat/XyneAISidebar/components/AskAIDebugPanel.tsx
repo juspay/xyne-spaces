@@ -354,7 +354,7 @@ function CopyJsonButton({ value }: { value: unknown }) {
   return (
     <Button
       variant='ghost'
-      size='sm'
+      size='xs'
       type='button'
       data-track-category='XyneAI'
       data-track-name='DEBUG_JSON_COPY'
@@ -424,12 +424,11 @@ function JsonViewerModal({
           <CopyJsonButton value={value} />
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             data-track-category='XyneAI'
             data-track-name='DEBUG_JSON_MODAL_CLOSE'
             onClick={onClose}
-            className='size-6'
             title='Close'
             aria-label='Close'
           >
@@ -473,12 +472,11 @@ function JsonViewer({
           <CopyJsonButton value={parsedValue} />
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             data-track-category='XyneAI'
             data-track-name='DEBUG_JSON_EXPAND'
             onClick={() => setExpanded(true)}
-            className='size-6'
             title='Open expanded JSON viewer'
             aria-label='Open expanded JSON viewer'
           >
@@ -567,12 +565,11 @@ function ToolResultView({ value }: { value: unknown }) {
           {activeView !== 'markdown' && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               data-track-category='XyneAI'
               data-track-name='DEBUG_TOOL_RESULT_EXPAND'
               onClick={() => setExpanded(true)}
-              className='size-6'
               title='Open expanded viewer'
               aria-label='Open expanded viewer'
             >
@@ -2967,7 +2964,7 @@ export function AskAIDebugPanel({
         </div>
         <Button
           variant='outline'
-          size='sm'
+          size='xs'
           type='button'
           data-track-category='XyneAI'
           data-track-name='DEBUG_PANEL_REFRESH'
@@ -2976,19 +2973,19 @@ export function AskAIDebugPanel({
             setRefreshVersion(version => version + 1);
           }}
           disabled={!conversationId || loading}
-          className="h-[25px] px-2 text-[10px] font-medium inline-flex items-center gap-1 border-xyne-border-subtle bg-xyne-surface-subtle text-xyne-fg-secondary dark:border-xyne-border-subtle dark:hover:border-xyne-border hover:border-xyne-border hover:bg-xyne-surface hover:text-xyne-fg-secondary dark:bg-xyne-surface-subtle dark:hover:bg-xyne-surface [&_svg:not([class*='size-'])]:size-auto"
+          className="px-2 text-[10px] font-medium inline-flex items-center gap-1 border-xyne-border-subtle bg-xyne-surface-subtle text-xyne-fg-secondary dark:border-xyne-border-subtle dark:hover:border-xyne-border hover:border-xyne-border hover:bg-xyne-surface hover:text-xyne-fg-secondary dark:bg-xyne-surface-subtle dark:hover:bg-xyne-surface [&_svg:not([class*='size-'])]:size-auto"
         >
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
           Refresh
         </Button>
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           data-track-category='XyneAI'
           data-track-name='DEBUG_PANEL_CLOSE'
           onClick={onClose}
-          className='flex items-center justify-center size-7 border-xyne-border-subtle bg-xyne-surface-subtle text-xyne-fg-secondary dark:border-xyne-border-subtle dark:hover:border-xyne-border hover:border-xyne-border hover:bg-xyne-surface hover:text-xyne-fg-secondary dark:bg-xyne-surface-subtle dark:hover:bg-xyne-surface'
+          className='flex items-center justify-center border-xyne-border-subtle bg-xyne-surface-subtle text-xyne-fg-secondary dark:border-xyne-border-subtle dark:hover:border-xyne-border hover:border-xyne-border hover:bg-xyne-surface hover:text-xyne-fg-secondary dark:bg-xyne-surface-subtle dark:hover:bg-xyne-surface'
           aria-label='Close debugger'
         >
           <X size={16} />

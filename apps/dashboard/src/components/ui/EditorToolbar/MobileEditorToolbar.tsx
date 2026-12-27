@@ -165,7 +165,7 @@ export const MobileEditorToolbar: React.FC<MobileEditorToolbarProps> = ({
       {/* Close Button - Fixed on left */}
       <Button
         variant='default'
-        size='iconSm'
+        size='icon'
         type='button'
         onClick={onClose}
         data-track-category='MOBILE_EDITOR_TOOLBAR'
@@ -235,12 +235,12 @@ export const MobileEditorToolbar: React.FC<MobileEditorToolbarProps> = ({
         {/* Clear Formatting */}
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={handleClearFormatting}
           data-track-category='MOBILE_EDITOR_TOOLBAR'
           data-track-name='CLEAR_FORMATTING'
-          className='size-7 shrink-0'
+          className='shrink-0'
           aria-label='Clear formatting'
           onMouseDown={e => e.preventDefault()}
         >
@@ -335,7 +335,7 @@ export const MobileEditorToolbar: React.FC<MobileEditorToolbarProps> = ({
       {/* Send button - Always visible on right */}
       <Button
         variant={hasContent ? 'default' : 'secondary'}
-        size='icon'
+        size='icon-lg'
         type='button'
         onClick={onSend}
         data-track-category='MOBILE_EDITOR_TOOLBAR'

@@ -135,11 +135,11 @@ export function InlineCommentThread({
         </span>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={onClose}
           aria-label='Close'
-          className='ml-auto grid place-items-center size-5'
+          className='ml-auto grid place-items-center'
           data-track-category='AskAI'
           data-track-name='inline-comment-close'
         >
@@ -157,12 +157,12 @@ export function InlineCommentThread({
               {index === 0 && store.resolve ? (
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   type='button'
                   onClick={() => resolve(comment)}
                   title='Resolve'
                   aria-label='Resolve'
-                  className='ml-auto grid place-items-center size-5'
+                  className='ml-auto grid place-items-center'
                   data-track-category='AskAI'
                   data-track-name='inline-comment-resolve'
                 >
@@ -196,12 +196,12 @@ export function InlineCommentThread({
           />
           <Button
             variant='default'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={reply}
             disabled={!draft.trim() || busy}
             aria-label='Reply'
-            className='grid shrink-0 place-items-center size-7'
+            className='grid shrink-0 place-items-center'
             data-track-category='AskAI'
             data-track-name='inline-comment-reply'
           >

@@ -288,7 +288,7 @@ export const LinkBoardsDialog = ({
           <div className='flex items-center gap-2'>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => onOpenChange(false)}
               data-track-category='Channel'
               data-track-name='CancelLinkBoards'
@@ -296,7 +296,7 @@ export const LinkBoardsDialog = ({
               Cancel
             </Button>
             <Button
-              size='sm'
+              size='default'
               onClick={() => void handleSave()}
               disabled={newBoardIds.length === 0 || isSaving}
               data-track-category='Channel'

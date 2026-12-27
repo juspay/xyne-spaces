@@ -132,7 +132,7 @@ export function KnowledgeCollectionBrowser({
           disabled={mine.length === 0}
           data-track-category='Claw Agents'
           data-track-name='Create agent v2: add KB selection'
-          className='flex shrink-0 items-center transition-opacity h-7'
+          className='flex shrink-0 items-center transition-opacity'
         >
           Add Selected
         </Button>
@@ -160,7 +160,7 @@ export function KnowledgeCollectionBrowser({
               {chips.map(chip => (
                 <Button
                   variant='secondary'
-                  size='sm'
+                  size='default'
                   key={chip.key}
                   type='button'
                   onClick={chip.onRemove}
@@ -393,13 +393,13 @@ function TreeRow({
       {expandable ? (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={onToggleExpanded}
           aria-label={expanded ? `Collapse ${label}` : `Expand ${label}`}
           data-track-category='Claw Agents'
           data-track-name='Create agent v2: expand KB folder'
-          className='flex shrink-0 items-center justify-center size-4'
+          className='flex shrink-0 items-center justify-center'
         >
           <Chevron className='size-3.5' aria-hidden />
         </Button>

@@ -195,7 +195,7 @@ export const AddPeopleForm: React.FC<AddPeopleFormProps> = ({
       <div className='flex gap-3'>
         <Button
           variant='ghost'
-          size='default'
+          size='lg'
           onClick={() => goToStep('people')}
           disabled={isLoading}
           data-track-category='ADD_CHAT_PARTICIPANTS'
@@ -205,7 +205,7 @@ export const AddPeopleForm: React.FC<AddPeopleFormProps> = ({
         </Button>
         <Button
           variant='default'
-          size='default'
+          size='lg'
           onClick={() => void handleSubmit()}
           disabled={!canConfirm}
           loading={isLoading}
@@ -236,7 +236,7 @@ export const AddPeopleForm: React.FC<AddPeopleFormProps> = ({
       <div className='flex justify-end gap-3'>
         <Button
           variant='ghost'
-          size='default'
+          size='lg'
           onClick={() => setConfirmingFullHistory(false)}
           disabled={isLoading}
           data-track-category='ADD_CHAT_PARTICIPANTS'
@@ -246,7 +246,7 @@ export const AddPeopleForm: React.FC<AddPeopleFormProps> = ({
         </Button>
         <Button
           variant='default'
-          size='default'
+          size='lg'
           onClick={() => void handleSubmit()}
           disabled={isLoading}
           loading={isLoading}
@@ -306,7 +306,7 @@ export const AddPeopleForm: React.FC<AddPeopleFormProps> = ({
         {onCancel && (
           <Button
             variant='ghost'
-            size='default'
+            size='lg'
             onClick={handleCancel}
             disabled={isLoading}
             data-track-category='ADD_CHAT_PARTICIPANTS'
@@ -318,7 +318,7 @@ export const AddPeopleForm: React.FC<AddPeopleFormProps> = ({
         )}
         <Button
           variant='default'
-          size='default'
+          size='lg'
           onClick={() => void handleNext()}
           disabled={selectedUsers.length === 0 || isLoading}
           loading={isLoading}

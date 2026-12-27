@@ -816,7 +816,7 @@ export const Summary = (props: SummaryProps): ReactElement => {
         <div className='flex justify-start items-center gap-2'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             aria-label='Close summary'
             onClick={onClose}
             className='overflow-hidden flex justify-center items-center gap-2.5'
@@ -934,10 +934,10 @@ export const Summary = (props: SummaryProps): ReactElement => {
                             {hasValidCitation && messageNumber && (
                               <Button
                                 variant='secondary'
-                                size='sm'
+                                size='xs'
                                 type='button'
                                 onClick={(): void => handleCitationClick(messageNumber)}
-                                className='text-[10px] ml-1 inline-flex justify-center items-center h-5'
+                                className='text-[10px] ml-1 inline-flex justify-center items-center'
                                 title={`Jump to message ${keypointNum}`}
                                 data-track-category='CHAT_SUMMARY'
                                 data-track-name='Jump_To_Citation'
@@ -958,7 +958,7 @@ export const Summary = (props: SummaryProps): ReactElement => {
             <div className='flex items-center justify-between pt-4 border-t border-border'>
               <p className='text-xs text-muted-foreground'>AI-generated messages may be wrong.</p>
               <Button
-                size='sm'
+                size='default'
                 variant='ghost'
                 type='button'
                 onClick={handleCopy}
@@ -978,6 +978,7 @@ export const Summary = (props: SummaryProps): ReactElement => {
           <div className='flex flex-col items-center justify-center h-full gap-4 text-muted-foreground'>
             <p className='text-red-500'>{error}</p>
             <Button
+              size='lg'
               variant='secondary'
               onClick={handleRefresh}
               trackId='retry_summary'

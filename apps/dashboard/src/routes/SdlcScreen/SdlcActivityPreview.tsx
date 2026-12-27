@@ -70,7 +70,7 @@ export function SdlcActivityPreview({ channelId }: SdlcActivityPreviewProps): Re
           <div className='flex justify-center pt-1'>
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               disabled={queryDetails.type !== 'complete'}
               onClick={() => {
                 const last = pageRows.at(-1);

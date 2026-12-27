@@ -128,6 +128,7 @@ export const DelayedMessageEditModal = ({
         {/* Action buttons */}
         <div className='flex justify-end gap-3 pt-2'>
           <Button
+            size='lg'
             variant='secondary'
             type='button'
             onClick={handleCancel}
@@ -138,6 +139,7 @@ export const DelayedMessageEditModal = ({
             Cancel
           </Button>
           <Button
+            size='lg'
             variant='default'
             type='button'
             onClick={() => void handleSave()}

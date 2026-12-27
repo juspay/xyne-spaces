@@ -75,6 +75,7 @@ export function EditScheduleDialog({
       footer={
         <>
           <Button
+            size='lg'
             variant='ghost'
             onClick={() => onOpenChange(false)}
             disabled={saving}
@@ -85,6 +86,7 @@ export function EditScheduleDialog({
             Cancel
           </Button>
           <Button
+            size='lg'
             variant='secondary'
             onClick={submit}
             loading={saving}

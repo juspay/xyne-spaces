@@ -74,7 +74,7 @@ const AppsMarketplaceScreen = (): ReactElement => {
               {view === 'apps' && (
                 <Button
                   variant='ghost'
-                  size='icon'
+                  size='icon-lg'
                   type='button'
                   className='text-muted-foreground aria-expanded:bg-muted aria-expanded:text-foreground'
                   onClick={toggleSearch}
@@ -89,6 +89,7 @@ const AppsMarketplaceScreen = (): ReactElement => {
               {/* The list's own toolbar (the Show filter) portals in here. */}
               {view === 'apps' && <div ref={setToolbarSlot} className='flex items-center' />}
               <Button
+                size='lg'
                 type='button'
                 onClick={() => setCreateOpen(true)}
                 data-track-category='Apps'

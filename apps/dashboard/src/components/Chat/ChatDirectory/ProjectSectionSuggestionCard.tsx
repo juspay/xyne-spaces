@@ -23,14 +23,14 @@ export const ProjectSectionSuggestionCard = ({
         </div>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={onDismiss}
           aria-label='Dismiss — you can still find this under New section'
           title='Dismiss — you can still find this under New section'
           data-track-category='CHAT_SIDEBAR'
           data-track-name='DISMISS_SECTION_SUGGESTION'
-          className='-mr-1 -mt-1 shrink-0 size-5'
+          className='-mr-1 -mt-1 shrink-0'
         >
           <MultipleCrossCancelDefault className='size-3.5' size={14} />
         </Button>
@@ -46,7 +46,7 @@ export const ProjectSectionSuggestionCard = ({
           onClick={onAccept}
           data-track-category='CHAT_SIDEBAR'
           data-track-name='ACCEPT_SECTION_SUGGESTION'
-          className='h-7 px-2.5 text-xs'
+          className='px-2.5 text-xs'
         >
           Try now
         </Button>

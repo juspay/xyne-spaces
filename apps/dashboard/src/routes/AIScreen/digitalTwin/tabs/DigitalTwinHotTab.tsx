@@ -89,7 +89,7 @@ const DigitalTwinHotTab = (): ReactElement => {
                       <Button
                         type='button'
                         variant='ghost'
-                        size='icon'
+                        size='icon-lg'
                         onClick={() => setPendingDelete(m.hindsightMemoryId)}
                         aria-label='Delete memory'
                         data-track-category='Claw Agents'

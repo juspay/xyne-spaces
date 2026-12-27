@@ -494,7 +494,7 @@ export const QueryDashboardScreen: React.FC = () => {
         <div className='px-6 py-4 flex items-center justify-between'>
           <div className='flex items-center gap-3'>
             <Button
-              size='sm'
+              size='default'
               variant='ghost'
               onClick={() => void navigate('/analytics-dashboard')}
               className='duration-200 flex items-center gap-1.5 group'
@@ -516,7 +516,7 @@ export const QueryDashboardScreen: React.FC = () => {
           </div>
           <Button
             variant='default'
-            size='sm'
+            size='default'
             onClick={() => {
               resetForm();
               setShowCreateModal(true);
@@ -554,7 +554,7 @@ export const QueryDashboardScreen: React.FC = () => {
                   data-track-category='ANALYTICS'
                   data-track-name='CLOSE_QUERY_MODAL'
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   className='text-foreground hover:bg-muted/60 rounded-lg transition-colors'
                 >
                   <ChevronLeft size={20} />
@@ -565,6 +565,7 @@ export const QueryDashboardScreen: React.FC = () => {
               </div>
               <div className='flex items-center gap-3'>
                 <Button
+                  size='lg'
                   variant='secondary'
                   onClick={handleCloseModal}
                   data-track-category='ANALYTICS'
@@ -574,6 +575,7 @@ export const QueryDashboardScreen: React.FC = () => {
                   Cancel
                 </Button>
                 <Button
+                  size='lg'
                   variant='default'
                   className='duration-200 font-medium'
                   onClick={() => void handleSaveQuery()}
@@ -684,7 +686,7 @@ export const QueryDashboardScreen: React.FC = () => {
                           </label>
                           <Button
                             variant='ghost'
-                            size='sm'
+                            size='default'
                             onClick={() => {
                               const f = fields?.filter(x => x.aggregatable)?.[0];
                               if (f)
@@ -783,7 +785,7 @@ export const QueryDashboardScreen: React.FC = () => {
                             <Button
                               aria-label={`Remove aggregation ${i + 1}`}
                               variant='ghost'
-                              size='icon'
+                              size='icon-lg'
                               onClick={() =>
                                 setAggregations(prev => prev.filter((_, x) => x !== i))
                               }
@@ -809,7 +811,7 @@ export const QueryDashboardScreen: React.FC = () => {
                         </label>
                         <Button
                           variant='ghost'
-                          size='sm'
+                          size='default'
                           onClick={() => {
                             const f = fields?.filter(x => !x.name.startsWith('custom.'))?.[0];
                             if (f) setGroupBy(p => [...p, f.name]);
@@ -869,7 +871,7 @@ export const QueryDashboardScreen: React.FC = () => {
                               <Button
                                 aria-label={`Remove group by ${i + 1}`}
                                 variant='ghost'
-                                size='icon'
+                                size='icon-lg'
                                 onClick={() => setGroupBy(prev => prev.filter((_, x) => x !== i))}
                                 data-track-category='ANALYTICS'
                                 data-track-name='Remove_Group_By'
@@ -916,7 +918,7 @@ export const QueryDashboardScreen: React.FC = () => {
                         </label>
                         <Button
                           variant='ghost'
-                          size='sm'
+                          size='default'
                           onClick={() => {
                             const f = fields?.filter(x => !x.isCustom)?.[0];
                             if (f) setOrderBy(p => [...p, { field: f.key, direction: 'ASC' }]);
@@ -981,7 +983,7 @@ export const QueryDashboardScreen: React.FC = () => {
                           <Button
                             aria-label={`Remove order by ${i + 1}`}
                             variant='ghost'
-                            size='icon'
+                            size='icon-lg'
                             onClick={() => setOrderBy(prev => prev.filter((_, x) => x !== i))}
                             data-track-category='ANALYTICS'
                             data-track-name='Remove_Order_By'

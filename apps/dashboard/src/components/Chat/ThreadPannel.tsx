@@ -1103,7 +1103,7 @@ export const ThreadMessages = ({
     <Tooltip content={`Open ${isDmThread || isPrivateChannel ? '' : '#'}${channelDisplayName}`}>
       <Button
         variant='ghost'
-        size='sm'
+        size='default'
         type='button'
         onClick={onChannelLinkClick ?? handleOpenInChannel}
         aria-label={`Open ${channelDisplayName}`}
@@ -1365,7 +1365,7 @@ export const ThreadMessages = ({
             <Tooltip content='Ask AI Conversation'>
               <Button
                 aria-label='Ask AI Conversation'
-                size='sm'
+                size='icon-sm'
                 variant='ghost'
                 onClick={() => {
                   if (onAskAI) {
@@ -1381,7 +1381,7 @@ export const ThreadMessages = ({
                 }}
                 data-track-category='THREAD_PANEL'
                 data-track-name='OPEN_XYNE_AI_FROM_THREAD'
-                className='h-7 w-7 rounded-lg'
+                className='rounded-lg'
               >
                 <XyneAIStar />
               </Button>
@@ -1423,10 +1423,10 @@ export const ThreadMessages = ({
             !channel?.isArchived && (
               <Tooltip content='Create ticket'>
                 <Button
-                  size='sm'
+                  size='icon-sm'
                   variant='ghost'
                   onClick={handleCreateTicket}
-                  className='h-7 w-7 rounded-lg'
+                  className='rounded-lg'
                   aria-label='Create ticket'
                   data-testid='thread-create-ticket-header-button'
                   data-track-category='THREAD_PANEL'
@@ -1442,8 +1442,8 @@ export const ThreadMessages = ({
             <DropdownMenuTrigger asChild>
               <Button
                 variant='ghost'
-                size='iconSm'
-                className='size-7 shrink-0'
+                size='icon-sm'
+                className='shrink-0'
                 title='More'
                 aria-label='More'
                 data-testid='thread-more-options-button'
@@ -1562,8 +1562,8 @@ export const ThreadMessages = ({
         <ShortcutTooltip label='Close' shortcut='global.toggleRightSidebar'>
           <Button
             variant='ghost'
-            size='sm'
-            className={cn('h-7 w-7 rounded-lg', actionIconClass)}
+            size='icon-sm'
+            className={cn('rounded-lg', actionIconClass)}
             onClick={resolvedOnClose ?? handleCloseTicketDetailsThread}
             aria-label='Close thread panel'
             data-track-category='THREAD_PANEL'
@@ -1657,7 +1657,7 @@ export const ThreadMessages = ({
                 <Tooltip content='Ask AI Conversation'>
                   <Button
                     aria-label='Ask AI Conversation'
-                    size='sm'
+                    size='icon-sm'
                     variant='ghost'
                     onClick={() => {
                       if (onAskAI) {
@@ -1673,7 +1673,7 @@ export const ThreadMessages = ({
                     }}
                     data-track-category='THREAD_PANEL'
                     data-track-name='OPEN_XYNE_AI_FROM_THREAD'
-                    className='h-7 w-7 rounded-lg'
+                    className='rounded-lg'
                   >
                     <XyneAIStar />
                   </Button>
@@ -1705,8 +1705,8 @@ export const ThreadMessages = ({
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant='ghost'
-                    size='iconSm'
-                    className='size-7 shrink-0'
+                    size='icon-sm'
+                    className='shrink-0'
                     title='More'
                     aria-label='More'
                     data-testid='thread-more-options-button'
@@ -1824,9 +1824,9 @@ export const ThreadMessages = ({
                     onClick={resolvedOnClose ?? handleCloseTicketDetailsThread}
                     data-track-category='THREAD_PANEL'
                     data-track-name='CLOSE_TICKET_DETAILS_THREAD'
-                    className={cn('h-7 w-7 rounded-lg', actionIconClass)}
+                    className={cn('rounded-lg', actionIconClass)}
                     variant='ghost'
-                    size='sm'
+                    size='icon-sm'
                     aria-label='Close Thread Panel'
                   >
                     <MultipleCrossCancelDefault size={16} />
@@ -1893,7 +1893,7 @@ export const ThreadMessages = ({
                     (resolvedOnClose ? (
                       <Button
                         variant='ghost'
-                        size='sm'
+                        size='default'
                         onClick={resolvedOnClose}
                         data-track-category='THREAD_PANEL'
                         data-track-name='CLOSE_THREAD_PANEL'
@@ -1904,9 +1904,9 @@ export const ThreadMessages = ({
                     ) : (
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xs'
                         onClick={handleCloseTicketDetailsThread}
-                        className='duration-200 size-6'
+                        className='duration-200'
                         aria-label='Close thread panel'
                         data-track-category='THREAD_PANEL'
                         data-track-name='CLOSE_THREAD_PANEL'
@@ -2052,8 +2052,8 @@ export const ThreadMessages = ({
                     <Tooltip content='Back to channel'>
                       <Button
                         variant='ghost'
-                        size='sm'
-                        className={cn('h-7 w-7 rounded-lg shrink-0', actionIconClass)}
+                        size='icon-sm'
+                        className={cn('rounded-lg shrink-0', actionIconClass)}
                         style={APP_NO_DRAG_STYLE}
                         onClick={() => void navigate(`/newWindow/chat/dir/${derivedChannelId}`)}
                         data-track-category='THREAD_PANEL'

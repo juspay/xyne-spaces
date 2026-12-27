@@ -325,10 +325,10 @@ const Info = ({
         </div>
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon-sm'
           aria-label='Close channel info'
           onClick={onClose}
-          className='flex items-center justify-center size-7'
+          className='flex items-center justify-center'
           data-track-category='CHAT_INFO'
           data-track-name='CLOSE_INFO'
           data-track-metadata={JSON.stringify({ channelId: channel.id })}
@@ -1046,6 +1046,7 @@ const ChannelMembers = ({
           </p>
           <div className='flex justify-end gap-3'>
             <Button
+              size='lg'
               variant='secondary'
               onClick={() => setRemoveDialogOpen(false)}
               data-track-category='CHAT_INFO'
@@ -1055,6 +1056,7 @@ const ChannelMembers = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               onClick={() => userToRemove && handleRemoveParticipant(userToRemove.id)}
               data-testid='confirm-remove-member'

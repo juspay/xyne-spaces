@@ -102,9 +102,8 @@ export function ScreenPickerModal(): React.ReactElement | null {
           <h2 className='text-foreground text-[15px] font-semibold'>Share your screen</h2>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             onClick={handleCancel}
-            className='size-7'
             aria-label='Close'
             data-track-category='screen-picker'
             data-track-name='close'
@@ -236,6 +235,7 @@ export function ScreenPickerModal(): React.ReactElement | null {
 
           <div className='flex items-center gap-2'>
             <Button
+              size='lg'
               variant='ghost'
               onClick={handleCancel}
               data-track-category='screen-picker'
@@ -244,6 +244,7 @@ export function ScreenPickerModal(): React.ReactElement | null {
               Cancel
             </Button>
             <Button
+              size='lg'
               onClick={handleShare}
               disabled={!selectedId}
               data-ph-capture-attribute-track-id='share_screen'

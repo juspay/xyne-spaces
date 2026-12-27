@@ -84,7 +84,7 @@ export const ArtifactPaneReference = ({
 
       {canRestore && (
         <Button
-          size='sm'
+          size='default'
           variant='ghost'
           type='button'
           onClick={() => restoreVersion(artifact.versionId as string)}

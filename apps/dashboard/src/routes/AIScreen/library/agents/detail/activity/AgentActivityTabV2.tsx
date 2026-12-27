@@ -452,14 +452,14 @@ export function AgentActivityTabV2({
   ): ReactElement => (
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon-sm'
       type='button'
       onClick={onClick}
       aria-label={label}
       aria-expanded={open}
       data-track-category='Claw Agents'
       data-track-name={trackName}
-      className='size-7 shrink-0'
+      className='shrink-0'
     >
       <SearchDefault className='size-4' aria-hidden />
     </Button>
@@ -519,7 +519,7 @@ export function AgentActivityTabV2({
               action={
                 canEdit ? (
                   <Button
-                    size='sm'
+                    size='default'
                     variant='secondary'
                     type='button'
                     onClick={() => setScheduleOpen(true)}

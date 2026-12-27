@@ -76,7 +76,7 @@ function ActionButton({
     <Button
       type='button'
       variant={primary ? 'default' : 'outline'}
-      size='sm'
+      size='default'
       onClick={onClick}
       disabled={busy}
       data-track-category='Developer tools'

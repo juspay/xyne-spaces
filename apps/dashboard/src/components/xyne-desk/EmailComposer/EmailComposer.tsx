@@ -2332,7 +2332,7 @@ export const EmailComposer = ({
                 </div>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   type='button'
                   onClick={() => setShowSendConfirm(false)}
                   className='-mr-1.5 flex shrink-0 items-center justify-center'
@@ -2442,6 +2442,7 @@ export const EmailComposer = ({
                 </span>
                 <div className='flex items-center gap-2'>
                   <Button
+                    size='lg'
                     variant='ghost'
                     type='button'
                     onClick={() => setShowSendConfirm(false)}
@@ -2455,6 +2456,7 @@ export const EmailComposer = ({
                     Back to edit
                   </Button>
                   <Button
+                    size='lg'
                     variant='default'
                     type='button'
                     onClick={runSendEmail}
@@ -2619,10 +2621,10 @@ export const EmailComposer = ({
                 {features.showCollapseIcon && !setReplyMode && (
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-xs'
                     type='button'
                     onClick={() => setIsExpanded(false)}
-                    className='shrink-0 mt-0.5 size-5'
+                    className='shrink-0 mt-0.5'
                     title='Collapse'
                     aria-label='Collapse'
                     data-track-category='Support'
@@ -2717,7 +2719,7 @@ export const EmailComposer = ({
                       {onClose && features.showDiscardButton && (
                         <Button
                           variant='destructive'
-                          size='iconSm'
+                          size='icon-xs'
                           type='button'
                           onMouseDown={() => {
                             if (!isComposeMode) suppressNextReplyAutosaveRef.current = true;
@@ -2785,7 +2787,7 @@ export const EmailComposer = ({
                             }
                           }}
                           disabled={isSending}
-                          className='ml-0.5 flex items-center justify-center size-6'
+                          className='ml-0.5 flex items-center justify-center'
                           aria-label='Discard draft'
                           title='Discard draft'
                           data-track-category='Support'
@@ -2798,14 +2800,14 @@ export const EmailComposer = ({
                       {onClose && features.showMinimizeButton && (
                         <Button
                           variant='ghost'
-                          size='iconSm'
+                          size='icon-xs'
                           type='button'
                           onClick={() => {
                             if (hasEmailBody && isDirty) saveReplyDraft(emailContent);
                             onClose();
                           }}
                           disabled={isSending}
-                          className='ml-0.5 flex items-center justify-center size-6'
+                          className='ml-0.5 flex items-center justify-center'
                           aria-label='Minimize reply'
                           title='Minimize (keeps draft)'
                           data-track-category='Support'
@@ -2930,7 +2932,7 @@ export const EmailComposer = ({
               >
                 <Button
                   variant='ghost'
-                  size='sm'
+                  size='icon-sm'
                   type='button'
                   onClick={() => {
                     void (async (): Promise<void> => {
@@ -2942,7 +2944,7 @@ export const EmailComposer = ({
                     })();
                   }}
                   disabled={isSending || !hasEmailBody || subjectAI.isGenerating}
-                  className='shrink-0 flex items-center justify-center rounded-full h-7 size-7'
+                  className='shrink-0 flex items-center justify-center rounded-full'
                   aria-label='Suggest subject with AI'
                   data-track-category='Support'
                   data-track-name='SuggestComposeSubject'
@@ -3021,7 +3023,7 @@ export const EmailComposer = ({
                   ) : (
                     <Button
                       variant='outline'
-                      size='sm'
+                      size='default'
                       type='button'
                       onClick={() => setAiPaneOpen(true)}
                       className='flex items-center gap-2 self-start rounded-full shrink-0'
@@ -3135,7 +3137,7 @@ export const EmailComposer = ({
                   aria-label={`Tell ${draftAgentName} what to write`}
                 />
                 <Button
-                  size='sm'
+                  size='default'
                   variant='ghost'
                   type='button'
                   onClick={() => {
@@ -3150,7 +3152,7 @@ export const EmailComposer = ({
                 </Button>
                 <Button
                   variant='default'
-                  size='sm'
+                  size='default'
                   type='button'
                   onClick={() => {
                     if (aiPromptText.trim().length === 0) return;
@@ -3188,11 +3190,11 @@ export const EmailComposer = ({
                 <Tooltip content='Attach files' side='top' delayDuration={300}>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-sm'
                     type='button'
                     onClick={() => fileInputRef.current?.click()}
                     disabled={isSending || isUploadingAttachments}
-                    className='flex items-center justify-center rounded-full size-7'
+                    className='flex items-center justify-center rounded-full'
                     aria-label='Attach files'
                     data-track-category='Support'
                     data-track-name='AddEmailAttachment'
@@ -3212,9 +3214,9 @@ export const EmailComposer = ({
                   <DropdownMenuTrigger asChild>
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon-sm'
                       type='button'
-                      className='flex items-center justify-center rounded-full size-7'
+                      className='flex items-center justify-center rounded-full'
                       title={
                         selectedSignatureId
                           ? (signatures.find(s => s.id === selectedSignatureId)?.name ??
@@ -3271,13 +3273,13 @@ export const EmailComposer = ({
                 <Tooltip content='Add signature' side='top' delayDuration={300}>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-sm'
                     type='button'
                     onClick={() => {
                       const base = channelId ? `${supportBase}/${channelId}` : supportBase;
                       void composerNavigate(`${base}?openSettings=signatures`);
                     }}
-                    className='flex items-center justify-center rounded-full size-7'
+                    className='flex items-center justify-center rounded-full'
                     aria-label='Add signature'
                     data-track-category='email-compose'
                     data-track-name='add-signature'
@@ -3289,11 +3291,11 @@ export const EmailComposer = ({
               <Tooltip content='Clear body (Ctrl+Z to undo)' side='top' delayDuration={300}>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   type='button'
                   onClick={handleClearBody}
                   disabled={isSending || !hasEmailBody || aiDraft.isDraftActive}
-                  className='flex items-center justify-center rounded-full size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
+                  className='flex items-center justify-center rounded-full disabled:pointer-events-auto disabled:cursor-not-allowed'
                   aria-label='Clear email body'
                   data-track-category='Support'
                   data-track-name='ClearEmailBody'
@@ -3336,7 +3338,7 @@ export const EmailComposer = ({
                     variant='ghost'
                     size='sm'
                     type='button'
-                    className='flex items-center gap-1.5 rounded-full h-7'
+                    className='flex items-center gap-1.5 rounded-full'
                     onClick={() => onSeeSources(aiDraft.sessionId ?? undefined)}
                     aria-label='See sources'
                     data-track-category='Support'
@@ -3349,8 +3351,8 @@ export const EmailComposer = ({
               )}
               <Button
                 variant='default'
-                size='sm'
-                className='flex items-center justify-center rounded-full disabled:pointer-events-auto disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 size-8'
+                size='icon'
+                className='flex items-center justify-center rounded-full disabled:pointer-events-auto disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100'
                 onClick={runSendEmail}
                 disabled={
                   !canSendDeskEmail ||

@@ -65,12 +65,11 @@ export const EmailTagWithAvatar = ({
         {!disabled && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             onClick={e => {
               e.stopPropagation();
               onRemove();
             }}
-            className='size-5'
             aria-label={`Remove ${email}`}
             data-track-category='EMAIL'
             data-track-name='RemoveEmailTag'

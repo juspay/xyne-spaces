@@ -117,7 +117,7 @@ export function DatabaseVisualizerDialog({
               <>
                 <Button
                   variant='ghost'
-                  size='icon'
+                  size='icon-lg'
                   type='button'
                   onClick={() => {
                     refreshMutation.reset();
@@ -137,7 +137,7 @@ export function DatabaseVisualizerDialog({
                 </Button>
                 <Button
                   variant='destructive'
-                  size='icon'
+                  size='icon-lg'
                   type='button'
                   onClick={() => {
                     deleteMutation.reset();
@@ -192,7 +192,7 @@ export function DatabaseVisualizerDialog({
             </div>
             <Button
               variant='ghost'
-              size='icon'
+              size='icon-lg'
               type='button'
               onClick={() => onOpenChange(false)}
               aria-label='Close'
@@ -271,6 +271,7 @@ export function DatabaseVisualizerDialog({
           )}
           <div className='mt-5 flex justify-end gap-2'>
             <Button
+              size='lg'
               variant='ghost'
               type='button'
               onClick={() => setConfirmRefresh(false)}
@@ -281,6 +282,7 @@ export function DatabaseVisualizerDialog({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='default'
               type='button'
               onClick={onRefreshConfirmed}
@@ -318,6 +320,7 @@ export function DatabaseVisualizerDialog({
           )}
           <div className='mt-5 flex justify-end gap-2'>
             <Button
+              size='lg'
               variant='ghost'
               type='button'
               onClick={() => setConfirmDelete(false)}
@@ -328,6 +331,7 @@ export function DatabaseVisualizerDialog({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               type='button'
               onClick={onDeleteConfirmed}

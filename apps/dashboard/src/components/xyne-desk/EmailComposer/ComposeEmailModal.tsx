@@ -184,13 +184,12 @@ export const ComposeEmailModal = ({
           </Button>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xs'
             type='button'
             onClick={e => {
               e.stopPropagation();
               onClose();
             }}
-            className='size-6'
             aria-label='Close compose'
             title='Close'
             data-track-category='Support'

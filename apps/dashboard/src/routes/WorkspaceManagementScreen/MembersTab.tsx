@@ -128,7 +128,7 @@ export const MembersTab = (): ReactElement => {
         {canEditAccess && canManageMembers && !isGuest && (
           <Button
             variant='secondary'
-            size='sm'
+            size='default'
             onClick={() => setEditingUser(user)}
             data-track-category='workspace-management'
             data-track-name='EDIT_USER_ACCESS'
@@ -141,9 +141,9 @@ export const MembersTab = (): ReactElement => {
             <DropdownMenuTrigger asChild>
               <Button
                 variant='ghost'
-                size='sm'
+                size='icon'
                 aria-label={`More actions for ${user.name}`}
-                className='h-8 w-8 p-0'
+                className='p-0'
                 data-track-category='workspace-management'
                 data-track-name='OPEN_MEMBER_ACTIONS'
               >
@@ -272,6 +272,7 @@ export const MembersTab = (): ReactElement => {
           </p>
           <div className='flex gap-3 justify-end pt-2'>
             <Button
+              size='lg'
               variant='outline'
               onClick={() => setUserToRemove(null)}
               data-track-category='workspace-management'
@@ -280,6 +281,7 @@ export const MembersTab = (): ReactElement => {
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               onClick={confirmRemoveMember}
               data-track-category='workspace-management'

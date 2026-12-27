@@ -97,7 +97,7 @@ const ImpactAttachments = ({
           />
           <Button
             type='button'
-            size='sm'
+            size='default'
             variant='outline'
             onClick={() => fileInputRef.current?.click()}
             data-track-category='RCA'
@@ -519,7 +519,7 @@ export const ImpactForm = ({
           </h4>
           <Button
             type='button'
-            size={isExisting ? 'iconSm' : 'sm'}
+            size={isExisting ? 'icon' : 'default'}
             variant='ghost'
             className={
               isExisting
@@ -659,7 +659,7 @@ export const ImpactForm = ({
                   />
                   <Button
                     type='button'
-                    size='sm'
+                    size='default'
                     variant='outline'
                     onClick={() => pendingFileInputsRef.current[id]?.click()}
                     data-track-category='RCA'
@@ -725,7 +725,7 @@ export const ImpactForm = ({
           </div>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={() => onPhaseChange('rca')}
             data-track-category='RCA'
             data-track-name='GO_TO_RCA_PHASE'
@@ -806,6 +806,7 @@ export const ImpactForm = ({
           {!isLocked && (
             <div className='pt-4'>
               <Button
+                size='lg'
                 type='button'
                 variant='outline'
                 className='gap-1'
@@ -845,6 +846,7 @@ export const ImpactForm = ({
                 {((existingImpactValues?.length ?? 0) > 0 ||
                   (pendingImpactValues?.length ?? 0) > 0) && (
                   <Button
+                    size='lg'
                     type='button'
                     variant='outline'
                     onClick={() => void handleSaveDraftClick()}
@@ -857,6 +859,7 @@ export const ImpactForm = ({
                   </Button>
                 )}
                 <Button
+                  size='lg'
                   type='button'
                   onClick={() => void handleSaveAll()}
                   data-track-category='RCA'

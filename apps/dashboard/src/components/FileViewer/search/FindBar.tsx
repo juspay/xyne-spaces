@@ -150,12 +150,12 @@ export const FindBar: React.FC = () => {
       <ShortcutTooltip label='Previous match' shortcut='viewer.findPrevious' side='bottom'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={prev}
           disabled={!hasResults}
           className={cn(
-            'size-6',
+            '',
             hasResults
               ? 'text-white/70 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
               : 'text-white/25',
@@ -171,12 +171,12 @@ export const FindBar: React.FC = () => {
       <ShortcutTooltip label='Next match' shortcut='viewer.findNext' side='bottom'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={next}
           disabled={!hasResults}
           className={cn(
-            'size-6',
+            '',
             hasResults
               ? 'text-white/70 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
               : 'text-white/25',
@@ -191,10 +191,10 @@ export const FindBar: React.FC = () => {
 
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         onClick={close}
-        className='inline-flex shrink-0 items-center justify-center size-6 text-white/70 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
+        className='inline-flex shrink-0 items-center justify-center text-white/70 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
         title='Close (Esc)'
         aria-label='Close find bar'
         data-track-category='FileViewer'

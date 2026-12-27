@@ -72,6 +72,7 @@ export function ProjectDialogs({
           </p>
           <div className='flex justify-end gap-2 px-5 pb-4'>
             <Button
+              size='lg'
               variant='outline'
               onClick={close}
               disabled={isBusy}
@@ -81,6 +82,7 @@ export function ProjectDialogs({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               loading={isBusy}
               onClick={() => {
@@ -176,6 +178,7 @@ export function ProjectDialogs({
         </div>
         <div className='flex justify-end gap-2 px-5 pb-4'>
           <Button
+            size='lg'
             variant='outline'
             onClick={close}
             disabled={isBusy}
@@ -185,6 +188,7 @@ export function ProjectDialogs({
             Cancel
           </Button>
           <Button
+            size='lg'
             loading={isBusy}
             disabled={Boolean(nameError)}
             onClick={submit}
@@ -215,10 +219,10 @@ function DialogHeader({
       <h2 className='pr-2 text-base font-semibold leading-tight text-foreground'>{title}</h2>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         onClick={onClose}
-        className='shrink-0 size-6'
+        className='shrink-0'
         aria-label='Close'
         data-track-category='XyneAI'
         data-track-name={trackName}

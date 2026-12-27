@@ -168,10 +168,10 @@ export const LiveRecordingControlBar = ({
           <Button
             type='button'
             variant='destructive'
-            size='icon'
+            size='icon-xl'
             onClick={handleStop}
             disabled={isStopping}
-            className='size-11 shrink-0 rounded-full transition-transform active:scale-95 motion-reduce:transform-none'
+            className='shrink-0 rounded-full transition-transform active:scale-95 motion-reduce:transform-none'
             aria-label='Stop recording'
             title='Recording — click to stop and finalize'
             data-track-category='RecordingDetailV2'
@@ -190,7 +190,7 @@ export const LiveRecordingControlBar = ({
             size='icon'
             onClick={handleTogglePause}
             disabled={isStopping}
-            className='size-8 shrink-0 rounded-full border-border bg-card text-muted-foreground transition-colors hover:text-foreground'
+            className='shrink-0 rounded-full border-border bg-card text-muted-foreground transition-colors hover:text-foreground'
             aria-label={isPaused ? 'Resume recording' : 'Pause recording'}
             title={isPaused ? 'Resume recording' : 'Pause recording'}
             data-track-category='RecordingDetailV2'
@@ -233,11 +233,11 @@ export const LiveRecordingControlBar = ({
               <Button
                 type='button'
                 variant='ghost'
-                size='icon'
+                size='icon-lg'
                 onClick={onToggleCamera}
                 disabled={isPaused || isStopping}
                 className={cn(
-                  'size-9 shrink-0 rounded-xl border',
+                  'shrink-0 rounded-xl border',
                   isCameraEnabled
                     ? 'border-border bg-foreground text-background hover:bg-foreground/85 hover:text-background'
                     : 'border-transparent text-muted-foreground hover:text-foreground',
@@ -264,11 +264,11 @@ export const LiveRecordingControlBar = ({
                 <Button
                   type='button'
                   variant='ghost'
-                  size='icon'
+                  size='icon-lg'
                   onClick={onToggleScreenShare}
                   disabled={isPaused || isStopping}
                   className={cn(
-                    'size-9 shrink-0 rounded-xl border',
+                    'shrink-0 rounded-xl border',
                     isScreenShareEnabled
                       ? 'border-border bg-foreground text-background hover:bg-foreground/85 hover:text-background'
                       : 'border-transparent text-muted-foreground hover:text-foreground',
@@ -459,7 +459,7 @@ const RecordedTimelineBar = ({
         onClick={() => void playback.toggle()}
         disabled={!onLoadAudio || playback.state === 'loading' || video.isOpen}
         aria-busy={isAudioBusy}
-        className='size-8 rounded-full border-border bg-card text-muted-foreground hover:text-foreground'
+        className='rounded-full border-border bg-card text-muted-foreground hover:text-foreground'
         aria-label={audioControlLabel}
         title={audioControlLabel}
         data-track-category='RecordingDetailV2'

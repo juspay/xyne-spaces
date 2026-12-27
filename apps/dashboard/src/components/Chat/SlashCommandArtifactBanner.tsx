@@ -186,10 +186,10 @@ export const SlashCommandArtifactBanner = ({
         </span>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={() => setIsOpen(false)}
-          className='-mr-1 flex shrink-0 items-center justify-center size-5'
+          className='-mr-1 flex shrink-0 items-center justify-center'
           aria-label='Close slash command artifact alerts'
           data-track-category='SLASH_COMMAND_ARTIFACT'
           data-track-name='CLOSE_BANNER_POPOVER'
@@ -206,10 +206,10 @@ export const SlashCommandArtifactBanner = ({
         <div className='flex min-w-0 items-center gap-2'>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             type='button'
             onClick={viewArtifact}
-            className='h-[30px] font-semibold text-xs flex shrink-0 items-center gap-1.5'
+            className='font-semibold text-xs flex shrink-0 items-center gap-1.5'
             data-track-category='SLASH_COMMAND_ARTIFACT'
             data-track-name='VIEW_FROM_BANNER'
             data-track-metadata={trackingMetadata}
@@ -221,7 +221,7 @@ export const SlashCommandArtifactBanner = ({
           {item.activeCallExternalId && (
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               type='button'
               onClick={() => {
                 if (!isInThisCall) {
@@ -236,7 +236,7 @@ export const SlashCommandArtifactBanner = ({
               }}
               disabled={isInThisCall}
               data-ph-capture-attribute-track-id='join_call_from_banner'
-              className='h-[30px] font-semibold text-xs flex shrink-0 items-center gap-1.5'
+              className='font-semibold text-xs flex shrink-0 items-center gap-1.5'
               data-track-category='SLASH_COMMAND_ARTIFACT'
               data-track-name='JOIN_CALL_FROM_BANNER'
               data-track-metadata={JSON.stringify({
@@ -255,7 +255,7 @@ export const SlashCommandArtifactBanner = ({
           <div className='flex h-[30px] shrink-0 items-center overflow-hidden rounded-lg border border-border bg-background'>
             <Button
               variant='ghost'
-              size='iconLg'
+              size='icon-xl'
               type='button'
               onClick={() => paginate(-1)}
               className='flex items-center justify-center h-full w-7'
@@ -270,7 +270,7 @@ export const SlashCommandArtifactBanner = ({
             </span>
             <Button
               variant='ghost'
-              size='iconLg'
+              size='icon-xl'
               type='button'
               onClick={() => paginate(1)}
               className='flex items-center justify-center h-full w-7'

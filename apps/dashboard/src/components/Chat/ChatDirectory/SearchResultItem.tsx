@@ -278,12 +278,11 @@ const AttachmentSearchResultItem = ({
             result.searchContext?.subApp?.toUpperCase() !== 'TRANSCRIPT' && (
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 onClick={e => {
                   e.stopPropagation();
                   onPreview(result);
                 }}
-                className='size-6'
                 title='Preview file'
                 aria-label='Preview file'
                 data-track-category='GLOBAL_SEARCH'

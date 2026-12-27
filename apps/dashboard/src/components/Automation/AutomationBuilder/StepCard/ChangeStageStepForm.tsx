@@ -198,7 +198,7 @@ function StageFormValuesField({
                 </div>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   type='button'
                   onClick={() => onChange(rows.filter((_, i) => i !== index))}
                   aria-label='Remove form value'
@@ -224,7 +224,7 @@ function StageFormValuesField({
       <div className='flex flex-wrap gap-2'>
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => onChange([...rows, { fieldName: '', value: '' }])}
           data-track-category='automation-builder'
           data-track-name='change-stage-form-value-add'
@@ -235,7 +235,7 @@ function StageFormValuesField({
         {missingRequired.length > 0 && (
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={() =>
               onChange([
                 ...rows,

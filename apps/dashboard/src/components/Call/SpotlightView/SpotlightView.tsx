@@ -198,7 +198,7 @@ export function SpotlightView({
             {onExit && (
               <Button
                 variant='outline'
-                size='icon'
+                size='icon-lg'
                 onClick={onExit}
                 className={cn(OVERLAY_BUTTON, 'rounded-full')}
                 aria-label='Back to grid view'
@@ -214,7 +214,7 @@ export function SpotlightView({
             {mainMode === 'camera' && mainIsSharing && (
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 onClick={() => onSelect(mainParticipant.identity, 'screen')}
                 className={cn(
                   'h-auto gap-1.5 border-white/10 bg-black/70 text-white backdrop-blur-xs hover:bg-black/80 hover:text-white dark:border-white/10 dark:bg-black/70 dark:hover:bg-black/80',
@@ -237,7 +237,7 @@ export function SpotlightView({
             {allowFullScreen && (
               <Button
                 variant='outline'
-                size={compact ? 'iconSm' : 'icon'}
+                size={compact ? 'icon' : 'icon-lg'}
                 onClick={handleExpandClick}
                 className={cn(OVERLAY_BUTTON, 'rounded-full')}
                 aria-label={

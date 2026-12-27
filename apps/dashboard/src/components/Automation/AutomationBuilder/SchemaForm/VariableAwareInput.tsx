@@ -162,11 +162,11 @@ function VariableInsertButton({
       trigger={
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           aria-label='Insert variable'
           title='Insert variable'
-          className='-mr-1 flex items-center justify-center size-7'
+          className='-mr-1 flex items-center justify-center'
         >
           <VariableIcon className='size-3.5' />
         </Button>

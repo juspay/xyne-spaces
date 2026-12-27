@@ -1649,6 +1649,7 @@ const JiraMigrationScreen = (): ReactElement => {
 
                   <div className='flex items-end'>
                     <Button
+                      size='lg'
                       className='w-full lg:w-auto'
                       onClick={() => void handleMoveChannelProject()}
                       data-track-category='jira_migration'
@@ -1803,6 +1804,7 @@ const JiraMigrationScreen = (): ReactElement => {
 
                 <div className='flex justify-end'>
                   <Button
+                    size='lg'
                     variant={purgeDryRun ? 'outline' : 'default'}
                     onClick={() => void handlePurgeProjectMigration()}
                     data-track-category='jira_migration'
@@ -2089,6 +2091,7 @@ const JiraMigrationScreen = (): ReactElement => {
 
                 <div className='flex justify-end'>
                   <Button
+                    size='lg'
                     variant={moveChannelDryRun ? 'outline' : 'default'}
                     onClick={() => void handleMoveJiraProjectChannel()}
                     data-track-category='jira_migration'
@@ -2347,6 +2350,7 @@ const JiraMigrationScreen = (): ReactElement => {
 
                 <div className='flex justify-end'>
                   <Button
+                    size='lg'
                     variant={moveDryRun ? 'outline' : 'default'}
                     onClick={() => void handleMoveJiraProjectBoard()}
                     data-track-category='jira_migration'
@@ -2479,6 +2483,7 @@ const JiraMigrationScreen = (): ReactElement => {
                         priority over project-wide filters.
                       </p>
                       <Button
+                        size='lg'
                         variant='outline'
                         className='mt-3 w-full'
                         onClick={() => void handleFetchBoards()}
@@ -2755,6 +2760,7 @@ const JiraMigrationScreen = (): ReactElement => {
                                 </p>
                               )}
                               <Button
+                                size='lg'
                                 onClick={() => void handlePerBoardImport()}
                                 data-track-category='jira_migration'
                                 data-track-name='START_PER_BOARD_IMPORT'
@@ -3056,6 +3062,7 @@ const JiraMigrationScreen = (): ReactElement => {
 
                     <div className='mt-4 flex flex-wrap gap-2'>
                       <Button
+                        size='lg'
                         onClick={() => {
                           setPageTokens([undefined]);
                           setPageIndex(0);
@@ -3072,6 +3079,7 @@ const JiraMigrationScreen = (): ReactElement => {
                             : 'Load Preview'}
                       </Button>
                       <Button
+                        size='lg'
                         variant='outline'
                         onClick={() => setIsHistoryModalOpen(true)}
                         data-track-category='jira_migration'
@@ -3169,6 +3177,7 @@ const JiraMigrationScreen = (): ReactElement => {
                         ))}
                       </select>
                       <Button
+                        size='lg'
                         variant='outline'
                         onClick={() => void handlePreview()}
                         data-track-category='jira_migration'
@@ -3282,6 +3291,7 @@ const JiraMigrationScreen = (): ReactElement => {
                       </p>
                     </div>
                     <Button
+                      size='lg'
                       variant='outline'
                       onClick={() =>
                         setJiraStatusSequence(
@@ -3451,6 +3461,7 @@ const JiraMigrationScreen = (): ReactElement => {
 
                 <div className='mt-6 flex flex-wrap items-center gap-3 border-t border-border/60 pt-5'>
                   <Button
+                    size='lg'
                     variant='outline'
                     onClick={() => setMigrationPhase('setup')}
                     data-track-category='jira_migration'
@@ -3459,6 +3470,7 @@ const JiraMigrationScreen = (): ReactElement => {
                     ← Back to Configure
                   </Button>
                   <Button
+                    size='lg'
                     onClick={() => setMigrationPhase('migrate')}
                     data-track-category='jira_migration'
                     data-track-name='GO_TO_MIGRATE_PHASE'
@@ -3493,6 +3505,7 @@ const JiraMigrationScreen = (): ReactElement => {
                 </div>
                 <div className='flex flex-wrap items-center gap-2'>
                   <Button
+                    size='lg'
                     variant='outline'
                     onClick={() => setMigrationPhase('map-statuses')}
                     disabled={isImportLoading}
@@ -3526,6 +3539,7 @@ const JiraMigrationScreen = (): ReactElement => {
                     </label>
                   </div>
                   <Button
+                    size='lg'
                     variant='outline'
                     onClick={() => void handleResolveUsers()}
                     disabled={isImportLoading || isResolveUsersLoading}
@@ -3535,6 +3549,7 @@ const JiraMigrationScreen = (): ReactElement => {
                     {isResolveUsersLoading ? 'Scanning Users...' : 'Scan Users'}
                   </Button>
                   <Button
+                    size='lg'
                     onClick={() => void handleImport()}
                     data-track-category='jira_migration'
                     data-track-name='START_IMPORT'
@@ -3581,6 +3596,7 @@ const JiraMigrationScreen = (): ReactElement => {
                             </p>
                           </div>
                           <Button
+                            size='lg'
                             variant='outline'
                             onClick={() => {
                               setUserEmailMappings(prev => {
@@ -3626,6 +3642,7 @@ const JiraMigrationScreen = (): ReactElement => {
                     </p>
                     <div className='flex items-center gap-2'>
                       <Button
+                        size='lg'
                         variant='outline'
                         onClick={() => setResolvedUsersPage(p => Math.max(0, p - 1))}
                         data-track-category='jira_migration'
@@ -3635,6 +3652,7 @@ const JiraMigrationScreen = (): ReactElement => {
                         Prev
                       </Button>
                       <Button
+                        size='lg'
                         variant='outline'
                         onClick={() =>
                           setResolvedUsersPage(p =>
@@ -3831,6 +3849,7 @@ const JiraMigrationScreen = (): ReactElement => {
                     <div className='mt-2 flex flex-wrap justify-end gap-2'>
                       {migrationProgress.controlStatus === 'paused' ? (
                         <Button
+                          size='lg'
                           variant='outline'
                           onClick={() => void handleResumeMigration()}
                           data-track-category='jira_migration'
@@ -3840,6 +3859,7 @@ const JiraMigrationScreen = (): ReactElement => {
                         </Button>
                       ) : (
                         <Button
+                          size='lg'
                           variant='outline'
                           onClick={() => void handlePauseMigration()}
                           data-track-category='jira_migration'
@@ -3849,6 +3869,7 @@ const JiraMigrationScreen = (): ReactElement => {
                         </Button>
                       )}
                       <Button
+                        size='lg'
                         variant='outline'
                         onClick={() => void handleStopMigration()}
                         data-track-category='jira_migration'
@@ -4121,7 +4142,7 @@ const JiraMigrationScreen = (): ReactElement => {
                   <div className='mt-3 flex items-center justify-end gap-2'>
                     <Button
                       variant='outline'
-                      size='sm'
+                      size='default'
                       onClick={() => setIssueResultPage(page => Math.max(0, page - 1))}
                       data-track-category='jira_migration'
                       data-track-name='ISSUE_RESULTS_PREV_PAGE'
@@ -4131,7 +4152,7 @@ const JiraMigrationScreen = (): ReactElement => {
                     </Button>
                     <Button
                       variant='outline'
-                      size='sm'
+                      size='default'
                       onClick={() =>
                         setIssueResultPage(page => Math.min(issueResultPageCount - 1, page + 1))
                       }
@@ -4359,7 +4380,7 @@ const JiraMigrationScreen = (): ReactElement => {
                   <div className='flex items-center gap-2'>
                     <Button
                       variant='outline'
-                      size='sm'
+                      size='default'
                       onClick={() => void handlePreviousPage()}
                       data-track-category='jira_migration'
                       data-track-name='PREVIEW_PREV_PAGE'
@@ -4369,7 +4390,7 @@ const JiraMigrationScreen = (): ReactElement => {
                     </Button>
                     <Button
                       variant='outline'
-                      size='sm'
+                      size='default'
                       onClick={() => void handleNextPage()}
                       data-track-category='jira_migration'
                       data-track-name='PREVIEW_NEXT_PAGE'
@@ -4520,7 +4541,7 @@ const JiraMigrationScreen = (): ReactElement => {
                         </span>
                         <Button
                           variant='outline'
-                          size='sm'
+                          size='default'
                           onClick={() => setCustomFieldPage(page => Math.max(0, page - 1))}
                           data-track-category='jira_migration'
                           data-track-name='CUSTOM_FIELDS_PREV_PAGE'
@@ -4530,7 +4551,7 @@ const JiraMigrationScreen = (): ReactElement => {
                         </Button>
                         <Button
                           variant='outline'
-                          size='sm'
+                          size='default'
                           onClick={() =>
                             setCustomFieldPage(page =>
                               Math.min(previewActionCounts.fieldsPageCount - 1, page + 1),
@@ -4647,7 +4668,7 @@ const JiraMigrationScreen = (): ReactElement => {
                         </span>
                         <Button
                           variant='outline'
-                          size='sm'
+                          size='default'
                           onClick={() => setIssueSamplePage(page => Math.max(0, page - 1))}
                           data-track-category='jira_migration'
                           data-track-name='ISSUE_SAMPLES_PREV_PAGE'
@@ -4657,7 +4678,7 @@ const JiraMigrationScreen = (): ReactElement => {
                         </Button>
                         <Button
                           variant='outline'
-                          size='sm'
+                          size='default'
                           onClick={() =>
                             setIssueSamplePage(page =>
                               Math.min(previewActionCounts.issuePageCount - 1, page + 1),

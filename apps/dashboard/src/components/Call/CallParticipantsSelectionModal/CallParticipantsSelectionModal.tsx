@@ -231,8 +231,8 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
           <Button
             aria-label='Close participants dialog'
             variant='outline'
-            size='icon'
-            className='size-7 rounded-lg'
+            size='icon-sm'
+            className='rounded-lg'
             onClick={handleClose}
             data-track-category='CALL_PARTICIPANTS_SELECTION_MODAL'
             data-track-name='CLOSE_PARTICIPANTS_MODAL'
@@ -247,7 +247,7 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
               {selectedUsers.length > 0 && (
                 <Button
                   variant='ghost'
-                  size='sm'
+                  size='default'
                   className='h-auto p-0 text-[13px] text-muted-foreground hover:text-foreground'
                   onClick={() => {
                     hasUserModifiedRef.current = true;
@@ -284,7 +284,7 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
                     </span>
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon'
                       type='button'
                       aria-label={`Remove ${getUserDisplayName(user)}`}
                       onClick={() => {
@@ -329,7 +329,7 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
           <div className='flex items-center justify-between shrink-0'>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               className='rounded-lg text-[13px]'
               onClick={handleClose}
               data-track-category='CALL_PARTICIPANTS_SELECTION_MODAL'
@@ -338,7 +338,7 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
               Cancel
             </Button>
             <Button
-              size='sm'
+              size='default'
               onClick={handleSubmit}
               data-track-category='CALL_PARTICIPANTS_SELECTION_MODAL'
               data-track-name='CONFIRM_PARTICIPANTS_SELECTION'

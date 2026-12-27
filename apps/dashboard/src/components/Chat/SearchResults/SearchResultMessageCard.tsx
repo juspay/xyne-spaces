@@ -325,13 +325,13 @@ export const SearchResultMessageCard = memo(function SearchResultMessageCard({
       <div className='relative py-1'>
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon-sm'
           data-prevent-thread
           onClick={e => {
             e.stopPropagation();
             navigateToMessage();
           }}
-          className='absolute top-1 right-2 z-20 opacity-0 group-hover:opacity-100 transition-opacity size-7'
+          className='absolute top-1 right-2 z-20 opacity-0 group-hover:opacity-100 transition-opacity'
           title='Open in home'
           aria-label='Open in home'
           data-track-category='SEARCH_RESULTS'

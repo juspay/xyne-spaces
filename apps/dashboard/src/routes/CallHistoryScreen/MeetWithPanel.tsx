@@ -105,7 +105,7 @@ const MeetWithPanel = ({
                   </span>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     className='ml-0.5'
                     onMouseDown={e => {
                       e.preventDefault();

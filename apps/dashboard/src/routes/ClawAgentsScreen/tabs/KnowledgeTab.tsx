@@ -413,7 +413,7 @@ const KnowledgeTab = ({ agent, permissions }: KnowledgeTabProps): ReactElement =
       <div className='flex items-center gap-3 border-t border-border pt-4'>
         <Button
           type='button'
-          size='sm'
+          size='default'
           loading={saving}
           disabled={!dirty}
           onClick={() => void handleSave()}

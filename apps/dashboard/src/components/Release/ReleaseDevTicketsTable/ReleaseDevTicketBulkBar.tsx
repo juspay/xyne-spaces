@@ -39,7 +39,7 @@ export const ReleaseDevTicketBulkBar = ({
       <span className='font-medium text-foreground'>{selectedRows.length} selected</span>
       <Button
         variant='outline'
-        size='sm'
+        size='default'
         type='button'
         onClick={exportSelected}
         data-testid='release-dev-tickets-export-selected'

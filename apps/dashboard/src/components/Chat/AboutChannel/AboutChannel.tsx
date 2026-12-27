@@ -268,7 +268,7 @@ const AboutChannel = ({
                   <div className='flex gap-1 mt-2 justify-end'>
                     <Button
                       variant='ghost'
-                      size='sm'
+                      size='default'
                       onClick={handleCancelNameEdit}
                       data-track-category='ABOUT_CHANNEL_FORM'
                       data-track-name='Cancel_Edit_Name'
@@ -278,7 +278,7 @@ const AboutChannel = ({
                     </Button>
                     <Button
                       variant='ghost'
-                      size='sm'
+                      size='default'
                       onClick={() => void handleSaveName()}
                       data-testid='channel-rename-save'
                       disabled={!!nameError || isSavingName}
@@ -301,7 +301,7 @@ const AboutChannel = ({
                 data-testid='channel-rename-edit'
                 className='absolute right-0 top-0'
                 variant='ghost'
-                size='sm'
+                size='default'
                 onClick={handleEditName}
                 data-track-category='ABOUT_CHANNEL_FORM'
                 data-track-name='Edit_Name'
@@ -339,7 +339,7 @@ const AboutChannel = ({
                 <div className='flex gap-1 mt-2 justify-end'>
                   <Button
                     variant='ghost'
-                    size='sm'
+                    size='default'
                     onClick={handleCancelEdit}
                     data-track-category='ABOUT_CHANNEL_FORM'
                     data-track-name='Cancel_Edit_Description'
@@ -349,7 +349,7 @@ const AboutChannel = ({
                   </Button>
                   <Button
                     variant='ghost'
-                    size='sm'
+                    size='default'
                     onClick={() => void handleSaveDescription()}
                     data-testid='channel-description-save'
                     data-track-category='ABOUT_CHANNEL_FORM'
@@ -375,7 +375,7 @@ const AboutChannel = ({
               data-testid='channel-description-edit'
               className='absolute right-0 top-0'
               variant='ghost'
-              size='sm'
+              size='default'
               onClick={handleEditDescription}
               data-track-category='ABOUT_CHANNEL_FORM'
               data-track-name='Edit_Description'

@@ -28,13 +28,13 @@ export const SubsystemMemoriesPanel = ({
         )}
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={onClose}
           data-track-category='Claw Agents'
           data-track-name='Digital Twin close subsystem panel'
           aria-label='Close subsystem panel'
-          className='ml-auto size-5'
+          className='ml-auto'
         >
           <X className='size-3.5' />
         </Button>

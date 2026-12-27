@@ -450,11 +450,10 @@ export const PptSlideViewer: React.FC<PptSlideViewerProps> = props => {
             <div className='flex items-center justify-center gap-3 py-2 border-t border-border'>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 aria-label='Previous slide'
                 onClick={prev}
                 disabled={idx === 0}
-                className='size-6'
                 data-track-category='XyneAI'
                 data-track-name='PPT_PREV'
               >
@@ -465,11 +464,10 @@ export const PptSlideViewer: React.FC<PptSlideViewerProps> = props => {
               </span>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 aria-label='Next slide'
                 onClick={next}
                 disabled={idx === total - 1}
-                className='size-6'
                 data-track-category='XyneAI'
                 data-track-name='PPT_NEXT'
               >

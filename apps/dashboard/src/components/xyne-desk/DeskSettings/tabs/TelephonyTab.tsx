@@ -386,9 +386,8 @@ export const TelephonyTab: React.FC<{ form: DeskSettingsForm }> = ({ form }) => 
                   data-track-name='EditPhoneFieldName'
                 />
                 <Button
-                  className='h-[28px] w-[40px]'
                   variant='outline'
-                  size='icon'
+                  size='icon-sm'
                   type='button'
                   onClick={() =>
                     setDraft(current => ({
@@ -407,6 +406,7 @@ export const TelephonyTab: React.FC<{ form: DeskSettingsForm }> = ({ form }) => 
               </div>
             ))}
             <Button
+              size='lg'
               variant='outline'
               type='button'
               onClick={() =>
@@ -428,6 +428,7 @@ export const TelephonyTab: React.FC<{ form: DeskSettingsForm }> = ({ form }) => 
 
       <div className='flex items-center gap-[8px]'>
         <Button
+          size='lg'
           variant='default'
           type='button'
           onClick={onSave}
@@ -439,6 +440,7 @@ export const TelephonyTab: React.FC<{ form: DeskSettingsForm }> = ({ form }) => 
         </Button>
         {isDirty ? (
           <Button
+            size='lg'
             variant='outline'
             type='button'
             onClick={() => {
@@ -453,6 +455,7 @@ export const TelephonyTab: React.FC<{ form: DeskSettingsForm }> = ({ form }) => 
         ) : null}
         {settings ? (
           <Button
+            size='lg'
             variant='destructive'
             type='button'
             onClick={() => void onRemove()}

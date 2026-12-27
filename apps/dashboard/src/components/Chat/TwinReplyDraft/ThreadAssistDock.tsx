@@ -427,7 +427,7 @@ function Pager({
       <Tooltip content='Previous draft' side='top'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           onClick={() => onGoTo((active - 1 + total) % total)}
           aria-label='Previous draft'
           data-track-category='twin-dock'
@@ -447,7 +447,7 @@ function Pager({
       <Tooltip content='Next draft' side='top'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           onClick={() => onGoTo((active + 1) % total)}
           aria-label='Next draft'
           data-track-category='twin-dock'
@@ -832,7 +832,7 @@ function ReplyCard({
                     aria-expanded={reasoningOpen}
                     data-track-category='twin-dock'
                     data-track-name='open-reasoning'
-                    className='text-xs h-7'
+                    className='text-xs'
                   >
                     Why?
                   </Button>
@@ -842,7 +842,7 @@ function ReplyCard({
             <Tooltip content='Discard draft' side='top'>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 onClick={() => void decline()}
                 disabled={loading}
                 data-ph-capture-attribute-track-id='twin_decline_draft'
@@ -850,7 +850,7 @@ function ReplyCard({
                 data-track-category='twin-dock'
                 data-track-name='decline'
                 data-track-metadata={draftTrackMetadata}
-                className='h-[26px] w-[32px] flex items-center justify-center'
+                className='flex items-center justify-center'
               >
                 <ChatCancel className='size-3.5' size={14} />
               </Button>
@@ -859,14 +859,14 @@ function ReplyCard({
               <Tooltip content={editing ? 'Cancel edit' : 'Edit draft'} side='top'>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   onClick={editing ? () => setEditing(false) : beginEdit}
                   disabled={loading}
                   aria-label={editing ? 'Cancel edit' : 'Edit draft'}
                   data-track-category='twin-dock'
                   data-track-name='edit'
                   data-track-metadata={draftTrackMetadata}
-                  className='h-[26px] w-[32px] flex items-center justify-center'
+                  className='flex items-center justify-center'
                 >
                   <PencilEraserEditLine className='size-3.5' size={14} />
                 </Button>
@@ -882,7 +882,7 @@ function ReplyCard({
             trackAction={send}
             disabled={loading}
             loading={loading}
-            className='h-7 gap-1 rounded-lg px-[9px] text-[13px] font-medium'
+            className='gap-1 rounded-lg px-[9px] text-[13px] font-medium'
           >
             {!loading && <ArrowUp size={14} className='size-3.5' />}
             {hasReact && !hasReply ? 'Send reaction' : editing ? 'Send edited' : 'Send'}

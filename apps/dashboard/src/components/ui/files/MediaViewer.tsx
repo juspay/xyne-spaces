@@ -204,14 +204,14 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
           {showDownload && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xl'
               onClick={(e): void => {
                 e.stopPropagation();
                 handleDownload();
               }}
               data-track-category='FileViewer'
               data-track-name='DOWNLOAD_FROM_MEDIA_VIEWER'
-              className='size-[40px] rounded-full text-white hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
+              className='rounded-full text-white hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
               title='Download file'
               aria-label='Download file'
             >
@@ -220,11 +220,11 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
           )}
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-xl'
             onClick={onClose}
             data-track-category='FileViewer'
             data-track-name='CLOSE_MEDIA_VIEWER'
-            className='size-[40px] rounded-full text-white hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
+            className='rounded-full text-white hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
             title='Close (Esc)'
             aria-label='Close (Esc)'
           >
@@ -249,6 +249,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
               <p className='text-muted-foreground'>Viewing in browser not supported</p>
             </div>
             <Button
+              size='lg'
               variant='secondary'
               onClick={onClose}
               data-track-category='FileViewer'

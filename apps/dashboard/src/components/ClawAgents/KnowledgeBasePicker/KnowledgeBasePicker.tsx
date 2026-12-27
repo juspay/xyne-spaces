@@ -751,12 +751,12 @@ function SelectedPanel({
               </div>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 onClick={it.onRemove}
                 data-track-category='Claw Agents'
                 data-track-name='Remove knowledge base selection'
-                className='flex shrink-0 items-center justify-center size-5'
+                className='flex shrink-0 items-center justify-center'
                 aria-label={`Remove ${it.label}`}
                 title='Remove'
               >

@@ -198,7 +198,7 @@ export function AgentCard({
             <DropdownMenuTrigger asChild>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 type='button'
                 className='flex items-center justify-center rounded-full'
                 aria-label='Xyne Automatic options'

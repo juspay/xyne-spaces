@@ -210,7 +210,7 @@ export const DashboardShareModal = ({
                     void handleAddParticipants(DashboardRole.VIEWER);
                   }}
                   disabled={isAddingUser}
-                  size='sm'
+                  size='default'
                   variant='secondary'
                   trackId='add_dashboard_participant_viewer'
                   data-track-category='DYNAMIC_DASHBOARD'
@@ -224,7 +224,7 @@ export const DashboardShareModal = ({
                     void handleAddParticipants(DashboardRole.EDITOR);
                   }}
                   disabled={isAddingUser}
-                  size='sm'
+                  size='default'
                   variant='secondary'
                   trackId='add_dashboard_participant_editor'
                   data-track-category='DYNAMIC_DASHBOARD'
@@ -239,7 +239,7 @@ export const DashboardShareModal = ({
                       void handleAddParticipants(DashboardRole.OWNER);
                     }}
                     disabled={isAddingUser}
-                    size='sm'
+                    size='default'
                     variant='secondary'
                     trackId='add_dashboard_participant_owner'
                     data-track-category='DYNAMIC_DASHBOARD'
@@ -337,9 +337,8 @@ export const DashboardShareModal = ({
                   {canEditThisRole && (
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon-xs'
                       onClick={() => handleRemoveParticipant(participant.userId)}
-                      className='size-6'
                       title='Remove participant'
                       aria-label='Remove participant'
                       data-track-category='DYNAMIC_DASHBOARD'
@@ -367,6 +366,7 @@ export const DashboardShareModal = ({
             </p>
             <div className='flex justify-end gap-3'>
               <Button
+                size='lg'
                 variant='secondary'
                 onClick={() => setConfirmationModal({ isOpen: false, userId: null })}
                 data-track-category='DYNAMIC_DASHBOARD'
@@ -375,6 +375,7 @@ export const DashboardShareModal = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 variant='destructive'
                 onClick={() => {
                   void confirmRemoveParticipant();

@@ -62,7 +62,7 @@ export function SignInImportBar({ onImported }: { onImported: () => void }): Rea
       </span>
       <Button
         variant='default'
-        size='sm'
+        size='xs'
         type='button'
         onClick={() =>
           window.dispatchEvent(
@@ -77,7 +77,7 @@ export function SignInImportBar({ onImported }: { onImported: () => void }): Rea
       </Button>
       <Button
         variant='ghost'
-        size='sm'
+        size='xs'
         type='button'
         onClick={() => setDismissed(true)}
         data-track-category='AskAI'

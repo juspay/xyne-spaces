@@ -33,7 +33,7 @@ const TeamIntelligenceSidebarHeader = ({
       {isSidebarOpen && showCollapseButton ? (
         <Button
           variant={'ghost'}
-          size={'iconLg'}
+          size='icon-xl'
           onClick={handleCloseSidebar}
           data-track-category='team-intelligence'
           data-track-name='collapse-team-intelligence-sidebar'

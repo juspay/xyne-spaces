@@ -125,7 +125,7 @@ const ComponentPreviewDialog = ({
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={() => onOpenChange(false)}
             aria-label='Close preview'

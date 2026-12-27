@@ -20,6 +20,7 @@ const AgentsScreen = (): ReactElement => {
             <div className='flex items-center space-x-4'>
               {/* <span className='text-sm text-foreground'>Welcome, {user?.name || user?.email}</span> */}
               <Button
+                size='lg'
                 variant='destructive'
                 onClick={handleLogout}
                 data-track-category='Auth'

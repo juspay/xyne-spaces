@@ -159,11 +159,11 @@ export function RecordingWorkspaceHeader({
             {onCreateCanvas && (
               <Button
                 variant='ghost'
-                size='sm'
+                size='default'
                 onClick={onCreateCanvas}
                 disabled={isCreatingCanvas}
                 loading={isCreatingCanvas}
-                className='h-8 gap-1 rounded-lg px-3 text-[12.5px] font-semibold text-muted-foreground hover:bg-action-primary hover:text-action-primary-foreground'
+                className='gap-1 rounded-lg px-3 text-[12.5px] font-semibold text-muted-foreground hover:bg-action-primary hover:text-action-primary-foreground'
                 data-track-category='RecordingsScreen'
                 data-track-name='create_notes_canvas'
               >
@@ -178,11 +178,11 @@ export function RecordingWorkspaceHeader({
         {onMinimize && (
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon'
             onClick={onMinimize}
             title='Minimize recording'
             aria-label='Minimize recording'
-            className='size-[34px] rounded-[9px] border-border bg-background text-muted-foreground shadow-none hover:bg-muted/40 hover:text-foreground/70'
+            className='rounded-[9px] border-border bg-background text-muted-foreground shadow-none hover:bg-muted/40 hover:text-foreground/70'
             data-track-category='RecordingsScreen'
             data-track-name='minimize_transcript'
           >

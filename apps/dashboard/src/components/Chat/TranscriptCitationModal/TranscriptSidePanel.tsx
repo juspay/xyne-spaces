@@ -198,7 +198,7 @@ export function TranscriptSidePanel({
             <Button
               type='button'
               variant='ghost'
-              size='iconSm'
+              size='icon'
               onClick={() => void handleCopy()}
               className='text-muted-foreground hover:bg-muted hover:text-foreground rounded-xl'
               aria-label='Copy transcript'
@@ -212,7 +212,7 @@ export function TranscriptSidePanel({
             <Button
               type='button'
               variant='ghost'
-              size='iconSm'
+              size='icon'
               onClick={handleDownload}
               className='text-muted-foreground hover:bg-muted hover:text-foreground rounded-xl'
               aria-label='Download transcript'
@@ -226,7 +226,7 @@ export function TranscriptSidePanel({
             <Button
               type='button'
               variant='ghost'
-              size='iconSm'
+              size='icon'
               onClick={onClose}
               className='text-muted-foreground hover:bg-muted hover:text-foreground rounded-xl'
               aria-label='Close transcript'
@@ -265,10 +265,10 @@ export function TranscriptSidePanel({
                 <Button
                   type='button'
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   onClick={search.goToPrevious}
                   disabled={search.matchCount === 0}
-                  className='size-6 rounded-full hover:bg-muted disabled:opacity-35'
+                  className='rounded-full hover:bg-muted disabled:opacity-35'
                   aria-label='Previous match'
                   data-track-category='TranscriptPanel'
                   data-track-name='transcript_search_previous'
@@ -278,10 +278,10 @@ export function TranscriptSidePanel({
                 <Button
                   type='button'
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   onClick={search.goToNext}
                   disabled={search.matchCount === 0}
-                  className='size-6 rounded-full hover:bg-muted disabled:opacity-35'
+                  className='rounded-full hover:bg-muted disabled:opacity-35'
                   aria-label='Next match'
                   data-track-category='TranscriptPanel'
                   data-track-name='transcript_search_next'
@@ -291,9 +291,9 @@ export function TranscriptSidePanel({
                 <Button
                   type='button'
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   onClick={search.close}
-                  className='size-6 rounded-full hover:bg-muted'
+                  className='rounded-full hover:bg-muted'
                   aria-label='Clear transcript search'
                   data-track-category='TranscriptPanel'
                   data-track-name='clear_transcript_search'
@@ -362,7 +362,7 @@ export function TranscriptSidePanel({
                 <Button
                   type='button'
                   variant='outline'
-                  size='sm'
+                  size='default'
                   className='gap-1.5'
                   onClick={onRetry}
                 >
@@ -374,7 +374,7 @@ export function TranscriptSidePanel({
                 <Button
                   type='button'
                   variant='outline'
-                  size='sm'
+                  size='default'
                   className='gap-1.5'
                   onClick={() => onLanguageChange(ORIGINAL_TRANSCRIPT_LANGUAGE)}
                 >

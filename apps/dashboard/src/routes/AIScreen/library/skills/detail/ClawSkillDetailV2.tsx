@@ -60,14 +60,14 @@ const ClawSkillDetailV2 = (props: {
           <div className='flex w-full items-center justify-between gap-4'>
             <Button
               variant='ghost'
-              size='inline'
+              size='sm'
               type='button'
               onClick={() =>
                 hub ? hub.onClose() : void navigate(`${actions.libraryPath}?tab=skills`)
               }
               data-track-category='Claw Agents'
               data-track-name='Skill detail v2: back'
-              className='flex shrink-0 items-center h-7 pr-2 gap-0 text-muted-foreground hover:text-foreground'
+              className='flex shrink-0 items-center pl-0 pr-2 gap-0 text-muted-foreground hover:text-foreground'
             >
               <span className='flex h-7 w-[22px] shrink-0 items-center justify-center'>
                 <ChevronBigLeft className='size-4' aria-hidden />

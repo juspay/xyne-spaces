@@ -354,12 +354,12 @@ const VirtualizedStageList: React.FC<{
       {onAddTicket && (
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           type='button'
           onClick={onAddTicket}
           data-track-category='Tickets'
           data-track-name='AddTicketInColumn'
-          className='group-hover/kanbancol:flex hidden h-[34px] w-full items-center justify-start gap-2 mb-2 px-3 border-dashed border-border bg-transparent text-xs font-medium text-muted-foreground hover:border-foreground/30 hover:bg-accent/40 hover:text-foreground'
+          className='group-hover/kanbancol:flex hidden w-full items-center justify-start gap-2 mb-2 px-3 border-dashed border-border bg-transparent text-xs font-medium text-muted-foreground hover:border-foreground/30 hover:bg-accent/40 hover:text-foreground'
         >
           <Plus className='size-3.5' />
           New {noun.singular}
@@ -862,10 +862,10 @@ export const KanbanColumns: React.FC<KanbanColumnsProps> = ({
                       <DropdownMenuTrigger asChild>
                         <Button
                           variant='ghost'
-                          size='iconSm'
+                          size='icon-sm'
                           type='button'
                           aria-label={`${stage.name} column options`}
-                          className='flex shrink-0 items-center justify-center size-7'
+                          className='flex shrink-0 items-center justify-center'
                           data-track-category='Tickets'
                           data-track-name='OpenKanbanColumnMenu'
                           data-track-metadata={JSON.stringify({

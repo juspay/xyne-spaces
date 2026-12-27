@@ -217,7 +217,7 @@ export const ConversationLabels = ({
       {canCreate && (
         <div className='border-t border-border mt-1 pt-1'>
           <Button
-            size='sm'
+            size='default'
             variant='ghost'
             type='button'
             onClick={createAndApply}
@@ -276,9 +276,8 @@ export const ConversationLabels = ({
       trigger={
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
-          className='size-6'
           aria-label='Add label'
           title='Label'
           data-track-category='Support'

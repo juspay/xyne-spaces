@@ -1000,6 +1000,7 @@ export default function SlackMigration(): React.JSX.Element {
                           className='flex-1 font-mono'
                         />
                         <Button
+                          size='lg'
                           disabled={busy || unreachable || !token.trim()}
                           loading={busy}
                           trackId='slack_migration_submit_dm'
@@ -1094,6 +1095,7 @@ export default function SlackMigration(): React.JSX.Element {
                         Add the Xyne Spaces bot to the channel first — checklist on the left.
                       </p>
                       <Button
+                        size='lg'
                         disabled={
                           busy ||
                           unreachable ||
@@ -1214,7 +1216,7 @@ function IngestionControl({
           status.running ? (
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               disabled={busy}
               trackId='slack_migration_stop_ingestion'
               onClick={() => void run(() => slackMigrationApi.stopIngestion())}
@@ -1226,7 +1228,7 @@ function IngestionControl({
             </Button>
           ) : (
             <Button
-              size='sm'
+              size='default'
               disabled={busy}
               trackId='slack_migration_start_ingestion'
               onClick={() => void run(() => slackMigrationApi.startIngestion())}
@@ -1270,7 +1272,7 @@ function OwnerActions({
       {canResume && (
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           disabled={busy}
           loading={pending === 'resume'}
           trackId='slack_migration_resume_own'
@@ -1286,7 +1288,7 @@ function OwnerActions({
         <Button
           aria-label='Delete migration'
           variant='destructive'
-          size='sm'
+          size='default'
           disabled={busy}
           loading={pending === 'remove'}
           trackId='slack_migration_remove_own'
@@ -1325,7 +1327,7 @@ function AdminActions({
       {canPrioritize && (
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           disabled={busy}
           loading={pending === 'prioritize'}
           trackId='slack_migration_prioritize'
@@ -1340,7 +1342,7 @@ function AdminActions({
       {canApprove && job.canRefresh && (
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           disabled={busy}
           loading={pending === 'refresh'}
           trackId='slack_migration_refresh'
@@ -1355,7 +1357,7 @@ function AdminActions({
       )}
       {canApprove && (
         <Button
-          size='sm'
+          size='default'
           disabled={busy}
           loading={pending === 'approve'}
           trackId='slack_migration_approve'
@@ -1370,7 +1372,7 @@ function AdminActions({
       {canStop && (
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           disabled={busy}
           loading={pending === 'stop'}
           trackId='slack_migration_stop'
@@ -1385,7 +1387,7 @@ function AdminActions({
       {canResume && (
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           disabled={busy}
           loading={pending === 'resume'}
           trackId='slack_migration_resume_admin'
@@ -1400,7 +1402,7 @@ function AdminActions({
       <Button
         aria-label='Delete migration'
         variant='destructive'
-        size='sm'
+        size='default'
         disabled={busy}
         loading={pending === 'remove'}
         trackId='slack_migration_remove_admin'

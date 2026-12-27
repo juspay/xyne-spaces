@@ -129,7 +129,7 @@ const HarnessCard = ({
 
       <div className='mt-auto flex justify-end'>
         <Button
-          size='sm'
+          size='default'
           variant={connected ? 'secondary' : 'default'}
           loading={busy}
           disabled={locked || !signedIn}
@@ -293,7 +293,7 @@ const LocalHarnessSection = (): ReactElement | null => {
         </p>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           onClick={() => void rescan()}
           disabled={busy !== null}
@@ -324,7 +324,7 @@ const LocalHarnessSection = (): ReactElement | null => {
             </div>
           </div>
           <Button
-            size='sm'
+            size='default'
             variant={status.computerConnected ? 'secondary' : 'default'}
             loading={busy === 'computer'}
             disabled={busy !== null}

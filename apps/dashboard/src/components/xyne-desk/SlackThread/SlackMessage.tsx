@@ -99,6 +99,7 @@ const SlackMessage = ({
             <span className='flex items-center gap-1'>
               <UserHoverWrapper userId={resolvedUser.id}>
                 <Button
+                  size='lg'
                   variant='ghost'
                   className='text-sm font-medium text-foreground hover:underline p-0 h-auto min-w-0'
                 >

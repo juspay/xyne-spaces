@@ -16,7 +16,7 @@ export function IdentityEditControls({ editor }: { editor: DraftAgentEditor }): 
         variant='outline'
         size='sm'
         onClick={(): void => editor.startIdentityEdit('name')}
-        className='h-7 shrink-0'
+        className='shrink-0'
         data-track-category='AGENT_ARTIFACT'
         data-track-name='EDIT_DRAFT_IDENTITY'
       >
@@ -33,7 +33,7 @@ export function IdentityEditControls({ editor }: { editor: DraftAgentEditor }): 
         variant='outline'
         size='sm'
         onClick={editor.cancelIdentityEdit}
-        className='h-7 shrink-0'
+        className='shrink-0'
         data-track-category='AGENT_ARTIFACT'
         data-track-name='CANCEL_DRAFT_IDENTITY'
       >
@@ -43,7 +43,7 @@ export function IdentityEditControls({ editor }: { editor: DraftAgentEditor }): 
         type='button'
         size='sm'
         onClick={editor.saveIdentity}
-        className='h-7 shrink-0'
+        className='shrink-0'
         data-track-category='AGENT_ARTIFACT'
         data-track-name='SAVE_DRAFT_IDENTITY'
       >

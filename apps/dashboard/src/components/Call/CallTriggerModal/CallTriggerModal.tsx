@@ -136,7 +136,7 @@ export const CallTriggerModal: React.FC<CallTriggerModalProps> = ({
   const triggerButton = (
     <Button
       variant={usesCustomTriggerStyle ? 'ghost' : 'default'}
-      size='sm'
+      size='default'
       disabled={disabled}
       className={cn(
         'h-full gap-2 p-2! disabled:pointer-events-auto disabled:cursor-not-allowed',

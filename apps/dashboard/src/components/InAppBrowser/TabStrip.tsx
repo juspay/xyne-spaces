@@ -340,7 +340,7 @@ export function TabStrip(props: {
                     // tab, on hover on the others.
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon-xs'
                       type='button'
                       tabIndex={-1}
                       onMouseDown={event => event.preventDefault()}
@@ -351,7 +351,7 @@ export function TabStrip(props: {
                       title={`Close ${tab.name}`}
                       aria-label={`Close ${tab.name}`}
                       className={cn(
-                        'mr-1.5 size-5 rounded-full',
+                        'mr-1.5 rounded-full',
                         isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
                       )}
                       data-track-category={props.trackCategory}

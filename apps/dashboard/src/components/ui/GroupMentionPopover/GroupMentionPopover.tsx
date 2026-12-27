@@ -107,7 +107,7 @@ export const GroupHoverWrapper: React.FC<GroupHoverWrapperProps> = ({ groupId, c
         {/* Footer */}
         <div className='flex justify-end px-4 py-3 border-t border-muted-foreground/20'>
           <Button
-            size='sm'
+            size='default'
             variant='secondary'
             onClick={e => {
               e.stopPropagation();

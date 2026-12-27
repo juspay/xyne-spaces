@@ -102,6 +102,7 @@ const ProjectsListView = (): ReactElement => {
             <div className='flex items-center gap-2'>
               {canExportTickets && (
                 <Button
+                  size='lg'
                   variant='outline'
                   type='button'
                   onClick={() => {
@@ -118,7 +119,7 @@ const ProjectsListView = (): ReactElement => {
                 </Button>
               )}
               <Button
-                size='sm'
+                size='default'
                 onClick={() => setShowCreateModal(true)}
                 data-track-category='Projects'
                 data-track-name='CreateProject'

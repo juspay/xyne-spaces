@@ -361,6 +361,7 @@ const ProjectDetailScreen = (): ReactElement => {
         <div className='text-center'>
           <p className='text-muted-foreground mb-4'>Invalid project ID</p>
           <Button
+            size='lg'
             variant='default'
             onClick={() => void navigate(backTo.path)}
             data-track-category='ProjectDetail'
@@ -422,6 +423,7 @@ const ProjectDetailScreen = (): ReactElement => {
         <div className='text-center'>
           <p className='text-muted-foreground mb-4'>Project not found</p>
           <Button
+            size='lg'
             variant='default'
             onClick={() => void navigate(backTo.path)}
             data-track-category='ProjectDetail'
@@ -466,6 +468,7 @@ const ProjectDetailScreen = (): ReactElement => {
               </div>
               <div className='flex gap-2'>
                 <Button
+                  size='lg'
                   variant='secondary'
                   onClick={() => setShowEditProjectModal(true)}
                   data-track-category='ProjectDetail'
@@ -517,6 +520,7 @@ const ProjectDetailScreen = (): ReactElement => {
                 </h2>
                 {activeTab === 'boards' && !fromReleaseManager && (
                   <Button
+                    size='lg'
                     variant='default'
                     onClick={() => setShowBoardTypeChooser(true)}
                     data-track-category='ProjectDetail'
@@ -528,6 +532,7 @@ const ProjectDetailScreen = (): ReactElement => {
                 )}
                 {fromReleaseManager && activeTab === 'release' && (
                   <Button
+                    size='lg'
                     variant='default'
                     onClick={openConnectRepository}
                     data-track-category='ProjectDetail'
@@ -539,6 +544,7 @@ const ProjectDetailScreen = (): ReactElement => {
                 )}
                 {fromReleaseManager && activeTab === 'releases' && canCreateRelease && (
                   <Button
+                    size='lg'
                     className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                     variant='default'
                     disabled={!releaseChannelId}
@@ -552,7 +558,7 @@ const ProjectDetailScreen = (): ReactElement => {
                   </Button>
                 )}
                 {!fromReleaseManager && activeTab === 'repos' && (
-                  <Button onClick={() => setShowAddRepositoryModal(true)}>
+                  <Button size='lg' onClick={() => setShowAddRepositoryModal(true)}>
                     <GitBranch size={16} /> Add Repository
                   </Button>
                 )}
@@ -638,7 +644,7 @@ const ProjectDetailScreen = (): ReactElement => {
                                 </span>
                                 <Button
                                   variant='outline'
-                                  size='sm'
+                                  size='default'
                                   onClick={e => {
                                     e.stopPropagation();
                                     openRepositoryConfig(repo.mainBoardId);
@@ -693,7 +699,7 @@ const ProjectDetailScreen = (): ReactElement => {
                                         </div>
                                         <Button
                                           variant='outline'
-                                          size='sm'
+                                          size='default'
                                           onClick={() => openServiceConfig(service.boardId)}
                                           data-track-category='ProjectDetail'
                                           data-track-name='EditServiceConfig'
@@ -708,7 +714,7 @@ const ProjectDetailScreen = (): ReactElement => {
                                   </div>
                                   <Button
                                     variant='ghost'
-                                    size='sm'
+                                    size='default'
                                     className='mt-2 text-primary'
                                     onClick={() => openAddService(repo.mainBoardId)}
                                     data-track-category='ProjectDetail'

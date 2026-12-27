@@ -1060,7 +1060,7 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
       >
         <Button
           variant='outline'
-          size='iconLg'
+          size='icon-xl'
           type='button'
           onClick={handleOpenAI}
           aria-label='Ask AI'
@@ -1078,7 +1078,7 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
         // root creation through the scoped modal.
         <Button
           variant='outline'
-          size='lg'
+          size='xl'
           type='button'
           onClick={() => setIsCreateModalOpen(true)}
           className='text-[13px] inline-flex items-center gap-1.5 rounded-full'
@@ -1094,7 +1094,7 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
             <DropdownMenuTrigger asChild>
               <Button
                 variant='outline'
-                size='lg'
+                size='xl'
                 type='button'
                 className='text-[13px] inline-flex items-center gap-1.5 rounded-full'
                 data-track-category='knowledge-base'
@@ -1168,7 +1168,7 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
     <div className='flex min-w-0 items-center gap-2 px-5 py-2.5'>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         aria-label={
           isAtRoot ? 'Back to Ask AI' : isAtCollectionRoot ? 'Back to collections' : 'Up one level'
@@ -1182,7 +1182,7 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
             goUp();
           }
         }}
-        className='grid place-items-center size-7'
+        className='grid place-items-center'
         title={isAtRoot ? 'Back to Ask AI' : isAtCollectionRoot ? 'Back to collections' : 'Up'}
         data-track-category='knowledge-base'
         data-track-name='navigate-up'
@@ -1192,7 +1192,7 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
       {!isAtRoot && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           aria-label={isAtCollectionRoot ? 'Back to collections' : 'Up one level'}
           onClick={() => {
@@ -1202,7 +1202,7 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
               goUp();
             }
           }}
-          className='grid place-items-center size-7'
+          className='grid place-items-center'
           title={isAtCollectionRoot ? 'Back to collections' : 'Up'}
           data-track-category='knowledge-base'
           data-track-name='navigate-up'
@@ -1238,7 +1238,7 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
   const askAiPill = (
     <Button
       variant='secondary'
-      size='sm'
+      size='default'
       type='button'
       onClick={handleOpenAI}
       data-track-category='knowledge-base'
@@ -1337,7 +1337,7 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
               {typeFilter !== 'ALL' ? (
                 <Button
                   variant='secondary'
-                  size='iconSm'
+                  size='icon'
                   type='button'
                   onClick={() => setTypeFilter('ALL')}
                   aria-label='Clear type filter'
@@ -1403,7 +1403,7 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
               {statusFilter !== 'ALL' ? (
                 <Button
                   variant='secondary'
-                  size='iconSm'
+                  size='icon'
                   type='button'
                   onClick={() => setStatusFilter('ALL')}
                   aria-label='Clear status filter'

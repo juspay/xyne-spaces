@@ -560,7 +560,7 @@ export const TicketMoreMenu = ({
       <DropdownMenuTrigger asChild>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           aria-label='More actions'
           className={triggerClassName}

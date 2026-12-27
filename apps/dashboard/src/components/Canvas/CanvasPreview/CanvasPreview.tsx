@@ -137,9 +137,9 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
         {onClose && (
           <Button
             variant='secondary'
-            size='iconSm'
+            size='icon-xs'
             type='button'
-            className='duration-150 absolute top-2 right-2 z-10 rounded-full size-6'
+            className='duration-150 absolute top-2 right-2 z-10 rounded-full'
             onClick={handleClose}
             aria-label='Close preview'
             data-track-category='CANVAS'
@@ -181,9 +181,9 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
         {onClose && (
           <Button
             variant='secondary'
-            size='iconSm'
+            size='icon-xs'
             type='button'
-            className='absolute top-2 right-2 z-10 rounded-full size-6'
+            className='absolute top-2 right-2 z-10 rounded-full'
             onClick={handleClose}
             aria-label='Close preview'
             data-track-category='CANVAS'
@@ -238,9 +238,9 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
       {onClose && (
         <Button
           variant='secondary'
-          size='iconSm'
+          size='icon-xs'
           type='button'
-          className='absolute top-2 right-2 z-10 rounded-full size-6'
+          className='absolute top-2 right-2 z-10 rounded-full'
           onClick={handleClose}
           aria-label='Close preview'
           data-track-category='CANVAS'

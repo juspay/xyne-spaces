@@ -45,6 +45,7 @@ export function BehaviourTextDialog({
       footer={
         <>
           <Button
+            size='lg'
             variant='ghost'
             onClick={() => onOpenChange(false)}
             disabled={saving}
@@ -55,6 +56,7 @@ export function BehaviourTextDialog({
             Cancel
           </Button>
           <Button
+            size='lg'
             variant='secondary'
             onClick={() => onSave(draft)}
             loading={saving}

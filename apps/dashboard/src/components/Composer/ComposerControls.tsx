@@ -110,7 +110,7 @@ export function ToolbarIconButton({
   return (
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon'
       type='button'
       onClick={onClick}
       disabled={disabled}
@@ -286,7 +286,7 @@ export function ContextTray({
       size='sm'
       type='button'
       onClick={() => setExpanded(true)}
-      className='shrink-0 h-7'
+      className='shrink-0'
       data-track-category='XyneAI'
       data-track-name='EXPAND_CONTEXT_PILLS'
     >
@@ -339,12 +339,12 @@ export function ContextTray({
             {(hidden > 0 || expanded) && (
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 type='button'
                 onClick={() => setExpanded(v => !v)}
                 aria-label={expanded ? 'Show less context' : 'Show all context'}
                 aria-expanded={expanded}
-                className='grid shrink-0 place-items-center size-7'
+                className='grid shrink-0 place-items-center'
                 data-track-category='XyneAI'
                 data-track-name={expanded ? 'COLLAPSE_CONTEXT_PILLS' : 'EXPAND_CONTEXT_PILLS'}
               >
@@ -568,7 +568,7 @@ export function PlusMenu({
       <Menu.Trigger asChild disabled={disabled}>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           aria-label='Add to message'
           title='Add to message'
@@ -1102,7 +1102,7 @@ export function ModelMenu({
       <Menu.Trigger asChild disabled={model.disabled}>
         <Button
           variant='ghost'
-          size='sm'
+          size='default'
           type='button'
           title={selected ? selected.id : (model.defaultModel ?? 'Auto')}
           className='justify-start inline-flex min-w-0 shrink items-center rounded-full'

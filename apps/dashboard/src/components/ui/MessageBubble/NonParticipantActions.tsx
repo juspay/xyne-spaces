@@ -175,7 +175,7 @@ export const NonParticipantActions: React.FC<NonParticipantActionsProps> = ({
             {canAddMembers && (
               <Button
                 className='bg-secondary text-secondary-foreground hover:bg-accent'
-                size='sm'
+                size='default'
                 onClick={() => void handleAddToChannel()}
                 data-track-category='MESSAGE'
                 data-track-name='ADD_USER_TO_CHANNEL'
@@ -186,7 +186,7 @@ export const NonParticipantActions: React.FC<NonParticipantActionsProps> = ({
             )}
             <Button
               className='bg-secondary text-secondary-foreground hover:bg-accent'
-              size='sm'
+              size='default'
               onClick={() => void handleIgnore()}
               data-track-category='MESSAGE'
               data-track-name='IGNORE_NON_PARTICIPANT'

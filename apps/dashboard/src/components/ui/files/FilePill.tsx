@@ -316,7 +316,7 @@ export const FilePill: React.FC<FilePillProps> = ({
         {onDownload && !isUploading && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={e => {
               e.stopPropagation();
@@ -324,7 +324,6 @@ export const FilePill: React.FC<FilePillProps> = ({
             }}
             data-track-category='MESSAGE_ATTACHMENT'
             data-track-name='DOWNLOAD_FILE_PILL'
-            className='size-7'
             title='Download'
             aria-label={`Download ${fileName}`}
           >
@@ -336,7 +335,7 @@ export const FilePill: React.FC<FilePillProps> = ({
         {onDelete && canDelete && !isUploading && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={e => {
               e.stopPropagation();
@@ -344,7 +343,6 @@ export const FilePill: React.FC<FilePillProps> = ({
             }}
             data-track-category='MESSAGE_ATTACHMENT'
             data-track-name='DELETE_FILE_PILL'
-            className='size-7'
             title='Delete'
             aria-label={`Delete ${fileName}`}
           >
@@ -356,7 +354,7 @@ export const FilePill: React.FC<FilePillProps> = ({
         {onRemove && !isUploading && (
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={e => {
               e.stopPropagation();
@@ -364,7 +362,6 @@ export const FilePill: React.FC<FilePillProps> = ({
             }}
             data-track-category='MESSAGE_ATTACHMENT'
             data-track-name='REMOVE_FILE_PILL'
-            className='size-7'
             title='Remove'
             aria-label={`Remove ${fileName}`}
           >

@@ -134,8 +134,8 @@ const TicketPreviewContent = ({
                       {tagName}
                       <Button
                         variant='ghost'
-                        size='iconSm'
-                        className='ml-1 p-0.5 h-5 w-5'
+                        size='icon-xs'
+                        className='ml-1 p-0.5 w-5'
                         aria-label='Remove label'
                       >
                         <X size={12} />
@@ -143,7 +143,7 @@ const TicketPreviewContent = ({
                     </span>
                   );
                 })}
-                <Button variant='ghost' size='sm'>
+                <Button variant='ghost' size='default'>
                   <Plus size={14} />
                   <span>Add</span>
                 </Button>
@@ -276,8 +276,8 @@ const CreateTicketModal = ({
         <Button
           aria-label='Close new ticket'
           variant='ghost'
-          size='iconSm'
-          className='w-[24px] h-[24px] border border-border rounded-[4px]'
+          size='icon-xs'
+          className='border border-border rounded-[4px]'
         >
           <X size={12} className='text-muted-foreground' />
         </Button>
@@ -476,11 +476,13 @@ const CreateTicketModal = ({
 
       {/* Modal Footer */}
       <div className='bg-background flex items-center justify-between pb-[16px] pt-[12px] px-[20px] border-t border-border'>
-        <Button variant='ghost' className='text-[14px] flex items-center gap-[8px]'>
+        <Button size='lg' variant='ghost' className='text-[14px] flex items-center gap-[8px]'>
           <Paperclip strokeWidth={2.33} className='size-3.5 text-muted-foreground' />
           Attach
         </Button>
-        <Button variant='default'>Create Ticket</Button>
+        <Button size='lg' variant='default'>
+          Create Ticket
+        </Button>
       </div>
     </div>
   );

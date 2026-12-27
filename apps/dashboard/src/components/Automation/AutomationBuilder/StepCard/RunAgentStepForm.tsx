@@ -128,13 +128,13 @@ export function RunAgentStepForm({
             </span>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               aria-label='Change agent'
               data-track-category='automation-builder'
               data-track-name='run-agent-step-clear-agent'
               onClick={() => setField('agentSlug', '')}
-              className='ml-1 flex items-center justify-center rounded-full size-5'
+              className='ml-1 flex items-center justify-center rounded-full'
             >
               <X className='size-3' />
             </Button>

@@ -434,11 +434,10 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                 />
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   onClick={handleSaveEdit}
                   data-track-category='USER_PROFILE'
                   data-track-name='SAVE_TEAM'
-                  className='size-6'
                   title='Save'
                   aria-label='Save'
                 >
@@ -446,11 +445,10 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                 </Button>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   onClick={handleCancelEdit}
                   data-track-category='USER_PROFILE'
                   data-track-name='CANCEL_EDIT_TEAM'
-                  className='size-6'
                   title='Cancel'
                   aria-label='Cancel'
                 >
@@ -465,11 +463,10 @@ export const UserProfile: React.FC<UserProfileProps> = ({
               {isOwnProfile && (
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   onClick={() => handleStartEdit('team', userProfile.team)}
                   data-track-category='USER_PROFILE'
                   data-track-name='EDIT_TEAM_NAME'
-                  className='size-5'
                   title='Edit team name'
                   aria-label='Edit team name'
                 >
@@ -524,6 +521,7 @@ export const UserProfile: React.FC<UserProfileProps> = ({
           {!isOwnProfile && !isUserDeactivated(user) && (
             <div className='flex items-center gap-2 mt-4'>
               <Button
+                size='lg'
                 onClick={handleMessageClick}
                 data-track-category='USER_PROFILE'
                 data-track-name='SEND_MESSAGE_TO_USER'
@@ -534,6 +532,7 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                 <span>Message</span>
               </Button>
               <Button
+                size='lg'
                 onClick={handleHuddleClick}
                 data-track-category='USER_PROFILE'
                 data-track-name='START_HUDDLE_WITH_USER'
@@ -590,7 +589,7 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                   </div>
                   <Button
                     variant='ghost'
-                    size='sm'
+                    size='default'
                     onClick={handleClearStatus}
                     data-track-category='USER_PROFILE'
                     data-track-name='CLEAR_STATUS'
@@ -647,7 +646,7 @@ export const UserProfile: React.FC<UserProfileProps> = ({
               <div className='flex justify-end gap-2'>
                 <Button
                   variant='ghost'
-                  size='sm'
+                  size='default'
                   onClick={() => {
                     setEditingField(null);
                     setSelectedManagerUsers([]);
@@ -659,7 +658,7 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                 </Button>
                 <Button
                   variant='default'
-                  size='sm'
+                  size='default'
                   onClick={() => {
                     const managerId: string | null =
                       selectedManagerUsers.length > 0 && selectedManagerUsers[0]
@@ -724,8 +723,8 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                 </code>
                 <Button
                   variant='ghost'
-                  size='iconSm'
-                  className='h-5 w-5 p-0 text-muted-foreground hover:text-foreground'
+                  size='icon-xs'
+                  className='w-5 p-0 text-muted-foreground hover:text-foreground'
                   onClick={handleCopyUserId}
                   data-track-category='USER_PROFILE'
                   data-track-name='COPY_USER_ID'
@@ -765,11 +764,10 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                   {isOwnProfile && userProfile?.displayName && editingField !== 'displayName' && (
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon-xs'
                       onClick={() => handleStartEdit('displayName', userProfile.displayName)}
                       data-track-category='USER_PROFILE'
                       data-track-name='START_EDIT_DISPLAY_NAME'
-                      className='size-5'
                       title='Edit display name'
                       aria-label='Edit display name'
                     >
@@ -796,11 +794,10 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                       />
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xs'
                         onClick={handleSaveEdit}
                         data-track-category='USER_PROFILE'
                         data-track-name='SAVE_DISPLAY_NAME'
-                        className='size-6'
                         title='Save'
                         aria-label='Save'
                       >
@@ -808,11 +805,10 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                       </Button>
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xs'
                         onClick={handleCancelEdit}
                         data-track-category='USER_PROFILE'
                         data-track-name='CANCEL_EDIT_DISPLAY_NAME'
-                        className='size-6'
                         title='Cancel'
                         aria-label='Cancel'
                       >
@@ -851,11 +847,10 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                   {isOwnProfile && userProfile?.phoneNumber && editingField !== 'phoneNumber' && (
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon-xs'
                       onClick={() => handleStartEdit('phoneNumber', userProfile.phoneNumber)}
                       data-track-category='USER_PROFILE'
                       data-track-name='START_EDIT_PHONE_NUMBER'
-                      className='size-5'
                       title='Edit phone number'
                       aria-label='Edit phone number'
                     >
@@ -882,11 +877,10 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                       />
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xs'
                         onClick={handleSaveEdit}
                         data-track-category='USER_PROFILE'
                         data-track-name='SAVE_PHONE_NUMBER'
-                        className='size-6'
                         title='Save'
                         aria-label='Save'
                       >
@@ -894,11 +888,10 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                       </Button>
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xs'
                         onClick={handleCancelEdit}
                         data-track-category='USER_PROFILE'
                         data-track-name='CANCEL_EDIT_PHONE_NUMBER'
-                        className='size-6'
                         title='Cancel'
                         aria-label='Cancel'
                       >
@@ -961,11 +954,10 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                   {isOwnProfile && userProfile?.dob && editingField !== 'dob' && (
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon-xs'
                       onClick={() => handleStartEdit('dob', userProfile.dob)}
                       data-track-category='USER_PROFILE'
                       data-track-name='START_EDIT_BIRTH_DATE'
-                      className='size-5'
                       title='Edit birth date'
                       aria-label='Edit birth date'
                     >
@@ -990,11 +982,10 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                       />
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xs'
                         onClick={handleSaveEdit}
                         data-track-category='USER_PROFILE'
                         data-track-name='SAVE_BIRTH_DATE'
-                        className='size-6'
                         title='Save'
                         aria-label='Save'
                       >
@@ -1002,11 +993,10 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                       </Button>
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xs'
                         onClick={handleCancelEdit}
                         data-track-category='USER_PROFILE'
                         data-track-name='CANCEL_EDIT_BIRTH_DATE'
-                        className='size-6'
                         title='Cancel'
                         aria-label='Cancel'
                       >

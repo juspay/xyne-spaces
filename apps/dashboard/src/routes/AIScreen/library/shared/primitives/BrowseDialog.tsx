@@ -165,14 +165,14 @@ export function BrowseDialog({
         {detail ? (
           <Button
             variant='ghost'
-            size='inline'
+            size='sm'
             type='button'
             onClick={detail.onBack}
             title={`Back to ${title}`}
             aria-label={`Back to ${title}`}
             data-track-category='Claw Agents'
             data-track-name='Create agent v2: browse back'
-            className='flex shrink-0 items-center h-7 pr-2 gap-0 text-muted-foreground hover:text-foreground'
+            className='flex shrink-0 items-center pl-0 pr-2 gap-0 text-muted-foreground hover:text-foreground'
           >
             <span className='flex h-7 w-[22px] shrink-0 items-center justify-center'>
               <ChevronBigLeft className='size-4' aria-hidden />
@@ -186,13 +186,13 @@ export function BrowseDialog({
         )}
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={() => onOpenChange(false)}
           aria-label='Close'
           data-track-category='Claw Agents'
           data-track-name='Create agent v2: close browse dialog'
-          className='flex shrink-0 items-center justify-center size-7'
+          className='flex shrink-0 items-center justify-center'
         >
           <MultipleCrossCancelDefault className='size-4' aria-hidden />
         </Button>

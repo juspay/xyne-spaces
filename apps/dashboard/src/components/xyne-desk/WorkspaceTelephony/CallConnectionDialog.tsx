@@ -211,7 +211,7 @@ export const CallConnectionDialog = ({
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={() => onOpenChange(false)}
             aria-label='Close'
@@ -321,6 +321,7 @@ export const CallConnectionDialog = ({
                   {isEdit && provider?.supportsSubscribe ? (
                     <div>
                       <Button
+                        size='lg'
                         variant='outline'
                         type='button'
                         onClick={() => subscribeMutation.mutate()}
@@ -377,6 +378,7 @@ export const CallConnectionDialog = ({
         <div className='flex flex-wrap items-center justify-between gap-3 border-t border-border px-6 py-4'>
           <p className='min-w-0 flex-1 text-sm text-red-500'>{saveError}</p>
           <Button
+            size='lg'
             variant='default'
             type='button'
             onClick={onSave}

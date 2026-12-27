@@ -455,7 +455,7 @@ export const ElectronUpdateNudge = (): ReactElement | null => {
       </div>
       <Button
         variant='default'
-        size='sm'
+        size='default'
         type='button'
         onClick={() => applyUpdate('manual')}
         disabled={activationBlocked}
@@ -469,10 +469,10 @@ export const ElectronUpdateNudge = (): ReactElement | null => {
       {!nudge.autoApprovalRequired && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={dismissUpdate}
-          className='shrink-0 size-6'
+          className='shrink-0'
           aria-label='Dismiss update'
           data-track-category='ElectronUpdate'
           data-track-name='DismissUpdate'

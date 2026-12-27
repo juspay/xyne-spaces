@@ -113,7 +113,7 @@ export const DeskIntegrationCard = ({
         {canManage && isConnected && (
           <Button
             variant='destructive'
-            size='sm'
+            size='default'
             type='button'
             onClick={() => setShowDisconnectConfirm(true)}
             disabled={isDisconnecting}
@@ -127,6 +127,7 @@ export const DeskIntegrationCard = ({
         )}
         {canManage && !isConnected && (
           <Button
+            size='lg'
             variant='outline'
             type='button'
             onClick={() => void handleReconnect()}
@@ -165,7 +166,7 @@ export const DeskIntegrationCard = ({
           <div className='flex justify-end gap-2 pt-2'>
             <Button
               variant='secondary'
-              size='sm'
+              size='default'
               onClick={() => setShowDisconnectConfirm(false)}
               data-track-category='desk-integration'
               data-track-name='CANCEL_DISCONNECT'
@@ -175,7 +176,7 @@ export const DeskIntegrationCard = ({
             </Button>
             <Button
               variant='destructive'
-              size='sm'
+              size='default'
               onClick={() => void handleDisconnect()}
               disabled={isDisconnecting}
               data-track-category='desk-integration'

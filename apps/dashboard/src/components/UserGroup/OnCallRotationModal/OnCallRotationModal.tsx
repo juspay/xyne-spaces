@@ -65,7 +65,7 @@ const MultiSelectDropdown = ({
     <div ref={dropdownRef} className='relative'>
       <Button
         variant='secondary'
-        size='sm'
+        size='default'
         onClick={() => setIsOpen(!isOpen)}
         className='justify-start text-[11px] flex items-center gap-1 min-w-[100px]'
         data-track-category='UserGroups'
@@ -239,7 +239,7 @@ export const OnCallRotationModal = ({
           <div className='flex items-center gap-2'>
             <Button
               variant='secondary'
-              size='sm'
+              size='default'
               onClick={onClose}
               data-track-category='UserGroups'
               data-track-name='CANCEL_ON_CALL_ROTATION'
@@ -248,7 +248,7 @@ export const OnCallRotationModal = ({
             </Button>
             <Button
               variant='default'
-              size='sm'
+              size='default'
               onClick={handleDone}
               data-track-category='UserGroups'
               data-track-name='SAVE_ON_CALL_ROTATION'
@@ -263,7 +263,7 @@ export const OnCallRotationModal = ({
         <div className='px-6 py-4 bg-muted/30 border-b border-border flex items-end justify-end'>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={handleCreateSet}
             data-track-category='UserGroups'
             data-track-name='CREATE_ON_CALL_SET'
@@ -296,9 +296,8 @@ export const OnCallRotationModal = ({
                   {set.users.length === 0 && maxSetNumber > 1 && (
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon-sm'
                       onClick={() => handleDeleteSet(set.setNumber)}
-                      className='size-7'
                       title='Delete empty set'
                       aria-label='Delete empty set'
                       data-track-category='UserGroups'

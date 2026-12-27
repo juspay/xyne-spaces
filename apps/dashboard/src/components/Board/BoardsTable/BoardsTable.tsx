@@ -76,7 +76,7 @@ const BoardActionsDropdown = ({
     <DropdownMenuTrigger asChild>
       <Button
         variant='secondary'
-        size='iconSm'
+        size='icon'
         title='Board actions'
         aria-label='Board actions'
         data-testid='board-actions-button'
@@ -331,8 +331,8 @@ export const BoardsTable = ({
                       </code>
                       <Button
                         variant='ghost'
-                        size='iconSm'
-                        className='h-5 w-5 p-0 text-muted-foreground hover:text-foreground'
+                        size='icon-xs'
+                        className='w-5 p-0 text-muted-foreground hover:text-foreground'
                         onClick={e => handleCopyId(e, mainBoard.id)}
                         data-track-category='Board'
                         data-track-name='COPY_BOARD_ID'
@@ -424,8 +424,8 @@ export const BoardsTable = ({
                       </code>
                       <Button
                         variant='ghost'
-                        size='iconSm'
-                        className='h-5 w-5 p-0 text-muted-foreground hover:text-foreground'
+                        size='icon-xs'
+                        className='w-5 p-0 text-muted-foreground hover:text-foreground'
                         onClick={e => handleCopyId(e, board.id)}
                         data-track-category='Board'
                         data-track-name='COPY_BOARD_ID'
@@ -494,8 +494,8 @@ export const BoardsTable = ({
                     </code>
                     <Button
                       variant='ghost'
-                      size='iconSm'
-                      className='h-5 w-5 p-0 text-muted-foreground hover:text-foreground'
+                      size='icon-xs'
+                      className='w-5 p-0 text-muted-foreground hover:text-foreground'
                       onClick={e => handleCopyId(e, board.id)}
                       data-track-category='Board'
                       data-track-name='COPY_BOARD_ID'

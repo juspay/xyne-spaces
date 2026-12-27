@@ -126,7 +126,7 @@ const ChannelsDeskChannelsSection: React.FC<{ channelId: string }> = ({ channelI
               </span>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 type='button'
                 onClick={() => setPendingRemove(channel)}
                 data-track-category='DeskSettings'
@@ -160,7 +160,7 @@ const ChannelsDeskChannelsSection: React.FC<{ channelId: string }> = ({ channelI
                   variant='outline'
                   size='sm'
                   type='button'
-                  className='inline-flex items-center gap-1.5 h-7'
+                  className='inline-flex items-center gap-1.5'
                   disabled={addMutation.isPending}
                   data-track-category='DeskSettings'
                   data-track-name='CHANNELS_DESK_OPEN_ADD_CHANNEL'

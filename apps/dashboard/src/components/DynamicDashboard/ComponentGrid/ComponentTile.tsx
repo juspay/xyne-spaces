@@ -218,8 +218,8 @@ const ComponentTile = ({
             <DropdownMenuTrigger asChild>
               <Button
                 variant='ghost'
-                size='iconSm'
-                className='shrink-0 opacity-0 transition-opacity group-hover/tile:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 size-6'
+                size='icon-xs'
+                className='shrink-0 opacity-0 transition-opacity group-hover/tile:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100'
                 aria-label='Component menu'
                 data-track-category='DYNAMIC_DASHBOARD'
                 data-track-name='Open_Component_Menu'
@@ -272,8 +272,8 @@ const ComponentTile = ({
         ) : (
           <Button
             variant='ghost'
-            size='iconSm'
-            className='shrink-0 opacity-0 cursor-not-allowed size-6'
+            size='icon-xs'
+            className='shrink-0 opacity-0 cursor-not-allowed'
             aria-label='Component menu'
             disabled
           >
@@ -315,6 +315,7 @@ const ComponentTile = ({
           </p>
           <div className='flex justify-end gap-3'>
             <Button
+              size='lg'
               variant='secondary'
               onClick={() => setDeleteOpen(false)}
               data-track-category='DYNAMIC_DASHBOARD'
@@ -323,6 +324,7 @@ const ComponentTile = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               onClick={() => {
                 void handleDelete();

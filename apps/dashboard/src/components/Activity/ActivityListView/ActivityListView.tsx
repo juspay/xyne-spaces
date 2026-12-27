@@ -1159,6 +1159,7 @@ const ActivityListView = (): ReactElement => {
                   <div className='border-t border-border my-1'></div>
 
                   <Button
+                    size='lg'
                     variant='ghost'
                     onClick={() => setShowChannelMenu(true)}
                     className='justify-start w-full flex items-center gap-2'

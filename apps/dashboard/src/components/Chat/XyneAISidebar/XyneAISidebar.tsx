@@ -2957,6 +2957,7 @@ const XyneAISidebar = ({
             {aiOnboarding.isActive && onboardingAnsweredCount >= 3 && (
               <div className='px-3 py-2'>
                 <Button
+                  size='xl'
                   variant='default'
                   onClick={completeOnboarding}
                   className='w-full'

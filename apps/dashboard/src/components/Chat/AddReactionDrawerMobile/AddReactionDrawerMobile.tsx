@@ -46,9 +46,9 @@ const AddReactionDrawerMobile = ({
     <>
       <Button
         variant='secondary'
-        size='sm'
+        size='xs'
         type='button'
-        className='duration-150 inline-flex items-center justify-center rounded-full h-6 w-6'
+        className='duration-150 inline-flex items-center justify-center rounded-full w-6'
         onClick={e => {
           e.stopPropagation();
           setEmojiPickerOpen(true);

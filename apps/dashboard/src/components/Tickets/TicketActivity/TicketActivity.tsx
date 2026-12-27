@@ -884,7 +884,7 @@ export const TicketActivity = ({
               size='sm'
               type='button'
               onClick={toggleSort}
-              className='text-[12.5px] flex items-center gap-1.5 h-7'
+              className='text-[12.5px] flex items-center gap-1.5'
               title={sortOrder === 'newest' ? 'Newest to oldest' : 'Oldest to newest'}
               data-track-category='Tickets'
               data-track-name='ToggleActivitySort'

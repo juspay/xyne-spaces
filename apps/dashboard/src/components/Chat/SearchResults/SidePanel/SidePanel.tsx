@@ -125,7 +125,7 @@ function PanelCloseHeader({
       )}
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon'
         onClick={onClose}
         className='shrink-0'
         aria-label={label}

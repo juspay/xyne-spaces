@@ -190,7 +190,7 @@ export function CallableAgentDetailPanel({
             disabled={busy || (!added && reasonTooShort)}
             data-track-category='Claw Agents'
             data-track-name={added ? 'RemoveCallableAgent' : 'RequestDelegation'}
-            className='h-7 shrink-0'
+            className='shrink-0'
           >
             {added ? 'Remove' : entry.needsApproval ? 'Request access' : 'Add'}
           </Button>

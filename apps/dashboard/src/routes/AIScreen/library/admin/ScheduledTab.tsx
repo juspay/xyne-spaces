@@ -310,7 +310,7 @@ export function ScheduledTab({
                       className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                       type='button'
                       variant='ghost'
-                      size='icon'
+                      size='icon-lg'
                       disabled={
                         (job.status !== 'active' && job.status !== 'paused') || cancelJob.isPending
                       }

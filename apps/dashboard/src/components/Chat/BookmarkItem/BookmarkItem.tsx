@@ -278,10 +278,10 @@ export const BookmarkItem = ({
           <Tooltip content='Mark as done'>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={handleRemoveBookmark}
-              className='duration-150 size-7'
+              className='duration-150'
               aria-label='Mark as done'
               data-testid='bookmark-mark-as-done-btn'
               data-ph-capture-attribute-track-id='mark_bookmark_done'
@@ -298,10 +298,10 @@ export const BookmarkItem = ({
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-sm'
                     type='button'
                     onClick={handleReminderClick}
-                    className='duration-150 size-7'
+                    className='duration-150'
                     aria-label={reminderActionLabel}
                     data-track-category='CHAT_BOOKMARK'
                     data-track-name='Open_Reminder_Menu'
@@ -412,6 +412,7 @@ export const BookmarkItem = ({
 
           <div className='flex justify-end gap-2 pt-2'>
             <Button
+              size='lg'
               variant='outline'
               onClick={(e): void => {
                 e.stopPropagation();
@@ -423,6 +424,7 @@ export const BookmarkItem = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               onClick={handleSaveCustomReminder}
               trackId='save_bookmark_reminder'
               data-track-category='CHAT_BOOKMARK'

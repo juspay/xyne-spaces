@@ -270,7 +270,7 @@ export const EntityShareModal: React.FC<EntityShareModalProps> = ({
       {canManage && (
         <div className='flex justify-end'>
           <Button
-            size='sm'
+            size='default'
             onClick={() => void handleShare()}
             disabled={selectedValues.length === 0 || sharing}
             data-track-category={trackCategory}
@@ -331,10 +331,10 @@ export const EntityShareModal: React.FC<EntityShareModalProps> = ({
                       )}
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xs'
                         type='button'
                         onClick={() => void onRevoke(share.target)}
-                        className='shrink-0 opacity-0 group-hover:opacity-100 size-6'
+                        className='shrink-0 opacity-0 group-hover:opacity-100'
                         aria-label='Remove access'
                         data-track-category={trackCategory}
                         data-track-name={`revoke_${subject}_share`}

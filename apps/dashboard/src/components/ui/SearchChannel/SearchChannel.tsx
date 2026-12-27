@@ -173,12 +173,12 @@ export const SearchChannel: React.FC<SearchChannelProps> = ({
               {!disabled.value ? (
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   type='button'
                   onClick={() => handleTagRemove(c)}
                   data-track-category='ENTITY_PICKER'
                   data-track-name='REMOVE_CHANNEL_CHIP'
-                  className='rounded-full size-5'
+                  className='rounded-full'
                   aria-label={`Remove ${c.name}`}
                 >
                   <X className='size-3' />

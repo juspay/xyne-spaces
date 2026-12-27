@@ -144,6 +144,7 @@ export const AddCustomEmojiModal: React.FC<AddCustomEmojiModalProps> = ({
         {/* Footer */}
         <div className='flex justify-end gap-3 px-6 py-4 border-t'>
           <Button
+            size='lg'
             variant='ghost'
             onClick={onClose}
             data-track-category='EDITOR_TOOLBAR'
@@ -153,6 +154,7 @@ export const AddCustomEmojiModal: React.FC<AddCustomEmojiModalProps> = ({
             Cancel
           </Button>
           <Button
+            size='lg'
             variant='default'
             onClick={handleSave}
             data-track-category='EDITOR_TOOLBAR'
@@ -204,13 +206,12 @@ export const EmojiPickerButton: React.FC<EmojiPickerButtonProps> = ({
   const buttonElement = (
     <Button
       variant='ghost'
-      size='iconSm'
+      size='icon-sm'
       type='button'
       disabled={disabled}
       onClick={() => setEmojiOpen(true)}
       data-track-category='EDITOR_TOOLBAR'
       data-track-name='OPEN_EMOJI_PICKER'
-      className='size-7'
       aria-label='Insert emoji'
       data-testid='insert-emoji-btn'
     >
@@ -262,6 +263,7 @@ export const EmojiPickerButton: React.FC<EmojiPickerButtonProps> = ({
           {/* Footer: hovered emoji preview, falling back to the Add Emoji button */}
           <EmojiPickerPreview containerRef={pickerRef} customEmojis={customEmojis}>
             <Button
+              size='lg'
               variant='outline'
               type='button'
               onClick={() => {

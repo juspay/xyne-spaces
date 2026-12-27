@@ -65,7 +65,7 @@ const ImprovementRow = ({
         <Button
           type='button'
           variant='outline'
-          size='sm'
+          size='default'
           disabled={busy}
           onClick={onDismiss}
           data-track-category='Claw Agents'
@@ -75,7 +75,7 @@ const ImprovementRow = ({
         </Button>
         <Button
           type='button'
-          size='sm'
+          size='default'
           loading={busy}
           disabled={busy}
           onClick={onApply}

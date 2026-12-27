@@ -171,6 +171,7 @@ export function MemoryManageDialog({
       width='wide'
       footer={
         <Button
+          size='lg'
           variant='ghost'
           onClick={() => onOpenChange(false)}
           className='h-auto rounded-xl px-3 py-2.5 text-[15px]'
@@ -293,6 +294,7 @@ export function MemoryManageDialog({
               {confirmClear ? (
                 <div className='flex items-center gap-3'>
                   <Button
+                    size='lg'
                     variant='ghost'
                     onClick={() => setConfirmClear(false)}
                     disabled={busy}
@@ -303,6 +305,7 @@ export function MemoryManageDialog({
                     Cancel
                   </Button>
                   <Button
+                    size='lg'
                     variant='destructive'
                     onClick={() => void clearAll()}
                     loading={busy}
@@ -315,6 +318,7 @@ export function MemoryManageDialog({
                 </div>
               ) : (
                 <Button
+                  size='lg'
                   variant='destructive'
                   onClick={() => setConfirmClear(true)}
                   disabled={busy || memoryCount === 0}

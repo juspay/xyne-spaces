@@ -89,7 +89,7 @@ export function ConditionEditor({
             </div>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon'
               type='button'
               onClick={() => removeItem(index)}
               data-track-category='automation-builder'
@@ -105,7 +105,7 @@ export function ConditionEditor({
       <div className='flex gap-2'>
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           onClick={addLeaf}
           data-track-category='automation-builder'
           data-track-name='ADD_CONDITION_LEAF'
@@ -379,7 +379,7 @@ function VariableField({ value, sources, onChange }: VariableFieldProps): React.
           {isRef && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={e => {
                 e.stopPropagation();
@@ -388,7 +388,7 @@ function VariableField({ value, sources, onChange }: VariableFieldProps): React.
               data-track-category='automation-builder'
               data-track-name='condition-clear-variable'
               aria-label='Clear variable'
-              className='flex items-center justify-center size-5'
+              className='flex items-center justify-center'
             >
               <X className='size-3' />
             </Button>

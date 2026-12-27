@@ -232,7 +232,7 @@ export const DeskMetricsDateRangePicker: React.FC<DeskMetricsDateRangePickerProp
       <Popover.Trigger asChild>
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           type='button'
           data-track-category='DeskMetrics'
           data-track-name='DateRangePickerOpen'
@@ -308,7 +308,7 @@ export const DeskMetricsDateRangePicker: React.FC<DeskMetricsDateRangePickerProp
                   <TimeInput value={pendingEnd} onChange={setPendingEnd} />
                 </div>
                 <Button
-                  size='sm'
+                  size='default'
                   variant='default'
                   type='button'
                   onClick={() => {

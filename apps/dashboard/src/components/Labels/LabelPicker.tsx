@@ -56,7 +56,7 @@ export function LabelChip({
       {onRemove && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           type='button'
           className='hover:opacity-100 opacity-70'
           aria-label={`Remove label ${label}`}
@@ -90,7 +90,7 @@ export function SuggestedLabelChip({
       <span>{label}</span>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon'
         type='button'
         className='hover:opacity-100 opacity-70'
         aria-label={`Confirm suggested label ${label}`}
@@ -105,7 +105,7 @@ export function SuggestedLabelChip({
       </Button>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon'
         type='button'
         className='hover:opacity-100 opacity-70'
         aria-label={`Dismiss suggested label ${label}`}
@@ -270,8 +270,8 @@ export function LabelPicker({
           <Button
             type='button'
             variant='outline'
-            size='sm'
-            className='h-6 gap-1.5 rounded-lg border-dashed border-muted-foreground/40 pl-2 pr-2.5 text-xs font-medium text-muted-foreground hover:border-foreground/30 hover:text-foreground'
+            size='xs'
+            className='gap-1.5 rounded-lg border-dashed border-muted-foreground/40 pl-2 pr-2.5 text-xs font-medium text-muted-foreground hover:border-foreground/30 hover:text-foreground'
             aria-label='Add a label'
             data-track-category={trackCategory}
             data-track-name='open_recording_labels'

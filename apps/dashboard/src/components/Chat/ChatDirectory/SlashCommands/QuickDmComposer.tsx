@@ -140,10 +140,9 @@ export const QuickDmComposer: React.FC<QuickDmComposerProps> = ({ target, onSent
         </div>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={onBack}
-          className='size-6'
           aria-label='Change target'
           data-track-category='CHANNEL_SEARCH'
           data-track-name='QUICK_DM_CHANGE_RECIPIENT'

@@ -121,6 +121,7 @@ export const DigitalTwinEnablePanel = (): ReactElement => {
 
           <div className='mt-6 flex flex-wrap items-center gap-x-4 gap-y-2'>
             <Button
+              size='lg'
               onClick={submit}
               loading={enableMutation.isPending}
               data-track-category='Claw Agents'

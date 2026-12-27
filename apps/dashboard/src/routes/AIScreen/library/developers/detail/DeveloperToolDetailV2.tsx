@@ -51,12 +51,12 @@ const DeveloperToolDetailV2 = (): ReactElement => {
         <div className='bg-background sticky top-0 z-10 flex flex-col gap-6 pb-3 pt-6'>
           <Button
             variant='ghost'
-            size='inline'
+            size='sm'
             type='button'
             onClick={() => void navigate(`${libraryPath}?tab=developers`)}
             data-track-category='Developer tools'
             data-track-name='Developer tool detail: back'
-            className='flex w-fit shrink-0 items-center h-7 pr-2 gap-0 text-muted-foreground hover:text-foreground'
+            className='flex w-fit shrink-0 items-center pl-0 pr-2 gap-0 text-muted-foreground hover:text-foreground'
           >
             <span className='flex h-7 w-[22px] shrink-0 items-center justify-center'>
               <ChevronBigLeft className='size-4' aria-hidden />

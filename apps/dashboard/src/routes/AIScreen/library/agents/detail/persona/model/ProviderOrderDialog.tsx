@@ -137,6 +137,7 @@ export function ProviderOrderDialog({
       footer={
         <>
           <Button
+            size='lg'
             variant='ghost'
             onClick={() => onOpenChange(false)}
             disabled={saving}
@@ -147,6 +148,7 @@ export function ProviderOrderDialog({
             Cancel
           </Button>
           <Button
+            size='lg'
             variant='secondary'
             onClick={() => onSave({ providerOrder: draft, localHarnessModels: harnessModels })}
             loading={saving}
@@ -188,38 +190,35 @@ export function ProviderOrderDialog({
                 <Button
                   type='button'
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   onClick={() => move(index, -1)}
                   disabled={index === 0}
                   aria-label={`Move ${provider} up`}
                   data-track-category='Claw Agents'
                   data-track-name='Agent detail v2: move provider up'
-                  className='size-7'
                 >
                   <ChevronBigUp className='size-4' aria-hidden />
                 </Button>
                 <Button
                   type='button'
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   onClick={() => move(index, 1)}
                   disabled={index === draft.length - 1}
                   aria-label={`Move ${provider} down`}
                   data-track-category='Claw Agents'
                   data-track-name='Agent detail v2: move provider down'
-                  className='size-7'
                 >
                   <ChevronBigDown className='size-4' aria-hidden />
                 </Button>
                 <Button
                   type='button'
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-sm'
                   onClick={() => setDraft(draft.filter(entry => entry !== provider))}
                   aria-label={`Remove ${provider}`}
                   data-track-category='Claw Agents'
                   data-track-name='Agent detail v2: remove provider'
-                  className='size-7'
                 >
                   <MultipleCrossCancelDefault className='size-4' aria-hidden />
                 </Button>

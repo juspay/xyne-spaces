@@ -558,13 +558,13 @@ const StageActionsPanel: React.FC<StageActionsPanelProps> = ({
         </div>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           aria-label='Close stage actions'
           onClick={onClose}
           data-track-category='board_stage_config'
           data-track-name='close_stage_actions'
-          className='shrink-0 size-7'
+          className='shrink-0'
         >
           <X className='size-[13px]' size={13} />
         </Button>
@@ -690,7 +690,7 @@ const StageActionsPanel: React.FC<StageActionsPanelProps> = ({
       <div className='px-4 py-3 border-t border-border'>
         <Button
           variant='destructive'
-          size='sm'
+          size='default'
           type='button'
           onClick={onDelete}
           data-track-category='board_stage_config'
@@ -781,12 +781,11 @@ const EdgeSettingsPanel: React.FC<EdgeSettingsPanelProps> = props => {
         <div className='flex items-center gap-1 shrink-0'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={() => (props.isAllEdge ? setShowDeleteChecklist(true) : props.onRemoveEdge())}
             data-track-category='board_stage_config'
             data-track-name='remove_transition'
-            className='size-7'
             title='Remove'
             aria-label='Remove'
           >
@@ -794,13 +793,12 @@ const EdgeSettingsPanel: React.FC<EdgeSettingsPanelProps> = props => {
           </Button>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             aria-label='Save and close'
             onClick={onClose}
             data-track-category='board_stage_config'
             data-track-name='close_transition_config'
-            className='size-7'
           >
             <Save className='size-[13px]' size={13} />
           </Button>
@@ -837,7 +835,7 @@ const EdgeSettingsPanel: React.FC<EdgeSettingsPanelProps> = props => {
           <div className='flex items-center gap-2'>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               type='button'
               onClick={() => setShowDeleteChecklist(false)}
               data-track-category='board_stage_config'
@@ -848,7 +846,7 @@ const EdgeSettingsPanel: React.FC<EdgeSettingsPanelProps> = props => {
             </Button>
             <Button
               variant='destructive'
-              size='sm'
+              size='default'
               type='button'
               onClick={() => {
                 if (props.isAllEdge) props.onRemoveSources(Array.from(checkedSources));
@@ -877,25 +875,23 @@ const EdgeSettingsPanel: React.FC<EdgeSettingsPanelProps> = props => {
                 <div className='flex items-center gap-1'>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-xs'
                     type='button'
                     aria-label='Edit transition form'
                     onClick={onOpenEdgeForm}
                     data-track-category='board_stage_config'
                     data-track-name='edit_transition_form'
-                    className='size-6'
                   >
                     <Pencil className='size-[11px]' size={11} />
                   </Button>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon-xs'
                     type='button'
                     aria-label='Remove transition form'
                     onClick={() => onUpdateMeta({ formId: null })}
                     data-track-category='board_stage_config'
                     data-track-name='remove_transition_form'
-                    className='size-6'
                   >
                     <X className='size-[11px]' size={11} />
                   </Button>
@@ -1804,7 +1800,7 @@ export const NonLinearTransitionEditor: React.FC<NonLinearTransitionEditorProps>
           <div className='flex items-center gap-2'>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               type='button'
               onClick={() => {
                 const layout = layoutFor(stages);
@@ -1825,7 +1821,7 @@ export const NonLinearTransitionEditor: React.FC<NonLinearTransitionEditorProps>
             </Button>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               type='button'
               onClick={selectedEdge?.isAllEdge ? handleExpandSelected : handleCondenseEdges}
               data-track-category='board_stage_config'
@@ -1859,7 +1855,7 @@ export const NonLinearTransitionEditor: React.FC<NonLinearTransitionEditorProps>
             </div>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               type='button'
               onClick={onAddStage}
               data-track-category='board_stage_config'

@@ -405,7 +405,7 @@ export function DeskSavedViewsControls({
                 onClick={() => setShowSaveForm(true)}
                 data-track-category={trackCategory}
                 data-track-name='StartSaveAsFromPublicDeskView'
-                className='font-semibold text-xs h-7'
+                className='font-semibold text-xs'
               >
                 Save as new view
               </Button>
@@ -432,7 +432,7 @@ export function DeskSavedViewsControls({
                       disabled={updateLoading}
                       data-track-category={trackCategory}
                       data-track-name='ConfirmUpdateDeskView'
-                      className='font-semibold text-xs h-7'
+                      className='font-semibold text-xs'
                     >
                       {updateLoading ? 'Saving…' : 'Yes, update'}
                     </Button>
@@ -442,7 +442,7 @@ export function DeskSavedViewsControls({
                       onClick={() => setShowUpdateConfirm(false)}
                       data-track-category={trackCategory}
                       data-track-name='CancelUpdateDeskView'
-                      className='text-xs h-7'
+                      className='text-xs'
                     >
                       Cancel
                     </Button>
@@ -456,7 +456,7 @@ export function DeskSavedViewsControls({
                     onClick={() => setShowUpdateConfirm(true)}
                     data-track-category={trackCategory}
                     data-track-name='StartUpdateDeskView'
-                    className='text-xs h-7'
+                    className='text-xs'
                   >
                     Update view
                   </Button>
@@ -466,7 +466,7 @@ export function DeskSavedViewsControls({
                     onClick={() => setShowSaveForm(true)}
                     data-track-category={trackCategory}
                     data-track-name='StartSaveNewDeskView'
-                    className='text-xs h-7'
+                    className='text-xs'
                   >
                     Save as new
                   </Button>
@@ -515,7 +515,7 @@ export function DeskSavedViewsControls({
                   }}
                   data-track-category={trackCategory}
                   data-track-name='CancelDeskSaveView'
-                  className='text-[13px] h-7'
+                  className='text-[13px]'
                 >
                   Cancel
                 </Button>
@@ -526,7 +526,7 @@ export function DeskSavedViewsControls({
                   disabled={!saveViewName.trim() || saveLoading}
                   data-track-category={trackCategory}
                   data-track-name='ConfirmDeskSaveView'
-                  className='font-semibold text-[13px] h-7'
+                  className='font-semibold text-[13px]'
                 >
                   {saveLoading ? 'Saving…' : 'Save'}
                 </Button>
@@ -623,13 +623,13 @@ export function DeskSavedViewsControls({
                       {isOwn && (
                         <Button
                           variant='ghost'
-                          size='iconSm'
+                          size='icon-xs'
                           type='button'
                           onClick={e => {
                             e.stopPropagation();
                             setViewToDelete(view);
                           }}
-                          className='ml-2 shrink-0 opacity-0 group-hover:opacity-100 size-6'
+                          className='ml-2 shrink-0 opacity-0 group-hover:opacity-100'
                           title='Delete view'
                           aria-label='Delete view'
                           data-track-category={trackCategory}
@@ -698,6 +698,7 @@ export function DeskSavedViewsControls({
             )}
             <div className='flex items-center justify-end gap-3 border-t border-border px-6 py-4'>
               <Button
+                size='lg'
                 variant='outline'
                 onClick={() => setViewToDelete(null)}
                 data-track-category={trackCategory}
@@ -706,6 +707,7 @@ export function DeskSavedViewsControls({
                 Keep view
               </Button>
               <Button
+                size='lg'
                 className='font-semibold'
                 variant='destructive'
                 onClick={() => void handleDeleteConfirm()}

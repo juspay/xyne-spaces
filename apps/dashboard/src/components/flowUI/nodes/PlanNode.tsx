@@ -173,7 +173,7 @@ const ProposedPlan: React.FC<{
       <Button
         type='button'
         variant='outline'
-        size='sm'
+        size='default'
         onClick={() => void submit('plan-approve')}
         disabled={includedIds.size === 0 || locked || agentRunning}
         data-track-category='PLAN_ARTIFACT'
@@ -189,7 +189,7 @@ const ProposedPlan: React.FC<{
         className='text-muted-foreground'
         type='button'
         variant='ghost'
-        size='sm'
+        size='default'
         onClick={() => void submit('plan-reject')}
         disabled={locked || agentRunning}
         data-track-category='PLAN_ARTIFACT'
@@ -469,11 +469,11 @@ const Header: React.FC<{ chip?: React.ReactNode; onExpand?: (() => void) | undef
     {onExpand && (
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-xs'
         type='button'
         onClick={onExpand}
         aria-label='Expand plan'
-        className='shrink-0 size-5'
+        className='shrink-0'
         data-track-category='PLAN_ARTIFACT'
         data-track-name='EXPAND_PLAN'
       >

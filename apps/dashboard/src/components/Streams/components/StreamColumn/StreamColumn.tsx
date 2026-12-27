@@ -822,7 +822,7 @@ const StreamColumn = ({
           >
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon'
               type='button'
               onClick={onOpenInApp}
               onPointerDown={stopDrag}
@@ -864,7 +864,7 @@ const StreamColumn = ({
             >
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 type='button'
                 onClick={onDetach}
                 onPointerDown={stopDrag}
@@ -928,7 +928,7 @@ const StreamColumn = ({
           >
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon'
               type='button'
               onClick={onClose}
               onPointerDown={stopDrag}

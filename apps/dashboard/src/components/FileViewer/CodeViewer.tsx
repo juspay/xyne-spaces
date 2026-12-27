@@ -260,7 +260,7 @@ const CodeViewer: React.FC<BaseViewerProps> = memo(({ source, fileName, searchab
           <Button
             className='text-xs'
             variant='outline'
-            size='sm'
+            size='default'
             type='button'
             onClick={() => setMarkdownMode('raw')}
             data-track-category='FileViewer'
@@ -320,7 +320,7 @@ const CodeViewer: React.FC<BaseViewerProps> = memo(({ source, fileName, searchab
           <Button
             className='text-xs'
             variant='outline'
-            size='sm'
+            size='default'
             type='button'
             onClick={() => setMarkdownMode('rendered')}
             data-track-category='FileViewer'

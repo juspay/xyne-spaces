@@ -194,9 +194,9 @@ const MermaidBlockComponent = ({
             {viewMode === 'diagram' && (
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 onClick={handleDownloadImage}
-                className='flex items-center size-6'
+                className='flex items-center'
                 title='Download as PNG'
                 aria-label='Download as PNG'
                 data-track-category='Mermaid'
@@ -209,7 +209,7 @@ const MermaidBlockComponent = ({
             {/* Copy Button (only in code mode) */}
             {viewMode === 'code' && (
               <Button
-                size='sm'
+                size='default'
                 variant='ghost'
                 onClick={() => void handleCopyCode()}
                 className='flex items-center'
@@ -225,9 +225,9 @@ const MermaidBlockComponent = ({
             {!previewOnClick && viewMode === 'diagram' && (
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 onClick={() => setShowPreview(true)}
-                className='flex items-center size-7'
+                className='flex items-center'
                 title='Open preview'
                 aria-label='Open preview'
                 data-track-category='Mermaid'
@@ -240,9 +240,9 @@ const MermaidBlockComponent = ({
             {onEdit && (
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 onClick={onEdit}
-                className='flex items-center size-7'
+                className='flex items-center'
                 title='Edit source'
                 aria-label='Edit source'
                 data-track-category='Mermaid'
@@ -255,9 +255,9 @@ const MermaidBlockComponent = ({
             {onDelete && (
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-sm'
                 onClick={onDelete}
-                className='flex items-center size-7'
+                className='flex items-center'
                 title='Delete'
                 aria-label='Delete'
                 data-track-category='Mermaid'
@@ -321,7 +321,7 @@ const MermaidBlockComponent = ({
           {/* Close Button */}
           <Button
             variant='secondary'
-            size='iconSm'
+            size='icon'
             onClick={() => setShowPreview(false)}
             className='absolute top-4 right-4 z-10 rounded-full'
             aria-label='Close preview'

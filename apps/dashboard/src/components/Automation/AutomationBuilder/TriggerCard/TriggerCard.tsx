@@ -249,11 +249,11 @@ export function TriggerCard({
           <Button
             type='button'
             variant='outline'
-            size='sm'
+            size='xs'
             aria-label='Change trigger'
             aria-haspopup='listbox'
             aria-expanded={pickerOpen}
-            className='text-xs h-6'
+            className='text-xs'
           >
             Change
             <ChevronDown className='size-3' aria-hidden='true' />
@@ -299,7 +299,7 @@ function TriggerEmptyStateBody({
           <Button
             variant='secondary'
             type='button'
-            size='sm'
+            size='default'
             aria-label='Choose a trigger'
             aria-haspopup='listbox'
             aria-expanded={open}

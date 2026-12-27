@@ -258,7 +258,7 @@ function ToolbarButton({ onClick }: { onClick: () => void }): ReactElement {
     <Tooltip side='bottom' delayDuration={300} content='Open call toolbar'>
       <Button
         variant='outline'
-        size='iconSm'
+        size='icon'
         type='button'
         className='flex items-center justify-center rounded-full shadow-md'
         aria-label='Open call toolbar'

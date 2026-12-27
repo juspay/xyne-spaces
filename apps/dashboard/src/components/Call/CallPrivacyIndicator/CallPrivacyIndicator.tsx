@@ -123,7 +123,7 @@ export function CallPrivacyIndicator({
       {/* Status chip — same height and surface as the other top-bar pills */}
       <Button
         variant='ghost'
-        size='lg'
+        size='xl'
         type='button'
         onClick={() => setOpen(!isOpen)}
         aria-expanded={isOpen}
@@ -236,7 +236,7 @@ export function CallPrivacyIndicator({
             {isHost && onToggleTranscription ? (
               <Button
                 variant='ghost'
-                size='lg'
+                size='xl'
                 type='button'
                 onClick={onToggleTranscription}
                 disabled={isPending}

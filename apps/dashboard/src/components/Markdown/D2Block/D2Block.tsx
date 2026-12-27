@@ -135,9 +135,9 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
           {viewMode === 'diagram' ? (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               onClick={handleDownloadImage}
-              className='flex items-center justify-center size-6'
+              className='flex items-center justify-center'
               title='Download as PNG'
               aria-label='Download as PNG'
               data-track-category='D2'
@@ -208,7 +208,7 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
         >
           <Button
             variant='secondary'
-            size='iconSm'
+            size='icon'
             onClick={() => setShowPreview(false)}
             className='absolute top-4 right-4 z-10 rounded-full'
             aria-label='Close preview'

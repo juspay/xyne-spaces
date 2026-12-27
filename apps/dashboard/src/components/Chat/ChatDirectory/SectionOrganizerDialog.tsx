@@ -371,13 +371,13 @@ export const SectionOrganizerDialog = ({
         </div>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={onCancel}
           aria-label='Close'
           data-track-category='CHAT_SIDEBAR'
           data-track-name='CLOSE_SECTION_ORGANIZER'
-          className='-mr-1 -mt-1 shrink-0 size-6'
+          className='-mr-1 -mt-1 shrink-0'
         >
           <MultipleCrossCancelDefault className='size-5' size={20} />
         </Button>
@@ -554,7 +554,7 @@ export const SectionOrganizerDialog = ({
           <Button
             type='button'
             variant='default'
-            size='default'
+            size='lg'
             disabled={!canConfirm}
             onClick={() => onConfirm(selectedGroups)}
             data-track-category='CHAT_SIDEBAR'

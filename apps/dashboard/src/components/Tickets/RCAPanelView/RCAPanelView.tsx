@@ -239,6 +239,7 @@ export const RCAPanelView = ({ ticketId }: RCAPanelViewProps): React.ReactElemen
           </p>
         </div>
         <Button
+          size='lg'
           variant='default'
           type='button'
           onClick={() => void handleCreateRCA()}
@@ -382,6 +383,7 @@ export const RCAPanelView = ({ ticketId }: RCAPanelViewProps): React.ReactElemen
           <p className='mt-2 text-sm text-muted-foreground'>{confirmDialog.message}</p>
           <div className='mt-6 flex justify-end gap-2'>
             <Button
+              size='lg'
               type='button'
               variant='outline'
               onClick={() => closeConfirmDialog(false)}
@@ -391,6 +393,7 @@ export const RCAPanelView = ({ ticketId }: RCAPanelViewProps): React.ReactElemen
               Skip Save
             </Button>
             <Button
+              size='lg'
               type='button'
               onClick={() => closeConfirmDialog(true)}
               data-track-category='RCA'
@@ -406,7 +409,7 @@ export const RCAPanelView = ({ ticketId }: RCAPanelViewProps): React.ReactElemen
           <span className='text-lg font-bold text-foreground'>Root Cause Analysis</span>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={() => setIsExpanded(prev => !prev)}
             aria-label='Collapse RCA panel'
@@ -425,7 +428,7 @@ export const RCAPanelView = ({ ticketId }: RCAPanelViewProps): React.ReactElemen
           </span>
           <Button
             variant='outline'
-            size='iconSm'
+            size='icon'
             type='button'
             onClick={() => setIsExpanded(true)}
             aria-label='Expand RCA panel'

@@ -352,7 +352,7 @@ export const CreateFormModal = ({
                 type='button'
                 onClick={() => setIsEditing(true)}
                 disabled={!areFieldsLoaded}
-                className='text-base flex items-center justify-center gap-2 h-7'
+                className='text-base flex items-center justify-center gap-2'
                 data-track-category='Forms'
                 data-track-name='EditForm'
                 data-track-metadata={JSON.stringify({ formId: form.id })}
@@ -363,11 +363,11 @@ export const CreateFormModal = ({
             )}
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={() => onOpenChange(false)}
               aria-label='Close'
-              className='flex shrink-0 items-center justify-center size-7'
+              className='flex shrink-0 items-center justify-center'
               data-track-category='Forms'
               data-track-name='CloseFormModal'
             >

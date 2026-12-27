@@ -23,10 +23,9 @@ export const DeskCanvasesPanel = ({
     <div className='flex h-12 shrink-0 items-center gap-2 px-4 border-b border-border'>
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon-sm'
         type='button'
         onClick={onBack}
-        className='size-7'
         aria-label={canvasId ? 'Back to canvases' : 'Back to tickets'}
         data-track-category='Support'
         data-track-name='BackFromChannelCanvases'

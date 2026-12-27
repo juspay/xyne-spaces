@@ -144,10 +144,10 @@ const DynamicDashboardPanel = (): ReactElement => {
             <h2 className='text-[17px] leading-6 font-semibold text-xyne-gray-900'>Dashboard</h2>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={() => setCreateOpen(true)}
-              className='ml-auto inline-flex items-center justify-center size-7 text-xyne-gray-600 hover:bg-xyne-gray-100 hover:text-xyne-gray-600'
+              className='ml-auto inline-flex items-center justify-center text-xyne-gray-600 hover:bg-xyne-gray-100 hover:text-xyne-gray-600'
               aria-label='Create dashboard'
               data-track-category='DYNAMIC_DASHBOARD'
               data-track-name='Open_Create_Dashboard_Modal'
@@ -274,12 +274,12 @@ const DynamicDashboardPanel = (): ReactElement => {
                       </span>
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xs'
                         onClick={e => {
                           e.stopPropagation();
                           setDeletingId(d.id);
                         }}
-                        className='opacity-0 group-hover:opacity-100 size-[21px] text-xyne-gray-500 hover:bg-xyne-gray-50 hover:text-xyne-gray-900'
+                        className='opacity-0 group-hover:opacity-100 text-xyne-gray-500 hover:bg-xyne-gray-50 hover:text-xyne-gray-900'
                         aria-label={`Delete ${d.name}`}
                         data-track-category='DYNAMIC_DASHBOARD'
                         data-track-name='Open_Delete_Dashboard_Modal'

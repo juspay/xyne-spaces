@@ -647,7 +647,7 @@ export function CallWhiteboard({
 
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 type='button'
                 onClick={handleClose}
                 className='flex items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-100'
@@ -663,7 +663,7 @@ export function CallWhiteboard({
           {!displayOnly && (
             <Button
               variant='destructive'
-              size='icon'
+              size='icon-lg'
               type='button'
               onClick={() => setIsDeleteConfirmOpen(true)}
               className='absolute right-3 top-3 z-20 flex items-center justify-center rounded-full shadow-lg'
@@ -691,11 +691,11 @@ export function CallWhiteboard({
               </span>
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 onClick={() => setVisibleDeleteNotice(null)}
                 className={cn(
-                  'size-6 shrink-0 rounded-full',
+                  'shrink-0 rounded-full',
                   visibleDeleteNotice.savedBeforeDelete
                     ? 'text-green-700 hover:bg-green-100 hover:text-green-900 dark:hover:bg-green-100'
                     : 'text-red-700 hover:bg-red-100 hover:text-red-900 dark:hover:bg-red-100',
@@ -726,22 +726,24 @@ export function CallWhiteboard({
                 </p>
                 <div className='mt-4 flex flex-wrap justify-end gap-2'>
                   <Button
+                    size='lg'
                     variant='outline'
                     type='button'
                     onClick={() => setIsDeleteConfirmOpen(false)}
                     disabled={isSavingBeforeDelete}
-                    className='h-[38px] border-gray-200 bg-white text-gray-700 hover:bg-gray-50 hover:text-gray-700 dark:border-gray-200 dark:bg-white dark:hover:bg-gray-50'
+                    className='border-gray-200 bg-white text-gray-700 hover:bg-gray-50 hover:text-gray-700 dark:border-gray-200 dark:bg-white dark:hover:bg-gray-50'
                     data-track-category='CALLS'
                     data-track-name='Whiteboard_Delete_Page_Cancel'
                   >
                     Cancel
                   </Button>
                   <Button
+                    size='lg'
                     variant='outline'
                     type='button'
                     onClick={handleDeleteAndSavePage}
                     disabled={!callId || !activePageHasContent || isSavingBeforeDelete}
-                    className='h-[38px] border-gray-900 bg-white text-gray-900 hover:bg-gray-100 hover:text-gray-900 dark:border-gray-900 dark:bg-white dark:hover:bg-gray-100'
+                    className='border-gray-900 bg-white text-gray-900 hover:bg-gray-100 hover:text-gray-900 dark:border-gray-900 dark:bg-white dark:hover:bg-gray-100'
                     data-ph-capture-attribute-track-id='whiteboard_delete_page_save_confirm'
                     data-track-category='CALLS'
                     data-track-name='Whiteboard_Delete_Page_Save_Confirm'
@@ -750,7 +752,7 @@ export function CallWhiteboard({
                     {isSavingBeforeDelete ? 'Saving...' : 'Save & delete'}
                   </Button>
                   <Button
-                    className='h-[38px]'
+                    size='lg'
                     variant='destructive'
                     type='button'
                     onClick={handleDeletePage}
@@ -818,7 +820,7 @@ export function CallWhiteboard({
 
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 type='button'
                 onClick={handleAddPage}
                 disabled={!canAddPage}

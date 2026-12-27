@@ -122,6 +122,7 @@ export const MerchantIdSubmenu = ({
           <div className='space-y-0.5'>
             {canAddTyped && (
               <Button
+                size='lg'
                 variant='outline'
                 type='button'
                 onClick={addTypedId}

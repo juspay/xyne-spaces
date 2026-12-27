@@ -118,7 +118,7 @@ export const WorkspaceDeskEmailCard = (): ReactElement => {
               <>
                 <Button
                   variant='secondary'
-                  size='sm'
+                  size='default'
                   onClick={() => handleConnect(provider)}
                   disabled={isDisconnecting}
                   data-track-category='workspace-desk-email'
@@ -129,7 +129,7 @@ export const WorkspaceDeskEmailCard = (): ReactElement => {
                 </Button>
                 <Button
                   variant='destructive'
-                  size='sm'
+                  size='default'
                   onClick={() => setShowDisconnectConfirm(true)}
                   disabled={isDisconnecting}
                   data-track-category='workspace-desk-email'
@@ -148,7 +148,7 @@ export const WorkspaceDeskEmailCard = (): ReactElement => {
               <>
                 <Button
                   variant='secondary'
-                  size='sm'
+                  size='default'
                   onClick={() => handleConnect('google')}
                   data-track-category='workspace-desk-email'
                   data-track-name='setup-google'
@@ -164,7 +164,7 @@ export const WorkspaceDeskEmailCard = (): ReactElement => {
                 </Button>
                 <Button
                   variant='secondary'
-                  size='sm'
+                  size='default'
                   onClick={() => handleConnect('microsoft')}
                   data-track-category='workspace-desk-email'
                   data-track-name='setup-microsoft'
@@ -204,7 +204,7 @@ export const WorkspaceDeskEmailCard = (): ReactElement => {
           <div className='flex justify-end gap-2 pt-2'>
             <Button
               variant='secondary'
-              size='sm'
+              size='default'
               onClick={() => setShowDisconnectConfirm(false)}
               data-track-category='workspace-desk-email'
               data-track-name='CANCEL_DISCONNECT'
@@ -214,7 +214,7 @@ export const WorkspaceDeskEmailCard = (): ReactElement => {
             </Button>
             <Button
               variant='destructive'
-              size='sm'
+              size='default'
               onClick={() => void handleDisconnect()}
               disabled={isDisconnecting}
               data-track-category='workspace-desk-email'

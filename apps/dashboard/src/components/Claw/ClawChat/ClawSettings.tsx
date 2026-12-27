@@ -16,13 +16,13 @@ export function ClawSettings({ onBack }: ClawSettingsProps): ReactElement {
       <div className='flex shrink-0 items-center gap-2 px-3 py-2.5'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           type='button'
           onClick={onBack}
           aria-label='Back'
           data-track-category='CLAW_CHAT'
           data-track-name='SETTINGS_BACK'
-          className='flex shrink-0 items-center justify-center rounded-full size-7'
+          className='flex shrink-0 items-center justify-center rounded-full'
         >
           <ArrowLeft className='size-4' />
         </Button>

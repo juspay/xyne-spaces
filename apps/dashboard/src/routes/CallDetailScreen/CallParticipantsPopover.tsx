@@ -57,7 +57,7 @@ export function CallParticipantsPopover({
       aria-label={`${participantCount} participants`}
       data-track-category='CallDetail'
       data-track-name='open-participants-modal'
-      className='h-7 gap-1.5 rounded-full pl-[3px] pr-2.5'
+      className='gap-1.5 rounded-full pl-[3px] pr-2.5'
     >
       {faceUserIds.length > 0 && <AvatarGroup userIds={faceUserIds} size='sm' />}
       <span className='text-[12.5px] font-medium text-muted-foreground'>{participantCount}</span>

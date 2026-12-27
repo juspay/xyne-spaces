@@ -429,7 +429,7 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                 </span>
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   type='button'
                   onClick={() => setDlAliases(prev => prev.filter((_, i) => i !== idx))}
                   disabled={!canManage}
@@ -487,7 +487,7 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                   </span>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     type='button'
                     onClick={() => setCcEmails(prev => prev.filter((_, i) => i !== idx))}
                     disabled={!canManage}
@@ -762,7 +762,7 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                       </span>
                       <Button
                         variant={isMissing ? 'destructive' : 'ghost'}
-                        size='iconSm'
+                        size='icon-xs'
                         type='button'
                         onClick={() =>
                           setDuplicateScopeFieldIds(
@@ -770,7 +770,6 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                           )
                         }
                         disabled={!canManage || !duplicateDetectionEnabled}
-                        className='size-4'
                         data-track-category='DeskSettings'
                         data-track-name='RemoveDuplicateScopeField'
                         aria-label={`Remove ${label}`}
@@ -820,7 +819,7 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                         variant='outline'
                         size='sm'
                         type='button'
-                        className='inline-flex items-center gap-1.5 h-7'
+                        className='inline-flex items-center gap-1.5'
                         disabled={
                           !canManage || !duplicateDetectionEnabled || duplicateScopeFieldCapReached
                         }
@@ -947,7 +946,7 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
 
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 type='button'
                 className='inline-flex items-center gap-1.5'
                 disabled={!signatureAutoAppendEnabled}
@@ -984,6 +983,7 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                     <div className='flex items-center gap-3 opacity-0 group-hover:opacity-100 transition-opacity shrink-0'>
                       {!sig.isDefault && (
                         <Button
+                          size='lg'
                           className='text-[13px]'
                           variant='ghost'
                           type='button'
@@ -1008,7 +1008,7 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                       )}
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon'
                         type='button'
                         onClick={() => {
                           setEditingSignature(sig);
@@ -1023,11 +1023,10 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                       </Button>
                       <Button
                         variant='ghost'
-                        size='iconSm'
+                        size='icon-xs'
                         type='button'
                         data-ph-capture-attribute-track-id='delete_signature'
                         onClick={() => zero.mutate(mutators.emailSignature.delete({ id: sig.id }))}
-                        className='size-4'
                         title='Delete signature'
                         aria-label='Delete signature'
                         data-track-category='DeskSettings'
@@ -1042,7 +1041,7 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
               <div className='flex justify-end'>
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   type='button'
                   className='inline-flex items-center gap-1.5'
                   disabled={!signatureAutoAppendEnabled}

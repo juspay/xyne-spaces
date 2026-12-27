@@ -93,14 +93,14 @@ export const FilterChip = ({
       {removable && (
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           title={removeTitle}
           aria-label={removeTitle}
           onClick={onRemove}
           data-track-category='Tickets'
           data-track-name='RemoveFilterChip'
-          className='flex items-center justify-center size-6'
+          className='flex items-center justify-center'
         >
           <Cross className='size-[13px]' />
         </Button>

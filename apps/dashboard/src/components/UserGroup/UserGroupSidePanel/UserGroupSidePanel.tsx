@@ -83,11 +83,11 @@ export const UserGroupSidePanel = ({
         </div>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-sm'
           onClick={handleClose}
           data-track-category='USER_GROUP_SIDEPANEL'
           data-track-name='CLOSE_SIDEPANEL'
-          className='shrink-0 ml-2 size-7'
+          className='shrink-0 ml-2'
           aria-label='Close'
         >
           <X className='text-muted-foreground size-5' />

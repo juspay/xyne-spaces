@@ -187,6 +187,7 @@ export default function IntentPlaygroundScreen(): React.ReactElement {
 
           <div className='flex items-center gap-3'>
             <Button
+              size='lg'
               onClick={() => void run(text)}
               data-track-category='intent-playground'
               data-track-name='run-classify'

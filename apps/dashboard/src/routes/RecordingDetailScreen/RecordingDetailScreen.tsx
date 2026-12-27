@@ -340,6 +340,7 @@ export default function RecordingDetailScreen(): ReactElement {
           <h3 className='text-lg font-semibold text-foreground'>Error</h3>
           <p className='text-sm text-muted-foreground'>{error || 'Recording not found'}</p>
           <Button
+            size='lg'
             variant='default'
             onClick={() => void navigate('/recordings')}
             className='mt-4 transition-opacity'
@@ -402,7 +403,7 @@ export default function RecordingDetailScreen(): ReactElement {
                 />
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon'
                   aria-label='Save title'
                   onClick={() => void handleSaveTitle()}
                   data-track-category='RecordingDetail'
@@ -412,7 +413,7 @@ export default function RecordingDetailScreen(): ReactElement {
                 </Button>
                 <Button
                   variant='destructive'
-                  size='iconSm'
+                  size='icon'
                   aria-label='Cancel editing title'
                   onClick={() => {
                     setEditedTitle(recording.title);
@@ -429,7 +430,7 @@ export default function RecordingDetailScreen(): ReactElement {
                 <h1 className='flex-1 text-2xl font-bold text-foreground'>{recording.title}</h1>
                 <Button
                   variant='ghost'
-                  size='icon'
+                  size='icon-lg'
                   className='text-muted-foreground hover:text-muted-foreground'
                   aria-label='Edit title'
                   onClick={() => setIsEditingTitle(true)}
@@ -458,7 +459,7 @@ export default function RecordingDetailScreen(): ReactElement {
           {/* Action Buttons */}
           <div className='flex items-center gap-3 mt-4'>
             <Button
-              size='sm'
+              size='default'
               variant='ghost'
               onClick={handleAskAI}
               className='flex items-center gap-1.5'
@@ -476,7 +477,7 @@ export default function RecordingDetailScreen(): ReactElement {
             </Button>
             {recording?.channelId && recording?.conversationId && (
               <Button
-                size='sm'
+                size='default'
                 variant='ghost'
                 onClick={() =>
                   void navigate(`/chat/dir/${recording.channelId}/${recording.conversationId}`)
@@ -490,7 +491,7 @@ export default function RecordingDetailScreen(): ReactElement {
               </Button>
             )}
             <Button
-              size='sm'
+              size='default'
               variant='ghost'
               onClick={() => setIsShareOpen(true)}
               className='flex items-center gap-1.5'
@@ -502,7 +503,7 @@ export default function RecordingDetailScreen(): ReactElement {
             </Button>
             {recording.hasRecording && (
               <Button
-                size='sm'
+                size='default'
                 variant='ghost'
                 onClick={() => void handleDownloadRecording()}
                 disabled={isDownloading}
@@ -519,7 +520,7 @@ export default function RecordingDetailScreen(): ReactElement {
               </Button>
             )}
             <Button
-              size='sm'
+              size='default'
               variant='destructive'
               onClick={() => setIsDeleteOpen(true)}
               className='flex items-center gap-1.5'
@@ -621,6 +622,7 @@ export default function RecordingDetailScreen(): ReactElement {
           </p>
           <div className='flex items-center justify-end gap-3'>
             <Button
+              size='lg'
               variant='ghost'
               onClick={() => setIsDeleteOpen(false)}
               disabled={isDeleting}
@@ -630,6 +632,7 @@ export default function RecordingDetailScreen(): ReactElement {
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               onClick={() => void handleDelete()}
               disabled={isDeleting}

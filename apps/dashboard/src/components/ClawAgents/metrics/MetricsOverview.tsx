@@ -136,7 +136,7 @@ const SummaryTiles = ({
       {(cur.failed > 0 || cur.cancelled > 0) && (
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           type='button'
           onClick={() => onDrill('failed')}
           data-track-category='Claw Agents'

@@ -47,14 +47,14 @@ function UploadButton({
     <>
       <Button
         variant='secondary'
-        size='sm'
+        size='xs'
         type='button'
         onClick={() => inputRef.current?.click()}
         disabled={busy}
         aria-label={label}
         data-track-category='Claw Agents'
         data-track-name={trackName}
-        className='flex shrink-0 items-center gap-1.5 h-6'
+        className='flex shrink-0 items-center gap-1.5'
       >
         {busy ? (
           <Loader2 className='size-3.5 animate-spin' aria-hidden />
@@ -94,7 +94,7 @@ function SkillFileBody({ slug, fileId }: { slug: string; fileId: string }): Reac
         Could not load this file. Try again.
         <Button
           type='button'
-          size='sm'
+          size='default'
           variant='outline'
           onClick={() => void file.refetch()}
           data-track-category='Claw Agents'

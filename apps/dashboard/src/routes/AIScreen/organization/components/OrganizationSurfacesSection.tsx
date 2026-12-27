@@ -88,7 +88,7 @@ export function OrganizationSurfacesSection({
           {surfaces.isError && canManage && (
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               onClick={() => void surfaces.refetch()}
               data-track-category='Claw Organization'
               data-track-name='Organization: retry surfaces'
@@ -152,6 +152,7 @@ export function OrganizationSurfacesSection({
                   className={connectUnavailable ? 'inline-flex cursor-not-allowed' : 'inline-flex'}
                 >
                   <Button
+                    size='lg'
                     disabled={connectDisabled}
                     loading={storeToken.isPending}
                     onClick={() => void connectSlack()}

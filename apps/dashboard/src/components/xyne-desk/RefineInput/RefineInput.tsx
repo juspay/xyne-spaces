@@ -43,11 +43,11 @@ export const RefineInput = forwardRef<HTMLInputElement, RefineInputProps>(
         />
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={handleSubmit}
           disabled={disabled || !value.trim()}
-          className='absolute right-1 top-1/2 size-6'
+          className='absolute right-1 top-1/2'
           aria-label='Send refinement'
           data-track-category='AIDraft'
           data-track-name='SubmitRefinement'

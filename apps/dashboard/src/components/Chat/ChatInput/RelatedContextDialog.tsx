@@ -209,13 +209,13 @@ function Row({ item, selected, onSelect, onJump }: RowProps): ReactElement {
           <Tooltip content='Open where it is' side='top' delayDuration={400}>
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-xs'
               type='button'
               onClick={event => {
                 event.stopPropagation();
                 onJump(event);
               }}
-              className='focus-visible:flex group-hover:flex group-data-selected:flex -my-1 hidden shrink-0 items-center justify-center size-6'
+              className='focus-visible:flex group-hover:flex group-data-selected:flex -my-1 hidden shrink-0 items-center justify-center'
               aria-label={`Open ${title} where it is`}
               data-track-category='CHAT_INPUT'
               data-track-name='RELATED_CONTEXT_JUMP'
@@ -255,7 +255,7 @@ function NoPreview({
     <div className='flex h-full flex-col items-center justify-center gap-3 p-8 text-center'>
       <p className='text-sm text-muted-foreground'>This one can’t be shown here.</p>
       <Button
-        size='sm'
+        size='default'
         variant='secondary'
         type='button'
         onClick={onJump}

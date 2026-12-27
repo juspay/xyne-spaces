@@ -141,7 +141,7 @@ export const DraftAgentCard: React.FC<{ node: FlowComponent; props: AgentDraftPr
           size='sm'
           onClick={() => void submit('agent-draft-decline')}
           disabled={locked}
-          className='h-7 font-semibold'
+          className='font-semibold'
           data-track-category='AGENT_ARTIFACT'
           data-track-name='CLICK_DECLINE'
           data-ph-capture-attribute-track-id='agent_draft_decline'
@@ -155,7 +155,7 @@ export const DraftAgentCard: React.FC<{ node: FlowComponent; props: AgentDraftPr
           size='sm'
           onClick={() => void submit('agent-draft-approve')}
           disabled={locked}
-          className='h-7 font-semibold'
+          className='font-semibold'
           data-track-category='AGENT_ARTIFACT'
           data-track-name='CLICK_APPROVE'
           data-ph-capture-attribute-track-id='agent_draft_approve'
@@ -202,11 +202,11 @@ export const DraftAgentCard: React.FC<{ node: FlowComponent; props: AgentDraftPr
             ) : (
               <Button
                 variant='ghost'
-                size='iconSm'
+                size='icon-xs'
                 type='button'
                 onClick={(): void => setExpanded(true)}
                 aria-label='Expand agent'
-                className='shrink-0 size-6'
+                className='shrink-0'
                 data-track-category='AGENT_ARTIFACT'
                 data-track-name='EXPAND_ARTIFACT'
               >

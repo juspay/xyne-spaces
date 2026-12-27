@@ -163,7 +163,7 @@ export function RecordingControlBar({
           <>
             <Button
               variant='ghost'
-              size='lg'
+              size='xl'
               onClick={isPaused ? onResume : onPause}
               disabled={isStarting}
               className='flex items-center justify-center rounded-full disabled:pointer-events-auto disabled:cursor-not-allowed w-10'

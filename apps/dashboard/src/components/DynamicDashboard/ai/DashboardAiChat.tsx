@@ -128,10 +128,10 @@ export const DashboardAiChat = ({
         <div className='flex items-center gap-1'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon-sm'
             type='button'
             onClick={() => setConfirmClear(true)}
-            className='inline-flex items-center justify-center size-7'
+            className='inline-flex items-center justify-center'
             aria-label='Clear chat history'
             data-track-category={trackCategory}
             data-track-name='Clear_Chat'
@@ -141,10 +141,10 @@ export const DashboardAiChat = ({
           {onClose && (
             <Button
               variant='ghost'
-              size='iconSm'
+              size='icon-sm'
               type='button'
               onClick={onClose}
-              className='inline-flex items-center justify-center size-7'
+              className='inline-flex items-center justify-center'
               aria-label='Close chat'
               data-track-category={trackCategory}
               data-track-name='Close_Chat'
@@ -181,7 +181,7 @@ export const DashboardAiChat = ({
                 {c.onRemove && (
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     type='button'
                     onClick={c.onRemove}
                     className='ml-1'
@@ -215,7 +215,7 @@ export const DashboardAiChat = ({
         <div className='flex items-center justify-end mt-1'>
           <Button
             variant='secondary'
-            size='sm'
+            size='default'
             type='button'
             onClick={handleSendClick}
             disabled={!isStreaming && !inputValue.trim()}

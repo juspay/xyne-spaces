@@ -1174,6 +1174,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 isMobile ? (
                   <span className='flex items-center gap-1'>
                     <Button
+                      size='lg'
                       variant='ghost'
                       onClick={() => handleUserClick(sender.id)}
                       data-track-category='MESSAGE'
@@ -1197,6 +1198,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                     <UserHoverWrapper userId={sender.id} preserveThreadRoute={context === 'thread'}>
                       <div className='flex items-center gap-1.5'>
                         <Button
+                          size='lg'
                           variant='ghost'
                           onClick={() => handleUserClick(sender.id)}
                           data-track-category='MESSAGE'
@@ -2029,10 +2031,10 @@ export const ReactionView = ({
             <Popover.Trigger asChild>
               <Button
                 variant='secondary'
-                size='sm'
+                size='icon-xs'
                 type='button'
                 aria-label='Add reaction'
-                className='duration-150 size-6 rounded-full p-0'
+                className='duration-150 rounded-full p-0'
                 onClick={e => e.stopPropagation()}
                 data-track-category='MESSAGE'
                 data-track-name='OPEN_EMOJI_PICKER'

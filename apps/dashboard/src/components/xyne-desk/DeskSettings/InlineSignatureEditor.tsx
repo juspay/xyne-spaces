@@ -121,6 +121,7 @@ export const InlineSignatureEditor: React.FC<InlineSignatureEditorProps> = ({
       </div>
       <div className='flex items-center justify-end h-[32px] gap-[8px]'>
         <Button
+          size='lg'
           variant='outline'
           type='button'
           onClick={onCancel}
@@ -130,7 +131,7 @@ export const InlineSignatureEditor: React.FC<InlineSignatureEditorProps> = ({
           Cancel
         </Button>
         <Button
-          size='sm'
+          size='default'
           variant='default'
           type='button'
           onClick={() => void handleSave()}

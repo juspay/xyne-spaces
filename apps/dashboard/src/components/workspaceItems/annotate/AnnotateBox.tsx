@@ -123,11 +123,11 @@ export function useAnnotation({
         </p>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           type='button'
           onClick={clear}
           aria-label='Cancel'
-          className='grid shrink-0 place-items-center size-5'
+          className='grid shrink-0 place-items-center'
           data-track-category='AskAI'
           data-track-name='workspace-page-annotate-cancel'
         >
@@ -154,7 +154,7 @@ export function useAnnotation({
         {canComment ? (
           <Button
             variant='default'
-            size='sm'
+            size='xs'
             type='button'
             onClick={comment}
             disabled={!draft.trim() || saving}
@@ -170,7 +170,7 @@ export function useAnnotation({
           <Button
             className='text-[11px]'
             variant='outline'
-            size='sm'
+            size='default'
             type='button'
             onClick={ask}
             data-track-category='AskAI'
@@ -188,7 +188,7 @@ export function useAnnotation({
         {saved ? <span className='text-[11px] text-muted-foreground'>Saved</span> : null}
         <Button
           variant='ghost'
-          size='sm'
+          size='xs'
           type='button'
           onClick={() => {
             clear();

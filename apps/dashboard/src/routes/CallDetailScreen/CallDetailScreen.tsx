@@ -582,11 +582,12 @@ export default function CallDetailScreen(): ReactElement {
                 <Tooltip content='Ask AI' delayDuration={300}>
                   <Button
                     variant='ghost'
-                    size='sm'
+                    size='icon'
+                    aria-label='Ask AI'
                     onClick={openAI}
                     data-track-category='CallDetail'
                     data-track-name='open-ask-ai'
-                    className='shrink-0 flex items-center justify-center size-8'
+                    className='shrink-0 flex items-center justify-center'
                   >
                     <img
                       alt='Ask AI'
@@ -673,7 +674,7 @@ export default function CallDetailScreen(): ReactElement {
               {canScrollLeft && (
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   aria-label='Scroll tabs left'
                   onClick={() => {
                     tabScrollRef.current?.scrollBy({ left: -120, behavior: 'smooth' });
@@ -681,7 +682,7 @@ export default function CallDetailScreen(): ReactElement {
                   }}
                   data-track-category='CallDetail'
                   data-track-name='tabs-scroll-left'
-                  className='shrink-0 flex items-center justify-center size-5'
+                  className='shrink-0 flex items-center justify-center'
                 >
                   <ChevronLeft className='size-3.5' />
                 </Button>
@@ -727,7 +728,7 @@ export default function CallDetailScreen(): ReactElement {
               {canScrollRight && (
                 <Button
                   variant='ghost'
-                  size='iconSm'
+                  size='icon-xs'
                   aria-label='Scroll tabs right'
                   onClick={() => {
                     tabScrollRef.current?.scrollBy({ left: 120, behavior: 'smooth' });
@@ -735,7 +736,7 @@ export default function CallDetailScreen(): ReactElement {
                   }}
                   data-track-category='CallDetail'
                   data-track-name='tabs-scroll-right'
-                  className='shrink-0 flex items-center justify-center size-5'
+                  className='shrink-0 flex items-center justify-center'
                 >
                   <ChevronRight className='size-3.5' />
                 </Button>
