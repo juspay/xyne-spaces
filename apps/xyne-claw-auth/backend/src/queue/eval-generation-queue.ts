@@ -24,7 +24,7 @@ export interface EvalGenerationProgress {
   turnsFailed: number;
 }
 
-const q = makeJobQueue<EvalGenerationJobData, EvalGenerationProgress>("eval-generation");
+const q = makeJobQueue<EvalGenerationJobData, EvalGenerationProgress>("eval-generation-sealed");
 
 export const enqueueEvalGeneration = q.enqueue;
 export const getEvalGenerationStatus = q.getStatus;

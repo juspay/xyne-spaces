@@ -1,6 +1,6 @@
 # KEDA autoscaling for xyne-claw (XYNE-67291).
 #
-# Scales the xyne-claw run-harness Deployment on the BullMQ "run-execution"
+# Scales the xyne-claw run-harness Deployment on the BullMQ "run-execution-sealed"
 # queue in Redis (default "bull" prefix). Mirrors the live
 # conversation-flow-worker ScaledObject: same Redis endpoint, the shared
 # "redis-auth" TriggerAuthentication (secret xyne-core-secrets-v1), TLS,
@@ -60,7 +60,7 @@ spec:
       metadata:
         address: 10.33.193.3:6378
         enableTLS: "true"
-        listName: bull:run-execution:active
+        listName: bull:run-execution-sealed:active
         listLength: "30"
     # Backlog: scale out when runs are waiting to be claimed.
     - type: redis
@@ -70,5 +70,5 @@ spec:
       metadata:
         address: 10.33.193.3:6378
         enableTLS: "true"
-        listName: bull:run-execution:wait
+        listName: bull:run-execution-sealed:wait
         listLength: "5"

@@ -11,6 +11,7 @@
 import { Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
 import { redisService } from "../redis.js";
+import { openJob, withJobData, type SealedJob } from "./sealed-job.js";
 import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { prisma } from "../db.js";
@@ -34,7 +35,7 @@ const SLOT_TTL_MS = 20 * 60 * 1000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-let worker: Worker<UsagePatternJobData> | undefined;
+let worker: Worker<SealedJob> | undefined;
 
 /**
  * A roster job has no person behind it, so it runs as the agent itself in its org (an agent-owned
@@ -51,8 +52,8 @@ export function asAgentInOrg<T>(orgId: string, agentSlug: string, fn: () => Prom
   });
 }
 
-async function processJob(job: Job<UsagePatternJobData>): Promise<unknown> {
-  const { orgId, agentSlug, windowDays, bucket, trigger } = job.data;
+async function processJob(_job: Job<SealedJob>, data: UsagePatternJobData): Promise<unknown> {
+  const { orgId, agentSlug, windowDays, bucket, trigger } = data;
 
   // Cheap guard against the one overlap worth avoiding: a human clicking the
   // Memory tab's synthesize button on the same agent this pod is about to
@@ -107,15 +108,15 @@ async function processJob(job: Job<UsagePatternJobData>): Promise<unknown> {
   return outcome;
 }
 
-export function initUsagePatternWorker(): Worker<UsagePatternJobData> {
+export function initUsagePatternWorker(): Worker<SealedJob> {
   const concurrency = CONFIG.usagePatternConcurrency;
-  worker = new Worker<UsagePatternJobData>(USAGE_PATTERN_QUEUE_NAME, processJob, {
+  worker = new Worker<SealedJob>(USAGE_PATTERN_QUEUE_NAME, withJobData(USAGE_PATTERN_QUEUE_NAME, processJob), {
     connection: redisService.getConnection(),
     concurrency,
   });
 
   worker.on("failed", (job, err) => {
-    log.warn(`[usage-pattern-worker] job ${job?.id} (${job?.data?.agentSlug}) failed: ${errMsg(err)}`);
+    log.warn(`[usage-pattern-worker] job ${job?.id} (${openJob<UsagePatternJobData>(USAGE_PATTERN_QUEUE_NAME, job)?.agentSlug}) failed: ${errMsg(err)}`);
   });
   worker.on("error", (err) => {
     log.error(`[usage-pattern-worker] worker error: ${errMsg(err)}`);

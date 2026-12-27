@@ -44,11 +44,19 @@ const { startRunQueueWorker } = await import("../src/run-queue-worker.js");
 const { RunNotStartedError } = await import("../src/data-plane.js");
 startRunQueueWorker();
 
+const runToken = (claims: Record<string, unknown>) => `${Buffer.from(JSON.stringify({ exp: Date.now(), ...claims })).toString("base64url")}.sig`;
+const token = runToken({ sid: "s1", uid: "u" });
+/** What claw-auth answers when the pod asks for the run behind a job. */
+let opened: { status: number; run?: Record<string, unknown> };
+const waiting = (over: Record<string, unknown> = {}) => ({ status: 200, run: { sessionId: "s1", userId: "u", sessionToken: token, callbackUrl: "http://claw.invalid/result", task: "t", ...over } });
+vi.stubGlobal("fetch", vi.fn(async (url: string | URL) =>
+  String(url).endsWith("/claw/api/v1/sessions/s1/queued-run") ? new Response(JSON.stringify({ run: opened.run }), { status: opened.status }) : new Response("{}", { status: 503 })));
+
 /** Runs the job; how long it was put back for (undefined when it wasn't), and its data after. */
-async function runJob() {
+async function runJob(resume?: unknown) {
   const job = {
     id: "s1", timestamp: Date.now(), attemptsMade: 0,
-    data: { sessionId: "s1", sessionToken: "tok", callbackUrl: "http://claw.invalid/result", task: "t" } as Record<string, unknown>,
+    data: { sealed: "n1.x", ...(resume ? { resume } : {}) } as Record<string, unknown>,
     updateData: vi.fn(async (data: Record<string, unknown>) => void (job.data = data)),
     moveToDelayed: vi.fn(async (_at: number) => {}),
   };
@@ -67,24 +75,35 @@ const drained = (begun: boolean) => async (...args: unknown[]) => {
 beforeEach(() => {
   vi.clearAllMocks();
   m.draining = false;
+  opened = waiting();
   m.active = { abortController: new AbortController(), userId: "u" };
 });
 
 describe("a run put back in the queue", () => {
   it("is resumed by the next pod when its task had reached the session", async () => {
     m.processTask.mockImplementationOnce(drained(true));
-    expect(await runJob()).toMatchObject({ delay: 1, data: { task: "t", resumedFromHandoff: true, stoppedTasks: ["research"] } });
+    const put = await runJob();
+    expect(put).toMatchObject({ delay: 1, data: { sealed: "n1.x", resume: { stoppedTasks: ["research"] } } });
+    // The next pod takes the note, and only as the first one wrote it.
+    const seen = async (resume: unknown) => {
+      m.processTask.mockImplementationOnce(async () => {});
+      await runJob(resume);
+      return (m.processTask.mock.calls.at(-1)!.at(-1) as { stoppedTasks?: string[] }).stoppedTasks;
+    };
+    expect(await seen(put.data["resume"])).toEqual(["research"]);
+    expect(await seen({ ...(put.data["resume"] as object), stoppedTasks: ["else"] })).toBeUndefined();
+    expect(JSON.stringify(put.data)).not.toContain(token);
     m.processTask.mockImplementationOnce(drained(false));
     const fresh = await runJob();
     expect(fresh.delay).toBe(1);
-    expect(fresh.data).not.toHaveProperty("resumedFromHandoff");
+    expect(fresh.data).not.toHaveProperty("resume");
   });
 
   it("goes back before it starts when the pod is already draining", async () => {
     m.draining = true;
     const { delay, data } = await runJob();
     expect(delay).toBe(1);
-    expect(data).not.toHaveProperty("resumedFromHandoff");
+    expect(data).not.toHaveProperty("resume");
     expect(m.processTask).not.toHaveBeenCalled();
   });
 
@@ -92,7 +111,7 @@ describe("a run put back in the queue", () => {
     m.active["userCancelled"] = true;
     m.processTask.mockImplementationOnce(drained(true));
     expect((await runJob()).delay).toBeUndefined();
-    expect(m.sendCallback).toHaveBeenCalledWith("http://claw.invalid/result", "tok", expect.objectContaining({ sessionId: "s1", status: "cancelled" }));
+    expect(m.sendCallback).toHaveBeenCalledWith("http://claw.invalid/result", token, expect.objectContaining({ sessionId: "s1", status: "cancelled" }));
   });
 
   it("is tried again while another pod's lease lasts, and not once it has ended", async () => {
@@ -101,6 +120,23 @@ describe("a run put back in the queue", () => {
     m.processTask.mockRejectedValueOnce(new RunNotStartedError("409", true));
     expect((await runJob()).delay).toBeUndefined();
     expect(m.sendCallback).not.toHaveBeenCalled();
+  });
+
+  it("waits while claw-auth can't open it", async () => {
+    opened = { status: 503 };
+    expect((await runJob()).delay).toBeGreaterThan(1);
+    expect(m.processTask).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["claw-auth doesn't know", () => ({ status: 404 })],
+    ["has another run's id", () => waiting({ sessionId: "s2" })],
+    ["has another run's token", () => waiting({ sessionToken: runToken({ sid: "s2", uid: "u" }) })],
+    ["has another person's token", () => waiting({ sessionToken: runToken({ sid: "s1", uid: "other" }) })],
+  ])("doesn't start when it %s", async (_why, answer) => {
+    opened = answer();
+    expect((await runJob()).delay).toBeUndefined();
+    expect(m.processTask).not.toHaveBeenCalled();
   });
 
   it("is tried again when this pod drains before it could claim it", async () => {

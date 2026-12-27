@@ -8,6 +8,7 @@ import { userPrincipal } from "../acl/identity.js";
 import { runAs } from "../acl/principal.js";
 import { Worker, type Job } from "bullmq";
 import { redisService } from "../redis.js";
+import { openJob, withJobData, type SealedJob } from "./sealed-job.js";
 import { evalRepository } from "../repositories/index.js";
 import { replayTurn } from "../services/evalGenerationReplay.js";
 import {
@@ -20,7 +21,7 @@ import {
 import { createLogger } from "../logger.js";
 const log = createLogger("eval-generation-worker");
 
-const QUEUE_NAME = "eval-generation";
+const QUEUE_NAME = "eval-generation-sealed";
 const CONV_CONCURRENCY = 2; // conversations in parallel (turns within one stay sequential)
 
 interface ConvTurn {
@@ -82,12 +83,12 @@ async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>
 }
 
 /** As the person who started it: the run is their org's. */
-async function processJob(job: Job<EvalGenerationJobData>): Promise<EvalGenerationProgress> {
-  return runAs(await userPrincipal(job.data.userId, undefined), () => runJob(job));
+async function processJob(job: Job<SealedJob>, data: EvalGenerationJobData): Promise<EvalGenerationProgress> {
+  return runAs(await userPrincipal(data.userId, undefined), () => runJob(job, data));
 }
 
-async function runJob(job: Job<EvalGenerationJobData>): Promise<EvalGenerationProgress> {
-  const { runId, agentSlug, userId, conversationIds, genProvider, genModel, optimizations } = job.data;
+async function runJob(job: Job<SealedJob>, data: EvalGenerationJobData): Promise<EvalGenerationProgress> {
+  const { runId, agentSlug, userId, conversationIds, genProvider, genModel, optimizations } = data;
   const jobId = job.id!;
   // Pin the generation LLM for every replayed turn when the run requested one.
   const providerOverride = genProvider ? { provider: genProvider, ...(genModel ? { model: genModel } : {}) } : undefined;
@@ -208,11 +209,11 @@ async function runJob(job: Job<EvalGenerationJobData>): Promise<EvalGenerationPr
   return progress;
 }
 
-let worker: Worker<EvalGenerationJobData> | undefined;
+let worker: Worker<SealedJob> | undefined;
 
-export function initEvalGenerationWorker(): Worker<EvalGenerationJobData> {
+export function initEvalGenerationWorker(): Worker<SealedJob> {
   if (worker) return worker;
-  worker = new Worker<EvalGenerationJobData>(QUEUE_NAME, processJob, {
+  worker = new Worker<SealedJob>(QUEUE_NAME, withJobData(QUEUE_NAME, processJob), {
     connection: redisService.getConnection(),
     // Parallel runs are fine — per-provider stream budgets below keep any one
     // provider account from being hit by too many concurrent streams.
@@ -220,8 +221,9 @@ export function initEvalGenerationWorker(): Worker<EvalGenerationJobData> {
   });
   worker.on("failed", (job, err) => {
     log.error(`[eval-run] job ${job?.id} failed:`, err instanceof Error ? err.message : err);
-    if (!job?.data?.runId) return;
-    const { runId, userId } = job.data;
+    const data = openJob<EvalGenerationJobData>(QUEUE_NAME, job);
+    if (!data?.runId) return;
+    const { runId, userId } = data;
     void userPrincipal(userId, undefined)
       .then((owner) => runAs(owner, () => evalRepository.updateRunStatus(runId, "failed")))
       .catch((e) => log.warn(`[eval-run] could not mark run ${runId} failed:`, e instanceof Error ? e.message : e));

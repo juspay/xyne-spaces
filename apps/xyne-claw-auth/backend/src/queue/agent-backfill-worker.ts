@@ -11,6 +11,7 @@
 import { Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
 import { redisService } from "../redis.js";
+import { openJob, withJobData, type SealedJob } from "./sealed-job.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { backfillBatches } from "../services/memoryCronService.js";
 import { currentPrincipal, runAs } from "../acl/principal.js";
@@ -20,14 +21,14 @@ import { AGENT_BACKFILL_QUEUE_NAME, type AgentBackfillJobData } from "./agent-ba
 
 const logger = createLogger("agent-backfill-worker", createTraceId());
 
-let worker: Worker<AgentBackfillJobData> | undefined;
+let worker: Worker<SealedJob> | undefined;
 
 /**
  * A backfill, as the person who asked for it, in the agent's org. The route checked they may edit
  * the agent; it is checked again here, and that check opens the agent's runs, whoever ran them.
  */
-export async function runAgentBackfillJob(job: Pick<Job<AgentBackfillJobData>, "id" | "data">) {
-  const { orgId, agentSlug, from, to, requestedBy } = job.data;
+export async function runAgentBackfillJob(job: Pick<Job<SealedJob>, "id">, data: AgentBackfillJobData) {
+  const { orgId, agentSlug, from, to, requestedBy } = data;
   logger.info("[agent-backfill] start", { orgId, agentSlug, from, to, requestedBy, jobId: job.id });
   const summary = await runAs(await userPrincipal(requestedBy, orgId), async () => {
     if (!(await agentView(currentPrincipal()!, agentSlug))) throw new Error(`agent-backfill: ${requestedBy} may no longer edit ${agentSlug}`);
@@ -37,10 +38,10 @@ export async function runAgentBackfillJob(job: Pick<Job<AgentBackfillJobData>, "
   return summary;
 }
 
-export function initAgentBackfillWorker(): Worker<AgentBackfillJobData> {
-  worker = new Worker<AgentBackfillJobData>(
+export function initAgentBackfillWorker(): Worker<SealedJob> {
+  worker = new Worker<SealedJob>(
     AGENT_BACKFILL_QUEUE_NAME,
-    runAgentBackfillJob,
+    withJobData(AGENT_BACKFILL_QUEUE_NAME, runAgentBackfillJob),
     {
       connection: redisService.getConnection(),
       concurrency: 1,
@@ -50,7 +51,7 @@ export function initAgentBackfillWorker(): Worker<AgentBackfillJobData> {
   worker.on("failed", (job, err) => {
     logger.error("[agent-backfill] job failed", {
       jobId: job?.id,
-      agentSlug: job?.data?.agentSlug,
+      agentSlug: openJob<AgentBackfillJobData>(AGENT_BACKFILL_QUEUE_NAME, job)?.agentSlug,
       err: errMsg(err),
     });
   });

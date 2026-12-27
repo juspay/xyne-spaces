@@ -22,7 +22,7 @@ export interface EvalJudgeProgress {
   judgeCount: number;
 }
 
-const q = makeJobQueue<EvalJudgeJobData, EvalJudgeProgress>("eval-judge");
+const q = makeJobQueue<EvalJudgeJobData, EvalJudgeProgress>("eval-judge-sealed");
 
 export const enqueueEvalJudge = q.enqueue;
 export const getEvalJudgeStatus = q.getStatus;
