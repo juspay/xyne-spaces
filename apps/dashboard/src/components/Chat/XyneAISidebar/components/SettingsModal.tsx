@@ -3,7 +3,6 @@ import { apiInstance } from '../../../../services/clients/apiClient';
 import { toast } from '@/utils/toast';
 import { Edit2, Trash2, Plus, Eye, X } from 'lucide-react';
 import { usePlatform } from '../../../../hooks/usePlatform';
-import { useConfirmDialog } from '../../../../hooks/useConfirmDialog';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { Button } from '@/components/ui/Button';
 import Input from '../../../ui/Input/Input';
@@ -31,7 +30,6 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
   const instructionRef = useRef<HTMLTextAreaElement>(null);
   const instructionSelectionRef = useRef<{ start: number; end: number } | null>(null);
   const { isMobile } = usePlatform();
-  const { confirm, ConfirmDialog } = useConfirmDialog();
 
   // Custom Instructions State
   const [instruction, setInstruction] = useState<string>('');
@@ -156,13 +154,9 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
   };
 
   const handleClearInstruction = async (): Promise<void> => {
-    const confirmed = await confirm({
-      title: 'Clear custom instructions?',
-      description: 'Are you sure you want to clear your custom instructions?',
-      confirmLabel: 'Clear',
-      variant: 'destructive',
-    });
-    if (!confirmed) return;
+    if (!window.confirm('Are you sure you want to clear your custom instructions?')) {
+      return;
+    }
 
     setIsSavingInstruction(true);
     try {
@@ -287,13 +281,9 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
   };
 
   const handleDeleteSkill = async (skillName: string): Promise<void> => {
-    const confirmed = await confirm({
-      title: 'Delete skill?',
-      description: 'Are you sure you want to delete this skill?',
-      confirmLabel: 'Delete',
-      variant: 'destructive',
-    });
-    if (!confirmed) return;
+    if (!window.confirm('Are you sure you want to delete this skill?')) {
+      return;
+    }
 
     setIsSavingSkill(true);
     try {
@@ -324,7 +314,6 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
 
   return (
     <div className='fixed inset-0 z-50 flex items-center justify-center bg-black/50'>
-      <ConfirmDialog />
       <div className='bg-popover rounded-lg shadow-xl w-full max-w-2xl mx-4 max-h-[90vh] flex flex-col'>
         {/* Header with Tabs */}
         <div className='flex items-center justify-between p-6 border-b border-border'>

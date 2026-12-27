@@ -5,7 +5,6 @@ import { SearchDefault } from '@xyne/icons';
 import { Button } from '@/components/ui/Button/index';
 import { Tabs } from '@/components/ui/Tabs';
 import { useAuth } from '@/hooks/useAuth';
-import { useConfirmDialog } from '@/hooks/useConfirmDialog';
 import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import { V2Dialog } from '../../../shared/primitives/V2Dialog';
@@ -74,7 +73,6 @@ export function MemoryManageDialog({
   agentConfig,
 }: MemoryManageDialogProps): ReactElement {
   const queryClient = useQueryClient();
-  const { confirm, ConfirmDialog } = useConfirmDialog();
   const [busy, setBusy] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [search, setSearch] = useState('');
@@ -273,16 +271,12 @@ export function MemoryManageDialog({
               removeLabel={() => 'Delete memory'}
               onRemove={item => {
                 const memory = filtered.find(m => m.id === item.key);
-                if (!memory) return;
-                void (async (): Promise<void> => {
-                  const confirmed = await confirm({
-                    title: 'Delete memory?',
-                    description: 'Delete this memory permanently? Recall history is kept.',
-                    confirmLabel: 'Delete',
-                    variant: 'destructive',
-                  });
-                  if (confirmed) deleteOne.mutate(memory);
-                })();
+                if (
+                  memory &&
+                  window.confirm('Delete this memory permanently? Recall history is kept.')
+                ) {
+                  deleteOne.mutate(memory);
+                }
               }}
             />
           </section>
@@ -335,7 +329,6 @@ export function MemoryManageDialog({
           )}
         </>
       )}
-      <ConfirmDialog />
     </V2Dialog>
   );
 }

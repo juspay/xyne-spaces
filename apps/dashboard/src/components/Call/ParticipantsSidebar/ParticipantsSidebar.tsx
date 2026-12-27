@@ -20,7 +20,6 @@ import type { Participant } from 'livekit-client';
 import { roomActor, type ParticipantInfo } from '../../../machines/roomMachine';
 import { useUser } from '../../../hooks/useUsers';
 import { useAuth } from '../../../hooks/useAuth';
-import { useConfirmDialog } from '../../../hooks/useConfirmDialog';
 import { InvitationResponse, RingStatus, type CallParticipantMetadata } from '@xyne/shared';
 import Avatar from '../../ui/Avatar/Avatar';
 import { Popover } from '../../ui/Popover/Popover';
@@ -468,7 +467,6 @@ export function ParticipantsSidebar({
   agentControls,
   hostName,
 }: ParticipantsSidebarProps): React.ReactElement {
-  const { confirm, ConfirmDialog } = useConfirmDialog();
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isAttendeesExpanded, setIsAttendeesExpanded] = useState(true);
@@ -601,13 +599,13 @@ export function ParticipantsSidebar({
   const handleRemoveParticipant = useCallback(
     async (participantUserId: string, name: string) => {
       if (removingParticipantIdRef.current) return;
-      const confirmed = await confirm({
-        title: `Remove ${name} from the call?`,
-        description: "They'll need to be admitted again to rejoin.",
-        confirmLabel: 'Remove',
-        variant: 'destructive',
-      });
-      if (!confirmed) return;
+      if (
+        !window.confirm(
+          `Remove ${name} from the call? They'll need to be admitted again to rejoin.`,
+        )
+      ) {
+        return;
+      }
 
       removingParticipantIdRef.current = participantUserId;
       setRemovingParticipantId(participantUserId);
@@ -625,7 +623,7 @@ export function ParticipantsSidebar({
         setRemovingParticipantId(null);
       }
     },
-    [callId, confirm],
+    [callId],
   );
 
   // Split participants into Contributors (ACCEPTED), Requested (REQUESTED), Also Invited (others)
@@ -995,7 +993,6 @@ export function ParticipantsSidebar({
           callId={callId}
         />
       )}
-      <ConfirmDialog />
     </>
   );
 }

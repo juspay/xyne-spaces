@@ -2,7 +2,6 @@ import { type ChangeEvent, type ReactElement, useEffect, useMemo, useState } fro
 import { useAllChannels } from '../../hooks/useChannels';
 import { useUsers } from '../../hooks/useUsers';
 import { useAuthContextValues } from '../../hooks/useAuth';
-import { useConfirmDialog } from '../../hooks/useConfirmDialog';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';
 import { Button } from '../../components/ui/Button/Button';
@@ -81,7 +80,6 @@ const parseTargetValue = (
 };
 
 const WhatsAppMigrationPanel = (): ReactElement => {
-  const { confirm, ConfirmDialog } = useConfirmDialog();
   const [workspaceUsers] = useCachedQuery(queries.getUsersV2());
   const [selectedTargetValue, setSelectedTargetValue] = useState('');
   const [selectedChannelId, setSelectedChannelId] = useState('');
@@ -314,13 +312,11 @@ const WhatsAppMigrationPanel = (): ReactElement => {
       toast.error('Select a channel and imported source first');
       return;
     }
-    const confirmed = await confirm({
-      title: 'Delete imported messages?',
-      description: 'Delete imported WhatsApp messages for this source? This cannot be undone.',
-      confirmLabel: 'Delete',
-      variant: 'destructive',
-    });
-    if (!confirmed) return;
+    if (
+      !window.confirm('Delete imported WhatsApp messages for this source? This cannot be undone.')
+    ) {
+      return;
+    }
 
     setIsPurgeLoading(true);
     try {
@@ -811,7 +807,6 @@ const WhatsAppMigrationPanel = (): ReactElement => {
           ) : null}
         </section>
       ) : null}
-      <ConfirmDialog />
     </div>
   );
 };
