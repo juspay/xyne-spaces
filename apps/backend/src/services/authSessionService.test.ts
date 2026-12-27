@@ -26,7 +26,8 @@ const db = {
 jest.mock('@/database/client', () => ({ db }));
 const findLiveWorkspaceAccessRowsAcrossWorkspaces = jest.fn();
 const findLiveWorkspaceLogin = jest.fn();
-jest.mock('@/bypassAcl/serviceLayerServices', () => ({ findLiveWorkspaceAccessRowsAcrossWorkspaces, findLiveWorkspaceLogin }));
+const findWorkspaceLoginsOfSessions = jest.fn();
+jest.mock('@/bypassAcl/serviceLayerServices', () => ({ findLiveWorkspaceAccessRowsAcrossWorkspaces, findLiveWorkspaceLogin, findWorkspaceLoginsOfSessions }));
 jest.mock('@/config/env', () => ({
   config: { env: 'test', session: { expiryDays: 30 }, jwt: { expirationSeconds: 900 } },
 }));
@@ -180,20 +181,18 @@ describe('deadTransitKeyOwners', () => {
 });
 
 describe('workspaceLogins', () => {
-  it('answers the sessions with an active access row for the workspace, each with its row id, in one query', async () => {
-    db.authSessionWorkspaceAccess.findMany.mockResolvedValue([{ id: 'wa-1', authSessionId: 's-entered' }]);
+  it('answers the sessions with an active access row for the workspace, each with its row id, in one workspace-scoped read', async () => {
+    findWorkspaceLoginsOfSessions.mockResolvedValue([{ id: 'wa-1', authSessionId: 's-entered' }]);
     const logins = await authSessionService.workspaceLogins(['s-entered', 's-never', 's-entered'], 'ws-2');
     expect([...logins]).toEqual([['s-entered', 'wa-1']]);
-    expect(db.authSessionWorkspaceAccess.findMany).toHaveBeenCalledTimes(1);
-    expect(db.authSessionWorkspaceAccess.findMany).toHaveBeenCalledWith({
-      where: { authSessionId: { in: ['s-entered', 's-never'] }, workspaceId: 'ws-2', status: AuthSessionStatus.ACTIVE },
-      select: { id: true, authSessionId: true },
-    });
+    expect(findWorkspaceLoginsOfSessions).toHaveBeenCalledTimes(1);
+    expect(findWorkspaceLoginsOfSessions).toHaveBeenCalledWith(['s-entered', 's-never'], 'ws-2');
+    expect(db.authSessionWorkspaceAccess.findMany).not.toHaveBeenCalled();
   });
 
-  it('skips the query without sessions', async () => {
+  it('skips the read without sessions', async () => {
     await expect(authSessionService.workspaceLogins([], 'ws-2')).resolves.toEqual(new Map());
-    expect(db.authSessionWorkspaceAccess.findMany).not.toHaveBeenCalled();
+    expect(findWorkspaceLoginsOfSessions).not.toHaveBeenCalled();
   });
 });
 
