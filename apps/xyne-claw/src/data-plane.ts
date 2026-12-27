@@ -925,6 +925,12 @@ export function freeTextPointers(schema: unknown, at = "", depth = 0): string[] 
   return [...out];
 }
 
+/** Whether an argument the model wrote is blank: of a sealed one, its facts say so. */
+export function isBlankArg(text: string): boolean {
+  const ref = refOf(text.trim());
+  return ref ? currentDataPlaneRun()?.facts.get(ref)?.empty === true : !text.trim();
+}
+
 /**
  * Have the data plane seal what the model writes in `tool`'s free-text arguments, for this run.
  * `reply`: they are the run's reply, which claw-auth may reveal to post it.

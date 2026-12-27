@@ -73,6 +73,9 @@ export interface TwinDelivery {
   check?: TwinDeliveryCheck;
 }
 
+/** Characters kept of a delivery's texts. The reasoning holds several claims, each trailing a `[clf-…#n]` token. */
+export const TWIN_TEXT_LIMITS = { message: 4000, destinationReason: 300, reasoning: 6000 } as const;
+
 export interface TwinDeliveryCheck {
   /** The reply addresses what was asked (reply actions). */
   answersAsk?: number;

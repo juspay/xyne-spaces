@@ -20,7 +20,7 @@ export type { Citation, CitationIconKey } from "./types/citation.js";
 export { citationIconUrl, citationIconKey, iconUrlForKey, toolIconKey, CITATION_ICONS } from "./types/citation.js";
 export type { ClassifierExchange } from "./types/classifier-exchange.js";
 export type { TwinDelivery, TwinDeliveryAction, TwinDeliveryCheck, TwinReplyDestination } from "./types/twin-delivery.js";
-export { TWIN_DELIVERY_ACTIONS, isTwinDelivery, isTwinDeliveryAction, twinDeliveryParts } from "./types/twin-delivery.js";
+export { TWIN_DELIVERY_ACTIONS, TWIN_TEXT_LIMITS, isTwinDelivery, isTwinDeliveryAction, twinDeliveryParts } from "./types/twin-delivery.js";
 export type {
   LocalHarnessProvider,
   LocalHarnessInstallation,

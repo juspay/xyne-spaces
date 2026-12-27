@@ -1,7 +1,7 @@
 import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
 import type { SealedJson } from "xyne-claw-shared";
 import { withUsageScope } from "../llm-usage.js";
-import { platformProviderConfig, holdDataPlaneRun, requireRun, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun } from "../data-plane.js";
+import { platformProviderConfig, holdDataPlaneRun, requireRun, sealArgsFor, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun } from "../data-plane.js";
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
@@ -201,7 +201,7 @@ import { buildMemorySearchTool, runMemoryBankId } from "../memory-search.js";
 import { dedupePendingActions } from "../pending-actions.js";
 import { buildMemoryWriteTool } from "../memory-write.js";
 import { buildMemoryFileTools } from "../memory-file-tools.js";
-import { buildTwinDeliverTool, type TwinDeliverRef } from "../twin-deliver.js";
+import { buildTwinDeliverTool, TWIN_DELIVER_SEALED_ARGS, TWIN_DELIVER_TOOL_NAME, type TwinDeliverRef } from "../twin-deliver.js";
 import { buildTwinDeliverMandate } from "../twin-prompts.js";
 import { buildTwinPersonaBlock } from "../twin-persona.js";
 import { buildProposePlanTool, PROPOSE_PLAN_TOOL_NAME, type ProposePlanRef } from "../propose-plan.js";
@@ -3069,6 +3069,7 @@ async function processBoundTask(
       // itself via its Spaces tools (Vespa search + psql) and passes them to
       // twin_deliver's explicit id fields.
       allTools.push(buildTwinDeliverTool(agentSlug, twinDeliverRef));
+      sealArgsFor(TWIN_DELIVER_TOOL_NAME, TWIN_DELIVER_SEALED_ARGS, { reply: true });
       log(`Digital Twin mention flow — injected MANDATORY twin_deliver tool`);
     }
 
