@@ -161,6 +161,10 @@ export async function recordConversationArtifact(
     }
   }
   if (url && url.length > ARTIFACT_URL_MAX) url = url.slice(0, ARTIFACT_URL_MAX);
+  // A design's row names its share by id (refId) and its file by version. Its owner reads the link
+  // from the share itself (routes/design-shares.ts).
+  const isDesign = input.kind === "DESIGN_HTML";
+  if (isDesign) url = null;
   const title = (input.title?.trim() || refId).slice(0, ARTIFACT_TITLE_MAX);
 
   const p = currentPrincipal();
@@ -173,15 +177,18 @@ export async function recordConversationArtifact(
     return null;
   }
 
-  const mutable = definedOnly({
-    title,
-    latestVersionRef: input.latestVersionRef,
-    url,
-    provider: input.provider,
-    messageId: input.messageId,
-    runId: input.runId,
-    orgId,
-  });
+  const mutable = {
+    ...definedOnly({
+      title,
+      latestVersionRef: input.latestVersionRef,
+      url,
+      provider: input.provider,
+      messageId: input.messageId,
+      runId: input.runId,
+      orgId,
+    }),
+    ...(isDesign ? { url: null } : {}),
+  };
 
   // Another participant may already have recorded this ref in the conversation: their row isn't
   // this person's (the ConversationArtifact scope), so the upsert's insert collides with it.

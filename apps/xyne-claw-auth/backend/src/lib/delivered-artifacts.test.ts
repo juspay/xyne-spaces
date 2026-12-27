@@ -56,8 +56,8 @@ describe("recordDeliveredArtifacts", () => {
       refId: "share-1",
       title: "landing",
       latestVersionRef: "att-html",
-      url: "https://claw.local/s/tok",
     });
+    expect(design?.artifact).not.toHaveProperty("url");
     expect(design?.ctx).toMatchObject({ conversationId: "conv-1", userId: "user-1", orgId: "org-1", messageId: "msg-1" });
   });
 

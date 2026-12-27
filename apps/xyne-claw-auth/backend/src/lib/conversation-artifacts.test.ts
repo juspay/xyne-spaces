@@ -172,6 +172,12 @@ describe("recordConversationArtifact caps", () => {
     expect(created["url"]).toBe(longUrl.slice(0, 4000));
   });
 
+  it("records a design by its share's id, with no url", async () => {
+    await recordConversationArtifact({ ...base, kind: "DESIGN_HTML", refService: "CLAW", refId: "share-1", url: "https://claw.example/design/shared", title: "landing", latestVersionRef: "att-1" });
+    expect(state.upserts[0]?.create).toMatchObject({ refId: "share-1", url: null, latestVersionRef: "att-1" });
+    expect(state.upserts[0]?.update).toMatchObject({ url: null, latestVersionRef: "att-1" });
+  });
+
   it("does not send an updatedAt of its own on update", async () => {
     await recordConversationArtifact({ ...base, refId: "https://a.example/x", title: "t" });
     expect(state.upserts[0]?.update).not.toHaveProperty("updatedAt");
