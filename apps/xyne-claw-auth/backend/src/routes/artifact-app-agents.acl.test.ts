@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const TASK_MARKER = `⟦ref:r_${"a".repeat(24)}⟧`;
-const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, dispatched: [] as unknown[][], answer: { ok: false, status: 503, error: "Could not start the run" } as Record<string, unknown>, intakeDown: false }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, dispatched: [] as unknown[][], answer: { ok: false, status: 503, error: "Could not start the run" } as Record<string, unknown>, intakeDown: false, onDispatch: undefined as undefined | ((body: Record<string, unknown>) => void) }));
 
 vi.hoisted(async () => {
   const { randomBytes: bytes } = await import("node:crypto");
@@ -25,6 +25,7 @@ vi.mock("../lib/run-control.js", () => ({
   runFor: vi.fn(async (...args: [unknown, { onTask?: (marker: string) => Promise<void> }]) => {
     state.dispatched.push(args);
     if (state.answer["ok"]) await args[1].onTask?.(TASK_MARKER);
+    state.onDispatch?.(args[0] as Record<string, unknown>);
     return state.answer;
   }),
   cancelRun: vi.fn(),
@@ -97,6 +98,7 @@ beforeEach(() => {
   state.dispatched = [];
   state.answer = { ok: false, status: 503, error: "Could not start the run" };
   state.intakeDown = false;
+  state.onDispatch = undefined;
   state.tables = {
     ArtifactApp: [{ id: "app-1", ownerUserId: "user-a", workspaceId: "ws-1", orgId: "org-1", isArchived: false, visibility: "workspace", publishedVersionId: null }],
     ArtifactAppVersion: [],
@@ -168,6 +170,22 @@ describe("POST /artifact-app-agents/runs", () => {
     }
     expect(state.tables["ChatMessage"]!.filter((m) => m["status"] === "running")).toHaveLength(0);
     expect(state.tables["ArtifactAppAgentRun"]!.every((r) => r["status"] === "failed")).toBe(true);
+  });
+
+  it("writes the run's row before it is dispatched, and closes it when the run doesn't start", async () => {
+    let atDispatch: unknown;
+    state.answer = { ok: true, status: 200, sessionId: "sess-1", task: TASK_MARKER };
+    state.onDispatch = (body) => { atDispatch = state.tables["AgentRun"]!.at(-1)?.["sessionId"] === body["sessionId"]; };
+    expect(await run(A)).toBe(202);
+    expect(atDispatch).toBe(true);
+    expect(state.tables["AgentRun"]).toMatchObject([{ userId: "user-a", triggerSource: "app", task: TASK_MARKER, status: "running", workspaceId: "ws-1" }]);
+
+    state.tables["ArtifactAppAgentRun"] = [];
+    state.tables["AgentRun"] = [];
+    state.onDispatch = () => { state.answer = { ok: false, status: 503, error: "no" }; };
+    expect(await run(A)).toBe(502);
+    expect(state.tables["AgentRun"]).toMatchObject([{ status: "failed" }]);
+    expect(state.tables["ChatMessage"]!.at(-1)).toMatchObject({ role: "assistant", status: "failed" });
   });
 });
 
