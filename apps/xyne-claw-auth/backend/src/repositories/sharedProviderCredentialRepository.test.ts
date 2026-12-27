@@ -1,0 +1,30 @@
+import { beforeEach, expect, it, vi } from "vitest";
+
+const shared = vi.hoisted(() => ({ updateMany: vi.fn(), findUnique: vi.fn() }));
+vi.mock("../db.js", () => ({ prisma: { sharedProviderCredential: shared } }));
+
+const { sharedProviderCredentialRepository } = await import("./sharedProviderCredentialRepository.js");
+const { rowWriter } = await import("../lib/model-credential-rows.js");
+
+const row = { id: "sh-1", orgId: "org-1", ownerUserId: "u2" };
+const key = { encryptedKey: "ct", iv: null, authTag: null, facts: {} };
+
+beforeEach(() => {
+  shared.updateMany.mockReset().mockResolvedValue({ count: 1 });
+  shared.findUnique.mockReset().mockResolvedValue(row);
+});
+
+it("a new owner is written with their key, on the row as it was read", async () => {
+  expect(await sharedProviderCredentialRepository.replaceKey(row, "u1", { ciphertext: "ct", facts: {} }, "api_key")).toBe(true);
+  expect(shared.updateMany).toHaveBeenCalledWith({ where: row, data: { ...key, ownerUserId: "u1", authType: "api_key" } });
+  shared.updateMany.mockResolvedValue({ count: 0 });
+  expect(await sharedProviderCredentialRepository.replaceKey(row, "u1", { ciphertext: "ct", facts: {} })).toBe(false);
+});
+
+it("a refreshed key is kept only while the row is still its owner's", async () => {
+  const write = await rowWriter({ org: "org-1", sub: "u2", path: "creds/shared/sh-1" });
+  expect(await write!(key)).toBe(true);
+  expect(shared.updateMany).toHaveBeenCalledWith({ where: row, data: key });
+  shared.updateMany.mockResolvedValue({ count: 0 });
+  expect(await write!(key)).toBe(false);
+});

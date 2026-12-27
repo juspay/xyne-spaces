@@ -1136,7 +1136,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     return;
   }
   // Unsigned, the message can't start a run, nor say whether it is a command: with a run going on,
-  // its sender is asked at once and the run goes on. An email auto-draft has no sender to ask.
+  // its sender is asked at once and the run goes on. An email auto-draft waits in the queue instead.
   if (!clawRunApproval && payload.messageId && startedByPerson && (await isSlotBusy(payload.conversationId, agent.slug))) {
     await askApproval(payload.messageId);
     return;
@@ -2263,6 +2263,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
           message: msg.runMessage ?? msg.eventId,
           ...(workspaceId ? { workspaceId } : {}),
           ...(msg.startedByPerson ? { startedByPerson: true } : {}),
+          ...(msg.alreadyPersisted ? { alreadyPersisted: true } : {}),
         },
         spacesUserId: msg.spacesUserId,
         context: queuedContext,

@@ -17,7 +17,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { ZipContents } from "../attachments/zip.js";
+import type { DerivedZipFile, ZipContents, ZipManifestEntry } from "../attachments/zip.js";
+import { buildManifestMd } from "../attachments/zip-manifest.js";
 import { createLogger } from "../logger.js";
 import { Places, ReaderBusyError, type Release } from "./places.js";
 
@@ -113,6 +114,21 @@ export class FileReadError extends Error {
 /** Why a file couldn't be read, for the text the agent gets in its place. */
 export const readFailure = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
+/** Why a call's signal ended the reading: its time was up, or it was cancelled. */
+const stopped = (signal: AbortSignal | undefined): string =>
+  (signal?.reason as { name?: string } | undefined)?.name === "TimeoutError" ? "the time for reading this message's files was up, so send fewer or smaller files at once" : "reading was stopped";
+
+/** An archive from the entries its reader sent: all of them, or those before it was ended (`failure`). */
+function zipContents(name: string, result: Buffer | undefined, entries: { entry: ZipManifestEntry; file?: DerivedZipFile }[], failure: string): ZipContents {
+  const files = entries.flatMap((e) => (e.file ? [e.file] : []));
+  if (result) {
+    const whole = JSON.parse(result.toString("utf8")) as ZipContents;
+    return { files: [...whole.files, ...files], manifest: whole.manifest };
+  }
+  const manifest = entries.map((e) => e.entry);
+  return { files: [{ path: "_MANIFEST.md", content: buildManifestMd(name, manifest, failure) }, ...files], manifest };
+}
+
 export async function readFile<K extends keyof FileResults>(kind: K, name: string, bytes: Buffer): Promise<FileResults[K]> {
   if (setup.unavailable) throw new FileReadError(UNAVAILABLE);
   const { person, signal } = call.getStore() ?? {};
@@ -120,11 +136,15 @@ export async function readFile<K extends keyof FileResults>(kind: K, name: strin
   try {
     release = await (setup.takeFilePlace ? setup.takeFilePlace(signal) : files.take(person, signal));
   } catch (err) {
-    throw new FileReadError(err instanceof ReaderBusyError ? err.message : "reading was stopped");
+    throw new FileReadError(err instanceof ReaderBusyError ? err.message : stopped(signal));
   }
   try {
     const { parts, failure } = await run({ kind, name }, bytes, FILE, signal);
     const result = parts.get("result");
+    if (kind === "zip") {
+      const entries = [...parts].flatMap(([part, json]) => (part.startsWith("entry") ? [JSON.parse(json.toString("utf8")) as { entry: ZipManifestEntry; file?: DerivedZipFile }] : []));
+      if (result || entries.length) return zipContents(name, result, entries, failure ?? "the reader ended") as FileResults[K];
+    }
     if (!result) throw new FileReadError(failure ?? "it may be damaged");
     return JSON.parse(result.toString("utf8")) as FileResults[K];
   } finally {
@@ -226,7 +246,7 @@ async function run(
         else if (watch) watch = setTimeout(look, WATCH_MS);
       };
       const timer = setTimeout(() => stop(`it took longer than ${limits.timeMs / 1000} seconds`), limits.timeMs);
-      const cancelled = () => stop("reading was stopped");
+      const cancelled = () => stop(stopped(signal));
       const done = () => {
         clearTimeout(timer);
         clearTimeout(grace);

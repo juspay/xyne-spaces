@@ -141,15 +141,29 @@ export function clawApprovalFor(
 }
 
 /** Why the message wasn't started although this browser is approved, in words for the sender. */
-export class NotStarted extends Error {}
+export class NotStarted extends Error {
+  /** Pressing the button again may work. */
+  readonly canRetry: boolean;
+
+  constructor(message: string, canRetry = false) {
+    super(message);
+    this.canRetry = canRetry;
+  }
+}
 
 /** claw-auth's answers to the button (routes/approval-retry.ts). */
-const REFUSALS: Partial<Record<string, string>> = {
-  'not-found': 'This request was already used. Send your message again.',
-  'agent-not-found': 'This agent is no longer available here.',
-  'queue-full': 'Too many messages are waiting for this agent. Try again in a moment.',
-  'command-failed': "The command didn't go through. Try again.",
-  'command-used': 'This command was already used. Send it again.',
+const REFUSALS: Partial<Record<string, NotStarted>> = {
+  'not-found': new NotStarted('This request was already used. Send your message again.'),
+  'agent-not-found': new NotStarted('This agent is no longer available here.'),
+  'queue-full': new NotStarted(
+    'Too many messages are waiting for this agent. Try again in a moment.',
+    true,
+  ),
+  'command-failed': new NotStarted(
+    "The command didn't go through. Try again, or send it again.",
+    true,
+  ),
+  'command-used': new NotStarted('This command was already used. Send it again.'),
 };
 
 /**
@@ -168,7 +182,7 @@ export async function startAfterApproval(zero: Zero, request: ClawApprovalReques
     throw new NotStarted('Your message is no longer there. Send it again.');
   }
   if (isUndecryptableMessage(message.content)) {
-    throw new NotStarted('Your message could not be opened yet. Try again in a moment.');
+    throw new NotStarted('Your message could not be opened yet. Try again in a moment.', true);
   }
   // The button goes straight to claw-auth, not through Spaces, so it names the agent itself.
   const deviceSignature = await messageRunSignature(
@@ -182,6 +196,6 @@ export async function startAfterApproval(zero: Zero, request: ClawApprovalReques
     body: JSON.stringify({ token: request.retryToken, deviceSignature }),
   }).catch((err: unknown) => {
     const why = err instanceof ClawApiError ? REFUSALS[err.message] : undefined;
-    throw why ? new NotStarted(why) : err;
+    throw why ?? err;
   });
 }

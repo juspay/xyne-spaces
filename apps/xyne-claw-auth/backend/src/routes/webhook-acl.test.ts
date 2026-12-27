@@ -18,7 +18,9 @@ const state = vi.hoisted(() => ({
 
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 
-vi.mock("../lib/session-context.js", () => ({
+vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
+vi.mock("../lib/session-context.js", async (importOriginal) => ({
+  contextFromRow: (await importOriginal<typeof import("../lib/session-context.js")>()).contextFromRow,
   getSession: vi.fn(async (sid: string) => state.sessions.get(sid) ?? null),
   setSession: vi.fn(async (sid: string) => { state.setSession.push(sid); }),
 }));

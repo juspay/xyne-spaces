@@ -42,7 +42,7 @@ describe("copyToShared", () => {
     expect(await copyToShared({ actor, from, sharedId: "sh-1", approval, create: async () => row })).toEqual({ status: "copied", sharedId: "sh-1" });
     const to = { org: "org-1", user: "u1", path: "creds/shared/sh-1" };
     expect(plane.copy).toHaveBeenCalledWith(actor, from, to, approval);
-    expect(rows.write).toHaveBeenCalledWith(row, "u1", { ciphertext: "ct", facts: {} });
+    expect(rows.write).toHaveBeenCalledWith(row, "u1", { ciphertext: "ct", facts: {} }, undefined);
   });
 
   it("fills only a shared row the person owns", async () => {
@@ -54,14 +54,16 @@ describe("copyToShared", () => {
   it("changes a taken-over row's owner only together with its key", async () => {
     const theirs = { ...row, ownerUserId: "u2" };
     rows.find.mockResolvedValue(theirs);
-    const input = { actor, from, sharedId: "sh-1", takesOver: true, create: async () => row };
+    const input = { actor, from, sharedId: "sh-1", takesOver: { authType: "oauth_token" }, create: async () => row };
     expect(await copyToShared(input)).toEqual(share);
     plane.copy.mockRejectedValueOnce(new Error("refused"));
     await expect(copyToShared({ ...input, approval })).rejects.toThrow("refused");
     expect(rows.write).not.toHaveBeenCalled();
     await copyToShared({ ...input, approval });
     expect(plane.copy).toHaveBeenLastCalledWith(actor, from, { org: "org-1", user: "u1", path: "creds/shared/sh-1" }, approval);
-    expect(rows.write).toHaveBeenCalledWith(theirs, "u1", { ciphertext: "ct", facts: {} });
+    expect(rows.write).toHaveBeenCalledWith(theirs, "u1", { ciphertext: "ct", facts: {} }, "oauth_token");
+    rows.write.mockResolvedValue(false);
+    await expect(copyToShared({ ...input, approval })).rejects.toMatchObject({ status: 409 });
   });
 
   it("fills only a row of the same provider", async () => {

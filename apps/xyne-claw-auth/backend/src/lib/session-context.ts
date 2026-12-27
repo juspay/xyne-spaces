@@ -426,6 +426,42 @@ export async function getSessionByConv(
   return JSON.parse(raw) as SessionContext;
 }
 
+/** Whose run `ctx` is: the person it runs for, not always the one who wrote. */
+export function contextOwner(ctx: SessionContext): string {
+  return ctx.targetUserId ?? (ctx.responseMode === "approval" ? ctx.mentionedUserId : ctx.senderId);
+}
+
+/** A run's context from its own row: its person, agent, conversation and channel. Null without a row or a conversation. */
+export async function contextFromRow(sessionId: string): Promise<SessionContext | null> {
+  const run = await prisma.agentRun.findUnique({
+    where: { sessionId },
+    select: { userId: true, orgId: true, agentSlug: true, conversationId: true, channelId: true, workspaceId: true, task: true },
+  });
+  if (!run?.conversationId) return null;
+  const agent = await prisma.agent.findUnique({
+    where: { orgId_slug: { orgId: run.orgId, slug: run.agentSlug } },
+    select: { id: true, spacesAppId: true, spacesAppUserId: true },
+  });
+  return {
+    mentionedUserId: run.userId,
+    senderId: run.userId,
+    targetUserId: run.userId,
+    senderName: "",
+    channelId: run.channelId ?? "",
+    channelName: "",
+    conversationId: run.conversationId,
+    task: run.task,
+    agentSlug: run.agentSlug,
+    agentOrgId: run.orgId,
+    ...(agent ? { agentId: agent.id } : {}),
+    responseMode: "conversation",
+    bot: { clawAgentId: agent?.id ?? "", workspaceId: run.workspaceId },
+    spacesAppId: agent?.spacesAppId ?? "",
+    spacesAppUserId: agent?.spacesAppUserId ?? "",
+    ...(run.workspaceId ? { workspaceId: run.workspaceId } : {}),
+  };
+}
+
 /**
  * Single source of truth for "given a callback, find the context that started
  * the run." Tries, in order:
@@ -434,7 +470,8 @@ export async function getSessionByConv(
  *   3. the (conversationId, agentSlug) index — survives a claw refire that
  *      minted a brand-new sessionId claw-auth never registered (goal turns,
  *      chain hops, run-recovery, scheduled re-triggers). It is the conversation's
- *      latest run's, so it counts only when that run is the same person's.
+ *      latest run's, so it counts only when that run is the same person's; another person's
+ *      run in the conversation gets one from its own row.
  * On a conv-index hit we backfill the sessionId index so subsequent callbacks
  * for the same run resolve via the fast path.
  */
@@ -449,10 +486,14 @@ export async function resolveSessionContext(
   if (!ctx && conversationId && agentSlug) {
     ctx = await getSessionByConv(conversationId, agentSlug, twinUserScopeId ?? undefined);
     if (ctx && sessionId) {
-      const run = await prisma.agentRun.findUnique({ where: { sessionId }, select: { userId: true } });
-      const owner = ctx.targetUserId ?? (ctx.responseMode === "approval" ? ctx.mentionedUserId : ctx.senderId);
-      if (run && run.userId !== owner) return null;
-      await setSession(sessionId, ctx);
+      const own = await contextFromRow(sessionId);
+      if (own?.senderId === contextOwner(ctx)) await setSession(sessionId, ctx);
+      else {
+        // A twin's answers go to its person alone, which its row doesn't say.
+        ctx = own?.agentSlug === "digital-twin" ? null : own;
+        // Under its session only: it must not stand in for the conversation's live context.
+        if (ctx) await setSession(sessionId, ctx, { skipConversationIndex: true });
+      }
     }
   }
   return ctx;

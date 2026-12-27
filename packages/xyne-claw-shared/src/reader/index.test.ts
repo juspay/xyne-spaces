@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FileReadError, readFile, readPage, setUpReader, withReaderCall } from "./index.js";
 
@@ -134,4 +135,27 @@ it("pages have places of their own, apart from files", async () => {
   expect((await readPage("<p>one</p>", { convert: true })).markdown).toBe("one");
   stop.abort();
   await Promise.all(files);
+});
+
+it("an archive whose reader is ended keeps the entries read before", async () => {
+  const entry = JSON.stringify({ entry: { path: "a.txt", bytes: 5, status: "extracted", outputPath: "a.txt" }, file: { path: "a.txt", content: "river" } });
+  readersRun(`process.stdout.write(${JSON.stringify(`entry0 ${entry.length}\n${entry}`)}, () => process.exit(3))`, "process.exit(3)");
+  const { files } = await readFile("zip", "all.zip", Buffer.from("x"));
+  expect(files.map((f) => f.path)).toEqual(["_MANIFEST.md", "a.txt"]);
+  expect(files[0]!.content).toContain("Not read to the end");
+  await expect(readFile("zip", "all.zip", Buffer.from("x"))).rejects.toThrow("it may be damaged");
+});
+
+it("an archive read to its end has its list and every file once", async () => {
+  const zip = new JSZip();
+  for (const name of ["a.txt", "b.txt"]) zip.file(name, `in ${name}`);
+  readersRun();
+  const { files, manifest } = await readFile("zip", "all.zip", await zip.generateAsync({ type: "nodebuffer" }));
+  expect(files.map((f) => f.path)).toEqual(["_MANIFEST.md", "a.txt", "b.txt"]);
+  expect(manifest).toHaveLength(2);
+});
+
+it("says when it was the message's time that ran out", async () => {
+  readersRun(WAITS);
+  await expect(withReaderCall({ signal: AbortSignal.timeout(300) }, () => readFile("pdf", "long.pdf", Buffer.from("x")))).rejects.toThrow("send fewer or smaller files");
 });

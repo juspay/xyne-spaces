@@ -1,7 +1,7 @@
 import type { ToolExecutionContext } from "./types.js";
 import { checkWebEgress, type WebEgressFinding } from "./web-egress-guard.js";
 
-const LOCAL_HOST = /^(?:localhost|.+\.localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\])$/;
+const LOCAL_HOST = /^(?:localhost|.+\.localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1?\])$/;
 
 /** Sign-in and dashboard links run to a few thousand characters; Jev reads the whole address. */
 const MAX_ADDRESS_CHARS = 16_000;
@@ -16,10 +16,10 @@ const MICROSOFT_SIGN_IN = new Set([
 ]);
 const GOOGLE_SIGN_IN = "https://accounts.google.com";
 /** Google's own pages that take the account to open them with (`authuser`). */
-const GOOGLE_APPS = new Set(["accounts", "calendar", "docs", "drive", "mail", "meet"].map((app) => `https://${app}.google.com`));
+const GOOGLE_APPS = new Set(["accounts", "calendar", "chat", "console.cloud", "docs", "drive", "mail", "meet"].map((app) => `https://${app}.google.com`));
 /** Ids with an "@" in them, on the pages of the service that made them: Teams conversations and Google's shared calendars. */
-const TEAMS_ID = /(19(?::|%3A)[\w-]+)(?:@|%40)(thread\.(?:tacv2|v2|skype))(?![\w.-])/gi;
-const GOOGLE_CALENDAR_ID = /([\w.#%-]+)(?:@|%40)(group(?:\.v)?\.calendar\.google\.com)(?![\w.-])/gi;
+const TEAMS_ID = /(19(?::|%3A)[\w-]+)(?:@|%40)(thread\.(?:tacv2|v2|skype)|unq\.gbl\.spaces)(?![\w.-])/gi;
+const GOOGLE_CALENDAR_ID = /(?<![\w.#%-])([\w.#%-]+)(?:@|%40)((?:group(?:\.v)?|resource)\.calendar\.google\.com)(?![\w.-])/gi;
 const SERVICE_IDS = new Map([
   ["https://teams.microsoft.com", TEAMS_ID],
   ["https://teams.cloud.microsoft", TEAMS_ID],
@@ -43,22 +43,24 @@ function signInValue(parsed: URL, name: string, value: string): string | null {
 
 /**
  * The address as the patterns read it: without what sign-in pages are given in a parameter of
- * theirs, named once; a service's own ids in two parts; a "+" between words of the query as the
- * space it is, and an id's leading zeros in the path left out, as neither starts a phone number.
+ * theirs, named once; a service's own ids in two parts; a "+" after a word of the query as the space
+ * it is, and the leading zeros of an id too short for a phone number left out of the path.
  */
 function asPatternsRead(parsed: URL): URL {
-  const names = [...parsed.searchParams.keys()].map((name) => name.toLowerCase());
+  const named = new Map<string, number>();
+  for (const name of parsed.searchParams.keys()) named.set(name.toLowerCase(), (named.get(name.toLowerCase()) ?? 0) + 1);
+  const spaced = (text: string) => text.replace(/(?<=[a-z0-9])\+/gi, "%20");
   const query = parsed.search.slice(1).split("&").map((pair) => {
     const [[name, value] = ["", ""]] = [...new URLSearchParams(pair)];
-    if (names.filter((n) => n === name.toLowerCase()).length !== 1) return pair;
-    const read = signInValue(parsed, name, value);
-    return read === null ? pair.replace(/(?<=[^=+])\+/g, "%20") : `${name}=${encodeURIComponent(read)}`;
+    const read = named.get(name.toLowerCase()) === 1 ? signInValue(parsed, name, value) : null;
+    return read === null ? spaced(pair) : `${name}=${encodeURIComponent(read)}`;
   });
   const ids = SERVICE_IDS.get(parsed.origin);
   const inTwo = (text: string) => (ids ? text.replace(ids, "$1%20$2") : text);
   const url = new URL(parsed);
-  url.pathname = inTwo(parsed.pathname.replace(/(?<=\/)00+(?=\d+(?:\/|$))/g, ""));
+  url.pathname = inTwo(parsed.pathname.replace(/(?<=\/)00+(?=\d{1,9}(?:\/|$))/g, ""));
   url.search = inTwo(query.join("&"));
+  url.hash = spaced(parsed.hash);
   return url;
 }
 

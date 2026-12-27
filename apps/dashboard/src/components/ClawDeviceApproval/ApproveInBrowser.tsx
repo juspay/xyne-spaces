@@ -5,7 +5,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { startDesktopApproval, type DesktopApproval } from '@/services/claw/clawDevice';
 import { useCopyButton } from '@/hooks/useCopyButton';
 import type { ClawDeviceApprovalProps } from './ClawDeviceApproval.types';
-import { afterApprovalText } from './ClawDeviceApproval.utils';
+import { afterApproval, type Failure } from './ClawDeviceApproval.utils';
 
 type Step = 'idle' | 'busy' | 'waiting' | 'sent' | 'timed-out' | 'failed';
 
@@ -26,7 +26,7 @@ export function ApproveInBrowser({
 }: ClawDeviceApprovalProps): ReactElement {
   const [step, setStep] = useState<Step>('idle');
   const [approval, setApproval] = useState<DesktopApproval | null>(null);
-  const [unfinished, setUnfinished] = useState<string | null>(null);
+  const [unfinished, setUnfinished] = useState<Failure | null>(null);
   const { copied, copy } = useCopyButton();
   const waiting = useRef<AbortController | null>(null);
 
@@ -65,7 +65,7 @@ export function ApproveInBrowser({
       await next.current();
       setStep(doneText ? 'sent' : 'idle');
     } catch (err) {
-      setUnfinished(afterApprovalText(err));
+      setUnfinished(afterApproval(err));
       setStep('idle');
     }
   };
@@ -83,20 +83,22 @@ export function ApproveInBrowser({
 
   return (
     <div className={cn('mt-2 flex flex-col gap-2', className)}>
-      {(unfinished ?? STOPPED[step]) && (
-        <p className='text-xs text-muted-foreground'>{unfinished ?? STOPPED[step]}</p>
+      {(unfinished?.text ?? STOPPED[step]) && (
+        <p className='text-xs text-muted-foreground'>{unfinished?.text ?? STOPPED[step]}</p>
       )}
-      <div>
-        <Button
-          size='sm'
-          disabled={step === 'busy' || waitingForCode}
-          onClick={() => void start()}
-          data-track-category='ask-ai'
-          data-track-name='CLAW_APPROVE_APP'
-        >
-          {step === 'busy' || waitingForCode ? 'One moment…' : label}
-        </Button>
-      </div>
+      {unfinished?.canRetry !== false && (
+        <div>
+          <Button
+            size='sm'
+            disabled={step === 'busy' || waitingForCode}
+            onClick={() => void start()}
+            data-track-category='ask-ai'
+            data-track-name='CLAW_APPROVE_APP'
+          >
+            {step === 'busy' || waitingForCode ? 'One moment…' : label}
+          </Button>
+        </div>
+      )}
       {approval && (
         <Dialog
           open={waitingForCode}

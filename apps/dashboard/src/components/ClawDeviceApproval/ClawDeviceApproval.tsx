@@ -10,7 +10,7 @@ import { useAuthContext } from '@/providers/AuthProvider';
 import { hasPasskeys } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import type { ClawDeviceApprovalProps, ClawDeviceApprovalStatus } from './ClawDeviceApproval.types';
-import { afterApprovalText, FAILURE_TEXT, THIS } from './ClawDeviceApproval.utils';
+import { afterApproval, FAILURE_TEXT, THIS, type Failure } from './ClawDeviceApproval.utils';
 import { ApproveInBrowser } from './ApproveInBrowser';
 
 /**
@@ -34,12 +34,10 @@ function ApproveHere({
 }: ClawDeviceApprovalProps): ReactElement {
   const { user } = useAuthContext();
   const [status, setStatus] = useState<ClawDeviceApprovalStatus>('idle');
-  const [unfinished, setUnfinished] = useState<string | null>(null);
-  const failure = unfinished
-    ? { text: unfinished, canRetry: true }
-    : status in FAILURE_TEXT
-      ? FAILURE_TEXT[status as keyof typeof FAILURE_TEXT]
-      : null;
+  const [unfinished, setUnfinished] = useState<Failure | null>(null);
+  const failure =
+    unfinished ??
+    (status in FAILURE_TEXT ? FAILURE_TEXT[status as keyof typeof FAILURE_TEXT] : null);
   const busy = status === 'approving' || status === 'sending';
 
   const approve = async (): Promise<void> => {
@@ -55,7 +53,7 @@ function ApproveHere({
       await onApproved();
       if (doneText) setStatus('sent');
     } catch (err) {
-      setUnfinished(afterApprovalText(err));
+      setUnfinished(afterApproval(err));
       setStatus('idle');
     }
   };

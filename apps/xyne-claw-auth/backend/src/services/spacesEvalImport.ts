@@ -32,7 +32,7 @@ function htmlToText(raw: string): string {
   if (!raw) return "";
   let b = raw;
   // Hidden tracking spans Spaces injects (transparent / zero line-height).
-  b = b.replace(/<span[^>]*(?:color:\s*transparent|line-height:\s*0)[^>]*>[\s\S]*?<\/span>/gi, " ");
+  b = b.replace(/<span[^<>]*(?:color:\s*transparent|line-height:\s*0)[^<>]*>[\s\S]*?<\/span>/gi, " ");
   b = b.replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, "\n").replace(/<\/div>/gi, "\n");
   b = stripTags(b, " ");
   b = b.replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&#39;/gi, "'").replace(/&quot;/gi, '"');

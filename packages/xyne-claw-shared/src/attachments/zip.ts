@@ -23,6 +23,7 @@
  * Returns derived files relative to the archive root — the caller
  * namespaces them under the archive's own filename via `<zipName>/<path>`.
  */
+import { buildManifestMd } from "./zip-manifest.js";
 import JSZip from "jszip";
 import {
   isDocxAttachment,
@@ -116,11 +117,13 @@ function cutText(text: string, max: number): string {
  *   - files:    list of `{path, content}` (the manifest is index 0)
  *   - manifest: rich per-entry record (for logging upstream)
  *
+ * `onEntry` gets each entry as soon as it is done, for a caller that may be ended before the last.
  * Never throws — archive-level failures produce a single error stub manifest.
  */
 export async function zipBufferToContextFiles(
   buf: Buffer,
   archiveFileName: string,
+  onEntry?: (entry: ZipManifestEntry, file?: DerivedZipFile) => Promise<void>,
 ): Promise<ZipContents> {
   let zip: JSZip;
   try {
@@ -139,6 +142,11 @@ export async function zipBufferToContextFiles(
   let textBytes = 0;
   let entriesProcessed = 0;
   const from = performance.now();
+  const note = async (entry: ZipManifestEntry, file?: DerivedZipFile): Promise<void> => {
+    manifest.push(entry);
+    if (file) files.push(file);
+    await onEntry?.(entry, file);
+  };
 
   // Stable iteration order — sort entries by path.
   const allEntries: { path: string; entry: JSZip.JSZipObject }[] = [];
@@ -147,19 +155,19 @@ export async function zipBufferToContextFiles(
 
   for (const { path: rawPath, entry } of allEntries) {
     if (entriesProcessed >= MAX_ENTRIES) {
-      manifest.push({ path: rawPath, bytes: 0, status: "skipped-oversize", reason: `entry cap (${MAX_ENTRIES}) reached` });
+      await note({ path: rawPath, bytes: 0, status: "skipped-oversize", reason: `entry cap (${MAX_ENTRIES}) reached` });
       continue;
     }
     const safe = sanitizeEntryPath(rawPath);
     if (!safe) {
-      manifest.push({ path: rawPath, bytes: 0, status: "skipped-error", reason: "unsafe path (absolute or traversal)" });
+      await note({ path: rawPath, bytes: 0, status: "skipped-error", reason: "unsafe path (absolute or traversal)" });
       continue;
     }
 
     // Detect type by name first — saves a buffer read for unsupported files.
     const lowerName = safe.toLowerCase();
     if (lowerName.endsWith(".zip")) {
-      manifest.push({ path: safe, bytes: 0, status: "skipped-nested-zip", reason: "nested archives are not expanded" });
+      await note({ path: safe, bytes: 0, status: "skipped-nested-zip", reason: "nested archives are not expanded" });
       continue;
     }
     const isText = isTextLikeByName(safe);
@@ -171,17 +179,17 @@ export async function zipBufferToContextFiles(
     const supported = isText || isPdf || isXlsx || isDocx || isPptx || isHtml;
 
     if (!supported) {
-      manifest.push({ path: safe, bytes: 0, status: "skipped-binary", reason: "unsupported type" });
+      await note({ path: safe, bytes: 0, status: "skipped-binary", reason: "unsupported type" });
       continue;
     }
 
     if (textBytes >= MAX_TEXT_BYTES) {
-      manifest.push({ path: safe, bytes: 0, status: "skipped-oversize", reason: `text cap (${MAX_TEXT_BYTES.toLocaleString()} bytes) reached` });
+      await note({ path: safe, bytes: 0, status: "skipped-oversize", reason: `text cap (${MAX_TEXT_BYTES.toLocaleString()} bytes) reached` });
       continue;
     }
 
     if (performance.now() - from > MAX_CONVERT_MS) {
-      manifest.push({ path: safe, bytes: 0, status: "skipped-time", reason: `reading the archive took more than ${MAX_CONVERT_MS / 1000} seconds` });
+      await note({ path: safe, bytes: 0, status: "skipped-time", reason: `reading the archive took more than ${MAX_CONVERT_MS / 1000} seconds` });
       continue;
     }
 
@@ -191,13 +199,13 @@ export async function zipBufferToContextFiles(
       const unpacked = await unpack(entry, Math.min(MAX_PER_ENTRY_BYTES, left));
       if (!unpacked) {
         const reason = left < MAX_PER_ENTRY_BYTES ? `total cap (${MAX_TOTAL_BYTES.toLocaleString()} bytes) would be exceeded` : `> ${MAX_PER_ENTRY_BYTES.toLocaleString()} bytes per-entry cap`;
-        manifest.push({ path: safe, bytes: 0, status: "skipped-oversize", reason });
+        await note({ path: safe, bytes: 0, status: "skipped-oversize", reason });
         continue;
       }
       entryBuf = unpacked;
       totalBytes += unpacked.byteLength;
     } catch (err) {
-      manifest.push({ path: safe, bytes: 0, status: "skipped-error", reason: err instanceof Error ? err.message : String(err) });
+      await note({ path: safe, bytes: 0, status: "skipped-error", reason: err instanceof Error ? err.message : String(err) });
       continue;
     }
 
@@ -232,11 +240,10 @@ export async function zipBufferToContextFiles(
       }
       content = cutText(content, Math.min(MAX_ENTRY_TEXT_BYTES, MAX_TEXT_BYTES - textBytes));
       textBytes += Buffer.byteLength(content);
-      files.push({ path: outPath, content });
-      manifest.push({ path: safe, bytes: entryBuf.byteLength, status: "extracted", outputPath: outPath });
+      await note({ path: safe, bytes: entryBuf.byteLength, status: "extracted", outputPath: outPath }, { path: outPath, content });
       entriesProcessed += 1;
     } catch (err) {
-      manifest.push({ path: safe, bytes: entryBuf.byteLength, status: "skipped-error", reason: err instanceof Error ? err.message : String(err) });
+      await note({ path: safe, bytes: entryBuf.byteLength, status: "skipped-error", reason: err instanceof Error ? err.message : String(err) });
     }
   }
 
@@ -244,21 +251,4 @@ export async function zipBufferToContextFiles(
   const manifestMd = buildManifestMd(archiveFileName, manifest);
   files.unshift({ path: `_MANIFEST.md`, content: manifestMd });
   return { files, manifest };
-}
-
-function buildManifestMd(archiveFileName: string, manifest: ZipManifestEntry[]): string {
-  const lines: string[] = [
-    `# Archive: ${archiveFileName}`,
-    "",
-    `Entries: ${manifest.length}`,
-    "",
-    "| Status | Path | Size | Output / Reason |",
-    "| --- | --- | --- | --- |",
-  ];
-  for (const m of manifest) {
-    const sizeKb = m.bytes > 0 ? `${Math.max(1, Math.round(m.bytes / 1024))} KB` : "—";
-    const tail = m.status === "extracted" ? (m.outputPath ?? "") : (m.reason ?? "");
-    lines.push(`| ${m.status} | \`${m.path}\` | ${sizeKb} | ${tail} |`);
-  }
-  return lines.join("\n") + "\n";
 }

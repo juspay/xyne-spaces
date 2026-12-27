@@ -702,14 +702,13 @@ router.post("/provider-credentials/:id/adopt", guard(CREDENTIAL_AGENT), asyncHan
     from: agentCredentialScope(agent.orgId, agentId, shared.provider),
     sharedId: shared.id,
     approval,
-    takesOver: true,
+    takesOver: { authType: raw.authType },
     create: () => Promise.reject(new Error("adopt fills an existing shared credential")),
   });
   if (copied.status === "approve") {
     ok(res, { needsApproval: true, sharedId: copied.sharedId, share: copied.share });
     return;
   }
-  await sharedProviderCredentialRepository.updateFields(shared.id, { authType: raw.authType });
   await agentProviderCredentialsRepository.bindShared(agentId, shared.provider, shared.id, {
     model: raw.model,
     reasoningEffort: raw.reasoningEffort,

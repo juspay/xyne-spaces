@@ -24,9 +24,6 @@ export const openUrl: ToolDefinition = {
   },
   async execute(params, context) {
     const url = typeof params["url"] === "string" ? params["url"].trim() : "";
-    if (!/^https?:\/\//i.test(url)) {
-      return "Error: url must be an absolute http(s) URL (starting with http:// or https://).";
-    }
     const refusal = await refusedAddress(url, context);
     if (refusal) return refusal;
     if (context?.sessionId && context.meta?.["userId"]) {

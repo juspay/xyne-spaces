@@ -18,6 +18,7 @@
  * `context` (the tool result, the answers, the plan's steps) and a label for its own records.
  */
 
+import { contextOwner } from "../lib/session-context.js";
 import { randomUUID } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
@@ -3044,7 +3045,8 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             // that SAME card in place (robust even if priorCtx was dropped/missing,
             // which would otherwise post a duplicate card).
             const planMessageIdField = messageId ? { planMessageId: messageId } : {};
-            if (priorCtx) {
+            // Someone else may have run the agent here since the plan was made.
+            if (priorCtx && contextOwner(priorCtx) === planUserId) {
               await setSession(run.sessionId, {
                 ...priorCtx,
                 task,

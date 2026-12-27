@@ -139,7 +139,7 @@ function findPart(part: GmailPart | undefined, mime: string): GmailPart | null {
 export function stripHtml(html: string): string {
   return decodeEntities(
     stripTags(
-      dropElement(dropElement(html, "script"), "style")
+      dropElement(dropElement(html, "script", " "), "style", " ")
         .replace(/<br\s*\/?>/gi, "\n")
         .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n"),
       " ",

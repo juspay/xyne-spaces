@@ -1048,7 +1048,7 @@ export const createReactArtifactTool: ToolDefinition = {
       }
       if (!base.value.detail.isOwner) {
         return (
-          `Error: "${base.value.detail.title}" belongs to someone else, so you can read it but not ` +
+          `Error: this app belongs to someone else, so you can read it but not ` +
           "change it. Offer to build the user their own app based on it with mode \"create\"."
         );
       }

@@ -12,7 +12,7 @@
  * `&lt;`/`&gt;`, so the tag regex only ever matches real tags — decoding the
  * entities afterwards restores the intended characters.
  */
-import { stripTags } from "xyne-claw-shared/text-clean";
+import { dropElement, stripTags } from "xyne-claw-shared/text-clean";
 
 export function htmlToPlainText(input: string): string {
   if (!input) return input;
@@ -21,7 +21,7 @@ export function htmlToPlainText(input: string): string {
 
   let s = input;
   // Drop script/style bodies wholesale so their contents don't leak as text.
-  s = s.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, " ");
+  s = dropElement(dropElement(s, "script", " "), "style", " ");
   // Block-level boundaries → newlines so adjacent text doesn't run together.
   s = s.replace(/<br\s*\/?>/gi, "\n");
   s = s.replace(/<\/(p|div|li|h[1-6]|tr|blockquote|section|article)>/gi, "\n");

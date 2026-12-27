@@ -181,3 +181,32 @@ describe("what a sign-in page is given in a parameter of its own", () => {
     expect(judge).not.toHaveBeenCalled();
   });
 });
+
+describe("numbers and ids in an address", () => {
+  const open = (url: string) => openUrl.execute({ url }, context);
+
+  it.each([
+    "https://example.com/call/00919876543210",
+    "https://example.com/?u=tel:+919876543210",
+    "https://example.com/?u=a,+919876543210",
+    "https://example.com/?u=(+919876543210)",
+  ])("a phone number stays one: %s", async (url) => {
+    expect(await open(url)).toMatch(/PII/);
+  });
+
+  it.each([
+    "https://example.com/search?tag=release+20240512&tag=b",
+    "https://mail.google.com/mail/u/0/#search/invoice+20240512",
+    "https://example.com/orders/0012345678",
+    "https://teams.microsoft.com/l/message/19:11111111-2222-3333-4444-555555555555_66666666-7777-8888-9999-000000000000@unq.gbl.spaces/1",
+    "http://[::]:3000/?to=someone@example.org",
+  ])("an ordinary link opens: %s", async (url) => {
+    expect(await open(url)).toContain("opened");
+  });
+
+  it("an address that can't be read is refused in our own words", async () => {
+    const ownReply = vi.fn();
+    expect(await openUrl.execute({ url: "example.com" }, { ...(context as object), ownReply } as never)).toMatch(/must be an absolute/);
+    expect(ownReply).toHaveBeenCalled();
+  });
+});

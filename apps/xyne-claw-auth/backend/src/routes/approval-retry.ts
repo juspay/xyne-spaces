@@ -99,6 +99,7 @@ router.post("/", guard({ who: ["user"] }), async (req: Request, res: Response): 
         ...(workspaceId ? { workspaceId } : {}),
         ...(context?.senderSpacesUserId ? { spacesUserId: context.senderSpacesUserId } : {}),
         ...(retry.startedByPerson ? { startedByPerson: true } : {}),
+        ...(retry.alreadyPersisted ? { alreadyPersisted: true } : {}),
       },
       explicitQueueOnly: command === QUEUE_MESSAGE_COMMAND,
     });

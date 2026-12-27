@@ -19,8 +19,8 @@ export function trimLineEnds(text: string): string {
   return text.replace(/(?<![ \t])[ \t]+\n/g, "\n");
 }
 
-/** Remove `<name …>…</name>` with what is in it; one that is never closed stays. */
-export function dropElement(html: string, name: string): string {
+/** Put `by` in place of `<name …>…</name>` and what is in it; one that is never closed stays. */
+export function dropElement(html: string, name: string, by = ""): string {
   const open = new RegExp(`<${name}\\b[^>]*>`, "gi");
   const close = new RegExp(`</${name}>`, "gi");
   const end = html.lastIndexOf(">") + 1;
@@ -30,7 +30,7 @@ export function dropElement(html: string, name: string): string {
   for (let start = open.exec(searched); start; start = open.exec(searched)) {
     close.lastIndex = open.lastIndex;
     if (!close.exec(searched)) break;
-    out += html.slice(at, start.index);
+    out += html.slice(at, start.index) + by;
     at = open.lastIndex = close.lastIndex;
   }
   return out + html.slice(at);

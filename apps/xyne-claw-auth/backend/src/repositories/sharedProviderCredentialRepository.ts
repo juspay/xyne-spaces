@@ -38,7 +38,7 @@ export const sharedProviderCredentialRepository = {
 
   /**
    * A new shared credential with no key yet: its id is part of the vault scope, so the data plane
-   * seals the key for it afterwards (credentials/copy or obtain) and writeSealed stores it.
+   * seals the key for it afterwards (credentials/copy or obtain) and replaceKey stores it.
    */
   create: (data: {
     orgId: string;
@@ -51,15 +51,11 @@ export const sharedProviderCredentialRepository = {
     ownerUserId: string;
   }) => prisma.sharedProviderCredential.create({ data: { ...data, encryptedKey: null, iv: null, authTag: null } }),
 
-  /** Auth metadata beside a key the data plane sealed for this row (adopt / re-auth path). */
-  updateFields: (id: string, fields: { authType?: string | null; model?: string | null; baseUrl?: string | null; reasoningEffort?: string | null }) =>
-    prisma.sharedProviderCredential.update({ where: { id }, data: fields }),
-
-  /** Keep the key sealed for `ownerUserId` with them as the owner, on `row` as it was read; false when it changed since. */
-  replaceKey: async (row: { id: string; orgId: string; ownerUserId: string }, ownerUserId: string, sealed: SealedCredential): Promise<boolean> =>
+  /** Keep the key sealed for `ownerUserId` with them as the owner (and its `authType`, when given), on `row` as it was read; false when it changed since. */
+  replaceKey: async (row: { id: string; orgId: string; ownerUserId: string }, ownerUserId: string, sealed: SealedCredential, authType?: string | null): Promise<boolean> =>
     (await prisma.sharedProviderCredential.updateMany({
       where: { id: row.id, orgId: row.orgId, ownerUserId: row.ownerUserId },
-      data: { ownerUserId, encryptedKey: sealed.ciphertext, iv: null, authTag: null, facts: sealed.facts },
+      data: { ownerUserId, encryptedKey: sealed.ciphertext, iv: null, authTag: null, facts: sealed.facts, ...(authType !== undefined ? { authType } : {}) },
     })).count === 1,
 
   delete: (id: string) => prisma.sharedProviderCredential.delete({ where: { id } }),

@@ -82,6 +82,8 @@ function rowCells(row: ExcelJS.Row, cols: number): string[] {
   return Array.from({ length: cols }, (_, c) => cellToString(row.getCell(c + 1)));
 }
 
+const nothingYet = (rows: number) => `_(nothing in the first ${rows} rows: this sheet's cells are further down. ${ORIGINAL_FILE_NOTE})_`;
+
 /** A large workbook: the first rows of each sheet, read until there are enough to show. */
 async function streamedToMarkdown(sheets: AsyncIterable<StreamedSheet>): Promise<string[]> {
   const names: string[] = [];
@@ -103,7 +105,7 @@ async function streamedToMarkdown(sheets: AsyncIterable<StreamedSheet>): Promise
     out.push(`## Sheet: ${name} (${size})`, "");
     const colLimit = Math.min(cols, MAX_COLS_PER_SHEET);
     if (last === 0 || colLimit === 0) {
-      out.push(more ? `_(nothing in the first ${last} rows: this sheet's cells are further down. ${ORIGINAL_FILE_NOTE})_` : "_(empty)_", "");
+      out.push(more ? nothingYet(last) : "_(empty)_", "");
       continue;
     }
     const byNumber = new Map(shown.map((row) => [row.number, rowCells(row, colLimit)]));
@@ -117,8 +119,15 @@ async function streamedToMarkdown(sheets: AsyncIterable<StreamedSheet>): Promise
 function loadedToMarkdown(allSheets: ExcelJS.Worksheet[]): string[] {
   const out = sheetsNote(allSheets.map((ws) => ws.name));
   for (const ws of allSheets.slice(0, MAX_SHEETS)) {
-    const totalRows = ws.actualRowCount ?? ws.rowCount ?? 0;
-    const totalCols = ws.actualColumnCount ?? ws.columnCount ?? 0;
+    // How far its values reach, not how many rows and columns have one.
+    let firstRow = 0;
+    let totalRows = 0;
+    let totalCols = 0;
+    ws.eachRow((row, number) => {
+      firstRow ||= number;
+      totalRows = number;
+      row.eachCell((_cell, col) => void (totalCols = Math.max(totalCols, col)));
+    });
     out.push(`## Sheet: ${ws.name} (${totalRows} rows × ${totalCols} cols)`);
     out.push("");
 
@@ -127,6 +136,10 @@ function loadedToMarkdown(allSheets: ExcelJS.Worksheet[]): string[] {
     if (rowLimit === 0 || colLimit === 0) {
       out.push("_(empty)_");
       out.push("");
+      continue;
+    }
+    if (firstRow > rowLimit) {
+      out.push(nothingYet(rowLimit), "");
       continue;
     }
 
