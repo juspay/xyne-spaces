@@ -668,13 +668,13 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       return { ok: false, status: 400, error: "recordingRefs must contain at most four valid video references, each no larger than 1 GB" };
     }
     if (callbackUrl && !isInternalCallbackOrigin(callbackUrl) && !isAllowedExternalCallbackUrl(callbackUrl)) {
-      return { ok: false, status: 400, error: "callbackUrl is not an allowed target" };
+      return { ok: false, status: 400, error: "callbackUrl is not an allowed target: use an https URL" };
     }
     if (progressUrl !== undefined && typeof progressUrl !== "string") {
       return { ok: false, status: 400, error: "progressUrl must be a string" };
     }
     if (progressUrl && !isInternalCallbackOrigin(progressUrl) && !isAllowedExternalCallbackUrl(progressUrl)) {
-      return { ok: false, status: 400, error: "progressUrl is not an allowed target" };
+      return { ok: false, status: 400, error: "progressUrl is not an allowed target: use an https URL" };
     }
     if (callbackSecret !== undefined && (typeof callbackSecret !== "string" || callbackSecret.length > 256)) {
       return { ok: false, status: 400, error: "callbackSecret must be a string of at most 256 characters" };

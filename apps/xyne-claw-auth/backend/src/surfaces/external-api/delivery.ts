@@ -2,61 +2,16 @@ import { CONFIG } from "../../config.js";
 import { createLogger } from "../../logger.js";
 import { decryptSurfaceSecret } from "../../lib/surface-resolver.js";
 import { postExternalCallback } from "./api.js";
-import { assertSafeOutboundUrl } from "../../lib/safe-fetch.js";
+import { assertSafeOutboundUrl, isCallbackOrigin } from "../../lib/safe-fetch.js";
 import {
   RETRY_DELAYS_MS,
   MAX_DELIVERY_ATTEMPTS,
-  ALLOWED_PROTOCOLS,
   BLOCKED_HOSTNAMES,
   LINK_LOCAL_IPV4_RE,
   DEV_LOCAL_HOSTNAMES,
 } from "./const.js";
 
 const log = createLogger("external-result-callback");
-
-export interface CallbackOriginConfig {
-  selfUrl: string;
-  internalUrl?: string;
-  xyneClawUrl: string;
-  /** Spaces' own in-cluster backend origin(s) — automation result callbacks
-   *  (/api/internal/automations/claw-callback) target these and REQUIRE the
-   *  s2s key. Spaces advertises its own callback host, which may not match a
-   *  single env exactly (e.g. xyne-backend vs xyne-backend-02), so the
-   *  cluster-internal host check below is the real backstop. */
-  spacesInternalUrl?: string;
-  spacesBackendUrl?: string;
-  nodeEnv?: string;
-}
-
-/**
- * A host that can only exist INSIDE the cluster — a Kubernetes service DNS name
- * or a private/link-local IP literal. Such a host is never an external
- * integrator, so a callback to it is a trusted internal delivery (gets the s2s
- * key). External SSRF-to-private is handled separately by assertSafeOutboundUrl
- * on the genuinely-external delivery path; this predicate only classifies the
- * trusted Spaces/claw callback targets.
- */
-function isClusterInternalHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (
-    host.endsWith(".svc.cluster.local") ||
-    host.endsWith(".svc") ||
-    host.endsWith(".cluster.local")
-  ) {
-    return true;
-  }
-  // Private / link-local IPv4 literals.
-  if (
-    /^10\./.test(host) ||
-    /^127\./.test(host) ||
-    /^169\.254\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
-  ) {
-    return true;
-  }
-  return false;
-}
 
 export interface ExternalResultCallbackConfig {
   url: string;
@@ -78,53 +33,24 @@ function parseUrl(value: string): URL | null {
   }
 }
 
-/** True only for callback origins owned by claw-auth/claw itself. */
-export function isInternalCallbackOrigin(
-  callbackUrl: string,
-  config: CallbackOriginConfig = {
-    selfUrl: CONFIG.selfUrl,
-    internalUrl: CONFIG.internalUrl,
-    xyneClawUrl: CONFIG.xyneClawUrl,
-    spacesInternalUrl: CONFIG.spacesInternalUrl,
-    spacesBackendUrl: CONFIG.spacesBackendUrl,
-    ...(process.env["NODE_ENV"] ? { nodeEnv: process.env["NODE_ENV"] } : {}),
-  },
-): boolean {
+/** Hostname without the brackets of an IPv6 literal. */
+const hostOf = (url: URL): string => url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+
+/** True only for the origins claw-auth names as its own, claw's and Spaces' (safe-fetch.ts), and a developer's localhost. */
+export function isInternalCallbackOrigin(callbackUrl: string): boolean {
+  if (isCallbackOrigin(callbackUrl)) return true;
   const candidate = parseUrl(callbackUrl);
-  if (!candidate) return false;
-
-  const knownOrigins = [
-    config.selfUrl,
-    config.internalUrl,
-    config.xyneClawUrl,
-    config.spacesInternalUrl,
-    config.spacesBackendUrl,
-  ]
-    .filter((value): value is string => typeof value === "string" && value.length > 0)
-    .map(parseUrl)
-    .filter((value): value is URL => value !== null)
-    .map((value) => value.origin);
-  if (knownOrigins.includes(candidate.origin)) return true;
-
-  // Any in-cluster host is a trusted internal target — covers Spaces backend
-  // service-name drift (xyne-backend vs xyne-backend-02) without enumerating
-  // every replica/service in env. This is the fix for automation result
-  // callbacks silently losing the s2s key and 401ing on Spaces' side.
-  if (isClusterInternalHost(candidate.hostname)) return true;
-
-  if (config.nodeEnv === "development") {
-    const hostname = candidate.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    return DEV_LOCAL_HOSTNAMES.has(hostname);
-  }
-  return false;
+  return candidate !== null && process.env["NODE_ENV"] === "development" && DEV_LOCAL_HOSTNAMES.has(hostOf(candidate));
 }
 
 /** Validate the deliberately narrow SSRF policy for external result delivery. */
 export function isAllowedExternalCallbackUrl(callbackUrl: string): boolean {
   const parsed = parseUrl(callbackUrl);
-  if (!parsed || !ALLOWED_PROTOCOLS.has(parsed.protocol)) return false;
+  if (!parsed) return false;
 
-  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const hostname = hostOf(parsed);
+  const devLocal = process.env["NODE_ENV"] !== "production" && DEV_LOCAL_HOSTNAMES.has(hostname);
+  if (parsed.protocol !== "https:" && !(devLocal && parsed.protocol === "http:")) return false;
   if (BLOCKED_HOSTNAMES.has(hostname)) return false;
   if (LINK_LOCAL_IPV4_RE.test(hostname)) return false;
   return true;
