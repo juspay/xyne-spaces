@@ -4,6 +4,7 @@ import { useRuntimeTestKey } from "./runtime-test-key.js";
 
 useRuntimeTestKey();
 process.env["REDIS_HOST"] = "127.0.0.1";
+process.env["RUN_QUEUE_AUTOMATION_CONCURRENCY"] = "1";
 
 type Hooks = { onDrainRequested: (begun: boolean, stoppedTasks: string[]) => Promise<string> };
 const m = vi.hoisted(() => ({
@@ -137,6 +138,30 @@ describe("a run put back in the queue", () => {
     opened = answer();
     expect((await runJob()).delay).toBeUndefined();
     expect(m.processTask).not.toHaveBeenCalled();
+  });
+
+  it("waits 5 to 10 seconds when it is an automation over the cap; a person's run starts", async () => {
+    let finish!: () => void;
+    m.processTask.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+    const automation = () => {
+      opened = waiting({ eventType: "automation" });
+      return runJob();
+    };
+    const first = automation();
+    await vi.waitFor(() => expect(m.processTask).toHaveBeenCalledTimes(1));
+
+    const { delay } = await automation();
+    expect(delay).toBeGreaterThanOrEqual(5);
+    expect(delay).toBeLessThanOrEqual(10);
+    expect(m.processTask).toHaveBeenCalledTimes(1);
+    opened = waiting();
+    expect((await runJob()).delay).toBeUndefined();
+    expect(m.processTask).toHaveBeenCalledTimes(2);
+
+    finish();
+    await first;
+    expect((await automation()).delay).toBeUndefined();
+    expect(m.processTask).toHaveBeenCalledTimes(3);
   });
 
   it("is tried again when this pod drains before it could claim it", async () => {
