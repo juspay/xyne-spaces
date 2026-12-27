@@ -22,7 +22,7 @@ vi.mock("../db.js", () => ({
       findUniqueOrThrow: async () => m.row,
     },
     customConnector: {
-      updateMany: async () => { m.steps.push("approve"); return { count: 1 }; },
+      updateMany: async () => { m.steps.push("review"); return { count: 1 }; },
       findFirst: async () => ({ ownerUserId: "author" }),
     },
   },
@@ -56,7 +56,7 @@ const edit = { name: "Acme", type: "acme-crm", url: "https://mcp.acme.example", 
 const CHANGES = [
   ["a delete", "approved", "delete", () => call("author", "DELETE", "/srv-1")],
   ["an edit", "approved", "update", () => call("author", "POST", "/", edit)],
-  ["a rejection", "pending", "update", () => call("admin", "POST", "/publish-requests/srv-1/reject", { note: { box: { keyId: "k", epk: "e", sealed: "s" }, deviceSignature: "a.b.c" } })],
+  ["a rejection", "pending", "review", () => call("admin", "POST", "/publish-requests/srv-1/reject", { note: { box: { keyId: "k", epk: "e", sealed: "s" }, deviceSignature: "a.b.c" } })],
 ] as const;
 
 beforeEach(() => {
@@ -106,7 +106,7 @@ describe("an approval", () => {
   it("asks the passkey for the URL and headers of the row", async () => {
     pending(template);
     expect(await approve()).toBe(200);
-    expect(m.steps).toEqual([`mcp-connector-approve ${await connectorApprovalTarget("acme-crm", template)}`, "approve"]);
+    expect(m.steps).toEqual([`mcp-connector-approve ${await connectorApprovalTarget("acme-crm", template)}`, "review"]);
   });
 
   it("is refused without a passkey for a URL whose host a field could change", async () => {

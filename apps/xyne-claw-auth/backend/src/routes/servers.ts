@@ -22,7 +22,7 @@ import { prisma } from "../db.js";
 import type { CredentialField } from "../mcp/types.js";
 import { getCredentialFieldsByServerType } from "../mcp/connector-definitions.js";
 import { getOrgId, getRequesterId, isOrgAdmin } from "../middleware/agent-acl.js";
-import { DataPlaneError, deleteNamedTexts, storeText, TEXT_AGENT } from "../lib/data-plane.js";
+import { DataPlaneError, storeText } from "../lib/data-plane.js";
 import { createLogger } from "../logger.js";
 import { SealedTextInput, textSource } from "./texts.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -38,11 +38,8 @@ import { forgetConnectorAddress } from "../lib/data-plane.js";
 import { connectorApprovalTarget } from "xyne-claw-shared/mcp/connector-address";
 
 const log = createLogger("servers");
+const EDITED = "The connector changed since you opened it; review it again";
 const router = Router();
-
-/** A review note is a stored text (kind connector-note): it goes with the review it was about. */
-const dropNote = (custom: { orgId: string; reviewNote: string | null }) =>
-  deleteNamedTexts({ orgId: custom.orgId, userId: TEXT_AGENT }, [custom.reviewNote]).catch((err: unknown) => log.warn(`[servers] review note not deleted: ${errMsg(err)}`));
 
 /** Before a custom connector's row changes: its approved address is taken back, or nothing changes. */
 async function takeBackAddress(orgId: string, type: string): Promise<void> {
@@ -242,7 +239,6 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
     data: { ...registry, custom: { update: { ...sent, ...review } } },
     include: { custom: true },
   });
-  await dropNote(existing.custom);
   await writeAuditLog({
     actorUserId: requesterId,
     eventType: "MCP_CONNECTOR_UPDATED",
@@ -267,7 +263,6 @@ router.post("/:id/request-publish", guard({ who: ["user"], params: { id: connect
     data: { custom: { update: { status: "pending", reviewedByUserId: null, reviewedAt: null, reviewNote: null } } },
     include: { custom: true },
   });
-  await dropNote(server.custom);
   await writeAuditLog({
     actorUserId: requesterId,
     eventType: "MCP_CONNECTOR_EDIT_REQUESTED",
@@ -316,7 +311,7 @@ router.post("/publish-requests/:id/approve", guard({ who: ["user"], params: { id
   // it (`definitionUpdatedAt` from the catalog row): an edit in between makes this a conflict.
   const reviewedAt = (req.body as { definitionUpdatedAt?: unknown } | undefined)?.definitionUpdatedAt;
   if (typeof reviewedAt === "string" && new Date(reviewedAt).getTime() !== server.custom.updatedAt.getTime()) {
-    throw conflict("The connector changed since you opened it; review it again");
+    throw conflict(EDITED);
   }
   // The admin's passkey approves its URL and header templates; the data plane keeps their hash.
   const target = await connectorApprovalTarget(server.type, httpTemplate);
@@ -326,7 +321,7 @@ router.post("/publish-requests/:id/approve", guard({ who: ["user"], params: { id
     where: { mcpServerId: server.id, status: "pending", updatedAt: server.custom.updatedAt },
     data: { status: "approved", reviewedByUserId: requesterId, reviewedAt: new Date(), reviewNote: null },
   });
-  if (count === 0) throw conflict("The connector changed since you opened it; review it again");
+  if (count === 0) throw conflict(EDITED);
   const updated = await prisma.mcpServer.findUniqueOrThrow({ where: { id: server.id }, include: { custom: true } });
   await writeAuditLog({
     actorUserId: requesterId,
@@ -350,11 +345,12 @@ router.post("/publish-requests/:id/reject", guard({ who: ["user"], params: { id:
     throw err instanceof DataPlaneError && err.status === 413 ? badRequest("The note is too long", "text-too-long") : err;
   });
   const reviewNote = put?.marker ?? null;
-  const updated = await prisma.mcpServer.update({
-    where: { id: server.id },
-    data: { custom: { update: { status: "rejected", reviewedByUserId: requesterId, reviewedAt: new Date(), reviewNote } } },
-    include: { custom: true },
+  const { count } = await prisma.customConnector.updateMany({
+    where: { mcpServerId: server.id, status: "pending", updatedAt: server.custom.updatedAt },
+    data: { status: "rejected", reviewedByUserId: requesterId, reviewedAt: new Date(), reviewNote },
   });
+  if (count === 0) throw conflict(EDITED);
+  const updated = await prisma.mcpServer.findUniqueOrThrow({ where: { id: server.id }, include: { custom: true } });
   await writeAuditLog({
     actorUserId: requesterId,
     eventType: "MCP_CONNECTOR_EDIT_REJECTED",
@@ -369,7 +365,6 @@ router.delete("/:id", guard({ who: ["user"], params: { id: connector.customEdit 
   const server = await customInOrg(req.params.id, orgId);
   await takeBackAddress(orgId, server.type);
   await prisma.mcpServer.delete({ where: { id: server.id } });
-  await dropNote(server.custom);
   // The definition as it was, so a deleted connector can be restored from the audit log.
   await writeAuditLog({
     actorUserId: requesterId,
