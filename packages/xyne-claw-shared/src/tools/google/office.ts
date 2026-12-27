@@ -93,6 +93,29 @@ function decodeXmlEntities(s: string): string {
   });
 }
 
+/** Reads one attribute of a tag, in either kind of quotes. */
+function attribute(name: string): (tag: string) => string | undefined {
+  const re = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`);
+  return (tag) => {
+    const m = re.exec(tag);
+    const value = m?.[1] ?? m?.[2];
+    return value === undefined ? undefined : decodeXmlEntities(value);
+  };
+}
+
+const attr = {
+  id: attribute("Id"),
+  target: attribute("Target"),
+  name: attribute("name"),
+  relId: attribute("r:id"),
+  date1904: attribute("date1904"),
+  numFmtId: attribute("numFmtId"),
+  formatCode: attribute("formatCode"),
+  ref: attribute("r"),
+  type: attribute("t"),
+  style: attribute("s"),
+};
+
 /** All text inside every <t>…</t> (or a chosen tag), concatenated & decoded. */
 function textOfTag(xml: string, tag: string): string {
   let out = "";
@@ -104,19 +127,20 @@ function textOfTag(xml: string, tag: string): string {
 // ── Excel serial dates ───────────────────────────────────────────────
 
 /**
- * Convert an Excel serial number to an ISO date (or date-time) string.
+ * Convert an Excel serial number to an ISO date, date-time or time string.
  * Uses the Unix-epoch anchor (serial 25569 = 1970-01-01 in the 1900 system),
  * which yields correct dates for all real-world (post-1900-03-01) values and
- * sidesteps the Excel 1900-leap-year bug.
+ * sidesteps the Excel 1900-leap-year bug. A serial below 1 is a time of day
+ * without a date. Seconds are shown when there are any.
  */
 function excelSerialToDate(serial: number, date1904 = false): string {
   const epochSerial = date1904 ? 24107 : 25569; // serial of 1970-01-01
-  const ms = Math.round((serial - epochSerial) * 86_400_000);
-  const d = new Date(ms);
+  const d = new Date(Math.round((serial - epochSerial) * 86_400) * 1000);
   if (Number.isNaN(d.getTime())) return String(serial);
   const iso = d.toISOString();
-  const hasTime = Math.abs(serial - Math.trunc(serial)) > 1e-9;
-  return hasTime ? iso.slice(0, 16).replace("T", " ") : iso.slice(0, 10);
+  const time = iso.slice(11, iso.slice(17, 19) === "00" ? 16 : 19);
+  if (serial >= 0 && serial < 1) return time;
+  return time === "00:00" ? iso.slice(0, 10) : `${iso.slice(0, 10)} ${time}`;
 }
 
 // Builtin numFmt ids that are date/time formats (ECMA-376 §18.8.30).
@@ -146,17 +170,14 @@ function buildDateStyleTest(stylesXml: string | undefined): (styleIdx: number | 
   // Custom numFmts: id → format code.
   const customDate = new Map<number, boolean>();
   const numFmtsBlock = stylesXml.match(/<numFmts[\s\S]*?<\/numFmts>/)?.[0] ?? "";
-  for (const m of numFmtsBlock.matchAll(/<numFmt[^>]*numFmtId="(\d+)"[^>]*formatCode="([^"]*)"[^>]*\/?>/g)) {
-    customDate.set(parseInt(m[1]!, 10), isDateFormatCode(decodeXmlEntities(m[2] ?? "")));
+  for (const [tag] of numFmtsBlock.matchAll(/<numFmt\b[^>]*>/g)) {
+    customDate.set(parseInt(attr.numFmtId(tag) ?? "", 10), isDateFormatCode(attr.formatCode(tag) ?? ""));
   }
 
   // cellXfs: ordered list of numFmtId per style index.
   const xfBlock = stylesXml.match(/<cellXfs[\s\S]*?<\/cellXfs>/)?.[0] ?? "";
   const numFmtIds: number[] = [];
-  for (const m of xfBlock.matchAll(/<xf\b[^>]*>/g)) {
-    const id = m[0].match(/numFmtId="(\d+)"/);
-    numFmtIds.push(id ? parseInt(id[1]!, 10) : 0);
-  }
+  for (const [tag] of xfBlock.matchAll(/<xf\b[^>]*>/g)) numFmtIds.push(parseInt(attr.numFmtId(tag) ?? "0", 10));
 
   return (styleIdx) => {
     if (styleIdx == null) return false;
@@ -208,7 +229,7 @@ function parseSheet(
 
   for (const rowMatch of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
     const rowAttrs = rowMatch[1] ?? "";
-    const rowNum = parseInt(rowAttrs.match(/\br="(\d+)"/)?.[1] ?? String(expectedRow), 10);
+    const rowNum = parseInt(attr.ref(rowAttrs) ?? String(expectedRow), 10);
     // Insert blank rows for gaps so vertical position is preserved.
     while (expectedRow < rowNum) {
       rowsOut.push([]);
@@ -222,10 +243,10 @@ function parseSheet(
     for (const cm of body.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const attrs = cm[1] ?? "";
       const inner = cm[2] ?? "";
-      const ref = attrs.match(/\br="([A-Z]+\d+)"/)?.[1];
+      const ref = attr.ref(attrs);
       const col = ref ? colIndexOf(ref) : cells.length;
-      const type = attrs.match(/\bt="([^"]+)"/)?.[1];
-      const styleIdx = attrs.match(/\bs="(\d+)"/)?.[1];
+      const type = attr.type(attrs);
+      const styleIdx = attr.style(attrs);
       const s = styleIdx != null ? parseInt(styleIdx, 10) : undefined;
 
       let text = "";
@@ -272,7 +293,8 @@ function parseSheet(
 
 interface XlsxSheet {
   name: string;
-  rows: string[][];
+  /** Undefined for a sheet the workbook names but the file doesn't hold. */
+  rows: string[][] | undefined;
 }
 
 /** Parse an .xlsx buffer into named sheets of string cells. */
@@ -285,21 +307,21 @@ function parseXlsx(buffer: Buffer): XlsxSheet[] | undefined {
   const isDateStyle = buildDateStyleTest(stylesXml);
 
   const workbookXml = zip.get("xl/workbook.xml")?.toString("utf-8") ?? "";
-  const date1904 = /date1904="(1|true)"/i.test(workbookXml);
+  const date1904 = /^(1|true)$/i.test(attr.date1904(workbookXml.match(/<workbookPr\b[^>]*>/)?.[0] ?? "") ?? "");
 
   // Resolve tab order + names via workbook.xml → rels → worksheet target.
   const relsXml = zip.get("xl/_rels/workbook.xml.rels")?.toString("utf-8") ?? "";
   const relTarget = new Map<string, string>();
   for (const [rel] of relsXml.matchAll(/<Relationship\b[^>]*>/g)) {
-    const [id, target] = ["Id", "Target"].map((name) => rel.match(new RegExp(`\\s${name}="([^"]+)"`))?.[1]);
+    const [id, target] = [attr.id(rel), attr.target(rel)];
     if (id && target) relTarget.set(id, target.replace(/^\/?xl\//, "").replace(/^\//, ""));
   }
 
   const ordered: Array<{ name: string; path: string }> = [];
   for (const m of workbookXml.matchAll(/<sheet\b([^>]*)\/?>/g)) {
     const attrs = m[1] ?? "";
-    const name = decodeXmlEntities(attrs.match(/\bname="([^"]*)"/)?.[1] ?? `Sheet${ordered.length + 1}`);
-    const rid = attrs.match(/r:id="([^"]+)"/)?.[1];
+    const name = attr.name(attrs) ?? `Sheet${ordered.length + 1}`;
+    const rid = attr.relId(attrs);
     const target = rid ? relTarget.get(rid) : undefined;
     const path = target ? `xl/${target}` : "";
     ordered.push({ name, path });
@@ -317,10 +339,9 @@ function parseXlsx(buffer: Buffer): XlsxSheet[] | undefined {
   const sheets: XlsxSheet[] = [];
   for (const { name, path } of ordered) {
     const sheetXml = zip.get(path)?.toString("utf-8");
-    if (!sheetXml) continue;
-    sheets.push({ name, rows: parseSheet(sheetXml, sharedStrings, isDateStyle, date1904) });
+    sheets.push({ name, rows: sheetXml ? parseSheet(sheetXml, sharedStrings, isDateStyle, date1904) : undefined });
   }
-  return sheets.length > 0 ? sheets : undefined;
+  return sheets.some((s) => s.rows) ? sheets : undefined;
 }
 
 function csvEscape(cell: string): string {
@@ -333,6 +354,7 @@ export function xlsxToText(buffer: Buffer): string | undefined {
   if (!sheets) return undefined;
   return sheets
     .map((s) => {
+      if (!s.rows) return `--- Sheet: ${s.name} ---\n(This sheet could not be found in the file, so its content is missing here.)`;
       const body = s.rows.length > 0 ? s.rows.map((r) => r.map(csvEscape).join(",")).join("\n") : "(empty)";
       return `--- Sheet: ${s.name} ---\n${body}`;
     })
