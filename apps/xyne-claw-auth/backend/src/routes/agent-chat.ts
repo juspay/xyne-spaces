@@ -3723,7 +3723,6 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
         success: true,
         data: {
           conversationId: req.params.convId,
-          debugDir: null,
           debugSession: null,
           debugEvents: [],
           runs: active.map((r) => ({
@@ -3761,6 +3760,7 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
       return;
     } else {
       body = (await upstream.json()) as typeof body;
+      if (body?.data) delete body.data.debugDir;
     }
 
     // Per-user ACL on debug content. Each run snapshot carries the userId whose

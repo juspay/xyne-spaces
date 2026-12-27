@@ -74,6 +74,7 @@ import { agentRunDetail, agentRunHealth, closeLostRuns } from "../lib/agent-run-
 import { guard, type Check } from "../acl/guard.js";
 import { currentPrincipal, isPersonInOrg, isSelf, principalOf } from "../acl/principal.js";
 import { edit, see } from "../acl/policies/agent.js";
+import { canRead as canReadSkill } from "../acl/policies/skill.js";
 import { agentView } from "../acl/policies/agent-run.js";
 import { agentAdmin, member } from "../acl/policies/org.js";
 import { workspace } from "../acl/policies/spaces-target.js";
@@ -104,6 +105,18 @@ function logAgentScopedMiss(req: Request, routeName: string, slug: string | unde
   log.warn(`[${routeName}] agent org-scoped miss slug=${slug ?? "none"} orgId=${orgId ?? getOrgId(req) ?? "none"} userId=${getRequesterId(req) ?? "none"}`);
 }
 
+type AttachedSkill = Parameters<typeof canReadSkill>[1] & { content: string; files?: unknown };
+
+/** Agent viewers can list attached skills. Each skill controls access to its contents. */
+function skillsForViewer(req: Request, skills: { skill: AttachedSkill }[]) {
+  const p = principalOf(req)!;
+  return Promise.all(skills.map(async (row) => {
+    if (await canReadSkill(p, row.skill)) return row;
+    const { content: _content, files: _files, ...summary } = row.skill;
+    return { ...row, skill: summary };
+  }));
+}
+
 /**
  * Strip secret-bearing columns before an agent row is sent to a client.
  * `signingSecret` (webhook HMAC secret — lets an attacker forge
@@ -126,8 +139,8 @@ function sanitizeAgent<T extends Record<string, unknown>>(agent: T): T {
  * An agent row as the person asking gets it. Someone who can't edit it sees that a list of who may
  * run it is set, with only their own ids on it; every other setting is shown read-only in the clients.
  */
-async function agentForViewer<T extends Record<string, unknown>>(req: Request, agent: T) {
-  const row = sanitizeAgent(agent);
+async function agentForViewer<T extends Record<string, unknown> & { skills: { skill: AttachedSkill }[] }>(req: Request, agent: T) {
+  const row = { ...sanitizeAgent(agent), skills: await skillsForViewer(req, agent.skills) };
   const config = agent["config"] as Record<string, unknown> | null | undefined;
   const privacy = parseAgentPrivacy(config);
   if (privacy.mode === "everyone") return row;
@@ -1436,7 +1449,8 @@ router.post(
       // decision 2026-07-14): delegation exercises the callee's provider
       // credentials/quota, so the callee owner is always consulted, even for
       // grants created by org admins.
-      const autoApprove = !!caller.ownerUserId && caller.ownerUserId === callee.ownerUserId;
+      const requester = principalOf(req);
+      const autoApprove = isSelf(requester, caller.ownerUserId) && isSelf(requester, callee.ownerUserId);
       if (!autoApprove && reason.length < 3) {
         res.status(400).json({ success: false, error: "requestReason is required when delegating to an agent owned by someone else" });
         return;
@@ -3131,7 +3145,7 @@ router.get("/:slug/skills", guard({ who: ["user"], params: { slug: see } }), asy
       return;
     }
     const skills = await agentRepository.listSkills(agent.id);
-    res.json({ success: true, data: skills });
+    res.json({ success: true, data: await skillsForViewer(req, skills) });
   } catch (err) {
     log.error("[agents] list skills error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });

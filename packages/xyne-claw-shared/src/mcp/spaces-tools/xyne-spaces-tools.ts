@@ -5053,7 +5053,7 @@ function normalizeEmailList(value: unknown): string[] {
 // only ships attachments from the @mention message itself; without these
 // tools, the agent has no way to reach files posted earlier in the
 // thread. Both tools read attachment details through /api/attachments/claw
-// (MessageAttachmentsACL, workspaceId scoped).
+// which checks the caller’s access to each attachment in the workspace.
 
 interface SignedAttachmentUrlResponse {
   url: string;
@@ -5232,7 +5232,7 @@ const spacesThreadAttachments: ToolDef = {
       );
 
       if (rows.length === 0) {
-        return ok(`No attachments in conversation ${conversationId}.`);
+        return ok(`No attachments you can open in conversation ${conversationId}.`);
       }
 
       const citations: Citation[] = [];
@@ -5362,7 +5362,7 @@ const spacesFetchAttachment: ToolDef = {
 
       // Look up metadata so we can name the file correctly downstream.
       const m = await getClawAttachment(attachmentId);
-      if (!m) return err(`Attachment ${attachmentId} not found or deleted`);
+      if (!m) return err(`Attachment ${attachmentId} not found, or you can't open it`);
       const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
       // Resolve the bytes. PRIMARY: ask Spaces for a short-lived signed GCS URL
@@ -5434,7 +5434,7 @@ const spacesFetchAttachment: ToolDef = {
 
       // Metadata via /api/attachments/claw (dual-auth — accepts the app token).
       const m = await getClawAttachment(attachmentId);
-      if (!m) return err(`Attachment ${attachmentId} not found or deleted`);
+      if (!m) return err(`Attachment ${attachmentId} not found, or you can't open it`);
       const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
       let dl: { buffer: Buffer; contentType: string };

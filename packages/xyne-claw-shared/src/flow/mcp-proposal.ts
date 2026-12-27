@@ -40,6 +40,7 @@ export interface McpProposalResult {
 }
 
 import { findSecretKinds } from '../tools/sandbox/redact.js';
+import { secretKindsInProse } from '../tools/web-egress-guard.js';
 
 /** Keys that carry a secret in every MCP config shape we have seen. */
 const CREDENTIAL_KEYS = new Set([
@@ -130,7 +131,7 @@ export function validateMcpProposal(raw: unknown): McpProposalResult {
           `name the field in headerNames and the user will fill it in.`,
       };
     }
-    if (typeof value === 'string' && (looksLikeSecretValue(value) || findSecretKinds(value).length > 0)) {
+    if (typeof value === 'string' && (looksLikeSecretValue(value) || secretKindsInProse(value).length > 0)) {
       return {
         ok: false,
         error: `Rejected: the value of "${key}" looks like a secret. Ask the user to supply it instead.`,

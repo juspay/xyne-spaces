@@ -29,6 +29,7 @@ describe("visibleText", () => {
     expect(visibleText(plain)).toBe(plain);
     for (const c of "\u200d\u3164\u115f\uffa0\u2800\u034f\ufe0f") expect(visibleText(`a${c}b`)).toBe(`a\\u{${c.codePointAt(0)!.toString(16)}}b`);
     expect(visibleText("a\ufe0f\u200db")).toBe("a\\u{fe0f}\\u{200d}b");
+    expect(visibleText("१\u200d")).toBe("१\\u{200d}");
     expect(visibleText("a\u202eb\u{e0041}\u{e0100}\u200b")).toBe("a\\u{202e}b\\u{e0041}\\u{e0100}\\u{200b}");
   });
 });

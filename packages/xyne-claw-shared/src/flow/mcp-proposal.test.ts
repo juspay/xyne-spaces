@@ -75,8 +75,9 @@ describe("validateMcpProposal — never carries credentials", () => {
   });
 
   it("does not mistake ordinary prose for a secret", () => {
-    const r = validateMcpProposal({ ...good, description: "Acme's ticketing and search tools" });
-    expect(r.ok).toBe(true);
+    for (const description of ["Acme's ticketing and search tools", "Sign in with your username and password to connect", "Uses Bearer authentication", "Password manager tools"]) {
+      expect(validateMcpProposal({ ...good, description }).ok).toBe(true);
+    }
   });
 });
 

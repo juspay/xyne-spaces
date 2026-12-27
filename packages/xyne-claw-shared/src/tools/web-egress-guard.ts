@@ -54,6 +54,13 @@ const SEARCH_SECRETS: Array<[string, RegExp]> = [
   ["ENV_SECRET", /\b\w{0,64}(?:token|secret|passw(?:or)?d|api[_-]?key|private[_-]?key|access[_-]?key|credentials?)\s*[:=]\s*["']?(?=[^\s"']{0,999}\d)[^\s"']{6,}/i],
   ["AUTH_HEADER", /\b(?:bearer|basic)\s+(?=[\w.~+/=-]*\d)[\w.~+/=-]{12,}/i],
 ];
+/** The kinds of secret in a text people write, where "password" or "Bearer authentication" alone is none. */
+export function secretKindsInProse(text: string): string[] {
+  return [
+    ...findSecretKinds(text).filter((kind) => !SKIPPED_SECRET_KINDS.has(kind) || kind === "URL_CREDENTIALS"),
+    ...SEARCH_SECRETS.filter(([, re]) => re.test(text)).map(([kind]) => kind),
+  ];
+}
 const NESTED_URL_CREDENTIALS = /:\/\/[^/:@\s?#]+:[^/@\s?#]+@/;
 const SENSITIVE_PARAM = /(?:token|secret|password|passwd|pwd|api[_-]?key|private[_-]?key|access[_-]?key|credentials?|jwt|session[_-]?id)$/i;
 const PAGINATION_PARAM = /(?:page|next|continuation|sync|cursor)[_-]?token$/i;

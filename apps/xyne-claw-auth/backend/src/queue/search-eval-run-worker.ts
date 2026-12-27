@@ -182,7 +182,7 @@ async function runJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRunProg
       });
       outcomes.push({ hit: hitRank !== null, rank: hitRank });
     } catch (err) {
-      // Vespa's error body can quote the query, so only its status is logged.
+      // The log keeps Vespa's status.
       log.error(`[search-eval-run] query ${row.id} failed:`, err instanceof Error ? err.message.replace(/^(Vespa search \d+):[\s\S]*/, "$1") : "unknown error");
       await searchEvalRepository.upsertResult({ runId, queryId: row.id, hit: false, rank: null, topResults: [] });
       outcomes.push({ hit: false, rank: null });

@@ -244,7 +244,7 @@ import {
   resolveTaskCommandMode,
 } from "../task-commands.js";
 import { createLogger } from "../logger.js";
-import { UI_TESTER_SANDBOX_TOOL_NAMES, buildUiTesterTools } from "../ui-tester/tools.js";
+import { buildUiTesterTools, uiTesterSandboxToolsOf } from "../ui-tester/tools.js";
 import { buildXorDecideTool } from "../xor-decide-tool.js";
 import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, readRepliedMessage, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
 import { clawAuthHeaders, currentRunSessionToken, decodeSessionTokenPayload, withRunSessionToken } from "../run-credentials.js";
@@ -980,6 +980,8 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
       if (activeRun.gracefulInterruptSummaryTimer) clearTimeout(activeRun.gracefulInterruptSummaryTimer);
       activeRuns.delete(sessionId);
       releaseRunScopeToken(sessionId);
+      // Another runner holds the session now and reports its result: this copy says nothing about it.
+      const superseded = isFencedSession(sessionId);
       void withdrawRunOwner(sessionId, runOwnerToken);
       // Backstop: processTask has several silent-return paths (most notably
       // SessionLockedError — another pod owns this run and suppresses the
@@ -989,7 +991,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
       // frame on THIS connection — without it, the stream hangs and the
       // consumer raises "ended without a done frame". So if the emitter
       // hasn't written done by the time we get here, write one now.
-      if (!emitter.wroteDone()) {
+      if (!superseded && !emitter.wroteDone()) {
         const reason = processTaskError instanceof Error
           ? processTaskError.message
           : processTaskError !== undefined
@@ -1007,7 +1009,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
         emitter.forceDone(sessionId, "failed", reason);
       }
       const terminal = emitter.terminalPayload();
-      if (terminal && emitter.deliveryFailed() && typeof callbackUrl === "string" && callbackUrl.trim()) {
+      if (!superseded && terminal && emitter.deliveryFailed() && typeof callbackUrl === "string" && callbackUrl.trim()) {
         clog.warn(`[run/sse] terminal frame was not delivered over SSE; posting fallback callback (sessionId=${sessionId})`);
         await sendCallback(callbackUrl, sessionToken.trim(), terminal.payload).catch((err) =>
           clog.error(`[run/sse] fallback callback failed (session=${sessionId}): ${err instanceof Error ? err.message : String(err)}`),
@@ -2322,18 +2324,16 @@ async function processBoundTask(
      *  loadable on demand and must never be always-active. */
     const paletteAdmittedNames = new Set<string>();
 
-    const uiTesterSandboxTools = customToolDefs.filter(
-      (t) => (t as { source?: string }).source === "custom:sandbox" && UI_TESTER_SANDBOX_TOOL_NAMES.has(t.name),
-    );
+    const uiTesterSandboxTools = uiTesterSandboxToolsOf(customToolDefs);
     const uiTesterTools =
       !fastModeEnabled &&
       ((toolsConfigEarly?.subagents ?? []).includes("ui-tester") ||
         (experiment ? (resolveLoop(experiment).subagents ?? []).includes("ui-tester") : false)) &&
-      uiTesterSandboxTools.some((t) => t.name === "sandbox-run")
+      uiTesterSandboxTools.length > 0
         ? buildUiTesterTools(meta, { deliver: uiTesterSandboxTools.find((t) => t.name === "sandbox-deliver-files") })
         : [];
     const clonedUiTesterTools: Record<string, ToolDefinition[]> =
-      !fastModeEnabled && uiTesterSandboxTools.some((t) => t.name === "sandbox-run")
+      !fastModeEnabled && uiTesterSandboxTools.length > 0
         ? Object.fromEntries(
             (customSubagents ?? [])
               .filter((c) => (c.tools.custom ?? []).includes("ui-test-variations"))

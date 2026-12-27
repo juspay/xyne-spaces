@@ -852,22 +852,6 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
     }
   }, [addCallableAgentSlug, persistToolsConfig, showSnackbar]);
 
-  const handleCreateDelegationGrantForConfig = useCallback(async (calleeSlug: string) => {
-    if (!agent) return;
-    try {
-      const grant = await createDelegationGrant(agent.slug, { calleeSlug, identityMode: "user" });
-      upsertGrantState(grant);
-      await persistToolsConfig(addCallableAgentSlug(calleeSlug));
-      showSnackbar({ variant: "success", title: "Delegation grant fixed" });
-    } catch (err) {
-      showSnackbar({
-        variant: "error",
-        title: "Failed to fix delegation grant",
-        description: err instanceof Error ? err.message : undefined,
-      });
-    }
-  }, [agent, addCallableAgentSlug, persistToolsConfig, upsertGrantState, showSnackbar]);
-
   const handleRemoveDelegationConfigEntry = useCallback(async (calleeSlug: string) => {
     try {
       await persistToolsConfig(removeCallableAgentSlug(calleeSlug));
@@ -1078,7 +1062,6 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
             onAddDelegationGrant={handleAddDelegationGrant}
             onDeleteDelegationGrant={handleDeleteDelegationGrant}
             onAddDelegationConfigEntry={handleAddDelegationConfigEntry}
-            onCreateDelegationGrantForConfig={handleCreateDelegationGrantForConfig}
             onRemoveDelegationConfigEntry={handleRemoveDelegationConfigEntry}
             draftSkillIds={draftSkillIds}
             onToggleSkill={toggleSkill}

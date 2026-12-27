@@ -13,7 +13,7 @@ export const JOB_CARD_ID = "job";
 const EMOJI = "\\p{Extended_Pictographic}(?:\\ufe0f|[\\u{1f3fb}-\\u{1f3ff}])?";
 /** Joiners where writing uses them (inside an emoji, a keycap, Indic text), or else a character that doesn't show. */
 const UNSEEN = new RegExp(
-  `(${EMOJI}(?:\\u200d${EMOJI})*|[#*0-9]\\ufe0f\\u20e3|[\\u0900-\\u0dff]\\u200d)|[^\\P{C}\\n\\t]|[\\u034f\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u2800\\u3164\\ufe00-\\ufe0f\\uffa0\\u{e0100}-\\u{e01ef}]`,
+  `(${EMOJI}(?:\\u200d${EMOJI})*|[#*0-9]\\ufe0f\\u20e3|[\\u094d\\u09cd\\u0a4d\\u0acd\\u0b4d\\u0bcd\\u0c4d\\u0ccd\\u0d4d\\u0dca]\\u200d)|[^\\P{C}\\n\\t]|[\\u034f\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u2800\\u3164\\ufe00-\\ufe0f\\uffa0\\u{e0100}-\\u{e01ef}]`,
   "gu",
 );
 
