@@ -3414,7 +3414,7 @@ function passkeyInWords(err: unknown): never {
 }
 
 /** Asks whether this browser is still approved (it can be revoked elsewhere) before signing. */
-async function stillApproved(userId = ""): Promise<void> {
+export async function stillApproved(userId = ""): Promise<void> {
   await devices.ensure(currentPasskeyAccount(userId), { recheck: true }).catch(passkeyInWords);
 }
 

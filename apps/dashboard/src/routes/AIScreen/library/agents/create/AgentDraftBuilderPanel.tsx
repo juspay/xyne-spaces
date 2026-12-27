@@ -174,6 +174,12 @@ export function AgentDraftBuilderPanel({
   /** Each card's prompt as the form had it: what it held when the card came, then the card's own once loaded. */
   const cardPromptsRef = useRef<Map<string, string>>(new Map());
   const latestCardRef = useRef('');
+  /** The last proposal to be put in the form: each waits for the one before, so the newest stays. */
+  const lastProposalRef = useRef<Promise<void>>(Promise.resolve());
+  /** Cards whose fields aren't in the form yet. */
+  const openingCardsRef = useRef<Set<string>>(new Set());
+  /** The form's description when a card came whose own couldn't be opened here. */
+  const shutDescriptionsRef = useRef<Map<string, string>>(new Map());
 
   const hiddenContext = useCallback(
     () =>
@@ -207,20 +213,29 @@ export function AgentDraftBuilderPanel({
     [onApplyPatch],
   );
 
-  // A proposal's free text is opened here first; the form never takes a sealed one.
+  // A proposal's free text is opened here first; the form never takes a sealed one. Resolves to
+  // the names of the fields that stayed shut.
   const applySealedProposal = useCallback(
-    async (
+    (
       origin: CardOrigin,
       params: Record<string, unknown>,
       context: DraftPatchContext = {},
-    ): Promise<void> => {
-      if (!hasSealedText(params)) return applyProposal(params, context);
-      const opened = await openCardTexts(origin, params).catch(() => params);
-      const open = Object.entries(opened).filter(([, value]) => !hasSealedText(value));
-      if (open.length < Object.keys(opened).length) {
-        toast.warning("Couldn't open part of that proposal here, so the form doesn't show it.");
-      }
-      applyProposal(Object.fromEntries(open), context);
+    ): Promise<string[]> => {
+      const opening = openCardTexts(origin, params).catch(() => params);
+      const applied = lastProposalRef.current.then(async () => {
+        const fields = Object.entries(await opening);
+        const shut = fields.filter(([, value]) => hasSealedText(value)).map(([name]) => name);
+        if (shut.length > 0) {
+          toast.warning("Couldn't open part of that proposal here, so the form doesn't show it.");
+        }
+        applyProposal(Object.fromEntries(fields.filter(([name]) => !shut.includes(name))), context);
+        return shut;
+      });
+      lastProposalRef.current = applied.then(
+        () => undefined,
+        () => undefined,
+      );
+      return applied;
     },
     [applyProposal],
   );
@@ -281,7 +296,15 @@ export function AgentDraftBuilderPanel({
 
         const cardParams = agentCardParams(flow);
         if (cardParams) {
-          void applySealedProposal(cardOrigin(flow), cardParams);
+          const { screenId } = flow;
+          openingCardsRef.current.add(screenId);
+          void applySealedProposal(cardOrigin(flow), cardParams)
+            .then(shut => {
+              if (shut.includes('description')) {
+                shutDescriptionsRef.current.set(screenId, draftRef.current.description.trim());
+              }
+            })
+            .finally(() => openingCardsRef.current.delete(screenId));
           void applyCardPrompt(flow);
           return;
         }
@@ -300,14 +323,20 @@ export function AgentDraftBuilderPanel({
       },
       valuesForSubmit: (flow: FlowDefinition, actionId: string): Record<string, unknown> | null => {
         if (actionId !== AGENT_CARD_APPROVE || agentCardParams(flow) === null) return null;
+        // Its fields aren't in the form yet: it is created as the card shows it.
+        if (openingCardsRef.current.has(flow.screenId)) return null;
         const draft = draftRef.current;
+        const description = draft.description.trim();
         const systemPrompt = draft.systemPrompt.trim();
         const cardPrompt = cardPromptsRef.current.get(agentCardRequest(flow).requestId);
         return {
           [AGENT_EDITS_KEY]: {
             name: draft.name.trim(),
             slug: effectiveSlug(draft),
-            description: draft.description.trim(),
+            // One the form couldn't take, and nobody typed since: the card's own is sent (withOpenedDescription).
+            ...(shutDescriptionsRef.current.get(flow.screenId) === description
+              ? {}
+              : { description }),
             // Only one changed in the form: the draft's own is used as it is.
             ...(systemPrompt !== cardPrompt ? { systemPrompt } : {}),
             toolSelection: {

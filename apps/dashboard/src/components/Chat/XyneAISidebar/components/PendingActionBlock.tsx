@@ -66,7 +66,13 @@ function PendingActionItem({
   >(action.resolution ?? 'idle');
   const busy = state === 'running' || state === 'continuing';
   const [error, setError] = useState<string | null>(null);
-  const { shown: params } = useOpenedCard(origin, action.params);
+  const { shown: params, allShown, show } = useOpenedCard(origin, action.params);
+
+  /** Approving waits until every text is on the card: a click before that only shows them. */
+  const showFirst = async (): Promise<void> => {
+    setError(await show());
+    setState('idle');
+  };
 
   useEffect(() => {
     const syncResolution = (): void => {
@@ -82,6 +88,7 @@ function PendingActionItem({
     setState('running');
     setError(null);
     try {
+      if (!allShown) return await showFirst();
       await onApprove(action, index);
       setState('approved');
     } catch (err) {
@@ -95,6 +102,7 @@ function PendingActionItem({
     setState('continuing');
     setError(null);
     try {
+      if (!allShown) return await showFirst();
       await onApproveAndContinue(action, index);
       setState('approved');
     } catch (err) {

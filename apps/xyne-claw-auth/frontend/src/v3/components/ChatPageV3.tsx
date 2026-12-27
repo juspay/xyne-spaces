@@ -1410,7 +1410,7 @@ function PendingActionItem({
   const [state, setState] = useState<"idle" | "running" | "running-continue" | "approved" | "declined" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
 
-  const params = useShownParams(action.params, openParams);
+  const { params, allShown, show } = useShownParams(action.params, openParams);
   const argsPreview = useMemo(() => {
     try {
       const s = JSON.stringify(params, null, 2);
@@ -1424,6 +1424,7 @@ function PendingActionItem({
     setState("running");
     setError(null);
     try {
+      if (!allShown) return void (await show().then(() => setState("idle")));
       await onApprove(action);
       setState("approved");
     } catch (err) {
@@ -1436,6 +1437,7 @@ function PendingActionItem({
     setState("running-continue");
     setError(null);
     try {
+      if (!allShown) return void (await show().then(() => setState("idle")));
       await onApproveAndContinue(action);
       setState("approved");
     } catch (err) {

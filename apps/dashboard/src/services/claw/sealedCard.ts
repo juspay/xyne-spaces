@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { FlowDefinition } from '@xyne/shared';
 import {
   hasSealedText,
@@ -7,6 +7,7 @@ import {
 } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import { visibleText } from '../../../../../packages/xyne-claw-shared/src/flow/job-approval';
 import { AGENT_CARD_APPROVE, AGENT_EDITS_KEY } from './agentDraftPrompt';
+import { approveClawDevice, ClawDeviceSigningError, signedInPasskeyUser } from './clawDevice';
 import { openClawRunText } from './clawRequest';
 
 /** Where a card's sealed texts (`sealed:r_…`) were written: the agent's slug and the conversation. */
@@ -27,32 +28,53 @@ export const openCardTexts = <T>(
     ? openSealedTexts(value, markers => openClawRunText(agent, conversation, markers, true), show)
     : Promise.resolve(value);
 
+export interface OpenedCard<T> {
+  shown: T;
+  /** Turns true once, when the texts are open or can't be. */
+  ready: boolean;
+  /** Every text is on the card, so it can be approved. */
+  allShown: boolean;
+  /** From a click: approves this browser when it has to and opens the texts. Null, or why they stay shut. */
+  show: () => Promise<string | null>;
+}
+
 /**
  * `value` as a card shows it, its sealed texts opened here. What a click submits and signs stays the
- * sealed value. `ready` turns true once, when they are open or can't be.
+ * sealed value.
  */
-export function useOpenedCard<T>(origin: CardOrigin, value: T): { shown: T; ready: boolean } {
+export function useOpenedCard<T>(origin: CardOrigin, value: T): OpenedCard<T> {
   const { agent, conversation } = origin;
   const sealed = hasSealedText(value);
   const key = sealed ? JSON.stringify([agent, conversation, value]) : '';
-  const [opened, setOpened] = useState<{ key: string; json: string } | null>(null);
+  const [opened, setOpened] = useState<{ key: string; json: string; all: boolean } | null>(null);
+  const open = useCallback(async (): Promise<{ key: string; json: string; all: boolean }> => {
+    const from = (JSON.parse(key) as [unknown, unknown, T])[2];
+    const texts = await openCardTexts({ agent, conversation }, from, visibleText).catch(() => from);
+    return { key, json: JSON.stringify(withoutSealedTexts(texts)), all: !hasSealedText(texts) };
+  }, [key, agent, conversation]);
   useEffect(() => {
     if (!key) return;
     let current = true;
-    const from = (JSON.parse(key) as [unknown, unknown, T])[2];
-    void openCardTexts({ agent, conversation }, from, visibleText)
-      .catch(() => from)
-      .then(texts => {
-        if (current) setOpened({ key, json: JSON.stringify(withoutSealedTexts(texts)) });
-      });
+    void open().then(now => {
+      // A click may have opened them meanwhile.
+      if (current) setOpened(before => (before?.key === key && before.all ? before : now));
+    });
     return (): void => {
       current = false;
     };
-  }, [key, agent, conversation]);
-  const json = opened && opened.key === key ? opened.json : null;
-  if (!sealed) return { shown: value, ready: true };
-  if (json === null) return { shown: withoutSealedTexts(value, LOADING), ready: false };
-  return { shown: JSON.parse(json) as T, ready: true };
+  }, [key, open]);
+  const show = useCallback(async (): Promise<string | null> => {
+    const refused = await approveClawDevice(signedInPasskeyUser());
+    if (refused) return new ClawDeviceSigningError(refused).message;
+    const now = await open();
+    setOpened(now);
+    return now.all ? null : "Couldn't open this card's text. Try again.";
+  }, [open]);
+  if (!sealed) return { shown: value, ready: true, allShown: true, show };
+  if (opened?.key !== key) {
+    return { shown: withoutSealedTexts(value, LOADING), ready: false, allShown: false, show };
+  }
+  return { shown: JSON.parse(opened.json) as T, ready: true, allShown: opened.all, show };
 }
 
 const slugOrId = (value: unknown): string | undefined =>

@@ -24,7 +24,11 @@ import {
   signedCardRun,
   signedWriteAction,
 } from '@/services/flowActionService';
-import { AGENT_EDITS_KEY, withSealedDraftPrompt } from '@/services/claw/agentDraftPrompt';
+import {
+  AGENT_CARD_APPROVE,
+  AGENT_EDITS_KEY,
+  withSealedDraftPrompt,
+} from '@/services/claw/agentDraftPrompt';
 import { cardOrigin, useOpenedCard, withOpenedDescription } from '@/services/claw/sealedCard';
 import {
   approveClawDevice,
@@ -233,6 +237,17 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
     [],
   );
 
+  // Drawn from an opened copy; executeAction submits validatedFlow, whose texts stay sealed.
+  const {
+    shown: shownComponents,
+    ready: textsReady,
+    allShown,
+    show: showTexts,
+  } = useOpenedCard(
+    validatedFlow ? cardOrigin(validatedFlow) : {},
+    validatedFlow?.components ?? [],
+  );
+
   const executeAction = useCallback(
     async (action: FlowAction): Promise<boolean> => {
       if (!validatedFlow) {
@@ -314,6 +329,18 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
         context: [Object.keys(stateRef.current.values)],
       });
       try {
+        // Approving waits until every text of the card is on it: this click only shows them.
+        const approves =
+          action.type === 'submit' &&
+          (action.actionId === AGENT_CARD_APPROVE ||
+            signedWriteAction(validatedFlow, action.actionId, conversationId) !== null);
+        if (approves && !allShown) {
+          const failed = await showTexts();
+          if (failed) toast.error(failed);
+          else toast.info('The full text is shown now. Read it, then click again.');
+          return false;
+        }
+
         const draftValues =
           action.type === 'submit' && draftClaimsFlow
             ? draftScope?.valuesForSubmit?.(validatedFlow, action.actionId)
@@ -459,6 +486,8 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
       draftScope,
       draftClaimsFlow,
       showFlowActionError,
+      allShown,
+      showTexts,
     ],
   );
   executeActionRef.current = executeAction;
@@ -509,12 +538,6 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
       </Component>
     );
   };
-
-  // Drawn from an opened copy; executeAction submits validatedFlow, whose texts stay sealed.
-  const { shown: shownComponents, ready: textsReady } = useOpenedCard(
-    validatedFlow ? cardOrigin(validatedFlow) : {},
-    validatedFlow?.components ?? [],
-  );
 
   const contextValue: FlowContextValue = useMemo(
     () => ({
@@ -595,7 +618,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
     ? shownComponents.filter(component => component.id !== JOB_CARD_ID)
     : shownComponents;
   // A card that keeps its first texts as form values starts again once they are open.
-  const textsKey = textsReady ? 'ready' : 'loading';
+  const textsKey = allShown ? 'shown' : textsReady ? 'ready' : 'loading';
   const last = components.length > 0 ? components[components.length - 1] : undefined;
   // A trailing `row` is only an action bar if it actually holds buttons. A row of
   // two text columns at the end of a screen is content, and pulling it into the
