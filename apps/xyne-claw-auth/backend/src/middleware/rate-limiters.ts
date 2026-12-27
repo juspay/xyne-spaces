@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion, type CallerService } from "../lib/service-assertion.js";
 import { CLAW_SESSION_HEADER, clawSessionToken } from "../lib/spaces-session.js";
 import { EVENT_HEADER, isSpacesEvent } from "../lib/spaces-delegation.js";
+import { principalOf } from "../acl/principal.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("rate-limiters");
@@ -133,6 +134,31 @@ export function createRequesterLimiter(options: {
 
 export const apiLimiter: RateLimitRequestHandler = createRequesterLimiter({ windowMs: 60 * 1000, max: 600 });
 
+/** Spaces' calls apiLimiter skips (isUnlimitedSpacesCall): one high limit for all of them. */
+export const spacesCallLimiter: RateLimitRequestHandler = rateLimit({
+  windowMs: 60 * 1000,
+  max: 6000,
+  keyGenerator: () => "xyne-spaces",
+  message: { success: false, error: "Too many calls from Spaces. Try again in a minute." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+/** One person's agent searches. */
+export const agentSearchLimiter: RateLimitRequestHandler = createRequesterLimiter({ windowMs: 60 * 1000, max: 30 });
+
+/** One run's calls to a route of the runtime's; mounted after requireAgentRun, which sets the run's principal. */
+export const runCallLimiter: RateLimitRequestHandler = rateLimit({
+  windowMs: 60 * 1000,
+  max: 300,
+  keyGenerator: (req) => {
+    const p = principalOf(req);
+    return p?.kind === "run" ? `run:${p.sessionId}` : clientIpKey(req);
+  },
+  message: { success: false, error: "This run made too many calls. Try again in a minute." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 
 export const publicShareLimiter: RateLimitRequestHandler = createRequesterLimiter({
   windowMs: 60 * 1000,

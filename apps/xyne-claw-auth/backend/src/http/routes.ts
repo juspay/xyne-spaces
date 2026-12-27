@@ -93,7 +93,7 @@ import { searchEvalsRouter } from "../routes/search-evals/index.js";
 import { slackRouter } from "../surfaces/slack/routes/index.js";
 import { requireAgentRun, requireAuth, requireSpacesUser, requireUserAuth } from "../middleware/require-auth.js";
 import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
-import { apiLimiter, oauthLimiter, sampleClientIp, isSignedWebhookCall, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
+import { apiLimiter, oauthLimiter, sampleClientIp, isSignedWebhookCall, isUnlimitedSpacesCall, spacesCallLimiter } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
 import { guard } from "../acl/guard.js";
 import { keepRequestBotNote } from "../lib/bot-notes.js";
@@ -124,7 +124,7 @@ function mountRequestContext(app: Express): void {
   app.use(BASE, keepRequestBotNote);
 }
 
-/** The API rate limit, except for signed webhook calls and Spaces' unlimited calls. An unsigned webhook call is refused here. */
+/** The API rate limit, except for signed webhook calls; Spaces' unlimited calls have a high one of their own. An unsigned webhook call is refused here. */
 async function limitApi(req: Request, res: Response, next: NextFunction): Promise<void> {
   const webhook = req.path === "/webhook" || req.path.startsWith("/webhook/");
   if (webhook && (await isSignedWebhookCall(req))) {
@@ -133,7 +133,7 @@ async function limitApi(req: Request, res: Response, next: NextFunction): Promis
   }
   sampleClientIp(req);
   if (isUnlimitedSpacesCall(req)) {
-    next();
+    spacesCallLimiter(req, res, next);
     return;
   }
   apiLimiter(req, res, () => {

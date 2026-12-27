@@ -37,6 +37,7 @@ function call(method: string, path: string, p: Principal, req: { params?: object
     let status = 200;
     const res = {
       status: (c: number) => ((status = c), res),
+      setHeader: () => res,
       json: (body: unknown) => (resolve({ status, body }), res),
     } as unknown as Response;
     const r = { method: method.toUpperCase(), headers: {}, query: {}, params: {}, body: {}, ...req } as unknown as Request;

@@ -14,6 +14,7 @@ import { asyncHandler, ok, badRequest, notFound } from "../lib/http.js";
 import { redisService } from "../redis.js";
 import { requireRuntime } from "../lib/service-assertion.js";
 import { requireAgentRun } from "../middleware/require-auth.js";
+import { runCallLimiter } from "../middleware/rate-limiters.js";
 import { guard } from "../acl/guard.js";
 import { ownQuestion, self } from "../acl/policies/runtime.js";
 import { principalOf, type PersonPrincipal, type Principal } from "../acl/principal.js";
@@ -26,7 +27,7 @@ const log = createLogger("pending-questions");
 const router = Router();
 
 // POST / — store a pending question
-router.post("/", requireRuntime, requireAgentRun, guard({ who: ["run"], body: { userId: self } }), asyncHandler(async (req: Request, res: Response) => {
+router.post("/", requireRuntime, requireAgentRun, runCallLimiter, guard({ who: ["run"], body: { userId: self } }), asyncHandler(async (req: Request, res: Response) => {
   const { questionId, userId, agentSlug, channelId, conversationId, questions } = req.body as {
     questionId?: string;
     userId?: string;
