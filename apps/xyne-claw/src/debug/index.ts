@@ -49,6 +49,7 @@ export {
   type ReadRun,
   type RunStoreOpts,
 } from "./store.js";
+export { withoutTexts } from "./stored.js";
 export { Recorder, type RecorderOpts } from "./recorder.js";
 export {
   toV1Snapshot,

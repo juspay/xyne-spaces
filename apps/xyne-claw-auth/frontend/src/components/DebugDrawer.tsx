@@ -945,6 +945,7 @@ function DebugTimelineSection({
   const thinkingLevel = thinkingConfig ? asString(thinkingConfig.effectiveLevel) : "";
 
   const runWarnings = stringList(data?.warnings);
+  const headline = asString(data?.providerError) || asString(data?.question) || asString(data?.task) || (data?.schemaVersion ? "The task isn't stored with this trace." : "");
   const headerMeta = [asString(data?.provider), asString(data?.model), thinkingLevel ? `thinking ${thinkingLevel}` : "", toolsUsed.length ? `${toolsUsed.length} tools` : "", `${visibleEvents.length} events`, runWarnings.length ? "partial trace" : ""].filter(Boolean).join(" · ");
   const TurnIcon = data?.subagentName ? Workflow : MessageSquareText;
   const turnIconColor = data?.subagentName ? "text-cyan-600 dark:text-cyan-400" : "text-xyne-fg-tertiary";
@@ -970,9 +971,9 @@ function DebugTimelineSection({
           </div>
         )}
 
-        {Boolean(data?.task || data?.question || data?.providerError) && (
+        {headline && (
           <p className={`text-[12px] leading-relaxed ${data?.providerError ? "text-red-600 dark:text-red-400" : "text-xyne-fg-secondary"}`}>
-            {asString(data?.providerError) || asString(data?.question) || asString(data?.task)}
+            {headline}
           </p>
         )}
 

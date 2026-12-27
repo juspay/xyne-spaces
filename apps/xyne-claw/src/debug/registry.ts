@@ -65,8 +65,6 @@ export const EVENTS = defineEvents({
       mode: plain(),
       systemPromptOverride: plain(),
       captureLevel: plain(),
-      task: ref(4_000),
-      context: ref(4_000),
     },
   },
   session_tools: {

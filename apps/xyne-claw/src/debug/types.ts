@@ -191,8 +191,6 @@ export interface RunHeader {
   sessionId?: string;
   agentSlug?: string;
   userId?: string;
-  userName?: string;
-  userEmail?: string;
   provider?: string;
   model?: string;
   thinking?: DebugThinkingConfiguration;
@@ -202,8 +200,6 @@ export interface RunHeader {
   /** Equals `startedAt` while the run is in flight. */
   finishedAt: string;
   status: RunStatus;
-  task: string;
-  context?: string;
   systemPromptOverride?: boolean;
   mode?: string;
   /** Set on subagent / delegated child runs. */
@@ -217,8 +213,6 @@ export interface RunHeader {
   childKind?: "subagent" | "agent";
   parentToolCallId?: string;
   subagentName?: string;
-  /** Child-run question, for subagent traces. */
-  question?: string;
   counts: RunCounts;
   tokenUsage: TokenUsage;
   latency: LatencyMetrics;
@@ -267,8 +261,6 @@ export interface DebugSessionSnapshot {
   sessionId?: string;
   agentSlug?: string;
   userId?: string;
-  userName?: string;
-  userEmail?: string;
   provider?: string;
   /** The model resolved for this particular run (not merely the agent default). */
   model?: string;
@@ -278,8 +270,6 @@ export interface DebugSessionSnapshot {
   speed?: DebugSpeedConfiguration;
   startedAt: string;
   finishedAt: string;
-  task: string;
-  context?: string;
   systemPromptOverride?: boolean;
   /** Run ended without a clean completion (stop, error, or a crashed pod). */
   cancelled?: boolean;
