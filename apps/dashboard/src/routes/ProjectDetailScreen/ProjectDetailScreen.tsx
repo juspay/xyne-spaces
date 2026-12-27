@@ -23,7 +23,6 @@ import { Boxes } from 'lucide-react';
 import { BoardsTable, type BoardWithStages } from '../../components/Board';
 import { AuditLogSection } from '../../components/UserGroup/AssignmentConfigScreen/AuditLogSection';
 import { Dialog } from '../../components/ui/Dialog';
-import * as Tabs from '@radix-ui/react-tabs';
 
 import BoardEditScreen from '../../components/Board/BoardEditScreen/BoardEditScreen';
 import BoardStageConfigScreen from '../../components/Board/BoardStageConfigScreen/BoardStageConfigScreen';
@@ -52,7 +51,7 @@ import {
   repoHostPath,
   repoWebUrl,
 } from '../../components/Release/repoVisual';
-import { Tabs as UiTabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 // Type for board data passed from BoardEditScreen to BoardStageConfigScreen
 interface BoardData {
@@ -482,10 +481,16 @@ const ProjectDetailScreen = (): ReactElement => {
             </div>
           </div>
 
-          {/* Tabs Navigation */}
-          {/* The rule is an inset shadow so the active tab's bar sits on it */}
-          <div className='rounded-t-lg bg-background px-6 shadow-[inset_0_-1px_0_0_--theme(--color-border)]'>
-            <UiTabs value={activeTab} onValueChange={value => setActiveTab(value as TabValue)}>
+          {/* One Tabs root for the bar and the panels, so each tab is wired to its panel. Panels swap
+              instantly, as they did before. */}
+          <Tabs
+            value={activeTab}
+            onValueChange={value => setActiveTab(value as TabValue)}
+            animatePanels={false}
+          >
+            {/* Tabs Navigation */}
+            {/* The rule is an inset shadow so the active tab's bar sits on it */}
+            <div className='rounded-t-lg bg-background px-6 shadow-[inset_0_-1px_0_0_--theme(--color-border)]'>
               <TabsList variant='line' size='lg' aria-label='Project sections'>
                 <TabTrigger value='boards' icon={LayoutGrid} label='Boards' />
                 {fromReleaseManager ? (
@@ -500,12 +505,10 @@ const ProjectDetailScreen = (): ReactElement => {
                   </>
                 )}
               </TabsList>
-            </UiTabs>
-          </div>
+            </div>
 
-          {/* Tab Content */}
-          <div className='bg-background rounded-b-lg shadow-xs border border-t-0 border-border p-6'>
-            <Tabs.Root value={activeTab} onValueChange={value => setActiveTab(value as TabValue)}>
+            {/* Tab Content */}
+            <div className='bg-background rounded-b-lg shadow-xs border border-t-0 border-border p-6'>
               <div className='mb-6 flex items-center justify-between'>
                 <h2 className='text-2xl font-bold text-foreground'>
                   {activeTab === 'boards'
@@ -565,7 +568,7 @@ const ProjectDetailScreen = (): ReactElement => {
               </div>
 
               {/* Boards Tab Content */}
-              <Tabs.Content value='boards' className='outline-hidden'>
+              <TabsContent value='boards' className='text-[length:inherit] outline-hidden'>
                 <BoardsTable
                   boards={visibleBoards}
                   showTypeColumn={!fromReleaseManager}
@@ -584,11 +587,11 @@ const ProjectDetailScreen = (): ReactElement => {
                       }
                     : {})}
                 />
-              </Tabs.Content>
+              </TabsContent>
 
               {fromReleaseManager ? (
                 <>
-                  <Tabs.Content value='release' className='outline-hidden'>
+                  <TabsContent value='release' className='text-[length:inherit] outline-hidden'>
                     {repositories.length === 0 ? (
                       <div className='rounded-lg border border-dashed border-border bg-muted/40 px-4 py-10 text-center text-sm text-muted-foreground'>
                         No repositories yet. Connect a repository to ship releases from this
@@ -732,29 +735,29 @@ const ProjectDetailScreen = (): ReactElement => {
                         })}
                       </div>
                     )}
-                  </Tabs.Content>
+                  </TabsContent>
 
-                  <Tabs.Content value='releases' className='outline-hidden'>
+                  <TabsContent value='releases' className='text-[length:inherit] outline-hidden'>
                     {projectId ? <ReleasesSection projectId={projectId} /> : null}
-                  </Tabs.Content>
+                  </TabsContent>
                 </>
               ) : (
                 <>
-                  <Tabs.Content value='repos' className='outline-hidden'>
+                  <TabsContent value='repos' className='text-[length:inherit] outline-hidden'>
                     <ProjectRepositoriesSection
                       projectId={projectId}
                       refreshKey={repositoryRefreshKey}
                       onAdd={() => setShowAddRepositoryModal(true)}
                     />
-                  </Tabs.Content>
+                  </TabsContent>
 
-                  <Tabs.Content value='release' className='outline-hidden'>
+                  <TabsContent value='release' className='text-[length:inherit] outline-hidden'>
                     {projectId ? <ReleasesSection projectId={projectId} /> : null}
-                  </Tabs.Content>
+                  </TabsContent>
                 </>
               )}
-            </Tabs.Root>
-          </div>
+            </div>
+          </Tabs>
         </div>
       </div>
 

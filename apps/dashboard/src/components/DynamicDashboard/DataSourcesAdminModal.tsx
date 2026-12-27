@@ -241,6 +241,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
                     value={st.id}
                     disabled={st.disabled}
                     title={st.disabled ? 'Coming soon' : undefined}
+                    className='disabled:pointer-events-auto disabled:cursor-default disabled:hover:bg-transparent aria-disabled:pointer-events-auto aria-disabled:cursor-default aria-disabled:hover:bg-transparent'
                     data-track-category='DATA_SOURCE'
                     data-track-name={`Source_Type_${st.id}_Click`}
                   >
