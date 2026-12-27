@@ -921,6 +921,25 @@ describe("citation tokens", () => {
     });
   });
 
+  it("a subagent's calls are kept apart from its siblings' and its parent's", async () => {
+    const { recordCitations, takeCitations } = await import("../src/citations.js");
+    const cite = (id: string) => ({ kind: "ticket" as const, ticketId: id, label: id });
+    const [tool] = dp.sealToolResults([{ name: "kb", execute: async (..._args: unknown[]): Promise<unknown> => ({ content: [{ type: "text", text: "found" }] }) }]);
+    await dp.withDataPlaneRun("sess-23", "tok", async () => {
+      recordCitations("functions.kb:0", [cite("parent")]);
+      const child = (name: string) => dp.withOwnToolCalls(async () => {
+        recordCitations("functions.kb:0", [cite(name)]);
+        await tool!.execute("functions.kb:0", { name });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return { cited: takeCitations("functions.kb:0"), card: dp.takeToolCard("functions.kb:0") };
+      });
+      const [a, b] = await Promise.all([child("a"), child("b")]);
+      expect([a!.cited, b!.cited]).toMatchObject([[cite("a")], [cite("b")]]);
+      expect([a!.card, b!.card]).toEqual([expect.anything(), expect.anything()]);
+      expect(takeCitations("functions.kb:0")).toMatchObject([cite("parent")]);
+    });
+  });
+
   it("a card-less end is filled in by the time the run's holds settle", async () => {
     const inv = { result: "" };
     await dp.withDataPlaneRun("sess-20", "tok", async () => {

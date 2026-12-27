@@ -204,7 +204,6 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
 
   const existing = await prisma.mcpServer.findUnique({ where: { type: serverType }, include: { custom: true } });
   if (!existing) {
-    await clearConnectorTools(serverType);
     const server = await prisma.mcpServer
       .create({
         data: { ...registry, type: serverType, custom: { create: { ...sent, ...review, org: { connect: { id: orgId } }, ownerUserId: requesterId } } },
@@ -215,6 +214,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
         if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") throw conflict(`A connector "${serverType}" already exists`);
         throw err;
       });
+    await clearConnectorTools(serverType);
     await writeAuditLog({
       actorUserId: requesterId,
       eventType: "MCP_CONNECTOR_CREATED",

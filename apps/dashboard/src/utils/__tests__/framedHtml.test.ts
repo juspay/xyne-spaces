@@ -5,6 +5,8 @@ describe('framedHtml', () => {
   it("keeps a page's own base, and gives one to a page without", () => {
     const saved = '<head><base target="_blank" href="https://example.com/dir/"></head>';
     expect(framedHtml(saved)).toBe(saved);
+    for (const none of [`<!-- ${saved} -->`, '<base href="/">', '<base href=./>'])
+      expect(framedHtml(none)).toBe(`<base href="about:srcdoc">${none}`);
     expect(framedHtml('<a href="#x">x</a>')).toBe('<base href="about:srcdoc"><a href="#x">x</a>');
   });
 });
@@ -21,6 +23,7 @@ describe('readHtmlFile', () => {
     expect(await read([0xfe, 0xff, 0x00, 0xe9])).toBe('é');
     expect(await read([...ascii('<meta charset="windows-1252">'), 0xe9])).toContain('é');
     expect(await read([...ascii('<meta charset="no-such">'), 0xc3, 0xa9])).toContain('é');
+    expect(await read([...ascii('<meta charset=unicode>'), 0xc3, 0xa9])).toContain('é');
     expect(await read([0xc3, 0xa9])).toBe('é');
   });
 });

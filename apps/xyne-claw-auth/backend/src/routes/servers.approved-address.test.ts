@@ -91,7 +91,7 @@ it("asks nothing for a person who may not change the connector", async () => {
 it("starts a new connector without the tools of an earlier one of its type", async () => {
   m.row = {};
   expect(await call("author", "POST", "/", edit)).toBe(201);
-  expect(m.steps).toEqual(["clear mcp:acme-crm", "create"]);
+  expect(m.steps).toEqual(["create", "clear mcp:acme-crm"]);
 });
 
 it("saves nothing an admin could never approve", async () => {

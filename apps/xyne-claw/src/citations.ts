@@ -20,7 +20,7 @@
  */
 import type { Citation, SealedJson } from "xyne-claw-shared";
 import { citationIconKey, isSealedJson } from "xyne-claw-shared";
-import { currentDataPlaneRun, type DataPlaneRun } from "./data-plane.js";
+import { callKey, currentDataPlaneRun, type DataPlaneRun } from "./data-plane.js";
 
 /** A citation as the runtime holds it: its own, or an MCP tool's, sealed. */
 export type HeldCitation = Citation | SealedJson;
@@ -32,7 +32,7 @@ interface Held {
   debug: Map<string, HeldDebug>;
 }
 
-/** Per run: call ids are unique within a run only, and this process holds several runs at once. */
+/** Per run, by callKey: this process holds several runs at once. */
 const heldByRun = new WeakMap<object, Held>();
 const OUTSIDE_A_RUN = {};
 
@@ -65,20 +65,20 @@ export function recordCitations(toolCallId: string, citations: HeldCitation[] | 
   if (!toolCallId || !citations || citations.length === 0) return;
   stampIconKeys(citations);
   const store = held().citations;
-  const existing = store.get(toolCallId);
+  const existing = store.get(callKey(toolCallId));
   if (existing) {
     existing.push(...citations);
   } else {
-    store.set(toolCallId, [...citations]);
+    store.set(callKey(toolCallId), [...citations]);
   }
 }
 
 export function takeCitations(toolCallId: string): HeldCitation[] | undefined {
   if (!toolCallId) return undefined;
   const store = held().citations;
-  const found = store.get(toolCallId);
+  const found = store.get(callKey(toolCallId));
   if (!found) return undefined;
-  store.delete(toolCallId);
+  store.delete(callKey(toolCallId));
   return found.length > 0 ? found : undefined;
 }
 
@@ -92,28 +92,28 @@ export function takeCitations(toolCallId: string): HeldCitation[] | undefined {
 export function recordDebug(toolCallId: string, debug: HeldDebug | undefined): void {
   if (!toolCallId || !debug || Object.keys(debug).length === 0) return;
   const store = held().debug;
-  const existing = store.get(toolCallId);
+  const existing = store.get(callKey(toolCallId));
   // Sealed debug can't be merged into: the latest replaces it.
   if (existing && !isSealedJson(existing) && !isSealedJson(debug)) {
-    store.set(toolCallId, { ...existing, ...debug });
+    store.set(callKey(toolCallId), { ...existing, ...debug });
   } else {
-    store.set(toolCallId, { ...debug });
+    store.set(callKey(toolCallId), { ...debug });
   }
 }
 
 export function takeDebug(toolCallId: string): HeldDebug | undefined {
   if (!toolCallId) return undefined;
   const store = held().debug;
-  const found = store.get(toolCallId);
+  const found = store.get(callKey(toolCallId));
   if (!found) return undefined;
-  store.delete(toolCallId);
+  store.delete(callKey(toolCallId));
   return Object.keys(found).length > 0 ? found : undefined;
 }
 
 /** A tool call's citations and debug as held in `run`, without taking them (data-plane.ts sealToolEnd seals copies for the card). */
 export function heldFor(run: DataPlaneRun, toolCallId: string): { citations?: HeldCitation[]; debug?: HeldDebug } {
   const store = held(run);
-  const citations = store.citations.get(toolCallId);
-  const debug = store.debug.get(toolCallId);
+  const citations = store.citations.get(callKey(toolCallId));
+  const debug = store.debug.get(callKey(toolCallId));
   return { ...(citations?.length ? { citations } : {}), ...(debug ? { debug } : {}) };
 }

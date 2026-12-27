@@ -121,7 +121,7 @@ describe("adapter launches vs the MCP service launch policy", () => {
     const listed = policyFromEnv({ MCP_ALLOWED_HTTP_HOSTS: "corp.internal" });
     expect(refusal("grafana", { url: "http://grafana.corp.internal" })).toMatch(/^address: /);
     expect(refusal("grafana", { url: "http://grafana.corp.internal" }, listed)).toBeNull();
-    expect(refusal("grafana", { url: "https://[fd00::42]:3000" }, policyFromEnv({ MCP_ALLOWED_HTTP_HOSTS: "fd00::42" }))).toBeNull();
+    for (const listed of ["fd00::42", "[fd00::42]"]) expect(refusal("grafana", { url: "https://[fd00::42]:3000" }, policyFromEnv({ MCP_ALLOWED_HTTP_HOSTS: listed }))).toBeNull();
   });
 
   const resolved = (type: string, credentials: Record<string, unknown>) => {

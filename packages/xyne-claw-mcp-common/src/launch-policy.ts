@@ -170,8 +170,9 @@ function isInternalHost(host: string): boolean {
 }
 
 function hostAllowed(host: string, allowed: string[]): boolean {
-  const h = host.replace(/^\[|\]$/g, "").toLowerCase(); // An IPv6 address is listed without its brackets.
-  return allowed.some((a) => h === a || h.endsWith(`.${a}`));
+  const bare = (h: string) => h.replace(/^\[|\]$/g, ""); // An IPv6 address, with or without its brackets.
+  const h = bare(host.toLowerCase());
+  return allowed.some((a) => h === bare(a) || h.endsWith(`.${a}`));
 }
 
 /** True when the URL's host is in MCP_ALLOWED_HTTP_HOSTS (trusted, internal hosts included). */

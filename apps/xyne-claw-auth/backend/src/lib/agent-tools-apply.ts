@@ -420,7 +420,6 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
 
   // A pending custom connector: it runs for no one until an admin of the org approves it
   // (/servers/publish-requests). Header names become the credential form the user fills.
-  await clearConnectorTools(type);
   const created = await prisma.mcpServer.create({
     data: {
       name: cfg.name,
@@ -442,6 +441,7 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
       },
     },
   });
+  await clearConnectorTools(type);
 
   await writeAuditLog({
     actorUserId: userId,
