@@ -103,4 +103,19 @@ describe("buildHandoffContext", () => {
     expect(text.endsWith("x".repeat(8000))).toBe(true);
     expect(text).not.toContain("x".repeat(8001));
   });
+
+  it("leaves out a marker its limits would cut", () => {
+    const marker = `⟦ref:r_${"a".repeat(24)}⟧`;
+    const text = buildHandoffContext({
+      rootTask: `${"t".repeat(3990)}${marker}`,
+      senderName: undefined,
+      rootFileNames: [],
+      failedFileNames: [],
+      previousAgentSlug: "a",
+      previousOutput: `${"x".repeat(7990)}${marker}`,
+    });
+    expect(text).not.toContain("⟦");
+    expect(text).toContain(`${"t".repeat(3990)}\n`);
+    expect(text.endsWith("x".repeat(7990))).toBe(true);
+  });
 });

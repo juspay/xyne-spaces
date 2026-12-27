@@ -111,6 +111,14 @@ describe("openMarkers", () => {
     expect(asked.map((a) => a.refs)).toEqual([[R1], [R2]]);
   });
 
+  it("opens a stored answer that is JSON into valid JSON", async () => {
+    const text = 'a "quoted"\nline \\ end';
+    refPlane({ [R1]: text });
+    const stored = { content: JSON.stringify({ items: [{ title: `⟦ref:${R1}⟧` }] }, null, 2) };
+    const opened = await new TransitReader("/claw/api/v1/agent-chat/a/chat", {}).openMarkers("c1", stored);
+    expect(JSON.parse(opened.content)).toEqual({ items: [{ title: text }] });
+  });
+
   it("openRows asks once per agent and conversation (a row's open scope first), and leaves rows without one as they came", async () => {
     const asked = refPlane({ [R1]: "task one", [R2]: "task two" });
     const rows = [

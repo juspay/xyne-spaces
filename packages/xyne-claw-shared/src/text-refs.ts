@@ -63,9 +63,16 @@ function collect(value: unknown, start: string, re: RegExp): string[] {
   return [...keys];
 }
 
-/** `value` with each marker whose inside is in `texts` replaced by its text; other markers stay as they are. */
-function fill<T>(value: T, start: string, re: RegExp, texts: ReadonlyMap<string, string>): T {
-  return mapStrings(value, (s) => (s.includes(start) ? s.replace(re, (m) => texts.get(m.slice(start.length, -1)) ?? m) : s)) as T;
+/** `value` with each marker whose inside is in `texts` replaced by its text, written as `into` says for the string it is in; other markers stay as they are. */
+function fill<T>(value: T, start: string, re: RegExp, texts: ReadonlyMap<string, string>, into: (s: string) => (text: string) => string = () => (text) => text): T {
+  return mapStrings(value, (s) => {
+    if (!s.includes(start)) return s;
+    const written = into(s);
+    return s.replace(re, (m) => {
+      const text = texts.get(m.slice(start.length, -1));
+      return text === undefined ? m : written(text);
+    });
+  }) as T;
 }
 
 /** The distinct marker keys (`t_…` or `t_…@n`) in every string inside `value`, in first-seen order. */
@@ -97,8 +104,26 @@ export const refIdOf = (v: unknown): string | undefined => (typeof v === "string
 /** The distinct reference ids in every string inside `value`, in first-seen order. */
 export const collectRefMarkers = (value: unknown): string[] => collect(value, REF_MARKER_START, REF_MARKER_RE);
 
-/** `value` with each marker whose id is in `texts` replaced by its text; other markers stay as they are. */
-export const fillRefMarkers = <T>(value: T, texts: ReadonlyMap<string, string>): T => fill(value, REF_MARKER_START, REF_MARKER_RE, texts);
+/** True when `s` is a JSON object or array as text. */
+function isJsonText(s: string): boolean {
+  if (!/^\s*[{[]/.test(s)) return false;
+  try {
+    JSON.parse(s);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** `text` as it stands inside a JSON string: quotes, backslashes and line breaks escaped. */
+const inJson = (text: string): string => JSON.stringify(text).slice(1, -1);
+
+/**
+ * `value` with each marker whose id is in `texts` replaced by its text; other markers stay as they
+ * are. A string that is JSON (an answer in an agent's output format) stays that JSON, its strings filled.
+ */
+export const fillRefMarkers = <T>(value: T, texts: ReadonlyMap<string, string>): T =>
+  fill(value, REF_MARKER_START, REF_MARKER_RE, texts, (s) => (isJsonText(s) ? inJson : (text) => text));
 
 /** True when a string inside `value` holds the start of a marker of either kind. */
 export function hasAnyMarker(value: unknown): boolean {

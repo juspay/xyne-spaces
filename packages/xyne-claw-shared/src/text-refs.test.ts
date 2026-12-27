@@ -57,6 +57,35 @@ describe("reference markers", () => {
     expect(fillRefMarkers(value, new Map([[R, "$& answer"]]))).toEqual({ ...value, result: "$& answer", parts: [{ text: `a ⟦ref:${S}⟧ b $& answer` }] });
   });
 
+  describe("an answer that is JSON", () => {
+    const r = `⟦ref:${R}⟧`;
+    const s = `⟦ref:${S}⟧`;
+    const TEXT = 'She said "no",\nthen C:\\new\t⟦x⟧ $&';
+    const texts = new Map([[R, TEXT], [S, "fine"]]);
+
+    it("stays that JSON, with the texts in its nested objects, arrays and strings", () => {
+      const answer = (a: string, b: string) => ({ title: a, n: 1, ok: true, items: [a, { note: `x ${a} y ${b}` }], [`k ${b}`]: null });
+      for (const indent of [0, 2]) {
+        const { result } = fillRefMarkers({ result: JSON.stringify(answer(r, s), null, indent) }, texts);
+        expect(JSON.parse(result)).toEqual(answer(TEXT, "fine"));
+        expect(result).toBe(JSON.stringify(answer(TEXT, "fine"), null, indent));
+      }
+    });
+
+    it("keeps a marker with no text, and every character that isn't a marker", () => {
+      const json = `{ "a" : "${r}",\n\t"big": 12345678901234567890, "n": 1.0, "b": "⟦ref:r_${"c".repeat(24)}⟧" }`;
+      expect(fillRefMarkers(json, texts)).toBe(json.replace(r, () => JSON.stringify(TEXT).slice(1, -1)));
+      const readable = '{ "a": "say \\"hi\\"", "n": 1.0 }';
+      expect(fillRefMarkers(readable, texts)).toBe(readable);
+    });
+
+    it("is told from text that only looks like JSON, which gets the text as it is", () => {
+      for (const text of [`{ ${r} }`, `[${r}]`, `{"a": "${r}"} and more`, `# Report\n- ${r}`, `"${r}"`, r]) {
+        expect(fillRefMarkers(text, texts)).toBe(text.split(r).join(TEXT));
+      }
+    });
+  });
+
   it("finds the start of either kind anywhere inside a value", () => {
     expect(hasAnyMarker({ a: [1, `x ⟦ref:${R}⟧`] })).toBe(true);
     expect(hasAnyMarker([`⟦text:${A}⟧`])).toBe(true);

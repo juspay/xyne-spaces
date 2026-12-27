@@ -96,6 +96,27 @@ describe("revealForDelivery", () => {
     });
   });
 
+  describe("in an output format", () => {
+    const TEXT = 'She said "no",\nthen C:\\new';
+    beforeEach(() => revealRefs.mockResolvedValue({ [A]: TEXT }));
+    const delivered = async (result: string) => (await revealForDelivery("s", { sessionId: "s", status: "completed", result })).result;
+
+    it("is valid JSON with the texts in it; one that isn't revealed is taken out", async () => {
+      const result = JSON.stringify({ title: m(A), rows: [{ note: `${m(A)} / ${m(A)}`, quoted: m(T) }], total: 3 }, null, 2);
+      expect(JSON.parse(await delivered(result))).toEqual({ title: TEXT, rows: [{ note: `${TEXT} / ${TEXT}`, quoted: "" }], total: 3 });
+    });
+
+    it("is the filled template, or the text itself where it only looks like JSON", async () => {
+      expect(await delivered(`# ${m(A)}\n\n- ${m(A)}`)).toBe(`# ${TEXT}\n\n- ${TEXT}`);
+      expect(await delivered(`{ ${m(A)} }`)).toBe(`{ ${TEXT} }`);
+    });
+
+    it("is as the runtime sent it when it is readable", async () => {
+      const payload = { sessionId: "s", status: "completed", result: '{ "a": "say \\"hi\\"", "n": 1.0 }' };
+      expect(await revealForDelivery("s", payload)).toBe(payload);
+    });
+  });
+
   it("never delivers a copilot reply's marker: what it quoted stays sealed", async () => {
     revealRefs.mockResolvedValue({ [A]: "Shipped" });
     const out = await revealForDelivery("s", { sessionId: "s", result: "", pendingResponses: [{ responseId: "1", message: m(A) }, { responseId: "2", message: m(T) }] });

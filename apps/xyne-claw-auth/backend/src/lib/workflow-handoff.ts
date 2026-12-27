@@ -1,4 +1,5 @@
 import { isSupportedInboundAttachment, isVideoAttachment } from "xyne-claw-shared";
+import { sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
 import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
@@ -99,7 +100,7 @@ export function buildHandoffContext(input: {
   if (input.rootTask?.trim()) {
     sections.push(
       `--- Original request from ${input.senderName || "the user"} (start of this workflow) ---\n` +
-        input.rootTask.trim().slice(0, ROOT_TASK_CHARS),
+        sliceOutsideMarkers(input.rootTask.trim(), 0, ROOT_TASK_CHARS),
     );
   }
   if (input.rootFileNames.length > 0) {
@@ -111,6 +112,6 @@ export function buildHandoffContext(input: {
         "Fetch them from the thread with spaces-messages / spaces-fetch-attachment, or tell the user they are missing.",
     );
   }
-  sections.push(`--- Final output from the previous agent ("${input.previousAgentSlug}") ---\n${input.previousOutput.slice(0, PREVIOUS_OUTPUT_CHARS)}`);
+  sections.push(`--- Final output from the previous agent ("${input.previousAgentSlug}") ---\n${sliceOutsideMarkers(input.previousOutput, 0, PREVIOUS_OUTPUT_CHARS)}`);
   return sections.join("\n\n");
 }
