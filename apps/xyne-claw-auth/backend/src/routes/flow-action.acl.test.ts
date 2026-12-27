@@ -4,7 +4,8 @@
  */
 import { randomBytes } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ToolResultError } from "xyne-claw-shared/mcp/shape";
 
 const m = vi.hoisted(() => {
   // A module whose every export is a mock function (the click paths under test don't use them).
@@ -21,6 +22,13 @@ const m = vi.hoisted(() => {
     delegate: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ delegationId: "d1" })),
     enqueue: vi.fn(async (...args: unknown[]) => (typeof args[0] === "string" ? args[0] : "bull-1")),
     cancel: vi.fn(async (..._args: unknown[]) => undefined),
+    /** A failed write's card: its signature holds, what running it throws, where the card and the log line go. */
+    cardSigned: false,
+    write: vi.fn(async (..._args: unknown[]): Promise<unknown> => undefined),
+    botSend: vi.fn(async (..._args: unknown[]): Promise<unknown> => undefined),
+    closed: vi.fn(async (..._args: unknown[]) => true),
+    released: vi.fn(async (..._args: unknown[]) => 1),
+    errors: vi.fn(),
     orgs: { "user-a": "org-1", "user-b": "org-1", "user-c": "org-2" } as Record<string, string>,
   };
 });
@@ -34,7 +42,7 @@ vi.mock("../config.js", () => ({
     spacesAppUrl: "https://spaces.test",
   },
 }));
-vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
+vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: m.errors, debug: vi.fn() }) }));
 vi.mock("../db.js", () => ({
   prisma: {
     user: { findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (m.orgs[where.id] ? { orgId: m.orgs[where.id], name: where.id } : null)) },
@@ -57,7 +65,8 @@ vi.mock("../lib/users-jit.js", () => ({
 vi.mock("../middleware/verify-spaces-signature.js", () => ({ verifySpacesSignature: (_q: Request, _s: Response, next: NextFunction) => next() }));
 vi.mock("./mcp.js", () => ({
   verifyActionSignature: (payload: Record<string, unknown>, signature: string) => signature === `sig:${JSON.stringify(payload)}`,
-  verifyActionSignatureAny: () => false,
+  verifyActionSignatureAny: () => m.cardSigned,
+  writeActionPayload: (payload: unknown) => payload,
 }));
 vi.mock("../services/goalRelooper.js", () => ({ normalizeGoalCondition: (c: unknown) => (typeof c === "string" && c.trim() ? c.trim() : null) }));
 const claimEventJti = vi.hoisted(() => vi.fn());
@@ -69,7 +78,12 @@ vi.mock("../lib/spaces-delegation.js", () => ({
 }));
 vi.mock("../lib/conversation-access.js", () => ({ checkConversationAccess: vi.fn(async () => (m.inThread ? "ok" : "denied")) }));
 vi.mock("../lib/data-plane.js", () => ({ DataPlaneError: class extends Error { status = 400; }, deviceCall: m.delegate, storeText: vi.fn(async (actor: { userId: string }, kind: string) => ({ marker: `${kind} of ${actor.userId}` })) }));
-vi.mock("../redis.js", () => ({ redisService: { getConnection: () => m.stub() } }));
+vi.mock("../redis.js", () => ({ redisService: { getConnection: () => m.stub({ set: async () => "OK", del: m.released }) } }));
+vi.mock("../lib/mcp-connection-relay.js", () => ({ runApprovedMcpWrite: m.write, agentOrgIdForSpacesApp: async () => "org-1", NoConnectionError: class extends Error {}, DeviceSignatureRequiredError: class extends Error {} }));
+vi.mock("../mcp/connector-definitions.js", () => ({ hasConnectorDefinition: async () => true }));
+vi.mock("../lib/credentials-loader.js", () => ({ isPrivateUserCredential: () => false }));
+vi.mock("../lib/flow-card-delivery.js", () => ({ replaceFlowCardOnRow: m.closed }));
+vi.mock("../lib/bot-send.js", () => ({ isBotSend: (_server: string, tool: string) => tool === "apps-send-message", sendAsBot: m.botSend }));
 for (const path of [
   "../lib/safe-fetch.js", "../lib/run-control.js", "../lib/spaces-request-auth.js",
   "../lib/spaces-agent-client.js", "../repositories/index.js",
@@ -77,10 +91,11 @@ for (const path of [
   "../lib/message-queue.js", "../lib/callable-agent-resolver.js", "../surfaces/spaces/client.js", "../lib/fast-mode.js",
   "../lib/xyne-ai-continuation.js", "../lib/skill-apply.js", "../lib/artifact-app-apply.js", "../middleware/agent-acl.js",
   "../lib/agent-tools-apply.js", "../lib/conversation-fork.js", "../queue/run-recovery-worker.js", 
-  "../lib/spaces-bot.js", "../queue/provider-retry-worker.js",
+  "../queue/provider-retry-worker.js",
 ]) {
   vi.doMock(path, () => m.stub());
 }
+vi.doMock("../lib/spaces-bot.js", () => m.stub({ getAgentBotAuth: async () => ({ token: "t" }) }));
 vi.doMock("../queue/scheduled-jobs-queue.js", () => m.stub({ enqueueDelayedJob: m.enqueue, enqueueCronJob: m.enqueue, cancelJob: m.cancel, cancelCronJob: m.cancel }));
 
 const { flowActionRouter, agentFlowActionRouter } = await import("./flow-action.js");
@@ -142,6 +157,31 @@ describe("the click's principal", () => {
 
   it("lets a person in an org through to the card's handler", async () => {
     expect(await click("user-b", { actionType: "none" }, "nothing")).toEqual({ status: 200, body: { type: "ack", message: "Unhandled action: nothing" } });
+  });
+});
+
+describe("a write card whose write fails", () => {
+  beforeEach(() => { m.cardSigned = true; });
+  afterEach(() => { m.cardSigned = false; });
+
+  const approve = (tool: string) =>
+    click("user-a", { actionType: "write", serverType: "github", tool, params: "{}", userId: "user-a", signature: "s", agentSlug: "helper", cardId: "card-1", surface: "xyne-ai", chatMessageId: "row-1" }, "approve-write");
+
+  it.each([
+    ["a tool's failed reply", "create_issue", m.write, new ToolResultError("Falcon: POST /x: 403 no", 403), "ToolResultError code=PERMISSION_DENIED status=403"],
+    ["a refused bot send", "apps-send-message", m.botSend, new Error("Spaces 409: Falcon is archived"), "Error code=INTERNAL status=409"],
+  ] as const)("logs %s by code and status, and closes the card as failed", async (_name, tool, run, failure, logged) => {
+    run.mockRejectedValueOnce(failure);
+    const answer = await approve(tool);
+    expect(answer).toMatchObject({ status: 422, body: { type: "error" } });
+    const lines = m.errors.mock.calls.map((c) => c.join(" ")).join("\n");
+    expect(lines).toContain(`err=${logged}`);
+    expect(lines).not.toContain("Falcon");
+    expect(m.closed).toHaveBeenCalledTimes(1);
+    const card = JSON.stringify(m.closed.mock.calls[0]![0]);
+    expect(card).toContain(`${tool} failed`);
+    expect(card).not.toContain("Falcon");
+    expect(m.released).toHaveBeenCalledWith("flow-action:write:card-1");
   });
 });
 

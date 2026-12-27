@@ -155,6 +155,28 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe("a call that got no answer", () => {
+  it("keeps what stopped it, so the log tells a refused connection, a timeout and a missing setting apart", async () => {
+    const { CONFIG } = await import("../config.js");
+    const { revealRefs } = await import("./data-plane.js");
+    const { toolErrorForLog } = await import("./tool-error-log.js");
+    const line = () => revealRefs("run_1", ["r_1"]).then(() => "", toolErrorForLog);
+
+    vi.stubGlobal("fetch", async () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect"), { code: "ECONNREFUSED" }) }); });
+    expect(await line()).toBe("DataPlaneError code=UPSTREAM_UNAVAILABLE status=503 cause=TypeError network=ECONNREFUSED");
+    vi.stubGlobal("fetch", async () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); });
+    expect(await line()).toMatch(/^DataPlaneError code=UPSTREAM_UNAVAILABLE status=503 cause=\w*(?:Timeout|Fetch)\w*$/);
+
+    const url = CONFIG.clawDataPlaneUrl;
+    (CONFIG as { clawDataPlaneUrl: string }).clawDataPlaneUrl = "";
+    try {
+      expect(await line()).toBe("DataPlaneError code=UPSTREAM_UNAVAILABLE status=503 cause=NotConfiguredError");
+    } finally {
+      (CONFIG as { clawDataPlaneUrl: string }).clawDataPlaneUrl = url;
+    }
+  });
+});
+
 describe("prepareDataPlaneRun", () => {
   it("starts the run under the scope token, seals task and context, and hands out credential handles", async () => {
     fakePlane();

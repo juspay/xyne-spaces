@@ -3,6 +3,8 @@ import { ToolResultError } from "xyne-claw-shared/mcp/shape";
 
 const runApprovedMcpWrite = vi.fn(async (_write: Record<string, unknown>) => ({ result: { content: "created #8" } }));
 
+const logged = vi.hoisted(() => vi.fn());
+vi.mock("../logger.js", () => ({ createLogger: () => ({ info: logged, warn: logged, error: logged, debug: logged }) }));
 vi.mock("../db.js", () => ({ prisma: {} }));
 vi.mock("../config.js", () => ({ CONFIG: {} }));
 vi.mock("./credentials-loader.js", () => ({ AMBIENT_USER_CREDENTIAL_SERVER_TYPES: new Set(["xyne-spaces"]) }));
@@ -49,5 +51,12 @@ describe("executeWriteAction", () => {
     expect(result.error).toBeTruthy();
     expect(result.error).not.toContain("Bad credentials");
     expect(result.error).not.toContain("data plane");
+    expect(logged).toHaveBeenCalledWith("github/create_issue failed for claw-user-1: ToolResultError code=CONNECTION_REQUIRED");
+  });
+
+  it("answers a failure that carries no error at all", async () => {
+    runApprovedMcpWrite.mockRejectedValueOnce(null);
+    expect(await executeWriteAction(action, { agentSlug: "triage" }, { proof: { deviceSignature: "sig" } })).toMatchObject({ ok: false, error: expect.any(String) });
+    expect(logged).toHaveBeenCalledWith("github/create_issue failed for claw-user-1: object code=INTERNAL");
   });
 });

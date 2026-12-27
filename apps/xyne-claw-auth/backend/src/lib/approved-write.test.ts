@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const markUsedUserTokenByConversation = vi.fn(async () => undefined);
 
-vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
+const logError = vi.hoisted(() => vi.fn());
+vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: logError }) }));
 const verifyActionSignatureAny = vi.fn((_payloads: Array<Record<string, unknown>>, _signature: string) => true);
 vi.mock("../routes/mcp.js", () => ({
   verifyActionSignatureAny,
@@ -88,6 +89,15 @@ describe("executeApprovedWrite — Google/Microsoft tools", () => {
 
     expect(outcome).toMatchObject({ ok: false, reason: "unsupported" });
     expect(outcome.message).toContain("Allow on WhatsApp");
+  });
+
+  it("logs a failed tool by code and status", async () => {
+    runApprovedMcpWrite.mockRejectedValue(Object.assign(new Error("Label Falcon budget is locked"), { httpStatus: 409 }));
+
+    const outcome = await executeApprovedWrite({ action, approverUserId: "user-1" });
+
+    expect(outcome).toMatchObject({ ok: false, reason: "failed" });
+    expect(logError).toHaveBeenCalledWith(`[approved-write] tool failed tool=${action.tool} user=user-1: Error code=CONFLICT status=409`);
   });
 
   it("still refuses when someone else approves", async () => {

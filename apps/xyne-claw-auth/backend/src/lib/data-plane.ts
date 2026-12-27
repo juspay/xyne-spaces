@@ -171,11 +171,20 @@ export class DataPlaneError extends Error {
     message: string,
     /** The data plane's own reason (its reply's `error`), e.g. "no-passkey". */
     readonly reason?: string,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = "DataPlaneError";
   }
 }
+
+/** A setting this service needs is missing (a DataPlaneError's cause). */
+class NotConfiguredError extends Error {
+  override name = "NotConfiguredError";
+}
+
+export const notConfigured = (setting: string): DataPlaneError =>
+  new DataPlaneError(503, `${setting} not configured`, undefined, { cause: new NotConfiguredError(setting) });
 
 /**
  * prepareRun's answer (start-run.ts) when the data plane refused a turn the browser sealed (lib/transit.ts): the
@@ -209,7 +218,7 @@ async function call<S extends z.ZodType>(
   headers: Record<string, string> = {},
   timeoutMs = TIMEOUT_MS,
 ): Promise<z.output<S>> {
-  if (!CONFIG.clawDataPlaneUrl) throw new DataPlaneError(503, "CLAW_DATA_PLANE_URL not configured");
+  if (!CONFIG.clawDataPlaneUrl) throw notConfigured("CLAW_DATA_PLANE_URL");
   let res: Response;
   try {
     res = await internalFetch(
@@ -223,7 +232,7 @@ async function call<S extends z.ZodType>(
       { timeoutMs, maxResponseBytes: MAX_REPLY_BYTES },
     );
   } catch (err) {
-    throw new DataPlaneError(503, `data plane unreachable: ${errMsg(err)}`);
+    throw new DataPlaneError(503, `data plane unreachable: ${errMsg(err)}`, undefined, { cause: err });
   }
   const json: unknown = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -722,7 +731,7 @@ export async function revealRefs(runId: string, refs: string[]): Promise<Record<
 
 /** A delivered file's bytes, at most `max` (lib/delivered-files.ts). */
 export async function fileBytes(file: { runId: string; ref: string }, max: number): Promise<Buffer> {
-  if (!CONFIG.clawDataPlaneUrl) throw new DataPlaneError(503, "CLAW_DATA_PLANE_URL not configured");
+  if (!CONFIG.clawDataPlaneUrl) throw notConfigured("CLAW_DATA_PLANE_URL");
   const path = "/v1/files/bytes";
   const res = await internalFetch(
     `${CONFIG.clawDataPlaneUrl}${path}`,
@@ -814,7 +823,7 @@ const MCP_TIMEOUT_MS = 10 * 60_000;
 
 /** A scope token for one MCP row (none for a Spaces call), owned by the acting person. */
 function connectionScopeToken(actor: ConnectionActor, credential: CredentialScope | undefined): string {
-  if (!CONFIG.clawEncryptionUrl) throw new DataPlaneError(503, "CLAW_ENCRYPTION_URL not configured");
+  if (!CONFIG.clawEncryptionUrl) throw notConfigured("CLAW_ENCRYPTION_URL");
   return mintEncryptionScopeToken({
     sessionId: `mcp-${randomUUID()}`,
     orgId: actor.orgId,
@@ -905,7 +914,7 @@ export async function spacesBotCall(input: {
   /** Shorter than the plane's own deadline when a caller can't wait for it. */
   timeoutMs?: number | undefined;
 }): Promise<SpacesBotReply> {
-  if (!CONFIG.clawEncryptionUrl) throw new DataPlaneError(503, "CLAW_ENCRYPTION_URL not configured");
+  if (!CONFIG.clawEncryptionUrl) throw notConfigured("CLAW_ENCRYPTION_URL");
   const agent = await prisma.agent.findUnique({ where: { id: input.agentId }, select: { orgId: true } });
   if (!agent) throw new DataPlaneError(404, "no such agent");
   const scopeToken = mintEncryptionScopeToken({
@@ -1082,7 +1091,7 @@ export type SealedCredential = z.infer<typeof Sealed>;
 
 /** A scope token for these model credentials, owned by the acting person. */
 function credentialScopeToken(actor: ConnectionActor, creds: CredentialScope[], ops: Array<"encrypt" | "decrypt">): string {
-  if (!CONFIG.clawEncryptionUrl) throw new DataPlaneError(503, "CLAW_ENCRYPTION_URL not configured");
+  if (!CONFIG.clawEncryptionUrl) throw notConfigured("CLAW_ENCRYPTION_URL");
   return mintEncryptionScopeToken({ sessionId: `cred-${randomUUID()}`, orgId: actor.orgId, userId: actor.userId, ops, creds, ttlSeconds: MCP_SCOPE_TOKEN_TTL_SECONDS });
 }
 
@@ -1241,7 +1250,7 @@ export interface TextActor {
 }
 
 function textToken(actor: TextActor, ops: Array<"encrypt" | "decrypt">): string {
-  if (!CONFIG.clawEncryptionUrl) throw new DataPlaneError(503, "CLAW_ENCRYPTION_URL not configured");
+  if (!CONFIG.clawEncryptionUrl) throw notConfigured("CLAW_ENCRYPTION_URL");
   return mintEncryptionScopeToken({ sessionId: `text-${randomUUID()}`, orgId: actor.orgId, userId: actor.userId, ops, ttlSeconds: MCP_SCOPE_TOKEN_TTL_SECONDS });
 }
 

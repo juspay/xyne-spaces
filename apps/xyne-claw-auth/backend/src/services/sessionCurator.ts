@@ -152,11 +152,9 @@ export async function distillSession(t: SessionTranscriptForCurator, bankId: str
     });
 
     if (!res.ok) {
-      const body = await res.text().catch(() => "");
       logger.warn("[curator-client] claw returned non-OK", {
         sessionId: t.sessionId,
         status: res.status,
-        body: body.slice(0, 300),
       });
       return [];
     }
@@ -165,7 +163,7 @@ export async function distillSession(t: SessionTranscriptForCurator, bankId: str
     if (!data.success || !Array.isArray(data.updates)) {
       logger.warn("[curator-client] claw returned unexpected payload", {
         sessionId: t.sessionId,
-        error: data.error,
+        fields: Object.keys(data),
       });
       return [];
     }
@@ -231,8 +229,7 @@ export async function parseSessionFile(
       signal: AbortSignal.timeout(CURATE_TIMEOUT_MS),
     });
     if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      logger.warn("[curator-client] claw parse-only returned non-OK", { sessionId: args.sessionId, status: res.status, body: body.slice(0, 300) });
+      logger.warn("[curator-client] claw parse-only returned non-OK", { sessionId: args.sessionId, status: res.status });
       return null;
     }
     const data = (await res.json()) as { success?: boolean; transcript?: unknown; meta?: Record<string, unknown> };
@@ -271,11 +268,9 @@ export async function distillSessionFile(args: DistillSessionFileArgs): Promise<
     });
 
     if (!res.ok) {
-      const body = await res.text().catch(() => "");
       logger.warn("[curator-client] claw distill-session returned non-OK", {
         sessionId: args.sessionId,
         status: res.status,
-        body: body.slice(0, 300),
       });
       return [];
     }
@@ -284,7 +279,7 @@ export async function distillSessionFile(args: DistillSessionFileArgs): Promise<
     if (!data.success || !Array.isArray(data.updates)) {
       logger.warn("[curator-client] claw distill-session returned unexpected payload", {
         sessionId: args.sessionId,
-        error: data.error,
+        fields: Object.keys(data),
       });
       return [];
     }

@@ -113,10 +113,8 @@ async function distillUserMemoryViaClaw(
         dispatcher: distillDispatcher,
       } as unknown as RequestInit);
       if (!res.ok) {
-        const body = await res.text().catch(() => "");
         logger.warn("[user-memory-curator-client] non-OK from claw", {
           status: res.status,
-          body: body.slice(0, 300),
           userId: req.userId,
           recordsCount: req.records.length,
           durationMs: Date.now() - tStart,
@@ -135,7 +133,7 @@ async function distillUserMemoryViaClaw(
       if (!data.success || !Array.isArray(data.candidates)) {
         // claw responded (not a transport failure) — malformed body; don't retry.
         logger.warn("[user-memory-curator-client] malformed response", {
-          error: data.error,
+          fields: Object.keys(data),
           userId: req.userId,
           recordsCount: req.records.length,
         });

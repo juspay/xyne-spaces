@@ -51,12 +51,12 @@ async function completeViaClaw(messages: ChatMessage[], purpose?: string): Promi
 
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    throw new Error(`claw entity-llm ${res.status}: ${body.slice(0, 500)}`);
+    throw new Error(`claw entity-llm ${res.status} (${body.length} chars)`);
   }
 
   const data = (await res.json()) as { success?: boolean; content?: unknown; error?: unknown };
   if (!data.success || typeof data.content !== "string") {
-    throw new Error(`claw entity-llm returned no content: ${String(data.error ?? "unknown")}`);
+    throw new Error(`claw entity-llm returned no content (error of ${typeof data.error === "string" ? data.error.length : 0} chars)`);
   }
   return data.content;
 }
@@ -72,24 +72,28 @@ export const entityLlm: LlmClient = {
       },
       { role: "user", content: req.user },
     ];
-    let lastError = "";
+    /** The last answer's problem without its text, for the log and the thrown error. */
+    let problem = "";
 
     for (let attempt = 0; attempt <= MAX_REPAIR_ATTEMPTS; attempt++) {
       const raw = await completeViaClaw(messages, req.purpose);
       const parsed = tryParseJson(raw);
 
+      let lastError: string;
       if (!parsed.ok) {
+        problem = `not JSON (${raw.length} chars)`;
         lastError = `Response was not valid JSON: ${parsed.error}`;
       } else {
         const errors = validate(parsed.value, req.schema);
         if (errors.length === 0) return parsed.value as T;
+        problem = `${errors.length} schema error(s)`;
         lastError = formatErrors(errors);
       }
 
       logger.warn("[entity-llm] response rejected, retrying", {
         purpose: req.purpose,
         attempt: attempt + 1,
-        error: lastError.slice(0, 300),
+        problem,
       });
       messages.push({ role: "assistant", content: raw.slice(0, 4000) });
       messages.push({
@@ -102,7 +106,7 @@ export const entityLlm: LlmClient = {
 
     throw new Error(
       `LLM failed to produce schema-valid output for "${req.schemaName}" ` +
-        `after ${MAX_REPAIR_ATTEMPTS + 1} attempts. Last error: ${lastError}`,
+        `after ${MAX_REPAIR_ATTEMPTS + 1} attempts. Last answer: ${problem}`,
     );
   },
 };

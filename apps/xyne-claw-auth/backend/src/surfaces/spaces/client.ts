@@ -12,7 +12,7 @@ import { SpacesApiError, isFlowSchemaRejection } from "xyne-claw-shared/mcp/xyne
 import { hasAnyMarker } from "xyne-claw-shared/text-refs";
 import { botBearer, spacesBotUrl, type BotRef } from "../../lib/spaces-bot.js";
 import { internalFetch } from "../../lib/safe-fetch.js";
-import { DataPlaneError, spacesBotCall, SPACES_FILE_TIMEOUT_MS } from "../../lib/data-plane.js";
+import { DataPlaneError, notConfigured, spacesBotCall, SPACES_FILE_TIMEOUT_MS } from "../../lib/data-plane.js";
 import type { DeliveredFile, RunAttachment } from "../../lib/delivered-files.js";
 
 // Re-export so callers (webhook.ts) can branch on `err.status` / detect a
@@ -121,7 +121,7 @@ let manifestCache: { token: string; at: number } | undefined;
 /** Spaces' `claw` manifest, encrypted to the plane's lane (only the plane opens it). */
 async function clawManifest(fresh = false): Promise<string> {
   if (!fresh && manifestCache && Date.now() - manifestCache.at < MANIFEST_TTL_MS) return manifestCache.token;
-  if (!CONFIG.spacesTransitLane) throw new DataPlaneError(503, "CLAW_SPACES_TRANSIT_KEY_VERSION not configured");
+  if (!CONFIG.spacesTransitLane) throw notConfigured("CLAW_SPACES_TRANSIT_KEY_VERSION");
   let res: Response;
   try {
     res = await internalFetch(`${CONFIG.spacesInternalUrl.replace(/\/+$/, "")}${MANIFEST_PATH}`, {
@@ -129,7 +129,7 @@ async function clawManifest(fresh = false): Promise<string> {
       signal: AbortSignal.timeout(15_000),
     });
   } catch (err) {
-    throw new DataPlaneError(503, `claw manifest unreachable: ${errMsg(err)}`);
+    throw new DataPlaneError(503, `claw manifest unreachable: ${errMsg(err)}`, undefined, { cause: err });
   }
   const token = ((await res.json().catch(() => null)) as { clientManifest?: unknown } | null)?.clientManifest;
   if (!res.ok || typeof token !== "string") throw new DataPlaneError(503, `claw manifest ${res.status}`);

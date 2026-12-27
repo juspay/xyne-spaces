@@ -11,15 +11,17 @@ const m = vi.hoisted(() => ({
   taken: null as { userId: string; orgId: string } | null,
   facts: [] as unknown[],
   profile: vi.fn(),
+  person: { kind: "create" } as { kind: string; reason?: string },
+  errors: vi.fn(),
   findLink: vi.fn(),
 }));
 
 vi.mock("./spaces-db.js", () => ({ getSpacesUserById: m.profile }));
-vi.mock("./identity-resolution.js", () => ({ resolveSurfacePerson: vi.fn(async () => ({ kind: "create" })) }));
+vi.mock("./identity-resolution.js", () => ({ resolveSurfacePerson: vi.fn(async () => m.person) }));
 vi.mock("./spaces-mapping.js", () => ({
   resolveWorkspaceOrg: vi.fn(async (_ws: string, facts: unknown) => { m.facts.push(facts); return facts ? m.registered : m.stored; }),
 }));
-vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
+vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: m.errors }) }));
 vi.mock("../db.js", () => ({
   prisma: {
     user: {
@@ -50,6 +52,8 @@ beforeEach(() => {
   m.registered = { kind: "unmapped" };
   m.orgActive = true;
   m.taken = null;
+  m.person = { kind: "create" };
+  m.errors.mockReset();
   m.findLink.mockReset().mockImplementation(async ({ where }: { where: { surfaceUserId: string } }) => m.links.get(where.surfaceUserId) ?? null);
   m.profile.mockReset().mockImplementation(async (id: string) => ({
     id, email: `${id}@x.io`, name: "Ada", spacesOrgMemberId: null, workspaceId: "ws1", spacesOrgId: null, workspaceStatus: null,
@@ -58,6 +62,14 @@ beforeEach(() => {
 afterEach(() => { vi.runAllTimers(); vi.useRealTimers(); });
 
 describe("ensureUserExists at sign-in", () => {
+  it("logs a refused match by its ids, without the address", async () => {
+    m.person = { kind: "refused", reason: "Email new-9@x.io in org org-1 already belongs to distinct member(s) m-2" };
+    expect(await signIn("new-9")).toBe(false);
+    const line = String(m.errors.mock.calls[0]![0]);
+    expect(line).toContain("Email <email> in org org-1 already belongs to distinct member(s) m-2");
+    expect(line).not.toContain("new-9@x.io");
+  });
+
   it("links a new user in their workspace's org, then never asks Spaces again", async () => {
     expect(await signIn("new-1")).toBe(true);
     expect(m.links.get("new-1")).toMatchObject({ orgId: "org-1" });

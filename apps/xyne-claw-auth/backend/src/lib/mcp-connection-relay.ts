@@ -61,7 +61,9 @@ export async function connectionTarget(
 }
 
 /** No connection for the write: none resolved, or a row nothing may use. */
-export class NoConnectionError extends Error {}
+export class NoConnectionError extends Error {
+  override name = "NoConnectionError";
+}
 
 /** A stored connection's write needs the person's proof (their device signature), and none came. */
 export class DeviceSignatureRequiredError extends Error {

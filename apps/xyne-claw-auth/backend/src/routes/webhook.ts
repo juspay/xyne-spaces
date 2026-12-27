@@ -4344,7 +4344,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         // No messageId in the postMessage response → Turn 2's todo-write can't
         // update this card in place and will post a NEW one (duplicate). Surface
         // it so a Spaces API contract change is caught instead of failing silently.
-        log.warn(`Plan card posted but no messageId returned — Turn 2 may post a duplicate card (conv=${ctx.conversationId})`, { planResp });
+        log.warn(`Plan card posted but no messageId returned — Turn 2 may post a duplicate card (conv=${ctx.conversationId})`, { fields: Object.keys(planResp) });
       }
       log.info(`Posted plan card (${phase}) in thread ${ctx.conversationId}`);
 
@@ -4958,7 +4958,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
               })
             : { attachments: [], failed: [] };
           if (rootFiles.failed.length > 0) {
-            log.warn(`Chain: could not carry original file(s) to ${targetAgentSlug}: ${rootFiles.failed.join(", ")}`);
+            log.warn(`Chain: could not carry ${rootFiles.failed.length} original file(s) to ${targetAgentSlug}`);
           }
           // The runtime takes the request's files and these in one body of at most 50 MB.
           const answer = await answerWithFiles({ result: storedResultText, attachments: payload.attachments ?? [] }, MAX_OPENED_BYTES - inlineBytes(rootFiles.attachments));
@@ -5899,7 +5899,7 @@ async function doRenderPrCard(
         prMessageIds: { ...(fresh.prMessageIds ?? {}), [screenId]: messageId },
       }).catch(() => {});
     } else {
-      clog.warn(`[pr-card] postMessage returned no messageId for screenId=${screenId} — resp=${JSON.stringify(resp)?.slice(0, 200)}`);
+      clog.warn(`[pr-card] postMessage returned no messageId for screenId=${screenId} — fields=${Object.keys(resp).join(",")}`);
     }
   } else {
     clog.info(`[pr-card] updating card in place screenId=${screenId} messageId=${existing} → status=${pr.status}`);
