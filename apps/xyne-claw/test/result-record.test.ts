@@ -100,6 +100,14 @@ describe("the record of a finished run", () => {
     expect(opened(JSON.parse(record()).result)).toBe(`Hello ${ref(1)}\n\n${ref(2)} bye`);
   });
 
+  it("keeps a JSON answer valid, with each text sealed on its own", async () => {
+    const value = { title: ref(1), priority: "high", points: 3, tags: [ref(2), "new"], done: false };
+    await deliver(formatted({ type: "json", schema: { type: "object" } }, value));
+    const kept = JSON.parse(JSON.parse(record()).result);
+    expect(kept).toMatchObject({ title: ref(1), points: 3, tags: [ref(2), expect.stringMatching(/^⟦ref:/)], done: false });
+    expect(JSON.parse(opened(JSON.stringify(kept)))).toEqual(value);
+  });
+
   it("has no answer outside a data-plane run", async () => {
     expect(await recordedAnswer(READABLE)).toEqual({});
   });
