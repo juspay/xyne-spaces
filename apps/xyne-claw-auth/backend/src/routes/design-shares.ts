@@ -174,7 +174,7 @@ designSharesRouter.post("/", guard({ who: ["user"], check: org.member }), async 
         chatMessage: { select: { conversationId: true, userId: true, orgId: true } },
       },
     });
-    // A link refreshed by a scheduled run points to a file from that run's own conversation.
+    // A link that a scheduled run once refreshed points to a file from that run's own conversation.
     const shared = await prisma.designArtifactShare.findUnique({
       where: { ownerUserId_conversationId: { ownerUserId, conversationId } },
       select: { attachmentId: true, orgId: true },
