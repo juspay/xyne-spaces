@@ -17,7 +17,7 @@ vi.hoisted(() => {
 vi.mock("../db.js", () => ({
   prisma: {
     mcpServer: {
-      findUnique: async () => m.row["id"] ? m.row : null,
+      findUnique: async () => m.row?.["id"] ? m.row : null,
       count: async () => m.pendingCount,
       create: async () => { m.steps.push("create"); return m.row; },
       update: async () => { m.steps.push("update"); return m.row; },
