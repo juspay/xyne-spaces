@@ -362,6 +362,16 @@ export async function deviceCall(op: string, user: { orgId: string; userId: stri
   return call(`/v1/devices/${op}`, { ...body, org: user.orgId, user: user.userId }, AnyObject, {}, timeoutMs);
 }
 
+const SandboxProfiles = z.object({ profiles: z.array(z.object({ profile: z.string(), template: z.string(), repos: z.array(z.string()) })) });
+
+/** Under the runtime's own wait for a run's profiles (apps/xyne-claw/src/sandbox-repo-configs.ts), which then still gets the others. */
+const PROFILES_TIMEOUT_MS = 3_000;
+
+/** The sandbox profiles that list repos the org's admins added (POST /devices/sandbox-repos-change). */
+export async function orgSandboxProfiles(orgId: string): Promise<z.infer<typeof SandboxProfiles>["profiles"]> {
+  return (await call("/v1/orgs/sandbox-profiles", { org: orgId }, SandboxProfiles, {}, PROFILES_TIMEOUT_MS)).profiles;
+}
+
 const PasskeyList = z.object({ passkeys: z.array(z.unknown()) });
 
 /** Whether the user has a passkey at the data plane; undefined when that can't be told. */

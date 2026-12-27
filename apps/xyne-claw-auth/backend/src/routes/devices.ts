@@ -38,6 +38,12 @@
  *                             assertion } → { entries }: an org admin adds or removes one entry with
  *                             their passkey ("org-admin" challenge); the data plane checks the entry
  *                             and the admin
+ *   POST /devices/sandbox-repos → { profiles: [{ profile, template, repos, addedBy, addedAt }] }: the
+ *                             sandbox profiles that list repos the user's org has
+ *   POST /devices/sandbox-repos-change { action: "sandbox-repo-add" | "sandbox-repo-remove", target,
+ *                             challenge, assertion } → { profiles }: an org admin adds or removes one
+ *                             with their passkey ("org-admin" challenge). target: "<profile> <template>
+ *                             <repo>..." for add, "<profile>" for remove; the data plane checks it
  *   POST /devices/llm-endpoints → { endpoints: [{ origin, approvedBy, approvedAt }] }: the custom LLM
  *                             endpoints the user's org's admins approved
  *   POST /devices/llm-endpoints-change { action: "llm-endpoint-add" | "llm-endpoint-remove", origin,
@@ -72,6 +78,7 @@ import { clawSessionToken } from "../lib/spaces-session.js";
 import { verifiedUser } from "../middleware/require-auth.js";
 import { forgetOrgAdmins } from "../middleware/agent-acl.js";
 import { forgetLlmEndpoints } from "../lib/llm-endpoints.js";
+import { forgetSandboxProfiles, sandboxProfileProblem } from "../lib/sandbox-repo-configs.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
 import { guard, type Check } from "../acl/guard.js";
@@ -96,6 +103,8 @@ const Origin = z.string().min(1).max(256);
 // What the passkey approves for a scheduled job or a connection (devices.rs `delegation_hash`): relayed
 // whole, so a field added there isn't dropped here and the approval still matches.
 const Delegation = z.record(z.string().max(32), z.union([z.string().max(256), z.number()]));
+// A sandbox profile's target names every repo of it; any other target is short.
+const MAX_TARGET = 8192;
 const Proof = { challenge: b64, assertion: Assertion };
 const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   challenge: z.object({
@@ -103,7 +112,7 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
     devicePublicKey: b64.optional(),
     label: str,
     action: z.string().regex(/^[a-z-]{1,64}$/).optional(),
-    target: z.string().min(1).max(256).optional(),
+    target: z.string().min(1).max(MAX_TARGET).optional(),
     agent: z.string().min(1).max(128).optional(),
     grants: Grants.optional(),
     origin: Origin.optional(),
@@ -135,6 +144,8 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   }),
   "push-allowed": z.object({}),
   "push-allowed-change": z.object({ action: z.enum(["push-allow", "push-disallow"]), target: z.string().min(1).max(254), challenge: b64, assertion: Assertion }),
+  "sandbox-repos": z.object({}),
+  "sandbox-repos-change": z.object({ action: z.enum(["sandbox-repo-add", "sandbox-repo-remove"]), target: z.string().min(1).max(MAX_TARGET), challenge: b64, assertion: Assertion }),
   revoke: z.union([
     z.object({ spacesRevoke: z.string().min(1).max(4096) }),
     z.object({ passkeyId: z.string().min(1).max(512), ...Proof }),
@@ -170,6 +181,14 @@ router.post("/:op", guard({ who: ["user"], body: { agent: grantedAgent }, check:
     return;
   }
   try {
+    // Before the passkey is asked for, too: a profile is added as it is.
+    if (body.data["action"] === "sandbox-repo-add") {
+      const problem = await sandboxProfileProblem(user.orgId, String(body.data["target"]));
+      if (problem) {
+        res.status(400).json({ success: false, error: problem });
+        return;
+      }
+    }
     // A first passkey needs Spaces' vouch to name this Claw user id: bind it to the person first,
     // on their own Spaces session (the vouch is asked for right after this challenge).
     if (op === "challenge" && body.data["purpose"] === "register") {
@@ -183,6 +202,7 @@ router.post("/:op", guard({ who: ["user"], body: { agent: grantedAgent }, check:
     // The org's admins changed: claw-auth's kept copy of the list (agent-acl.ts) is stale.
     if (op === "admins-change") forgetOrgAdmins(user.orgId);
     if (op === "llm-endpoints-change") forgetLlmEndpoints(user.orgId);
+    if (op === "sandbox-repos-change") forgetSandboxProfiles(user.orgId);
     res.json({ success: true, data });
   } catch (err) {
     const status = err instanceof DataPlaneError && err.status < 500 ? err.status : 502;

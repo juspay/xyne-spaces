@@ -50,7 +50,8 @@ const RECHECK_MS = 10 * 60 * 1000;
 type DeviceOp =
   | "challenge" | "register" | "register-confirm" | "register-resend" | "passkeys-reset" | "approve" | "list" | "revoke" | "delegate"
   | "delegate-connection" | "connection-delegations" | "admins" | "admins-change" | "agent-grants" | "agent-grants-change"
-  | "llm-endpoints" | "llm-endpoints-change" | "push-allowed" | "push-allowed-change";
+  | "llm-endpoints" | "llm-endpoints-change" | "push-allowed" | "push-allowed-change"
+  | "sandbox-repos" | "sandbox-repos-change";
 /** claw-auth's /devices/:op, its `data` checked against `schema`; rejects with an HttpError. */
 type DeviceApi = <S extends z.ZodType>(op: DeviceOp, body: Record<string, unknown>, schema: S) => Promise<z.output<S>>;
 type User = { name: string; displayName?: string };
@@ -456,6 +457,11 @@ export const AgentGrantList = z.object({
 /** An org's admins, as the data plane keeps them (claw-auth's roles don't count). */
 export const OrgAdminList = z.object({ admins: z.array(z.object({ user: z.string(), addedBy: z.string(), addedAt: z.number() })) });
 export const PushAllowedList = z.object({ entries: z.array(z.object({ entry: z.string(), addedBy: z.string(), addedAt: z.number() })) });
+/** The sandbox profiles that list repos an org has; `repos` as host/owner/name. */
+export const SandboxRepoList = z.object({
+  profiles: z.array(z.object({ profile: z.string(), template: z.string(), repos: z.array(z.string()), addedBy: z.string(), addedAt: z.number() })),
+});
+export type SandboxRepoProfile = { profile: string; template: string; repos: string[] };
 export const LlmEndpointList = z.object({ endpoints: z.array(z.object({ origin: z.string(), approvedBy: z.string(), approvedAt: z.number() })) });
 
 /**
@@ -470,6 +476,10 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
   const delegateWith = async (op: "delegate" | "delegate-connection", user: User, delegation: Record<string, unknown>) => {
     const proof = await passkeyProof(api, user, vouch, op, { delegation }, [await sha256Hex(canonicalJson(delegation))]);
     await api(op, { delegation, ...proof }, z.unknown());
+  };
+  const changeSandboxRepos = async (user: User, org: string, action: "sandbox-repo-add" | "sandbox-repo-remove", target: string) => {
+    const proof = await passkeyProof(api, user, vouch, "org-admin", { action, target }, [org, action, target]);
+    return api("sandbox-repos-change", { action, target, ...proof }, SandboxRepoList);
   };
   return {
     ensure,
@@ -525,6 +535,12 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
       const proof = await passkeyProof(api, user, vouch, "org-admin", { action, target: entry }, [org, action, entry]);
       return api("push-allowed-change", { action, target: entry, ...proof }, PushAllowedList);
     },
+    /** The sandbox profiles that list repos the user's org has. */
+    sandboxRepos: () => api("sandbox-repos", {}, SandboxRepoList),
+    /** Add a profile (or replace it) in `org`; the passkey signs its template and every repo too. As changePushAllowed otherwise. */
+    addSandboxRepos: (user: User, org: string, { profile, template, repos }: SandboxRepoProfile) =>
+      changeSandboxRepos(user, org, "sandbox-repo-add", [profile, template, ...[...new Set(repos)].sort()].join(" ")),
+    removeSandboxRepos: (user: User, org: string, profile: string) => changeSandboxRepos(user, org, "sandbox-repo-remove", profile),
     /** The custom LLM endpoints the user's org's admins approved. */
     llmEndpoints: () => api("llm-endpoints", {}, LlmEndpointList),
     /**
@@ -942,7 +958,8 @@ export function isSealedText(s: unknown): boolean {
  * else the one the text has (`chatCommand`). The box holds the whole message as typed. The text
  * is signed and sent as typed only when it is blank, or the turn runs on the user's own device: a local folder is attached, or
  * claw-auth says so (`plainOnly`; `localProvider` is the local model picked for this turn).
- * Otherwise a turn that can't be sealed rejects.
+ * Otherwise a turn that can't be sealed rejects. With `intake` (the caller already has the key, as
+ * an artifact app's run does) claw-auth isn't asked for one.
  */
 export async function prepareChatTurn(input: {
   clawApiBase: string;
@@ -953,6 +970,7 @@ export async function prepareChatTurn(input: {
   attached?: readonly AttachedItem[] | undefined;
   localProvider?: string | undefined;
   command?: string | undefined;
+  intake?: TaskIntake | undefined;
   fetch?: typeof fetch | undefined;
 }): Promise<{ headers: Record<string, string>; sealedTask?: { keyId: string; epk: string; sealed: string }; command?: string }> {
   const { slug, conversationId, text, transitKey, attached, localProvider } = input;
@@ -960,7 +978,7 @@ export async function prepareChatTurn(input: {
   // Without an approved device, signing rejects and nothing is sent.
   if (!text.trim() || attached?.some((item) => item.type === "local-folder") || !(await stored())) return plain();
   const query = new URLSearchParams({ conversation: conversationId, ...(localProvider ? { localProvider } : {}) });
-  const intake = await taskIntake(`${input.clawApiBase}/api/v1/agent-chat/${encodeURIComponent(slug)}/task-intake?${query}`, input.fetch ?? fetch);
+  const intake = input.intake ?? await taskIntake(`${input.clawApiBase}/api/v1/agent-chat/${encodeURIComponent(slug)}/task-intake?${query}`, input.fetch ?? fetch);
   if (!intake) return plain();
   const sealedTask = await sealTask(intake, conversationId, text);
   const command = input.command ?? chatCommand(text);
