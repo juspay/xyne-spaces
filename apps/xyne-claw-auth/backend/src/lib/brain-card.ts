@@ -618,11 +618,12 @@ async function startNextBrainBatch(conversationId: string, current: CurrentBuild
   await rememberBrainBuildRun(conversationId, { ...current, sessionId, batch, startedAt: Date.now(), dispatchPayload, sessionContext });
 
   // 3. Start it as a continuation of the click's run (the data plane words its task). Its session
-  //    context is stored first: its first tool call is checked against it (a Brain agent run).
+  //    context is stored first: its first tool call is checked against it (a Brain agent run). Its
+  //    text has a marker only once the run has started, so it is stored with that in step 4.
   const { setSession } = await import("../routes/webhook.js");
   const { runFor } = await import("./run-control.js");
   const start = async () => {
-    await setSession(sessionId, sessionContext as unknown as Parameters<typeof setSession>[1]);
+    await setSession(sessionId, { ...sessionContext, task: "" } as unknown as Parameters<typeof setSession>[1]);
     return runFor(dispatchPayload, {
       userId: current.clawUserId,
       goalTurn: { turn: "brain-next-batch", maxTurns: MAX_BUILD_BATCHES },
@@ -638,7 +639,10 @@ async function startNextBrainBatch(conversationId: string, current: CurrentBuild
   }
 
   // 4. Its replies and its end come back like the first run's.
-  if (run.sessionId !== sessionId) await setSession(run.sessionId, sessionContext as unknown as Parameters<typeof setSession>[1]);
+  //    The run goes on without this: what was stored before it started is enough to deliver them.
+  await setSession(run.sessionId, sessionContext as unknown as Parameters<typeof setSession>[1]).catch((err) =>
+    log.warn(`[brain-card] next batch's session not stored with its text: ${errMsg(err)}`),
+  );
 
   // 5. A batch that goes silent (no result ever comes) is caught by the recovery watchdog, which
   //    ends it (run-recovery-worker.ts markExhausted → brainBuildRunEnded): the card shows Continue.

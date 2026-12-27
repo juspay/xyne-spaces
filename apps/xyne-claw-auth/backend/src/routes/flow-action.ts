@@ -2145,27 +2145,32 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         traceId: eventId,
         rootAgentSlug: brainAgent.slug,
       };
-      // This is now the conversation's build run: when it ends, however it ends, Spaces is told
-      // (webhook.ts / run recovery → brainBuildRunEnded), so a batch it leaves unfinished stops at
-      // once, and a batch that finished while more waits starts the next one (lib/brain-card.ts).
-      await clearBrainStopRequest(brainConversationId);
-      await markBrainBuildStarting(runSessionId);
-      await rememberBrainBuildRun(brainConversationId, {
-        sessionId: runSessionId,
-        spacesUserId: click.binding.ownerUserId,
-        workspaceId: click.binding.workspaceId,
-        clawUserId: callerUserId,
-        batch: 1,
-        startedAt: Date.now(),
-        dispatchPayload,
-        sessionContext,
-      });
-      // The card shows the build under way (with Stop) at once, not only once the batch is claimed.
-      void redrawBrainCard(click.binding.workspaceId, click.binding.ownerUserId);
-      // Stored before the run starts: its first tool call is checked against it (a Brain agent run).
       const { setSession } = await import("./webhook.js");
-      await setSession(runSessionId, sessionContext);
-      const run = await runFor(dispatchPayload, { userId: callerUserId, ...(cardRun ? { browser: cardRun } : {}) });
+      const start = async () => {
+        // This is now the conversation's build run: when it ends, however it ends, Spaces is told
+        // (webhook.ts / run recovery → brainBuildRunEnded), so a batch it leaves unfinished stops at
+        // once, and a batch that finished while more waits starts the next one (lib/brain-card.ts).
+        await clearBrainStopRequest(brainConversationId);
+        await markBrainBuildStarting(runSessionId);
+        await rememberBrainBuildRun(brainConversationId, {
+          sessionId: runSessionId,
+          spacesUserId: click.binding.ownerUserId,
+          workspaceId: click.binding.workspaceId,
+          clawUserId: callerUserId,
+          batch: 1,
+          startedAt: Date.now(),
+          dispatchPayload,
+          sessionContext,
+        });
+        // The card shows the build under way (with Stop) at once, not only once the batch is claimed.
+        void redrawBrainCard(click.binding.workspaceId, click.binding.ownerUserId);
+        // Stored before the run starts: its first tool call is checked against it (a Brain agent run).
+        // Its text has a marker only once the run has started, so it is stored with that below.
+        await setSession(runSessionId, { ...sessionContext, task: "" });
+        return runFor(dispatchPayload, { userId: callerUserId, ...(cardRun ? { browser: cardRun } : {}) });
+      };
+      // Whatever stops the start, the slot and the build record are given back below.
+      const run = await start().catch((err: unknown) => ({ ok: false as const, error: errMsg(err), status: 0, sessionId: runSessionId }));
       if (!run.ok) {
         const { drainNextQueued } = await import("./webhook.js");
         await drainNextQueued(brainConversationId, brainAgent.slug, slotToken).catch(() => {});
@@ -2175,7 +2180,10 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         return;
       }
 
-      if (run.sessionId !== runSessionId) await setSession(run.sessionId, sessionContext);
+      // The run goes on without this: what was stored before it started is enough to deliver its end.
+      await setSession(run.sessionId, sessionContext).catch((err) =>
+        log.warn("[flow-action] brain-build: session not stored with its text", { error: errMsg(err) }),
+      );
       // The click's approved run, which every next batch continues (pinned: a chat approved later in this DM can't replace it).
       await keepBrainBuildApproval(brainConversationId, runSessionId, callerUserId).catch((err) =>
         log.warn("[flow-action] brain-build: approved run not kept", { error: errMsg(err) }),

@@ -9,6 +9,7 @@ import type { Request, Response } from "express";
  */
 
 const state = vi.hoisted(() => ({
+  replaced: undefined as string | undefined,
   tables: {} as Record<string, Array<Record<string, any>>>,
   agentAdmins: new Set<string>(),
   members: new Map<string, string[]>(),
@@ -62,7 +63,7 @@ vi.mock("../queue/scheduled-jobs-queue.js", () => ({
   cancelJob: vi.fn(async () => undefined),
   cancelCronJob: vi.fn(async () => undefined),
 }));
-vi.mock("../queue/run-recovery-worker.js", () => ({ handleRunCompletion: vi.fn(async () => null) }));
+vi.mock("../queue/run-recovery-worker.js", () => ({ handleRunCompletion: vi.fn(async () => null), isReplacedRun: async (id: string) => state.replaced === id }));
 vi.mock("../repositories/index.js", () => ({
   agentRunRepository: {
     withOpenScope: async (rows: unknown) => rows,
@@ -537,6 +538,19 @@ describe("a job's result (handleScheduledJobResult)", () => {
     expect(state.tables["ScheduledJobRun"]).toEqual([expect.objectContaining({ result: "⟦ref:r_out⟧" })]);
     expect(vi.mocked(deliverToJobThread).mock.calls.at(-1)![2]).toMatchObject({ markdownText: "Three new tickets today" });
     expect(JSON.stringify([state.finalized, state.messages, state.tables["ScheduledJobRun"]])).not.toContain("Three new tickets");
+  });
+
+  it.each(["completed", "cancelled"])("writes and posts nothing for a run recovery replaced (%s)", async (status) => {
+    Object.assign(state, { finalized: [], messages: [], replaced: "sess-job-a" });
+    state.tables["ScheduledJobRun"] = [];
+    vi.mocked(deliverToJobThread).mockClear();
+    const payload = { sessionId: "sess-job-a", status, result: "late" };
+    const asRun = <T>(fn: () => Promise<T>) => runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: ORG1, sessionId: "sess-job-a", agentSlug: "helper" }, fn);
+    const out = await asRun(() => handleScheduledJobResult({ sid: "sess-job-a", uid: "user-a" }, "job-a", payload, payload));
+    await asRun(() => out.after!());
+    state.replaced = undefined;
+    expect([state.finalized, state.messages, state.tables["ScheduledJobRun"]]).toEqual([[], [], []]);
+    expect(vi.mocked(deliverToJobThread)).not.toHaveBeenCalled();
   });
 
   it("refreshes a dashboard share for a run whose task began with /dashboard (its row's command), not for another", async () => {

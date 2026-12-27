@@ -39,7 +39,7 @@ import {
   cancelCronJob,
   type ScheduledJobData,
 } from "../queue/scheduled-jobs-queue.js";
-import { handleRunCompletion } from "../queue/run-recovery-worker.js";
+import { handleRunCompletion, isReplacedRun } from "../queue/run-recovery-worker.js";
 import { isDashboardCommand, refreshScheduledDashboardShare } from "../services/dashboardShareRefreshService.js";
 import { designShareUrl } from "./design-shares.js";
 import { deliverToJobThread } from "../lib/scheduled-job-card.js";
@@ -1277,6 +1277,12 @@ export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "s
 }
 
 async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultPayload, payload: ScheduledJobResultPayload): Promise<void> {
+  // A slow run that recovery replaced: the other one's result and cards are the job's. Before its rows
+  // are written: recovery delivers this run's saved result if the other one brings none.
+  if (payload.sessionId && (await isReplacedRun(payload.sessionId).catch(() => false))) {
+    log.info(`[scheduled-jobs/result] Job ${id}: ignoring the result of replaced run ${payload.sessionId}`);
+    return;
+  }
   let resultChatMessageId: string | null = null;
   let resultCommand: string | undefined;
   const errorClass = payload.error ? runErrorClass(payload.error) : null;
