@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
@@ -62,6 +62,15 @@ it("a conversation's workspace outlasts a day's wait for an approval, and its ne
   age(dir, 30); // idle anew since that turn
   await sweepRunFolders();
   expect(existsSync(file(dir))).toBe(true);
+});
+
+it("a workspace's age counts from its last run's start when that run never released it", async () => {
+  const dir = await createWorkspace("crashed_agent");
+  await releaseWorkspace("crashed_agent", { oneOff: false });
+  age(dir, 47);
+  await createWorkspace("crashed_agent");
+  expect(Date.now() - statSync(dir).mtimeMs).toBeLessThan(60_000);
+  await releaseWorkspace("crashed_agent", { oneOff: false });
 });
 
 it("an idle workspace goes: after two days, or when its conversation is cleared", async () => {

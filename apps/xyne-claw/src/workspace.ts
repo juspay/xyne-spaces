@@ -68,6 +68,8 @@ export async function createWorkspace(key: string): Promise<string> {
   const dir = workspacePath(key);
   users.set(key, (users.get(key) ?? 0) + 1);
   await mkdir(dir, { recursive: true });
+  // Its age counts from this start too: if this process stops before the release, the next one's sweep keeps it.
+  await utimes(dir, new Date(), new Date()).catch(() => {});
   log.info(`[workspace] Created ${dir}`);
   return dir;
 }

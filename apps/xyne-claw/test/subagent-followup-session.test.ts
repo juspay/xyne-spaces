@@ -34,14 +34,14 @@ afterEach(() => vi.unstubAllGlobals());
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const search = { name: "Xyne_Spaces__spaces-search", description: "", parameters: { type: "object", properties: {} }, execute: async () => ({ content: [], details: {} }) };
-async function ask(sessionKey: () => string | undefined, params: Record<string, unknown>): Promise<void> {
+async function ask(sessionKey: () => string | undefined, params: Record<string, unknown>, parentSessionId?: string): Promise<void> {
   const { subagentTools } = buildSubagentTools(
     [{ serverType: "xyne-spaces", serverName: "Xyne_Spaces", tools: [search], writeTools: [] } as never],
     undefined,
     undefined,
     undefined,
     undefined,
-    { parentWorkingDir: root, parentMeta: { conversationId: "conv", agentSlug: "helper" }, sessionKey } as never,
+    { parentWorkingDir: root, parentMeta: { conversationId: "conv", agentSlug: "helper" }, sessionKey, parentSessionId } as never,
   );
   const tool = subagentTools.find((t) => t.name === "spaces")!;
   const text = Object.keys((tool.parameters as { properties: Record<string, unknown> }).properties).find((name) => !["session_id", "run_in_background"].includes(name))!;
@@ -66,4 +66,9 @@ it("is resumed while its transcript is there, and starts anew once that was clea
   await ask(() => "conv_helper", { session_id: "h1" });
   expect(readdirSync(dir)).toHaveLength(1);
   expect(opened).toEqual([{ dir, resume: false }, { dir, resume: true }]);
+});
+
+it("is shared between equal questions of one session only", async () => {
+  await Promise.all(["conv_a", "conv_a", "a2a_2_b"].map((key) => ask(() => key, {}, "run-1")));
+  expect(opened.map((o) => path.dirname(o.dir)).sort()).toEqual(["a2a_2_b", "conv_a"].map((key) => path.join(sessionDir(key), "subagents", "spaces")));
 });

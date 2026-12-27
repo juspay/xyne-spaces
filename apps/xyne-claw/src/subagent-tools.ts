@@ -192,11 +192,12 @@ function normalizeQuestion(q: string): string {
   return q.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-function subagentCacheKey(subagentName: string, question: string): string {
+/** `session`: a run and the agents it calls share one cache, but an answer's follow-up handle is good only in its own session. */
+function subagentCacheKey(subagentName: string, question: string, session: string | undefined): string {
   const norm = normalizeQuestion(question);
   // Hash so the key stays bounded even for very long prompts. SHA-1 because
   // it's faster than SHA-256 and we don't need cryptographic strength.
-  const h = crypto.createHash("sha1").update(`${subagentName}::${norm}`).digest("hex");
+  const h = crypto.createHash("sha1").update(`${session ?? ""}::${subagentName}::${norm}`).digest("hex");
   return h;
 }
 
@@ -659,7 +660,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
       if (parentSid && !followUpId) {
         const subMap = subagentResultCache.get(parentSid) ?? new Map<string, CachedEntry>();
         if (!subagentResultCache.has(parentSid)) subagentResultCache.set(parentSid, subMap);
-        const key = subagentCacheKey(def.name, question);
+        const key = subagentCacheKey(def.name, question, progressCtx?.sessionKey?.());
         return shareSubagentRun(subMap, key, doExecute, () =>
           log.info(`[${def.name}] Cache hit (parent=${parentSid.slice(0,8)} key=${key.slice(0,8)}) — sharing in-flight/completed result`),
         );
