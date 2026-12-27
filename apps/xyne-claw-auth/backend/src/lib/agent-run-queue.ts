@@ -5,12 +5,16 @@ import { createLogger } from "../logger.js";
 import { redisService } from "../redis.js";
 import { hasActiveRunRecovery, getRecoveryRootSessionId } from "../queue/run-recovery-worker.js";
 import { errMsg } from "./errors.js";
+import { LocalSlots } from "./local-slots.js";
 
 const log = createLogger("agent-run-queue");
 
 export const WRITE_AUTOMATION_MAX_CONCURRENT = 3;
 export const AGENT_RUN_QUEUE_CAP = Number(process.env["CLAW_AGENT_RUN_QUEUE_CAP"] ?? "200");
 const SLOT_LEASE_MS = Number(process.env["CLAW_AGENT_RUN_SLOT_TTL_MS"] ?? String(3 * 60 * 60 * 1000));
+/** Slots counted here while Redis is down; their results may land on another pod, so they end sooner. */
+const localSlots = new LocalSlots();
+const LOCAL_SLOT_MS = 15 * 60 * 1000;
 const UNDISPATCHED_GRACE_MS = 10 * 60 * 1000;
 const DRAIN_INTERVAL_MS = Number(process.env["CLAW_AGENT_RUN_QUEUE_DRAIN_MS"] ?? "30000");
 const MAX_DISPATCH_ATTEMPTS = 3;
@@ -126,12 +130,13 @@ export async function admitAutomationRun(agentKey: string, sessionId: string): P
       );
     return granted === 1;
   } catch (err) {
-    log.warn(`admit failed agent=${agentKey} session=${sessionId} — failing open: ${errMsg(err)}`);
-    return true;
+    log.warn(`admit failed agent=${agentKey} session=${sessionId} — counting slots in this process: ${errMsg(err)}`);
+    return localSlots.take(agentKey, sessionId, WRITE_AUTOMATION_MAX_CONCURRENT, LOCAL_SLOT_MS);
   }
 }
 
 export async function rebindAutomationRun(agentKey: string, fromId: string, toSessionId: string): Promise<void> {
+  localSlots.rename(agentKey, fromId, toSessionId);
   try {
     await redisService.getConnection().eval(REBIND_LUA, 1, slotsKey(agentKey), fromId, toSessionId);
   } catch (err) {
@@ -170,6 +175,7 @@ async function freeSlots(agentKey: string, sessionIds: string[]): Promise<void> 
 }
 
 export async function releaseAutomationRun(agentKey: string, sessionId: string): Promise<void> {
+  localSlots.free(agentKey, sessionId);
   try {
     await freeSlots(agentKey, [sessionId]);
   } catch (err) {
