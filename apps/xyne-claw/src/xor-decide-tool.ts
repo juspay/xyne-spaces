@@ -5,7 +5,7 @@ import { decideBatch, formatDecisions, MAX_ITEMS, validateQuestions, type Decide
 import { recordDebug } from "./citations.js";
 import { currentSubagentMcpId } from "./subagent-mcp-context.js";
 import { isImageDataUrl } from "./xor.js";
-import { currentDataPlaneRun, sealArgsFor } from "./data-plane.js";
+import { currentDataPlaneRun } from "./data-plane.js";
 import { createLogger } from "./logger.js";
 import { metric } from "./metrics.js";
 
@@ -56,15 +56,6 @@ export async function prepareItems(
   }
   return { items };
 }
-
-/** The arguments that arrive as markers, which the classifier call fills. An image has to be read here. */
-const SEALED_ARGS = {
-  type: "object",
-  properties: {
-    items: { type: "array", items: { type: "object", properties: { text: { type: "string" } } } },
-    context: { type: "string" },
-  },
-};
 
 const HOUR_MS = 3_600_000;
 const usage = new Map<string, Array<{ at: number; items: number }>>();
@@ -125,7 +116,6 @@ export function decideStats(questions: DecideQuestion[], result: DecideResult, m
 }
 
 export function buildXorDecideTool(meta: Record<string, string>, options: { itemsPerHour?: Record<string, number> } = {}): ToolDefinition {
-  if (currentDataPlaneRun()) sealArgsFor(xorDecideTool.slug, SEALED_ARGS);
   const tool: ToolDefinition = {
     name: xorDecideTool.slug,
     label: "xor decide",

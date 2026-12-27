@@ -985,7 +985,6 @@ describe("tool arguments", () => {
 
   it("our own tools that take the model's text register it, and leave readable what they act on here", async () => {
     const { AgentDelegationGovernor, buildCallableAgentTools, buildOrchestratorCallableAgentTool } = await import("../src/agent-delegation.js");
-    const { buildXorDecideTool } = await import("../src/xor-decide-tool.js");
     const { buildSuggestGoalTool } = await import("../src/suggest-goal-tool.js");
     const { buildSuggestConnectorsTool } = await import("../src/suggest-connectors.js");
     const { buildSuggestProvidersTool } = await import("../src/suggest-providers.js");
@@ -997,14 +996,12 @@ describe("tool arguments", () => {
       const governor = new AgentDelegationGovernor();
       const [ask] = buildCallableAgentTools([{ ...callee, paramName: "issue" }], governor, runner);
       buildOrchestratorCallableAgentTool([callee], governor, async () => callee, runner);
-      buildXorDecideTool({});
       buildSuggestGoalTool(() => {});
       buildSuggestConnectorsTool({});
       buildSuggestProvidersTool({});
       expect(Object.fromEntries(run.sealArgs)).toEqual({
         ask_infra_doctor: ["/issue"],
         "call-agent": ["/task"],
-        "xor-decide": ["/items/*/text", "/context"],
         "suggest-goal": ["/condition", "/rationale"],
         "suggest-connectors": ["/title"],
         "suggest-providers": ["/title"],
