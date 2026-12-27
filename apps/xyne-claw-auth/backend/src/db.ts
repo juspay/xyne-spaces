@@ -109,8 +109,8 @@ const flow: Rule = (v) =>
 const contextItem: Rule = (v) =>
   isLocalFolderContextItem(v) || (isObject(v) && Object.entries(v).every(([k, x]) => PLAIN_CONTEXT_KEYS.has(k) || x == null || (typeof x === "string" ? isRefsOnly(x) : sealedJson()(x))));
 
-/** A plan's texts are markers. Another binding's data (a pull request's) is written by id and stays as it is. */
-const planData: Rule = (v) => !isObject(v) || !Array.isArray(v["todos"]) || (v["todos"].every((t) => isObject(t) && refs(t["title"])) && refs(v["title"]) && refs(v["desc"]) && refs(v["document"]));
+/** A plan's texts and a pull request's title and description are markers. */
+const planData: Rule = (v) => !isObject(v) || (each((t) => isObject(t) && refs(t["title"]))(v["todos"]) && refs(v["title"]) && refs(v["desc"]) && refs(v["document"]));
 
 /** What a twin event's trace says besides its sealed JSON: which run, how far, and a gate's decision. */
 const twinTrace: Rule = (v) =>

@@ -64,6 +64,17 @@ describe("listConversationPrBindings", () => {
     ]);
   });
 
+  it("names a PR whose title is sealed by its number only", async () => {
+    findMany.mockResolvedValue([
+      row({ data: { provider: "github", title: "⟦ref:r_000000000000000000000001⟧", repo: "XYN/spaces", number: 42 } }),
+    ]);
+    const bindings = await listConversationPrBindings("conv-1");
+    expect(bindings[0]).not.toHaveProperty("title");
+    const block = prBindingsContextBlock(bindings, "coder");
+    expect(block).toContain("- **XYN/spaces#42** · status: open · opened by you");
+    expect(block).not.toContain("⟦");
+  });
+
   it("skips rows without readable card data", async () => {
     findMany.mockResolvedValue([row({ data: { provider: "github" } }), row({ data: null })]);
     expect(await listConversationPrBindings("conv-1")).toEqual([]);

@@ -510,6 +510,8 @@ import {
   upsertWidgetBinding,
   findPrBindingByUrl,
   readPrBindingData,
+  isPrTitle,
+  sealedPrData,
   normalizePrUrl,
   setWidgetBindingStatus,
   upsertPlanBinding,
@@ -5825,7 +5827,7 @@ function coercePrInput(raw: unknown): PrProgressInput | null {
 
 const prRenderQueue = new Map<string, Promise<void>>();
 
-async function doRenderPrCard(
+export async function doRenderPrCard(
   sessionId: string,
   pr: PrProgressInput,
   conversationId?: string | null,
@@ -5884,7 +5886,7 @@ async function doRenderPrCard(
     // conversationId lands the card IN THE THREAD (channelId alone hits root).
     const resp = await spacesBot(
       "chat/postMessage",
-      { body: { channelId: ctx.channelId, conversationId: ctx.conversationId, flow, userId: ctx.spacesAppUserId } },
+      { body: { channelId: ctx.channelId, conversationId: ctx.conversationId, flow, userId: ctx.spacesAppUserId }, runId: await dataPlaneRunFor(sessionId) },
       ctx.bot,
     );
     const messageId = resp.messageId;
@@ -5907,7 +5909,7 @@ async function doRenderPrCard(
     // validateChannelAccessForPost.
     await spacesBot(
       "chat/updateMessage",
-      { body: { messageId: existing, flowJSON: flow, userId: ctx.spacesAppUserId, channelId: ctx.channelId } },
+      { body: { messageId: existing, flowJSON: flow, userId: ctx.spacesAppUserId, channelId: ctx.channelId }, runId: await dataPlaneRunFor(sessionId) },
       ctx.bot,
     );
   }
@@ -5919,7 +5921,7 @@ async function doRenderPrCard(
   // is gone reads this to update this card in place. Best-effort — a binding failure
   // must never break the render, and a missing URL just means the webhook can't
   // find it (we log so that's visible). We store the card-rebuild fields in
-  // `data` so the webhook renders an identical card with the new status.
+  // `data`, the title and description sealed for the run's owner.
   try {
     // Empty-after-normalize (e.g. a protocol-only URL) MUST be stored as null,
     // never "" — a webhook lookup by a real URL could never match "", and an ""
@@ -5931,13 +5933,20 @@ async function doRenderPrCard(
         `[pr-card] binding has no usable PR url (screenId=${screenId}) — webhook status updates won't find this card`,
       );
     }
-    const bindingData: Record<string, unknown> = { provider: pr.provider, title: pr.title };
-    if (pr.url) bindingData["url"] = pr.url;
-    if (pr.ticketId) bindingData["ticketId"] = pr.ticketId;
-    if (pr.desc) bindingData["desc"] = pr.desc;
-    if (pr.repo) bindingData["repo"] = pr.repo;
-    if (pr.number !== undefined) bindingData["number"] = pr.number;
     if (!ctx.agentOrgId) throw new Error("the run's context names no agent org");
+    const bindingData = await sealedPrData(
+      { orgId: ctx.agentOrgId, screenId, conversationId: ctx.conversationId, agentSlug: ctx.agentSlug ?? null },
+      {
+        provider: pr.provider,
+        title: pr.title,
+        ownerUserId: ctx.targetUserId ?? ctx.senderId,
+        ...(pr.url ? { url: pr.url } : {}),
+        ...(pr.ticketId ? { ticketId: pr.ticketId } : {}),
+        ...(pr.desc ? { desc: pr.desc } : {}),
+        ...(pr.repo ? { repo: pr.repo } : {}),
+        ...(pr.number !== undefined ? { number: pr.number } : {}),
+      },
+    );
     await upsertWidgetBinding({
       orgId: ctx.agentOrgId,
       kind: "pr",
@@ -5994,7 +6003,7 @@ interface PrEventInput {
   prUrl: string;
   number?: string | number;
   repo?: string;
-  /** Current PR title; absent from older senders, in which case the card keeps its own. */
+  /** Current PR title, which the card shows: the stored one is sealed. An event without one updates nothing. */
   title?: string;
 }
 
@@ -6024,14 +6033,16 @@ function coercePrEventInput(raw: unknown): PrEventInput | null {
 
 type PrEventOutcome = { outcome: "updated" | "posted" } | { outcome: "skipped"; reason: string };
 
-async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcome> {
+export async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcome> {
   const binding = await findPrBindingByUrl(ev.prUrl);
   if (!binding) return { outcome: "skipped", reason: "no-binding" };
 
   const cardData = readPrBindingData(binding);
   if (!cardData) return { outcome: "skipped", reason: "binding-missing-card-data" };
-  const title = ev.title ?? cardData.title;
-  if (binding.status === ev.status && title === cardData.title) {
+  const title = ev.title;
+  if (!title) return { outcome: "skipped", reason: "event-has-no-title" };
+  const sameTitle = isPrTitle(binding.screenId, cardData, title);
+  if (binding.status === ev.status && sameTitle) {
     return { outcome: "skipped", reason: "dedup-same-status" };
   }
 
@@ -6054,6 +6065,7 @@ async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcome> {
   const userId = await botUserIdFor(bot);
   if (!userId) return { outcome: "skipped", reason: "no-bot-user" };
 
+  // The description is sealed in the binding and no event brings it, so the updated card has none.
   // The binding's own screenId, so the card reconciles onto the agent's original.
   const flow = buildPrFlow(
     {
@@ -6061,7 +6073,6 @@ async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcome> {
       status: ev.status,
       title,
       ...(cardData.url ? { url: cardData.url } : {}),
-      ...(cardData.desc ? { desc: cardData.desc } : {}),
       ...(cardData.ticketId ? { ticketId: cardData.ticketId } : {}),
     },
     {
@@ -6108,13 +6119,15 @@ async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcome> {
   // Record what the card now shows so a re-delivered webhook is a no-op.
   // Best-effort: if this write fails a re-delivery just re-renders the same card,
   // so log rather than swallow, to surface a persistent failure.
-  const data = title === cardData.title ? undefined : { ...(binding.data as Record<string, unknown>), title };
-  await setWidgetBindingStatus(binding.id, ev.status, messageId, data).catch((e) =>
+  try {
+    const data = sameTitle ? undefined : await sealedPrData(binding, { ...cardData, title });
+    await setWidgetBindingStatus(binding.id, ev.status, messageId, data);
+  } catch (e) {
     clog.warn(
-      `[webhook/pr-event] setWidgetBindingStatus failed (binding=${binding.id} status=${ev.status}):`,
+      `[webhook/pr-event] recording the card failed (binding=${binding.id} status=${ev.status}):`,
       e instanceof Error ? e.message : e,
-    ),
-  );
+    );
+  }
   return { outcome };
 }
 
