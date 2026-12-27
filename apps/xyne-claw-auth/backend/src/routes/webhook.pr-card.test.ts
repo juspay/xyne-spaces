@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
   sealed: [] as Array<{ owner: unknown; text: string }>,
   sent: [] as Array<{ path: string; body: Record<string, any>; runId?: string | null }>,
   ctx: {} as Record<string, unknown>,
+  warned: [] as string[],
 }));
 
 vi.hoisted(async () => {
@@ -22,7 +23,7 @@ vi.mock("../config.js", () => ({
   },
 }));
 vi.mock("../logger.js", () => ({
-  createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
+  createLogger: () => ({ error: vi.fn(), warn: (line: string) => void m.warned.push(line), info: vi.fn(), debug: vi.fn() }),
   createTraceId: () => "trace",
 }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ get: async () => null, set: async () => "OK", del: async () => 1 }) } }));
@@ -65,7 +66,7 @@ vi.mock("./servers.js", () => ({ isVisibleToUser: () => true, parseConnectorMeta
 vi.mock("./tools.js", () => ({ buildAvailableToolsCatalog: () => ({}) }));
 vi.mock("../services/storageService.js", () => ({ gcsService: {} }));
 
-const { doRenderPrCard, syncWebhookPrCard } = await import("./webhook.js");
+const { webhookRouter: router, doRenderPrCard, syncWebhookPrCard } = await import("./webhook.js");
 const { storedValueOk } = await vi.importActual<typeof import("../db.js")>("../db.js");
 
 const URL = "https://git.example/acme/app/pull/7";
@@ -77,7 +78,7 @@ const card = () => (m.sent.at(-1)!.body["flowJSON"] ?? m.sent.at(-1)!.body["flow
 
 beforeEach(async () => {
   Object.assign(m, {
-    row: null, sealed: [], sent: [],
+    row: null, sealed: [], sent: [], warned: [],
     ctx: { responseMode: "conversation", channelId: "ch-1", conversationId: "conv-1", bot: { clawAgentId: "ag-1", workspaceId: "ws-1" }, agentSlug: "coder", agentOrgId: "org-1", senderId: "user-1", spacesAppId: "app-1", spacesAppUserId: "bot-1" },
   });
   await render();
@@ -128,5 +129,24 @@ describe("a git host's event", () => {
     expect(await syncWebhookPrCard({ provider: "github", status: "merged", prUrl: URL })).toEqual({ outcome: "skipped", reason: "event-has-no-title" });
     expect(await event({ status: "merged" })).toEqual({ outcome: "updated" });
     expect(JSON.stringify(m.sent)).not.toContain("⟦");
+  });
+});
+
+describe("an event the route can't read", () => {
+  const post = (body: unknown) => {
+    const layers = (router as unknown as { stack: Array<{ route?: { path: string; stack: Array<{ handle: (req: unknown, res: unknown) => unknown }> } }> }).stack;
+    return layers.find((l) => l.route?.path === "/pr-event")!.route!.stack.at(-1)!.handle({ body }, { json: () => undefined });
+  };
+
+  it("is logged by the fields missing or wrong, with no value of it", async () => {
+    await post({ provider: "github", status: "half-open", title: TITLE });
+    await post({ provider: 7, status: "merged", prUrl: URL, title: TITLE, desc: DESC });
+    await post(undefined);
+    expect(m.warned).toEqual([
+      "[webhook/pr-event] rejected payload: status wrong, prUrl missing",
+      "[webhook/pr-event] rejected payload: provider wrong",
+      "[webhook/pr-event] rejected payload: body missing",
+    ]);
+    expect(m.sent).toHaveLength(1);
   });
 });

@@ -6007,19 +6007,24 @@ interface PrEventInput {
   title?: string;
 }
 
-function coercePrEventInput(raw: unknown): PrEventInput | null {
-  if (!raw || typeof raw !== "object") return null;
+/** The event, or the names of its required fields that are missing or wrong (never their values: the caller logs them). */
+function coercePrEventInput(raw: unknown): { event: PrEventInput } | { rejected: string[] } {
+  if (!raw || typeof raw !== "object") return { rejected: ["body missing"] };
   const o = raw as Record<string, unknown>;
   const provider = o["provider"];
   const status = o["status"];
   const prUrl = o["prUrl"] ?? o["url"];
-  if (typeof provider !== "string" || !PR_PROVIDERS.has(provider as PrProvider)) return null;
-  if (typeof status !== "string" || !PR_STATUSES.has(status as PrStatus)) return null;
-  if (typeof prUrl !== "string" || !prUrl.trim()) return null;
+  const fields: Array<[string, unknown, boolean]> = [
+    ["provider", provider, PR_PROVIDERS.has(provider as PrProvider)],
+    ["status", status, PR_STATUSES.has(status as PrStatus)],
+    ["prUrl", prUrl, typeof prUrl === "string" && prUrl.trim() !== ""],
+  ];
+  const rejected = fields.filter(([, , ok]) => !ok).map(([name, value]) => `${name} ${value === undefined || value === null || value === "" ? "missing" : "wrong"}`);
+  if (rejected.length > 0) return { rejected };
   const out: PrEventInput = {
     provider: provider as PrProvider,
     status: status as PrStatus,
-    prUrl: prUrl.trim(),
+    prUrl: (prUrl as string).trim(),
   };
   const repo = o["repo"];
   if (typeof repo === "string" && repo.trim()) out.repo = repo.trim();
@@ -6028,7 +6033,7 @@ function coercePrEventInput(raw: unknown): PrEventInput | null {
   else if (typeof number === "number" && Number.isFinite(number)) out.number = number;
   const title = o["title"];
   if (typeof title === "string" && title.trim()) out.title = title.trim();
-  return out;
+  return { event: out };
 }
 
 type PrEventOutcome = { outcome: "updated" | "posted" } | { outcome: "skipped"; reason: string };
@@ -6178,11 +6183,12 @@ router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-space
   // Ack immediately — never block the caller (the backend webhook handler).
   res.json({ success: true });
 
-  const ev = coercePrEventInput(req.body);
-  if (!ev) {
-    clog.warn(`[webhook/pr-event] rejected payload: ${JSON.stringify(req.body)?.slice(0, 300)}`);
+  const read = coercePrEventInput(req.body);
+  if ("rejected" in read) {
+    clog.warn(`[webhook/pr-event] rejected payload: ${read.rejected.join(", ")}`);
     return;
   }
+  const ev = read.event;
 
   // Serialize per PR URL so two rapid events for the same PR can't race the
   // status write (and thus the dedup check).

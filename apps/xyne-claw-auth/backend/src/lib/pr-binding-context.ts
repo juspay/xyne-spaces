@@ -8,7 +8,7 @@ const MAX_TITLE_CHARS = 160;
 
 export interface ConversationPrBinding {
   provider: string;
-  /** Absent when it is sealed: it opens only for the user and agent of the run that opened the PR. */
+  /** Absent when it is sealed: the run's context is sealed whole, and a marker inside a sealed text is never filled. */
   title?: string;
   status: string | null;
   agentSlug: string | null;
