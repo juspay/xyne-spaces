@@ -105,6 +105,14 @@ describe("the record of a finished run", () => {
   });
 });
 
+it("a result carries its answer once, as `result`", async () => {
+  const value = { invoices: 42 };
+  const [sent] = await deliver({ ...formatted({ type: "json", schema: { type: "object" } }, value), eventType: "automation" });
+  expect(JSON.parse(sent!["result"] as string)).toEqual(value);
+  const { result: _result, ...rest } = sent!;
+  expect(JSON.stringify(rest)).not.toContain("invoices");
+});
+
 describe("a finished run delivered again", () => {
   /** The pod ends after it wrote the record and before its result arrived. */
   const crashBeforeResult = async (more: object) => {

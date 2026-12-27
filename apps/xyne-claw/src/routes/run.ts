@@ -4439,13 +4439,11 @@ async function processBoundTask(
     // user gets a real reply alongside the attachment.
     let finalResultText = result.text;
 
-    // Structured output: derive the chat-visible text from the captured payload
-    // and (for type "json") expose the raw JSON to machine consumers.
+    // Structured output: the answer is the captured payload as text.
     //   - markdown      → the agent's markdown string, posted as-is.
-    //   - json+template → render the template to markdown for the chat reply;
-    //                     raw JSON still flows to workflow/trigger consumers.
-    //   - json          → pretty-printed JSON in the chat (no template).
-    let structuredOutputPayload: unknown;
+    //   - json+template → the template rendered to markdown.
+    //   - json          → pretty-printed JSON (no template).
+    let answerFromJson = false;
     if (
       structuredOutputActive &&
       outputFormat &&
@@ -4455,7 +4453,7 @@ async function processBoundTask(
       if (outputFormat.type === "markdown") {
         finalResultText = typeof v === "string" ? v : String(v);
       } else {
-        structuredOutputPayload = v;
+        answerFromJson = true;
         if (outputFormat.template) {
           try {
             finalResultText = renderTemplate(outputFormat.template, v);
@@ -4513,17 +4511,6 @@ async function processBoundTask(
       `llmCitations retrieved: ${llmCitations?.length ?? 0} keypoint(s) for session ${sessionId}`,
     );
 
-    const automationStructuredResult =
-      eventType === "automation"
-        ? coerceAutomationResult(finalResultText)
-        : undefined;
-    // `result` is always the plain chat/markdown answer (the structured
-    // `{result:...}` object travels separately in `automationResult` /
-    // `structuredOutput` for machine consumers). We do NOT stringify the
-    // wrapper into `result`: the Spaces RUN_AGENT executor posts the `result`
-    // field verbatim, so a stringified `{"result":"…\n…"}` showed up in threads
-    // as raw escaped JSON instead of the rendered answer. The executor still
-    // gets the structured form via `automationResult`.
     // Digital Twin mention flow: the ONLY user-visible reply is the structured
     // twin_deliver message (clean, first-person) — the raw assistant transcript
     // (with any process narration) never travels as `result`. A react-only or a
@@ -4688,21 +4675,12 @@ async function processBoundTask(
       result: callbackResultText,
       ...(emptyReason ? { emptyReason } : {}),
       ...(emptyReasonDetail ? { emptyReasonDetail } : {}),
-      // Raw JSON for machine consumers (chain-workflows/triggers). Present only
-      // for type "json" structured output; the chat `result` above may be the
-      // template-rendered markdown instead.
-      ...(structuredOutputPayload !== undefined
-        ? { structuredOutput: structuredOutputPayload }
-        : {}),
-      ...(automationStructuredResult !== undefined
-        ? { automationResult: automationStructuredResult }
-        : {}),
       // Digital Twin mention flow: the structured delivery claw-auth executes
       // (react and/or reply, and where) on approve. Absent ⇒ fail-closed silence.
       ...(twinDelivery !== undefined ? { twinDelivery } : {}),
       // The answer is markers: claw-auth sanitizes citations once it has filled it, against
       // these (the session's real tokens, kept readable in the history) and the filled tool cards.
-      ...(structuredOutputPayload === undefined && twinDelivery === undefined
+      ...(!answerFromJson && twinDelivery === undefined
         ? { citationTokens: result.sessionClfTokens ?? [] }
         : {}),
       toolsUsed: combinedToolsUsed,
@@ -4713,7 +4691,7 @@ async function processBoundTask(
         : {}),
       // The turn as ordered thinking / text / tool parts, ending in exactly the
       // answer delivered as `result`.
-      ...(result.parts?.length && structuredOutputPayload === undefined
+      ...(result.parts?.length && !answerFromJson
         ? { parts: TurnParts.alignFinalAnswer(result.parts, callbackResultText) }
         : {}),
       ...(result.latency ? { latency: result.latency } : {}),
@@ -4920,10 +4898,6 @@ async function processBoundTask(
       log(
         `Rescued result from ${pendingResponsesAtError.length} respond-to-user response(s) (length=${recoveredResultText.length})`,
       );
-      const automationResultAtError =
-        eventType === "automation"
-          ? coerceAutomationResult(recoveredResultText)
-          : undefined;
       await sendCallback(callbackUrl, sessionToken, {
         sessionId,
         userId,
@@ -4932,9 +4906,6 @@ async function processBoundTask(
         fastMode: fastModeForCallback,
         status: "completed",
         result: recoveredResultText,
-        ...(automationResultAtError !== undefined
-          ? { automationResult: automationResultAtError }
-          : {}),
         pendingResponses: pendingResponsesAtError,
         // A queued capability card must survive the copilot terminal path too,
         // or "what can you do?" silently loses its card on those agents.
@@ -5247,10 +5218,6 @@ async function processBoundTask(
     // accumulate across runs. No-op when the run never used todo-write.
     clearPlan(sessionId);
   }
-}
-
-function coerceAutomationResult(text: string): Record<string, unknown> {
-  return { result: text };
 }
 
 function buildLateFollowUpCallbackUrl(callbackUrl: string): string | undefined {
