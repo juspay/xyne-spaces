@@ -17,7 +17,7 @@ vi.mock("./util", async (importOriginal) => ({
   }),
 }));
 
-const { cardRunSignature, cardValuesHash, credentialPlace, CredentialPlaceError, DELEGATION_SECONDS, deviceClient, boundChallenge, canonicalJson, forgetTaskIntake, messageRunSignature, prepareChatTurn, runSignature, runSignatureHeaders, sealedRunSignatureHeaders, sha256Hex } =
+const { cardRunSignature, cardValuesHash, credentialPlace, CredentialPlaceError, DELEGATION_SECONDS, deviceClient, boundChallenge, canonicalJson, forgetTaskIntake, messageRunSignature, prepareChatTurn, runSignature, runSignatureHeaders, runStartSignature, sealedRunSignatureHeaders, sha256Hex } =
   await import("./device");
 
 let publicKey: CryptoKey;
@@ -79,6 +79,15 @@ describe("runSignature", () => {
     expect(payload["attached"]).toBe(await sha256Hex("channel\tch1\t\nticket\ttk1\tt1"));
   });
 
+  it("names the new files by the hash over their hashes, in any order", async () => {
+    const [a, b] = [await sha256Hex("a"), await sha256Hex("b")];
+    const files = await sha256Hex([a, b].sort().join("\n"));
+    const run = { conversation: "chat-1", agent: "helper", task: "hi" };
+    expect(await opened(await runStartSignature({ ...run, files: [a, b] }))).toMatchObject({ files });
+    expect(await opened(await runStartSignature({ ...run, files: [b, a] }))).toMatchObject({ files });
+    expect(await opened(await runStartSignature({ ...run, files: [] }))).not.toHaveProperty("files");
+  });
+
   it("carries the transit key when there is one", async () => {
     const payload = await opened(await runSignature("chat-1", "helper", "hi", "key.abc"));
     expect(payload).toMatchObject({ transitKey: "key.abc", task: await sha256Hex("hi") });
@@ -119,7 +128,7 @@ describe("prepareChatTurn", () => {
   });
   const intakeFetch = (status: number, data: Record<string, unknown> = {}) =>
     vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({ success: status === 200, data: { keyId: "k1", publicKey: intakeKey, org: "o", user: "u", agent: "a", ...data } }), { status }));
-  const turn = (slug: string, text: string, fetch: typeof globalThis.fetch, more: { attached?: { type: string; id: string }[]; localProvider?: string; command?: string } = {}) =>
+  const turn = (slug: string, text: string, fetch: typeof globalThis.fetch, more: { attached?: { type: string; id: string }[]; files?: string[]; localProvider?: string; command?: string } = {}) =>
     prepareChatTurn({ clawApiBase: "https://claw.test", slug, conversationId: "chat-1", text, fetch, ...more });
 
   it("seals the text and signs the box when claw-auth names an intake key, asking again only once told to forget it", async () => {
@@ -158,6 +167,14 @@ describe("prepareChatTurn", () => {
       const payload = await opened(sent.headers["x-claw-device-signature"]!);
       expect(payload["command"], text).toBe(command);
       expect(payload).not.toHaveProperty("task");
+    }
+  });
+
+  it("signs the turn's files, sealed or not", async () => {
+    const files = [await sha256Hex("a")];
+    for (const text of ["read this", "  "]) {
+      const { headers } = await turn("commands", text, intakeFetch(200), { files });
+      expect(await opened(headers["x-claw-device-signature"]!), text).toMatchObject({ files: await sha256Hex(files[0]!) });
     }
   });
 

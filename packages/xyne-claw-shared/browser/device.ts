@@ -667,7 +667,8 @@ export async function cardValuesHash(values: Record<string, unknown>): Promise<s
  * later call in it reads the agent from the run's record (plane/devices.rs check_run_agent). A
  * Spaces message or card click names no agent: Spaces itself says which agent it delivered the
  * message to (its claw/events.ts mintRunAgentToken). With a `task`, what the user `attached` (the
- * items sent with it) is signed too: the data plane scopes the run's Spaces calls to it.
+ * items sent with it) is signed too: the data plane scopes the run's Spaces calls to it. So are the
+ * new `files` it sends, each by the SHA-256 (hex) of its bytes: the run starts with exactly those.
  *
  * A task this browser sealed (`sealTask`) is named instead by `sealedTask`, the box's `sealed`
  * text, and `intakeKey`, the intake public key it was sealed to, as claw-auth relayed it: the
@@ -675,8 +676,8 @@ export async function cardValuesHash(values: Record<string, unknown>): Promise<s
  * command sent in the open beside the box, signed so it can't be changed on the way.
  */
 export type RunStart = { conversation: string; agent?: string | undefined; transitKey?: string | undefined } & (
-  | { task: string; attached?: AttachedItem[] | undefined }
-  | { sealedTask: string; intakeKey: string; command?: string | undefined; attached?: AttachedItem[] | undefined }
+  | { task: string; attached?: AttachedItem[] | undefined; files?: string[] | undefined }
+  | { sealedTask: string; intakeKey: string; command?: string | undefined; attached?: AttachedItem[] | undefined; files?: string[] | undefined }
   | { message: string; command?: string | undefined; click?: CardClick | undefined }
 );
 
@@ -708,22 +709,29 @@ export async function attachedClaim(items: readonly AttachedItem[] | undefined):
   return lines.length ? sha256Hex(lines.join("\n")) : undefined;
 }
 
+/** The signature's `files` claim: SHA-256 hex of the files' own hashes, sorted, one a line (plane/run_inputs.rs `claim`). None without files. */
+async function filesClaim(hashes: readonly string[] | undefined): Promise<string | undefined> {
+  return hashes?.length ? sha256Hex([...hashes].sort().join("\n")) : undefined;
+}
+
 /** The device signature that approves `run` (op "run"). */
 export async function runStartSignature(run: RunStart): Promise<string> {
   const attached = "message" in run ? undefined : await attachedClaim(run.attached);
+  const files = "message" in run ? undefined : await filesClaim(run.files);
   const what =
     "message" in run
       ? { message: run.message, ...(run.command ? { command: run.command } : {}), ...(run.click ? { card: { action: run.click.action, values: await cardValuesHash(run.click.values) } } : {}) }
       : {
           ...("sealedTask" in run ? { sealedTask: await sha256HexBytes(unb64url(run.sealedTask)), intakeKey: run.intakeKey, ...(run.command ? { command: run.command } : {}) } : { task: await sha256Hex(run.task) }),
           ...(attached ? { attached } : {}),
+          ...(files ? { files } : {}),
         };
   return deviceSignature({ op: "run", conversation: run.conversation, ...(run.agent ? { agent: run.agent } : {}), ...what, ...(run.transitKey ? { transitKey: run.transitKey } : {}) });
 }
 
 /** A run in `conversationId` for `agent` with `task` and what was `attached` to it (runStartSignature). */
-export async function runSignature(conversationId: string, agent: string, task: string, transitKey?: string, attached?: readonly AttachedItem[]): Promise<string> {
-  return runStartSignature({ conversation: conversationId, agent, task, transitKey, attached: attached ? [...attached] : undefined });
+export async function runSignature(conversationId: string, agent: string, task: string, transitKey?: string, attached?: readonly AttachedItem[], files?: string[]): Promise<string> {
+  return runStartSignature({ conversation: conversationId, agent, task, transitKey, attached: attached ? [...attached] : undefined, files });
 }
 
 /**
@@ -731,8 +739,8 @@ export async function runSignature(conversationId: string, agent: string, task: 
  * `sealed` text (`sealTask`) and `intakeKey` the intake public key it was sealed to, as claw-auth
  * relayed it; `command` is the one sent beside the box (runStartSignature).
  */
-export async function sealedRunSignature(conversationId: string, agent: string, sealedTask: string, intakeKey: string, transitKey?: string, attached?: readonly AttachedItem[], command?: string): Promise<string> {
-  return runStartSignature({ conversation: conversationId, agent, sealedTask, intakeKey, command, transitKey, attached: attached ? [...attached] : undefined });
+export async function sealedRunSignature(conversationId: string, agent: string, sealedTask: string, intakeKey: string, transitKey?: string, attached?: readonly AttachedItem[], command?: string, files?: string[]): Promise<string> {
+  return runStartSignature({ conversation: conversationId, agent, sealedTask, intakeKey, command, transitKey, attached: attached ? [...attached] : undefined, files });
 }
 
 /**
@@ -755,13 +763,13 @@ export async function cardRunSignature(conversationId: string, messageId: string
 }
 
 /** The header that approves a run in `conversationId` for `agent` with `task` and what was `attached` (runSignature). */
-export async function runSignatureHeaders(conversationId: string, agent: string, task: string, transitKey?: string, attached?: readonly AttachedItem[]): Promise<Record<string, string>> {
-  return { "x-claw-device-signature": await runSignature(conversationId, agent, task, transitKey, attached) };
+export async function runSignatureHeaders(conversationId: string, agent: string, task: string, transitKey?: string, attached?: readonly AttachedItem[], files?: string[]): Promise<Record<string, string>> {
+  return { "x-claw-device-signature": await runSignature(conversationId, agent, task, transitKey, attached, files) };
 }
 
 /** The header that approves a run in `conversationId` for `agent` with the task box `sealedTask` and what was `attached` (sealedRunSignature). */
-export async function sealedRunSignatureHeaders(conversationId: string, agent: string, sealedTask: string, intakeKey: string, transitKey?: string, attached?: readonly AttachedItem[], command?: string): Promise<Record<string, string>> {
-  return { "x-claw-device-signature": await sealedRunSignature(conversationId, agent, sealedTask, intakeKey, transitKey, attached, command) };
+export async function sealedRunSignatureHeaders(conversationId: string, agent: string, sealedTask: string, intakeKey: string, transitKey?: string, attached?: readonly AttachedItem[], command?: string, files?: string[]): Promise<Record<string, string>> {
+  return { "x-claw-device-signature": await sealedRunSignature(conversationId, agent, sealedTask, intakeKey, transitKey, attached, command, files) };
 }
 
 /**
@@ -1025,13 +1033,15 @@ export async function prepareChatTurn(input: {
   text: string;
   transitKey?: string | undefined;
   attached?: readonly AttachedItem[] | undefined;
+  /** SHA-256 (hex) of each new file sent with the turn. */
+  files?: string[] | undefined;
   localProvider?: string | undefined;
   command?: string | undefined;
   intake?: TaskIntake | undefined;
   fetch?: typeof fetch | undefined;
 }): Promise<{ headers: Record<string, string>; sealedTask?: { keyId: string; epk: string; sealed: string }; command?: string }> {
-  const { slug, conversationId, text, transitKey, attached, localProvider } = input;
-  const plain = async () => ({ headers: await runSignatureHeaders(conversationId, slug, text, transitKey, attached) });
+  const { slug, conversationId, text, transitKey, attached, files, localProvider } = input;
+  const plain = async () => ({ headers: await runSignatureHeaders(conversationId, slug, text, transitKey, attached, files) });
   // Without an approved device, signing rejects and nothing is sent.
   if (!text.trim() || attached?.some((item) => item.type === "local-folder") || !(await stored())) return plain();
   const query = new URLSearchParams({ conversation: conversationId, ...(localProvider ? { localProvider } : {}) });
@@ -1039,7 +1049,7 @@ export async function prepareChatTurn(input: {
   if (!intake) return plain();
   const sealedTask = await sealTask(intake, conversationId, text);
   const command = input.command ?? chatCommand(text);
-  return { headers: await sealedRunSignatureHeaders(conversationId, slug, sealedTask.sealed, intake.publicKey, transitKey, attached, command), sealedTask, ...(command ? { command } : {}) };
+  return { headers: await sealedRunSignatureHeaders(conversationId, slug, sealedTask.sealed, intake.publicKey, transitKey, attached, command, files), sealedTask, ...(command ? { command } : {}) };
 }
 
 /** SHA-256 hex of bytes. */
