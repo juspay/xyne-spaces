@@ -42,10 +42,11 @@ async function completeViaClaw(messages: ChatMessage[], purpose?: string): Promi
   }
 
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/internal/entity-llm/complete`;
+  const requestBody = JSON.stringify({ messages, ...(purpose ? { purpose } : {}) });
   const res = await internalFetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
-    body: JSON.stringify({ messages, ...(purpose ? { purpose } : {}) }),
+    headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url, requestBody) },
+    body: requestBody,
     signal: AbortSignal.timeout(CLAW_TIMEOUT_MS),
   });
 

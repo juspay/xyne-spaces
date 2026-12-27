@@ -12,7 +12,7 @@ export function serviceCallsConfigured(): boolean {
   return serviceSigningConfigured();
 }
 
-/** Headers for claw-auth → xyne-claw runtime. Throws when claw-auth can't sign. */
-export function runtimeAuthHeaders(method: string, url: string): Record<string, string> {
-  return serviceAuthHeaders("xyne-claw", method, url);
+/** Headers for claw-auth → xyne-claw runtime, signing `body` (exactly as it is sent) if given. Throws when claw-auth can't sign. */
+export function runtimeAuthHeaders(method: string, url: string, body?: string): Record<string, string> {
+  return serviceAuthHeaders("xyne-claw", method, url, body);
 }

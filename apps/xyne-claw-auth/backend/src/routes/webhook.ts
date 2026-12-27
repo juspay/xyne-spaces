@@ -353,21 +353,22 @@ async function judgeChainContinuation(
 ): Promise<"continue" | "stop"> {
   try {
     const invocationSummary = summarizeChainToolInvocations(toolInvocations);
+    const requestBody = JSON.stringify({
+      agentResult,
+      sourceAgent,
+      targetAgent,
+      taskTemplate,
+      judgeContext,
+      ...(invocationSummary.length > 0 ? { toolInvocations: invocationSummary } : {}),
+    });
     const res = await internalFetch(`${CONFIG.xyneClawUrl}/chain-judge`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw", "POST", `${CONFIG.xyneClawUrl}/chain-judge`),
+        ...serviceAuthHeaders("xyne-claw", "POST", `${CONFIG.xyneClawUrl}/chain-judge`, requestBody),
         ...usageHeaders(usage),
       },
-      body: JSON.stringify({
-        agentResult,
-        sourceAgent,
-        targetAgent,
-        taskTemplate,
-        judgeContext,
-        ...(invocationSummary.length > 0 ? { toolInvocations: invocationSummary } : {}),
-      }),
+      body: requestBody,
       signal: AbortSignal.timeout(45_000),
     });
 
@@ -3035,14 +3036,15 @@ export async function forwardResult(
     }
   }
   try {
+    const requestBody = JSON.stringify(forwardBody);
     const res = await callbackFetch(deliveryUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         // Our own services get a service assertion; external callback targets never do.
-        ...(forwardToInternal ? internalServiceHeaders("POST", deliveryUrl) : {}),
+        ...(forwardToInternal ? internalServiceHeaders("POST", deliveryUrl, requestBody) : {}),
       },
-      body: JSON.stringify(forwardBody),
+      body: requestBody,
     }, { timeoutMs: 60_000 });
     if (!res.ok) {
       // 401/403 on an internal-classified target is the L-18 misconfiguration
@@ -5460,7 +5462,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     // ── Post /goal suggestion FlowUI card in thread ──
     // Set by the suggest-goal tool in claw when the agent has
     // config.suggestGoal=true. Renders a one-button FlowUI card — tapping
-    // hits /claw/api/v1/flow/action with actionType="start-goal" which
+    // hits /claw/api/v1/flow/app/:appId/action with actionType="start-goal" which
     // dispatches the same flow as a user typing /goal <condition>.
     // Condition rides in flowJSON.data (not the rendered rationale) so
     // multi-paragraph goals don't bloat the user-visible message. The card

@@ -94,17 +94,18 @@ export interface ConsumeClawStreamResult {
 }
 
 export async function consumeClawStream(opts: ConsumeClawStreamOptions): Promise<ConsumeClawStreamResult> {
+  const requestBody = JSON.stringify(opts.body);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Accept: "text/event-stream",
     ...(opts.extraHeaders ?? {}),
-    ...internalServiceHeaders("POST", opts.url),
+    ...internalServiceHeaders("POST", opts.url, requestBody),
   };
 
   const fetchInit = {
     method: "POST",
     headers,
-    body: JSON.stringify(opts.body),
+    body: requestBody,
     // `dispatcher` is an undici extension not in the DOM RequestInit type.
     dispatcher: streamDispatcher,
     ...(opts.signal ? { signal: opts.signal } : {}),

@@ -27,10 +27,11 @@ export async function tryChecksViaClaw(req: {
   if (!serviceCallsConfigured()) return { ok: false, status: 503, error: "claw is not reachable from this deployment" };
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/xor-decide/try`;
   try {
+    const requestBody = JSON.stringify(req);
     const res = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
-      body: JSON.stringify(req),
+      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url, requestBody) },
+      body: requestBody,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const data = (await res.json().catch(() => ({}))) as {
@@ -84,10 +85,11 @@ export async function evalChecksViaClaw(req: {
   if (!serviceCallsConfigured()) return { ok: false, status: 503, error: "claw is not reachable from this deployment" };
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/xor-decide/eval`;
   try {
+    const requestBody = JSON.stringify(req);
     const res = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
-      body: JSON.stringify(req),
+      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url, requestBody) },
+      body: requestBody,
       signal: AbortSignal.timeout(EVAL_TIMEOUT_MS),
     });
     const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string } & Partial<Extract<XorEvalResult, { ok: true }>>;

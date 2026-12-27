@@ -11,7 +11,8 @@
  * Claims { iss <service>, aud <service>, htm method, htu path (no query),
  *          iat, exp (≤ 60 s), jti (single use), qh (optional: SHA-256 hex of the query string,
  *          which binds it; only a bound query's facts are taken, signedQuery), bh (optional: SHA-256 hex of the
- *          body as sent; a route whose body names whom the call is for takes only a signed one, signedBody) }.
+ *          body as sent: a request with another body is refused; a route whose body names whom the call is for
+ *          takes only a signed one, signedBody) }.
  */
 
 import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, verify, type KeyObject } from "node:crypto";
@@ -169,7 +170,7 @@ export interface VerifiedService {
   bodyHash?: string | undefined;
 }
 
-const sha256Hex = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
+export const sha256Hex = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
 
 /** `qh`: the SHA-256 hex of a query string (without its `?`). */
 export function queryHash(query: string): string {
@@ -218,8 +219,9 @@ export function verifyServiceAssertion(
   const qh = payload["qh"];
   if (qh !== undefined && qh !== queryHash(opts.query ?? "")) return "not-bound-to-request";
   const jti = payload["jti"];
-  if (typeof jti !== "string" || !jti) return "malformed";
-  return { iss: iss as CallerService, jti, queryBound: qh !== undefined, bodyHash: typeof payload["bh"] === "string" ? payload["bh"] : undefined };
+  const bh = payload["bh"];
+  if (typeof jti !== "string" || !jti || (bh !== undefined && typeof bh !== "string")) return "malformed";
+  return { iss: iss as CallerService, jti, queryBound: qh !== undefined, bodyHash: bh };
 }
 
 /** Accept each assertion once (shared across replicas). "unavailable" when Redis can't say. */
@@ -276,6 +278,12 @@ export async function authenticateCaller(
     log.warn(`[service-assertion] rejected (${result}) ${req.method} ${requestPath(req)}`);
     return "rejected";
   }
+  // The body's bytes as received (http/parsers.ts); none for an empty body, or one no parser there reads.
+  const received = (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0);
+  if (result.bodyHash !== undefined && result.bodyHash !== sha256Hex(received)) {
+    log.warn(`[service-assertion] rejected (body is not the signed one) ${req.method} ${requestPath(req)}`);
+    return "rejected";
+  }
   const claim = await claimAssertionJti(result.jti, waitMs);
   if (claim === "unavailable") return "unavailable";
   if (claim === "replay") {
@@ -284,9 +292,7 @@ export async function authenticateCaller(
   }
   (req as Request & { callerService?: CallerService }).callerService = result.iss;
   if (result.queryBound) boundQueries.add(req);
-  // The body's bytes as received (http/parsers.ts).
-  const received = (req as unknown as { rawBody?: Buffer }).rawBody;
-  if (received && result.bodyHash === sha256Hex(received)) boundBodies.add(req);
+  if (result.bodyHash !== undefined) boundBodies.add(req);
   return result.iss;
 }
 

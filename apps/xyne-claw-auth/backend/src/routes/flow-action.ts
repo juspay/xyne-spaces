@@ -1,7 +1,7 @@
 /**
  * Flow action webhook handler.
  *
- * Spaces' FlowController calls this endpoint (POST /claw/api/v1/flow/action)
+ * Spaces' FlowController calls this endpoint (POST /claw/api/v1/flow/app/:appId/action)
  * when a user interacts with a Flow UI widget embedded in a chat message.
  *
  * Replaces the legacy YAML-frontmatter callback pattern entirely.
@@ -25,7 +25,6 @@ import { G4_PAUSED } from "../lib/http.js";
 import { classifyToolError, flowActionError } from "../lib/flow-action-error.js";
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
-import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
 import { runFor } from "../lib/run-control.js";
 import { ActAsRefused } from "../lib/act-as.js";
 import { DeviceSignature, type BrowserRun } from "../lib/transit.js";
@@ -90,8 +89,6 @@ const log = createLogger("flow-action");
 function sanitizeForLog(value: unknown): string {
   return String(value).replace(/[\r\n]+/g, " ");
 }
-
-const router = Router();
 
 /**
  * Flag a conversation's most-recent run as having touched a user-scoped
@@ -201,26 +198,6 @@ async function consumePlanCard(
     );
     return false;
   }
-}
-
-// ── Spaces signature re-verification ─────────────────────────────────────────
-// The handler below trusts body-supplied identity (context.userId = the user
-// who clicked the Flow button). The service assertion at the mount only proves
-// which service is calling — it does NOT bind that identity. The webhook /:agentSlug proxy forwards the
-// original raw bytes, Spaces' X-Xyne-Signature, and the agent slug; here we
-// re-run the per-agent HMAC check so context.userId is bound to a payload
-// Spaces actually signed. verifySpacesSignature keys off req.params.agentSlug,
-// so pin it from the forwarded header first. Verification always fails closed.
-function pinAgentSlugFromHeader(req: Request, _res: Response, next: NextFunction): void {
-  const slug = req.headers["x-agent-slug"];
-  if (typeof slug === "string" && slug.trim()) {
-    (req.params as Record<string, string>)["agentSlug"] = slug.trim();
-  }
-  const spacesAppId = req.headers["x-spaces-app-id"];
-  if (typeof spacesAppId === "string" && spacesAppId.trim()) {
-    (req.params as Record<string, string>)["spacesAppId"] = spacesAppId.trim();
-  }
-  next();
 }
 
 // ── Post-action message update ────────────────────────────────────────────────
@@ -3097,7 +3074,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
 
 /**
  * A click runs as the person who clicked: the user Spaces signed into the click's context (the
- * caller's check, verifySpacesSignature or verifyAgentFlowClick, bound it). Each card's handler
+ * caller's check, verifyAgentFlowClick, bound it). Each card's handler
  * then checks that person against the row or token the card names.
  */
 async function actAsClicker(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -3119,8 +3096,6 @@ async function actAsClicker(req: Request, res: Response, next: NextFunction): Pr
     next(err);
   }
 }
-
-router.post("/action", pinAgentSlugFromHeader, verifySpacesSignature, actAsClicker, guard({ who: ["user"], check: member }), handleFlowAction);
 
 // ── Claw agents: clicks on cards an agent posted ────────────────────────────
 // Spaces sends these straight here (not via the app webhook proxy) with an
@@ -3170,4 +3145,4 @@ agentRouter.post("/:appId/action", verifyAgentFlowClick, actAsClicker, guard({ w
   flowWorkspace.run((res.locals["spacesEvent"] as { workspaceId: string }).workspaceId, () => handleFlowAction(req, res)),
 );
 
-export { router as flowActionRouter, agentRouter as agentFlowActionRouter };
+export { agentRouter as agentFlowActionRouter };

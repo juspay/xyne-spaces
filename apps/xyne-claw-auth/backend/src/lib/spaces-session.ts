@@ -45,7 +45,7 @@ export function requestSpacesAuth(req: { headers: IncomingHttpHeaders }): Spaces
 export function clawSessionSpacesAuth(token: string, workspaceId?: string | null): SpacesAuthContext {
   return {
     clawSession: token,
-    serviceSigner: (method, path) => serviceAuthHeaders("xyne-spaces", method, path),
+    serviceSigner: (method, path, body) => serviceAuthHeaders("xyne-spaces", method, path, body),
     ...(workspaceId ? { workspaceId } : {}),
     baseUrl: CONFIG.spacesInternalUrl,
   };

@@ -201,17 +201,18 @@ async function isCancelled(retryToken: string): Promise<boolean> {
 async function probe(job: ProviderRetryJob): Promise<"available" | "capacity" | "permanent"> {
   try {
     const probeUrl = `${CONFIG.xyneClawUrl}/internal/provider-probe`;
+    const requestBody = JSON.stringify({
+      provider: job.provider,
+      ...(job.model ? { model: job.model } : {}),
+      automation: job.automation,
+    });
     const res = await internalFetch(probeUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw", "POST", probeUrl),
+        ...serviceAuthHeaders("xyne-claw", "POST", probeUrl, requestBody),
       },
-      body: JSON.stringify({
-        provider: job.provider,
-        ...(job.model ? { model: job.model } : {}),
-        automation: job.automation,
-      }),
+      body: requestBody,
       signal: AbortSignal.timeout(20_000),
     });
     if (!res.ok) return "capacity";

@@ -100,14 +100,15 @@ async function distillUserMemoryViaClaw(
     onAttempt?.(attempt, DISTILL_CLIENT_ATTEMPTS, prevError);
     const tStart = Date.now();
     try {
+      const requestBody = JSON.stringify({ ...req, includeTrace: true });
       const res = await internalFetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...runtimeAuthHeaders("POST", url),
+          ...runtimeAuthHeaders("POST", url, requestBody),
           ...usageHeaders({ userId: req.userId }),
         },
-        body: JSON.stringify({ ...req, includeTrace: true }),
+        body: requestBody,
         signal: AbortSignal.timeout(DISTILL_TIMEOUT_MS),
         // `dispatcher` is an undici extension not in the DOM RequestInit type.
         dispatcher: distillDispatcher,

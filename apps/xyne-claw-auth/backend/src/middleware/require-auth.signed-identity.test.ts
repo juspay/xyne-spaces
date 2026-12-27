@@ -146,6 +146,29 @@ describe("requireAuth: Spaces delegation token", () => {
   });
 });
 
+describe("delegatedPerson", () => {
+  it("names the token's person and workspace, once for a request; no token or a refused one names nobody", async () => {
+    const { delegatedPerson } = await import("./require-auth.js");
+    const token = await delegation({ ws: "ws-1" });
+    const { req } = call({ "x-spaces-delegation": token });
+    expect(await delegatedPerson(req)).toMatchObject({ spacesUserId: "spaces-user-1", workspaceId: "ws-1" });
+    expect(await delegatedPerson(req)).toMatchObject({ spacesUserId: "spaces-user-1" });
+    expect(await delegatedPerson(call({ "x-spaces-delegation": token }).req)).toBe("rejected");
+    expect(await delegatedPerson(call({}).req)).toBe("rejected");
+    expect(await delegatedPerson(call({ "x-spaces-delegation": await delegation() }, { method: "POST", body: "{}" }).req)).toBe("rejected");
+    redisDown.value = true;
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const held = delegatedPerson(call({ "x-spaces-delegation": await delegation() }).req);
+      await vi.runAllTimersAsync();
+      expect(await held).toBe("unavailable");
+    } finally {
+      vi.useRealTimers();
+      redisDown.value = false;
+    }
+  });
+});
+
 describe("requireAuth: delegation bound to one request", () => {
   beforeEach(() => {
     state.clawUserId = "claw-canonical-1";

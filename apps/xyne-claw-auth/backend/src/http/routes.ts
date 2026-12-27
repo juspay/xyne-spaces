@@ -13,11 +13,11 @@ import { usersRouter } from "../routes/users.js";
 import { spacesSyncRouter } from "../routes/spaces-sync.js";
 // import { gatewaysRouter } from "../routes/gateways.js"; // disabled below: not org-scoped
 import { webhookRouter } from "../routes/webhook.js";
-import { agentFlowActionRouter, flowActionRouter } from "../routes/flow-action.js";
+import { agentFlowActionRouter } from "../routes/flow-action.js";
 import { twinDraftInternalRouter } from "../routes/twin-draft-internal.js";
 import { attachmentsInternalRouter } from "../routes/attachments.js";
-import { workflowSandboxInternalRouter } from "../routes/workflow-sandbox-internal.js";
-import { appConnectorsInternalRouter } from "../routes/app-connectors-internal.js";
+// import { workflowSandboxInternalRouter } from "../routes/workflow-sandbox-internal.js"; // disabled below: no caller
+// import { appConnectorsInternalRouter } from "../routes/app-connectors-internal.js"; // disabled below: no caller
 import { mcpCredentialsInternalRouter } from "../routes/mcp-credentials-internal.js";
 import { modelCredentialsInternalRouter } from "../routes/model-credentials-internal.js";
 import { agentsInternalRouter } from "../routes/agents-internal.js";
@@ -209,11 +209,13 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/agent-chat`, requireRuntime, agentChatInternalRouter); // progress/callback from xyne-claw
   app.use(`${BASE}/internal/twin-draft`, requireSpacesService, twinDraftInternalRouter);  // Spaces → approve/decline an in-thread Twin reply draft (Spaces service assertion)
   app.use(`${BASE}/internal/attachments`, requireAnyService, attachmentsInternalRouter); // Spaces → extract document text via claw's converters (Spaces service assertion)
-  app.use(`${BASE}/internal/workflow-sandbox`, requireSpacesService, workflowSandboxInternalRouter); // Spaces → run workflow code in a fresh Kata sandbox via claw (Spaces service assertion)
+  // Disabled: Spaces' sandbox adapter is off (workflowsV2/runtime.ts).
+  // app.use(`${BASE}/internal/workflow-sandbox`, requireSpacesService, workflowSandboxInternalRouter); // Spaces → run workflow code in a fresh Kata sandbox via claw (Spaces service assertion)
   app.use(`${BASE}/internal/agents`, requireSpacesService, agentsInternalRouter); // Spaces → is this app a Claw agent? decides AGENT vs APP at install (Spaces service assertion)
   app.use(`${BASE}/internal/xyne-colleague`, requireSpacesService, internalXyneColleagueRouter); // Spaces → the Xyne Colleague worker's prompts at call start (Spaces service assertion)
   app.use(`${BASE}/internal/brain-card`, requireSpacesService, brainCardInternalRouter); // Spaces → post or update a person's brain card in their DM with the Brain agent (Spaces service assertion)
-  app.use(`${BASE}/internal/app-connectors`, requireSpacesService, appConnectorsInternalRouter); // Spaces → sdk.connectors: run the viewer's own MCP connection for an artifact app (Spaces service assertion)
+  // Disabled: Spaces' sdk.connectors is off (services/clawConnectorsService.ts).
+  // app.use(`${BASE}/internal/app-connectors`, requireSpacesService, appConnectorsInternalRouter); // Spaces → sdk.connectors: run the viewer's own MCP connection for an artifact app (Spaces service assertion)
   app.use(`${BASE}/internal/model-credentials`, modelCredentialsInternalRouter); // data plane → store a model credential it re-sealed after an OAuth refresh (data plane service assertion, in the router)
   app.use(`${BASE}/internal/mcp-credentials`, mcpCredentialsInternalRouter); // data plane → store a connection it re-sealed after an OAuth refresh (data plane service assertion, in the router)
   app.use(`${BASE}/internal/surface`, requireAgentRun, surfaceInternalRouter);      // app-control calls from a run → its user's desktop window (the run's token)
@@ -271,14 +273,9 @@ function mountRunAndWebhooks(app: Express): void {
   // Spaces and self-protects with its signed event token. Any new route added to
   // webhookRouter MUST carry its own auth middleware explicitly.
   app.use(`${BASE}/webhook`, webhookRouter);
-  // Flow UI action webhook. requireRuntime keeps it unreachable by external/browser
-  // callers, and the route re-verifies the forwarded Spaces signature (see flow-action.ts) so the
-  // body-supplied userId is bound to a payload Spaces signed.
   // Clicks on cards a Claw agent posted: Spaces calls this directly with a
   // signed, single-use event token (flow-action.ts verifyAgentFlowClick).
-  // Must stay above the service-gated /flow mount.
   app.use(`${BASE}/flow/app`, agentFlowActionRouter);
-  app.use(`${BASE}/flow`, requireRuntime, flowActionRouter);
   // Each job runs under a delegation its owner signs in the Claw UI (the data plane checks it).
   app.use(`${BASE}/scheduled-jobs`, requireAuth, scheduledJobsRouter);
   // Runtime only: the ask-question tool stores questions here (service assertion);

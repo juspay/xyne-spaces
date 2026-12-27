@@ -298,10 +298,11 @@ export function interruptRun(sessionId: string, userId: string): Promise<RunCont
 export async function clearSession(body: Record<string, unknown>): Promise<RunControlResult> {
   const url = `${CONFIG.xyneClawUrl}/clear-session`;
   try {
+    const requestBody = JSON.stringify(body);
     const clawRes = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-claw", "POST", url) },
-      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-claw", "POST", url, requestBody) },
+      body: requestBody,
     });
     const resBody = (await clawRes.json().catch(() => null)) as Record<string, unknown> | null;
     if (!clawRes.ok) {
@@ -346,15 +347,16 @@ export async function cloneSession(args: CloneSessionArgs): Promise<{ success: b
   if (encryptionTransferToken && !forkSignature) return { success: false, error: "The fork needs the user's device signature" };
   const url = `${CONFIG.xyneClawUrl}/clone-session`;
   try {
+    const requestBody = JSON.stringify({
+      sourceConversationId,
+      targetConversationId,
+      branchMode,
+      ...(encryptionTransferToken ? { encryptionTransferToken, forkSignature, ...(refs?.length ? { refs } : {}) } : {}),
+    });
     const clawRes = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-claw", "POST", url) },
-      body: JSON.stringify({
-        sourceConversationId,
-        targetConversationId,
-        branchMode,
-        ...(encryptionTransferToken ? { encryptionTransferToken, forkSignature, ...(refs?.length ? { refs } : {}) } : {}),
-      }),
+      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-claw", "POST", url, requestBody) },
+      body: requestBody,
     });
     const body = CloneReply.parse(await clawRes.json().catch(() => ({})));
     if (!clawRes.ok) return { success: false, error: body.error ?? `clone-session HTTP ${clawRes.status}` };

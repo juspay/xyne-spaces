@@ -33,10 +33,11 @@ export async function shredConversation(clawUserId: string, orgId: string | unde
       if (!agent?.orgId) continue;
       const token = runEncryptionScopeToken({ sessionId: `shred-${randomUUID()}`, orgId: agent.orgId, userId: clawUserId, agentId: agent.id, conversationId, ttlSeconds: 120 });
       if (!token) continue;
+      const requestBody = "{}";
       const res = await internalFetch(`${CONFIG.clawEncryptionUrl}${PATH}`, {
         method: "POST",
-        headers: { "content-type": "application/json", [ENCRYPTION_SCOPE_TOKEN_HEADER]: token, ...serviceAuthHeaders("xyne-claw-encryption", "POST", PATH) },
-        body: "{}",
+        headers: { "content-type": "application/json", [ENCRYPTION_SCOPE_TOKEN_HEADER]: token, ...serviceAuthHeaders("xyne-claw-encryption", "POST", PATH, requestBody) },
+        body: requestBody,
       }, { timeoutMs: 10_000 });
       if (!res.ok) log.warn(`[vault-shred] ${conversationId} agent=${slug}: HTTP ${res.status}`);
     } catch (err) {

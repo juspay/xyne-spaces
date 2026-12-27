@@ -45,10 +45,10 @@ export function serviceForUrl(url: string): ServiceName | undefined {
   return undefined;
 }
 
-/** Assertion headers when `url` is one of our services; {} otherwise (never sign for third parties). */
-export function internalServiceHeaders(method: string, url: string): Record<string, string> {
+/** Assertion headers when `url` is one of our services, signing `body` (exactly as it is sent) if given; {} otherwise (never sign for third parties). */
+export function internalServiceHeaders(method: string, url: string, body?: string): Record<string, string> {
   const aud = serviceForUrl(url);
-  return aud ? serviceAuthHeaders(aud, method, url) : {};
+  return aud ? serviceAuthHeaders(aud, method, url, body) : {};
 }
 
 export interface CallbackReply {
@@ -71,9 +71,10 @@ export async function postRunCallback(
 ): Promise<CallbackReply> {
   if (isOwnUrl(url)) return (await import("./run-callbacks.js")).postOwnCallback(run, url, body, opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {});
   const send = opts.fetcher ?? callbackFetch;
+  const requestBody = JSON.stringify(body);
   return send(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...internalServiceHeaders("POST", url), ...(opts.headers ?? {}) },
-    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json", ...internalServiceHeaders("POST", url, requestBody), ...(opts.headers ?? {}) },
+    body: requestBody,
   }, opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {});
 }

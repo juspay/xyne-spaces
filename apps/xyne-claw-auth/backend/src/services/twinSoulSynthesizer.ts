@@ -63,10 +63,11 @@ async function synthesizeViaClaw(
   if (!serviceCallsConfigured()) return { content: null, error: "no-service-key" };
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/internal/user-memory/synthesize-file`;
   try {
+    const requestBody = JSON.stringify(req);
     const res = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
-      body: JSON.stringify(req),
+      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url, requestBody) },
+      body: requestBody,
       signal: AbortSignal.timeout(SYNTH_TIMEOUT_MS),
     });
     if (!res.ok) return { content: null, error: `http-${res.status}` };

@@ -11,12 +11,13 @@ export async function handleDeskCanvasCallback(canvasId: string, payload: Record
   const url = new URL(`/api/internal/desk-canvas/callback/${encodeURIComponent(canvasId)}`, `${CONFIG.spacesInternalUrl.replace(/\/+$/, "")}/`);
   if (runId) url.searchParams.set("runId", runId);
   const { status, error, result } = payload;
+  const requestBody = JSON.stringify({ status, error, result });
   const res = await internalFetch(
     url.toString(),
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url.pathname) },
-      body: JSON.stringify({ status, error, result }),
+      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url.pathname, requestBody) },
+      body: requestBody,
     },
     { timeoutMs: 30_000 },
   );

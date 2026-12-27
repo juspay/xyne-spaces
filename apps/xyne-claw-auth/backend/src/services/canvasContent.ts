@@ -15,7 +15,7 @@ import {
 import { CONFIG } from "../config.js";
 import { HttpError } from "../lib/http.js";
 import { internalFetch } from "../lib/safe-fetch.js";
-import { SERVICE_ASSERTION_HEADER, signServiceAssertion } from "../lib/service-assertion.js";
+import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { createLogger } from "../logger.js";
 
 // ── Pinned key and grant  ──
@@ -84,12 +84,13 @@ export async function getCanvasContentKey(workspaceId: string, canvasId: string)
   const pin = pinnedKey();
   if (!pin) return null;
   // The backend asks the encryption service and relays the grant, sealed to this key: it can't open it.
+  const requestBody = JSON.stringify({ workspaceId, canvasId });
   const res = await internalFetch(
     `${CONFIG.spacesInternalUrl}${CANVAS_KEY_PATH}`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", [SERVICE_ASSERTION_HEADER]: signServiceAssertion("xyne-spaces", "POST", CANVAS_KEY_PATH) },
-      body: JSON.stringify({ workspaceId, canvasId }),
+      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", CANVAS_KEY_PATH, requestBody) },
+      body: requestBody,
     },
     { timeoutMs: 10_000 },
   );

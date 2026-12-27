@@ -47,14 +47,15 @@ export async function classifySessionSubsystem({ uploadedBy, ...args }: Classify
     return null;
   }
   try {
+    const requestBody = JSON.stringify({ ...args, transcript: args.transcript.slice(0, 4_000) });
     const res = await internalFetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...runtimeAuthHeaders("POST", url),
+        ...runtimeAuthHeaders("POST", url, requestBody),
         ...usageHeaders(uploadedBy ? { userId: uploadedBy, agentSlug: args.agentSlug } : { runId: args.sessionId, agentSlug: args.agentSlug }),
       },
-      body: JSON.stringify({ ...args, transcript: args.transcript.slice(0, 4_000) }),
+      body: requestBody,
       signal: AbortSignal.timeout(Math.min(CURATE_TIMEOUT_MS, 60_000)),
     });
     if (!res.ok) {
@@ -140,14 +141,15 @@ export async function distillSession(t: SessionTranscriptForCurator, bankId: str
   }
 
   try {
+    const requestBody = JSON.stringify({ ...t, bankId });
     const res = await internalFetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...runtimeAuthHeaders("POST", url),
+        ...runtimeAuthHeaders("POST", url, requestBody),
         ...usageHeaders({ runId: t.sessionId, userId: t.userId, agentSlug: t.agentSlug }),
       },
-      body: JSON.stringify({ ...t, bankId }),
+      body: requestBody,
       signal: AbortSignal.timeout(CURATE_TIMEOUT_MS),
     });
 
@@ -224,10 +226,11 @@ export async function parseSessionFile(
     return null;
   }
   try {
+    const requestBody = JSON.stringify({ ...args, parseOnly: true });
     const res = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url), ...usageHeaders({ userId: args.userId, agentSlug: args.agentSlug }) },
-      body: JSON.stringify({ ...args, parseOnly: true }),
+      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url, requestBody), ...usageHeaders({ userId: args.userId, agentSlug: args.agentSlug }) },
+      body: requestBody,
       signal: AbortSignal.timeout(CURATE_TIMEOUT_MS),
     });
     if (!res.ok) {
@@ -258,15 +261,16 @@ export async function distillSessionFile(args: DistillSessionFileArgs): Promise<
   }
 
   try {
+    const requestBody = JSON.stringify(args);
     const res = await internalFetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...runtimeAuthHeaders("POST", url),
+        ...runtimeAuthHeaders("POST", url, requestBody),
         // An uploaded session is no run: billed to its uploader.
         ...usageHeaders({ userId: args.userId, agentSlug: args.agentSlug }),
       },
-      body: JSON.stringify(args),
+      body: requestBody,
       signal: AbortSignal.timeout(CURATE_TIMEOUT_MS),
     });
 

@@ -52,10 +52,11 @@ export async function judgeGoalViaClaw(req: GoalJudgeRequest, usage: UsageScope 
   }
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/goal-judge`;
   try {
+    const requestBody = JSON.stringify(req);
     const res = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url), ...usageHeaders(usage) },
-      body: JSON.stringify(req),
+      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url, requestBody), ...usageHeaders(usage) },
+      body: requestBody,
       signal: AbortSignal.timeout(JUDGE_TIMEOUT_MS),
     });
     if (!res.ok) {

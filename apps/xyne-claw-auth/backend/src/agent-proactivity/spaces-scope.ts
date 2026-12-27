@@ -27,10 +27,11 @@ export interface BotUser {
 async function ask<T>(path: string, body: unknown, fallback: T): Promise<T> {
   try {
     const url = `${CONFIG.spacesInternalUrl}/api/internal/proactivity/${path}`;
+    const requestBody = JSON.stringify(body);
     const res = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url) },
-      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url, requestBody) },
+      body: requestBody,
       signal: AbortSignal.timeout(5_000),
     });
     if (!res.ok) {

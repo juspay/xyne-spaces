@@ -24,7 +24,7 @@ import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { CLAW_SESSION_HEADER } from "./spaces-session.js";
 import { hasBotNote, keepBotNote, withBotNote } from "./bot-notes.js";
-import { SERVICE_ASSERTION_HEADER, ServiceAuthNotConfiguredError, serviceSigningConfigured, signServiceAssertion } from "./service-assertion.js";
+import { SERVICE_ASSERTION_HEADER, ServiceAuthNotConfiguredError, serviceSigningConfigured, sha256Hex, signServiceAssertion } from "./service-assertion.js";
 
 const log = createLogger("spaces-agent-client");
 
@@ -64,10 +64,10 @@ export function agentCallsConfigured(): boolean {
   return serviceSigningConfigured();
 }
 
-/** One-shot assertion from claw-auth to Spaces for `method path`. */
-export function mintServiceAssertion(method: string, path: string): string {
+/** One-shot assertion from claw-auth to Spaces for `method path`, signing `body` (exactly as it is sent) if given. */
+export function mintServiceAssertion(method: string, path: string, body?: string): string {
   try {
-    return signServiceAssertion("xyne-spaces", method, path);
+    return signServiceAssertion("xyne-spaces", method, path, body === undefined ? {} : { bh: sha256Hex(body) });
   } catch (err) {
     if (err instanceof ServiceAuthNotConfiguredError) throw new SpacesAgentError(err.message, 503);
     throw err;
@@ -77,14 +77,15 @@ export function mintServiceAssertion(method: string, path: string): string {
 /** A signed claw-auth → Spaces service call (throws SpacesAgentError on non-2xx). */
 export async function serviceCall<T>(method: "GET" | "POST", path: string, body?: unknown, timeoutMs = SERVICE_TIMEOUT_MS, extraHeaders: Record<string, string> = {}): Promise<T> {
   const url = `${CONFIG.spacesInternalUrl.replace(/\/+$/, "")}${path}`;
+  const requestBody = body === undefined ? undefined : JSON.stringify(body);
   const res = await internalFetch(url, {
     method,
     headers: {
       ...extraHeaders,
-      [SERVICE_ASSERTION_HEADER]: mintServiceAssertion(method, path),
-      ...(body !== undefined ? { "content-type": "application/json" } : {}),
+      [SERVICE_ASSERTION_HEADER]: mintServiceAssertion(method, path, requestBody),
+      ...(requestBody !== undefined ? { "content-type": "application/json" } : {}),
     },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    ...(requestBody !== undefined ? { body: requestBody } : {}),
     redirect: "manual",
     signal: AbortSignal.timeout(timeoutMs),
   });

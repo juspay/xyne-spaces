@@ -60,13 +60,14 @@ workflowSandboxInternalRouter.post("/run", exactPathOnly, guard({ who: ["service
 
   try {
     const clawUrl = `${CONFIG.xyneClawUrl}/internal/workflow-sandbox/run`;
+    const requestBody = JSON.stringify(req.body);
     const clawRes = await internalFetch(clawUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl),
+        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl, requestBody),
       },
-      body: JSON.stringify(req.body),
+      body: requestBody,
       signal: AbortSignal.timeout(timeoutMs + OVERHEAD_MS),
       // The response only starts when the run ends: no undici header/body timeout (default 300s);
       // the signal above bounds it. `dispatcher` is an undici extension not in the DOM type.

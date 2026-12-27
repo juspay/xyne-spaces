@@ -34,9 +34,10 @@ export function forwardPrCardStatus(ev: PrCardStatusEvent, logPrefix: string): v
   if (!base) return; // not wired in this env → skip silently
 
   const url = `${base.replace(/\/+$/, '')}/pr-event`;
+  const body = JSON.stringify(ev);
   let auth: Record<string, string>;
   try {
-    auth = serviceAuthHeaders('xyne-claw-auth', 'POST', url);
+    auth = serviceAuthHeaders('xyne-claw-auth', 'POST', url, body);
   } catch {
     return; // Spaces can't sign in this env → skip silently, like an unwired URL
   }
@@ -44,7 +45,7 @@ export function forwardPrCardStatus(ev: PrCardStatusEvent, logPrefix: string): v
   void fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...auth },
-    body: JSON.stringify(ev),
+    body,
     signal: AbortSignal.timeout(10_000),
   })
     .then((res) => {
