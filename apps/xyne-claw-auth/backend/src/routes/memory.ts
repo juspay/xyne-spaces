@@ -1624,6 +1624,9 @@ const IMPORT_MAX_CONTENT_CHARS = 4_000;
 /** Per record. Hindsight's own extraction rarely exceeds a handful. */
 const IMPORT_MAX_ENTITIES = 32;
 
+/** The import waits until the memory store sits behind the data plane. The web app shows this text as it is. */
+const IMPORT_PAUSED = "Importing memories is paused for now.";
+
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -1645,7 +1648,7 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
  * sending. The response counts records SUBMITTED, not memories created —
  * extraction is async and one record may yield several facts or merge into one.
  */
-memoryRouter.post("/banks/:agentSlug/memories/import", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/memories/import", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), pausedFor(IMPORT_PAUSED), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const requesterId = caller(req).userId;

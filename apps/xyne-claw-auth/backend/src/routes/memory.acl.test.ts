@@ -41,11 +41,13 @@ vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
   createTraceId: () => "t",
 }));
-// The curators are paused (G4 step 1): the pause guard passes here so the routes' access rules stay covered.
-vi.mock("../lib/http.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../lib/http.js")>()),
-  pausedFor: () => (_req: unknown, _res: unknown, next: () => void) => next(),
-}));
+// The curators are paused (G4 step 1): their pause passes here so the routes' access rules stay covered.
+vi.mock("../lib/http.js", async (importOriginal) => {
+  const http = await importOriginal<typeof import("../lib/http.js")>();
+  const pausedFor: typeof http.pausedFor = (error, when) =>
+    error === "memory-curation-paused" ? (_req, _res, next) => next() : http.pausedFor(error, when);
+  return { ...http, pausedFor };
+});
 vi.mock("../middleware/require-auth.js", () => ({
   requireUserAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
   requireAgentRun: (_req: unknown, _res: unknown, next: () => void) => next(),
@@ -262,21 +264,31 @@ describe("memory bank routes: who may change", () => {
     expect(provider.clearAll).toHaveBeenLastCalledWith(BANK1);
   });
 
-  it("consolidate, import, upload-session and retention-sweep act on the caller's org bank only", async () => {
+  it("consolidate, upload-session and retention-sweep act on the caller's org bank only", async () => {
     expect((await call(B, "POST", "/banks/helper/consolidate")).status).toBe(404);
-    expect((await call(B, "POST", "/banks/helper/memories/import", { records: [{ content: "x" }] })).status).toBe(404);
     expect((await call(B, "POST", "/banks/helper/upload-session", { filename: "s.jsonl", content: "x" })).status).toBe(404);
     expect(provider.consolidate).not.toHaveBeenCalled();
     expect(provider.retain).not.toHaveBeenCalled();
 
     expect((await call(C, "POST", "/banks/helper/consolidate")).status).toBe(202);
     expect(provider.consolidate).toHaveBeenCalledWith(BANK2, {});
-    expect((await call(D, "POST", "/banks/helper/memories/import", { records: [{ content: "x" }] })).status).toBe(200);
-    expect(provider.retain).toHaveBeenLastCalledWith(BANK1, expect.anything());
 
     state.agentAdmins.add(`${ORG2}|user-c`);
     expect((await call(C, "POST", "/banks/helper/retention-sweep")).status).toBe(200);
     expect(runRetentionSweep).toHaveBeenCalledWith(ORG2, "helper", expect.anything());
+  });
+
+  it("answers an import with the paused message and keeps nothing", async () => {
+    const records = [{ content: "x" }];
+    expect((await call(B, "POST", "/banks/helper/memories/import", { records })).status).toBe(404);
+    for (const p of [A, D]) {
+      expect(await call(p, "POST", "/banks/helper/memories/import", { records })).toEqual({
+        status: 409,
+        body: { success: false, error: "Importing memories is paused for now." },
+      });
+    }
+    expect((await call(A, "POST", "/banks/digital-twin/memories/import", { records })).status).toBe(409);
+    expect(provider.retain).not.toHaveBeenCalled();
   });
 });
 
