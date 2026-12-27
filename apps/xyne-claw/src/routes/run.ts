@@ -185,7 +185,7 @@ import {
   fetchOnlyNote,
   CUSTOM_PROFILE_NOTE,
   DEFAULT_REPO_CONFIGS,
-  isBuiltInProfile,
+  getsSandbox,
   isLimitedSandbox,
   probeSession,
   buildSandboxStoreKey,
@@ -3678,7 +3678,7 @@ async function processBoundTask(
         ? // Same scope as the sandbox tools: built-ins plus this run's workspace.
           (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[pinnedRepoName]
         : undefined;
-      const customProfile = pinnedRepo && !isBuiltInProfile(pinnedRepo);
+      const customProfile = pinnedRepo && !getsSandbox(pinnedRepo);
       // Asked only when the pinned sandbox has a repository to push to.
       const push = pinnedRepo?.repoUrl && !customProfile ? await requireRun().push.get() : undefined;
       const noPush = customProfile ? CUSTOM_PROFILE_NOTE : push && !push.mayPush ? fetchOnlyNote(push) : undefined;

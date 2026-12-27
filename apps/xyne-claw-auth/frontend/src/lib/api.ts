@@ -7,6 +7,7 @@ import {
   deviceClient,
   forgetTaskIntake,
   HttpError,
+  oauthStartSignature,
   sealConnectorFields,
   isSealedText,
   prepareChatTurn,
@@ -16,6 +17,10 @@ import {
   shareSignature,
   textSignature,
   textActivateSignature,
+  textDeleteSignature,
+  removedFileTexts,
+  clawOrg,
+  forgetClawOrg,
   aimAtRow,
   withSealedTexts,
   type NewTextRow,
@@ -29,6 +34,7 @@ import {
   type Revoke,
   type ConnectionOwner,
   PASSKEY_SETUP_FAILURES,
+  type SandboxRepoProfile,
 } from "./device";
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
@@ -81,7 +87,7 @@ export async function publishDesignArtifact(input: {
   attachmentId: string;
   conversationId: string;
   title: string;
-  expiresInDays?: 1 | 7 | 30 | 90 | null;
+  expiresInDays?: 1 | 7 | 30 | 90;
 }): Promise<DesignArtifactShare> {
   const result = await request<{ success: true; data: DesignArtifactShare }>(
     `${AUTH_API_URL}/api/v1/design-shares`,
@@ -298,6 +304,11 @@ export async function listConnections(userId: string): Promise<UserConnection[]>
   return data.data;
 }
 
+/** A refused connect with the refusal in words (proofErrorText) instead of its reason code. */
+function inWords(err: unknown): never {
+  throw err instanceof ApiError ? new ApiError(err.status, proofErrorText(err.message), err.code) : err;
+}
+
 /**
  * Create (or replace) a connection, then sync its tools into the catalog (syncConnectionTools:
  * silent, best-effort, not awaited).
@@ -309,7 +320,7 @@ export async function createConnection(
   const url = `${AUTH_API_URL}/api/v1/users/${userId}/connections`;
   const { mcpServerId, credentials } = payload;
   const box = await connectorCredentialsBody(`${url}/intake?mcpServerId=${encodeURIComponent(mcpServerId)}`, userId, credentials);
-  const data = await request<{ success: boolean; data: UserConnection }>(url, { method: "POST", body: JSON.stringify({ mcpServerId, ...box }) });
+  const data = await request<{ success: boolean; data: UserConnection }>(url, { method: "POST", body: JSON.stringify({ mcpServerId, ...box }) }).catch(inWords);
   void syncConnectionTools(userId, data.data.id, data.data.mcpServer.type);
   return data.data;
 }
@@ -951,7 +962,7 @@ export async function activatePromptVersion(slug: string, version: number): Prom
   // The data plane activates it on this device's text-activate signature over the prompt's text id.
   const { data: agent } = await request<{ success: boolean; data: Agent }>(`${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}`);
   const id = parseTextMarker(agent.systemPrompt)?.id;
-  const deviceSignature = id ? await signApproved(() => textActivateSignature(id, version, "activate")) : undefined;
+  const deviceSignature = id ? await signForOrg((org) => textActivateSignature(org, id, version, "activate")) : undefined;
   const data = await request<{ success: boolean; data: Agent }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/prompt-versions/${version}/activate`,
     { method: "POST", body: JSON.stringify({ deviceSignature }) },
@@ -1580,12 +1591,13 @@ export async function registerAgentApp(slug: string): Promise<void> {
   );
 }
 
-/** Start a connector's OAuth sign-in: the consent URL (https) to redirect the browser to. */
+/** Start a connector's OAuth sign-in, signed by this browser: the consent URL (https) to redirect it to. */
 export async function connectOAuth(userId: string, serverType: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/${encodeURIComponent(serverType)}/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
+  const url = `${AUTH_API_URL}/api/v1/users/${userId}/oauth/${encodeURIComponent(serverType)}`;
+  const intake = await request<{ success: boolean; data: CredentialIntake }>(`${url}/intake`);
+  await stillApproved(userId);
+  const deviceSignature = await oauthStartSignature(intake.data, serverType);
+  const data = await request<{ success: boolean; data: { authUrl: string } }>(`${url}/authorize`, { method: "POST", body: JSON.stringify({ deviceSignature }) }).catch(inWords);
   if (!/^https:\/\//i.test(data.data.authUrl)) throw new Error("This connector's sign-in link isn't valid.");
   return data.data.authUrl;
 }
@@ -2104,6 +2116,22 @@ export async function listPushAllowed(): Promise<PushAllowedEntry[]> {
 /** Add or remove one entry with the user's passkey (org admins only); returns the list after it. */
 export async function changePushAllowed(userId: string, orgId: string, change: "add" | "remove", entry: string): Promise<PushAllowedEntry[]> {
   return (await devices.changePushAllowed(currentPasskeyAccount(userId), orgId, change, entry)).entries;
+}
+
+/** A sandbox profile that lists repos, as the org's admins added it. */
+export type SandboxRepoAccess = SandboxRepoProfile & { /** The Claw user id of the admin who added it. */ addedBy: string };
+
+/** The sandbox profiles that list repos the user's org has. */
+export async function listSandboxRepoAccess(): Promise<SandboxRepoAccess[]> {
+  return (await devices.sandboxRepos()).profiles;
+}
+
+/** Add one, or remove one by its key, with the user's passkey (org admins only); returns the list after it. */
+export async function addSandboxRepoAccess(userId: string, orgId: string, profile: SandboxRepoProfile): Promise<SandboxRepoAccess[]> {
+  return (await devices.addSandboxRepos(currentPasskeyAccount(userId), orgId, profile)).profiles;
+}
+export async function removeSandboxRepoAccess(userId: string, orgId: string, profile: string): Promise<SandboxRepoAccess[]> {
+  return (await devices.removeSandboxRepos(currentPasskeyAccount(userId), orgId, profile)).profiles;
 }
 
 /** Make a member an agent admin, or stop them being one (org admins only). */
@@ -3280,6 +3308,12 @@ async function signApproved(sign: () => Promise<string>, userId = ""): Promise<s
   return sign();
 }
 
+/** signApproved with the org this session acts in, asked for afresh. */
+function signForOrg(sign: (org: string | undefined) => Promise<string>): Promise<string> {
+  forgetClawOrg();
+  return signApproved(async () => sign(await clawOrg(`${AUTH_API_URL}/api/v1`)));
+}
+
 /** A route's text field as this browser sends it: sealed for the data plane, signed by this device. */
 export type SealedText = { box: { keyId: string; epk: string; sealed: string }; deviceSignature: string; base?: number };
 
@@ -3294,7 +3328,7 @@ async function sealedText(kind: string, target: Record<string, unknown>, text: s
   });
   const intake = newRow ? aimAtRow(named, newRow) : named;
   const box = await sealText(intake, text);
-  const deviceSignature = await signApproved(() => textSignature({ kind: intake.kind, slot: intake.slot, box: box.sealed, base: intake.base, activate: true }));
+  const deviceSignature = await signApproved(() => textSignature({ org: intake.org, kind: intake.kind, slot: intake.slot, box: box.sealed, base: intake.base, activate: true }));
   return { box, deviceSignature, ...(intake.base ? { base: intake.base } : {}) };
 }
 
@@ -3327,22 +3361,25 @@ const UNAPPROVED: Record<string, string> = {
   "sign-in-again": "Sign in to Spaces again to set up your passkey, then try again.",
 };
 
-async function signedBox(intake: CredentialIntake, box: IntakeBox, userId: string) {
-  // Asks whether this browser is still approved (it can be revoked elsewhere) before signing.
+/** Asks whether this browser is still approved (it can be revoked elsewhere) before signing. */
+async function stillApproved(userId: string): Promise<void> {
   await devices.ensure(currentPasskeyAccount(userId), { recheck: true }).catch((err: unknown) => {
     throw err instanceof HttpError && UNAPPROVED[err.reason] ? new Error(UNAPPROVED[err.reason]) : err;
   });
+}
+
+async function signedBox(intake: CredentialIntake, box: IntakeBox, userId: string) {
+  await stillApproved(userId);
   const deviceSignature = await credentialSignature({ path: intake.path, kind: intake.kind, agent: intake.agent, box: box.sealed });
   return { ...box, deviceSignature };
 }
 
 /**
  * What a save sends for a connector's typed fields: `{ box }`, encrypted here for the data plane
- * and signed by this device; `{}` when nothing was typed. claw-auth never sees the values.
+ * and signed by this device, also when there was nothing to type. claw-auth never sees the values.
  */
 async function connectorCredentialsBody(intakeUrl: string, userId: string, credentials: Record<string, unknown>) {
   const typed = Object.fromEntries(Object.entries(credentials).flatMap(([k, v]) => (typeof v === "string" && v.trim() !== "" ? [[k, v]] : [])));
-  if (Object.keys(typed).length === 0) return {};
   const intake = await request<{ success: boolean; data: CredentialIntake }>(intakeUrl, { headers: { "x-user-id": userId } });
   return { box: await signedBox(intake.data, await sealConnectorFields(intake.data, typed), userId) };
 }
@@ -3438,6 +3475,8 @@ export function proofErrorText(reason: string): string {
     case "device-signature-required":
     case "device-not-approved":
       return "Approve in Spaces from a browser you've approved.";
+    case "device-unknown":
+      return "This browser's approval has expired or was revoked. Try again.";
     case "delegation-missing":
       return "Allow this connection on WhatsApp in its settings.";
     default:
@@ -3816,14 +3855,17 @@ export async function approveChatAction(
   // conversation, agent, subagent), asking for the passkey first when it isn't approved. The
   // data plane runs the write only with it.
   await devices.ensure(currentPasskeyAccount(userId));
-  const deviceSignature = await toolSignature({
-    server: pendingAction.serverType,
-    tool: pendingAction.tool,
-    params: pendingAction.params,
-    conversation: conversationId,
-    agent: slug,
-    subagent: pendingAction.subagentId,
-  });
+  const deviceSignature = await signForOrg((org) =>
+    toolSignature({
+      org,
+      server: pendingAction.serverType,
+      tool: pendingAction.tool,
+      params: pendingAction.params,
+      conversation: conversationId,
+      agent: slug,
+      subagent: pendingAction.subagentId,
+    }),
+  );
   const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat/approve-action`, {
     method: "POST",
     credentials: "include",
@@ -4261,6 +4303,8 @@ export async function deleteSkill(slug: string): Promise<void> {
 export interface SkillFileMeta {
   id: string;
   relativePath: string;
+  /** Its stored text, which a signature names when an upload removes the file. */
+  textId?: string;
   contentType: string | null;
   sizeBytes: number;
   createdAt?: string;
@@ -4292,9 +4336,11 @@ export async function replaceSkillFiles(
   const sealed = await Promise.all(
     files.map((f) => withSealed(f, { content: ["skill-file", { skillFile: { skillSlug: slug, relativePath: f.relativePath } }] })),
   );
+  const removed = removedFileTexts(await listSkillFiles(slug), files);
+  const deleteSignature = removed.length ? await signForOrg((org) => textDeleteSignature(org, removed)) : undefined;
   const data = await request<{ success: boolean; data: SkillFileMeta[] }>(
     `${AUTH_API_URL}/api/v1/skills/${encodeURIComponent(slug)}/files`,
-    { method: "PUT", body: JSON.stringify({ files: sealed }) },
+    { method: "PUT", body: JSON.stringify({ files: sealed, deleteSignature }) },
   );
   return data.data;
 }
@@ -8171,6 +8217,8 @@ export interface SandboxRepoConfigRow {
   enabled: boolean;
   active: boolean;
   config: Record<string, unknown>;
+  /** A built-in as the code has it, not the org's edit; null when the org doesn't have it. */
+  ownConfig: Record<string, unknown> | null;
   updatedAt: string | null;
   updatedByUserId: string | null;
   workspaceId: string | null;
@@ -8795,7 +8843,7 @@ export async function rollbackLoopCommand(id: string, version: number): Promise<
   const snapshot = versions.find((v) => v.version === version)?.snapshot ?? {};
   const deviceSignatures: Record<string, string> = {};
   for (const ref of [snapshot.instruction, snapshot.judgeQuestion].map(parseTextMarker)) {
-    if (ref?.version) deviceSignatures[`${ref.id}@${ref.version}`] = await signApproved(() => textActivateSignature(ref.id, ref.version!, "activate"));
+    if (ref?.version) deviceSignatures[`${ref.id}@${ref.version}`] = await signForOrg((org) => textActivateSignature(org, ref.id, ref.version!, "activate"));
   }
   const data = await request<{ success: boolean; data: LoopCommandRow }>(`${AUTH_API_URL}/api/v1/loop-commands/${encodeURIComponent(id)}/rollback`, { method: "POST", body: JSON.stringify({ version, deviceSignatures }) });
   return openStoredTexts(data.data);

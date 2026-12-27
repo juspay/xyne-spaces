@@ -17,9 +17,9 @@
  */
 import { sanitizeCitations } from "../src/citation-sanitizer";
 import { collectRefMarkers, collectTextMarkers, fillRefMarkers, fillSealedJson, fillTextMarkers } from "../src/text-refs";
-import { openSignature, textOpenSignature } from "./device";
+import { clawOrg, forgetClawOrg, openSignature, textOpenSignature } from "./device";
 import { z } from "zod";
-import { b64url, BytesSchema, CryptoKeySchema, fetchData, keySlot, randomB64url, unb64url } from "./util";
+import { b64url, BytesSchema, CryptoKeySchema, fetchData, HttpError, keySlot, randomB64url, unb64url } from "./util";
 import { aesOpen, openingKey } from "./sealed-box";
 
 /** The tag on a streamed delta sealed under its run's key: `ENC:s1|<run>|<step>.<seq>|<body>`. */
@@ -283,8 +283,15 @@ export async function openTexts(baseUrl: string, headers: Record<string, string>
   const unique = [...new Set(ids)];
   for (let i = 0; i < unique.length; i += OPEN_BATCH) {
     const batch = unique.slice(i, i + OPEN_BATCH);
-    const deviceSignature = await textOpenSignature(publicKey(key), batch);
-    const out = await fetchData(`${baseUrl}/texts/open`, OpenedTexts, { texts: batch, key: { id: key.id, publicKey: b64url(key.point) }, deviceSignature }, headers);
+    const open = async () => {
+      const deviceSignature = await textOpenSignature(await clawOrg(baseUrl, headers), publicKey(key), batch);
+      return fetchData(`${baseUrl}/texts/open`, OpenedTexts, { texts: batch, key: { id: key.id, publicKey: b64url(key.point) }, deviceSignature }, headers);
+    };
+    const out = await open().catch((err: unknown) => {
+      if (!(err instanceof HttpError && err.reason === "signature-wrong-org")) throw err;
+      forgetClawOrg();
+      return open();
+    });
     // The AAD binds each box to its `t_…@n`, so claw-auth can't hand one text's box in as another's.
     await unlockTexts(key, out, texts);
     for (const id of batch) {

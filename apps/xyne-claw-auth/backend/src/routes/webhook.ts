@@ -5,13 +5,14 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
+import { UploadBudget } from "../lib/run-files.js";
 import { answerWithFiles, inlineBytes, MAX_CALLBACK_BYTES, MAX_OPENED_BYTES, openFiles, type RunAttachment } from "../lib/delivered-files.js";
 import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser } from "../lib/agent-owned-run.js";
 import { agentAppId, findAgentInstall } from "../lib/spaces-agent-client.js";
 import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
 import { Router, type Request, type Response } from "express";
-import { errMsg } from "../lib/errors.js";
+import { errKind, errMsg } from "../lib/errors.js";
 import {
   deliveredDesignCommand,
   recordDeliveredArtifacts,
@@ -379,7 +380,7 @@ async function judgeChainContinuation(
 
     const data = (await res.json()) as { success: boolean; data?: { action: string; reason: string } };
     if (data.success && data.data) {
-      clog.info(`[chain-judge] ${sourceAgent} → ${targetAgent}: ${data.data.action} (${data.data.reason})`);
+      clog.info(`[chain-judge] ${sourceAgent} → ${targetAgent}: ${data.data.action}`);
       return data.data.action === "continue" ? "continue" : "stop";
     }
 
@@ -1244,10 +1245,11 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     const isAllowedAttachment = (att: WebhookAttachment): boolean =>
       isSupportedInboundAttachment(att.fileName ?? "", att.mimeType);
     if (payload.attachments?.length) {
+      const budget = new UploadBudget();
       for (const att of payload.attachments) {
         if (!isAllowedAttachment(att)) {
           log.warn(
-            `Skipping attachment ${att.attachmentId} (${att.fileName}, ${att.mimeType}) — not in the inbound attachment allow-list. Update INBOUND_ATTACHMENT_FAMILIES in xyne-claw-shared/src/attachment-types.ts.`,
+            `Skipping attachment ${att.attachmentId} (${att.mimeType}) — not in the inbound attachment allow-list. Update INBOUND_ATTACHMENT_FAMILIES in xyne-claw-shared/src/attachment-types.ts.`,
           );
           continue;
         }
@@ -1255,7 +1257,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         const isVideoRecording = isVideoAttachment(att.fileName, att.mimeType);
         if (recordSkillCommand && isVideoRecording) {
             const notifyRecordingDropped = (reason: string) => {
-            log.warn(`Skipping /record-skill recording ${att.attachmentId} (${att.fileName}) — ${reason}`);
+            log.warn(`Skipping /record-skill recording ${att.attachmentId} — ${reason}`);
             if (!payload.conversationId) return;
             void postAgentMessage(
               agent.bot,
@@ -1293,18 +1295,25 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
             fileSize,
           });
           log.info(
-            `Deferred /record-skill recording ${att.attachmentId} (${safeFileName}, ${fileSize} bytes, ${normalizedMime}) to sandbox stream`,
+            `Deferred /record-skill recording ${att.attachmentId} (${fileSize} bytes, ${normalizedMime}) to sandbox stream`,
           );
           continue;
         }
         if (isVideoRecording) {
           skippedRecordingNames.push(att.fileName ?? att.attachmentId);
-          log.info(`Skipping video recording ${att.attachmentId} (${att.fileName}) — recording processing disabled for non-/record-skill runs`);
+          log.info(`Skipping video recording ${att.attachmentId} — recording processing disabled for non-/record-skill runs`);
           continue;
         }
         log.info(
-          `Attachment ${att.attachmentId}: fileUrl=${att.fileUrl ? `"${att.fileUrl.slice(0, 120)}"` : "(empty)"} hasAgentToken=${!!userSpacesToken}`,
+          `Attachment ${att.attachmentId}: fileUrl=${att.fileUrl ? "set" : "(empty)"} hasAgentToken=${!!userSpacesToken}`,
         );
+
+        const maxResponseBytes = Math.min(budget.room(att.mimeType, refAttachments), ATTACHMENT_MAX_BYTES);
+        if (Number(att.fileSize) > maxResponseBytes) {
+          failedAttachmentNames.push(att.fileName ?? att.attachmentId);
+          log.warn(`Attachment ${att.attachmentId} is larger than the ${maxResponseBytes} bytes left for this run's files`);
+          continue;
+        }
 
         const safeAttachmentId = safePathSegment(att.attachmentId);
         const sources: Array<{ label: string; url: string; headers?: Record<string, string>; external?: boolean }> = [];
@@ -1344,7 +1353,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
             const dlRes = await (src.external ? safeFetch : internalFetch)(src.url, {
               signal: AbortSignal.timeout(CONFIG.attachmentDownloadTimeoutMs),
               ...(src.headers ? { headers: src.headers } : {}),
-            }, { maxResponseBytes: ATTACHMENT_MAX_BYTES });
+            }, { maxResponseBytes });
             if (dlRes.ok) {
               const buffer = Buffer.from(await dlRes.arrayBuffer());
               const uploaded = refAttachments
@@ -1355,6 +1364,10 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
                     att.mimeType,
                   )
                 : null;
+              if (!budget.add(att.mimeType, buffer.length, !!uploaded)) {
+                failures.push(`${src.label}: no room left for it`);
+                break;
+              }
               if (uploaded) {
                 inboundAttachments.push({
                   fileName: att.fileName,
@@ -1370,30 +1383,31 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
                 });
               }
               log.info(
-                `Downloaded attachment ${att.attachmentId} (${att.fileName}, ${att.mimeType}, ${buffer.length} bytes) via ${src.label}`,
+                `Downloaded attachment ${att.attachmentId} (${att.mimeType}, ${buffer.length} bytes) via ${src.label}`,
               );
               downloaded = true;
               break;
             }
-            const body = await dlRes.text().catch(() => "");
-            failures.push(`${src.label}: HTTP ${dlRes.status} ${body.slice(0, 120)}`);
+            failures.push(`${src.label}: HTTP ${dlRes.status}`);
           } catch (err) {
-            failures.push(`${src.label}: ${errMsg(err)}`);
+            failures.push(`${src.label}: ${errKind(err)}`);
           }
         }
         if (!downloaded) {
           failedAttachmentNames.push(att.fileName ?? att.attachmentId);
           log.warn(
-            `Failed to download attachment ${att.attachmentId} (${att.fileName}); tried ${sources.length} source(s): ${failures.join(" | ")}`,
+            `Failed to download attachment ${att.attachmentId}; tried ${sources.length} source(s): ${failures.join(" | ")}`,
           );
         }
       }
     }
+    // In the context, which a signed run gets too (its task is built from the message itself).
+    const fileNotes: string[] = [];
     if (skippedRecordingNames.length > 0) {
-      task = `${task}\n\n[${skippedRecordingNames.length} video recording(s) attached (${skippedRecordingNames.join(", ")}) were not processed due to compute constraints — tell the user if the recording content matters for their request.]`;
+      fileNotes.push(`[${skippedRecordingNames.length} video recording(s) attached (${skippedRecordingNames.join(", ")}) were not processed due to compute constraints — tell the user if the recording content matters for their request.]`);
     }
     if (failedAttachmentNames.length > 0) {
-      task = `${task}\n\n[${failedAttachmentNames.length} attachment(s) (${failedAttachmentNames.join(", ")}) could not be downloaded — tell the user their content is missing from this run.]`;
+      fileNotes.push(`[${failedAttachmentNames.length} attachment(s) (${failedAttachmentNames.join(", ")}) could not be downloaded or are too large — tell the user their content is missing from this run.]`);
     }
 
     const fastModeEnabled = await resolveFastMode(payload.conversationId, runAgentSlug, agentRow?.config);
@@ -1411,7 +1425,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     // "acknowledging the AI provider card" to questions that never asked for it.
     // suggest-providers decides during the run, and its tool result tells the
     // agent exactly what will render.
-    const dispatchContext = [twinMentionNote, prBindingsBlock]
+    const dispatchContext = [twinMentionNote, prBindingsBlock, ...fileNotes]
       .filter(Boolean)
       .join("\n\n");
 
@@ -2426,7 +2440,7 @@ async function handleAutomationWebhookAs(
   const automationOrgId = pathAgentOrgId ?? null;
   if (!automationOrgId) {
     clog.error(
-      `[webhook/automation-run] orgId is required agentSlug=${agentSlug} sessionId=${sessionId} callbackUrl=${callbackUrl ?? "none"}`,
+      `[webhook/automation-run] orgId is required agentSlug=${agentSlug} sessionId=${sessionId} callbackUrl=${callbackUrl ? "set" : "none"}`,
     );
     res.status(400).json({ success: false, error: "orgId is required" });
     return;
@@ -3078,7 +3092,7 @@ async function persistCallbackAttachments(
 }
 
 /**
- * Auto-publish for /design and /dashboard runs delivered into Spaces threads: the thread
+ * Auto-publish for /design runs delivered into Spaces threads: the thread
  * already holds the artifact file, so mint (or refresh) the conversation's
  * stable share link and post it — one click to the rendered design instead of
  * a download. Reuses the Studio share model: per (owner, conversation) row,
@@ -3844,7 +3858,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         });
         if (decision.kind === "terminated") {
           await enqueueOutbound(channelTarget.connectedSurfaceId, { kind: "text", chatId: channelTarget.chatId, text: decision.replyToUser });
-          clog.info(`[goal] terminated for chat conv ${ctx.conversationId}: ${decision.reason}`);
+          clog.info(`[goal] terminated for chat conv ${ctx.conversationId}`);
         } else if (decision.kind === "continue") {
           const { dispatchGoalTurn } = await import("../surfaces/messaging/busy.js");
           const next = await dispatchGoalTurn({
@@ -4975,7 +4989,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
               })
             : { attachments: [], failed: [] };
           if (rootFiles.failed.length > 0) {
-            log.warn(`Chain: could not carry original file(s) to ${targetAgentSlug}: ${rootFiles.failed.join(", ")}`);
+            log.warn(`Chain: could not carry ${rootFiles.failed.length} original file(s) to ${targetAgentSlug}`);
           }
           // The runtime takes the request's files and these in one body of at most 50 MB.
           const answer = await answerWithFiles({ result: storedResultText, attachments: payload.attachments ?? [] }, MAX_OPENED_BYTES - inlineBytes(rootFiles.attachments));
@@ -5403,7 +5417,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
                 metadata: { contentFormat: "markdown" },
               }
             ).catch(() => {});
-            log.info(`[goal] terminated for conv ${ctx.conversationId}: ${decision.reason}`);
+            log.info(`[goal] terminated for conv ${ctx.conversationId}`);
           } else if (decision.kind === "continue") {
             // Per-turn "Turn N/M — reason" rides the ephemeral progress spinner
             // (same surface as tool calls), not a new chat message — only the
@@ -6183,7 +6197,7 @@ router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-space
 
   const ev = coercePrEventInput(req.body);
   if (!ev) {
-    clog.warn(`[webhook/pr-event] rejected payload: ${JSON.stringify(req.body)?.slice(0, 300)}`);
+    clog.warn(`[webhook/pr-event] rejected payload with fields: ${Object.keys(req.body ?? {}).slice(0, 20).join(", ")}`);
     return;
   }
 
@@ -6644,7 +6658,7 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
       );
     } else {
       clog.warn(
-        `[webhook/progress] kind:pr REJECTED by coercePrInput sessionId=${sessionId} raw=${JSON.stringify(rawPr)?.slice(0, 300)}`,
+        `[webhook/progress] kind:pr REJECTED by coercePrInput sessionId=${sessionId} fields=${Object.keys(rawPr ?? {}).join(",").slice(0, 300)}`,
       );
     }
     return;

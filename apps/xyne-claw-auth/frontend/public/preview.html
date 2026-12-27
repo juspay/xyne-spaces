@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Preview</title>
+    <style>
+      body { margin: 0; font: 14px system-ui, sans-serif; color: #555; }
+      p { padding: 24px; }
+    </style>
+  </head>
+  <body>
+    <script>
+      // Shows one HTML file, sent by the Claw page that frames this one (src/lib/previewHtml.ts). nginx
+      // serves this page with a "sandbox" policy, so it has no origin of its own, and the file written
+      // into it has none either.
+      (function () {
+        if (window.parent === window || window.origin !== "null") {
+          document.body.innerHTML = "<p>Open the file in Claw to see it.</p>";
+          return;
+        }
+
+        // Only a page of this site gets the port, and only this site's pages may frame this one. The file
+        // comes back on it, so the file's scripts find no sender in the message that brought it.
+        var channel = new MessageChannel();
+        channel.port1.onmessage = function (message) {
+          channel.port1.close();
+          document.open();
+          // The file stays in view: a link is followed only within it. Its own click handlers still run,
+          // but a router that skips a prevented click skips these links too.
+          window.addEventListener("click", function (event) {
+            var target = event.composedPath()[0]; // Inside a web component too.
+            var link = target instanceof Element && target.closest("a, area");
+            // In an SVG, href is an object that holds the address as written.
+            var href = link && (link.href.baseVal === undefined ? link.href : link.href.baseVal);
+            if (!href || /^\s*javascript:/i.test(href)) return;
+            var here = location.href.split("#")[0];
+            if (new URL(href, here).href.split("#")[0] !== here) event.preventDefault();
+          }, true);
+          document.write(message.data);
+          document.close();
+        };
+        window.parent.postMessage({ type: "xyne-preview-ready" }, location.origin, [channel.port2]);
+      })();
+    </script>
+  </body>
+</html>

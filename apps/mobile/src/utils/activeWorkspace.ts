@@ -14,3 +14,8 @@ export function setActiveWorkspaceId(workspaceId: string | null): void {
 export function getActiveWorkspaceId(): string | null {
   return activeWorkspaceId;
 }
+
+export function workspaceDashboardPath(path: string, fallback: string): string {
+  const workspaceId = getActiveWorkspaceId();
+  return workspaceId ? `/${encodeURIComponent(workspaceId)}${path}` : fallback;
+}

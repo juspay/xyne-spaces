@@ -1,8 +1,6 @@
-import { downloadBlob, openAttachmentBlob, openSandboxedPreview } from "./attachmentPreview";
 import { Fragment, forwardRef, useImperativeHandle, useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { AgentMarkdown } from "../../components/AgentMarkdown";
 import {
   LightningIcon,
   PlusIcon,
@@ -59,6 +57,7 @@ import {
   approveChatAction,
   uploadChatAttachments,
   chatAttachmentDownloadUrl,
+  getDesignArtifactShare,
   publishDesignArtifact,
   revokeDesignArtifactShare,
   type AttachedContextRef,
@@ -78,6 +77,8 @@ import { DebugDrawer } from "../../components/DebugDrawer";
 import { MessageRatingButtons } from "../../components/MessageRatingButtons";
 import type { AgentLight } from "../../lib/types";
 import { useChatTitles } from "../../lib/useChatTitles";
+import { openFileInNewTab, openHtmlInNewTab } from "../../lib/previewHtml";
+import { HtmlPreviewFrame } from "./HtmlPreviewFrame";
 import { Avatar, nameToHsl } from "./ui/Avatar";
 import { ReadonlyContextPills, iconForType } from "./ReadonlyContextPills";
 import { Dialog } from "./ui/Dialog";
@@ -160,8 +161,7 @@ function ChatAttachmentList({
 
   const openAttachment = async (attachment: ChatAttachmentMeta): Promise<void> => {
     try {
-      const blob = await fetchChatAttachmentBlob(attachment, userId);
-      openAttachmentBlob(blob, attachment.originalFilename);
+      await openFileInNewTab(await fetchChatAttachmentBlob(attachment, userId), attachment.originalFilename);
     } catch (err) {
       showSnackbar({
         variant: "error",
@@ -173,7 +173,12 @@ function ChatAttachmentList({
 
   const downloadAttachment = async (attachment: ChatAttachmentMeta): Promise<void> => {
     try {
-      downloadBlob(await fetchChatAttachmentBlob(attachment, userId), attachment.originalFilename);
+      const url = URL.createObjectURL(await fetchChatAttachmentBlob(attachment, userId));
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = attachment.originalFilename;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
       showSnackbar({
         variant: "success",
         title: "Download complete",
@@ -913,9 +918,7 @@ export function CitationMarkdown({
   );
 
   return (
-    <Markdown
-      remarkPlugins={[remarkGfm]}
-      urlTransform={(url) => url}
+    <AgentMarkdown
       components={{
         a: ({ href, children, ...props }) => {
           if (href?.startsWith("cite:")) {
@@ -940,7 +943,7 @@ export function CitationMarkdown({
       }}
     >
       {cleanedContent}
-    </Markdown>
+    </AgentMarkdown>
   );
 }
 
@@ -4273,7 +4276,7 @@ function DesignPreviewPanel({
   onEditedHtmlChange: (html: string | null) => void;
   onOpenDesignSystem: () => void;
 }) {
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ html: string; version: number } | null>(null);
   const [rawHtml, setRawHtml] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadVersion, setReloadVersion] = useState(0);
@@ -4303,7 +4306,7 @@ function DesignPreviewPanel({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       if (!source) {
-        setPreviewUrl(null);
+        setPreview(null);
         setRawHtml(null);
         setError(null);
         return;
@@ -4328,7 +4331,7 @@ function DesignPreviewPanel({
           setError(null);
         } catch (err) {
           if (cancelled || (err instanceof DOMException && err.name === "AbortError")) return;
-          setPreviewUrl(null);
+          setPreview(null);
           setRawHtml(null);
           setError(err instanceof Error ? err.message : "Unable to load this design");
         }
@@ -4345,12 +4348,10 @@ function DesignPreviewPanel({
 
   useEffect(() => {
     if (!editedHtml) {
-      setPreviewUrl(null);
+      setPreview(null);
       return;
     }
-    const objectUrl = URL.createObjectURL(new Blob([withDesignInspector(editedHtml)], { type: "text/html" }));
-    setPreviewUrl(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
+    setPreview((current) => ({ html: withDesignInspector(editedHtml), version: (current?.version ?? 0) + 1 }));
   }, [editedHtml]);
 
   useEffect(() => {
@@ -4398,7 +4399,7 @@ function DesignPreviewPanel({
 
   useEffect(() => {
     syncInspectorMode();
-  }, [syncInspectorMode, previewUrl, reloadVersion]);
+  }, [syncInspectorMode, preview, reloadVersion]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -4495,7 +4496,7 @@ function DesignPreviewPanel({
 
   const openInNewTab = () => {
     if (!editedHtml) return;
-    openSandboxedPreview(new Blob([editedHtml], { type: "text/html" }), "Design");
+    openHtmlInNewTab(editedHtml, "Design preview");
   };
 
   const copySource = async () => {
@@ -4533,28 +4534,30 @@ function DesignPreviewPanel({
     ? new URL(shareRecord.sharePath, window.location.origin).toString()
     : "";
 
+  const publishShare = async (input: Parameters<typeof publishDesignArtifact>[0]) => {
+    setShareBusy(true);
+    setShareError(null);
+    try {
+      setShareRecord(await publishDesignArtifact(input));
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : "Unable to publish this design");
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
   const openShare = async () => {
     if (source?.kind !== "attachment" || !conversationId || manualEdits.length > 0) {
       await shareFile();
       return;
     }
     setShareOpen(true);
-    setShareBusy(true);
-    setShareError(null);
     setShareCopied(false);
-    try {
-      const record = await publishDesignArtifact({
-        attachmentId: source.attachment.id,
-        conversationId,
-        title: fileName.replace(/\.html?$/i, ""),
-        expiresInDays: null,
-      });
-      setShareRecord(record);
-    } catch (err) {
-      setShareError(err instanceof Error ? err.message : "Unable to publish this design");
-    } finally {
-      setShareBusy(false);
-    }
+    await publishShare({
+      attachmentId: source.attachment.id,
+      conversationId,
+      title: fileName.replace(/\.html?$/i, ""),
+    });
   };
 
   const copyShareLink = async () => {
@@ -4747,7 +4750,7 @@ function DesignPreviewPanel({
           <button
             type="button"
             data-id="design-inspector-toggle"
-            disabled={!previewUrl || viewSource}
+            disabled={!preview || viewSource}
             aria-pressed={inspecting}
             onClick={() => setInspecting((value) => !value)}
             className={inspecting
@@ -4871,23 +4874,19 @@ function DesignPreviewPanel({
               <code>{editedHtml}</code>
             </pre>
           </div>
-        ) : previewUrl ? (
+        ) : preview ? (
           presetWidth ? (
             <div
               data-id="design-device-frame"
               className="relative shrink-0"
               style={{ width: presetWidth * previewScale, height: scaledPreviewHeight }}
             >
-              <iframe
-                ref={iframeRef}
-                key={`${previewUrl}:${reloadVersion}`}
-                src={previewUrl}
+              <HtmlPreviewFrame
+                frameRef={iframeRef}
+                key={`${preview.version}:${reloadVersion}`}
+                html={preview.html}
                 onLoad={syncInspectorMode}
                 title="Design preview"
-                // Deliberately omit allow-same-origin: generated scripts execute
-                // in an opaque origin and cannot access Claw's cookies or DOM.
-                sandbox="allow-scripts allow-forms allow-modals"
-                referrerPolicy="no-referrer"
                 className="absolute left-1/2 top-0 rounded-[14px] border-[5px] border-black/20 bg-white shadow-[0_18px_55px_rgba(0,0,0,0.24)]"
                 style={{
                   width: presetWidth,
@@ -4904,16 +4903,12 @@ function DesignPreviewPanel({
               </span>
             </div>
           ) : (
-            <iframe
-              ref={iframeRef}
-              key={`${previewUrl}:${reloadVersion}`}
-              src={previewUrl}
+            <HtmlPreviewFrame
+              frameRef={iframeRef}
+              key={`${preview.version}:${reloadVersion}`}
+              html={preview.html}
               onLoad={syncInspectorMode}
               title="Design preview"
-              // Deliberately omit allow-same-origin: generated scripts execute
-              // in an opaque origin and cannot access Claw's cookies or DOM.
-              sandbox="allow-scripts allow-forms allow-modals"
-              referrerPolicy="no-referrer"
               className="h-full w-full rounded-lg border border-black/10 bg-white shadow-[0_18px_55px_rgba(0,0,0,0.16)]"
             />
           )
@@ -4950,7 +4945,7 @@ function DesignPreviewPanel({
         open={shareOpen}
         onOpenChange={setShareOpen}
         title="Share design"
-        description="Anyone with this unlisted link can view the published artifact."
+        description="Members of your organization can view the published artifact with this link, signed in."
         maxWidth={520}
         footer={shareRecord ? (
           <>
@@ -4992,7 +4987,7 @@ function DesignPreviewPanel({
             <div className="flex items-center gap-2 rounded-lg border border-xyne-border bg-xyne-surface-subtle p-2">
               <input
                 readOnly
-                aria-label="Public design link"
+                aria-label="Design link"
                 value={shareUrl}
                 onFocus={(event) => event.currentTarget.select()}
                 className="min-w-0 flex-1 bg-transparent px-1 font-mono text-[11px] text-xyne-fg-secondary outline-none"
@@ -5005,6 +5000,34 @@ function DesignPreviewPanel({
                 {shareCopied ? <CheckIcon size={13} /> : <CopySimpleIcon size={13} />}
                 {shareCopied ? "Copied" : "Copy"}
               </button>
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-xyne-fg-muted">
+              <span>
+                {shareRecord.expiresAt
+                  ? `Ends ${new Date(shareRecord.expiresAt).toLocaleDateString(undefined, { dateStyle: "medium" })}`
+                  : "No end date"}
+              </span>
+              <select
+                value=""
+                disabled={shareBusy}
+                aria-label="Change end date"
+                onChange={(event) => {
+                  const expiresInDays = ([1, 7, 30, 90] as const).find((days) => days === Number(event.target.value));
+                  if (!expiresInDays) return;
+                  // The version published last, which may be newer than the one shown here.
+                  void getDesignArtifactShare(shareRecord.conversationId).catch(() => null).then((current) => {
+                    const { attachmentId, conversationId, title } = current ?? shareRecord;
+                    return publishShare({ attachmentId, conversationId, title, expiresInDays });
+                  });
+                }}
+                className="h-7 rounded-md border border-xyne-border bg-xyne-surface px-1.5 text-xyne-fg-primary disabled:opacity-40"
+              >
+                <option value="">Change</option>
+                <option value="1">In 1 day</option>
+                <option value="7">In 7 days</option>
+                <option value="30">In 30 days</option>
+                <option value="90">In 90 days</option>
+              </select>
             </div>
             <div className="flex items-center justify-between text-[11px] text-xyne-fg-muted">
               <span>Published version updates when you share this design again.</span>

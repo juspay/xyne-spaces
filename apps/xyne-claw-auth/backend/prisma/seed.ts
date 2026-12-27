@@ -4,27 +4,44 @@ import { fileURLToPath } from "node:url";
 import { PrismaClient, type Prisma } from "@prisma/client";
 import { SDLC_AGENT_SLUG, getAllCustomTools } from "xyne-claw-shared";
 import { sdlcAgentDesiredState } from "../src/lib/sdlc-agent-sync.js";
-import { TEXT_AGENT, storeText } from "../src/lib/data-plane.js";
+import { TEXT_AGENT, isPersonsText, storeText, type PutTextResult } from "../src/lib/data-plane.js";
 import { agentRepository } from "../src/repositories/index.js";
+import { runAs } from "../src/acl/principal.js";
+import { agentPrincipal } from "../src/acl/identity.js";
+import { linkDefaultWorkspace } from "../src/lib/default-workspace-link.js";
 
 const prisma = new PrismaClient();
 
 // Read skill files from the xyne-claw/skills/ directory (monorepo sibling)
 const SEED_DIR = dirname(fileURLToPath(import.meta.url));
 
-/**
- * Seeded texts live at the data plane (G4): each seed run puts the code's text with reason
- * `seed`, a new version only when it changed, and the column holds the marker.
- */
-async function seedPrompt<T extends { id: string; orgId: string }>(agent: T, prompt: string): Promise<T> {
-  const put = await storeText({ orgId: agent.orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId: agent.orgId, agentId: agent.id }, { plain: prompt, reason: "seed" }, { ifChanged: true });
-  if (put.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put });
-  return agent;
+/** `put`, or undefined where a person edited the text: their version stays and the seed goes on. */
+async function keepingPersons(what: string, put: Promise<PutTextResult>): Promise<PutTextResult | undefined> {
+  try {
+    return await put;
+  } catch (err) {
+    if (!isPersonsText(err)) throw err;
+    console.warn(`[seed] ${what}: its text was edited by a person, kept`);
+    return undefined;
+  }
 }
 
-async function seedSkill(skill: { id: string; orgId: string }, content: string): Promise<void> {
-  const put = await storeText({ orgId: skill.orgId, userId: TEXT_AGENT }, "skill-body", { orgId: skill.orgId, skillId: skill.id }, { plain: content, reason: "seed" }, { ifChanged: true });
-  await prisma.skill.update({ where: { id: skill.id }, data: { content: put.marker } });
+/**
+ * Seeded texts live at the data plane (G4): each seed run puts the code's text with reason
+ * `seed`, a new version only when it changed, and the column holds the marker. Written as a run
+ * of the agent's own, in its org.
+ */
+async function seedPrompt<T extends { id: string; orgId: string; slug: string }>(agent: T, prompt: string): Promise<T> {
+  return runAs(agentPrincipal(agent.orgId, agent.slug, "seed"), async () => {
+    const put = await keepingPersons(`agent ${agent.slug}`, storeText({ orgId: agent.orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId: agent.orgId, agentId: agent.id }, { plain: prompt, reason: "seed" }, { ifChanged: true }));
+    if (put?.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put });
+    return agent;
+  });
+}
+
+async function seedSkill(skill: { id: string; orgId: string; slug: string }, content: string): Promise<void> {
+  const put = await keepingPersons(`skill ${skill.slug}`, runAs(agentPrincipal(skill.orgId, "seed", "seed"), () => storeText({ orgId: skill.orgId, userId: TEXT_AGENT }, "skill-body", { orgId: skill.orgId, skillId: skill.id }, { plain: content, reason: "seed" }, { ifChanged: true })));
+  if (put) await prisma.skill.update({ where: { id: skill.id }, data: { content: put.marker } });
 }
 const SKILLS_DIR = join(SEED_DIR, "..", "..", "..", "xyne-claw", "skills");
 
@@ -50,7 +67,7 @@ const SERVERS = [
     type: "grafana",
     name: "Grafana",
     url: "",
-    description: "Grafana instance for metrics and alerting dashboards",
+    description: "Grafana metrics, logs and alerts. Its SQL data sources need a read-only database user.",
     transport: "stdio",
   },
   {
@@ -211,24 +228,8 @@ async function main() {
   // Link Spaces default workspace → default org via SurfaceTenantLink.
   // This lets ensureUserExists() resolve the org from the user's workspaceId.
   // The workspace id comes from SPACES_DEFAULT_WORKSPACE_ID (claw-auth has no
-  // access to the Spaces database); otherwise keep any existing link.
-  let spacesWorkspaceId = (process.env.SPACES_DEFAULT_WORKSPACE_ID ?? "").trim();
-  if (!spacesWorkspaceId) {
-    // Fallback: query the claw-auth DB for any existing link, keep it as-is
-    const existingLink = await prisma.surfaceTenantLink.findFirst({
-      where: { surfaceType: "spaces" },
-    });
-    spacesWorkspaceId = existingLink?.surfaceTenantId ?? "dev-workspace";
-  }
-
-  if (spacesWorkspaceId) {
-    await prisma.surfaceTenantLink.upsert({
-      where: { surfaceType_surfaceTenantId: { surfaceType: "spaces", surfaceTenantId: spacesWorkspaceId } },
-      create: { surfaceType: "spaces", surfaceTenantId: spacesWorkspaceId, orgId: defaultOrg.id },
-      update: { orgId: defaultOrg.id },
-    });
-    console.log(`[seed] Linked Spaces workspace "${spacesWorkspaceId}" → org "${defaultOrg.name}"`);
-  }
+  // access to the Spaces database); without it no link is made or changed.
+  await linkDefaultWorkspace(prisma, defaultOrg, process.env.SPACES_DEFAULT_WORKSPACE_ID);
 
   // Built-in connectors' registry rows (their definitions are the code adapters).
   for (const server of SERVERS) {

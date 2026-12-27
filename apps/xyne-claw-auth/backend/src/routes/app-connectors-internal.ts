@@ -38,7 +38,9 @@ import { isWriteTool, resolveConnectorDefinition } from "../mcp/connector-defini
 import { callTool, listToolsForUser } from "../mcp/runner.js";
 import { DataPlaneError } from "../lib/data-plane.js";
 import { NoConnectionError, runApprovedMcpWrite, storedConnectionTools } from "../lib/mcp-connection-relay.js";
-import { getOAuthProvider, isOAuthConnector } from "./oauth-token.js";
+import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
+import { connectorDashboard } from "../lib/oauth-token-endpoint.js";
+import { isOAuthConnector } from "./oauth-token.js";
 import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { createLogger } from "../logger.js";
 import { guard } from "../acl/guard.js";
@@ -250,10 +252,7 @@ function cachedToolNames(key: string): Set<string> | null {
 }
 
 /**
- * /connect runs a provider's authorize(), which for MCP-OAuth connectors does a
- * live dynamic client registration upstream. The browser route for the same
- * thing sits behind oauthLimiter; this is the S2S equivalent, keyed on the
- * viewer (the S2S caller is one IP for everyone) with the same budget.
+ * /connect's budget, keyed on the viewer (the S2S caller is one IP for everyone).
  */
 const connectLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -392,24 +391,8 @@ appConnectorsInternalRouter.post("/connect", connectLimiter, guard(viewerGuard),
   const body = { ...parsed, userId: viewerId(req) };
   const row = await loadVisibleConnector(body.serverType, body.userId);
 
-  // Same function the connector's POST /users/:userId/oauth/<type>/authorize
-  // route runs, returnTo validation included (lib/oauth-return.ts).
-  const authorize = authKind(row) === "oauth" ? getOAuthProvider(row.type)?.authorize : undefined;
-  if (authorize) {
-    let authUrl: string;
-    try {
-      authUrl = await authorize(body.userId, { returnTo: body.returnTo });
-    } catch (err) {
-      log.error(`[app-connectors] authorize failed type=${row.type} user=${body.userId}: ${errMsg(err)}`);
-      throw new HttpError(502, `Could not start the ${row.name} sign-in`, "upstream_failed");
-    }
-    ok(res, { kind: "oauth", authUrl });
-    return;
-  }
-
-  // Credential-form connectors (and admin-declared OAuth ones with no provider
-  // registered here) are set up on the connector's settings page. That page is
-  // the Spaces dashboard's, whose workspace-scoped URL only Spaces can build,
-  // so the caller fills it in. Apps never collect secrets themselves.
-  ok(res, { kind: "manual", settingsUrl: null });
+  // Every connector is connected on its page in Spaces, where the browser signs: apps neither
+  // start a sign-in nor collect secrets themselves.
+  const workspaceId = body.workspaceId ?? await getWorkspaceIdForUser(body.userId, "artifact-apps");
+  ok(res, { kind: "manual", settingsUrl: connectorDashboard(row.type, workspaceId) });
 }));

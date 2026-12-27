@@ -32,4 +32,6 @@ export interface SkillFileMeta {
   readonly contentType: string | null;
   readonly sizeBytes: number;
   readonly createdAt?: string;
+  /** Its stored text, which a signature names when an upload removes the file. */
+  readonly textId?: string;
 }

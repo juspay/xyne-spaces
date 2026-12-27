@@ -362,6 +362,21 @@ export async function deviceCall(op: string, user: { orgId: string; userId: stri
   return call(`/v1/devices/${op}`, { ...body, org: user.orgId, user: user.userId }, AnyObject, {}, timeoutMs);
 }
 
+const SandboxProfiles = z.object({ profiles: z.array(z.object({ profile: z.string(), template: z.string(), repos: z.array(z.string()) })) });
+
+/** Under the runtime's own wait for a run's profiles (apps/xyne-claw/src/sandbox-repo-configs.ts), which then still gets the others. */
+const PROFILES_TIMEOUT_MS = 3_000;
+
+/** The sandbox profiles that list repos the org's admins added (POST /devices/sandbox-repos-change). */
+export async function orgSandboxProfiles(orgId: string): Promise<z.infer<typeof SandboxProfiles>["profiles"]> {
+  return (await call("/v1/orgs/sandbox-profiles", { org: orgId }, SandboxProfiles, {}, PROFILES_TIMEOUT_MS)).profiles;
+}
+
+/** Take back the address approved for an org's connector (its type, as mcp-connector-approve names it). Fine when there is none. */
+export async function forgetConnectorAddress(org: string, server: string): Promise<void> {
+  await call("/v1/connectors/forget-address", { org, server }, z.object({ ok: z.literal(true) }));
+}
+
 const PasskeyList = z.object({ passkeys: z.array(z.unknown()) });
 
 /** Whether the user has a passkey at the data plane; undefined when that can't be told. */
@@ -690,12 +705,14 @@ export async function claimTicketFor(
 
 /**
  * Stop the session's data-plane run (the user pressed Stop): it ends, and its model streams and
- * tool calls in flight there are cut, whatever the runtime does. Best effort; false when there
- * is no run or the data plane didn't answer.
+ * tool calls in flight there are cut, whatever the runtime does. With `owners`, only a run whose
+ * token names one of them. Best effort; false when there is no such run or the data plane didn't
+ * answer.
  */
-export async function cancelDataPlaneRun(sessionId: string): Promise<boolean> {
-  const runId = await dataPlaneRunFor(sessionId).catch(() => null);
-  if (!runId) return false;
+export async function cancelDataPlaneRun(sessionId: string, owners?: readonly string[]): Promise<boolean> {
+  const run = await storedRun(sessionId).catch(() => undefined);
+  if (!run || (owners && !(run.token && owners.includes(run.token.userId)))) return false;
+  const { runId } = run;
   try {
     await call("/v1/runs/cancel", { runId }, z.unknown());
     return true;
@@ -973,16 +990,16 @@ export interface RunToolsEntry extends ConnectionTarget {
 
 const RunToolsList = z.union([
   z.object({ key: z.string(), tools: z.array(ToolDescriptorShape) }),
-  z.object({ key: z.string(), error: z.string() }),
+  z.object({ key: z.string(), error: z.string(), busy: z.boolean().optional() }),
 ]);
 
 /**
  * A run's tool listing for its stored connections (POST /v1/runs/tools). Each credential must
  * already be listed in the run's token (listRunCredential). Keyed by entry key; a server that
- * failed to list comes back as an error string.
+ * failed to list comes back as an error string, with `busy` when the MCP service had no place for it.
  */
-export async function runTools(sessionId: string, entries: RunToolsEntry[]): Promise<Map<string, DataPlaneToolDescriptor[] | { error: string }>> {
-  const out = new Map<string, DataPlaneToolDescriptor[] | { error: string }>();
+export async function runTools(sessionId: string, entries: RunToolsEntry[]): Promise<Map<string, DataPlaneToolDescriptor[] | { error: string; busy?: true }>> {
+  const out = new Map<string, DataPlaneToolDescriptor[] | { error: string; busy?: true }>();
   if (entries.length === 0) return out;
   const runId = await dataPlaneRunFor(sessionId);
   if (!runId) throw new DataPlaneError(409, "no data-plane run for this session");
@@ -991,7 +1008,7 @@ export async function runTools(sessionId: string, entries: RunToolsEntry[]): Pro
     entries: entries.map((e) => ({ key: e.key, credential: credentialClaim(e.credential), connector: e.connector, session: e.session })),
   };
   const { lists } = await call("/v1/runs/tools", body, z.object({ lists: z.array(RunToolsList) }), {}, MCP_TIMEOUT_MS);
-  for (const list of lists) out.set(list.key, "tools" in list ? list.tools : { error: list.error });
+  for (const list of lists) out.set(list.key, "tools" in list ? list.tools : { error: list.error, ...(list.busy ? { busy: true } : {}) });
   return out;
 }
 
@@ -1024,11 +1041,11 @@ export async function proxyConnection(input: {
 
 const Ciphertext = z.object({ ciphertext: z.string().min(1) });
 
-/** A connector's typed fields opened, tried (`check`) and sealed; a refusal (422) seals nothing. `box` unset: no fields. */
+/** A connector's typed fields opened, tried (`check`) and sealed; a refusal (422) seals nothing. */
 export async function obtainConnectorCredential(
   actor: ConnectionActor,
   credential: CredentialScope,
-  input: { serverType: string; httpTemplate: DispatchRequest["connector"]["httpTemplate"]; box: TypedKeyBox | undefined; required: string[]; check: { name: string; params: Record<string, unknown> } | undefined },
+  input: { serverType: string; httpTemplate: DispatchRequest["connector"]["httpTemplate"]; box: TypedKeyBox; required: string[]; check: { name: string; params: Record<string, unknown> } | undefined },
 ): Promise<string> {
   return (await call("/v1/mcp/credentials/obtain", { credential: credentialClaim(credential), ...input }, Ciphertext, scoped(actor, [credential], ["encrypt"]), CONNECT_TIMEOUT_MS)).ciphertext;
 }
@@ -1036,8 +1053,8 @@ export async function obtainConnectorCredential(
 /** Longer than the data plane's own limits for a check (45 s for the tool, 45 s for a listing after it). */
 const CONNECT_TIMEOUT_MS = 120_000;
 
-/** Start a connector's OAuth sign-in: the consent URL, and the flow that finishes it. */
-export async function startConnectorGrant(actor: ConnectionActor, credential: CredentialScope, input: { serverType: string; redirectUri: string; state: string }): Promise<{ flow: string; url: string }> {
+/** Start a connector's OAuth sign-in, signed by the person's browser: the consent URL, and the flow that finishes it. */
+export async function startConnectorGrant(actor: ConnectionActor, credential: CredentialScope, input: { serverType: string; redirectUri: string; state: string; deviceSignature: string }): Promise<{ flow: string; url: string }> {
   return call("/v1/mcp/grant/start", { credential: credentialClaim(credential), ...input }, z.object({ flow: z.string().min(1), url: z.string().min(1) }), scoped(actor, [credential], ["encrypt"]), CONNECT_TIMEOUT_MS);
 }
 
@@ -1249,8 +1266,21 @@ export const TextBox = z.object({ keyId: z.string().min(1).max(64), epk: z.strin
 export type TextBox = z.infer<typeof TextBox>;
 export type TextEdit = { oldText: string; newText: string };
 
+/**
+ * An agent tool's call as the approving person's device signed it: the parameters, and the
+ * conversation, agent and subagent the signature names. The data plane checks it before the
+ * tool's prompt replaces one a person signed.
+ */
+export interface ToolApproval {
+  params: Record<string, unknown>;
+  deviceSignature: string;
+  conversation?: string | undefined;
+  agent?: string | undefined;
+  subagent?: string | undefined;
+}
+
 /** What a put carries: a browser's box, server plaintext with its reason, or anchored edits the approver signed. */
-export type TextSource = { box: TextBox; deviceSignature: string } | { plain: string; reason: TextReason } | { edits: TextEdit[]; deviceSignature: string };
+export type TextSource = { box: TextBox; deviceSignature: string } | { plain: string; reason: TextReason; approval?: ToolApproval | undefined } | { edits: TextEdit[]; deviceSignature: string };
 
 export interface PutTextInput {
   target: TextTarget;
@@ -1338,10 +1368,21 @@ export async function copyText(
   return call("/v1/texts/copy", input, PutTextResult, textScope(actor, ["encrypt", "decrypt"]));
 }
 
-/** Every version of these texts, of those the actor may write (their rows are going). */
-export async function deleteTexts(actor: TextActor, ids: string[]): Promise<number> {
+/**
+ * The data plane kept a text that isn't the server's to replace: a person signed its active
+ * version, or another kind of write made it (`if-changed-not-allowed`).
+ */
+export function isPersonsText(err: unknown): boolean {
+  return err instanceof DataPlaneError && (err.reason === "text-needs-signature" || err.reason === "if-changed-not-allowed");
+}
+
+/**
+ * Every version of these texts, of those the actor may write (their rows are going). One a person
+ * signed goes only with `deviceSignature`, its editor's over exactly `ids` (op text-delete).
+ */
+export async function deleteTexts(actor: TextActor, ids: string[], deviceSignature?: string): Promise<number> {
   if (!ids.length) return 0;
-  const { deleted } = await call("/v1/texts/delete", { ids }, z.object({ deleted: z.number() }), textScope(actor, ["encrypt"]));
+  const { deleted } = await call("/v1/texts/delete", { ids, deviceSignature }, z.object({ deleted: z.number() }), textScope(actor, ["encrypt"]));
   if (deleted < new Set(ids).size) log.warn(`[texts] ${deleted} of ${ids.length} deleted; the others are gone already or not ${actor.userId}'s to delete`);
   return deleted;
 }
@@ -1584,7 +1625,8 @@ export async function ensureText<K extends TextKind>(kind: K, row: TextRows[K]):
 /**
  * Put `source` as `kind`'s text of `row`: a legacy column is imported first (ensureText), so
  * the put is the next version of its history. The put's `marker` is what the column stores;
- * `versionMarker` pins the version (a prompt version row).
+ * `versionMarker` pins the version (a prompt version row). `ifChanged`: no new version when an
+ * existing text already says this.
  */
 export async function storeText<K extends TextKind>(
   actor: TextActor,
@@ -1594,7 +1636,7 @@ export async function storeText<K extends TextKind>(
   opts: { base?: number | undefined; ifChanged?: boolean } = {},
 ): Promise<PutTextResult> {
   const ref = await ensureText(kind, row);
-  return putText(actor, { target: textTarget(kind, row), id: ref?.id, source, base: opts.base, ...(opts.ifChanged ? { ifChanged: true } : {}) });
+  return putText(actor, { target: textTarget(kind, row), id: ref?.id, source, base: opts.base, ...(ref && opts.ifChanged ? { ifChanged: true } : {}) });
 }
 
 /**

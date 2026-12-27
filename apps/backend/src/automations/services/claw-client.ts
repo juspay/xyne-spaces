@@ -4,6 +4,7 @@ import { externalBody } from '@/services/encryption/egress';
 import { db } from '@/database/client';
 import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
+import { automationRunConversation } from '@/claw/ownRunConversation';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { listS2SClawAgents, ownRunNotes } from '@/services/clawAgentService';
 import crypto from 'crypto';
@@ -133,7 +134,7 @@ class ClawClient {
   /** Start an automation step's agent run, signed as Spaces (RunAutomationAgentRequest). */
   async runAgentForAutomation(req: RunAutomationAgentRequest): Promise<RunAgentResponse> {
     const url = `${this.authUrl}/claw/api/v1/webhook/automation`;
-    const notes = await ownRunNotes(req.workspaceId, req.agentSlug.trim(), { channel: req.channelId });
+    const notes = await ownRunNotes(req.workspaceId, req.agentSlug.trim(), { channel: req.channelId }, undefined, automationRunConversation(req.sessionId));
     let res: Response;
     try {
       res = await fetch(url, {

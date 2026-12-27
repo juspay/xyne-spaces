@@ -70,7 +70,7 @@ const fakeDb = new Proxy({} as Record<string, unknown>, { get: (_t, k: string) =
 vi.mock("../db.js", () => ({ prisma: fakeDb, asSealedImport: (fn: () => unknown) => fn() }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { textTarget, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers } = await import("./data-plane.js");
+const { textTarget, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers, forgetConnectorAddress } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -126,7 +126,7 @@ function fakePlane(status = 200) {
         });
       }
       if (path === "/v1/runs/title") return json({ made: titleMade });
-      if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials") return json({ ok: true });
+      if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials" || path === "/v1/connectors/forget-address") return json({ ok: true });
       if (path === "/v1/runs/reissue") return json({ runId: body["runId"], claimTicket: "ticket-2", expiresAt: 2 });
       if (path.startsWith("/v1/texts/")) return json(onTexts(path, body));
       if (path === "/v1/mcp/execute") return json({ result: { isError: true, httpStatus: 404, facts: { id: "t1" } } });
@@ -260,6 +260,21 @@ describe("claimTicketFor", () => {
   });
 });
 
+describe("forgetConnectorAddress", () => {
+  it("names the org and the connector, as claw-auth alone", async () => {
+    calls = [];
+    fakePlane();
+    await forgetConnectorAddress("org-1", "acme-crm");
+    expect(calls).toEqual([{
+      path: "/v1/connectors/forget-address",
+      headers: { "content-type": "application/json", "x-service-assertion": "xyne-claw-data-plane POST /v1/connectors/forget-address" },
+      body: { org: "org-1", server: "acme-crm" },
+    }]);
+    fakePlane(503);
+    await expect(forgetConnectorAddress("org-1", "acme-crm")).rejects.toMatchObject({ status: 503 });
+  });
+});
+
 describe("executeSpacesCall", () => {
   it("runs a Spaces call as the person, with no stored credential, and reads facts only", async () => {
     fakePlane();
@@ -302,6 +317,11 @@ describe("cancelDataPlaneRun", () => {
     expect(await cancelDataPlaneRun("sess-1")).toBe(true);
     expect(calls.at(-1)).toMatchObject({ path: "/v1/runs/cancel", body: { runId: "run_1" } });
     expect(await cancelDataPlaneRun("unknown")).toBe(false);
+    // With owners, only a run whose token names one of them.
+    const sent = calls.length;
+    expect(await cancelDataPlaneRun("sess-1", ["someone-else"])).toBe(false);
+    expect(calls).toHaveLength(sent);
+    expect(await cancelDataPlaneRun("sess-1", ["alias", scope().userId])).toBe(true);
     vi.unstubAllGlobals();
     fakePlane(500);
     expect(await cancelDataPlaneRun("sess-1")).toBe(false);
@@ -423,13 +443,13 @@ describe("run approvals", () => {
 
   it("a scheduled job's run takes the command from the task the data plane filled", async () => {
     fakePlane();
-    filledCommand = "/dashboard";
+    filledCommand = "/design";
     try {
       const run = await prepareDataPlaneRun({
         sessionId: "s8", scopeToken: "t", tokenScope: convScope(), task: "⟦text:t_000000000000000000000001⟧",
         context: undefined, providerConfigs: undefined, approval: { delegation: { job: "job-1" } },
       });
-      expect(run.taskMeta).toEqual({ ref: run.task.ref, facts: { chars: expect.any(Number), tokens: 1, empty: false }, command: "/dashboard" });
+      expect(run.taskMeta).toEqual({ ref: run.task.ref, facts: { chars: expect.any(Number), tokens: 1, empty: false }, command: "/design" });
     } finally {
       filledCommand = undefined;
     }
@@ -611,6 +631,26 @@ describe("listRunCredential", () => {
   });
 });
 
+describe("runTools", () => {
+  it("says which server was busy, and only when the data plane does", async () => {
+    fakePlane();
+    await prepareDataPlaneRun({ sessionId: "sess-3", scopeToken: "t", tokenScope: scope([cred("creds/user/claude")]), task: "x", context: undefined, providerConfigs: undefined });
+    const lists = [{ key: "github", error: "later", busy: true }, { key: "jenkins", error: "refused" }];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true, lists }), { status: 200 })));
+    const { runTools } = await import("./data-plane.js");
+    const entries = lists.map(({ key }) => ({
+      key,
+      credential: { org: "org-a", user: "user-1", path: `creds/mcp/user/srv-${key}` },
+      connector: { serverType: key },
+      session: { key: `u1:${key}`, serverType: key, fingerprint: "" },
+    }));
+    expect(Object.fromEntries(await runTools("sess-3", entries as never))).toEqual({
+      github: { error: "later", busy: true },
+      jenkins: { error: "refused" },
+    });
+  });
+});
+
 describe("connectors through the data plane", () => {
   it("sends each request to its route, for the acting person", async () => {
     const plane = await import("./data-plane.js");
@@ -631,9 +671,10 @@ describe("connectors through the data plane", () => {
     const actor = { orgId: "org-a", userId: "u1" };
     const credential = { org: "org-a", user: "u1", path: "creds/mcp/user/srv" };
     const claim = { org: "org-a", sub: "u1", path: "creds/mcp/user/srv" };
+    const box = { keyId: "k", epk: "e", sealed: "s", deviceSignature: "sig" };
 
-    expect(await plane.obtainConnectorCredential(actor, credential, { serverType: "asana", httpTemplate: undefined, box: undefined, required: [], check: undefined })).toBe("ct");
-    expect(await plane.startConnectorGrant(actor, credential, { serverType: "google", redirectUri: "https://claw/cb", state: "s" })).toEqual({ flow: "f", url: "https://provider.test" });
+    expect(await plane.obtainConnectorCredential(actor, credential, { serverType: "asana", httpTemplate: undefined, box, required: [], check: undefined })).toBe("ct");
+    expect(await plane.startConnectorGrant(actor, credential, { serverType: "google", redirectUri: "https://claw/cb", state: "s", deviceSignature: "proof" })).toEqual({ flow: "f", url: "https://provider.test" });
     expect(await plane.finishConnectorGrant(actor, credential, { serverType: "google", flow: "f", code: "c" })).toBe("ct");
     expect(await plane.closeMcpSessions({ scopedKeys: ["u1:slack"] })).toBe(2);
     // An agent's own run has no user row: its agent's org stands in.
@@ -642,8 +683,8 @@ describe("connectors through the data plane", () => {
     await expect(mcpExecutor().listTools("agent", dispatch, "org-a")).rejects.toThrow(/bad \/v1\/mcp\/issued reply/);
 
     expect(sent).toEqual([
-      { path: "/v1/mcp/credentials/obtain", token: "scope-u1-1-creds", body: { credential: claim, serverType: "asana", required: [] } },
-      { path: "/v1/mcp/grant/start", token: "scope-u1-1-creds", body: { credential: claim, serverType: "google", redirectUri: "https://claw/cb", state: "s" } },
+      { path: "/v1/mcp/credentials/obtain", token: "scope-u1-1-creds", body: { credential: claim, serverType: "asana", box, required: [] } },
+      { path: "/v1/mcp/grant/start", token: "scope-u1-1-creds", body: { credential: claim, serverType: "google", redirectUri: "https://claw/cb", state: "s", deviceSignature: "proof" } },
       { path: "/v1/mcp/grant/finish", token: "scope-u1-1-creds", body: { credential: claim, serverType: "google", flow: "f", code: "c" } },
       { path: "/v1/mcp/sessions/close", token: undefined, body: { scopedKeys: ["u1:slack"] } },
       { path: "/v1/mcp/issued", token: "scope-agent-0-creds", body: { dispatch: { tool: "send", action: "list" } } },

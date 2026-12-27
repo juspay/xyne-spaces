@@ -28,4 +28,10 @@ describe("pending-response workflow chaining", () => {
   it("keeps workflow dispatch on both pending and normal result paths", () => {
     expect(webhookSrc.match(/await dispatchAgentChain\(\);/g)).toHaveLength(2);
   });
+
+  it("logs a chain or goal judge's decision without its free-text reason", () => {
+    const lines = webhookSrc.split("\n").filter((line) => /log\.info\(`\[(chain-judge|goal\] terminated)/.test(line));
+    expect(lines).toHaveLength(3);
+    for (const line of lines) expect(line).not.toMatch(/reason/);
+  });
 });

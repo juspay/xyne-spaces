@@ -11,6 +11,7 @@ import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { findAgentInstall } from '@/claw/agentApps';
 import { botNoteHeader, type BotNoteInstall, type BotNotePlace } from '@/claw/botNote';
 import { mintOwnRunToken } from '@/claw/events';
+import { automationRunConversation } from '@/claw/ownRunConversation';
 import { mintClawRevoke } from '@/claw/deviceRevoke';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { spacesCanSign } from '@/claw/jwt';
@@ -1949,6 +1950,8 @@ export interface ClawDesignShareInput {
   attachmentId: string;
   conversationId: string;
   title?: string;
+  /** Left out: a live link keeps its end date, a new one gets claw-auth's default. */
+  expiresInDays?: 1 | 7 | 30 | 90;
 }
 
 export async function publishClawDesignShare(
@@ -1958,7 +1961,7 @@ export async function publishClawDesignShare(
   return clawProjectRequest(
     req,
     DESIGN_SHARES_PATH,
-    { method: 'POST', body: { ...input, expiresInDays: null } },
+    { method: 'POST', body: { ...input } },
     'Failed to publish design'
   );
 }
@@ -2278,12 +2281,14 @@ export async function agentRunNote(workspaceId: string, slug: string, place: Bot
  * lets it start (`clawRunAgent`, claw/events.ts mintOwnRunToken). Empty when the agent isn't added to
  * the workspace: Claw then refuses the run. Throws when it can't be looked up, tried twice.
  * A caller that has already found the agent gives its `appId`, which saves the lookup.
+ * `conversation` is the one the run starts in (claw/ownRunConversation.ts).
  */
 export async function ownRunNotes(
   workspaceId: string,
   slug: string,
   place: Omit<BotNotePlace, 'kind' | 'person'>,
-  appId?: string
+  appId?: string,
+  conversation?: string
 ): Promise<{ headers: Record<string, string>; body: { clawRunAgent?: string } }> {
   const find = () => (appId ? findAgentInstall(appId, workspaceId) : agentInstallBySlug(workspaceId, slug));
   const install = await find()
@@ -2299,7 +2304,7 @@ export async function ownRunNotes(
     logger.warn("[ClawAgentService] agent isn't added to the workspace: its own run goes without a note, and Claw refuses it", { slug, workspaceId });
     return { headers: {}, body: {} };
   }
-  const clawRunAgent = mintOwnRunToken(install);
+  const clawRunAgent = mintOwnRunToken(install, conversation);
   if (!clawRunAgent) logger.warn("[ClawAgentService] no signing key: the agent's own run goes without a note, and Claw refuses it", { slug, workspaceId });
   return { headers: botNoteHeader(install, { kind: 'automation', ...place }), body: clawRunAgent ? { clawRunAgent } : {} };
 }
@@ -2567,7 +2572,7 @@ async function dispatchClawAgent(
   const sessionId = req.sessionId ?? randomUUID();
   const [task, notes] = await Promise.all([
     runTextValue(req.task, workspaceId, 'task'),
-    ownRunNotes(workspaceId, req.agentSlug, { channel: req.channelId }, spacesAppId),
+    ownRunNotes(workspaceId, req.agentSlug, { channel: req.channelId }, spacesAppId, automationRunConversation(sessionId)),
   ]);
   const payload = {
     sessionId,
