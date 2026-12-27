@@ -1,6 +1,5 @@
 import { cn } from '../../../utils/classNames';
 import * as React from 'react';
-import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Popover as UiPopover, PopoverContent, PopoverTrigger } from '@xyne/ui/components/popover';
 import { useOverlayFocusHandoff } from '../dropdown-menu';
@@ -40,34 +39,6 @@ export interface PopoverProps {
   /** A ref to anything with `getBoundingClientRect`: the popover opens next to it, not the trigger. */
   anchor?: React.RefObject<{ getBoundingClientRect: () => DOMRect } | null>;
 }
-
-/**
- * `@radix-ui/react-popover` Content for a popover built straight on the primitive whose items can open
- * a dialog. The content mounts when the popover opens, so the dialogs already up at that moment are
- * recorded on mount; on close, focus is left with a dialog that appeared since (the site's own
- * `onCloseAutoFocus` runs first and can still prevent the default).
- */
-export const HandoffPopoverContent = React.forwardRef<
-  React.ElementRef<typeof PopoverPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>
->(({ onCloseAutoFocus, ...props }, ref) => {
-  const handoff = useOverlayFocusHandoff();
-  const { onOpenChange: noteOpened } = handoff;
-  React.useEffect(() => {
-    noteOpened(true);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <PopoverPrimitive.Content
-      ref={ref}
-      {...props}
-      onCloseAutoFocus={event => {
-        onCloseAutoFocus?.(event);
-        handoff.onCloseAutoFocus(event);
-      }}
-    />
-  );
-});
-HandoffPopoverContent.displayName = 'HandoffPopoverContent';
 
 /**
  * Popover Component
