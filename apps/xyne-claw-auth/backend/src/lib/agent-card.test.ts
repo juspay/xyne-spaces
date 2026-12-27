@@ -237,12 +237,11 @@ describe("identity builders", () => {
     unknown: [],
   };
 
-  it("produce the SAME shape from a draft spec and from a persisted row, but for the prompt", () => {
+  it("produce the SAME shape from a draft spec and from a persisted row", () => {
     // The reuse invariant: the card a user approves and the card that later
     // describes the created agent must be built from one shape, or the two
-    // surfaces drift apart field by field. A row's prompt is a stored text,
-    // which a profile card (posted with no run) leaves out.
-    const { systemPrompt: _prompt, ...fromDraft } = identityFromDraftSpec(
+    // surfaces drift apart field by field. Neither holds the prompt, a stored text.
+    const fromDraft = identityFromDraftSpec(
       {
         name: "Ticket Triage",
         slug: "ticket-triage",
@@ -368,13 +367,11 @@ describe("applyDraftEdits", () => {
       name: "Reddit Digest",
       slug: "reddit-digest",
       description: "Summarises reddit.",
-      systemPrompt: "You summarise reddit.",
     });
     expect(specWithAppliedEdits(spec, applied)).toMatchObject({
       name: "Reddit Digest",
       slug: "reddit-digest",
       description: "Summarises reddit.",
-      systemPrompt: "You summarise reddit.",
     });
   });
 
@@ -396,19 +393,24 @@ describe("parseAgentDraftEdits — identity", () => {
     const edits = parseAgentDraftEdits({
       name: "  Reddit Digest ",
       description: " Summarises reddit. ",
-      systemPrompt: " You summarise reddit. ",
       slug: 7,
     });
     expect(edits).toEqual({
       name: "Reddit Digest",
       description: "Summarises reddit.",
-      systemPrompt: "You summarise reddit.",
     });
   });
 
-  it("caps a pasted prompt rather than rejecting it", () => {
-    const edits = parseAgentDraftEdits({ systemPrompt: "x".repeat(200_000) });
-    expect(edits?.systemPrompt).toHaveLength(100_000);
+  it("takes a retyped prompt sealed for a new agent row, and no other", () => {
+    const systemPrompt = { box: { keyId: "k1", epk: "e", sealed: "s" }, deviceSignature: "a.b.c" };
+    const id = `c${"0".repeat(24)}`;
+    expect(parseAgentDraftEdits({ id, systemPrompt })).toEqual({ prompt: { id, systemPrompt } });
+    for (const raw of [{ systemPrompt }, { id: "agent-1", systemPrompt }, { id, systemPrompt: "You summarise reddit." }]) {
+      const edits = parseAgentDraftEdits(raw);
+      expect(edits?.prompt).toBeUndefined();
+      expect(agentDraftIdentityError(edits)).toContain("Refresh it");
+      expect(JSON.stringify(edits)).not.toContain("summarise");
+    }
   });
 });
 
@@ -420,7 +422,7 @@ describe("agentDraftIdentityError", () => {
 
   it("rejects an emptied name or prompt", () => {
     expect(agentDraftIdentityError({ name: "" })).toBe("The agent needs a name.");
-    expect(agentDraftIdentityError({ systemPrompt: "" })).toBe("The agent needs a system prompt.");
+    expect(agentDraftIdentityError(parseAgentDraftEdits({ systemPrompt: "" }))).toBe("The agent needs a system prompt.");
   });
 
   it("allows an emptied description — that clears the field", () => {

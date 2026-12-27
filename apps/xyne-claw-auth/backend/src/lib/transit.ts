@@ -119,10 +119,35 @@ export const PLATFORM_TEXT = Object.freeze({
 /** The openers of the agent-card turns' texts, which quote a slug, a name or a description the model chose. */
 export const AGENT_CARD_TEXT_OPENERS = ["**🤖 Drafted an agent — ", "I drafted an agent but `", "An agent called **"] as const;
 
-/** Agent cards hold only agents' names, descriptions and slugs, so they stay plain (and can be
+/** Agent cards hold only agents' names, descriptions and slugs (a draft no prompt), so they stay plain (and can be
  *  repainted, lib/agent-card-render.ts retireSupersededAgentCards). */
 export const isAgentCardFlow = (screenId: unknown): boolean =>
   typeof screenId === "string" && (screenId.startsWith("agent-card-") || screenId.startsWith("agent-summary-"));
+
+type AgentCardNode = { props?: { variant?: unknown; agent?: Record<string, unknown> } };
+const draftAgentOf = (node: unknown) => {
+  const props = (node as AgentCardNode | null)?.props;
+  return props?.variant === "draft" ? props.agent : undefined;
+};
+const cardNodes = (flow: unknown): unknown[] => {
+  const nodes = (flow as { components?: unknown } | null)?.components;
+  return Array.isArray(nodes) ? nodes : [];
+};
+
+/** Whether an agent card's draft carries its prompt; the browser asks for that by request id instead. */
+export const holdsDraftPrompt = (flow: unknown): boolean => cardNodes(flow).some((n) => !!draftAgentOf(n)?.["systemPrompt"]);
+
+/** `flow` with no prompt on its draft; any other card as it is. */
+export function withoutDraftPrompt<T>(flow: T): T {
+  if (!holdsDraftPrompt(flow)) return flow;
+  const components = cardNodes(flow).map((n) => {
+    const agent = draftAgentOf(n);
+    if (!agent) return n;
+    const { systemPrompt: _, ...rest } = agent;
+    return { ...(n as object), props: { ...(n as AgentCardNode).props, agent: rest } };
+  });
+  return { ...flow, components };
+}
 
 const CARD_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** The two ids a sealed card keeps plain beside it: Spaces mints the card's action token from them (apps/backend flowToken.ts). */

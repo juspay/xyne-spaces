@@ -24,6 +24,7 @@ import {
   signedCardRun,
   signedWriteAction,
 } from '@/services/flowActionService';
+import { AGENT_EDITS_KEY, withSealedDraftPrompt } from '@/services/claw/agentDraftPrompt';
 import {
   approveClawDevice,
   clawCardRunSignature,
@@ -307,9 +308,9 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
       logger.info(LogEvent.INFO, {
         type: 'migrated_console_log',
         message: String(
-          `[FlowRenderer] → sending ${action.type} actionId=${action.actionId} values=`,
+          `[FlowRenderer] → sending ${action.type} actionId=${action.actionId} fields=`,
         ),
-        context: [stateRef.current.values],
+        context: [Object.keys(stateRef.current.values)],
       });
       try {
         const draftValues =
@@ -317,9 +318,24 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
             ? draftScope?.valuesForSubmit?.(validatedFlow, action.actionId)
             : null;
 
-        const values = draftValues
+        const signingFailed = (reason: unknown): false => {
+          toast.error(
+            reason instanceof ClawDeviceSigningError
+              ? reason.message
+              : "Couldn't approve this from this browser. Try again.",
+          );
+          return false;
+        };
+        let values = draftValues
           ? { ...stateRef.current.values, ...draftValues }
           : stateRef.current.values;
+        if (action.type === 'submit' && values[AGENT_EDITS_KEY] !== undefined) {
+          try {
+            values = await withSealedDraftPrompt(action.actionId, values);
+          } catch (sealError) {
+            return signingFailed(sealError);
+          }
+        }
 
         // A Claw write card's approve/retry runs the tool: this browser signs exactly that call
         // (approving the browser with the passkey first, from this click, when it has to). A click
@@ -336,14 +352,6 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
             : null;
         const job =
           action.type === 'submit' ? scheduledJobOnCard(validatedFlow, action.actionId) : null;
-        const signingFailed = (reason: unknown): false => {
-          toast.error(
-            reason instanceof ClawDeviceSigningError
-              ? reason.message
-              : "Couldn't approve this from this browser. Try again.",
-          );
-          return false;
-        };
         const sign = async (): Promise<{ deviceSignature?: string; runSignature?: string }> => ({
           ...(writeCall ? { deviceSignature: await clawToolSignature(writeCall) } : {}),
           ...(job ? { deviceSignature: await clawJobSignature(job) } : {}),

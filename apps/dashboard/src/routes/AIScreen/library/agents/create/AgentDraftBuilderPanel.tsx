@@ -6,9 +6,15 @@ import XyneAISidebar from '@/components/Chat/XyneAISidebar/XyneAISidebar';
 import { XyneAIStar } from '@/components/icons/xyne-ai';
 import type { PendingAction } from '@/components/Chat/XyneAISidebar/utils/XyneAITypes';
 import { FlowDraftScopeContext, type FlowDraftScope } from '@/components/flowUI/FlowContext';
-import { EDITS_STATE_KEY } from '@/components/flowUI/nodes/agent/useDraftAgentEditor';
 import { useClawAvailableTools } from '@/hooks/useClawAvailableTools';
+import {
+  AGENT_CARD_APPROVE,
+  AGENT_EDITS_KEY,
+  agentDraftPromptQuery,
+  isOpenPrompt,
+} from '@/services/claw/agentDraftPrompt';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
+import { queryClient } from '@/services/clients/queryClient';
 import { effectiveSlug, type WizardState } from '../../../../ClawAgentsScreen/create/wizardState';
 import { wizardStateFromAgent } from './agentDraft';
 import { buildHiddenContext } from './agentBuilderPrompt';
@@ -18,8 +24,6 @@ import { BUILDER_DRIVER_SLUG } from '../detail/AgentBuilderPanel';
 const DRAFT_TOOLS = new Set(['create-agent', 'update-agent']);
 
 const APPROVE_ACTIONS = new Set(['approve-write', 'approve-continue']);
-
-const AGENT_CARD_APPROVE = 'agent-draft-approve';
 
 const UPDATE_AGENT_TOOL = 'update-agent';
 
@@ -50,8 +54,19 @@ function agentCardParams(flow: FlowDefinition): Record<string, unknown> | null {
     slug: agent.slug,
     ...(agent.description ? { description: agent.description } : {}),
     ...(agent.color ? { color: agent.color } : {}),
-    ...(agent.systemPrompt ? { systemPrompt: agent.systemPrompt } : {}),
     tools,
+  };
+}
+
+/** The draft request a card stands for, and the phase it shows. */
+function agentCardRequest(flow: FlowDefinition): { requestId: string; phase: string } {
+  const props = flow.components.find(component => component.type === 'agent')?.props as
+    | AgentDraftProps
+    | undefined;
+  const requestId = flow.data?.['requestId'];
+  return {
+    requestId: typeof requestId === 'string' ? requestId : '',
+    phase: props?.phase ?? 'pending',
   };
 }
 
@@ -154,6 +169,9 @@ export function AgentDraftBuilderPanel({
   savedStateRef.current = savedState;
 
   const seenCardsRef = useRef<Set<string>>(new Set());
+  /** Each card's prompt as the form had it: what it held when the card came, then the card's own once loaded. */
+  const cardPromptsRef = useRef<Map<string, string>>(new Map());
+  const latestCardRef = useRef('');
 
   const hiddenContext = useCallback(
     () =>
@@ -187,6 +205,32 @@ export function AgentDraftBuilderPanel({
     [onApplyPatch],
   );
 
+  // The card holds no prompt: it is loaded by the draft's request id, then put in the form like the rest.
+  const applyCardPrompt = useCallback(
+    async (flow: FlowDefinition): Promise<void> => {
+      const { requestId, phase } = agentCardRequest(flow);
+      if (!requestId) return;
+      const before = draftRef.current.systemPrompt.trim();
+      latestCardRef.current = requestId;
+      cardPromptsRef.current.set(requestId, before);
+      const prompt = await queryClient
+        .fetchQuery(agentDraftPromptQuery(requestId, phase))
+        .catch(() => undefined);
+      if (latestCardRef.current !== requestId) return;
+      if (!isOpenPrompt(prompt)) {
+        toast.warning(
+          "Couldn't open the draft's instructions here, so the form doesn't show them.",
+        );
+        return;
+      }
+      cardPromptsRef.current.set(requestId, prompt.trim());
+      // Typed in the form while this loaded: the user's text stays.
+      if (draftRef.current.systemPrompt.trim() !== before) return;
+      applyProposal({ systemPrompt: prompt });
+    },
+    [applyProposal],
+  );
+
   const onInterceptPendingAction = useCallback(
     (action: PendingAction, approved: boolean): boolean => {
       const tool = bareToolSlug(action.tool);
@@ -212,6 +256,7 @@ export function AgentDraftBuilderPanel({
         const cardParams = agentCardParams(flow);
         if (cardParams) {
           applyProposal(cardParams);
+          void applyCardPrompt(flow);
           return;
         }
 
@@ -224,12 +269,15 @@ export function AgentDraftBuilderPanel({
       valuesForSubmit: (flow: FlowDefinition, actionId: string): Record<string, unknown> | null => {
         if (actionId !== AGENT_CARD_APPROVE || agentCardParams(flow) === null) return null;
         const draft = draftRef.current;
+        const systemPrompt = draft.systemPrompt.trim();
+        const cardPrompt = cardPromptsRef.current.get(agentCardRequest(flow).requestId);
         return {
-          [EDITS_STATE_KEY]: {
+          [AGENT_EDITS_KEY]: {
             name: draft.name.trim(),
             slug: effectiveSlug(draft),
             description: draft.description.trim(),
-            systemPrompt: draft.systemPrompt.trim(),
+            // Only one changed in the form: the draft's own is used as it is.
+            ...(systemPrompt !== cardPrompt ? { systemPrompt } : {}),
             toolSelection: {
               subagents: draft.tools.subagents,
               direct: draft.tools.direct,
@@ -252,7 +300,7 @@ export function AgentDraftBuilderPanel({
         });
       },
     }),
-    [applyProposal, onAgentCreated, onRequestSave],
+    [applyCardPrompt, applyProposal, onAgentCreated, onRequestSave],
   );
 
   return (

@@ -1,8 +1,9 @@
 import React, { useContext, useEffect, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { MaximizeTwoArrow, Spinner } from '@xyne/icons';
 import type { AgentDraftProps, FlowComponent } from '@xyne/shared';
+import { agentDraftPromptQuery, draftPromptNote } from '../../../../services/claw/agentDraftPrompt';
 import { CLAW_AUTH_AGENTS_KEY } from '../../../../hooks/useClawAuthAgents';
 import { useFlow, useFlowDraftScope } from '../../FlowContext';
 import { cn } from '../../../../utils/classNames';
@@ -50,7 +51,16 @@ export const DraftAgentCard: React.FC<{ node: FlowComponent; props: AgentDraftPr
 
   const capabilities = props.agent.capabilities ?? [];
   const decided = props.phase !== 'pending';
-  const editor = useDraftAgentEditor(props, node.id);
+  // The card holds no prompt: the preview asks for it by the draft's request id.
+  const requestId = typeof data['requestId'] === 'string' ? data['requestId'] : '';
+  const prompt = useQuery({
+    ...agentDraftPromptQuery(requestId, props.phase),
+    enabled: expanded && requestId !== '',
+  });
+  const editor = useDraftAgentEditor(props, node.id, {
+    text: prompt.data,
+    note: draftPromptNote(prompt.data, prompt.error),
+  });
 
   // The identity the user last saved in the preview. Equal to props while the
   // draft is untouched (and always, once decided), so the card, the preview and

@@ -8,7 +8,7 @@ import { aclExtension } from "./acl/backstop.js";
 import { HttpError } from "./lib/http.js";
 import { isLocalFolderContextItem, PLAIN_CONTEXT_KEYS } from "./lib/local-folder-context.js";
 import { RUN_ERROR_CLASSES } from "./lib/run-error-class.js";
-import { flowTokenIds, isAgentCardFlow, isPlatformText, PLATFORM_TEXT } from "./lib/transit.js";
+import { flowTokenIds, holdsDraftPrompt, isAgentCardFlow, isPlatformText, PLATFORM_TEXT } from "./lib/transit.js";
 
 const log = createLogger("db");
 
@@ -101,9 +101,9 @@ const factsOk: Rule = (v) =>
 const invocation: Rule = (v) =>
   isObject(v) && argsOk(v["args"]) && resultOk(v["result"]) && each(sealedJson())(v["citations"]) && sealedJson()(v["debug"]) && factsOk(v["facts"]);
 
-/** An agent card stays a plain flow; any other card is `{ screenId, sealedJson }`, with at most its two token ids as `data`. */
+/** An agent card stays a plain flow, a draft's without its prompt; any other card is `{ screenId, sealedJson }`, with at most its two token ids as `data`. */
 const flow: Rule = (v) =>
-  isObject(v) && (isAgentCardFlow(v["screenId"]) || (sealedJson("screenId", "data")(v) && (v["data"] === undefined || (isObject(v["data"]) && Object.keys(v["data"]).length === 2 && !!flowTokenIds(v)))));
+  isObject(v) && (isAgentCardFlow(v["screenId"]) ? !holdsDraftPrompt(v) : (sealedJson("screenId", "data")(v) && (v["data"] === undefined || (isObject(v["data"]) && Object.keys(v["data"]).length === 2 && !!flowTokenIds(v)))));
 
 /** An attached item keeps its kind and ids plain; every other value is a marker or a `{ sealedJson }`. A local folder stays plain. */
 const contextItem: Rule = (v) =>

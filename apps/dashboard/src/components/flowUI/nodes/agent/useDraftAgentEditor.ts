@@ -1,9 +1,8 @@
 import { useState } from 'react';
 import type { AgentDraftProps } from '@xyne/shared';
 import type { AgentToolboxSelection, ToolboxSelection } from '@/services/claw/clawToolsTypes';
+import { AGENT_EDITS_KEY } from '../../../../services/claw/agentDraftPrompt';
 import { useFlow } from '../../FlowContext';
-
-export const EDITS_STATE_KEY = 'agent-edits';
 
 /** Mirrors isValidAgentSlug in xyne-claw-auth — reject here, not on approve. */
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -15,6 +14,15 @@ export interface DraftIdentityFields {
   slug: string;
   description: string;
   systemPrompt: string;
+}
+
+/** The identity being edited. `systemPrompt` only once it was retyped: the drafted one isn't on the card. */
+type IdentityEdit = Omit<DraftIdentityFields, 'systemPrompt'> & { systemPrompt?: string };
+
+/** The drafted prompt as loaded for the open preview, or the note that stands in its place. */
+export interface DraftPrompt {
+  text?: string | undefined;
+  note: string | null;
 }
 
 export interface DraftAgentEditor {
@@ -32,6 +40,8 @@ export interface DraftAgentEditor {
   /** Live buffer while the form is open; equals `identity` when it is not. */
   identityDraft: DraftIdentityFields;
   identityError: string | null;
+  /** Shown in place of a prompt that isn't loaded; null once there is one. */
+  promptNote: string | null;
   /** Which identity input takes focus when the form opens. */
   identityFocus: 'name' | 'slug' | null;
   startIdentityEdit: (field?: 'name' | 'slug') => void;
@@ -40,16 +50,15 @@ export interface DraftAgentEditor {
   saveIdentity: () => void;
 }
 
-function identityFromProps(props: AgentDraftProps): DraftIdentityFields {
+function identityFromProps(props: AgentDraftProps): IdentityEdit {
   return {
     name: props.agent.name,
     slug: props.agent.slug,
     description: props.agent.description ?? '',
-    systemPrompt: props.agent.systemPrompt ?? '',
   };
 }
 
-function identityError(fields: DraftIdentityFields): string | null {
+function identityError(fields: IdentityEdit): string | null {
   if (fields.name.trim().length === 0) return 'The agent needs a name.';
   if (fields.name.trim().length > MAX_NAME) return `Keep the name under ${MAX_NAME} characters.`;
   const slug = fields.slug.trim();
@@ -58,8 +67,19 @@ function identityError(fields: DraftIdentityFields): string | null {
   if (!SLUG_RE.test(slug)) {
     return 'Identifiers use lowercase letters, numbers and single hyphens.';
   }
-  if (fields.systemPrompt.trim().length === 0) return 'The agent needs a system prompt.';
+  if (fields.systemPrompt?.trim() === '') return 'The agent needs a system prompt.';
   return null;
+}
+
+/** `edit` trimmed, without a prompt that is still the drafted one. */
+export function trimmedIdentity(edit: IdentityEdit, drafted: string | undefined): IdentityEdit {
+  const prompt = edit.systemPrompt?.trim();
+  return {
+    name: edit.name.trim(),
+    slug: edit.slug.trim(),
+    description: edit.description.trim(),
+    ...(prompt !== undefined && prompt !== drafted?.trim() ? { systemPrompt: prompt } : {}),
+  };
 }
 
 function selectionFromProps(props: AgentDraftProps): AgentToolboxSelection {
@@ -92,7 +112,11 @@ function withoutIds(selection: AgentToolboxSelection, ids: string[]): AgentToolb
   };
 }
 
-export function useDraftAgentEditor(props: AgentDraftProps, componentId: string): DraftAgentEditor {
+export function useDraftAgentEditor(
+  props: AgentDraftProps,
+  componentId: string,
+  prompt: DraftPrompt,
+): DraftAgentEditor {
   const { state, updateFieldValue } = useFlow();
   const pending = props.phase === 'pending';
   const editable = pending && !state.submitting && props.toolSelection !== undefined;
@@ -102,8 +126,8 @@ export function useDraftAgentEditor(props: AgentDraftProps, componentId: string)
   );
   const [modelId, setModel] = useState<string>(props.agent.modelId ?? '');
   const [providerOrder, setProviders] = useState<string[]>(props.agent.providerOrder ?? []);
-  const [identity, setIdentity] = useState<DraftIdentityFields>(() => identityFromProps(props));
-  const [identityDraft, setIdentityDraft] = useState<DraftIdentityFields>(identity);
+  const [identity, setIdentity] = useState<IdentityEdit>(() => identityFromProps(props));
+  const [identityDraft, setIdentityDraft] = useState<IdentityEdit>(identity);
   const [editingIdentity, setEditingIdentity] = useState(false);
   const [showError, setShowError] = useState(false);
   const [identityFocus, setIdentityFocus] = useState<'name' | 'slug' | null>(null);
@@ -112,25 +136,26 @@ export function useDraftAgentEditor(props: AgentDraftProps, componentId: string)
     selection: AgentToolboxSelection;
     modelId: string;
     providerOrder: string[];
-    identity: DraftIdentityFields;
+    identity: IdentityEdit;
   }): void => {
     setSelection(next.selection);
     setModel(next.modelId);
     setProviders(next.providerOrder);
     setIdentity(next.identity);
-    updateFieldValue(EDITS_STATE_KEY, {
+    updateFieldValue(AGENT_EDITS_KEY, {
       toolSelection: next.selection,
       modelId: next.modelId,
       providerOrder: next.providerOrder,
-      name: next.identity.name.trim(),
-      slug: next.identity.slug.trim(),
-      description: next.identity.description.trim(),
-      systemPrompt: next.identity.systemPrompt.trim(),
+      ...trimmedIdentity(next.identity, prompt.text),
     });
     updateFieldValue(componentId, flatten(next.selection));
   };
 
-  const effectiveIdentity = pending ? identity : identityFromProps(props);
+  const withPrompt = (fields: IdentityEdit): DraftIdentityFields => ({
+    ...fields,
+    systemPrompt: fields.systemPrompt ?? prompt.text ?? '',
+  });
+  const effectiveIdentity = withPrompt(pending ? identity : identityFromProps(props));
   const error = identityError(identityDraft);
 
   return {
@@ -157,8 +182,9 @@ export function useDraftAgentEditor(props: AgentDraftProps, componentId: string)
       }),
     identity: effectiveIdentity,
     editingIdentity,
-    identityDraft: editingIdentity ? identityDraft : effectiveIdentity,
+    identityDraft: editingIdentity ? withPrompt(identityDraft) : effectiveIdentity,
     identityError: showError ? error : null,
+    promptNote: identity.systemPrompt === undefined ? prompt.note : null,
     identityFocus,
     startIdentityEdit: (field): void => {
       setIdentityDraft(identity);
@@ -181,12 +207,7 @@ export function useDraftAgentEditor(props: AgentDraftProps, componentId: string)
         setShowError(true);
         return;
       }
-      const trimmed: DraftIdentityFields = {
-        name: identityDraft.name.trim(),
-        slug: identityDraft.slug.trim(),
-        description: identityDraft.description.trim(),
-        systemPrompt: identityDraft.systemPrompt.trim(),
-      };
+      const trimmed = trimmedIdentity(identityDraft, prompt.text);
       commit({ selection, modelId, providerOrder, identity: trimmed });
       setIdentityDraft(trimmed);
       setIdentityFocus(null);

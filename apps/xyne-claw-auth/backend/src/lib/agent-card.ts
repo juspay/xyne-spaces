@@ -23,8 +23,10 @@ import {
   type AgentSkill,
 } from "xyne-claw-shared";
 import { isTextMarker } from "xyne-claw-shared/text-refs";
+import { z } from "zod";
 import { errMsg } from "./errors.js";
-import { copyText, deleteTexts, ensureText, storeText, textTarget, type PutTextResult } from "./data-plane.js";
+import { DeviceSignature } from "./transit.js";
+import { copyText, deleteTexts, ensureText, storeText, TextBox, textTarget, type PutTextResult } from "./data-plane.js";
 import type { AvailableToolsCatalog, Integration, IntegrationToolEntry } from "../routes/tools.js";
 import { agentRepository, agentRequestRepository, skillRepository } from "../repositories/index.js";
 import { availableServerTypesSafe } from "./connector-availability.js";
@@ -420,6 +422,7 @@ export async function resolveDraftExtras(
   return extras;
 }
 
+/** The card's identity of a draft. It holds no prompt: the browser asks for that by request id (draftPromptOf). */
 export function identityFromDraftSpec(
   spec: DraftAgentSpec,
   resolved: ResolvedCapabilities,
@@ -438,7 +441,6 @@ export function identityFromDraftSpec(
     slug: spec.slug,
     ...(builtBy ? { builtBy } : {}),
     description: spec.description,
-    systemPrompt: spec.systemPrompt,
     ...(spec.modelId ? { modelId: spec.modelId } : {}),
     ...(spec.color ? { color: spec.color } : {}),
     ...(spec.scope ? { scope: spec.scope } : {}),
@@ -535,14 +537,22 @@ export interface AgentDraftEdits {
   name?: string;
   slug?: string;
   description?: string;
-  systemPrompt?: string;
+  /** The prompt retyped on the card, sealed in the browser for the agent row `id` that approval makes. */
+  prompt?: SealedPromptEdit;
+  /** Why a retyped prompt can't be used. */
+  promptError?: string;
 }
+
+const SealedPromptEdit = z.object({
+  id: z.string().regex(/^c[0-9a-f]{24}$/),
+  systemPrompt: z.object({ box: TextBox, deviceSignature: DeviceSignature }),
+});
+export type SealedPromptEdit = z.infer<typeof SealedPromptEdit>;
 
 const MAX_MODEL_ID = 120;
 const MAX_EDITED_TOOLS = 120;
 const MAX_EDITED_NAME = 100;
 const MAX_EDITED_DESCRIPTION = 2_000;
-const MAX_EDITED_PROMPT = 100_000;
 const MAX_EDITED_SLUG = 80;
 
 const stringArray = (raw: unknown): string[] =>
@@ -584,8 +594,12 @@ export function parseAgentDraftEdits(raw: unknown): AgentDraftEdits | undefined 
   if (slug !== undefined) edits.slug = slug.toLowerCase();
   const description = text("description", MAX_EDITED_DESCRIPTION);
   if (description !== undefined) edits.description = description;
-  const systemPrompt = text("systemPrompt", MAX_EDITED_PROMPT);
-  if (systemPrompt !== undefined) edits.systemPrompt = systemPrompt;
+  if (record["systemPrompt"] !== undefined) {
+    const sealed = SealedPromptEdit.safeParse(record);
+    if (sealed.success) edits.prompt = sealed.data;
+    else if (record["systemPrompt"] === "") edits.promptError = "The agent needs a system prompt.";
+    else edits.promptError = "This page is out of date. Refresh it, then create the agent again.";
+  }
 
   return Object.keys(edits).length > 0 ? edits : undefined;
 }
@@ -603,10 +617,7 @@ export function agentDraftIdentityError(edits?: AgentDraftEdits): string | undef
   if (edits.slug !== undefined && !isValidAgentSlug(edits.slug)) {
     return `"${edits.slug}" isn't a valid identifier — use lowercase letters, numbers and single hyphens.`;
   }
-  if (edits.systemPrompt !== undefined && edits.systemPrompt.length === 0) {
-    return "The agent needs a system prompt.";
-  }
-  return undefined;
+  return edits.promptError;
 }
 
 export function flattenToolSelection(selection: AgentDraftEdits["toolSelection"]): string[] {
@@ -638,7 +649,6 @@ export interface AppliedDraftEdits {
   name?: string;
   slug?: string;
   description?: string;
-  systemPrompt?: string;
 }
 
 /** The draft as edited — what gets created, and what the decided card shows. */
@@ -649,7 +659,6 @@ export function specWithAppliedEdits(spec: DraftAgentSpec, applied?: AppliedDraf
     ...(applied.name !== undefined ? { name: applied.name } : {}),
     ...(applied.slug !== undefined ? { slug: applied.slug } : {}),
     ...(applied.description !== undefined ? { description: applied.description } : {}),
-    ...(applied.systemPrompt !== undefined ? { systemPrompt: applied.systemPrompt } : {}),
     modelId: applied.modelId ? applied.modelId : "",
   };
 }
@@ -679,7 +688,6 @@ export function applyDraftEdits(
   if (edits?.name !== undefined) applied.name = edits.name;
   if (edits?.slug !== undefined) applied.slug = edits.slug;
   if (edits?.description !== undefined) applied.description = edits.description;
-  if (edits?.systemPrompt !== undefined) applied.systemPrompt = edits.systemPrompt;
 
   if (edits?.providerOrder !== undefined) {
     const { providers, unknown } = normalizeProviderOrder(edits.providerOrder);
@@ -744,6 +752,16 @@ export function parseDraftSpec(raw: string | null): DraftAgentSpec | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The prompt a draft card shows, as stored (a text marker the requester's browser opens): the
+ * created agent's once there is one, since it may have been retyped on the card, else the draft's.
+ */
+export async function draftPromptOf(request: { requestType: string; proposedContent: string | null; resultAgentId?: string | null }): Promise<string | null> {
+  if (request.requestType !== "agent_create") return null;
+  const created = request.resultAgentId ? await agentRepository.findById(request.resultAgentId) : null;
+  return created?.systemPrompt || (parseDraftSpec(request.proposedContent)?.systemPrompt ?? null);
 }
 
 /**
@@ -911,6 +929,7 @@ export async function resolveAgentDraft(
     const providerOrder = applied.providerOrder;
 
     const created = await agentRepository.create({
+      ...(edits?.prompt ? { id: edits.prompt.id } : {}),
       slug: draft.slug,
       name: draft.name,
       description: draft.description ?? "",
@@ -929,13 +948,13 @@ export async function resolveAgentDraft(
     });
 
     const draftRow = { orgId: request.orgId, requestId, requesterId: request.requesterId };
-    const draftText = draft.systemPrompt === spec.systemPrompt ? await ensureText("draft", draftRow) : undefined;
+    const draftText = edits?.prompt ? undefined : await ensureText("draft", draftRow);
     const actor = { orgId: request.orgId, userId: callerUserId };
     let put: PutTextResult | undefined;
     try {
       put = draftText
         ? await copyText(actor, { from: draftText.id, to: textTarget("agent-prompt", { orgId: request.orgId, agentId: created.id }), reason: "adopt-draft" })
-        : await storeText(actor, "agent-prompt", { orgId: request.orgId, agentId: created.id }, { plain: draft.systemPrompt, reason: "agent-builder" });
+        : await storeText(actor, "agent-prompt", { orgId: request.orgId, agentId: created.id }, edits?.prompt ? edits.prompt.systemPrompt : { plain: draft.systemPrompt, reason: "agent-builder" });
       await agentRepository.createAndActivatePromptVersion({ agentId: created.id, put, createdByUserId: request.requesterId });
     } catch (err) {
       // An agent with no prompt would only hold its name: removed, so the approval can be tried again.

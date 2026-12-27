@@ -6,7 +6,7 @@ import { agentRequestRepository } from "../repositories/agentRequestRepository.j
 import { chatMessageRepository } from "../repositories/chatMessageRepository.js";
 import { buildAvailableToolsCatalog } from "../routes/tools.js";
 import { errMsg } from "./errors.js";
-import { AGENT_CARD_TEXT_OPENERS, PLATFORM_TEXT } from "./transit.js";
+import { AGENT_CARD_TEXT_OPENERS, PLATFORM_TEXT, withoutDraftPrompt } from "./transit.js";
 import { putText, textTarget } from "./data-plane.js";
 import {
   draftNote,
@@ -202,7 +202,7 @@ export async function retireSupersededAgentCards(
       components: [{ ...card, props: { ...cardProps, phase: "superseded" } }],
     };
     const replaced = await chatMessageRepository
-      .replaceUiFlow(row.id, screenId, patched)
+      .replaceUiFlow(row.id, screenId, withoutDraftPrompt(patched))
       .catch((err: unknown) => {
         log.warn(`[agent-card] retiring ${screenId} on ${row.id} failed: ${errMsg(err)}`);
         return false;

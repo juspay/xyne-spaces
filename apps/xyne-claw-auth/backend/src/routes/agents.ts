@@ -525,6 +525,15 @@ router.get("/draft-requests", guard({ who: ["user"], check: member }), asyncHand
   );
 }));
 
+/** The prompt of one of the caller's own drafts, as its text marker (the draft card holds none). */
+router.get("/draft-requests/:requestId/prompt", guard({ who: ["user"], params: { requestId: ownRequest } }), asyncHandler(async (req: Request<{ requestId: string }>, res: Response) => {
+  const request = await agentRequestRepository.findById(req.params.requestId);
+  const { draftPromptOf } = await import("../lib/agent-card.js");
+  const systemPrompt = request ? await draftPromptOf(request) : null;
+  if (!systemPrompt) throw notFound("Draft not found");
+  ok(res, { systemPrompt });
+}));
+
 /** Approve or reject one of the caller's own drafts. Approval MATERIALIZES the
  *  agent through the exact resolver the Spaces draft card uses, so the
  *  self-approval boundary ("only the requester can decide") and every capability

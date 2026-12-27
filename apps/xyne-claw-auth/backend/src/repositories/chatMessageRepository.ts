@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
 import { heldOwnerOfRun, sealHeld, sealHeldJson } from "../lib/data-plane.js";
 import { isLocalFolderContextItem, PLAIN_CONTEXT_KEYS } from "../lib/local-folder-context.js";
-import { flowTokenIds, isAgentCardFlow } from "../lib/transit.js";
+import { flowTokenIds, isAgentCardFlow, withoutDraftPrompt } from "../lib/transit.js";
 import type { AssistantPart } from "../lib/chat-run-record.js";
 import { prisma } from "../db.js";
 import { userIdFilter } from "./userIdFilter.js";
@@ -189,7 +189,7 @@ export const chatMessageRepository = {
       if (existing.some((entry) => entry?.["screenId"] === flow.screenId)) return;
       await tx.chatMessage.update({
         where: { id },
-        data: { uiFlows: [...existing, stored] as unknown as Prisma.InputJsonValue },
+        data: { uiFlows: [...existing.map(withoutDraftPrompt), stored] as unknown as Prisma.InputJsonValue },
       });
     });
   },
@@ -204,7 +204,7 @@ export const chatMessageRepository = {
       if (!row || !Array.isArray(row.uiFlows)) return false;
       const existing = row.uiFlows as Array<Record<string, unknown>>;
       if (!existing.some((entry) => entry?.["screenId"] === screenId)) return false;
-      const next = existing.map((entry) => (entry?.["screenId"] === screenId ? stored : entry));
+      const next = existing.map((entry) => (entry?.["screenId"] === screenId ? stored : withoutDraftPrompt(entry)));
       await tx.chatMessage.update({
         where: { id },
         data: { uiFlows: next as unknown as Prisma.InputJsonValue },
