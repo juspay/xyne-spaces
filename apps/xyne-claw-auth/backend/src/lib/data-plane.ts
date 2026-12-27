@@ -1559,7 +1559,7 @@ type Column<K extends ColumnKind> = { model: string; column: string; json?: true
 const subagentRow = (r: { orgId: string; subagentId: string }) => ({ id: r.subagentId, orgId: r.orgId });
 const jobRow = (r: { orgId: string; jobId: string }) => ({ id: r.jobId, orgId: r.orgId });
 const designRow = (r: { orgId: string; designSystemId: string }) => ({ id: r.designSystemId, orgId: r.orgId });
-const COLUMNS: { [K in ColumnKind]: Column<K> } = {
+export const COLUMNS: { [K in ColumnKind]: Column<K> } = {
   "subagent-prompt": { model: "subagentDefinition", column: "systemPrompt", where: subagentRow },
   "subagent-samples": { model: "subagentDefinition", column: "samples", json: true, where: subagentRow },
   "subagent-eval": { model: "subagentDefinition", column: "evalReport", json: true, where: subagentRow },
@@ -1581,9 +1581,9 @@ const COLUMNS: { [K in ColumnKind]: Column<K> } = {
 type Delegate = { findFirst(a: object): Promise<Record<string, unknown> | null>; updateMany(a: object): Promise<{ count: number }> };
 const delegate = (db: unknown, model: string) => (db as Record<string, Delegate>)[model]!;
 
-async function loadColumn<K extends ColumnKind>(kind: K, row: TextRows[K]): Promise<Loaded> {
+export async function loadColumn<K extends ColumnKind>(kind: K, row: TextRows[K]): Promise<Loaded> {
   const c: Column<K> = COLUMNS[kind];
-  const found = await delegate(prisma, c.model).findFirst({ where: c.where(row), select: { id: true, [c.column]: true } });
+  const found = await delegate(prisma, c.model).findFirst({ where: c.where(row), select: { [c.column]: true } });
   const value = found?.[c.column];
   const legacy = legacyOf(value, c.json);
   if ("ref" in legacy) return legacy;
@@ -1591,7 +1591,7 @@ async function loadColumn<K extends ColumnKind>(kind: K, row: TextRows[K]): Prom
     items: [{ target: textTarget(kind, row), versions: [{ version: 1, text: legacy.text }], active: 1 }],
     want: 0,
     store: async (tx, [id]) =>
-      cas(await delegate(tx, c.model).updateMany({ where: { id: found!["id"], [c.column]: c.json ? { equals: value } : value }, data: { [c.column]: textMarker(id!) } })),
+      cas(await delegate(tx, c.model).updateMany({ where: { ...c.where(row), [c.column]: c.json ? { equals: value } : value }, data: { [c.column]: textMarker(id!) } })),
   };
 }
 
