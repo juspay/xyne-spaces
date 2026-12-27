@@ -20,6 +20,10 @@ import { prisma } from "../db.js";
 import type { CredentialField } from "../mcp/types.js";
 import { getCredentialFieldsByServerType } from "../mcp/connector-definitions.js";
 import { getOrgId, getRequesterId, isOrgAdmin } from "../middleware/agent-acl.js";
+import { DataPlaneError, deleteNamedTexts, storeText, TEXT_AGENT } from "../lib/data-plane.js";
+import { errMsg } from "../lib/errors.js";
+import { createLogger } from "../logger.js";
+import { SealedTextInput, textSource } from "./texts.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { guard } from "../acl/guard.js";
 import * as org from "../acl/policies/org.js";
@@ -31,7 +35,12 @@ import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { connectorApprovalTarget } from "xyne-claw-shared/mcp/connector-address";
 
+const log = createLogger("servers");
 const router = Router();
+
+/** A review note is a stored text (kind connector-note): it goes with the review it was about. */
+const dropNote = (custom: { orgId: string; reviewNote: string | null }) =>
+  deleteNamedTexts({ orgId: custom.orgId, userId: TEXT_AGENT }, [custom.reviewNote]).catch((err: unknown) => log.warn(`[servers] review note not deleted: ${errMsg(err)}`));
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -218,6 +227,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
     data: { ...registry, custom: { update: { ...sent, ...review } } },
     include: { custom: true },
   });
+  await dropNote(existing.custom);
   await writeAuditLog({
     actorUserId: requesterId,
     eventType: "MCP_CONNECTOR_UPDATED",
@@ -242,6 +252,7 @@ router.post("/:id/request-publish", guard({ who: ["user"], params: { id: connect
     data: { custom: { update: { status: "pending", reviewedByUserId: null, reviewedAt: null, reviewNote: null } } },
     include: { custom: true },
   });
+  await dropNote(server.custom);
   await writeAuditLog({
     actorUserId: requesterId,
     eventType: "MCP_CONNECTOR_EDIT_REQUESTED",
@@ -314,10 +325,18 @@ router.post("/publish-requests/:id/approve", guard({ who: ["user"], params: { id
 
 router.post("/publish-requests/:id/reject", guard({ who: ["user"], params: { id: connector.custom }, check: org.admin }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { requesterId, orgId, server } = await reviewable(req);
-  const { note } = req.body as { note?: string };
+  // The note is sealed in the reviewer's browser; the data plane takes it from an org admin only.
+  const { note } = req.body as { note?: unknown };
+  const input = note ? SealedTextInput.safeParse(note) : undefined;
+  if (input && !input.success) throw badRequest("Seal this note in the browser", "seal-in-browser");
+  const from = input && textSource(req, input.data);
+  const put = from && await storeText({ orgId, userId: requesterId }, "connector-note", { orgId, serverId: server.id }, from.source, { base: from.base }).catch((err: unknown) => {
+    throw err instanceof DataPlaneError && err.status === 413 ? badRequest("The note is too long", "text-too-long") : err;
+  });
+  const reviewNote = put?.marker ?? null;
   const updated = await prisma.mcpServer.update({
     where: { id: server.id },
-    data: { custom: { update: { status: "rejected", reviewedByUserId: requesterId, reviewedAt: new Date(), reviewNote: typeof note === "string" ? note : null } } },
+    data: { custom: { update: { status: "rejected", reviewedByUserId: requesterId, reviewedAt: new Date(), reviewNote } } },
     include: { custom: true },
   });
   await writeAuditLog({
@@ -333,6 +352,7 @@ router.delete("/:id", guard({ who: ["user"], params: { id: connector.customEdit 
   const { requesterId, orgId } = requesterInOrg(req);
   const server = await customInOrg(req.params.id, orgId);
   await prisma.mcpServer.delete({ where: { id: server.id } });
+  await dropNote(server.custom);
   // The definition as it was, so a deleted connector can be restored from the audit log.
   await writeAuditLog({
     actorUserId: requesterId,

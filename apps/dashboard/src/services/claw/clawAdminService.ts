@@ -237,7 +237,15 @@ export async function rejectServerPublish(
 ): Promise<void> {
   await clawApiRequest<unknown>(
     `/servers/publish-requests/${encodeURIComponent(serverId)}/reject`,
-    { userId, method: 'POST', body: JSON.stringify(note ? { note } : {}) },
+    {
+      userId,
+      method: 'POST',
+      body: JSON.stringify(
+        await withSealedClawTexts(note ? { note } : {}, {
+          note: ['connector-note', { connectorId: serverId }],
+        }),
+      ),
+    },
   );
 }
 

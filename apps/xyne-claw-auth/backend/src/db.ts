@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { TOOL_ERROR_CLASSES } from "xyne-claw-shared";
+import { configTexts } from "xyne-claw-shared/agent-config-texts";
 import { isRefsOnly, isTextMarker, refIdOf } from "xyne-claw-shared/text-refs";
 import { withRetry, retryForever } from "./retry.js";
 import { createLogger } from "./logger.js";
@@ -32,6 +33,8 @@ export const SEALED_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   LoopCommandDefinition: ["instruction", "judgeQuestion"],
   LoopCommandVersion: ["snapshot"],
   ScheduledJob: ["task", "context", "label"],
+  DesignSystem: ["designMd", "tokensCss"],
+  CustomConnector: ["reviewNote"],
 };
 
 export class SealedColumnError extends HttpError {
@@ -151,9 +154,19 @@ const RUN_ERROR_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ArtifactAppAgentRun: ["error"],
 };
 
+/** An agent's config is readable but for the texts in it, each a marker. Checked on writes only. */
+const isAgentConfig = (model: string, field: string) => model === "Agent" && field === "config";
+function configOk(v: unknown): boolean {
+  try {
+    return configTexts(v).every((t) => isTextMarker(t.holder[t.field]));
+  } catch {
+    return false; // a list entry with a text and no id
+  }
+}
+
 const runRule = (model: string, field: string): Rule | undefined => (Object.hasOwn(RUN_TEXT_COLUMNS[model] ?? {}, field) ? RUN_TEXT_COLUMNS[model]![field] : undefined);
 const sealedOrRun = (model: string, field: string) => !!SEALED_COLUMNS[model]?.includes(field) || !!runRule(model, field);
-const written = (model: string, field: string) => sealedOrRun(model, field) || !!RUN_ERROR_COLUMNS[model]?.includes(field);
+const written = (model: string, field: string) => sealedOrRun(model, field) || isAgentConfig(model, field) || !!RUN_ERROR_COLUMNS[model]?.includes(field);
 
 function sealedValueOk(field: string, v: unknown): boolean {
   if (field === "snapshot") return isObject(v) && emptyOrMarker(v["instruction"]) && emptyOrMarker(v["judgeQuestion"]);
@@ -165,6 +178,7 @@ function sealedValueOk(field: string, v: unknown): boolean {
 export function storedValueOk(model: string, field: string, v: unknown): boolean {
   const set = isObject(v) && Object.keys(v).length === 1 && "set" in v;
   if (RUN_ERROR_COLUMNS[model]?.includes(field)) return errorClass(set ? v["set"] : v);
+  if (isAgentConfig(model, field)) return configOk(set ? v["set"] : v);
   const rule = runRule(model, field);
   return rule ? rule(set ? v["set"] : v) : sealedValueOk(field, v);
 }

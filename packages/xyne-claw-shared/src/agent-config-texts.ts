@@ -1,0 +1,68 @@
+/**
+ * The texts inside `Agent.config`. Each is a stored text of its own (the data plane's
+ * plane/texts.rs, kind `agent-setting`, slot `agents/<agentId>/setting/<key>`); the config holds
+ * its marker. The rest of the config stays readable: names, ids, switches, numbers, and a json
+ * output format's schema and template, which the runtime fills in itself. Pure: claw-auth, its
+ * database guard and the browsers find the texts here and nowhere else.
+ */
+
+type Json = Record<string, unknown>;
+const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+const isEmpty = (v: unknown) => v === undefined || v === null || v === "";
+
+/** One text of a config: its slot key, and the object and field that hold it. */
+export interface ConfigText {
+  key: string;
+  holder: Json;
+  field: string;
+}
+
+/** The settings that are one text each: the key is the setting's name. */
+const WHOLE = ["planModePrompt", "designSystem"] as const;
+/** The lists whose entries hold a text: its key is `<prefix>.<entry id>`. */
+const LISTS = [{ list: "skillTriggers", prefix: "trigger", field: "prompt" }] as const;
+const TEMPLATE = "outputFormat.template";
+
+const ENTRY_ID = "[A-Za-z0-9_-]{1,64}";
+const ENTRY_ID_RE = new RegExp(`^${ENTRY_ID}$`);
+const KEYS_RE = LISTS.map((l) => new RegExp(`^${l.prefix}\\.${ENTRY_ID}$`));
+
+/** Whether `key` names a text a config can hold. */
+export const isConfigTextKey = (key: string): boolean => key === TEMPLATE || (WHOLE as readonly string[]).includes(key) || KEYS_RE.some((re) => re.test(key));
+
+/** A list entry holds a text and has no id of its own to name it by. */
+export class ConfigEntryIdError extends Error {}
+
+/**
+ * The texts of `config`, in place: `holder[field]` is the text, its marker, or what a save sends
+ * for it. Throws a ConfigEntryIdError for a list entry with a text and no id of its own.
+ */
+export function configTexts(config: unknown): ConfigText[] {
+  if (!isObject(config)) return [];
+  const out: ConfigText[] = [];
+  for (const key of WHOLE) out.push({ key, holder: config, field: key });
+  const format = config["outputFormat"];
+  if (isObject(format) && format["type"] === "markdown") out.push({ key: TEMPLATE, holder: format, field: "template" });
+  for (const { list, prefix, field } of LISTS) {
+    const seen = new Set<string>();
+    const entries = config[list];
+    for (const entry of Array.isArray(entries) ? (entries as unknown[]) : []) {
+      if (!isObject(entry) || isEmpty(entry[field])) continue;
+      const id = entry["id"];
+      if (typeof id !== "string" || !ENTRY_ID_RE.test(id) || seen.has(id)) throw new ConfigEntryIdError(`${list}: each entry needs an id of its own`);
+      seen.add(id);
+      out.push({ key: `${prefix}.${id}`, holder: entry, field });
+    }
+  }
+  return out.filter((t) => !isEmpty(t.holder[t.field]));
+}
+
+/** A copy of `config` whose list entries all have an id: `newId` names the ones without. */
+export function withEntryIds(config: Json, newId: () => string): Json {
+  const out = { ...config };
+  for (const { list } of LISTS) {
+    const entries = out[list];
+    if (Array.isArray(entries)) out[list] = entries.map((e: unknown) => (isObject(e) && !e["id"] ? { ...e, id: newId() } : e));
+  }
+  return out;
+}

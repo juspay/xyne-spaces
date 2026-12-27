@@ -259,7 +259,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
   // step pipeline with an empty/placeholder payload. Empty = no guard.
   const [draftOutputRequireTools, setDraftOutputRequireTools] = useState("");
   const [skillTriggers, setSkillTriggers] = useState<
-    Array<{ toolName: string; skillSlug: string; when: "before" | "after"; prompt: string }>
+    Array<{ id?: string; toolName: string; skillSlug: string; when: "before" | "after"; prompt: string }>
   >([]);
 
   /* ── UI state ──────────────────────────────────────────────────── */
@@ -365,7 +365,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
         setDraftOutputSchema(outputFormat?.schema ? JSON.stringify(outputFormat.schema, null, 2) : "");
         setDraftOutputTemplate(outputFormat?.template ?? "");
         setDraftOutputRequireTools(Array.isArray(outputFormat?.requireToolsBeforeSubmit) ? outputFormat.requireToolsBeforeSubmit.join(", ") : "");
-        const rawTriggers = ((agentData.config as { skillTriggers?: Array<{ toolName: string; skillSlug: string; when: string; prompt?: string }> })?.skillTriggers ?? []);
+        const rawTriggers = ((agentData.config as { skillTriggers?: Array<{ id?: string; toolName: string; skillSlug: string; when: string; prompt?: string }> })?.skillTriggers ?? []);
         setSkillTriggers(rawTriggers.map((t) => ({ ...t, when: t.when as "before" | "after", prompt: t.prompt ?? "" })));
 
         const normalizedWorkflows = (rawWorkflows ?? [])
@@ -477,8 +477,8 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
     const baseOutputSchema = baseOutputFormat?.schema ? JSON.stringify(baseOutputFormat.schema, null, 2) : "";
     const baseOutputTemplate = baseOutputFormat?.template ?? "";
     const baseOutputRequireTools = Array.isArray(baseOutputFormat?.requireToolsBeforeSubmit) ? baseOutputFormat.requireToolsBeforeSubmit.join(", ") : "";
-    const baseTriggersRaw = ((agent.config as { skillTriggers?: Array<{ toolName: string; skillSlug: string; when: string; prompt?: string }> })?.skillTriggers ?? []);
-    const baseTriggers = baseTriggersRaw.map((t) => ({ toolName: t.toolName, skillSlug: t.skillSlug, when: t.when, prompt: t.prompt ?? "" }));
+    const baseTriggersRaw = ((agent.config as { skillTriggers?: Array<{ id?: string; toolName: string; skillSlug: string; when: string; prompt?: string }> })?.skillTriggers ?? []);
+    const baseTriggers = baseTriggersRaw.map((t) => ({ ...t, prompt: t.prompt ?? "" }));
     const triggersChanged = JSON.stringify(baseTriggers) !== JSON.stringify(skillTriggers);
     return (
       draftName !== agent.name ||

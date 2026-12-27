@@ -10,9 +10,15 @@ import type {
   UpdateAgentPayload,
 } from './clawAuthAgentTypes';
 import { sealedNote } from './clawAdminService';
-import { clawApiRequest, clawRequest } from './clawRequest';
+import { clawApiRequest, clawRequest, openClawTexts } from './clawRequest';
 import { parseTextMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
-import { clawTextActivateSignature, withSealedClawTexts } from './clawDevice';
+import { sealAgentConfig } from '../../../../../packages/xyne-claw-shared/browser/agent-config';
+import {
+  clawTextActivateSignature,
+  clawTextDeleteSignature,
+  sealClawText,
+  withSealedClawTexts,
+} from './clawDevice';
 export { ClawApiError } from './clawRequest';
 
 /**
@@ -34,14 +40,32 @@ export async function getClawAgentDetail(slug: string): Promise<Agent> {
   return clawApiRequest<Agent>(`/agents/${encodeURIComponent(slug)}`);
 }
 
+/** A save's `config` with its texts sealed (sealAgentConfig), against what the agent holds now. */
+async function sealedConfig(
+  slug: string,
+  config: Record<string, unknown>,
+): ReturnType<typeof sealAgentConfig> {
+  const stored = await clawApiRequest<Agent>(`/agents/${encodeURIComponent(slug)}`, {
+    openTexts: false,
+  });
+  return sealAgentConfig(config, stored.config, {
+    open: openClawTexts,
+    seal: (key, text) => sealClawText('agent-setting', { agentSlug: slug, settingKey: key }, text),
+    signDelete: clawTextDeleteSignature,
+  });
+}
+
 /**
  * Patches an agent (`PUT /agents/{slug}`). Send only changed fields. Returns the
  * updated agent. Requires edit permission server-side (throws 403 otherwise).
  */
 export async function updateClawAgent(slug: string, payload: UpdateAgentPayload): Promise<Agent> {
-  const body = await withSealedClawTexts(payload, {
-    systemPrompt: ['agent-prompt', { agentSlug: slug }],
-  });
+  const body = {
+    ...(await withSealedClawTexts(payload, {
+      systemPrompt: ['agent-prompt', { agentSlug: slug }],
+    })),
+    ...(payload.config ? await sealedConfig(slug, payload.config) : {}),
+  };
   return clawApiRequest<Agent>(`/agents/${encodeURIComponent(slug)}`, {
     method: 'PUT',
     body: JSON.stringify(body),

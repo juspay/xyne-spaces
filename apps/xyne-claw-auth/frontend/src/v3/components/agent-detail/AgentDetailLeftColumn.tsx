@@ -353,12 +353,14 @@ interface Props {
 
   // Triggers
   skillTriggers: Array<{
+    id?: string;
     toolName: string;
     skillSlug: string;
     when: "before" | "after";
     prompt: string;
   }>;
   onSkillTriggersChange: Dispatch<SetStateAction<Array<{
+    id?: string;
     toolName: string;
     skillSlug: string;
     when: "before" | "after";
@@ -1334,7 +1336,7 @@ export function AgentDetailLeftColumn({
                     ...skillTriggers,
                     // Blank toolName — the user then picks a subagent (and,
                     // optionally, a specific inner tool) in the card below.
-                    { toolName: "", skillSlug: "", when: "after", prompt: "" },
+                    { id: crypto.randomUUID(), toolName: "", skillSlug: "", when: "after", prompt: "" },
                   ])
                 }
                 className="flex items-center gap-1 text-[12px] font-medium text-xyne-fg-secondary transition-colors hover:text-xyne-fg-primary"

@@ -155,7 +155,7 @@ function AddToolsModal({ availableTools, subagents, direct, custom, onConfirm, o
 }
 
 // ── skill trigger modal ─────────────────────────────────────────────
-type SkillTriggerEntry = { toolName: string; skillSlug: string; when: "before" | "after"; prompt: string };
+type SkillTriggerEntry = { id?: string; toolName: string; skillSlug: string; when: "before" | "after"; prompt: string };
 
 function SkillTriggerModal({
   initial, availableTools, availSkills, onConfirm, onClose,
@@ -187,7 +187,7 @@ function SkillTriggerModal({
 
   const handleConfirm = () => {
     const toolName = selSa ? (selInner ? `${selSa}:${selInner}` : selSa) : "";
-    onConfirm({ toolName, skillSlug, when, prompt: instruction });
+    onConfirm({ id: initial?.id ?? crypto.randomUUID(), toolName, skillSlug, when, prompt: instruction });
   };
 
   return (
@@ -267,8 +267,8 @@ function AgentConfigEditor({ agent, userId, onSave }: { agent: Agent; userId: st
   const [promptInjections, setPi] = useState<Array<{ id: string; label: string; content: string; enabled: boolean }>>(
     (agent.config?.promptInjections as Array<{ id: string; label: string; content: string; enabled: boolean }>) ?? [],
   );
-  const [skillTriggers, setSt] = useState<Array<{ toolName: string; skillSlug: string; when: "before" | "after"; prompt: string }>>(
-    ((agent.config?.skillTriggers as Array<{ toolName: string; skillSlug: string; when: string; prompt?: string }>) ?? [])
+  const [skillTriggers, setSt] = useState<Array<{ id?: string; toolName: string; skillSlug: string; when: "before" | "after"; prompt: string }>>(
+    ((agent.config?.skillTriggers as Array<{ id?: string; toolName: string; skillSlug: string; when: string; prompt?: string }>) ?? [])
       .map((t) => ({ ...t, when: t.when as "before" | "after", prompt: t.prompt ?? "" })),
   );
 

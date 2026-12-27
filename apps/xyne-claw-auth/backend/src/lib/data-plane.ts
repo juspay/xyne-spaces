@@ -29,6 +29,7 @@ import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { asSealedImport, prisma, type AppTransactionClient } from "../db.js";
 import { collectRefMarkers, isRefsOnly, isTextMarker, parseTextMarker, REF_MARKER_START, textMarker } from "xyne-claw-shared/text-refs";
+import { configTexts } from "xyne-claw-shared/agent-config-texts";
 import { CardClick, INTAKE_KEY_CHANGED, TASK_SEAL_REFUSED, TransitKey, type RunClient, type SealedTask } from "./transit.js";
 import { createLogger } from "../logger.js";
 import type { RunFile } from "./run-files.js";
@@ -1192,6 +1193,7 @@ export const TEXT_KINDS = [
   "agent-prompt", "prompt-note", "subagent-prompt", "subagent-samples", "subagent-eval", "skill-body", "skill-file",
   "user-instructions", "project-instructions", "memory-file", "loop-instruction", "loop-judge", "draft", "request-note",
   "schedule-task", "schedule-context", "schedule-label", "rating-comment",
+  "agent-setting", "design-system", "design-tokens", "connector-note",
 ] as const;
 export type TextKind = (typeof TEXT_KINDS)[number];
 
@@ -1220,6 +1222,12 @@ export interface TextRows {
   "schedule-label": { orgId: string; jobId: string; userId: string };
   /** What `userId` said of their run (its row's id): theirs and the agent's editors' to read. */
   "rating-comment": { orgId: string; agentId: string; userId: string; runId: string };
+  /** A text in the agent's config, by its key (xyne-claw-shared/agent-config-texts). */
+  "agent-setting": { orgId: string; agentId: string; key: string };
+  "design-system": { orgId: string; designSystemId: string };
+  "design-tokens": { orgId: string; designSystemId: string };
+  /** An org admin's note to a custom connector's owner. */
+  "connector-note": { orgId: string; serverId: string };
 }
 
 export type TextTarget = { kind: TextKind; slot: string; owner: { org: string; user: string; agent?: string } };
@@ -1260,6 +1268,10 @@ const SLOTS: { [K in TextKind]: (r: TextRows[K]) => [parts: string[], user: stri
   "schedule-context": (r) => [["scheduled_jobs", r.jobId, "context"], r.userId],
   "schedule-label": (r) => [["scheduled_jobs", r.jobId, "label"], r.userId],
   "rating-comment": (r) => [["agents", r.agentId, "rating", r.userId, r.runId], TEXT_AGENT, r.agentId],
+  "agent-setting": (r) => [["agents", r.agentId, "setting", r.key], TEXT_AGENT, r.agentId],
+  "design-system": (r) => [["design_systems", r.designSystemId, "design"], TEXT_ORG],
+  "design-tokens": (r) => [["design_systems", r.designSystemId, "tokens"], TEXT_ORG],
+  "connector-note": (r) => [["custom_connectors", r.serverId, "note"], TEXT_ORG],
 };
 
 /**
@@ -1422,8 +1434,8 @@ export async function deleteTexts(actor: TextActor, ids: string[], deviceSignatu
 }
 
 /** The texts cleared or deleted columns named go with them (a slot keeps one text: a save after a clear would continue it). */
-export async function deleteNamedTexts(actor: TextActor, columns: unknown[]): Promise<void> {
-  await deleteTexts(actor, columns.flatMap((c) => parseTextMarker(c)?.id ?? []));
+export async function deleteNamedTexts(actor: TextActor, columns: unknown[], deviceSignature?: string): Promise<void> {
+  await deleteTexts(actor, columns.flatMap((c) => parseTextMarker(c)?.id ?? []), deviceSignature);
 }
 
 export type TextImportItem = { target: TextTarget; versions: Array<{ version: number; text: string; createdAt?: string | undefined }>; active: number };
@@ -1472,10 +1484,12 @@ function legacyOf(value: unknown, json = false): { ref: TextRef | undefined } | 
 
 type ColumnKind =
   | "subagent-prompt" | "subagent-samples" | "subagent-eval" | "skill-body" | "skill-file" | "user-instructions" | "project-instructions" | "memory-file"
-  | "request-note" | "schedule-task" | "schedule-context" | "schedule-label" | "rating-comment";
+  | "request-note" | "schedule-task" | "schedule-context" | "schedule-label" | "rating-comment"
+  | "design-system" | "design-tokens" | "connector-note";
 type Column<K extends ColumnKind> = { model: string; column: string; json?: true; where: (r: TextRows[K]) => Record<string, unknown> };
 const subagentRow = (r: { orgId: string; subagentId: string }) => ({ id: r.subagentId, orgId: r.orgId });
 const jobRow = (r: { orgId: string; jobId: string }) => ({ id: r.jobId, orgId: r.orgId });
+const designRow = (r: { orgId: string; designSystemId: string }) => ({ id: r.designSystemId, orgId: r.orgId });
 const COLUMNS: { [K in ColumnKind]: Column<K> } = {
   "subagent-prompt": { model: "subagentDefinition", column: "systemPrompt", where: subagentRow },
   "subagent-samples": { model: "subagentDefinition", column: "samples", json: true, where: subagentRow },
@@ -1490,6 +1504,9 @@ const COLUMNS: { [K in ColumnKind]: Column<K> } = {
   "schedule-context": { model: "scheduledJob", column: "context", where: jobRow },
   "schedule-label": { model: "scheduledJob", column: "label", where: jobRow },
   "rating-comment": { model: "agentRun", column: "ratingComment", where: (r) => ({ id: r.runId, orgId: r.orgId }) },
+  "design-system": { model: "designSystem", column: "designMd", where: designRow },
+  "design-tokens": { model: "designSystem", column: "tokensCss", where: designRow },
+  "connector-note": { model: "customConnector", column: "reviewNote", where: (r) => ({ mcpServerId: r.serverId, orgId: r.orgId }) },
 };
 type Delegate = { findFirst(a: object): Promise<Record<string, unknown> | null>; updateMany(a: object): Promise<{ count: number }> };
 const delegate = (db: unknown, model: string) => (db as Record<string, Delegate>)[model]!;
@@ -1621,10 +1638,18 @@ async function loadDraft(row: TextRows["draft"]): Promise<Loaded> {
   };
 }
 
+/** The marker an agent's config holds at `key`: a config never holds one of its texts in plain. */
+async function loadSetting(row: TextRows["agent-setting"]): Promise<Loaded> {
+  const agent = await prisma.agent.findFirst({ where: { id: row.agentId, orgId: row.orgId }, select: { config: true } });
+  const text = configTexts(agent?.config).find((t) => t.key === row.key);
+  return { ref: parseTextMarker(text?.holder[text.field]) };
+}
+
 async function loadLegacy(kind: TextKind, row: TextRows[TextKind]): Promise<Loaded> {
   if (kind === "draft") return loadDraft(row as TextRows["draft"]);
   if (kind === "agent-prompt") return loadAgentPrompt(row as TextRows["agent-prompt"], undefined);
   if (kind === "prompt-note") return loadAgentPrompt(row as TextRows["prompt-note"], (row as TextRows["prompt-note"]).version);
+  if (kind === "agent-setting") return loadSetting(row as TextRows["agent-setting"]);
   if (kind === "loop-instruction" || kind === "loop-judge") return loadLoop(kind, row as TextRows["loop-judge"]);
   return loadColumn(kind, row as TextRows[ColumnKind]);
 }

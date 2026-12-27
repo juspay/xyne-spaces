@@ -46,7 +46,6 @@ import { organizationsRouter } from "../routes/organizations.js";
 // TEMPORARY — delete after backfill of agents.signingSecret is complete.
 // TEMPORARY — delete this import + its mount + the file once XYNE-66817's
 // backfill has run everywhere and `agent.config.designSystem` is dropped.
-import { adminBackfillDesignSystemsRouter } from "../routes/admin-backfill-design-systems.js";
 import { dashboardRouter } from "../routes/dashboard.js";
 // TODO(claw-enc): move to the claw encryption service
 import { deskCanvasCallbackRouter, spacesToolsRelayRouter } from "../routes/canvas-internal.js";
@@ -190,7 +189,6 @@ function mountCoreApi(app: Express): void {
   // app.use(`${BASE}/admin/xyne-colleague`, requireAuth, requireOrgAdmin, adminXyneColleagueRouter);
   app.use(`${BASE}/admin`, requireAuth, adminRouter);
   extension?.mount(app, { base: BASE, requireAuth });
-  app.use(`${BASE}/admin`, requireAuth, adminBackfillDesignSystemsRouter);
   app.use(`${BASE}/dashboard`, requireAuth, dashboardRouter);
   app.use(`${BASE}/agent-chat`, requireAuth, agentChatRouter);
   app.use(`${BASE}/devices`, requireAuth, devicesRouter);

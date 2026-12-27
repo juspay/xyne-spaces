@@ -1,6 +1,7 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { sealedMcpCredential } from "../lib/mcp-credential-vault.js";
 import { DataPlaneError, TEXT_AGENT, activateText, copyStoredText, deviceCall, ensureText, storeText, type ConnectionActor, type TextSource } from "../lib/data-plane.js";
+import { DeviceSignature } from "../lib/transit.js";
 import { TextInput, textSource } from "./texts.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { recordServerTools } from "../tool-sync.js";
@@ -57,6 +58,7 @@ import { getRequesterAliases, matchesAuthenticatedUserId } from "../middleware/p
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
+import { deleteRemovedTexts, planConfigTexts, storeConfigTexts } from "../lib/agent-config-texts.js";
 import { validateAgentModelConfig } from "../lib/agent-config-validation.js";
 import { resolveProactivityConfig, validateProactivityConfig } from "../agent-proactivity/config.js";
 import { refreshRoutingCard } from "../agent-proactivity/card.js";
@@ -207,6 +209,16 @@ function logAgentConfigWriteDiff(agentSlug: string, userId: string | undefined, 
   if (added.length === 0 && removed.length === 0) return;
   log.info(`[agents] config.tools changed agent=${agentSlug} by=${userId ?? "unknown"} added=[${added.join(",")}] removed=[${removed.join(",")}]`);
 }
+
+/** Reads a config's text field (lib/agent-config-texts.ts) from this request. */
+const configTextSource = (req: Request) => (value: unknown) => {
+  const input = TextInput.safeParse(value);
+  if (!input.success) throw badRequest("A text in config must be text or a sealed text");
+  return textSource(req, input.data);
+};
+
+/** The person's signature over the config texts a save removes (op text-delete), when it sent one. */
+const deleteSignatureOf = (value: unknown) => DeviceSignature.safeParse(value).data;
 
 // ── Name availability check ──────────────────────────────────────────
 
@@ -531,7 +543,8 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
   }
   const promptSource = textSource(req, promptInput.data);
 
-  const configCheck = validateAgentModelConfig(config);
+  const configPlan = planConfigTexts(null, normalizedConfig, configTextSource(req));
+  const configCheck = validateAgentModelConfig(configPlan.config);
   if (!configCheck.ok) {
     throw badRequest(configCheck.error);
   }
@@ -592,7 +605,7 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     scope: effectiveScope,
     color: color ?? "#6366f1",
     modelId: modelId ?? "",
-    config: (normalizedConfig ?? {}) as Prisma.InputJsonValue,
+    config: configPlan.config as Prisma.InputJsonValue,
     kbScope: effectiveKbScope,
     org: { connect: { id: createOrgId } },
   };
@@ -611,6 +624,10 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
 
   // The prompt is the agent's first text: version 1 at the data plane. A failed put leaves no agent.
   try {
+    if (configPlan.puts.length > 0) {
+      await storeConfigTexts({ orgId: createOrgId, userId: requesterId ?? TEXT_AGENT }, agent, configPlan);
+      agent = await agentRepository.update(agent.slug, createOrgId, { config: configPlan.config as Prisma.InputJsonValue });
+    }
     const put = await storeText({ orgId: createOrgId, userId: requesterId ?? TEXT_AGENT }, "agent-prompt", { orgId: createOrgId, agentId: agent.id }, promptSource.source);
     await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put, createdByUserId: requesterId ?? null });
     agent = { ...agent, systemPrompt: put.marker };
@@ -671,24 +688,17 @@ router.patch("/:slug/design-system", guard({ who: ["user"], params: { slug: edit
     throw forbidden("Only the agent owner, contributors, or admins can edit its design system");
   }
 
-  // Two shapes share this route: `designSystem` is the pre-migration free text,
-  // `designSystemId` points at a DesignSystem row. A body carrying only the
-  // former behaves exactly as it did before.
-  const body = (req.body ?? {}) as { designSystem?: unknown; designSystemId?: unknown };
+  // Two shapes share this route: `designSystem` is the agent's own text (a TextInput, or null to
+  // clear it), `designSystemId` points at a DesignSystem row.
+  const body = (req.body ?? {}) as { designSystem?: unknown; designSystemId?: unknown; textDeleteSignature?: unknown };
   const hasText = "designSystem" in body;
   const hasId = "designSystemId" in body;
   if (!hasText && !hasId) {
     throw badRequest("designSystem or designSystemId is required");
   }
 
-  const supplied = body.designSystem;
-  if (hasText && supplied !== null && typeof supplied !== "string") {
-    throw badRequest("designSystem must be a string or null");
-  }
-  const designSystem = typeof supplied === "string" ? supplied.trim() : "";
-  if (designSystem.length > 32_000) {
-    throw badRequest("designSystem must be at most 32,000 characters");
-  }
+  const supplied = typeof body.designSystem === "string" ? body.designSystem.trim() : body.designSystem;
+  const textPlan = hasText ? planConfigTexts({ designSystem: asRecord(existing.config)?.["designSystem"] }, { designSystem: supplied }, configTextSource(req)) : undefined;
 
   const suppliedId = body.designSystemId;
   if (hasId && suppliedId !== null && typeof suppliedId !== "string") {
@@ -698,6 +708,10 @@ router.patch("/:slug/design-system", guard({ who: ["user"], params: { slug: edit
   if (designSystemId && !(await designSystemRepository.findById(designSystemId, existing.orgId))) {
     throw notFound("Design system not found");
   }
+
+  const actor = { orgId: existing.orgId, userId: requesterId };
+  if (textPlan) await storeConfigTexts(actor, existing, textPlan);
+  const designSystem = textPlan?.config["designSystem"];
 
   // Optimistic retry prevents this narrow edit from replacing a concurrent
   // provider/tools/sandbox config write with a stale snapshot.
@@ -735,6 +749,7 @@ router.patch("/:slug/design-system", guard({ who: ["user"], params: { slug: edit
   if (!updated) {
     throw conflict("Agent settings changed while saving; please retry");
   }
+  if (textPlan) await deleteRemovedTexts(actor, textPlan, deleteSignatureOf(body.textDeleteSignature));
   await writeAuditLog({
     actorUserId: requesterId,
     eventType: "AGENT_UPDATED",
@@ -784,7 +799,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       }
     }
 
-    const { slug: nextSlug, name, description, systemPrompt, promptNote, enabled, color, modelId, config, skills, knowledgeBase, kbScope, delegationTier } = req.body as {
+    const { slug: nextSlug, name, description, systemPrompt, promptNote, enabled, color, modelId, config, skills, knowledgeBase, kbScope, delegationTier, textDeleteSignature } = req.body as {
       slug?: string;
       name?: string;
       description?: string;
@@ -798,6 +813,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       knowledgeBase?: Array<{ collectionId: string; fileId?: string | null }>;
       kbScope?: string;
       delegationTier?: string;
+      textDeleteSignature?: unknown; // over the config texts this save removes
     };
 
     // Full-replace: the config the frontend sends is already the complete
@@ -806,6 +822,8 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     // existing.config: a merge makes key deletion (how the UI turns a setting
     // OFF) a silent no-op, so disabled toggles snap back on. Any future
     // partial-PUT caller must spread the full existing config first.
+    // Its texts are the exception (lib/agent-config-texts.ts): an unchanged one
+    // comes back as its marker, a changed one as a sealed box.
 
     // Canonicalize the invocation-privacy block so a malformed/junk value can
     // never be stored (which could silently lock or unlock the agent). A junk
@@ -882,18 +900,22 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       }
       data.delegationTier = delegationTier;
     }
-    if (config !== undefined) {
-      const configCheck = validateAgentModelConfig(config as Record<string, unknown>);
+    const textActor = { orgId: existing.orgId, userId: requesterId ?? TEXT_AGENT };
+    const configPlan = config === undefined ? undefined : planConfigTexts(existing.config, config, configTextSource(req));
+    if (configPlan) {
+      const config = configPlan.config;
+      const configCheck = validateAgentModelConfig(config);
       if (!configCheck.ok) {
         res.status(400).json({ success: false, error: configCheck.error });
         return;
       }
-      const proactivityCheck = validateProactivityConfig(config as Record<string, unknown>);
+      const proactivityCheck = validateProactivityConfig(config);
       if (!proactivityCheck.ok) {
         res.status(400).json({ success: false, error: proactivityCheck.error });
         return;
       }
       logAgentConfigWriteDiff(existing.slug, requesterId ?? undefined, existing.config, config);
+      await storeConfigTexts(textActor, existing, configPlan);
       data.config = config as Prisma.InputJsonValue;
     }
 
@@ -961,6 +983,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     }
 
     const agent = await agentRepository.update(req.params.slug, existing.orgId, data);
+    if (configPlan) await deleteRemovedTexts(textActor, configPlan, deleteSignatureOf(textDeleteSignature));
 
     // Refresh the routing index so discovery reflects this edit. Best-effort:
     // a failure here must not fail the config write.
@@ -1028,6 +1051,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       ...(rejectedKb.length > 0 ? { rejectedKnowledgeBase: rejectedKb } : {}),
     });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] update error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }

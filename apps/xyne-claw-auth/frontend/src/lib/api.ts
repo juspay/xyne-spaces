@@ -41,6 +41,7 @@ import type { User, McpServer, UserConnection, HealthResult, CredentialField, Ga
 import { frontendConfig } from "./config";
 import { hasAnyMarker, parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
 import { validateDecideQuestions } from "../../../../../packages/xyne-claw-shared/src/tools/xor/questions";
+import { sealAgentConfig } from "../../../../../packages/xyne-claw-shared/browser/agent-config";
 
 const BACKEND_URL = frontendConfig.spacesAuthBaseUrl;
 const AUTH_API_URL = frontendConfig.clawApiBaseUrl;
@@ -247,7 +248,7 @@ export async function listServers(userId?: string): Promise<McpServer[]> {
     `${AUTH_API_URL}/api/v1/servers`,
     { headers: userId ? { "x-user-id": userId } : undefined },
   );
-  return data.data;
+  return openStoredTexts(data.data);
 }
 
 /** Outcome of POST /api/v1/servers: the connector was created/updated in place. */
@@ -297,7 +298,7 @@ export async function rejectServerPublish(serverId: string, userId: string, note
     {
       method: "POST",
       headers: { "x-user-id": userId, "Content-Type": "application/json" },
-      body: JSON.stringify(note ? { note } : {}),
+      body: JSON.stringify(note ? { note: await sealedText("connector-note", { connectorId: serverId }, note) } : {}),
     },
   );
 }
@@ -919,11 +920,24 @@ export async function revokeDelegationRequest(slug: string, grantId: string): Pr
   return data.data;
 }
 
+/** A save's `config` with its texts sealed (sealAgentConfig), against what the agent holds now. */
+async function sealedConfig(slug: string, config: Record<string, unknown>) {
+  const { data: agent } = await request<{ success: boolean; data: Agent }>(`${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}`);
+  return sealAgentConfig(config, agent.config, {
+    open: openStoredTexts,
+    seal: (key, text) => sealedText("agent-setting", { agentSlug: slug, settingKey: key }, text),
+    signDelete: (ids) => signForOrg((org) => textDeleteSignature(org, ids)),
+  });
+}
+
 export async function updateAgent(
   slug: string,
   payload: { slug?: string; enabled?: boolean; name?: string; description?: string; systemPrompt?: string; promptNote?: string; color?: string; modelId?: string; config?: Record<string, unknown>; skills?: string[]; knowledgeBase?: Array<{ collectionId: string; fileId?: string | null }>; kbScope?: "COLLECTIONS" | "USER" },
 ): Promise<Agent> {
-  const body = await withSealed(payload, { systemPrompt: ["agent-prompt", { agentSlug: slug }] });
+  const body = {
+    ...(await withSealed(payload, { systemPrompt: ["agent-prompt", { agentSlug: slug }] })),
+    ...(payload.config ? await sealedConfig(slug, payload.config) : {}),
+  };
   const data = await request<{ success: boolean; data: Agent }>(
     `${AUTH_API_URL}/api/v1/agents/${slug}`,
     { method: "PUT", body: JSON.stringify(body) },
@@ -940,9 +954,14 @@ export async function updateAgentDesignSystem(
   slug: string,
   designSystem: string | null,
 ): Promise<Agent> {
+  const { data: agent } = await request<{ success: boolean; data: Agent }>(`${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}`);
+  const marker = parseTextMarker(agent.config?.["designSystem"]);
+  const body = designSystem
+    ? await withSealed({ designSystem }, { designSystem: ["agent-setting", { agentSlug: slug, settingKey: "designSystem" }] })
+    : { designSystem: null, ...(marker ? { textDeleteSignature: await signForOrg((org) => textDeleteSignature(org, [marker.id])) } : {}) };
   const data = await request<{ success: boolean; data: Agent }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/design-system`,
-    { method: "PATCH", body: JSON.stringify({ designSystem }) },
+    { method: "PATCH", body: JSON.stringify(body) },
   );
   return openStoredTexts(data.data);
 }
@@ -3079,16 +3098,16 @@ export async function createDesignSystem(
 ): Promise<DesignSystemRecord> {
   const result = await request<{ success: true; data: DesignSystemRecord }>(
     `${AUTH_API_URL}/api/v1/design-systems`,
-    { method: "POST", body: JSON.stringify(input) },
+    { method: "POST", body: JSON.stringify(await sealedCreate(input, { designMd: ["design-system", {}], tokensCss: ["design-tokens", {}] })) },
   );
-  return result.data;
+  return openStoredTexts(result.data);
 }
 
 export async function listDesignSystems(): Promise<DesignSystemRecord[]> {
   const result = await request<{ success: true; data: DesignSystemRecord[] }>(
     `${AUTH_API_URL}/api/v1/design-systems`,
   );
-  return result.data ?? [];
+  return openStoredTexts(result.data ?? []);
 }
 
 export interface SlidePptConfig {

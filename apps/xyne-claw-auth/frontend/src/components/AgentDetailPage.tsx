@@ -1927,8 +1927,8 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
   const [promptInjections, setPromptInjections] = useState<Array<{ id: string; label: string; content: string; enabled: boolean }>>(
     (agent.config?.promptInjections as Array<{ id: string; label: string; content: string; enabled: boolean }> ?? []),
   );
-  const [skillTriggers, setSkillTriggers] = useState<Array<{ toolName: string; skillSlug: string; when: "before" | "after"; prompt: string }>>(
-    (agent.config?.skillTriggers as Array<{ toolName: string; skillSlug: string; when: string; prompt?: string }> ?? []).map((t) => ({ ...t, when: t.when as "before" | "after", prompt: t.prompt ?? "" })),
+  const [skillTriggers, setSkillTriggers] = useState<Array<{ id?: string; toolName: string; skillSlug: string; when: "before" | "after"; prompt: string }>>(
+    (agent.config?.skillTriggers as Array<{ id?: string; toolName: string; skillSlug: string; when: string; prompt?: string }> ?? []).map((t) => ({ ...t, when: t.when as "before" | "after", prompt: t.prompt ?? "" })),
   );
   // Which sandbox repo setup (REPO_CONFIGS key) this agent is pinned to. When
   // set, the runtime forces sandbox-repo-setup onto this repo so the LLM can't
@@ -2060,6 +2060,7 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
       setTimeout(() => setSaved(false), 3000);
     } catch (err) {
       console.error("[agent-config] save error:", err);
+      alert(`Failed to save:\n\n${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setSaving(false);
     }
@@ -2504,7 +2505,7 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
           );
         })}
 
-        <button onClick={() => setSkillTriggers((prev) => [...prev, { toolName: "", skillSlug: "", when: "after", prompt: "" }])}
+        <button onClick={() => setSkillTriggers((prev) => [...prev, { id: crypto.randomUUID(), toolName: "", skillSlug: "", when: "after", prompt: "" }])}
           className="flex items-center gap-1.5 rounded-lg bg-zinc-700 px-3 py-2 text-sm text-zinc-200 transition hover:bg-zinc-600">
           <Plus size={14} /> Add Trigger
         </button>

@@ -1096,7 +1096,7 @@ export function aimAtRow(intake: TextIntake, row: NewTextRow): TextIntake {
 }
 
 /** Kinds whose routes keep a field that sends back the marker the row holds; other routes keep a field left out. */
-const MARKER_SENT_BACK = new Set(["subagent-prompt", "subagent-samples", "skill-file", "loop-instruction", "loop-judge"]);
+const MARKER_SENT_BACK = new Set(["agent-setting", "subagent-prompt", "subagent-samples", "skill-file", "loop-instruction", "loop-judge"]);
 
 /**
  * `payload` with each named text field sealed by `seal` for its kind and target, one at a time (a

@@ -4,6 +4,7 @@ import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { getDefaultOrgId } from "./users-jit.js";
+import { copyConfigTexts, withoutTexts } from "./agent-config-texts.js";
 import { copyStoredText } from "./data-plane.js";
 import { agentRepository } from "../repositories/index.js";
 
@@ -67,7 +68,8 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
         systemPrompt: "",
         scope: source.scope,
         color: source.color,
-        config: (source.config ?? {}) as Prisma.InputJsonValue,
+        // Its texts too are copies, below.
+        config: withoutTexts(source.config) as Prisma.InputJsonValue,
         delegationTier: source.delegationTier,
         kbScope: source.kbScope,
         enabled: source.enabled,
@@ -75,6 +77,8 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
       update: {},
     });
     if (newAgent.systemPrompt === "") {
+      // Before the prompt: an agent with a prompt counts as done.
+      await copyConfigTexts(source, newAgent, (config) => prisma.agent.update({ where: { id: newAgent.id }, data: { config: config as Prisma.InputJsonValue } }));
       const put = await copyStoredText("agent-prompt", { orgId: source.orgId, agentId: source.id }, { orgId, agentId: newAgent.id }, "provision");
       if (put) await agentRepository.createAndActivatePromptVersion({ agentId: newAgent.id, put });
     }

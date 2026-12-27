@@ -38,17 +38,3 @@ export async function createAgent(payload: CreateAgentPayload): Promise<Agent> {
   });
   return data.data;
 }
-
-export interface UpdateAgentPayload {
-  config?: Record<string, unknown>;
-  skills?: string[];
-}
-
-/** Attach tools/skills/research config to an existing agent (second create phase). */
-export async function updateAgent(slug: string, payload: UpdateAgentPayload): Promise<Agent> {
-  const data = await clawRequest<{ success: boolean; data: Agent }>(
-    `/api/v1/agents/${encodeURIComponent(slug)}`,
-    { method: 'PUT', body: JSON.stringify(payload) },
-  );
-  return data.data;
-}

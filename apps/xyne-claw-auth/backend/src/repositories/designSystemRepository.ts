@@ -6,15 +6,14 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
-export const DESIGN_SYSTEM_MAX_CHARS = 32_000;
-
 export const DESIGN_SYSTEM_SOURCES = ["manual", "url", "screenshot", "repo", "file", "library"] as const;
 export type DesignSystemSource = (typeof DESIGN_SYSTEM_SOURCES)[number];
 
-/** Where a resolved system came from. "legacy" means the pre-migration
- *  `agent.config.designSystem` text, which has no row behind it. */
+/** Where a resolved system came from. "legacy" means the agent's own
+ *  `config.designSystem` text, which has no row behind it. */
 export type DesignSystemOrigin = "conversation" | "agent" | "legacy";
 
+/** `designMd` and `tokensCss` are markers of stored texts. */
 export interface ResolvedDesignSystem {
   id: string | null;
   name: string;
@@ -29,6 +28,7 @@ interface AgentLike {
 }
 
 export interface DesignSystemInput {
+  id?: string | undefined;
   name: string;
   designMd?: string | undefined;
   tokensCss?: string | undefined;
@@ -39,7 +39,7 @@ export interface DesignSystemInput {
   sourceCommit?: string | null | undefined;
 }
 
-export type DesignSystemUpdate = Partial<Omit<DesignSystemInput, "name">> & {
+export type DesignSystemUpdate = Partial<Omit<DesignSystemInput, "name" | "id">> & {
   name?: string | undefined;
 };
 
@@ -61,6 +61,7 @@ export const designSystemRepository = {
   create: (orgId: string, createdBy: string, input: DesignSystemInput): Promise<DesignSystem> =>
     prisma.designSystem.create({
       data: {
+        ...(input.id ? { id: input.id } : {}),
         orgId,
         createdBy,
         name: input.name,
@@ -74,15 +75,24 @@ export const designSystemRepository = {
       },
     }),
 
-  /** Content edits bump `version`; a rename on its own does not. */
+  /** A new system's texts, stored once its row is there. */
+  setTexts: (id: string, texts: { designMd?: string | undefined; tokensCss?: string | undefined }): Promise<DesignSystem> =>
+    prisma.designSystem.update({
+      where: { id },
+      data: { ...(texts.designMd !== undefined ? { designMd: texts.designMd } : {}), ...(texts.tokensCss !== undefined ? { tokensCss: texts.tokensCss } : {}) },
+    }),
+
+  /** Content edits bump `version`; a rename on its own does not. `textStored`: a text has a new version under the same marker. */
   update: async (
     id: string,
     orgId: string,
     input: DesignSystemUpdate,
+    textStored = false,
   ): Promise<DesignSystem | null> => {
     const existing = await prisma.designSystem.findFirst({ where: { id, orgId } });
     if (!existing) return null;
     const contentChanged =
+      textStored ||
       (input.designMd !== undefined && input.designMd !== existing.designMd) ||
       (input.tokensCss !== undefined && input.tokensCss !== existing.tokensCss) ||
       input.assets !== undefined;
