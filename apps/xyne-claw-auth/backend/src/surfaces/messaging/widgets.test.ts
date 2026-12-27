@@ -13,6 +13,9 @@ const mintConnectLink = vi.fn(async (grant: { serverType: string }) => `https://
 vi.mock("./connect.js", () => ({ mintConnectLink }));
 const resolveSuggestedConnectors = vi.fn();
 vi.mock("../../lib/connector-card-render.js", () => ({ resolveSuggestedConnectors }));
+const visibleWhere = vi.fn(async (_viewer: unknown): Promise<{ orgId: string } | null> => ({ orgId: "o" }));
+vi.mock("../../acl/policies/agent-list.js", () => ({ visibleWhere }));
+vi.mock("../../acl/identity.js", () => ({ userPrincipal: async (userId: string, orgId: string) => ({ kind: "user", userId, orgId }) }));
 const agentRows = [
   { slug: "pr-bot", name: "PR Bot", description: "Reviews pull requests" },
   { slug: "standup", name: "Standup", description: null },
@@ -174,6 +177,15 @@ describe("deliverChannelProviderCards", () => {
 });
 
 describe("deliverChannelAgentCards", () => {
+  it("uses the recipient for service delivery", async () => {
+    const { runAs } = await import("../../acl/principal.js");
+    visibleWhere.mockResolvedValueOnce(null);
+    const sent = await runAs({ kind: "service", name: "run-lookup" }, () =>
+      deliverChannelAgentCards({ target, userId: "u1", orgId: "o", card: { variant: "summary" } }));
+    expect(visibleWhere).toHaveBeenCalledWith({ kind: "user", userId: "u1", orgId: "o" });
+    expect(sent).toBe(false);
+  });
+
   it("offers one agent as a button that starts a chat with it", async () => {
     await deliverChannelAgentCards({ target, userId: "u1", orgId: "o", card: { variant: "profile", slug: "pr-bot" } });
     expect(enqueueOutbound.mock.calls[0]?.[1]).toMatchObject({

@@ -253,8 +253,8 @@ function makeSandboxPwTool(spec: PwToolSpec): ToolDefinition {
         if (refusal) return refusal;
       }
 
-      const got = await getSandboxPwClient(storeKey, context);
-      if (!got.ok) return `Error: ${got.error}`;
+      const got = await getSandboxPwClient(storeKey, context, spec.upstreamName);
+      if (!got.ok) return got.error.startsWith("Error:") ? got.error : `Error: ${got.error}`;
 
       const ended = got.session.callStarted();
       try {

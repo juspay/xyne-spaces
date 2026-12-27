@@ -847,7 +847,7 @@ export async function runReuseSteps(
 
 export const SANDBOX_READY_FILE = "$HOME/.sandbox-ready";
 
-function shSingleQuote(value: string): string {
+export function shSingleQuote(value: string): string {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 

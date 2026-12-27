@@ -64,5 +64,5 @@ describe("plan-approval staleness guard", () => {
 
 it("an approved plan runs in the conversation's context only when that is its own person's", () => {
   const launch = flowActionSrc.slice(flowActionSrc.indexOf("Carry priorCtx forward"), flowActionSrc.indexOf("plan-approval: launched Turn 2"));
-  expect(launch).toContain("if (priorCtx && contextOwner(priorCtx) === planUserId) {");
+  expect(launch).toContain("if (priorCtx && priorCtx.senderId === planUserId && contextOwner(priorCtx) === planUserId) {");
 });
