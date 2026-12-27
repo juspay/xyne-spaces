@@ -13,6 +13,7 @@
 
 import { Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
+import { twinEventError } from "../lib/twin-event-error.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { createLogger, createTraceId } from "../logger.js";
@@ -248,7 +249,7 @@ export function initDigitalTwinBackfillWorker(): Worker<BackfillJobData> {
             complete: false,
             progress: {
               lastError: {
-                message: errMsg(err),
+                message: twinEventError(errMsg(err)),
                 windowUpper: effectiveUpper.toISOString(),
                 at: new Date().toISOString(),
               },

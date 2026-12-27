@@ -9,12 +9,14 @@
  *
  * `records` and `trace` hold what people wrote and what the model said about it, so they are
  * stored sealed for the twin's owner (lib/twin-texts.ts). A trace keeps beside it only what the
- * server itself reads: the kind, the attempt and a gate's decision.
+ * server itself reads: the kind, the attempt and a gate's decision. `error` holds a known code or
+ * sentence (lib/twin-event-error.ts); any other message goes into the trace.
  */
 
 import type { ClassifierExchange, MemoryUpdateCheck, SynthesizeFileTrace, UserMemoryCuratorTrace } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
+import { isTwinEventError, personaFilesFailed, TWIN_EVENT_FAILED } from "../lib/twin-event-error.js";
 import { sealTwinJson } from "../lib/twin-texts.js";
 import { createLogger, createTraceId } from "../logger.js";
 
@@ -150,8 +152,16 @@ function traceFacts(trace: object): Record<string, unknown> {
   return Object.fromEntries(TRACE_FACTS.flatMap((k) => (t[k] === undefined ? [] : [[k, t[k]]])));
 }
 
+/** An error that isn't one of the known values moves into the trace, which is made for it when there is none. */
+function errorInTrace(data: Record<string, unknown>): Record<string, unknown> {
+  const { error } = data;
+  if (error === undefined || error === null || isTwinEventError(error)) return data;
+  return { ...data, error: TWIN_EVENT_FAILED, trace: { error, ...((data["trace"] as object | undefined) ?? { kind: "curate" }) } };
+}
+
 /** The row with its texts sealed. When they can't be, the event is stored without them. */
-async function sealedColumns(data: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function sealedColumns(row: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const data = errorInTrace(row);
   const seal = async (field: "records" | "trace"): Promise<Record<string, unknown>> => {
     const value = data[field];
     if (value === undefined || value === null) return {};
@@ -257,7 +267,7 @@ export async function finishSynthesisEvent(
     const errored = result.files.filter((f) => f.action === "error");
     const factsTotal = result.files.reduce((s, f) => s + f.factsUsed, 0);
     const synthesisError = result.error ?? (errored.length > 0
-      ? `${errored.length} persona file${errored.length === 1 ? "" : "s"} failed to compile`
+      ? personaFilesFailed(errored.length)
       : null);
     return updateEvent(id, {
       status: synthesisError ? "error" : updated.length > 0 ? "ok" : "empty",

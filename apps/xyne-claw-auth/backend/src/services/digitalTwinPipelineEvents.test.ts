@@ -99,7 +99,7 @@ const FULL = {
   candidatesCreated: 1,
   autoApproved: 1,
   durationMs: 55,
-  error: "e",
+  error: "bad-json",
   trace: { emitted: [] } as unknown as UserMemoryCuratorTrace,
 };
 const SOURCE_KEYS = ["userId", "runType", "source", "sourceKind", "windowFrom", "windowTo"];
@@ -182,7 +182,7 @@ describe("recordPipelineEvent", () => {
         candidatesCreated: 1,
         autoApproved: 1,
         durationMs: 55,
-        error: "e",
+        error: "bad-json",
         trace: { emitted: [] },
       },
       select: { id: true },
@@ -359,7 +359,8 @@ describe("finishSynthesisEvent", () => {
     await finishSynthesisEvent("e1", "daily", { files, durationMs: 2, error: "llm down" });
     const { data } = calls("update")[0];
     expect(data.status).toBe("error");
-    expect(data.error).toBe("llm down");
+    expect(data.error).toBe("The run failed");
+    expect(data.trace).toMatchObject({ kind: "synthesize", error: "llm down" });
   });
 
   it("swallows a failure and resolves undefined", async () => {
@@ -703,6 +704,28 @@ describe("stored rows", () => {
       [undefined, { kind: "curate", running: true, attempt: 2, maxAttempts: 3, sealedJson: marker }],
     ]);
   });
+
+  it("keep an unknown error's message in the sealed trace, and say only that the run failed", async () => {
+    const message = `Unexpected token 'S', "Sure, lunch"... is not valid JSON`;
+    await recordPipelineEvent({ ...BASE, status: "error", error: message });
+    await finishCuratorBatchEvent("e1", { ...FULL, error: message, trace: { emitted: [], error: message } as unknown as UserMemoryCuratorTrace });
+    await updateCuratorBatchAttempt("e1", 2, 3, message);
+    expect(stored().map((c) => c.data.error)).toEqual(["The run failed", "The run failed", undefined]);
+    expect(calls().map((c) => c.data.trace)).toEqual([
+      { kind: "curate", error: message },
+      { emitted: [], error: message },
+      { kind: "curate", running: true, attempt: 2, maxAttempts: 3, lastError: message },
+    ]);
+    expect(JSON.stringify(stored())).not.toContain("lunch");
+  });
+
+  it.each(["bad-json", "llm-http-503", "no-api-key", "2 persona files failed to compile", "The proposed memories could not be encrypted"])(
+    "keep the known error %j as it is",
+    async (error) => {
+      await recordPipelineEvent({ ...BASE, status: "error", error });
+      expect(stored("create")[0].data).toMatchObject({ error, trace: undefined });
+    },
+  );
 
   it("are written without their texts when those can't be sealed", async () => {
     h.state.sealFails = true;

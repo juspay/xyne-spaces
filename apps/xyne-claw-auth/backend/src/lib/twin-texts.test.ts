@@ -66,6 +66,15 @@ describe("the twin's stored columns", () => {
     expect(refused("DigitalTwinPipelineEvent", { trace: { ...facts, decisionSource: "Because they asked" } })).toEqual(["trace"]);
   });
 
+  it("take a known error only", () => {
+    for (const error of [null, "bad-json", "llm-http-429", "1 persona file failed to compile", "The run failed"]) {
+      expect(refused("DigitalTwinPipelineEvent", { error })).toEqual([]);
+    }
+    for (const error of ["fetch failed", "bad-json: Sure, lunch", "llm-http-4290"]) {
+      expect(refused("DigitalTwinPipelineEvent", { error })).toEqual(["error"]);
+    }
+  });
+
   it("can still be counted by whether a text was edited", () => {
     expect(sealedColumnViolations("UserMemoryCandidate", "count", { where: { editedText: null } })).toEqual([]);
     expect(sealedColumnViolations("UserMemoryCandidate", "count", { where: { NOT: { editedText: null } } })).toEqual([]);

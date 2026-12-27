@@ -37,6 +37,7 @@ import { ensureTwinBank, retainTwinMemory, subsystemOfTags } from "./twinMemoryB
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
 import { usageHeaders } from "../lib/http.js";
 import { internalFetch } from "../lib/safe-fetch.js";
+import { TWIN_SEALING_FAILED } from "../lib/twin-event-error.js";
 import { sealTwinTexts } from "../lib/twin-texts.js";
 
 const logger = createLogger("user-memory-curator-client", createTraceId());
@@ -342,7 +343,7 @@ export async function curateAndPersistBatch(args: {
   try {
     markers = await sealTwinTexts(writable.map((r) => r.text));
   } catch (err) {
-    await finish("error", 0, "The proposed memories could not be encrypted");
+    await finish("error", 0, TWIN_SEALING_FAILED);
     throw err;
   }
 

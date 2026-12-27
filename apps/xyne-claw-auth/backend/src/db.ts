@@ -8,6 +8,7 @@ import { aclExtension } from "./acl/backstop.js";
 import { HttpError } from "./lib/http.js";
 import { isLocalFolderContextItem, PLAIN_CONTEXT_KEYS } from "./lib/local-folder-context.js";
 import { RUN_ERROR_CLASSES } from "./lib/run-error-class.js";
+import { isTwinEventError } from "./lib/twin-event-error.js";
 import { flowTokenIds, holdsDraftPrompt, isAgentCardFlow, isPlatformText, PLATFORM_TEXT } from "./lib/transit.js";
 
 const log = createLogger("db");
@@ -139,7 +140,7 @@ export const RUN_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, R
   ArtifactAppAgentRun: { prompt: refs },
   AgentWidgetBinding: { data: planData },
   UserMemoryCandidate: { text: refs, editedText: refs },
-  DigitalTwinPipelineEvent: { records: sealedJson(), trace: twinTrace },
+  DigitalTwinPipelineEvent: { records: sealedJson(), trace: twinTrace, error: (v) => nothing(v) || isTwinEventError(v) },
   TwinResponseFeedback: { incomingTask: refs, draftMessage: refs, finalMessage: refs },
   ArtifactComment: { body: refs, anchor: (v) => nothing(v) || (isObject(v) && refs(v["quote"])) },
 };
