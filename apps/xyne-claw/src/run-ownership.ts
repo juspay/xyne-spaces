@@ -35,6 +35,7 @@ import { randomUUID } from "node:crypto";
 import { hostname, networkInterfaces } from "node:os";
 import { createLogger } from "./logger.js";
 import { redisConnectionOptions } from "./redis.js";
+import { readPodAddress, signPodAddress } from "./service-assertion.js";
 
 const clog = createLogger("run-ownership");
 
@@ -91,7 +92,7 @@ export function startPodAddressPublisher(port: number): void {
     const c = getClient();
     if (!c) return;
     try {
-      await c.set(podAddrKey(podName()), url, "EX", POD_ALIVE_TTL_SECONDS);
+      await c.set(podAddrKey(podName()), signPodAddress(podName(), url, POD_ALIVE_TTL_SECONDS), "EX", POD_ALIVE_TTL_SECONDS);
     } catch (err) {
       warnFailOpen("pod-addr", err);
     }
@@ -101,12 +102,13 @@ export function startPodAddressPublisher(port: number): void {
   podAddrTimer.unref();
 }
 
+/** The address `pod` published. One no pod signed reads as none: the caller then answers from here. */
 export async function podAddress(pod: string): Promise<string | null> {
   const c = getClient();
   if (!c) return null;
   try {
     const value = await c.get(podAddrKey(pod));
-    return typeof value === "string" && value.length > 0 ? value : null;
+    return typeof value === "string" ? readPodAddress(value, pod) : null;
   } catch (err) {
     warnFailOpen("pod-addr-read", err);
     return null;
@@ -386,9 +388,9 @@ export async function advertiseRunOwner(sessionId: string, onLost: () => void): 
 
 export async function withdrawRunOwner(sessionId: string, ownerToken: string | null): Promise<void> {
   if (!ownerToken) return;
+  unfenceSession(sessionId);
   if (ownedSessions.get(sessionId)?.ownerToken === ownerToken) unregisterOwnedSession(sessionId);
   await releaseOwnership(sessionId, ownerToken).catch(() => false);
-  unfenceSession(sessionId);
 }
 
 const fencedSessions = new Set<string>();

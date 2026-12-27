@@ -17,6 +17,8 @@ import {
   isOwnedByOther,
   ownerPodFromToken,
   ownerStatus,
+  podAddress,
+  podAddrKey,
   podAliveKey,
   podName,
   refreshOwnership,
@@ -26,6 +28,8 @@ import {
   unfenceSession,
   unregisterOwnedSession,
 } from "../src/run-ownership.js";
+import { signPodAddress } from "../src/service-assertion.js";
+import { useRuntimeTestKey } from "./runtime-test-key.js";
 
 interface Entry {
   value: string;
@@ -339,10 +343,6 @@ describe("direct run owner advertisement", () => {
     expect(store.get("claw:run-owner:chat-1")?.value).toBe("pod-queue:11111111-1111-4111-8111-111111111111");
   });
 
-  it("never blocks a run when Redis is down", async () => {
-    __setOwnershipClientForTests(throwingRedis());
-    const token = await advertiseRunOwner("chat-1", () => {});
-    expect(token).not.toBeNull();
   it("fences a direct run and stops it once another runner holds its session, until it has ended", async () => {
     const { stub } = memoryRedis();
     __setOwnershipClientForTests(stub);
@@ -358,7 +358,30 @@ describe("direct run owner advertisement", () => {
     expect(isFencedSession("chat-1")).toBe(false);
   });
 
+  it("never blocks a run when Redis is down", async () => {
+    __setOwnershipClientForTests(throwingRedis());
+    const token = await advertiseRunOwner("chat-1", () => {});
+    expect(token).not.toBeNull();
     await expect(withdrawRunOwner("chat-1", token)).resolves.toBeUndefined();
+  });
+});
+
+describe("pod address", () => {
+  afterEach(() => {
+    delete process.env["POD_ID"];
+  });
+
+  it("is read back only as the pod itself published it", async () => {
+    useRuntimeTestKey();
+    const { stub, store } = memoryRedis();
+    __setOwnershipClientForTests(stub);
+    const signed = signPodAddress("pod-a", "http://10.0.0.7:3002", 120);
+    store.set(podAddrKey("pod-a"), { value: signed, ttl: 120 });
+    store.set(podAddrKey("pod-b"), { value: signed, ttl: 120 });
+    store.set(podAddrKey("pod-c"), { value: "http://10.0.0.9:3002", ttl: 120 });
+    store.set(podAddrKey("pod-d"), { value: signPodAddress("pod-d", "http://10.0.0.8:3002", -60), ttl: 120 });
+    expect(await podAddress("pod-a")).toBe("http://10.0.0.7:3002");
+    for (const pod of ["pod-b", "pod-c", "pod-d", "pod-e"]) expect(await podAddress(pod), pod).toBeNull();
   });
 });
 
