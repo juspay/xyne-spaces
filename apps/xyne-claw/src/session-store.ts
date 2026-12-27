@@ -402,6 +402,16 @@ async function archiveSessionDirToGcs(
     // A run can outlast a /clear of its session. When storage can't say, its turn is saved all the same.
     const clearedAt = await gcsSessionClearedAt(conversationId);
     if (clearedAt) diskFiles = keptAfterClear(diskFiles.map((f) => ({ ...f, updatedMs: f.mtimeMs })), clearedAt);
+    // Of its subagents' transcripts, one per call, only those that grew: saved again each time, they would
+    // slow every save and make the archive look newer than this copy.
+    const ofSubagent = (f: SessionDiskFile) => f.path.startsWith("subagents/");
+    if (diskFiles.some(ofSubagent)) {
+      const saved = new Map((await gcsListSessionObjects(conversationId))?.map((o) => [o.path, o]));
+      diskFiles = diskFiles.filter((f) => {
+        const copy = saved.get(f.path);
+        return !ofSubagent(f) || !copy || copy.sizeBytes !== f.sizeBytes || copy.updatedMs < f.mtimeMs;
+      });
+    }
   }
   if (diskFiles.length === 0) return true; // nothing to archive
 
@@ -1051,6 +1061,7 @@ async function publishCopy(source: string, transcript: string | undefined, targe
     const [sourceCleared, targetCleared, archived] = await Promise.all([gcsSessionClearedAt(source), gcsSessionClearedAt(target), gcsListSessionObjects(target)]);
     if (sourceCleared === null || targetCleared === null || (hasSessionArchive && !archived)) throw new Error("storage can't say whether the copy is still wanted");
     if (transcript && fromBeforeClear(transcript, Date.now(), sourceCleared)) throw new Error("the source was cleared meanwhile");
+    if (current && fromBeforeClear(current, Date.now(), targetCleared)) throw new Error("the target was cleared meanwhile");
     const others = (archived ?? []).filter((f) => !f.path.includes("/") && f.path.endsWith(SEALED_SESSION_EXT) && f.path !== path.basename(current ?? ""));
     return isActiveSessionOrBareSpillDir(target) || !!(await currentTranscript(targetDir)) || keptAfterClear(others, targetCleared).length > 0;
   };

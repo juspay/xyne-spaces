@@ -541,6 +541,37 @@ describe("a cleared session", () => {
     expect(existsSync(store.sessionDir("conv-subs"))).toBe(false);
   });
 
+  it("gets no copy that was made before its last clear", async () => {
+    const lines = [{ i: "0", t: "session" }, { i: "1", t: "message", p: "0", r: "assistant" }, { i: "2", t: "message", p: "1", r: "user" }];
+    write("conv-to-clear", lines.map((l) => `${JSON.stringify(l)}\tsealed\n`).join(""), HOUR);
+    const target = "conv-to-clear__branch__1";
+    s.onUpload = () => {
+      s.onUpload = undefined;
+      mark(target, -1000);
+    };
+    expect(await store.branchSession("conv-to-clear", target)).toBe("failed");
+    expect(existsSync(store.sessionDir(target))).toBe(false);
+    expect([...s.objects.keys()].filter((k) => k.startsWith(`claw-sessions/${target}/`))).toEqual([]);
+  });
+
+  it("saves a subagent's transcript again only when it grew", async () => {
+    const [same, grew] = ["h1", "h2"].map((h) => `subagents/researcher/${h}/${T}`) as [string, string];
+    for (const file of [same, grew]) mkdirSync(path.join(store.sessionDir("conv-many"), path.dirname(file)), { recursive: true });
+    write("conv-many", "turn 1", 0);
+    for (const file of [same, grew]) write("conv-many", "answer", HOUR, file);
+    expect(await store.archiveSessionToGcs("conv-many")).toBe(true);
+    expect([saved("conv-many", same), saved("conv-many", grew)]).toEqual(["answer", "answer"]);
+    const before = s.objects.get(`claw-sessions/conv-many/${same}`);
+    write("conv-many", "answer and more", 0, grew);
+    expect(await store.archiveSessionToGcs("conv-many")).toBe(true);
+    expect(s.objects.get(`claw-sessions/conv-many/${same}`)).toBe(before);
+    expect(saved("conv-many", grew)).toBe("answer and more");
+    // While the archive can't be listed, all of it is saved.
+    s.listFails = true;
+    expect(await store.archiveSessionToGcs("conv-many")).toBe(true);
+    expect(s.objects.get(`claw-sessions/conv-many/${same}`)).not.toBe(before);
+  });
+
   it("isn't cloned when the target gets a session while the clone is saved", async () => {
     write("conv-src-2", "notes", HOUR, "notes.txt");
     s.onUpload = () => {
