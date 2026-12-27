@@ -60,7 +60,7 @@ export async function listPendingRequests(
   return openClawTexts(requests.map(withSkillBase), 'agentRequest');
 }
 
-/** A sealed skill proposal (`⟦text:t@n⟧`, base `v:<m>`) gets its base version's marker, opened with it for the diff. */
+/** A sealed skill proposal (`⟦text:t@n⟧`, base `v:<m>`) gets its base version's marker, opened with it for the diff, and its own key; any other has none. */
 function withSkillBase(request: AgentRequestItem): AgentRequestItem {
   const proposed = parseTextMarker(request.proposedContent);
   const base = /^v:(\d+)$/.exec(request.baseContentHash ?? '')?.[1];
@@ -70,7 +70,7 @@ function withSkillBase(request: AgentRequestItem): AgentRequestItem {
         baseContent: textMarker(proposed.id, Number(base)),
         proposedTextKey: `${proposed.id}@${proposed.version}`,
       }
-    : request;
+    : { ...request, proposedTextKey: null };
 }
 
 export async function getClawAgentBySlug(

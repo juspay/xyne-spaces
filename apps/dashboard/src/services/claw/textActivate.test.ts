@@ -10,7 +10,7 @@ vi.mock('./clawRequest', () => ({
     Promise.resolve(JSON.parse(JSON.stringify(value).replace(/⟦text:[^⟧]*⟧/g, 'Help.'))),
 }));
 
-import { resolveSkillUpdateRequest } from './clawAdminService';
+import { listPendingRequests, resolveSkillUpdateRequest } from './clawAdminService';
 import { activatePromptVersion, getPromptVersions } from './clawAuthAgentsService';
 import type { PromptVersion } from './clawAuthAgentTypes';
 
@@ -54,4 +54,16 @@ it.each([
   const text = { kind: 'skill-body', slot: 'skills/s1/body' };
   expect(sign).toHaveBeenCalledWith(`${id}@3`, text, action);
   expect(api.mock.lastCall![0]).toBe(`/skills/skill-update-requests/r1/${decision}`);
+});
+
+it('signs for the text a listed proposal shows, and for none without one', async () => {
+  const row = { id: 'r1', skillId: 's1', requestType: 'skill_update', proposedTextKey: `${id}@9` };
+  api.mockResolvedValueOnce([
+    { ...row, proposedContent: `⟦text:${id}@3⟧`, baseContentHash: 'v:2' },
+    { ...row, proposedContent: 'Help.' },
+  ]);
+  const [sealed, plain] = await listPendingRequests('u', {} as never);
+  await resolveSkillUpdateRequest('u', sealed!, 'approve');
+  await resolveSkillUpdateRequest('u', plain!, 'approve');
+  expect(sign.mock.calls.map(([key]: unknown[]) => key)).toEqual([`${id}@3`]);
 });
