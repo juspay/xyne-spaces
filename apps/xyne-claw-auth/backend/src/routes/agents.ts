@@ -829,9 +829,9 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       const builtInCheck = validateAgentConfig(config);
       if (!builtInCheck.ok) throw badRequest(builtInCheck.error);
       const model = modelId !== undefined ? { modelId } : {};
-      if (config) await editAgentConfig(existing.id, (stored) => (assertRevision(config, stored), builtInAgentConfig(config)), model);
+      const written = config && (await editAgentConfig(existing.id, (stored) => (assertRevision(config, stored), builtInAgentConfig(config)), model));
       const saved = config ? await agentRepository.findById(existing.id) : await prisma.agent.update({ where: { id: existing.id }, data: model });
-      ok(res, sanitizeAgent(saved as unknown as Record<string, unknown>));
+      ok(res, sanitizeAgent({ ...saved, config: written ?? existing.config }));
       return;
     }
 
@@ -959,11 +959,12 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
 
     // A save that changes no setting (the page sends the whole config with a new name) leaves the revision.
     const stored = asRecord(existing.config) ?? {};
+    let written: Record<string, unknown> | null = null;
     if (configPlan && (configPlan.puts.length > 0 || !sameSettings(withStoredCard(configPlan.config, stored), stored))) {
       await storeConfigTexts(textActor, existing, configPlan);
-      const saved = await editAgentConfig(existing.id, (now) => (assertRevision(stored, now), withStoredCard(configPlan.config, now)), data);
-      if (!saved) throw configChanged();
-      logAgentConfigWriteDiff(existing.slug, requesterId ?? undefined, stored, saved);
+      written = await editAgentConfig(existing.id, (now) => (assertRevision(stored, now), withStoredCard(configPlan.config, now)), data);
+      if (!written) throw configChanged();
+      logAgentConfigWriteDiff(existing.slug, requesterId ?? undefined, stored, written);
       await deleteRemovedTexts(textActor, configPlan, signedDeleteOf(textDelete));
     } else {
       await agentRepository.update(req.params.slug, existing.orgId, data as Prisma.AgentUpdateInput);
@@ -1044,7 +1045,8 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
 
     res.json({
       success: true,
-      data: sanitizeAgent(agent as unknown as Record<string, unknown>),
+      // The config this save wrote, or left: another one may be stored by now.
+      data: sanitizeAgent({ ...agent, config: written ?? existing.config }),
       ...(rejectedKb.length > 0 ? { rejectedKnowledgeBase: rejectedKb } : {}),
     });
   } catch (err) {

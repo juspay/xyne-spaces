@@ -110,7 +110,7 @@ describe("a copied agent's config", () => {
     await run();
     expect(m.agents.size).toBe(2);
     const clone = m.agents.get("agent-2")!;
-    expect(clone["config"]).toBeUndefined();
+    expect(clone["config"]).toEqual({ revision: expect.any(String) });
     expect([...m.texts]).toEqual([[clone["systemPrompt"], { kind: "agent-prompt", to: { orgId: "org-1", agentId: "agent-2" }, reason: "clone" }]]);
   });
 

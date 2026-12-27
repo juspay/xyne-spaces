@@ -23,6 +23,8 @@ const m = vi.hoisted(() => {
     save: vi.fn(),
     /** Runs between the check at the start of a save and its write. */
     meanwhile: undefined as (() => void) | undefined,
+    /** The row as a read after the save finds it. */
+    later: undefined as Record<string, unknown> | undefined,
     storeText: vi.fn(),
     deleteTexts: vi.fn(async (..._args: unknown[]) => 1),
   };
@@ -37,7 +39,7 @@ vi.mock("../repositories/index.js", () => m.stub({
   agentRepository: {
     findBySlug: vi.fn(async (slug: string) => (slug === m.agent["slug"] ? m.agent : null)),
     findById: vi.fn(async () => m.agent),
-    findByIdWithSkills: vi.fn(async () => m.agent),
+    findByIdWithSkills: vi.fn(async () => m.later ?? m.agent),
     deleteAllSkills: m.skills,
     replaceCollections: m.skills,
     create: vi.fn(async (data: Record<string, unknown>) => write({ id: "agent-new", orgId: "org-1", ...data })),
@@ -120,6 +122,7 @@ beforeEach(() => {
   m.storeText.mockReset();
   m.service = undefined;
   m.meanwhile = undefined;
+  m.later = undefined;
   m.agent = { updatedAt: 1, id: "agent-1", orgId: "org-1", slug: "helper", name: "Helper", description: "", scope: "personal", ownerUserId: "user-1", enabled: true, kbScope: "COLLECTIONS", systemPrompt: marker("d"), config };
 });
 
@@ -195,6 +198,14 @@ describe("PUT /agents/:slug", () => {
   it("leaves the settings and their revision alone when none changed", async () => {
     expect((await call("PUT", "/helper", { name: "Helper 2", config })).status).toBe(200);
     expect(m.save.mock.calls).toEqual([[{ name: "Helper 2" }]]);
+  });
+
+  it("answers with the settings it wrote, or left, when others are stored by the time it reads the row", async () => {
+    m.later = { ...m.agent, config: { revision: "r9", planMode: false } };
+    const reply = async (body: Record<string, unknown>) => (await call("PUT", "/helper", body)).body["data"];
+    expect(await reply({ name: "Helper 2" })).toMatchObject({ config });
+    expect(await reply({ config })).toMatchObject({ config });
+    expect(await reply({ config: { ...config, planTracking: false } })).toMatchObject({ config: anew({ ...config, planTracking: false }) });
   });
 
   it("keeps the routing card that was written since the page was opened", async () => {
