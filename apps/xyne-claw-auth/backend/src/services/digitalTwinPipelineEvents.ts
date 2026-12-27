@@ -343,7 +343,7 @@ export async function finishCuratorBatchEvent(
 }
 
 /** What the data plane made of a gate check: `records` and `trace` are markers of JSON sealed for the twin's owner. */
-type GateDecided = { respond: boolean; confidence: number; records: string; trace: string };
+type GateDecided = { respond: boolean; confidence: number; failed?: boolean | undefined; records: string; trace: string };
 
 /**
  * Record ONE respond/ignore gate decision as a pipeline event (runType="gate")
@@ -371,11 +371,11 @@ export async function recordGateEvent(input: {
       durationMs: input.durationMs,
     };
     if ("decided" in input) {
-      const { respond, confidence, records, trace } = input.decided;
+      const { respond, confidence, failed, records, trace } = input.decided;
       const created = await prisma.digitalTwinPipelineEvent.create({
         data: {
           ...row,
-          status: respond ? "ok" : "empty",
+          status: failed ? "error" : respond ? "ok" : "empty",
           records: { sealedJson: records },
           // How the data plane decided is in the sealed trace.
           trace: { kind: "gate", respond, confidence, decisionSource: "data-plane", sealedJson: trace },

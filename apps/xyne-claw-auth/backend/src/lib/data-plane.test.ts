@@ -683,6 +683,8 @@ describe("small model tasks and a pass's judge", () => {
     const owner = { orgId: "org-a", userId: "u1", conversationId: "twin-memory" };
     const known = { channelName: "eng", patterns: ["p"], inThread: false };
     expect(await askTwinGate(owner, { content: "sealed", note: "signed" }, known)).toEqual(answer);
+    answering({ ...answer, failed: true });
+    expect(await askTwinGate(owner, { content: "sealed", note: "signed" }, known)).toEqual({ ...answer, failed: true });
     expect([calls.at(-1)!.path, calls.at(-1)!.body]).toEqual(["/v1/twin-gate", { content: "sealed", note: "signed", ...known }]);
     expect(mint).toHaveBeenCalledWith(expect.objectContaining({ ...owner, ops: ["encrypt", "decrypt"] }));
   });

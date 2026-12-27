@@ -549,6 +549,11 @@ describe("recordGateEvent", () => {
     expect(stored("create")[0].data).toMatchObject({ status: "empty", source: `gate:${NOW.getTime()}` });
   });
 
+  it("a check that failed in the data plane -> error row, with its sealed trace", async () => {
+    await recordGateEvent({ userId: "u1", decided: { ...decided, respond: false, confidence: 0, failed: true }, durationMs: 1 });
+    expect(stored("create")[0].data).toMatchObject({ status: "error", trace: { respond: false, sealedJson: ref(4) } });
+  });
+
   it("a gate with no answer -> error row, its error sealed", async () => {
     await recordGateEvent({ userId: "u1", channelName: "eng", senderName: "bob", sourceMessageId: "m1", error: "timeout", durationMs: 1 });
     const { data } = calls("create")[0];

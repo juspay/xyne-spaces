@@ -852,8 +852,8 @@ export async function judgePass(sessionId: string, result: string, judge: PassJu
 export const SealedMention = z.object({ content: z.string().min(1), note: z.string().min(1) });
 export type SealedMention = z.infer<typeof SealedMention>;
 
-/** The markers are sealed for the twin's owner; `records` and `trace` each hold a JSON value. */
-const TwinGateReply = z.object({ respond: z.boolean(), confidence: z.number(), reason: z.string(), preview: z.string(), records: z.string(), trace: z.string() });
+/** `failed`: no model gave an answer, so it is a no. The markers are sealed for the twin's owner; `records` and `trace` each hold a JSON value. */
+const TwinGateReply = z.object({ respond: z.boolean(), confidence: z.number(), failed: z.boolean().optional(), reason: z.string(), preview: z.string(), records: z.string(), trace: z.string() });
 export type TwinGateReply = z.infer<typeof TwinGateReply>;
 
 /** Over the data plane's own four minutes for the model, which decodes slowly under load. */
