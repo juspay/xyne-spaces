@@ -261,7 +261,8 @@ async function scheduleCapacityRetryIfNeeded(
     ...(ctx.resultForwardUrl ? { resultForwardUrl: ctx.resultForwardUrl } : {}),
     ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
     ...(payload.sessionId ? { fromSessionId: payload.sessionId } : {}),
-    responseMode: ctx.responseMode,
+    // A result that is forwarded isn't an answer in the conversation.
+    ...(ctx.resultForwardUrl ? {} : { responseMode: ctx.responseMode }),
   };
 
   let card: { messageId: string; spacesAppId?: string } | undefined;

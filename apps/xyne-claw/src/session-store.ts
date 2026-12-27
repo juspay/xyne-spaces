@@ -1077,7 +1077,8 @@ async function evictForDiskPressure(): Promise<void> {
   for (const entry of entries) {
     usedPct = await sessionsVolumeUsedPct();
     if (usedPct === null || usedPct <= DISK_LOW_WATER_PCT) break;
-    const outcome = await disposeSessionDir(entry.name);
+    // One folder that can't be handled doesn't end the sweep.
+    const outcome = await disposeSessionDir(entry.name).catch(() => "archive-failed" as const);
     if (outcome === "archived") evicted++;
     else if (outcome === "skipped-active" || outcome === "archive-failed") skipped++;
   }
