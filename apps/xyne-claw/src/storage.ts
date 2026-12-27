@@ -20,6 +20,7 @@
 import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { createReadStream, createWriteStream } from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import {
   createStorageService,
@@ -30,6 +31,8 @@ import {
 import { GCS, STORAGE } from "./config.js";
 import { indexPrefixFor } from "./debug/keys.js";
 import { createLogger } from "./logger.js";
+import { SEALED_SESSION_EXT } from "./sealed-session.js";
+import { keptAfterClear } from "./session-cleared.js";
 import { metric } from "./metrics.js";
 
 const log = createLogger("gcs");
@@ -55,6 +58,8 @@ const DEBUG_RUN_PREFIX = "claw-debug-runs";
 // for the 2026-06-11 "completed sessions re-executed on restart" incident.
 // Source of truth for "did this finish?", independent of the lossy callback.
 const RESULT_MARKER_PREFIX = "claw-results";
+// When a session was cleared. Outside the session prefix: a restore copies everything under it.
+const CLEARED_PREFIX = "claw-cleared-sessions";
 
 // Per-request write timeout. SIGTERM drain gives the pod ~30s; a hung upload
 // must fail fast enough for its retry to still run within it.
@@ -167,6 +172,12 @@ export interface GcsUploadSessionOptions {
   createOnly?: boolean;
 }
 
+/** Promise.all that waits for every one, also after a failure: nothing is still being written when it returns. */
+async function allDone(work: Promise<void>[]): Promise<void> {
+  const failed = (await Promise.allSettled(work)).find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
 /**
  * Stream every session file from DISK to storage. Returns true only on FULL
  * success. Streaming (vs. the old read-all-into-base64) means memory use is
@@ -221,7 +232,7 @@ export async function gcsUploadSessionFromDisk(
         }
       }
     };
-    await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, files.length) }, worker));
+    await allDone(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, files.length) }, worker));
     if (vanished > 0) metric.count("session_archive_file_vanished", { count: vanished });
     return true;
   } catch (err) {
@@ -595,19 +606,17 @@ export async function gcsDownloadResultMarker(idempotencyKey: string): Promise<B
  *   - epoch ms of the newest object on success
  *   - 0 when storage is reachable and no archive exists
  *   - null on error/disabled — caller treats freshness as unknown
+ * Files from before the session was cleared (`clearedAt`, as gcsSessionClearedAt gives it) don't count.
  */
-export async function gcsSessionUpdatedAt(conversationId: string): Promise<number | null> {
+export async function gcsSessionUpdatedAt(conversationId: string, clearedAt: Promise<number | null> = Promise.resolve(0)): Promise<number | null> {
   const client = getStorage();
   if (!client) return null;
   try {
     const files = await client.listFiles(sessionPrefix(conversationId));
     noteStorageWorked();
-    let newest = 0;
-    for (const f of files) {
-      const t = f.updated?.getTime() ?? NaN;
-      if (Number.isFinite(t) && t > newest) newest = t;
-    }
-    return newest;
+    const prefix = sessionPrefix(conversationId);
+    const objects = files.map((f) => ({ path: f.name.slice(prefix.length), updatedMs: f.updated?.getTime() || 0 }));
+    return Math.max(0, ...keptAfterClear(objects, (await clearedAt) ?? 0).map((f) => f.updatedMs));
   } catch (err) {
     noteIfCredsError(err);
     log.warn(`[gcs] freshness probe failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
@@ -644,39 +653,95 @@ export async function gcsListSessionObjects(conversationId: string): Promise<Ses
 }
 
 /**
- * Delete a session's ENTIRE archive from storage (every object under
- * `claw-sessions/{id}/`). Without this, deleting only the local session dir
+ * Delete a session's archive from storage: every object under
+ * `claw-sessions/{id}/` but those of a session begun since `clearedAt`. Without this, deleting only the local session dir
  * (session-store `deleteSession`) leaves the GCS snapshot behind, so the next
  * message resumes the archived session from storage — which makes `/clear`
  * ineffective and lets a poisoned history (e.g. an unsupported image block that
  * 400s every provider) survive forever (prod 2026-08-24). Returns:
- *   - "deleted"  when storage was reachable (0+ objects removed)
- *   - null       on error/disabled — caller should treat the archive as possibly still present
+ *   - "deleted"   nothing of the archive is left
+ *   - "disabled"  no storage is configured, so there is no archive
+ *   - "failed"    some or all of it may still be there, or storage is paused
  */
-export async function gcsDeleteSession(conversationId: string): Promise<"deleted" | null> {
+export async function gcsDeleteSession(conversationId: string, clearedAt: Date): Promise<"deleted" | "disabled" | "failed"> {
   const client = getStorage();
-  if (!client) return null;
+  if (!client) return BUCKET ? "failed" : "disabled";
   const prefix = sessionPrefix(conversationId);
   try {
-    const files = await client.listFiles(prefix);
-    const targets = files.filter((f) => f.name.slice(prefix.length));
-    let deleted = 0;
-    for (const f of targets) {
-      try {
-        await client.deleteFile(f.name);
-        deleted += 1;
-      } catch (err) {
-        // Best-effort per object; keep going so one stuck object doesn't strand
-        // the rest of the archive.
-        log.warn(`[gcs] session object delete failed ${f.name}:`, err instanceof Error ? err.message : String(err));
+    const list = async () => (await client.listFiles(prefix)).filter((f) => f.name.slice(prefix.length));
+    const found = await list();
+    const since = new Set(
+      keptAfterClear(
+        found.map((f) => ({ path: f.name.slice(prefix.length), updatedMs: f.updated?.getTime() || 0, name: f.name })),
+        clearedAt.getTime(),
+      ).map((f) => f.name),
+    );
+    const targets = found.filter((f) => !since.has(f.name));
+    const remove = async (files: typeof targets): Promise<number> => {
+      if (files.length === 0) return 0;
+      for (const f of files) {
+        try {
+          await client.deleteFile(f.name);
+        } catch (err) {
+          // Keep going so one stuck object doesn't strand the rest of the archive.
+          log.warn(`[gcs] session object delete failed ${f.name}:`, err instanceof Error ? err.message : String(err));
+        }
       }
-    }
-    log.info(`[gcs] Deleted session archive ${conversationId} (${deleted}/${targets.length} objects)`);
-    return "deleted";
+      // Asked again: a delete can also end quietly without having deleted.
+      // Only what was there before counts, not what a run has saved meanwhile.
+      const was = new Map(files.map((f) => [f.name, f.updated?.getTime()]));
+      return (await list()).filter((f) => was.has(f.name) && was.get(f.name) === f.updated?.getTime()).length;
+    };
+    // Transcripts last, once the rest is gone: they are what tells that the files beside them are from before the clear.
+    const isTranscript = (f: (typeof targets)[number]) => f.name.endsWith(SEALED_SESSION_EXT);
+    const left = (await remove(targets.filter((f) => !isTranscript(f)))) || (await remove(targets.filter(isTranscript)));
+    log.info(`[gcs] Deleted session archive ${conversationId} (${targets.length} objects, ${left} left)`);
+    return left === 0 ? "deleted" : "failed";
   } catch (err) {
     noteIfCredsError(err);
     log.warn(`[gcs] direct session-archive delete failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
-    return null;
+    return "failed";
+  }
+}
+
+/** The marks of a session's clears, each named for its time: an object's own date can change later. */
+const clearedPrefix = (conversationId: string): string => `${CLEARED_PREFIX}/${conversationId}/`;
+
+/** Record that a session was cleared at `at`: files from before it aren't used again. False when it could not be; without storage there is nothing to mark. */
+export async function gcsMarkSessionCleared(conversationId: string, at: Date): Promise<boolean> {
+  const client = getStorage();
+  if (!client) return !BUCKET;
+  try {
+    await client.uploadFileV2(Buffer.from("{}", "utf8"), {
+      path: `${clearedPrefix(conversationId)}${at.toISOString()}`,
+      contentType: "application/json",
+      timeoutMs: STORAGE_TIMEOUT_MS,
+    });
+    return true;
+  } catch (err) {
+    noteIfCredsError(err);
+    log.warn(`[gcs] cleared-marker upload failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
+    return false;
+  }
+}
+
+/**
+ * When the session was last cleared (epoch ms), 0 when it never was, null
+ * when storage can't say after a second try.
+ */
+export async function gcsSessionClearedAt(conversationId: string): Promise<number | null> {
+  const prefix = clearedPrefix(conversationId);
+  for (let attempt = 1; ; attempt++) {
+    const client = getStorage();
+    if (!client) return BUCKET ? null : 0;
+    try {
+      const marks = await client.listFiles(prefix);
+      return Math.max(0, ...marks.map((f) => Date.parse(f.name.slice(prefix.length)) || 0));
+    } catch (err) {
+      // Not counted by noteIfCredsError: the session listing it goes with counts the same failure.
+      log.warn(`[gcs] cleared-marker lookup failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
+      if (attempt === 2) return null;
+    }
   }
 }
 
@@ -698,7 +763,7 @@ export async function putInPlace(tmpDir: string, destDir: string, keepExisting =
 /**
  * List + stream every session file directly from storage into `destDir`. Returns:
  *   - "restored" when at least one file was downloaded and size-verified
- *   - "missing" when storage is reachable and no archive exists
+ *   - "missing" when storage is reachable and holds no archive, or only what was cleared since
  *   - null on error/disabled — the caller fails the restore
  * With `keepExisting`, a `destDir` that appeared while this was downloading stays as it is.
  */
@@ -713,29 +778,46 @@ export async function gcsRestoreSessionToDisk(
   try {
     const files = await client.listFiles(prefix);
     noteStorageWorked();
-    const sessionFiles = files.filter((f) => f.name.slice(prefix.length));
+    const archived = files
+      .map((f) => ({ name: f.name, size: f.size, path: f.name.slice(prefix.length), updatedMs: f.updated?.getTime() || 0 }))
+      .filter((f) => f.path && !f.path.includes("..") && !f.path.startsWith("/"));
+    if (archived.length === 0) return "missing";
+    const clearTime = async () => {
+      const at = await gcsSessionClearedAt(conversationId);
+      if (at === null) throw new Error("can't tell whether the session was cleared");
+      return at;
+    };
+    const sessionFiles = keptAfterClear(archived, await clearTime());
     if (sessionFiles.length === 0) return "missing";
 
-    const tmpDir = `${destDir}.restore-${Date.now()}`;
-    await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    const tmpDir = `${destDir}.restore-${randomUUID().slice(0, 8)}`;
     await mkdir(tmpDir, { recursive: true });
     try {
       const queue = [...sessionFiles];
-      const worker = async (): Promise<void> => {
-        for (let f = queue.shift(); f; f = queue.shift()) {
-          const rel = f.name.slice(prefix.length);
-          if (!rel || rel.includes("..") || rel.startsWith("/")) continue;
-          const dest = path.join(tmpDir, rel);
+      let failed = false;
+      const download = async (): Promise<void> => {
+        for (let f = queue.shift(); f && !failed; f = queue.shift()) {
+          const dest = path.join(tmpDir, f.path);
           await mkdir(path.dirname(dest), { recursive: true });
           await pipeline(await client.createReadStream(f.name), createWriteStream(dest));
           const actual = (await stat(dest)).size;
           const expected = Number.isFinite(f.size) ? (f.size as number) : actual;
           if (actual !== expected) {
-            throw new Error(`size mismatch for ${rel}: expected ${expected}, got ${actual}`);
+            throw new Error(`size mismatch for ${f.path}: expected ${expected}, got ${actual}`);
           }
         }
       };
-      await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, sessionFiles.length) }, worker));
+      await allDone(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, sessionFiles.length) }, () => download().catch((err: unknown) => {
+        failed = true;
+        throw err;
+      })));
+      // Asked again, for a clear that came while this was downloading.
+      const kept = new Set(keptAfterClear(sessionFiles, await clearTime()));
+      if (kept.size === 0) {
+        await rm(tmpDir, { recursive: true, force: true });
+        return "missing";
+      }
+      for (const f of sessionFiles) if (!kept.has(f)) await rm(path.join(tmpDir, f.path), { force: true });
       await putInPlace(tmpDir, destDir, options.keepExisting);
       return "restored";
     } catch (err) {

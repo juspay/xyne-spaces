@@ -17,7 +17,7 @@
  * the session is archived. Nothing is written in plaintext.
  */
 
-import { appendFile, readdir, readFile, rename, stat, writeFile, mkdir } from "node:fs/promises";
+import { appendFile, readdir, readFile, rename, rm, stat, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
@@ -47,13 +47,18 @@ interface SealedLine {
 /** The scope path a transcript entry is sealed under. */
 export const recordPath = (id: string) => `transcript/${id}`;
 
-/** A new transcript's file in `dir`. */
-const transcriptPath = (dir: string, id: string) => join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}_${id}${SEALED_SESSION_EXT}`);
+/** A new transcript's file in `dir`. Its name says when it was created, which is how a cleared one is known (session-cleared.ts). */
+export const newTranscriptPath = (dir: string, id: string) => join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}_${id}${SEALED_SESSION_EXT}`);
 
 /** Write `text` to `path` through a `.partial` file, so a reader never sees half of it. */
 async function replaceFile(path: string, text: string): Promise<void> {
-  await writeFile(`${path}.partial`, text, "utf8");
-  await rename(`${path}.partial`, path);
+  try {
+    await writeFile(`${path}.partial`, text, "utf8");
+    await rename(`${path}.partial`, path);
+  } catch (err) {
+    await rm(`${path}.partial`, { force: true }).catch(() => {});
+    throw err;
+  }
 }
 
 function metaOf(entry: FileEntry): LineMeta {
@@ -215,7 +220,7 @@ export async function openSealedSession(
     pi._buildIndex();
     pi.flushed = true;
   }
-  path ??= transcriptPath(sessionDirPath, loaded ? pi.sessionId : sessionManager.getSessionId());
+  path ??= newTranscriptPath(sessionDirPath, loaded ? pi.sessionId : sessionManager.getSessionId());
 
   const transcript = new SealedTranscript(path, sessionId);
   let written = loaded && !migrated ? pi.fileEntries.length : 0;
@@ -287,7 +292,7 @@ export async function branchSealedSession(sourceDir: string, targetDir: string, 
   chain.reverse();
 
   await mkdir(targetDir, { recursive: true });
-  const target = transcriptPath(targetDir, randomUUID());
+  const target = newTranscriptPath(targetDir, randomUUID());
   await writeSealedLines(target, [header, ...chain]);
   return target;
 }

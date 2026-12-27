@@ -14,17 +14,21 @@
  * deleted. Next sweep retries. This trades PVC headroom for zero data loss.
  */
 
-import { cp, mkdir, readdir, rename, stat, statfs, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, rename, rmdir, stat, statfs, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { existsSync, renameSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { PATHS } from "./config.js";
-import { gcsRestoreSessionToDisk, gcsUploadSessionFromDisk, gcsDeleteSession, gcsDeleteDebugRuns, gcsDeleteDebugIndex, gcsSessionUpdatedAt, gcsUploadDebugObject, gcsUploadDebugRunWithRetries, gcsPutDebugIndex, gcsDirectConfigured, gcsListSessionObjects, putInPlace, type SessionDiskFile } from "./storage.js";
+import { gcsRestoreSessionToDisk, gcsUploadSessionFromDisk, gcsDeleteSession, gcsMarkSessionCleared, gcsSessionClearedAt, gcsDeleteDebugRuns, gcsDeleteDebugIndex, gcsSessionUpdatedAt, gcsUploadDebugObject, gcsUploadDebugRunWithRetries, gcsPutDebugIndex, gcsDirectConfigured, gcsListSessionObjects, putInPlace, type SessionDiskFile } from "./storage.js";
 import { indexObjectName, listRunDirs, packRun, packedRunObjectName, readRun, runFileNameFor, toV1Snapshot, type RunHeader } from "./debug/index.js";
 import { metric } from "./metrics.js";
 
+import { childDir } from "./safe-id.js";
+import { sweepWorkspaces } from "./workspace.js";
+import { sweepSessionSkills } from "./session-skills.js";
 import { createLogger } from "./logger.js";
-import { branchSealedSession, currentTranscript, hasSealedSession, readSealedLines, SEALED_SESSION_EXT } from "./sealed-session.js";
+import { createdSince, fromBeforeClear, keptAfterClear } from "./session-cleared.js";
+import { branchSealedSession, currentTranscript, hasSealedSession, newTranscriptPath, readSealedLines, SEALED_SESSION_EXT } from "./sealed-session.js";
 import { findSealedSessionFiles, resealSessionDir } from "./sealed-transfer.js";
 const log = createLogger("session-store");
 
@@ -57,7 +61,7 @@ function sessionsRoot(): string {
 
 /** Get the session directory for a conversationId */
 export function sessionDir(conversationId: string): string {
-  return path.join(sessionsRoot(), conversationId);
+  return childDir(sessionsRoot(), conversationId);
 }
 
 /** Debug artifacts are stored under the session dir so they archive/restore with the session. */
@@ -102,7 +106,7 @@ const DEBUG_UPLOADED_MARKER = ".uploaded";
 
 /** `<storeKey>.stale-<ts>` and friends are parked copies of a real session dir. */
 function storeKeyForSessionDirName(name: string): string {
-  const m = /\.(?:stale|restore|pvc|tmp)-\d+$/.exec(name);
+  const m = /\.(?:stale|restore|resealing|pvc|tmp)-[0-9a-f]+$/.exec(name);
   return m ? name.slice(0, m.index) : name;
 }
 
@@ -192,23 +196,29 @@ export async function salvageDebugRuns(sessionDirPath: string): Promise<number> 
  *  Deleting only local disk left the GCS snapshot behind, so the next message
  *  resumed the archived session from storage — making `/clear` unable to rescue
  *  a poisoned thread (prod 2026-08-24: an unsupported image block kept 400-ing
- *  every provider through `/clear` because the archive was re-restored). */
+ *  every provider through `/clear` because the archive was re-restored).
+ *  What was there before then isn't used again from any copy (session-cleared.ts).
+ *  Throws when the session could not be marked, and is then as it was, or when something of the
+ *  archive is left, which isn't used again. */
 export async function deleteSession(conversationId: string): Promise<void> {
+  const clearedAt = new Date(); // a run that starts while this goes on is from after it
+  // Marked first: without the mark nothing is touched, and with it no pod uses its copy or what is
+  // left of the archive, whatever fails below.
+  if (!(await gcsMarkSessionCleared(conversationId, clearedAt))) throw new Error(`session ${conversationId} could not be marked as cleared`);
+  // Before the archive, so that a run starting while that goes makes its own folder and keeps it.
+  // Moved aside, because a file written into it meanwhile would make the delete fail.
   const dir = sessionDir(conversationId);
-  try {
-    await rm(dir, { recursive: true, force: true });
-    log.info(`[session-store] Deleted session ${conversationId}`);
-  } catch {
-    // ignore
+  const transcript = await currentTranscript(dir).catch(() => null);
+  if (transcript && createdSince(transcript, clearedAt.getTime())) {
+    await dropClearedFiles(dir, clearedAt.getTime()); // a run began a new session here while the mark was written
+  } else {
+    const doomed = `${dir}.stale-${Date.now()}`;
+    await rename(dir, doomed).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "ENOENT") throw err;
+    });
+    await rm(doomed, { recursive: true, force: true }).catch(() => {}); // the sweep deletes what is left
   }
-  // Purge the archive too so a resume-from-GCS can't bring the session back.
-  // Best-effort: on GKE with ADC this deletes directly; if direct storage is
-  // unavailable the local delete still stands and the archive expires by TTL.
-  try {
-    await gcsDeleteSession(conversationId);
-  } catch (err) {
-    log.warn(`[session-store] GCS archive delete failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
-  }
+  const done = (await gcsDeleteSession(conversationId, clearedAt)) !== "failed";
   // Debug runs live under their OWN GCS prefix, not inside the session archive,
   // so clearing a session used to leave its traces behind indefinitely.
   try {
@@ -229,6 +239,8 @@ export async function deleteSession(conversationId: string): Promise<void> {
   } catch (err) {
     log.warn(`[session-store] GCS debug index delete failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
   }
+  if (!done) throw new Error(`session ${conversationId} is not fully deleted from storage`);
+  log.info(`[session-store] Deleted session ${conversationId}`);
 }
 
 /**
@@ -328,16 +340,25 @@ function isActiveSessionOrBareSpillDir(name: string): boolean {
  */
 interface ArchiveSessionOptions {
   createOnly?: boolean;
-  /** Leave out files the archive holds a newer copy of: another pod has run the session since. */
+  /** Leave out files the archive holds a newer copy of (another pod has run the session since) and
+   *  those from before the session was cleared. */
   onlyNewer?: boolean;
 }
 
-/** `files` without those the archive has a newer copy of, or null when it can't be listed. */
+/**
+ * `files` without those the archive has a newer copy of and those from before a clear. Null when storage can't say.
+ * A transcript only grows: while a run here holds the session, a longer one is newer whatever the dates say
+ * (it can be written to while a checkpoint of it uploads).
+ */
 async function newerThanArchive(conversationId: string, files: SessionDiskFile[]): Promise<SessionDiskFile[] | null> {
-  const archived = await gcsListSessionObjects(conversationId);
-  if (!archived) return null;
-  const savedAt = new Map(archived.map((o) => [o.path, o.updatedMs]));
-  return files.filter((f) => (savedAt.get(f.path) ?? 0) <= f.mtimeMs + FRESHNESS_SKEW_MS);
+  const [archived, clearedAt] = await Promise.all([gcsListSessionObjects(conversationId), gcsSessionClearedAt(conversationId)]);
+  if (!archived || clearedAt === null) return null;
+  const saved = new Map(archived.map((o) => [o.path, o]));
+  const held = isActiveSessionOrBareSpillDir(conversationId);
+  return keptAfterClear(files.map((f) => ({ ...f, updatedMs: f.mtimeMs })), clearedAt).filter((f) => {
+    const copy = saved.get(f.path);
+    return !copy || copy.updatedMs <= f.mtimeMs + FRESHNESS_SKEW_MS || (held && f.path.endsWith(SEALED_SESSION_EXT) && f.sizeBytes > copy.sizeBytes);
+  });
 }
 
 async function archiveSessionDirToGcs(
@@ -359,7 +380,7 @@ async function archiveSessionDirToGcs(
   if (options.onlyNewer) {
     const newer = await newerThanArchive(conversationId, diskFiles);
     if (!newer) {
-      metric.count("session_archive", { result: "fail", path: "gcs", reason: "list_error" });
+      metric.count("session_archive", { result: "fail", path: "gcs", reason: "archive_check_failed" });
       return false;
     }
     diskFiles = newer;
@@ -404,7 +425,8 @@ async function archiveBareSpillDirWithRetries(
   let lastAttempt = 0;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     lastAttempt = attempt;
-    const ok = await archiveSessionDirToGcs(bareConversationId, options);
+    // A run doesn't look at this folder's freshness, so it may be older than the archive or a clear.
+    const ok = await archiveSessionDirToGcs(bareConversationId, { ...options, onlyNewer: true });
     if (ok) return true;
     if (attempt < attempts) {
       await sleep(ARCHIVE_RETRY_BACKOFF_MS * attempt);
@@ -468,7 +490,7 @@ async function restoreBareSpillFromPvcFallback(storeKey: string): Promise<void> 
     await rename(tmp, local);
     metric.count("session_spill_pvc_fallback_hit", { conversationId: bareConversationId, storeKey });
     log.error(`session_spill_pvc_fallback_hit conversationId=${bareConversationId} storeKey=${storeKey} source=${source}`);
-    const healed = await archiveSessionToGcsWithRetries(bareConversationId, ARCHIVE_RETRY_ATTEMPTS, { createOnly: true });
+    const healed = await archiveSessionToGcsWithRetries(bareConversationId, ARCHIVE_RETRY_ATTEMPTS, { createOnly: true, onlyNewer: true });
     if (!healed) {
       log.error(`session_spill_pvc_fallback_self_heal_failed conversationId=${bareConversationId} storeKey=${storeKey}`);
     }
@@ -482,17 +504,29 @@ async function restoreFromPvcFallback(conversationId: string, keepExisting: bool
   if (!SESSIONS_PVC_FALLBACK) return false;
   const source = path.join(SESSIONS_PVC_FALLBACK_DIR, conversationId);
   if (!existsSync(source)) return false;
+  let unknown = false;
+  const wasCleared = async (): Promise<boolean> => {
+    const clearedAt = await gcsSessionClearedAt(conversationId);
+    unknown = clearedAt === null;
+    if (clearedAt === null) throw new Error(`can't tell whether ${conversationId} was cleared`);
+    return clearedAt > 0;
+  };
+  if (await wasCleared()) return false; // the mount's copy is from before
   const local = sessionDir(conversationId);
   const tmp = `${local}.pvc-${Date.now()}`;
   try {
     await rm(tmp, { recursive: true, force: true }).catch(() => {});
     await cp(source, tmp, { recursive: true, force: false, errorOnExist: false });
+    if (await wasCleared()) {
+      await rm(tmp, { recursive: true, force: true });
+      return false;
+    }
     if (!keepExisting) await salvageDebugRuns(local);
     await putInPlace(tmp, local, keepExisting);
     metric.count("session_pvc_fallback_hit", { conversationId });
     log.error(`session_pvc_fallback_hit conversationId=${conversationId} source=${source}`);
     await restoreBareSpillFromPvcFallback(conversationId);
-    const healed = await archiveSessionToGcsWithRetries(conversationId, ARCHIVE_RETRY_ATTEMPTS, { createOnly: true });
+    const healed = await archiveSessionToGcsWithRetries(conversationId, ARCHIVE_RETRY_ATTEMPTS, { createOnly: true, onlyNewer: true });
     if (!healed) {
       log.error(`session_pvc_fallback_self_heal_failed conversationId=${conversationId}`);
     }
@@ -500,6 +534,7 @@ async function restoreFromPvcFallback(conversationId: string, keepExisting: bool
   } catch (err) {
     await rm(tmp, { recursive: true, force: true }).catch(() => {});
     log.error(`[session-store] PVC fallback restore failed for ${conversationId}: ${err instanceof Error ? err.message : String(err)}`);
+    if (unknown) throw err; // not "missing": the run would start an empty session
     return false;
   }
 }
@@ -594,7 +629,7 @@ export async function restoreSessionFromArchive(conversationId: string): Promise
 //
 // Decisions (logged + metric'd, grep `[session-store] freshness` to verify
 // during chaos testing):
-//   fresh-start      — no local copy, no GCS archive → new conversation
+//   fresh-start      — no local copy, no GCS archive, or both from before a clear → new conversation
 //   restored-missing — no local copy, GCS archive restored (pod restart /
 //                      other-pod history / post-TTL resume)
 //   local-fresh      — local copy at least as new as GCS → use local
@@ -669,10 +704,27 @@ export class SessionRestoreFailedError extends Error {
  * forking a stale JSONL.
  */
 export async function ensureFreshSession(conversationId: string): Promise<SessionFreshness> {
-  const localAt = hasSession(conversationId) ? await localSessionUpdatedAt(conversationId) : 0;
+  let localAt = hasSession(conversationId) ? await localSessionUpdatedAt(conversationId) : 0;
 
   let decision: SessionFreshness;
   let gcsAt: number | null = null;
+  let clearedAt: number | null = null;
+  if (localAt) {
+    const cleared = gcsSessionClearedAt(conversationId);
+    [gcsAt, clearedAt] = await Promise.all([gcsSessionUpdatedAt(conversationId, cleared), cleared]);
+    // Cleared on another pod since: there is no local copy.
+    if (await copyCleared(sessionDir(conversationId), clearedAt)) {
+      const doomed = `${sessionDir(conversationId)}.stale-${Date.now()}`;
+      await rename(sessionDir(conversationId), doomed).catch((err: NodeJS.ErrnoException) => {
+        if (err.code !== "ENOENT") throw err; // a /clear here has just moved it
+      });
+      await rm(doomed, { recursive: true, force: true }).catch(() => {}); // the sweep deletes what is left
+      localAt = 0;
+    } else if (clearedAt) {
+      await dropClearedFiles(sessionDir(conversationId), clearedAt);
+      localAt = await localSessionUpdatedAt(conversationId); // as old as what is left, whoever took the others out
+    }
+  }
   if (localAt === null) {
     // The dir is there but unreadable. Every branch below either deletes or
     // moves it aside on the strength of that mtime, so with no mtime the only
@@ -697,8 +749,7 @@ export async function ensureFreshSession(conversationId: string): Promise<Sessio
       throw new SessionRestoreFailedError(conversationId);
     }
   } else {
-    gcsAt = await gcsSessionUpdatedAt(conversationId);
-    if (gcsAt === null) {
+    if (gcsAt === null || (gcsAt === 0 && clearedAt === null)) {
       decision = "local-unverified";
     } else if (gcsAt <= localAt + FRESHNESS_SKEW_MS) {
       decision = "local-fresh";
@@ -735,6 +786,10 @@ export async function ensureFreshSession(conversationId: string): Promise<Sessio
         // The backup is this pod's own local copy; its debug runs are nowhere
         // else if their finish-time upload failed.
         await salvageDebugRuns(backup);
+        await rm(backup, { recursive: true, force: true }).catch(() => {});
+      } else if (restore === "missing" && (await copyCleared(backup, await gcsSessionClearedAt(conversationId)))) {
+        // Cleared while this was downloading.
+        decision = "fresh-start";
         await rm(backup, { recursive: true, force: true }).catch(() => {});
       } else {
         decision = "restore-failed";
@@ -827,13 +882,13 @@ export function scheduleSessionCheckpoint(conversationId: string): void {
 }
 
 /** Synchronously flush one session to GCS now (cancels any pending debounce). */
-export async function flushSessionNow(conversationId: string): Promise<boolean> {
+export async function flushSessionNow(conversationId: string, options: ArchiveSessionOptions = {}): Promise<boolean> {
   const st = checkpointState.get(conversationId);
   if (st?.timer) {
     clearTimeout(st.timer);
     st.timer = null;
   }
-  return archiveSessionToGcsWithRetries(conversationId).catch((err) => {
+  return archiveSessionToGcsWithRetries(conversationId, ARCHIVE_RETRY_ATTEMPTS, options).catch((err) => {
     metric.count("session_archive_failed", { conversationId, attempts: ARCHIVE_RETRY_ATTEMPTS, reason: "exception" });
     log.error(`session_archive_failed conversationId=${conversationId} attempts=${ARCHIVE_RETRY_ATTEMPTS} error=${err instanceof Error ? err.message : String(err)}`);
     return false;
@@ -849,7 +904,8 @@ export async function flushAllActiveSessions(budgetMs: number): Promise<void> {
   if (ids.length === 0) return;
   log.info(`[session-store] SIGTERM flush: ${ids.length} active session(s) → GCS`);
   const result = await Promise.race([
-    Promise.allSettled(ids.map((id) => flushSessionNow(id))),
+    // A run that has only just started may not have looked for a newer archive yet.
+    Promise.allSettled(ids.map((id) => flushSessionNow(id, { onlyNewer: true }))),
     new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), budgetMs)),
   ]);
   if (result === "timeout") {
@@ -871,7 +927,7 @@ export async function flushAllActiveSessions(budgetMs: number): Promise<void> {
  *                        session ends just before the user wrote → edit-user
  *                        runs a new user message as a sibling user branch.
  *
- * Returns true on success. Lazy-restores the source from GCS if archived.
+ * Lazy-restores the source from GCS if archived.
  */
 /** "lastUser"/"beforeLastUser" branch AT a user message (regenerate / edit).
  *  "full" copies the ENTIRE session — used to fork a finished run into a
@@ -879,14 +935,72 @@ export async function flushAllActiveSessions(budgetMs: number): Promise<void> {
  *  user is reading) must stay in context. */
 export type BranchSessionMode = "lastUser" | "beforeLastUser" | "full";
 
+/**
+ * Whether this pod's copy of a session, if there is one, is still good: false when it was cleared on
+ * another pod since. That copy is deleted, unless a run here holds it (its ensureFreshSession does);
+ * nor is it good while a run holds it and its current transcript is from before the clear.
+ */
+export async function dropClearedCopy(conversationId: string): Promise<boolean> {
+  const dir = sessionDir(conversationId);
+  if (!hasSession(conversationId)) return true;
+  const transcript = await currentTranscript(dir);
+  const clearedAt = await gcsSessionClearedAt(conversationId);
+  if (!(await copyCleared(dir, clearedAt))) {
+    if (isActiveSessionOrBareSpillDir(conversationId)) {
+      const now = await currentTranscript(dir); // a run here may have replaced it meanwhile
+      return !(clearedAt && now && fromBeforeClear(now, Date.now(), clearedAt));
+    }
+    await dropClearedFiles(dir, clearedAt);
+    return true;
+  }
+  // A run here may have replaced it while its files were being listed.
+  if ((await currentTranscript(dir)) !== transcript) return dropClearedCopy(conversationId);
+  // Checked and moved aside in one step, as in the sweep.
+  if (!isActiveSessionOrBareSpillDir(conversationId)) {
+    const doomed = `${dir}.stale-${Date.now()}`;
+    try {
+      renameSync(dir, doomed);
+    } catch {
+      return false; // another call has moved it
+    }
+    await rm(doomed, { recursive: true, force: true });
+  }
+  return false;
+}
+
+/** Whether all of the copy in `dir` is from before `clearedAt`; not when that is unknown (null) or the copy can't be read. */
+async function copyCleared(dir: string, clearedAt: number | null): Promise<boolean> {
+  if (!clearedAt) return false;
+  const files = (await listSessionFiles(dir).catch(() => [])).map((f) => ({ ...f, updatedMs: f.mtimeMs }));
+  return files.length > 0 && keptAfterClear(files, clearedAt).length === 0;
+}
+
+/** Delete the files of `dir` from before `clearedAt` that lie beside newer ones: no old transcript is taken for the current one, and no saved result stays. */
+async function dropClearedFiles(dir: string, clearedAt: number | null): Promise<void> {
+  if (!clearedAt) return;
+  for (const f of await listSessionFiles(dir).catch(() => [])) {
+    if (fromBeforeClear(f.path, f.mtimeMs, clearedAt)) await rm(f.absPath, { force: true });
+  }
+}
+
+/** Throws when that can't be said: storage doesn't answer, or a run here still holds a copy from before a clear. */
 export async function sessionExistsAnywhere(conversationId: string): Promise<boolean> {
   const root = path.resolve(sessionsRoot());
   const dir = path.resolve(root, conversationId);
   if (!dir.startsWith(root + path.sep) || path.dirname(dir) !== root) return false;
-  if (existsSync(dir)) return true;
-  await restoreSessionFromArchive(conversationId).catch(() => false);
+  const good = await dropClearedCopy(conversationId);
+  if (existsSync(dir)) {
+    if (!good) throw new Error(`session ${conversationId} was cleared and its next run is starting`);
+    return true;
+  }
+  if ((await restoreSessionFromArchiveDetailed(conversationId, { keepExisting: true })) === "failed") {
+    throw new Error(`can't tell whether session ${conversationId} exists`);
+  }
   return existsSync(dir);
 }
+
+/** "existed": a full clone found its target there and left it. False when nothing was made. */
+export type BranchOutcome = "created" | "existed" | false;
 
 export async function branchSession(
   sourceConversationId: string,
@@ -896,13 +1010,19 @@ export async function branchSession(
   encryptionTransferToken?: string,
   /** The user's device asking for this fork (full clones of a sealed session need it). */
   forkSignature?: string,
-): Promise<boolean> {
+  /** Copies what the new transcript refers to, given the name of its session folder. When it fails, nothing is made. */
+  copyRefs?: (sessionName: string) => Promise<void>,
+): Promise<BranchOutcome> {
   const sourceDir = sessionDir(sourceConversationId);
   const targetDir = sessionDir(targetConversationId);
   log.info(
     `[session-store] Branch requested ${sourceConversationId} → ${targetConversationId} mode=${mode} sourceExists=${existsSync(sourceDir)} targetExists=${existsSync(targetDir)}`,
   );
 
+  if (!(await dropClearedCopy(sourceConversationId)) && existsSync(sourceDir)) {
+    log.warn(`[session-store] Cannot branch: ${sourceConversationId} was cleared and its next run is starting`);
+    return false;
+  }
   // Lazy-restore source if archived to GCS.
   if (!existsSync(sourceDir)) {
     log.info(`[session-store] Branch source missing locally; attempting archive restore for ${sourceConversationId}`);
@@ -918,36 +1038,36 @@ export async function branchSession(
   if (mode === "full") {
     if (existsSync(targetDir)) {
       log.info(`[session-store] Full clone skipped — target already exists ${targetConversationId}`);
-      return true;
+      return "existed";
     }
-    // A sealed session opens only for its own owner: copy it aside, re-seal every sealed
-    // file for the target, and only then put it in place. Without claw-auth's transfer
-    // token and the user's device signature it is not copied at all (the target would hold
-    // data it can't open).
-    const sealedFiles = await findSealedSessionFiles(sourceDir);
-    if (sealedFiles.length > 0) {
-      if (!encryptionTransferToken || !forkSignature) {
-        log.warn(`[session-store] Full clone refused ${sourceConversationId} → ${targetConversationId}: sealed session without a transfer token and the user's signature`);
-        return false;
-      }
-      const staging = `${targetDir}.resealing-${randomUUID().slice(0, 8)}`;
-      try {
-        await cp(sourceDir, staging, { recursive: true });
-        const moved = await resealSessionDir(staging, encryptionTransferToken, forkSignature);
-        await rename(staging, targetDir);
-        log.info(`[session-store] Full clone ${sourceConversationId} → ${targetConversationId} (${moved} sealed files re-sealed)`);
-        return true;
-      } catch (err) {
-        await rm(staging, { recursive: true, force: true }).catch(() => {});
-        log.warn(`[session-store] Sealed full clone failed ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.message : String(err)}`);
-        return false;
-      }
+    // A sealed session opens only for its own owner: every sealed file is re-sealed for the target.
+    // Without claw-auth's transfer token and the user's device signature it is not copied at all
+    // (the target would hold data it can't open).
+    const sealed = (await findSealedSessionFiles(sourceDir)).length > 0;
+    if (sealed && (!encryptionTransferToken || !forkSignature)) {
+      log.warn(`[session-store] Full clone refused ${sourceConversationId} → ${targetConversationId}: sealed session without a transfer token and the user's signature`);
+      return false;
     }
+    // Made aside, and put in place only once it is whole.
+    const staging = `${targetDir}.resealing-${randomUUID().slice(0, 8)}`;
     try {
-      await cp(sourceDir, targetDir, { recursive: true });
-      log.info(`[session-store] Full clone ${sourceConversationId} → ${targetConversationId}`);
-      return true;
+      // A run that holds the source may not have taken its cleared transcripts out yet.
+      const clearedAt = await gcsSessionClearedAt(sourceConversationId);
+      if (clearedAt === null) throw new Error("can't tell whether the source was cleared");
+      // Asked of the source's files: a copy's change time is new.
+      const cleared = (await listSessionFiles(sourceDir)).filter((f) => fromBeforeClear(f.path, f.mtimeMs, clearedAt));
+      await cp(sourceDir, staging, { recursive: true });
+      for (const f of cleared) await rm(path.join(staging, f.path), { force: true });
+      // Named as new: the target may have been cleared after the source's transcript was created.
+      const transcript = await currentTranscript(sourceDir);
+      if (transcript) await rename(path.join(staging, path.basename(transcript)), newTranscriptPath(staging, randomUUID()));
+      const moved = sealed ? await resealSessionDir(staging, encryptionTransferToken!, forkSignature!) : 0;
+      await copyRefs?.(path.basename(staging));
+      await rename(staging, targetDir);
+      log.info(`[session-store] Full clone ${sourceConversationId} → ${targetConversationId} (${moved} sealed files re-sealed)`);
+      return "created";
     } catch (err) {
+      await rm(staging, { recursive: true, force: true }).catch(() => {});
       log.warn(`[session-store] Full clone failed ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.message : String(err)}`);
       return false;
     }
@@ -955,15 +1075,19 @@ export async function branchSession(
 
   // A sealed transcript branches without being opened (sealed-session.ts).
   if (await hasSealedSession(sourceDir)) {
+    let branched: string | null = null;
     try {
-      const branched = await branchSealedSession(sourceDir, targetDir, mode);
+      branched = await branchSealedSession(sourceDir, targetDir, mode);
       if (!branched) {
         log.warn(`[session-store] Cannot branch sealed session: no user message found ${sourceConversationId} mode=${mode}`);
         return false;
       }
+      await copyRefs?.(targetConversationId);
       log.info(`[session-store] Branched sealed session ${sourceConversationId} → ${targetConversationId} at ${branched}`);
-      return true;
+      return "created";
     } catch (err) {
+      if (branched) await rm(branched, { force: true });
+      await rmdir(targetDir).catch(() => {}); // only when nothing else is in it
       log.error(`[session-store] Sealed branch failed ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.message : String(err)}`);
       return false;
     }
@@ -1037,7 +1161,8 @@ type DisposeOutcome = "skipped-active" | "removed-stale" | "archived" | "archive
  * archive over a newer copy (another pod's: this one ran the session earlier).
  */
 async function disposeSessionDir(name: string): Promise<DisposeOutcome> {
-  if (isActiveSessionOrBareSpillDir(name)) return "skipped-active";
+  // A run's too: the copy its restore goes back to (`<session>.stale-<time>`), or is still downloading.
+  if (isActiveSessionOrBareSpillDir(storeKeyForSessionDirName(name))) return "skipped-active";
   const dir = path.join(sessionsRoot(), name);
   if (name.includes(".stale-")) {
     // Rollback debris is deleted, never archived, so its debug runs get no
@@ -1127,11 +1252,12 @@ async function evictForDiskPressure(): Promise<void> {
 
 /** Start periodic cleanup */
 export function startSessionCleanup(): void {
-  // Run once on startup
-  cleanupSessions().catch(() => {});
-
-  // Then periodically
-  setInterval(() => {
+  const sweep = () => {
     cleanupSessions().catch(() => {});
-  }, CLEANUP_INTERVAL_MS).unref();
+    sweepWorkspaces(SESSION_TTL_MS).catch(() => {});
+    sweepSessionSkills().catch(() => {});
+  };
+  // Run once on startup, then periodically
+  sweep();
+  setInterval(sweep, CLEANUP_INTERVAL_MS).unref();
 }

@@ -492,9 +492,8 @@ Step 1's last-write-wins choice.
   resume an empty session — silently, while still logging "Resuming". Multi-turn
   app updates depend on this; Step 2's read-back doubly so. A
   `session_resume_empty` metric + error log now fires if it ever regresses.
-- **`deleteWorkspace()` has zero callers.** Now that workspaces are
-  conversation-scoped they are long-lived and unbounded — a reaper is owed
-  before this ships anywhere real.
+- **A conversation's workspace goes when it is idle** (`sweepWorkspaces`, after
+  the session TTL); a one-off run's goes with the run.
 - Agent `orderBy` must be an **array**; the AST gateway 400s on the object form
   models naturally write. Normalized client-side in `artifactAstClient.ts`.
 

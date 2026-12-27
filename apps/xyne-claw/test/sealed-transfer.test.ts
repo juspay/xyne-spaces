@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const dataDir = await mkdtemp(join(tmpdir(), "sealed-transfer-"));
 const runtimeKey = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 process.env["XYNE_CLAW_DATA_DIR"] = dataDir;
+process.env["GCS_BUCKET_NAME"] = ""; // no object storage
 process.env["CLAW_RUNTIME_PRIVATE_KEY"] = runtimeKey.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
 process.env["CLAW_ENCRYPTION_URL"] = "http://xyne-claw-encryption:3010";
 process.env["CLAW_DATA_PLANE_URL"] = "http://xyne-claw-data-plane:3011";
@@ -110,7 +111,8 @@ async function asTarget<T>(fn: (sid: string) => Promise<T>): Promise<T> {
 
 describe("full clone of a sealed session into another conversation", () => {
   it("re-seals the transcript through the data plane, with the user's signature, so the target opens it", async () => {
-    expect(await branchSession(srcKey, dstKey, "full", transferToken(SOURCE, TARGET), SIGNED)).toBe(true);
+    expect(await branchSession(srcKey, dstKey, "full", transferToken(SOURCE, TARGET), SIGNED)).toBe("created");
+    expect(await branchSession(srcKey, dstKey, "full", transferToken(SOURCE, TARGET), SIGNED)).toBe("existed");
     expect(resealCalls.length).toBeGreaterThan(0);
     for (const c of resealCalls) expect(c).toEqual({ url: "http://xyne-claw-data-plane:3011/v1/sessions/fork", deviceSignature: SIGNED });
     const texts = await asTarget(async (sid) => {
@@ -119,6 +121,30 @@ describe("full clone of a sealed session into another conversation", () => {
     });
     expect(texts).toEqual(["Alert: payments 5xx spike, card 4111"]);
     expect((await readdir(join(dataDir, "sessions"))).filter((d) => d.includes("resealing"))).toEqual([]);
+  });
+
+  it("makes nothing when its references can't be copied, and leaves an earlier branch", async () => {
+    const refuse = async () => {
+      throw new Error("socket hang up");
+    };
+    expect(await branchSession(srcKey, dstKey, "full", transferToken(SOURCE, TARGET), SIGNED, refuse)).toBe(false);
+    expect(await branchSession(srcKey, dstKey, "lastUser", undefined, undefined, refuse)).toBe(false);
+    expect((await readdir(join(dataDir, "sessions"))).filter((d) => d.startsWith(dstKey))).toEqual([]);
+    expect(await branchSession(srcKey, dstKey, "lastUser")).toBe("created");
+    const before = await readdir(sessionDir(dstKey));
+    expect(await branchSession(srcKey, dstKey, "lastUser", undefined, undefined, refuse)).toBe(false);
+    expect(await readdir(sessionDir(dstKey))).toEqual(before);
+  });
+
+  it("names the target's transcript as new", async () => {
+    await new Promise((r) => setTimeout(r, 5));
+    const started = new Date().toISOString().replace(/[:.]/g, "-");
+    expect(await branchSession(srcKey, dstKey, "full", transferToken(SOURCE, TARGET), SIGNED)).toBe("created");
+    const [source, target] = [await readdir(sessionDir(srcKey)), await readdir(sessionDir(dstKey))];
+    expect(target).toHaveLength(source.length);
+    const createdAt = (name: string) => name.split("_")[0]!;
+    expect(createdAt(target[0]!) >= started).toBe(true);
+    expect(createdAt(source[0]!) < started).toBe(true);
   });
 
   it("does not copy a sealed session without a transfer token, or without the user's signature", async () => {

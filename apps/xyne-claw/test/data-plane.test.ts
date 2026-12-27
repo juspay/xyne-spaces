@@ -3,7 +3,7 @@
  * loopback), then pi-ai's own clients calling the run's shim, as resolveModel sets them up.
  */
 import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -18,8 +18,10 @@ vi.mock("../src/service-assertion.js", async (original) => ({
   signerFor: () => () => ({}),
   signSandboxCall: () => ({}),
 }));
+// No claw-auth here grants the lock of a conversation.
+vi.hoisted(() => void (process.env["SESSION_LOCK_REQUIRED"] = "false"));
 // Every export stubbed: nothing here reaches a bucket.
-vi.mock("../src/storage.js", async (original) => Object.fromEntries(Object.keys(await original<object>()).map((name) => [name, async () => undefined])));
+vi.mock("../src/storage.js", async (original) => Object.fromEntries(Object.keys(await original<object>()).map((name) => [name, vi.fn(async () => undefined)])));
 vi.mock("../src/run-credentials.js", async (original) => ({
   ...(await original<object>()),
   clawAuthHeaders: (_m: string, _u: string, token?: string) => ({ "x-session-token": token ?? "" }),
@@ -770,6 +772,50 @@ describe("a run whose pod drains", () => {
     
     const result = seen.filter((s) => s.path.endsWith("/webhook/result")).map((s) => JSON.parse(s.body));
     expect(result).toEqual([expect.objectContaining({ status: "failed", error: expect.stringMatching(/^run_interrupted: /) })]);
+  }, 30_000);
+
+  it("without a conversation gives up its folder, and its marker says whose it is", async () => {
+    const { executeRunFromPayload } = await import("../src/run-execution.js");
+    const { workspacePath } = await import("../src/workspace.js");
+    const { gcsUploadResultMarker } = await import("../src/storage.js");
+    const sessionId = `sess-${crypto.randomUUID()}`;
+    let during = false;
+    llmReply = () => {
+      during = existsSync(workspacePath(sessionId));
+      return answer("done");
+    };
+    await executeRunFromPayload({ sessionId, sessionToken: "tok", userId: "u", task: "do it", callbackUrl: `${process.env["XYNE_CLAW_AUTH_URL"]}/claw/api/v1/webhook/result` } as never);
+    expect([during, existsSync(workspacePath(sessionId))]).toEqual([true, false]);
+    const [key, data] = vi.mocked(gcsUploadResultMarker).mock.lastCall!;
+    expect(key).toBe(sessionId);
+    expect(JSON.parse(data.toString())).toMatchObject({ userId: "u", conversationId: null, agentSlug: null, status: "completed" });
+  }, 30_000);
+
+  it("keeps a recording in a folder of its own while it runs, and the conversation's workspace after it", async () => {
+    const { executeRunFromPayload } = await import("../src/run-execution.js");
+    const { workspacePath } = await import("../src/workspace.js");
+    const storage = await import("../src/storage.js");
+    vi.mocked(storage.gcsRestoreSessionToDisk).mockResolvedValueOnce("missing");
+    vi.mocked(storage.gcsUploadSessionFromDisk).mockResolvedValue(true);
+    const [sessionId, conversationId] = [`sess-${crypto.randomUUID()}`, `conv-${crypto.randomUUID()}`];
+    const recording = join(workspacePath(conversationId), ".context", "recordings", sessionId);
+    ticketReply = () => json(200, { success: true, data: { runId: "run_1", claimTicket: "t1", platformCredentialRef: "r_platform", classifierCredentialRef: "r_classifier", task: { ref: "r_000000000000000000000task", facts: { chars: 12, tokens: 3, empty: false }, command: "/record-skill" } } });
+    let during: string[] = [];
+    llmReply = () => {
+      during = existsSync(recording) ? readdirSync(recording) : [];
+      return answer("done");
+    };
+    try {
+      await executeRunFromPayload({
+        sessionId, conversationId, sessionToken: "tok", userId: "u", task: "do it", callbackUrl: `${process.env["XYNE_CLAW_AUTH_URL"]}/claw/api/v1/webhook/result`,
+        attachments: [{ fileName: "screen.mp4", mimeType: "video/mp4", data: Buffer.from("video").toString("base64") }],
+      } as never);
+    } finally {
+      ticketReply = undefined;
+      vi.mocked(storage.gcsUploadSessionFromDisk).mockReset();
+    }
+    expect(during).toEqual(["screen.mp4"]);
+    expect([existsSync(recording), existsSync(workspacePath(conversationId))]).toEqual([false, true]);
   }, 30_000);
 
   it.each([["answers", false], ["is cut by the end of the drain", true]])("isn't handed over while a card waits for its end; it %s and delivers it", async (_how, cut) => {

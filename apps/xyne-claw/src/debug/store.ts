@@ -32,6 +32,7 @@ import { gunzipSync, gzip } from "node:zlib";
 import { PATHS } from "../config.js";
 import { createLogger } from "../logger.js";
 import { metric } from "../metrics.js";
+import { childDir } from "../safe-id.js";
 import { BlobIndex, type BlobLine } from "./blobs.js";
 import { compareRunIdsNewestFirst } from "./keys.js";
 import type { CaptureLevel, DebugEventV2, RunHeader } from "./types.js";
@@ -59,7 +60,7 @@ export function debugDirFor(storeKey: string, dataDir?: string): string {
   // Absolute on purpose: PATHS.dataDir defaults to a relative "./data", and
   // every downstream consumer (archiver, GCS uploader, route handlers) resolves
   // paths from a different cwd than the one the run was written from.
-  return path.resolve(dataDir ?? PATHS.dataDir, "sessions", storeKey, "debug");
+  return path.join(childDir(path.resolve(dataDir ?? PATHS.dataDir, "sessions"), storeKey), "debug");
 }
 
 export interface RunStoreOpts {
