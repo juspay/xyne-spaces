@@ -12,6 +12,7 @@ import {
   sealConnectorFields,
   sealText,
   sealTypedKey,
+  type AskTask,
   type IntakeBox,
   shareSignature,
   textActivateSignature,
@@ -36,6 +37,7 @@ import {
   type ToolCall,
   withSealedTexts,
 } from '../../../../../packages/xyne-claw-shared/browser/device';
+import { askClaw } from '../../../../../packages/xyne-claw-shared/browser/transit';
 import type { JobOnCard } from '../../../../../packages/xyne-claw-shared/src/flow/job-approval';
 import { apiInstance } from '../clients/apiClient';
 import { queryClient } from '../clients/queryClient';
@@ -266,6 +268,9 @@ async function saidPlainly(work: () => Promise<void>): Promise<void> {
   }
 }
 
+const NOT_APPROVED_TEXT =
+  "This browser isn't approved for Claw yet. Try again to approve it with your passkey.";
+
 const notApproved = (err: unknown): boolean =>
   err instanceof HttpError && err.reason === 'device-not-approved';
 
@@ -363,14 +368,41 @@ export async function clawConnectorBox(
   return signedBox(intake, await sealConnectorFields(intake, fields), user);
 }
 
+/** This browser approved now, asking whether it still is (it can be revoked elsewhere). */
+async function ensureApproved(user: ClawPasskeyUser): Promise<void> {
+  const failed = await approveClawDevice(user);
+  if (failed) throw new ClawDeviceSigningError(failed);
+}
+
+/**
+ * One small model task (askClaw), from a click: approves this browser first when it has to. With
+ * `approve` false it only signs.
+ */
+export function askClawModel(
+  task: AskTask,
+  input: Record<string, unknown>,
+  approve = true,
+): Promise<unknown> {
+  return askClaw({
+    task,
+    input,
+    api: (path, body) =>
+      clawApiRequest<unknown>(path, body && { method: 'POST', body: JSON.stringify(body) }),
+    signed: async sign => {
+      if (approve) await ensureApproved(signedInPasskeyUser());
+      return sign().catch((err: unknown) => {
+        throw notApproved(err) ? new Error(NOT_APPROVED_TEXT) : err;
+      });
+    },
+  });
+}
+
 async function signedBox(
   intake: CredentialIntake,
   box: IntakeBox,
   user: ClawPasskeyUser,
 ): Promise<IntakeBox & { deviceSignature: string }> {
-  // Asks whether this browser is still approved (it can be revoked elsewhere) before signing.
-  const failed = await approveClawDevice(user);
-  if (failed) throw new ClawDeviceSigningError(failed);
+  await ensureApproved(user);
   const { path, kind, agent } = intake;
   const deviceSignature = await credentialSignature({ path, kind, agent, box: box.sealed });
   return { ...box, deviceSignature };

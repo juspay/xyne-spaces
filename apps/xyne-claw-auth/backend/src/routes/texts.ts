@@ -203,8 +203,13 @@ async function resolveIntake(body: IntakeBody, orgId: string, userId: string, al
 const INTAKE_KEY_TTL_MS = 10 * 60_000;
 let intakeKey: { at: number; key: Promise<{ keyId: string; publicKey: string }> } | undefined;
 
+/** Ask for the intake key again next time: the data plane said it changed. */
+export function forgetIntakeKey(): void {
+  intakeKey = undefined;
+}
+
 /** The data plane's intake key, kept a few minutes. */
-function cachedIntakeKey(): Promise<{ keyId: string; publicKey: string }> {
+export function cachedIntakeKey(): Promise<{ keyId: string; publicKey: string }> {
   if (!intakeKey || Date.now() - intakeKey.at > INTAKE_KEY_TTL_MS) {
     const key = credentialIntakeKey();
     key.catch(() => (intakeKey = undefined));
@@ -214,7 +219,7 @@ function cachedIntakeKey(): Promise<{ keyId: string; publicKey: string }> {
 }
 
 /** The person acting: the verified cookie user (canonical claw id) in their org. A service with no user gets none. */
-function textActor(req: Request): TextActor {
+export function textActor(req: Request): TextActor {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId || !orgId) throw unauthorized();

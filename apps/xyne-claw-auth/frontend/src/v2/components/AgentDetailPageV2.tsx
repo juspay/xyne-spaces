@@ -9,7 +9,7 @@ import {
   listAgents, getAgentDetail, updateAgent, deleteAgent,
   listScheduledJobs, deleteScheduledJob, listScheduledJobRuns,
   getUserChainConfig, setUserChainConfig, submitAgentRequest,
-  getAvailableTools, listSkills,
+  getAvailableTools, listSkills, generatePrompt,
 } from "../../lib/api";
 import { toolColor } from "../utils";
 import type { Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "../../lib/types";
@@ -263,6 +263,7 @@ function AgentConfigEditor({ agent, userId, onSave }: { agent: Agent; userId: st
   const [saved, setSaved] = useState(false);
   const [aiIntent, setAiIntent] = useState("");
   const [generating, setGenerating] = useState(false);
+  const [generateError, setGenerateError] = useState<string | null>(null);
   const [promptInjections, setPi] = useState<Array<{ id: string; label: string; content: string; enabled: boolean }>>(
     (agent.config?.promptInjections as Array<{ id: string; label: string; content: string; enabled: boolean }>) ?? [],
   );
@@ -271,19 +272,14 @@ function AgentConfigEditor({ agent, userId, onSave }: { agent: Agent; userId: st
       .map((t) => ({ ...t, when: t.when as "before" | "after", prompt: t.prompt ?? "" })),
   );
 
-  const generatePrompt = async () => {
+  const runGenerate = async () => {
     if (!aiIntent.trim()) return;
     setGenerating(true);
+    setGenerateError(null);
     try {
-      const res = await fetch("/claw/api/v1/agents/generate-prompt", {
-        method: "POST", credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ intent: aiIntent, agentName: agent.name, existingPrompt: prompt }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { success: boolean; data?: { prompt: string } };
-        if (data.success && data.data?.prompt) setPrompt(data.data.prompt);
-      }
+      setPrompt(await generatePrompt({ intent: aiIntent, agentName: agent.name, existingPrompt: prompt }));
+    } catch (err) {
+      setGenerateError(err instanceof Error ? err.message : "Failed to update prompt");
     } finally { setGenerating(false); }
   };
 
@@ -325,11 +321,12 @@ function AgentConfigEditor({ agent, userId, onSave }: { agent: Agent; userId: st
             <h3 className="text-sm font-semibold text-zinc-800">System Prompt</h3>
             <p className="mt-0.5 text-xs text-zinc-400">The core instruction set that defines how this agent thinks, responds, and behaves. Everything the agent does is shaped by what you write here</p>
           </div>
-          <button onClick={generatePrompt} disabled={generating || !aiIntent.trim()} className="flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">
+          <button onClick={runGenerate} disabled={generating || !aiIntent.trim()} className="flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">
             {generating ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />} Update with AI
           </button>
         </div>
-        <input value={aiIntent} onChange={(e) => setAiIntent(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") generatePrompt(); }} placeholder="Describe what to change…" className={`${inputCls} mb-3`} />
+        <input value={aiIntent} onChange={(e) => setAiIntent(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") runGenerate(); }} placeholder="Describe what to change…" className={`${inputCls} mb-3`} />
+        {generateError && <p className="mb-3 text-xs text-red-600">{generateError}</p>}
         <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={12} placeholder="You are a…" className={`${inputCls} font-mono`} />
         <p className="mt-1 text-xs text-zinc-400">{prompt.length} characters</p>
       </div>

@@ -70,7 +70,7 @@ const fakeDb = new Proxy({} as Record<string, unknown>, { get: (_t, k: string) =
 vi.mock("../db.js", () => ({ prisma: fakeDb, asSealedImport: (fn: () => unknown) => fn() }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { textTarget, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers } = await import("./data-plane.js");
+const { textTarget, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers, askForBrowser } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -608,6 +608,21 @@ describe("listRunCredential", () => {
     expect(calls.filter((c) => c.path === "/v1/runs/credentials")).toHaveLength(swaps);
     expect(store.has("claw:data-plane-run-lock:sess-2")).toBe(false);
     await expect(listRunCredential("no-run", github)).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("small model tasks", () => {
+  const answering = (reply: unknown) =>
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: { headers: Record<string, string>; body: string }) => {
+      calls.push({ path: new URL(url).pathname, headers: init.headers, body: JSON.parse(init.body) as Record<string, unknown> });
+      return new Response(JSON.stringify(reply), { status: 200 });
+    }));
+
+  it("relays an ask as the browser sealed it, for the person and org named", async () => {
+    answering({ epk: "e", items: {} });
+    const ask = { task: "write-prompt" as const, input: { keyId: "ck_1", epk: "e", sealed: "s" }, key: { id: "bk_1", publicKey: "p" }, deviceSignature: "dev_1.p.s" };
+    await askForBrowser({ userId: "user-1", orgId: "org-a" }, ask);
+    expect(calls.map((c) => [c.path, c.body])).toEqual([["/v1/ask", { org: "org-a", user: "user-1", ...ask }]]);
   });
 });
 

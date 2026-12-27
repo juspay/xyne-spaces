@@ -5,7 +5,7 @@ import type { KbSelection } from './clawKnowledgeBaseTypes';
 
 // Agent mutations used by the create wizard. The read-only list lives in
 // clawAuthAgentsService; these are the write paths (create / configure) plus
-// the name-availability check and the AI prompt generator.
+// the name-availability check.
 
 /** Debounced availability check for a proposed name + slug. */
 export async function checkAgentName(
@@ -51,20 +51,4 @@ export async function updateAgent(slug: string, payload: UpdateAgentPayload): Pr
     { method: 'PUT', body: JSON.stringify(payload) },
   );
   return data.data;
-}
-
-/**
- * Generate a system prompt from a plain-text intent. The reference frontend
- * calls this with a raw fetch and swallows errors; we route it through
- * `clawRequest` so failures surface (the caller toasts them).
- */
-export async function generateAgentPrompt(payload: {
-  intent: string;
-  agentName?: string;
-}): Promise<string> {
-  const data = await clawRequest<{ success: boolean; data?: { prompt?: string } }>(
-    '/api/v1/agents/generate-prompt',
-    { method: 'POST', body: JSON.stringify(payload) },
-  );
-  return data.data?.prompt ?? '';
 }

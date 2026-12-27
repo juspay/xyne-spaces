@@ -766,6 +766,25 @@ export async function heldOwnerOfRun(run: { orgId: string; userId: string; agent
   return { orgId: run.orgId, userId: run.userId, agentId: agent?.id, conversationId: run.conversationId ?? undefined };
 }
 
+// ── Small model tasks (plane/asks.rs) ───────────────────────────────────
+
+/** The tasks a person can ask (the data plane holds their instructions). */
+export const ASK_TASKS = ["write-prompt", "output-format", "suggest-tools", "check"] as const;
+
+/** A task's input as the browser sealed it to the intake key (xyne-claw-shared/browser device.ts sealAsk): up to an 8 MB screenshot. */
+export const AskBox = z.object({ keyId: z.string().min(1).max(64), epk: z.string().min(1).max(256), sealed: z.string().min(1).max(16 * 1024 * 1024) }).strict();
+
+/** Over the data plane's own 45 s for the model. */
+const ASK_TIMEOUT_MS = 55_000;
+
+/** One task for a person's browser (POST /v1/ask): the input goes and the answer comes sealed. `context`: the tool catalog, for suggest-tools. */
+export async function askForBrowser(
+  actor: TextActor,
+  ask: { task: (typeof ASK_TASKS)[number]; input: z.infer<typeof AskBox>; context?: Record<string, unknown>; key: TransitKey; deviceSignature: string },
+): Promise<Record<string, unknown>> {
+  return call("/v1/ask", { org: actor.orgId, user: actor.userId, ...ask }, AnyObject, {}, ASK_TIMEOUT_MS);
+}
+
 // ── MCP connections ────────────────────────────────────────────────────────────
 //
 // claw-auth never opens a person's MCP connection (lib/mcp-credential-vault.ts). Whatever it

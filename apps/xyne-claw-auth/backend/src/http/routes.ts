@@ -28,6 +28,7 @@ import { toolsRouter } from "../routes/tools.js";
 import { researchAgentRouter } from "../routes/research-agent.js";
 import { skillsInternalRouter, skillsRouter } from "../routes/skills.js";
 import { textsRouter } from "../routes/texts.js";
+import { askRouter } from "../routes/ask.js";
 import { knowledgeBaseRouter } from "../routes/knowledge-base.js";
 import subagentsRouter from "../routes/subagents.js";
 import loopCommandsRouter from "../routes/loop-commands.js";
@@ -175,6 +176,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/tools`, requireAuth, toolsRouter);
   app.use(`${BASE}/skills`, requireAuth, skillsRouter);
   app.use(`${BASE}/texts`, requireAuth, textsRouter); // stored texts: intake, open, versions (routes/texts.ts)
+  app.use(`${BASE}/ask`, requireAuth, askRouter); // small model tasks, sealed between the browser and the data plane (routes/ask.ts)
   app.use(`${BASE}/knowledge-base`, requireAuth, knowledgeBaseRouter);
   app.use(`${BASE}/subagents`, requireAuth, subagentsRouter);
   app.use(`${BASE}/loop-commands`, requireAuth, loopCommandsRouter);

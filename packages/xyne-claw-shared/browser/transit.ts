@@ -17,7 +17,7 @@
  */
 import { sanitizeCitations } from "../src/citation-sanitizer";
 import { collectRefMarkers, collectTextMarkers, fillRefMarkers, fillSealedJson, fillTextMarkers, TWIN_TEXTS_CONVERSATION } from "../src/text-refs";
-import { openSignature, textOpenSignature } from "./device";
+import { AskIntake, askSignature, openSignature, sealAsk, textOpenSignature, type AskTask } from "./device";
 import { z } from "zod";
 import { b64url, BytesSchema, CryptoKeySchema, fetchData, keySlot, randomB64url, unb64url } from "./util";
 import { aesOpen, openingKey } from "./sealed-box";
@@ -307,6 +307,34 @@ export async function openTexts(baseUrl: string, headers: Record<string, string>
 export async function openTextMarkers<T>(baseUrl: string, headers: Record<string, string>, value: T): Promise<T> {
   const ids = collectTextMarkers(value);
   return ids.length > 0 ? fillTextMarkers(value, await openTexts(baseUrl, headers, ids)) : value;
+}
+
+/**
+ * One small model task (`AskTask`): its fields sealed here for the data plane and signed by this
+ * device, relayed by claw-auth, and the result opened with this browser's key. `api` calls
+ * claw-auth's routes under /ask and gives their `data`, or throws the app's own error; `signed`
+ * runs the signature, approving this browser first where the app does that.
+ */
+export async function askClaw(ask: {
+  task: AskTask;
+  input: Record<string, unknown>;
+  api: (path: string, body?: Record<string, unknown>) => Promise<unknown>;
+  signed: (sign: () => Promise<string>) => Promise<string>;
+}): Promise<unknown> {
+  const { task, api } = ask;
+  const key = await browserKey();
+  if (!key) throw new Error("This browser can't encrypt what you send. Use Chrome, Safari or Edge.");
+  const transitKey = publicKey(key);
+  const intake = AskIntake.parse(await api("/ask/intake"));
+  const { box: input, hash } = await sealAsk(intake, task, ask.input);
+  const deviceSignature = await ask.signed(() => askSignature({ task, org: intake.org, input: hash, transitKey }));
+  const answer = Opened.parse(await api("/ask", { task, input, key: { id: key.id, publicKey: b64url(key.point) }, deviceSignature }));
+  // Read under this ask's own hash: the AAD binds the box to it, so another ask's answer doesn't open.
+  const result = new Map<string, string>();
+  await unlockTexts(key, answer, result);
+  const json = result.get(`ask/${hash}`);
+  if (json === undefined) throw new Error("The answer is not for this request.");
+  return JSON.parse(json) as unknown;
 }
 
 /** The run's citation check, as the runtime does it on plain text. */

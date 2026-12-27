@@ -194,7 +194,11 @@ export function ToolboxPicker({
 
   /* ── AI suggestion flow ──────────────────────────────────────────── */
   const fetchSuggestion = useCallback(
-    async (payload: { systemPrompt?: string | undefined; description?: string | undefined }) => {
+    async (payload: {
+      systemPrompt?: string | undefined;
+      description?: string | undefined;
+      approve?: boolean;
+    }) => {
       setSuggestion(null);
       setSuggestionApplied(false);
       setSuggestionDismissed(false);
@@ -228,7 +232,7 @@ export function ToolboxPicker({
       (suggestContext.systemPrompt || '').trim() || (suggestContext.description || '').trim();
     if (!intent) return;
     didAutoSuggest.current = true;
-    void fetchSuggestion(suggestPayload());
+    void fetchSuggestion({ ...suggestPayload(), approve: false });
   }, [autoSuggest, suggestContext, availableTools, value, fetchSuggestion, suggestPayload]);
 
   const reRollSuggestion = () => {

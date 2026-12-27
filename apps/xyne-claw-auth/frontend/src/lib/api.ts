@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { currentPasskeyAccount } from "./identity";
-import { checkCitations, checkedAnswers, LiveDeltaChunks, openRows, openStoredTexts, openTwinTexts, TransitAnswer, TransitReader, transitHeaders, type RunTextRow } from "./transit";
+import { askClaw, checkCitations, checkedAnswers, LiveDeltaChunks, openRows, openStoredTexts, openTwinTexts, TransitAnswer, TransitReader, transitHeaders, type RunTextRow } from "./transit";
 import {
   connectionSignatureHeaders,
   credentialSignature,
@@ -21,6 +21,7 @@ import {
   type NewTextRow,
   type TextIntake,
   type AgentGrant,
+  type AskTask,
   type CredentialIntake,
   spacesVouch,
   toolSignature,
@@ -35,6 +36,7 @@ import type { User, McpServer, UserConnection, HealthResult, CredentialField, Ga
 
 import { frontendConfig } from "./config";
 import { hasAnyMarker, parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
+import { validateDecideQuestions } from "../../../../../packages/xyne-claw-shared/src/tools/xor/questions";
 
 const BACKEND_URL = frontendConfig.spacesAuthBaseUrl;
 const AUTH_API_URL = frontendConfig.clawApiBaseUrl;
@@ -630,19 +632,29 @@ export interface ToolSuggestion {
   reasoning: Record<string, string>;
 }
 
+/** `approve: false` when no click asked for it: an unapproved browser then gets an error, not a passkey prompt. */
 export async function suggestTools(
   payload: { systemPrompt?: string; description?: string },
+  approve = true,
 ): Promise<ToolSuggestion> {
-  const data = await request<{ success: boolean; data: ToolSuggestion }>(
-    `${AUTH_API_URL}/api/v1/agents/suggest-tools`,
-    { method: "POST", body: JSON.stringify(payload) },
-  );
-  return data.data;
+  const intent = payload.systemPrompt?.trim() || payload.description?.trim() || "";
+  return (await ask("suggest-tools", { intent }, approve)) as ToolSuggestion;
+}
+
+/** An agent's system prompt written from `intent`, or `existingPrompt` changed by it. */
+export async function generatePrompt(payload: { intent: string; agentName?: string; existingPrompt?: string }): Promise<string> {
+  const { prompt } = (await ask("write-prompt", {
+    intent: payload.intent,
+    ...(payload.agentName ? { agentName: payload.agentName } : {}),
+    ...(payload.existingPrompt ? { existingPrompt: payload.existingPrompt } : {}),
+  })) as { prompt?: string };
+  if (!prompt?.trim()) throw new Error("The model returned an empty prompt. Try a more specific instruction.");
+  return prompt.trim();
 }
 
 // Generate a structured-output contract (JSON Schema + markdown template)
-// from a plain-text description. Proxies to xyne-claw's generator; returns
-// the pair plus any server-side sanity warnings for the user to review.
+// from a plain-text description: the pair plus any sanity warnings for the
+// user to review.
 export interface GeneratedOutputFormat {
   schema: string;
   template: string;
@@ -657,11 +669,7 @@ export async function generateOutputFormat(payload: {
   existingTemplate?: string;
   agentName?: string;
 }): Promise<GeneratedOutputFormat> {
-  const data = await request<{ success: boolean; data: GeneratedOutputFormat }>(
-    `${AUTH_API_URL}/api/v1/agents/generate-output-format`,
-    { method: "POST", body: JSON.stringify(payload) },
-  );
-  return data.data;
+  return (await ask("output-format", payload)) as GeneratedOutputFormat;
 }
 
 export async function checkAgentName(name: string, slug: string): Promise<{ slugAvailable: boolean; nameAvailable: boolean }> {
@@ -3348,6 +3356,7 @@ async function typedKeyBox(intakeUrl: string, headers: Record<string, string>, v
   return signedBox(intake.data, await sealTypedKey(intake.data, { value, ...(baseUrl ? { baseUrl } : {}) }), userId);
 }
 
+const NOT_APPROVED = "This browser isn't approved for Claw yet. Try again to approve it with your passkey.";
 const UNAPPROVED: Record<string, string> = {
   ...PASSKEY_SETUP_FAILURES,
   "passkey-cancelled": "The passkey prompt was closed. Try again to approve this browser.",
@@ -3355,11 +3364,31 @@ const UNAPPROVED: Record<string, string> = {
   "sign-in-again": "Sign in to Spaces again to set up your passkey, then try again.",
 };
 
-async function signedBox(intake: CredentialIntake, box: IntakeBox, userId: string) {
-  // Asks whether this browser is still approved (it can be revoked elsewhere) before signing.
+/** This browser approved now, asking whether it still is (it can be revoked elsewhere); a failure in words. */
+async function ensureApproved(userId = ""): Promise<void> {
   await devices.ensure(currentPasskeyAccount(userId), { recheck: true }).catch((err: unknown) => {
     throw err instanceof HttpError && UNAPPROVED[err.reason] ? new Error(UNAPPROVED[err.reason]) : err;
   });
+}
+
+/** One small model task (askClaw), from a click: approves this browser first when it has to. Without `approve` it only signs. */
+function ask(task: AskTask, input: Record<string, unknown>, approve = true): Promise<unknown> {
+  return askClaw({
+    task,
+    input,
+    api: async (path, body) =>
+      (await request<{ data: unknown }>(`${AUTH_API_URL}/api/v1${path}`, body && { method: "POST", body: JSON.stringify(body) })).data,
+    signed: async (sign) => {
+      if (approve) await ensureApproved();
+      return sign().catch((err: unknown) => {
+        throw err instanceof HttpError && err.reason === "device-not-approved" ? new Error(NOT_APPROVED) : err;
+      });
+    },
+  });
+}
+
+async function signedBox(intake: CredentialIntake, box: IntakeBox, userId: string) {
+  await ensureApproved(userId);
   const deviceSignature = await credentialSignature({ path: intake.path, kind: intake.kind, agent: intake.agent, box: box.sealed });
   return { ...box, deviceSignature };
 }
@@ -5027,11 +5056,12 @@ export interface CheckTryResult {
 }
 
 export async function tryChecks(payload: { checks: SubagentCheck[]; text?: string; image?: string; context?: string }): Promise<CheckTryResult> {
-  const data = await request<{ success: boolean; data: CheckTryResult }>(
-    `${AUTH_API_URL}/api/v1/subagents/checks/try`,
-    { method: "POST", body: JSON.stringify(payload) },
-  );
-  return data.data;
+  const { checks, ...sample } = payload;
+  // Checked here, where the words are: a refusal further on can't say which check it means.
+  const checked = validateDecideQuestions(checks);
+  if ("error" in checked) throw new Error(checked.error);
+  if (!sample.text && !sample.image) throw new Error("paste some text or add a screenshot to try");
+  return (await ask("check", { questions: checked.questions, ...sample })) as CheckTryResult;
 }
 
 export interface SubagentInputBody {

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useParams, Link } from "react-router-dom";
 import { ArrowLeft, Trash2, ChevronDown, ChevronRight, Link2, Save, X, Plus, Settings, Sparkles, Loader2, Share2, UserPlus, Brain, Plug, Cpu } from "lucide-react";
-import { listAgents, getAgentDetail, updateAgent, listScheduledJobs, deleteScheduledJob, updateScheduledJob, listScheduledJobRuns, getUserChainConfig, setUserChainConfig, listAgentShares, addAgentShare, removeAgentShare, listSandboxRepos, type SandboxRepoOption } from "../lib/api";
+import { listAgents, getAgentDetail, updateAgent, listScheduledJobs, deleteScheduledJob, updateScheduledJob, listScheduledJobRuns, getUserChainConfig, setUserChainConfig, listAgentShares, addAgentShare, removeAgentShare, listSandboxRepos, generatePrompt, type SandboxRepoOption } from "../lib/api";
 import { isCurrentUser } from "../lib/identity";
 import { PromptVersionHistory } from "./PromptVersionHistory";
 import { ChainWorkflowEditor } from "./ChainWorkflowEditor";
@@ -1971,35 +1971,11 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
     setNewConfigValue("");
   };
 
-  const generatePrompt = async () => {
+  const runGenerate = async () => {
     if (!aiIntent.trim()) return;
     setGenerating(true);
     try {
-      const res = await fetch("/claw/api/v1/agents/generate-prompt", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ intent: aiIntent, agentName: agent.name, existingPrompt: prompt }),
-      });
-      // Every failure path used to silently no-op so the button just spun
-      // and stopped with no feedback. Now: any non-2xx or empty response
-      // raises a visible alert with the actual reason. Three modes:
-      //   1. HTTP non-OK → server error (LLM timeout, 5xx from claw-auth, etc.)
-      //   2. data.success=false → backend returned a structured error
-      //   3. data.data.prompt empty → LLM returned blank content
-      if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        throw new Error(`Server returned ${res.status}: ${text.slice(0, 200) || "no body"}`);
-      }
-      const data = (await res.json()) as { success: boolean; error?: string; data?: { prompt: string } };
-      if (!data.success) {
-        throw new Error(data.error || "Server reported failure but gave no reason");
-      }
-      const newPrompt = data.data?.prompt?.trim();
-      if (!newPrompt) {
-        throw new Error("LLM returned an empty prompt — try a more specific instruction");
-      }
-      setPrompt(newPrompt);
+      setPrompt(await generatePrompt({ intent: aiIntent, agentName: agent.name, existingPrompt: prompt }));
     } catch (err) {
       console.error("[agent-config] generate prompt error:", err);
       alert(`Failed to ${prompt.trim() ? "update" : "generate"} prompt:\n\n${err instanceof Error ? err.message : String(err)}`);
@@ -2127,10 +2103,10 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
               onChange={(e) => setAiIntent(e.target.value)}
               placeholder="Describe what to change in the prompt..."
               className="flex-1 rounded-lg border border-purple-800 bg-purple-950/30 px-3 py-2 text-sm text-purple-200 placeholder-purple-600 focus:border-purple-500 focus:outline-none"
-              onKeyDown={(e) => { if (e.key === "Enter") generatePrompt(); }}
+              onKeyDown={(e) => { if (e.key === "Enter") runGenerate(); }}
             />
             <button
-              onClick={generatePrompt}
+              onClick={runGenerate}
               disabled={generating || !aiIntent.trim()}
               className="flex items-center gap-1.5 rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-purple-500 disabled:opacity-50"
             >

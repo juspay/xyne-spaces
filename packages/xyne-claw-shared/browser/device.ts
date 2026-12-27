@@ -1011,6 +1011,35 @@ export async function shareSignature(s: { op: "share"; from: string; fromAgent?:
   return deviceSignature({ op: "share", from: s.from, ...(s.fromAgent ? { fromAgent: s.fromAgent } : {}), to: s.to });
 }
 
+// ── One small model task: sealed here, answered to this browser (plane/asks.rs) ──
+
+/** The tasks the data plane has instructions for; what a person sends is only the task's fields. */
+export type AskTask = "write-prompt" | "output-format" | "suggest-tools" | "check";
+
+/** Who asks, as claw-auth's GET /ask/intake names them, with the intake key. */
+export const AskIntake = z.object({ keyId: z.string().min(1), publicKey: z.string().min(1), org: z.string().min(1), user: z.string().min(1) });
+export type AskIntake = z.infer<typeof AskIntake>;
+
+/** HKDF info, and the start of the AAD, for an ask's input (src/plane/asks.rs). */
+const ASK_INFO = "claw-ask/v1";
+
+/** What an ask's box is bound to: which intake key, the task and who asks. A compact JSON array (asks.rs). */
+export function askAad(intake: AskIntake, task: AskTask): string {
+  return JSON.stringify([ASK_INFO, intake.keyId, task, intake.org, intake.user]);
+}
+
+/** The box /v1/ask opens, the task's fields as JSON, and the SHA-256 hex of its bytes, which names the ask. */
+export async function sealAsk(intake: AskIntake, task: AskTask, input: Record<string, unknown>): Promise<{ box: IntakeBox; hash: string }> {
+  const { epk, key } = await sealingKey(unb64url(intake.publicKey), ASK_INFO);
+  const sealed = await aesSeal(key, askAad(intake, task), enc.encode(JSON.stringify(input)));
+  return { box: { keyId: intake.keyId, epk: b64url(epk), sealed: b64url(sealed) }, hash: await sha256HexBytes(sealed) };
+}
+
+/** Asking once (op "ask"): `input` is sealAsk's `hash`, `transitKey` the `x-claw-transit-key` value the answer is sealed to. */
+export async function askSignature(a: { task: AskTask; org: string; input: string; transitKey: string }): Promise<string> {
+  return deviceSignature({ op: "ask", task: a.task, org: a.org, input: a.input, transitKey: a.transitKey });
+}
+
 // ── Agent texts: prompts, skills, instructions (plane/texts.rs) ───────────────
 // Typed here, sealed to the data plane's intake key under its own HKDF info and AAD (so a text box
 // never opens as a credential box), and the box signed by this device (op "text"); claw-auth relays it.
