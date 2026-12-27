@@ -3666,7 +3666,7 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
       data?: {
         conversationId?: string;
         debugDir?: string | null;
-        debugSession?: { userId?: string; sessionId?: string } | null;
+        debugSession?: { userId?: string; sessionId?: string; events?: unknown } | null;
         debugEvents?: unknown[] | null;
         runs?: Array<{ fileName: string; data: { userId?: string; sessionId?: string; [k: string]: unknown } }>;
         subagents?: Array<{ fileName: string; data: { parentSessionId?: string } }>;
@@ -3777,7 +3777,8 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
       body.data = {
         ...d,
         debugSession: ownSession,
-        debugEvents: ownSession ? d.debugEvents ?? [] : [],
+        // The session's own events: `d.debugEvents` doesn't say whose run it is from.
+        debugEvents: Array.isArray(ownSession?.events) ? ownSession.events : [],
         runs: ownRuns,
         subagents: (d.subagents ?? []).filter((s) => ownSessionIds.has(s.data?.parentSessionId ?? "")),
         ...paginationAfterAcl((d.runs ?? []).length, ownRuns.length, d.totalRuns, d.truncated),
@@ -3821,6 +3822,7 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
 
       const d = body.data;
       const hideDebugSession = !!d.debugSession && hidden(d.debugSession.sessionId, d.debugSession.userId);
+      const sessionEvents: unknown[] = Array.isArray(d.debugSession?.events) ? d.debugSession.events : [];
       const debugSessionOwned = readable(d.debugSession?.sessionId, d.debugSession?.userId);
       const visibleRuns = (d.runs ?? [])
         .filter((r) => !hidden(r.data?.sessionId, r.data?.userId))
@@ -3838,9 +3840,9 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
             : (metadataOnlyDeep(d.debugSession) as typeof d.debugSession),
         debugEvents: hideDebugSession
           ? []
-          : !d.debugSession || debugSessionOwned
-            ? d.debugEvents ?? null
-            : (metadataOnlyDeep(d.debugEvents ?? []) as unknown[]),
+          : debugSessionOwned
+            ? sessionEvents
+            : (metadataOnlyDeep(sessionEvents) as unknown[]),
         runs: visibleRuns,
         subagents: (d.subagents ?? [])
           .filter((s) => !hidden(s.data?.parentSessionId))
