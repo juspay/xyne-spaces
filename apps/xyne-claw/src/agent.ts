@@ -87,7 +87,6 @@ import {
   type StreamRateSample,
 } from "./debug/index.js";
 import { isSafeId } from "./safe-id.js";
-import { createCommandGuard } from "./command-guard.js";
 import { writeSessionSkills, deleteSessionSkills, sessionSkillsDir } from "./session-skills.js";
 import { installLlmCallMetrics } from "./llm-call-metrics.js";
 import { withUsageScope } from "./llm-usage.js";
@@ -2349,10 +2348,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   if (twinDeliverRef || questionPosted) {
     installStopAfterDelivery(session.agent, () => twinDeliverRef?.value !== undefined || questionPosted?.() === true);
   }
-  // Pi v0.75 dropped the `setBeforeToolCall(fn)` method in favour of a
-  // directly-assignable property of the same name on the Agent. Semantics
-  // unchanged — the hook still runs before each tool call.
-  session.agent.beforeToolCall = createCommandGuard();
   const toolBudget = installToolBudget(session.agent, {
     sessionId: sessionId ?? conversationId ?? "unknown",
   });
