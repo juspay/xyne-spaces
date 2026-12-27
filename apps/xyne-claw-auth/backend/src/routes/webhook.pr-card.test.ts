@@ -43,6 +43,7 @@ vi.mock("../repositories/index.js", () => ({
   userRepository: {}, userAgentConfigRepository: {}, agentShareRepository: {}, agentRunRepository: {}, chatMessageRepository: {},
   agentChainWorkflowRepository: {}, activeGoalRepository: {}, experimentRepository: {}, agentRequestRepository: {},
 }));
+vi.mock("../lib/spaces-mapping.js", async (original) => ({ ...(await original<object>()), resolveWorkspaceOrg: async () => ({ kind: "active", orgId: "org-1" }) }));
 vi.mock("../lib/session-context.js", async (original) => ({
   ...(await original<object>()),
   resolveSessionContext: async () => m.ctx,
@@ -74,7 +75,7 @@ const URL = "https://git.example/acme/app/pull/7";
 const TITLE = "Fix the login page";
 const DESC = "Restores the redirect";
 const render = () => doRenderPrCard("s-1", { provider: "github", status: "created", title: TITLE, desc: DESC, url: URL, repo: "acme/app", number: 7 });
-const event = (over: object) => syncWebhookPrCard({ provider: "github", status: "created", prUrl: URL, title: TITLE, ...over });
+const event = (over: object) => syncWebhookPrCard({ provider: "github", status: "created", prUrl: URL, title: TITLE, ...over }, "ws-1", undefined);
 const card = () => (m.sent.at(-1)!.body["flowJSON"] ?? m.sent.at(-1)!.body["flow"]).components[0].props;
 
 beforeEach(async () => {
@@ -148,7 +149,7 @@ describe("a git host's event", () => {
   });
 
   it("never posts a marker: an event with no title updates nothing", async () => {
-    expect(await syncWebhookPrCard({ provider: "github", status: "merged", prUrl: URL })).toEqual({ outcome: "skipped", reason: "event-has-no-title" });
+    expect(await syncWebhookPrCard({ provider: "github", status: "merged", prUrl: URL }, "ws-1", undefined)).toEqual({ outcome: "skipped", reason: "event-has-no-title" });
     expect(await event({ status: "merged" })).toEqual({ outcome: "updated" });
     expect(JSON.stringify(m.sent)).not.toContain("⟦");
   });
@@ -157,7 +158,7 @@ describe("a git host's event", () => {
 describe("the event route", () => {
   const post = (body: unknown) => {
     const layers = (router as unknown as { stack: Array<{ route?: { path: string; stack: Array<{ handle: (req: unknown, res: unknown) => unknown }> } }> }).stack;
-    return layers.find((l) => l.route?.path === "/pr-event")!.route!.stack.at(-1)!.handle({ body }, { json: () => undefined });
+    return layers.find((l) => l.route?.path === "/pr-event")!.route!.stack.at(-1)!.handle({ body, query: { workspaceId: "ws-1" }, headers: {} }, { json: () => undefined });
   };
 
   it("shows the description of one it can read, cut to 10,000 characters, and logs none of its texts", async () => {

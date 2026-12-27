@@ -611,6 +611,7 @@ export class BitbucketWebhookService {
   ): void {
     forwardPrCardStatus(
       {
+        workspaceId: context.workspace,
         provider: 'bitbucket',
         status,
         prUrl: context.prUrl,

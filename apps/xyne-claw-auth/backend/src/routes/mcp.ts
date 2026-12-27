@@ -1,3 +1,4 @@
+import { requestPath } from "../lib/request-path.js";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
@@ -917,7 +918,7 @@ function mcpCallerGate(req: Request, res: Response, next: NextFunction): void {
     next();
     return;
   }
-  log.warn(`[mcp] ${caller ?? "unknown"} may not call ${req.method} ${req.originalUrl ?? req.path}`);
+  log.warn(`[mcp] ${caller ?? "unknown"} may not call ${req.method} ${requestPath(req)}`);
   res.status(403).json({ success: false, error: isCall ? "MCP tool calls go through the data plane" : "Not allowed for this caller" });
 }
 
@@ -2263,7 +2264,7 @@ router.get("/:sessionId/mcp/tools/search", guard({ who: ["run"] }), async (req: 
     const opts = {
       ...(integrations.length ? { integrations } : {}),
       ...(maxRisk ? { maxRisk } : {}),
-      ...(orgId ? { orgId } : {}),
+      orgId: orgId ?? null,
       limit,
     };
 

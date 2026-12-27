@@ -2,7 +2,7 @@
  * A card click runs as the person who clicked (actAsClicker), and the guard takes only a person in
  * an org. Each card's own checks are its handler's.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -17,6 +17,11 @@ const m = vi.hoisted(() => {
   return {
     stub,
     key: null as Buffer | null,
+    /** A signature's shape, 64 hex digits, of `payload`. */
+    sig: (payload: object) => createHash("sha256").update(JSON.stringify(payload)).digest("hex"),
+    verifyWrite: vi.fn((_actions: unknown[], _signature: string) => false),
+    claim: vi.fn(async () => null),
+    runWrite: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({})),
     job: null as Record<string, any> | null,
     inThread: true,
     delegate: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ delegationId: "d1" })),
@@ -60,8 +65,8 @@ vi.mock("../lib/users-jit.js", () => ({
 vi.mock("../middleware/verify-spaces-signature.js", () => ({ verifySpacesSignature: (_q: Request, _s: Response, next: NextFunction) => next() }));
 vi.mock("./mcp.js", () => ({
   writeActionPayload: ({ serverType, tool, params, userId }: Record<string, unknown>) => ({ serverType, tool, params, userId }),
-  verifyActionSignature: (payload: Record<string, unknown>, signature: string) => signature === `sig:${JSON.stringify(payload)}`,
-  verifyActionSignatureAny: (payloads: Array<Record<string, unknown>>, signature: string) => payloads.some((p) => signature === `sig:${JSON.stringify(p)}`),
+  verifyActionSignature: (payload: Record<string, unknown>, signature: string) => signature === m.sig(payload),
+  verifyActionSignatureAny: (payloads: Array<Record<string, unknown>>, signature: string) => m.verifyWrite(payloads, signature) || payloads.some((p) => signature === m.sig(p)),
 }));
 vi.mock("../services/goalRelooper.js", () => ({ normalizeGoalCondition: (c: unknown) => (typeof c === "string" && c.trim() ? c.trim() : null) }));
 const claimEventJti = vi.hoisted(() => vi.fn());
@@ -74,7 +79,7 @@ vi.mock("../lib/spaces-delegation.js", () => ({
 vi.mock("../lib/conversation-access.js", () => ({ checkConversationAccess: vi.fn(async () => (m.inThread ? "ok" : "denied")) }));
 vi.mock("../lib/data-plane.js", () => ({ TextBox: z.any(), DataPlaneError: class extends Error { status = 400; }, deviceCall: m.delegate, storeText: vi.fn(async (actor: { userId: string }, kind: string) => ({ marker: `${kind} of ${actor.userId}` })) }));
 vi.mock("../lib/own-tool-call.js", () => ({ openApprovedCall: m.openCall }));
-vi.mock("../redis.js", () => ({ redisService: { getConnection: () => m.stub({ set: async () => "OK", del: async () => 1 }) } }));
+vi.mock("../redis.js", () => ({ redisService: { getConnection: () => m.stub({ set: m.claim, del: async () => 1 }) } }));
 for (const path of [
   "../lib/safe-fetch.js", "../lib/run-control.js", "../lib/spaces-request-auth.js",
   "../lib/spaces-agent-client.js", "../repositories/index.js",
@@ -87,6 +92,13 @@ for (const path of [
   vi.doMock(path, () => m.stub());
 }
 vi.doMock("../lib/agent-tools-apply.js", () => m.stub({ AGENT_TOOL_SLUGS: new Set(["update-agent"]), applyAgentToolAction: m.apply }));
+vi.doMock("../mcp/connector-definitions.js", () => m.stub({ hasConnectorDefinition: async () => true }));
+vi.doMock("../lib/mcp-connection-relay.js", () => ({
+  agentOrgIdForSpacesApp: async () => undefined,
+  DeviceSignatureRequiredError: class extends Error {},
+  NoConnectionError: class extends Error {},
+  runApprovedMcpWrite: m.runWrite,
+}));
 vi.doMock("../queue/scheduled-jobs-queue.js", () => m.stub({ enqueueDelayedJob: m.enqueue, enqueueCronJob: m.enqueue, cancelJob: m.cancel, cancelCronJob: m.cancel }));
 
 const { flowActionRouter, agentFlowActionRouter } = await import("./flow-action.js");
@@ -133,6 +145,45 @@ function click(clicker: string, data: Record<string, unknown>, actionId: string,
 
 beforeEach(() => {
   vi.clearAllMocks();
+});
+
+describe("write card signatures", () => {
+  const card = { actionType: "write", userId: "user-a", serverType: "spaces", tool: "send", params: "{}" };
+  const signature = randomBytes(32).toString("hex");
+
+  it("verifies and claims the supplied signature in either case", async () => {
+    for (const value of [signature, signature.toUpperCase()]) {
+      m.verifyWrite.mockReturnValueOnce(false).mockReturnValueOnce(true).mockReturnValueOnce(true);
+      expect((await click("user-a", { ...card, signature: value }, "decline-write")).status).toBe(409);
+      expect(m.claim).toHaveBeenLastCalledWith(`flow-action:write:msg-1:${value}`, "1", "EX", expect.any(Number), "NX");
+      expect(m.verifyWrite.mock.lastCall?.[1]).toBe(value);
+    }
+  });
+
+  it("requires exactly 64 hex digits before verification", async () => {
+    for (const value of [undefined, "", 1, signature.slice(1), signature + "0", signature + " ", signature + "\\n", "z" + signature.slice(1)]) {
+      const result = await click("user-a", { ...card, signature: value }, "decline-write");
+      expect(result.status).toBe(400);
+    }
+    expect(m.verifyWrite).not.toHaveBeenCalled();
+    expect(m.claim).not.toHaveBeenCalled();
+  });
+
+  it("tells who can approve an automation's action when the clicker's approval isn't enough", async () => {
+    const { DataPlaneError } = await import("../lib/data-plane.js");
+    for (const [reason, message] of [
+      ["delegation-not-allowed", "Only the automation's owner can approve this action."],
+      ["delegation-missing", "allow approvals by others"],
+      ["device-unknown", "from a browser that can sign it"],
+    ]) {
+      m.verifyWrite.mockReturnValueOnce(true).mockReturnValueOnce(true);
+      m.claim.mockResolvedValueOnce("OK" as never);
+      m.runWrite.mockRejectedValueOnce(Object.assign(new DataPlaneError(403, "refused"), { status: 403, reason }));
+      const result = await click("user-b", { ...card, serverType: "github", signature }, "approve-write");
+      expect(result).toMatchObject({ status: 403, body: { code: reason, message: expect.stringContaining(message!) } });
+      expect(m.runWrite.mock.lastCall?.[0]).toMatchObject({ ownerUserId: "user-a", proof: { delegation: { feature: "automation-approve" } } });
+    }
+  });
 });
 
 describe("the click's principal", () => {
@@ -272,10 +323,11 @@ describe("a card of one of our own write tools", async () => {
   const card = (runConversationId?: string) => {
     const action = { serverType: "agent-tools", tool: "update-agent", params, userId: "user-b" };
     const id = { agentSlug: "helper", spacesAppId: "", cardId: "card-1", channelId: "chan-1", conversationId: "conv-1", ...(runConversationId ? { runConversationId } : {}) };
-    return { actionType: "write", ...action, ...id, params: JSON.stringify(params), signature: `sig:${JSON.stringify({ ...action, ...writeCardBinding(id) })}` };
+    return { actionType: "write", ...action, ...id, params: JSON.stringify(params), signature: m.sig({ ...action, ...writeCardBinding(id) }) };
   };
 
   it("runs on the call as its clicker's signature opened it", async () => {
+    m.claim.mockResolvedValueOnce("OK" as never);
     expect(await click("user-b", card(), "approve-write", {}, { deviceSignature: "d.s.g" })).toMatchObject({ status: 200, body: { type: "close_screen", finalMessage: "Updated" } });
     expect(m.openCall).toHaveBeenCalledWith(expect.objectContaining({ tool: "update-agent", params, userId: "user-b", orgId: "org-1", deviceSignature: "d.s.g", conversation: "conv-1", agent: "helper" }));
     // The data plane checks the prompt against the call as it was signed.
@@ -292,6 +344,7 @@ describe("a card of one of our own write tools", async () => {
   });
 
   it("stays as it is when the call can't be opened", async () => {
+    m.claim.mockResolvedValueOnce("OK" as never);
     m.openCall.mockResolvedValueOnce({ ok: false, reason: "signature-used", error: "Sign it again." });
     expect(await click("user-b", card(), "approve-write", {}, { deviceSignature: "d.s.g" })).toEqual({ status: 403, body: { type: "error", code: "signature-used", message: "Sign it again." } });
     expect(m.apply).not.toHaveBeenCalled();

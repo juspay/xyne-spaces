@@ -1050,14 +1050,51 @@ describe("citation tokens", () => {
   it("the runtime's own citations are sealed as reply text, beside the result's seal; an MCP one's stays as it came", async () => {
     const { recordCitations, recordDebug } = await import("../src/citations.js");
     const cite = { kind: "ticket" as const, ticketId: "PROJ-2", label: "Ticket PROJ-2" };
-    recordCitations("call_c", [cite, { sealedJson: "⟦ref:r_0000000000000000000000c2⟧" }]);
-    recordDebug("call_c", { yql: "select" });
-    const card = await dp.withDataPlaneRun("sess-18", "tok", async () => (await dp.sealToolEnd(dp.currentDataPlaneRun()!, { name: "kb" }, "call_c", {}, { content: [{ type: "text", text: "found" }] })).card);
+    const card = await dp.withDataPlaneRun("sess-18", "tok", async () => {
+      recordCitations("call_c", [cite, { sealedJson: "⟦ref:r_0000000000000000000000c2⟧" }]);
+      recordDebug("call_c", { yql: "select" });
+      return (await dp.sealToolEnd(dp.currentDataPlaneRun()!, { name: "kb" }, "call_c", {}, { content: [{ type: "text", text: "found" }] })).card;
+    });
     expect(card.citations).toEqual([{ sealedJson: "⟦ref:r_eeeeeeeeeeeeeeeeeeeeeee0⟧" }, { sealedJson: "⟦ref:r_0000000000000000000000c2⟧" }]);
     const puts = seen.filter((x) => x.path === "/v1/refs/seal").map((x) => JSON.parse(x.body).items);
     expect(puts).toHaveLength(2);
     expect(puts).toContainEqual([{ text: JSON.stringify(cite), reply: true }]);
     expect(puts).toContainEqual([{ text: "found", expand: true }, { text: JSON.stringify({ yql: "select" }), expand: true }]);
+  });
+
+  it("a call's citations and debug stay in the run that recorded them", async () => {
+    const { heldFor, recordCitations, recordDebug, takeCitations, takeDebug } = await import("../src/citations.js");
+    const cite = { kind: "ticket" as const, ticketId: "PROJ-3", label: "Ticket PROJ-3" };
+    await dp.withDataPlaneRun("sess-21", "tok", async () => {
+      recordCitations("answer-tickets", [cite]);
+      recordDebug("answer-tickets", { yql: "select" });
+      await dp.withDataPlaneRun("sess-22", "tok", async () => {
+        expect(heldFor(dp.currentDataPlaneRun()!, "answer-tickets")).toEqual({});
+        expect(takeCitations("answer-tickets")).toBeUndefined();
+        expect(takeDebug("answer-tickets")).toBeUndefined();
+      });
+      expect(takeCitations("answer-tickets")).toMatchObject([cite]);
+      expect(takeDebug("answer-tickets")).toEqual({ yql: "select" });
+    });
+  });
+
+  it("a subagent's calls are kept apart from its siblings' and its parent's", async () => {
+    const { recordCitations, takeCitations } = await import("../src/citations.js");
+    const cite = (id: string) => ({ kind: "ticket" as const, ticketId: id, label: id });
+    const [tool] = dp.sealToolResults([{ name: "kb", execute: async (..._args: unknown[]): Promise<unknown> => ({ content: [{ type: "text", text: "found" }] }) }]);
+    await dp.withDataPlaneRun("sess-23", "tok", async () => {
+      recordCitations("functions.kb:0", [cite("parent")]);
+      const child = (name: string) => dp.withOwnToolCalls(async () => {
+        recordCitations("functions.kb:0", [cite(name)]);
+        await tool!.execute("functions.kb:0", { name });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return { cited: takeCitations("functions.kb:0"), card: dp.takeToolCard("functions.kb:0") };
+      });
+      const [a, b] = await Promise.all([child("a"), child("b")]);
+      expect([a!.cited, b!.cited]).toMatchObject([[cite("a")], [cite("b")]]);
+      expect([a!.card, b!.card]).toEqual([expect.anything(), expect.anything()]);
+      expect(takeCitations("functions.kb:0")).toMatchObject([cite("parent")]);
+    });
   });
 
   it("a card-less end is filled in by the time the run's holds settle", async () => {

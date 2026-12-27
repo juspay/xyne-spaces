@@ -192,6 +192,7 @@ export class GitHubWebhookService {
       if (cardStatus) {
         forwardPrCardStatus(
           {
+            workspaceId,
             provider: 'github',
             status: cardStatus,
             prUrl: context.prUrl,

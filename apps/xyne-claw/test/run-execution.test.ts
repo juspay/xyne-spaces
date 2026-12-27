@@ -11,6 +11,14 @@ describe("run-execution module surface", () => {
     expect(mod.executeRunFromPayload.length).toBeGreaterThanOrEqual(1);
   });
 
+  it("refuses a queued run whose cwd is outside the allowed roots, as /run does", async () => {
+    const { executeRunFromPayload } = await import("../src/run-execution.js");
+    const { getActiveRunCount } = await import("../src/routes/run.js");
+    const before = getActiveRunCount();
+    expect(await executeRunFromPayload({ sessionId: "queued-cwd", sessionToken: "t", userId: "u1", task: "x", cwd: "/etc" } as never)).toBe("failed");
+    expect(getActiveRunCount()).toBe(before);
+  });
+
   it("run route module still imports and exposes its drain helpers", async () => {
     const mod = await import("../src/routes/run.js");
     expect(mod.runRouter).toBeDefined();

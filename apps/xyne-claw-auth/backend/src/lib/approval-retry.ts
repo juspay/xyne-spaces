@@ -8,7 +8,8 @@
  * theirs, with that signature.
  *
  * Only what a capacity retry keeps (RetryRedispatch), with the message the sender's browser signs
- * at the card (`message`, its Spaces id): the message's attachments don't carry over.
+ * at the card (`message`, its Spaces id). Of its attachments only /record-skill's recordings carry
+ * over, as references (`recordingRefs`).
  * With it, the session context the mention would have run with (where to post its answer), saved
  * for the new run's session when it starts.
  */

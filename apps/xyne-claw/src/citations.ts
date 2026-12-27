@@ -20,14 +20,27 @@
  */
 import type { Citation, SealedJson } from "xyne-claw-shared";
 import { citationIconKey, isSealedJson } from "xyne-claw-shared";
+import { callKey, currentDataPlaneRun, type DataPlaneRun } from "./data-plane.js";
 
 /** A citation as the runtime holds it: its own, or an MCP tool's, sealed. */
 export type HeldCitation = Citation | SealedJson;
 /** Debug metadata as the runtime holds it: its own, or an MCP tool's, sealed. */
 export type HeldDebug = Record<string, unknown> | SealedJson;
 
-const citationsByCallId = new Map<string, HeldCitation[]>();
-const debugByCallId = new Map<string, HeldDebug>();
+interface Held {
+  citations: Map<string, HeldCitation[]>;
+  debug: Map<string, HeldDebug>;
+}
+
+/** Per run, by callKey: this process holds several runs at once. */
+const heldByRun = new WeakMap<object, Held>();
+const OUTSIDE_A_RUN = {};
+
+function held(run: object = currentDataPlaneRun() ?? OUTSIDE_A_RUN): Held {
+  let store = heldByRun.get(run);
+  if (!store) heldByRun.set(run, (store = { citations: new Map(), debug: new Map() }));
+  return store;
+}
 
 /**
  * Stamp each citation with its lightweight brand-icon KEY (gmail/gcal/gdrive/
@@ -51,19 +64,21 @@ function stampIconKeys(citations: HeldCitation[]): void {
 export function recordCitations(toolCallId: string, citations: HeldCitation[] | undefined): void {
   if (!toolCallId || !citations || citations.length === 0) return;
   stampIconKeys(citations);
-  const existing = citationsByCallId.get(toolCallId);
+  const store = held().citations;
+  const existing = store.get(callKey(toolCallId));
   if (existing) {
     existing.push(...citations);
   } else {
-    citationsByCallId.set(toolCallId, [...citations]);
+    store.set(callKey(toolCallId), [...citations]);
   }
 }
 
 export function takeCitations(toolCallId: string): HeldCitation[] | undefined {
   if (!toolCallId) return undefined;
-  const found = citationsByCallId.get(toolCallId);
+  const store = held().citations;
+  const found = store.get(callKey(toolCallId));
   if (!found) return undefined;
-  citationsByCallId.delete(toolCallId);
+  store.delete(callKey(toolCallId));
   return found.length > 0 ? found : undefined;
 }
 
@@ -76,26 +91,29 @@ export function takeCitations(toolCallId: string): HeldCitation[] | undefined {
  */
 export function recordDebug(toolCallId: string, debug: HeldDebug | undefined): void {
   if (!toolCallId || !debug || Object.keys(debug).length === 0) return;
-  const existing = debugByCallId.get(toolCallId);
+  const store = held().debug;
+  const existing = store.get(callKey(toolCallId));
   // Sealed debug can't be merged into: the latest replaces it.
   if (existing && !isSealedJson(existing) && !isSealedJson(debug)) {
-    debugByCallId.set(toolCallId, { ...existing, ...debug });
+    store.set(callKey(toolCallId), { ...existing, ...debug });
   } else {
-    debugByCallId.set(toolCallId, { ...debug });
+    store.set(callKey(toolCallId), { ...debug });
   }
 }
 
 export function takeDebug(toolCallId: string): HeldDebug | undefined {
   if (!toolCallId) return undefined;
-  const found = debugByCallId.get(toolCallId);
+  const store = held().debug;
+  const found = store.get(callKey(toolCallId));
   if (!found) return undefined;
-  debugByCallId.delete(toolCallId);
+  store.delete(callKey(toolCallId));
   return Object.keys(found).length > 0 ? found : undefined;
 }
 
-/** A tool call's citations and debug as held, without taking them (data-plane.ts sealToolEnd seals copies for the card). */
-export function heldFor(toolCallId: string): { citations?: HeldCitation[]; debug?: HeldDebug } {
-  const citations = citationsByCallId.get(toolCallId);
-  const debug = debugByCallId.get(toolCallId);
+/** A tool call's citations and debug as held in `run`, without taking them (data-plane.ts sealToolEnd seals copies for the card). */
+export function heldFor(run: DataPlaneRun, toolCallId: string): { citations?: HeldCitation[]; debug?: HeldDebug } {
+  const store = held(run);
+  const citations = store.citations.get(callKey(toolCallId));
+  const debug = store.debug.get(callKey(toolCallId));
   return { ...(citations?.length ? { citations } : {}), ...(debug ? { debug } : {}) };
 }

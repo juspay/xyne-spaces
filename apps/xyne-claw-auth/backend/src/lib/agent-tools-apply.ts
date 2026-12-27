@@ -38,7 +38,7 @@ import {
 import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { resolveAgentCapabilities, toConfigTools, unknownToolsNote } from "./agent-card.js";
 import { writeAuditLog } from "./audit.js";
-import { isBuiltInConnector } from "./connector-visibility.js";
+import { clearConnectorTools, isBuiltInConnector } from "./connector-visibility.js";
 import { DataPlaneError, deleteTexts, isPersonsText, storeText, type PutTextResult, type ToolApproval } from "./data-plane.js";
 import { createLogger } from "../logger.js";
 
@@ -465,6 +465,7 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
       },
     },
   });
+  await clearConnectorTools(type);
 
   await writeAuditLog({
     actorUserId: userId,
@@ -473,7 +474,7 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
     description: `agent-proposed MCP server "${cfg.name}" (${type}) submitted for admin approval from a create-mcp card`,
     metadata: { url: cfg.url, headerNames: cfg.headerNames },
   }).catch(() => {});
-  log.info(`[create-mcp] submitted ${type} url=${cfg.url} by=${userId} headers=${cfg.headerNames.length} for admin approval`);
+  log.info(`[create-mcp] submitted ${type} by=${userId} headers=${cfg.headerNames.length} for admin approval`);
 
   const note =
     cfg.headerNames.length > 0

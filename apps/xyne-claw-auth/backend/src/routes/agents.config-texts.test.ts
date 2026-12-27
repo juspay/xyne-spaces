@@ -125,7 +125,7 @@ beforeEach(() => {
   m.service = undefined;
   m.meanwhile = undefined;
   m.later = undefined;
-  m.agent = { updatedAt: 1, id: "agent-1", orgId: "org-1", slug: "helper", name: "Helper", description: "", scope: "personal", ownerUserId: "user-1", enabled: true, kbScope: "COLLECTIONS", systemPrompt: marker("d"), config };
+  m.agent = { updatedAt: 1, id: "agent-1", orgId: "org-1", slug: "helper", name: "Helper", description: "", scope: "personal", ownerUserId: "user-1", enabled: true, kbScope: "COLLECTIONS", systemPrompt: marker("d"), skills: [], config };
 });
 
 describe("PUT /agents/:slug", () => {

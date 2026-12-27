@@ -1,10 +1,11 @@
 import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
 import type { SealedJson } from "xyne-claw-shared";
 import { withUsageScope } from "../llm-usage.js";
-import { checkCommand, checkCopy, SignatureRefusedError, platformProviderConfig, holdDataPlaneRun, requireRun, sealArgsFor, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun } from "../data-plane.js";
+import { checkCommand, checkCopy, SignatureRefusedError, platformProviderConfig, holdDataPlaneRun, requireRun, sealArgsFor, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun, withOwnToolCalls } from "../data-plane.js";
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Router, type NextFunction, type Request, type Response } from "express";
@@ -220,12 +221,13 @@ import {
 } from "../suggest-goal-tool.js";
 import {
   createWorkspace,
-  deleteWorkspace,
+  releaseWorkspace,
+  deleteIdleWorkspace,
   isAllowedCwd,
   writeWorkspaceBinaryFiles,
 } from "../workspace.js";
 import { forkRefs } from "../encryption-client.js";
-import { toolOutputBaseDir, deleteSession, branchSession, forkSession, sessionDir, sessionExistsAnywhere, sessionRefIds } from "../session-store.js";
+import { toolOutputBaseDir, deleteSession, dropClearedCopy, branchSession, forkSession, hasOwnSession, sessionDir, sessionRefIds } from "../session-store.js";
 import { gcsUploadResultMarker } from "../storage.js";
 import { finishedResult, markerRun } from "../result-marker.js";
 import { takeLlmCitations } from "xyne-claw-shared";
@@ -245,7 +247,7 @@ import {
   resolveTaskCommandMode,
 } from "../task-commands.js";
 import { createLogger } from "../logger.js";
-import { UI_TESTER_SANDBOX_TOOL_NAMES, buildUiTesterTools } from "../ui-tester/tools.js";
+import { buildUiTesterTools, uiTesterSandboxToolsOf } from "../ui-tester/tools.js";
 import { buildXorDecideTool } from "../xor-decide-tool.js";
 import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, readRepliedMessage, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
 import { clawAuthHeaders, currentRunSessionToken, decodeSessionTokenPayload, withRunSessionToken } from "../run-credentials.js";
@@ -1188,7 +1190,8 @@ function replyNotChecked(res: Response, route: string, err: unknown): void {
 // starts fresh (the agent forgets all prior context). Keyed the same way runs
 // resume: `buildSandboxStoreKey(userId, conversationId, agentSlug)` →
 // `<conversationId>_<agentSlug>`. S2S-only; claw-auth calls this when a user
-// types `/clear`. Idempotent — deleting a non-existent session is a no-op.
+// types `/clear`. Can be repeated; clearing a session that isn't here still
+// marks it cleared, so that no other pod's copy of it comes back.
 // Typed in Spaces, the session cleared is the one the data plane answers with, from the message's
 // device signature (`signed`). A WhatsApp chat has no browser to sign it: only a conversation id of
 // that form is cleared without.
@@ -1221,6 +1224,7 @@ router.post("/clear-session", requireClawAuthService, reportUndeclaredBodyKeys(c
   }
   try {
     await deleteSession(sessionKey);
+    await deleteIdleWorkspace(sessionKey);
     clog.info(`[run] /clear-session: deleted session ${sessionKey}`);
     res.json({ success: true });
   } catch (err) {
@@ -1419,33 +1423,29 @@ router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(c
   }
 
   try {
-    if (await sessionExistsAnywhere(targetConversationId)) {
+    if (await hasOwnSession(targetConversationId)) {
       // A fork into a thread that has its own session keeps that one; a branch is always new.
       if (fork) res.json({ success: true, targetExisted: true });
       else res.status(409).json({ success: false, error: "The branch already exists" });
       return;
     }
     if (!fork) {
-      res.json({ success: await branchSession(sourceConversationId, targetConversationId) });
+      const branched = await branchSession(sourceConversationId, targetConversationId);
+      if (branched === "exists") res.status(409).json({ success: false, error: "The branch already exists" });
+      else res.json({ success: branched === "copied" });
       return;
     }
-    const success = await forkSession(sourceConversationId, targetConversationId, fork.transferToken, signed.deviceSignature);
     // A fork also needs the references its history points at, and the saved results with their
-    // names: copied here, under the same proof as the transcript. Without them the copy is
-    // dropped: every model call in it would fail.
-    if (success) {
-      try {
-        const refs = [...new Set([...(await sessionRefIds(targetConversationId)), ...(rowRefs ?? [])])];
-        const copied = await forkRefs(fork.transferToken, signed.deviceSignature, refs);
-        if (copied.missing > 0) clog.warn(`[clone-session] ${targetConversationId}: ${copied.missing} of ${refs.length} references not found for the source`);
-      } catch (err) {
-        await deleteSession(targetConversationId).catch(() => {});
-        clog.warn(`[clone-session] ${sourceConversationId} → ${targetConversationId}: references not copied, clone dropped: ${err instanceof Error ? err.message : String(err)}`);
-        res.json({ success: false, error: "The history's references could not be copied; the clone was dropped" });
-        return;
-      }
-    }
-    res.json({ success });
+    // names: copied under the same proof as the transcript. Without them there is no fork: every
+    // model call in it would fail.
+    const copyRefs = async (sessionName: string): Promise<void> => {
+      const refs = [...new Set([...(await sessionRefIds(sessionName)), ...(rowRefs ?? [])])];
+      const copied = await forkRefs(fork.transferToken, signed.deviceSignature, refs);
+      if (copied.missing > 0) clog.warn(`[clone-session] ${targetConversationId}: ${copied.missing} of ${refs.length} references not found for the source`);
+    };
+    const forked = await forkSession(sourceConversationId, targetConversationId, fork.transferToken, signed.deviceSignature, copyRefs);
+    if (forked === "failed") res.json({ success: false, error: "The session could not be copied" });
+    else res.json({ success: true, ...(forked === "exists" ? { targetExisted: true } : {}) });
   } catch (err) {
     clog.error(
       `[clone-session] ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
@@ -1613,11 +1613,11 @@ async function processBoundTask(
   // tools (see answer-context.ts).
   const answerFromContext = answerFromContextEnabled(agentConfig);
   let mcpCleanup: (() => Promise<void>) | undefined;
-  // Absolute paths of raw recordings staged into a CALLER-OWNED cwd. Ephemeral
-  // workspaces are deleted whole in the finally, but a persistent cwd survives
-  // the run — without explicit cleanup, up-to-1GB screen captures accumulate
-  // under <cwd>/.context/recordings/ forever.
-  const stagedRecordingAbsPaths: string[] = [];
+  // Where this run put its raw recordings (up to 1 GB each). A conversation's workspace and a
+  // caller's cwd outlive the run, so the finally deletes them.
+  let recordingsDir: string | undefined;
+  /** The workspace this run holds (workspace.ts), when it has one of its own. */
+  let workspace: { key: string; oneOff: boolean } | undefined;
   const tid = traceId ?? sessionId.slice(0, 8);
   const log = (msg: string) => clog.info(`[run] [${tid}] ${msg}`);
   const logErr = (msg: string, err?: unknown) =>
@@ -1803,17 +1803,14 @@ async function processBoundTask(
       !isPlanMode &&
       !isDailyBrief &&
       !isProactivity;
+    // The conversation's key for its session, its subagents' sessions and its workspace; none for a
+    // one-off run. When claw-auth has cloned the session to a branch, `piSessionConversationId` names
+    // that; the DB `conversationId` stays the same (a single logical chat).
+    const sessionKey =
+      buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ?? (piSessionConversationId || conversationId);
     const planGatePreviousReply =
-      planGateEligible && isShortFollowUp(requireRun().task?.facts.chars ?? Number.POSITIVE_INFINITY)
-        ? previousAgentReply(
-            sessionDir(
-              buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ??
-                piSessionConversationId ??
-                conversationId ??
-                "",
-            ),
-            sessionId,
-          )
+      sessionKey && planGateEligible && isShortFollowUp(requireRun().task?.facts.chars ?? Number.POSITIVE_INFINITY)
+        ? dropClearedCopy(sessionKey).catch(() => false).then((good) => (good ? previousAgentReply(sessionDir(sessionKey), sessionId) : undefined))
         : Promise.resolve(undefined);
     const planGateDecision = planGateEligible
       ? planGatePreviousReply.then((previous) => decidePlanTracking(task, agentConfig, {}, previous)).catch(() => null)
@@ -1830,14 +1827,11 @@ async function processBoundTask(
     // the agent would answer follow-ups with "I don't have any record of that in
     // this conversation" (2026-08-30).
     //
-    // Same identifier as the session store below, so cwd is stable exactly when
-    // the session is. Runs with no conversation (one-shots, automations) keep a
-    // per-run ephemeral workspace.
-    const workspaceStoreKey =
-      buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ??
-      (piSessionConversationId ?? conversationId);
-    const workspaceDir =
-      requestCwd ?? (await createWorkspace(workspaceStoreKey ?? sessionId));
+    // Same identifier as the session store, so cwd is stable exactly when the
+    // session is. Runs with no conversation (one-shots, automations) keep a
+    // per-run workspace, deleted when they end.
+    if (!requestCwd) workspace = { key: sessionKey || sessionId, oneOff: !sessionKey };
+    const workspaceDir = workspace ? await createWorkspace(workspace.key) : requestCwd!;
     const toolPermissions =
       (agentConfig?.["toolPermissions"] as
         | Record<string, string>
@@ -1895,9 +1889,9 @@ async function processBoundTask(
     const dropped = derivedContextFiles.filter((f) => !f.path.endsWith(".video.md")).length;
     if (dropped > 0) log(`Attachments other than images and videos dropped: ${dropped} (claw-auth converts them)`);
 
-    // /record-skill only: retain the raw recording in the ephemeral run
-    // workspace until analyze-skill-recording copies it into this
-    // conversation's sandbox. The workspace is deleted by normal run cleanup.
+    // /record-skill only: keep the raw recording in the workspace, in a folder of
+    // this run, until analyze-skill-recording copies it into this conversation's
+    // sandbox. The finally deletes that folder.
     const recordingFiles: Array<{
       fileName: string;
       mimeType: string;
@@ -1906,14 +1900,14 @@ async function processBoundTask(
       attachmentId?: string;
     }> = (recordingRefs ?? []).map((recording) => ({ ...recording }));
     if (videoBuffersByName.length > 0) {
+      recordingsDir = join(workspaceDir, ".context", "recordings", sessionId);
       for (const video of videoBuffersByName) {
-        const requestedPath = `recordings/${video.fileName}`;
+        const requestedPath = `recordings/${sessionId}/${video.fileName}`;
         const [writtenPath] = await writeWorkspaceBinaryFiles(workspaceDir, [
           { path: requestedPath, data: video.buf },
         ]);
         if (writtenPath) {
           recordingFiles.push({ fileName: video.fileName, mimeType: video.mimeType, relPath: writtenPath });
-          if (requestCwd) stagedRecordingAbsPaths.push(join(workspaceDir, writtenPath));
         }
       }
       log(`Record-skill originals staged: ${recordingFiles.length}`);
@@ -2304,18 +2298,16 @@ async function processBoundTask(
      *  loadable on demand and must never be always-active. */
     const paletteAdmittedNames = new Set<string>();
 
-    const uiTesterSandboxTools = customToolDefs.filter(
-      (t) => (t as { source?: string }).source === "custom:sandbox" && UI_TESTER_SANDBOX_TOOL_NAMES.has(t.name),
-    );
+    const uiTesterSandboxTools = uiTesterSandboxToolsOf(customToolDefs);
     const uiTesterTools =
       !fastModeEnabled &&
       ((toolsConfigEarly?.subagents ?? []).includes("ui-tester") ||
         (experiment ? (resolveLoop(experiment).subagents ?? []).includes("ui-tester") : false)) &&
-      uiTesterSandboxTools.some((t) => t.name === "sandbox-run")
+      uiTesterSandboxTools.length > 0
         ? buildUiTesterTools(meta, { deliver: uiTesterSandboxTools.find((t) => t.name === "sandbox-deliver-files") })
         : [];
     const clonedUiTesterTools: Record<string, ToolDefinition[]> =
-      !fastModeEnabled && uiTesterSandboxTools.some((t) => t.name === "sandbox-run")
+      !fastModeEnabled && uiTesterSandboxTools.length > 0
         ? Object.fromEntries(
             (customSubagents ?? [])
               .filter((c) => (c.tools.custom ?? []).includes("ui-test-variations"))
@@ -2357,6 +2349,7 @@ async function processBoundTask(
               ...(agentSlug ? { agentSlug } : {}),
               ...(userId ? { userId } : {}),
             },
+            sessionKey: () => sessionKey,
             // Propagate the cancel signal so any in-flight subagent session
             // (sandbox, spaces, bitbucket, ...) disposes itself when the user
             // hits Stop, instead of running for its full duration and orphaning
@@ -2468,9 +2461,9 @@ async function processBoundTask(
       });
     };
 
-    // The callee's own token for its calls to claw-auth (clawAuthHeaders), not its caller's.
+    // The callee's own token for its calls to claw-auth (clawAuthHeaders), not its caller's; its tool calls are its own too.
     const buildNestedRunner = (): NestedAgentRunner => (args) =>
-      withRunSessionToken(args.spec.sessionToken ?? sessionToken, () => runNested(args));
+      withRunSessionToken(args.spec.sessionToken ?? sessionToken, () => withOwnToolCalls(() => runNested(args)));
     const runNested: NestedAgentRunner = async ({ spec, question, childGovernor, toolCallId, followUpId, signal, onProgress }) => {
       const calleeSessionToken = currentRunSessionToken() ?? sessionToken;
       const label = spec.progressLabels?.[0] ?? `Delegating to ${spec.name}...`;
@@ -2532,6 +2525,8 @@ async function processBoundTask(
         const calleeNestedInvocations: ToolInvocation[] = [];
         const calleeNestedLlmCalls: LlmCallStat[] = [];
         const calleeDebugHandle: import("../subagent-tools.js").ParentDebugHandle = {};
+        /** Set by runCallee, once the call has its handle. */
+        let calleeSessionKey: string | undefined;
         const calleeSubagents = buildSubagentTools(
           calleeGroups,
           calleeCustomTools,
@@ -2561,6 +2556,7 @@ async function processBoundTask(
               agentSlug: spec.slug,
               userId,
             },
+            sessionKey: () => calleeSessionKey,
             ...(signal ? { abortSignal: signal } : {}),
             parentDebug: calleeDebugHandle,
           },
@@ -2637,6 +2633,7 @@ async function processBoundTask(
         const calleeStartedAt = Date.now();
         const runCallee = async (handle: string) => {
           const chatConversationId = `a2a_${handle}`;
+          calleeSessionKey = buildSandboxStoreKey(userId, chatConversationId, spec.slug) ?? chatConversationId;
           await reportDelegatedRunStart({
             sessionId: calleeSessionId,
             userId,
@@ -2658,7 +2655,7 @@ async function processBoundTask(
             provider: spec.provider,
             providerConfig,
             progressUrl: undefined,
-            conversationId: buildSandboxStoreKey(userId, chatConversationId, spec.slug) ?? chatConversationId,
+            conversationId: calleeSessionKey,
             sessionId: calleeSessionId,
             skills: spec.skills,
             abortSignal: signal,
@@ -3875,14 +3872,6 @@ async function processBoundTask(
       log(`[answer-context] scope=${scope} sources=${sections.length} chars=${block.length} in ${Date.now() - retrieveStartedAt}ms`);
     }
 
-    // Key sessions by user + conversationId + agentSlug so each caller gets an isolated sandbox per thread.
-    // Branching: when claw-auth has cloned the source session to a sibling
-    // `piSessionConversationId`, use THAT as the storage key — the DB
-    // `conversationId` stays the same (single logical chat) but the PI
-    // session JSONL file lives at the branched dir.
-    const sessionConversationId = piSessionConversationId ?? conversationId;
-    const sessionKey =
-      buildSandboxStoreKey(userId, sessionConversationId, agentSlug) ?? sessionConversationId;
     const runtimeProvider = parentProviderConfig ? provider : undefined;
     const providerConfig = parentProviderConfig;
     // Convert image attachments to ImageContent format for the LLM, then
@@ -5259,18 +5248,11 @@ async function processBoundTask(
     if (mcpCleanup) {
       await mcpCleanup().catch(() => {});
     }
-    if (!requestCwd) {
-      // Clean up ephemeral workspace. (Host-side git worktrees no longer
-      // exist — repo work happens in the sandbox.)
-      await deleteWorkspace(sessionId).catch(() => {});
-    } else if (stagedRecordingAbsPaths.length > 0) {
-      // Persistent cwd survives the run — remove the raw recordings we staged
-      // into it (the sandbox has its own copy once analysis ran).
-      const { unlink } = await import("node:fs/promises");
-      for (const p of stagedRecordingAbsPaths) {
-        await unlink(p).catch(() => {});
-      }
+    // The sandbox has its own copy once analysis ran.
+    if (recordingsDir) {
+      await rm(recordingsDir, { recursive: true, force: true }).catch(() => clog.warn(`[run] recordings of ${sessionId} not removed`));
     }
+    if (workspace) await releaseWorkspace(workspace.key, workspace);
     // Free the per-run plan/todo state (todo-write store) so it doesn't
     // accumulate across runs. No-op when the run never used todo-write.
     clearPlan(sessionId);

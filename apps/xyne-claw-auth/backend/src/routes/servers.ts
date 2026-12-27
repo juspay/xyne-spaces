@@ -31,7 +31,7 @@ import * as org from "../acl/policies/org.js";
 import * as connector from "../acl/policies/connector.js";
 import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
 import { isOAuthConnector } from "./oauth-token.js";
-import { isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
+import { clearConnectorTools, isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { forgetConnectorAddress } from "../lib/data-plane.js";
@@ -62,6 +62,32 @@ function isAbsoluteHttpUrl(value: string): boolean {
   }
 }
 
+const MASKED_VALUE = "[redacted]";
+
+function catalogValue(value: unknown): string {
+  return typeof value === "string" && /\{\{\s*[\w.:-]+\s*\}\}/.test(value) ? value : MASKED_VALUE;
+}
+
+// Keep template braces, repeated parameters and URL encoding intact.
+function catalogUrl(url: string): string {
+  return url
+    .replace(/^(\s*(?:https?:)?\/\/)([^/?#]*)@/i, (_, prefix: string, info: string) =>
+      prefix + info.split(/:(?![^{}]*\}\})/).map(catalogValue).join(":") + "@")
+    .replace(/\?[^#]*/, (query) => query.replace(/=([^&]*)/g, (_, value: string) => "=" + catalogValue(value)));
+}
+
+function catalogTemplate(template: unknown) {
+  if (!isRecord(template)) return null;
+  const { url, headers, ...rest } = template;
+  return {
+    ...rest,
+    ...(typeof url === "string" ? { url: catalogUrl(url) } : {}),
+    ...(isRecord(headers) ? {
+      headers: Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, catalogValue(value)])),
+    } : {}),
+  };
+}
+
 /**
  * A custom connector's config: http only. A stdio connector would spawn a process inside the
  * gateway from database text, so stdio connectors exist only as code-reviewed adapters.
@@ -90,7 +116,7 @@ type ServerWithCustom = Prisma.McpServerGetPayload<{ include: { custom: true } }
  * A catalog row for the UI. A custom connector's definition and review state come from its
  * CustomConnector row; `connectorMeta` keeps the shape the UI reads (owner, publish status).
  */
-function catalogRow(server: ServerWithCustom) {
+function catalogRow(server: ServerWithCustom, canEdit: boolean) {
   const { custom, ...registry } = server;
   return {
     ...registry,
@@ -102,7 +128,8 @@ function catalogRow(server: ServerWithCustom) {
           // The definition's version, sent back when approving it (see /publish-requests/:id/approve).
           definitionUpdatedAt: custom.updatedAt.toISOString(),
           credentialForm: custom.credentialForm,
-          httpConfigTemplate: custom.httpConfigTemplate,
+          url: canEdit ? server.url : catalogUrl(server.url),
+          httpConfigTemplate: canEdit ? custom.httpConfigTemplate : catalogTemplate(custom.httpConfigTemplate),
           healthcheckSpec: custom.healthcheckSpec,
           writeToolPolicy: custom.writeToolPolicy,
           connectorMeta: {
@@ -154,7 +181,7 @@ router.get("/", guard({ who: ["user"], check: org.member }), asyncHandler(async 
   const listed = servers.filter(
     (s) => isVisibleInOrg(s, orgId) && !SPACES_SERVERS.has(s.type) && (!s.custom || s.custom.status === "approved" || admin || s.custom.ownerUserId === requesterId),
   );
-  ok(res, listed.map(catalogRow));
+  ok(res, listed.map((s) => catalogRow(s, admin || (!!requesterId && s.custom?.ownerUserId === requesterId))));
 }));
 
 router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
@@ -179,6 +206,9 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
   if (isBuiltInConnector(serverType)) throw conflict(`"${serverType}" is a built-in connector; its definition is in code`);
   if (!url || typeof url !== "string" || url.trim().length === 0) throw badRequest("url is required");
 
+  if (url.includes(MASKED_VALUE) || JSON.stringify(httpConfigTemplate)?.includes(MASKED_VALUE)) {
+    throw badRequest("Reload the connector definition to edit masked values.");
+  }
   const validationError = validateConnectorConfig({
     transport: transport === "stdio" ? "stdio" : "http",
     launchConfigTemplate,
@@ -217,6 +247,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
         if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") throw conflict(`A connector "${serverType}" already exists`);
         throw err;
       });
+    await clearConnectorTools(serverType);
     await writeAuditLog({
       actorUserId: requesterId,
       eventType: "MCP_CONNECTOR_CREATED",
@@ -224,7 +255,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
       description: `Created custom MCP connector ${server.type} (${server.name}) in org ${orgId}`,
       metadata: { type: server.type, orgId, httpConfigTemplate: server.custom?.httpConfigTemplate ?? null, credentialForm: server.custom?.credentialForm ?? null },
     });
-    res.status(201).json({ success: true, data: catalogRow(server) });
+    res.status(201).json({ success: true, data: catalogRow(server, true) });
     return;
   }
 
@@ -251,7 +282,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
       after: { url: server.url, httpConfigTemplate: server.custom?.httpConfigTemplate ?? null, credentialForm: server.custom?.credentialForm ?? null },
     },
   });
-  res.status(201).json({ success: true, data: catalogRow(server) });
+  res.status(201).json({ success: true, data: catalogRow(server, true) });
 }));
 
 router.post("/:id/request-publish", guard({ who: ["user"], params: { id: connector.customOwn } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
@@ -269,7 +300,7 @@ router.post("/:id/request-publish", guard({ who: ["user"], params: { id: connect
     targetId: server.id,
     description: `Asked again for review of custom MCP connector ${server.type} in org ${orgId}`,
   });
-  ok(res, catalogRow(updated));
+  ok(res, catalogRow(updated, true));
 }));
 
 router.get("/publish-requests", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
@@ -280,7 +311,7 @@ router.get("/publish-requests", guard({ who: ["user"], check: org.admin }), asyn
     include: { custom: true },
     orderBy: { updatedAt: "desc" },
   });
-  ok(res, servers.map(catalogRow));
+  ok(res, servers.map((s) => catalogRow(s, true)));
 }));
 
 /** An admin of the connector's org reviews it (the requester's org; another org's is "not found"). */
@@ -330,7 +361,7 @@ router.post("/publish-requests/:id/approve", guard({ who: ["user"], params: { id
     description: `Approved custom MCP connector ${server.type} in org ${orgId}`,
     metadata: { type: server.type, orgId, httpConfigTemplate: server.custom.httpConfigTemplate },
   });
-  ok(res, catalogRow(updated));
+  ok(res, catalogRow(updated, true));
 }));
 
 router.post("/publish-requests/:id/reject", guard({ who: ["user"], params: { id: connector.custom }, check: org.admin }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
@@ -357,7 +388,7 @@ router.post("/publish-requests/:id/reject", guard({ who: ["user"], params: { id:
     targetId: server.id,
     description: `Rejected custom MCP connector ${server.type} in org ${orgId}`,
   });
-  ok(res, catalogRow(updated));
+  ok(res, catalogRow(updated, true));
 }));
 
 router.delete("/:id", guard({ who: ["user"], params: { id: connector.customEdit } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {

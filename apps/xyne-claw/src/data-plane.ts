@@ -210,7 +210,7 @@ export interface DataPlaneRun {
   facts: Map<string, RefFacts>;
   /** agentConfig.autoToolCitations: the data plane adds citation tokens to MCP results. */
   autoCite?: boolean;
-  /** Each finished tool call's sealed card, by tool call id, until its end event takes it. */
+  /** Each finished tool call's sealed card, by callKey, until its end event takes it. */
   cards: Map<string, ToolCard>;
   /** Work that outlives the task but still needs the run (holdDataPlaneRun). */
   holds: Set<Promise<unknown>>;
@@ -230,6 +230,14 @@ const current = new AsyncLocalStorage<DataPlaneRun>();
 export function currentDataPlaneRun(): DataPlaneRun | undefined {
   return current.getStore();
 }
+
+const subagentCall = new AsyncLocalStorage<string>();
+
+/** Runs a subagent or a delegated agent whose tool calls are kept apart from its parent's and its siblings' (callKey). */
+export const withOwnToolCalls = <T>(fn: () => T): T => subagentCall.run(randomUUID(), fn);
+
+/** What a tool call's card, citations and debug are kept under in its run: some models number the calls of each conversation from 0. */
+export const callKey = (toolCallId: string): string => `${subagentCall.getStore() ?? ""}|${toolCallId}`;
 
 /** The current run; every agent run has one (routes/run.ts processTask). */
 export function requireRun(): DataPlaneRun {
@@ -621,7 +629,7 @@ export async function sealToolEnd(
   // Our words around a reference: the model's copy is sealed with the marks inside, around the reference.
   const mixed = outside === "refs" ? texts.filter(hasMarker) : [];
   const { out: cardArgs, leaves } = stringLeaves(args);
-  const held = toolCallId ? heldFor(toolCallId) : {};
+  const held = toolCallId ? heldFor(run, toolCallId) : {};
   const plainCitations = (held.citations ?? []).map((c, i) => ({ c, i })).filter(({ c }) => !isSealedJson(c));
   const plainDebug = held.debug && !isSealedJson(held.debug) ? (({ review: _review, ...rest }) => rest)(held.debug) : undefined;
 
@@ -705,11 +713,11 @@ export function sealToolResults<T extends { execute: ToolExecute; name: string; 
         // A failed call's card carries its error sealed, with the class in the facts.
         const failed = { content: [{ type: "text", text: errorText(err) }] };
         const { card } = await sealToolEnd(run, tool, toolCallId, args[1], failed, true);
-        if (toolCallId) run.cards.set(toolCallId, card);
+        if (toolCallId) run.cards.set(callKey(toolCallId), card);
         throw err;
       }
       const { history, card } = await sealToolEnd(run, tool, toolCallId, args[1], result);
-      if (toolCallId) run.cards.set(toolCallId, card);
+      if (toolCallId) run.cards.set(callKey(toolCallId), card);
       return history;
     };
     return { ...tool, execute } as unknown as T;
@@ -719,8 +727,8 @@ export function sealToolResults<T extends { execute: ToolExecute; name: string; 
 /** The sealed card of a finished tool call, once (sealToolResults). */
 export function takeToolCard(toolCallId: string): ToolCard | undefined {
   const run = current.getStore();
-  const card = run?.cards.get(toolCallId);
-  run?.cards.delete(toolCallId);
+  const card = run?.cards.get(callKey(toolCallId));
+  run?.cards.delete(callKey(toolCallId));
   return card;
 }
 

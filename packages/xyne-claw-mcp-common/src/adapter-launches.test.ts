@@ -1,6 +1,6 @@
 /** Checks every code-defined stdio adapter's launch against the MCP service launch policy. */
 import { describe, expect, it, vi } from "vitest";
-import { checkLaunch, policyFromEnv } from "./launch-policy.js";
+import { checkLaunch, checkLaunchAddresses, policyFromEnv } from "./launch-policy.js";
 
 // The Bitbucket adapter launches only against the deployment's server (BITBUCKET_BASE_URL).
 vi.hoisted(() => {
@@ -99,4 +99,58 @@ describe("adapter launches vs the MCP service launch policy", () => {
     ["mongodb", { connectionString: "mongodb+srv://u:p@cluster.example.net/app?retryWrites=true&tls=true" }],
     ["mongodb", { connectionString: "mongodb://u:p@a.example.net:27017,b.example.net:27017/app?ssl=true&tlsAllowInvalidHostnames=false" }],
   ])("%s starts with %j", (type, credentials) => expect(refusal(type, credentials)).toBeNull());
+
+  it.each([
+    ["grafana", { url: "https://10.0.0.1:3000" }],
+    ["grafana", { url: "169.254.169.254" }],
+    ["grafana", { url: "https://grafana.example.com\\@10.0.0.1" }],
+    ["clickhouse", { host: "10.0.0.1" }],
+    ["clickhouse", { host: "db.example.com@10.0.0.1" }],
+    ["clickhouse", { host: "167772161" }],
+    ["databricks", { host: "https://xyne-backend" }],
+    ["databricks", { host: "https://a.b.svc.cluster.local" }],
+    ["mongodb", { connectionString: "mongodb+srv://localhost/db" }],
+    ["mongodb", { connectionString: "mongodb://u:p@ok.example.com,10.0.0.1:27017/db?tls=true" }],
+    ["mongodb", { connectionString: "mongodb://ok.example.com/?tls=true&appName=@10.0.0.1" }],
+    ["mongodb", { connectionString: "mongodb+srv://u:p@ok.example.com/?proxy%48ost=10.0.0.1" }],
+    ["mongodb", { connectionString: "mongodb+srv://ok.example.com/?srvServiceName=x" }],
+    ["mongodb", { connectionString: "mongodb+srv://ok.example.com/?authMechanism=MONGODB-OIDC" }],
+  ])("%s starts only for a public host: %j", (type, credentials) => expect(refusal(type, credentials)).toMatch(/^address: /));
+
+  it("takes a listed internal host", () => {
+    const listed = policyFromEnv({ MCP_ALLOWED_HTTP_HOSTS: "corp.internal" });
+    expect(refusal("grafana", { url: "http://grafana.corp.internal" })).toMatch(/^address: /);
+    expect(refusal("grafana", { url: "http://grafana.corp.internal" }, listed)).toBeNull();
+    for (const listed of ["fd00::42", "[fd00::42]"]) expect(refusal("grafana", { url: "https://[fd00::42]:3000" }, policyFromEnv({ MCP_ALLOWED_HTTP_HOSTS: listed }))).toBeNull();
+  });
+
+  const resolved = (type: string, credentials: Record<string, unknown>) => {
+    const adapter = STATIC_ADAPTERS[type]!;
+    if (adapter.transport !== "stdio") throw new Error(type);
+    const addresses: Record<string, string> = { "in.example.com": "10.1.2.3", "out.example.com": "93.184.216.34" };
+    const srv: Record<string, string[]> = { "in-srv.example.com": ["out.example.com", "in.example.com"], "out-srv.example.com": ["out.example.com"], "half-srv.example.com": ["gone.example.com", "out.example.com"] };
+    const find = <T,>(names: Record<string, T>) => async (host: string) => names[host] ?? Promise.reject(new Error("ENOTFOUND"));
+    return checkLaunchAddresses({ transport: "stdio", ...adapter.buildCommand({ token: "t", ...credentials }) }, policy, async (host) => [await find(addresses)(host)], find(srv));
+  };
+
+  it.each([
+    ["grafana", { url: "https://in.example.com/x" }, { url: "https://out.example.com/x" }],
+    ["clickhouse", { host: "in.example.com" }, { host: "out.example.com" }],
+    ["databricks", { host: "in.example.com" }, { host: "https://out.example.com" }],
+    ["mongodb", { connectionString: "mongodb://out.example.com:1,in.example.com:2/?tls=true" }, { connectionString: "mongodb://u:p@out.example.com:1/?tls=true" }],
+    ["mongodb", { connectionString: "mongodb+srv://in-srv.example.com/db" }, { connectionString: "mongodb+srv://u:p@out-srv.example.com/db" }],
+  ])("%s starts only when every host resolves to a public address", async (type, internal, external) => {
+    expect(await resolved(type, internal)).toMatch(/^address: .* resolves to internal address 10\.1\.2\.3$/);
+    expect(await resolved(type, external)).toBeNull();
+  });
+
+  it("starts for a MongoDB list while one of its hosts resolves, and not for an internal one next to it", async () => {
+    const mongo = (hosts: string) => resolved("mongodb", { connectionString: `mongodb://${hosts}/?tls=true` });
+    expect(await mongo("gone.example.com,out.example.com")).toBeNull();
+    expect(await mongo("gone.example.com,in.example.com")).toMatch(/resolves to internal address/);
+    expect(await mongo("gone.example.com,gone-too.example.com")).toBe("address: cannot resolve gone.example.com");
+    expect(await resolved("mongodb", { connectionString: "mongodb+srv://gone-srv.example.com/db" })).toBe("address: cannot resolve gone-srv.example.com");
+    expect(await resolved("mongodb", { connectionString: "mongodb+srv://half-srv.example.com/db" })).toBeNull();
+    expect(await resolved("grafana", { url: "https://gone.example.com" })).toBe("address: cannot resolve gone.example.com");
+  });
 });
