@@ -571,8 +571,7 @@ export function RequestsTab({
   // `isLoading`: a disabled query (connector reviews for an agent admin) never loads.
   const isPending = agentRequests.isPending || mcpRequests.isLoading;
   const isError = agentRequests.isError && mcpRequests.isError;
-  const partialError =
-    !isError && (agentRequests.isError || mcpRequests.isError);
+  const partialError = !isError && (agentRequests.isError || mcpRequests.isError);
 
   const filterBar = (
     <AdminToolbarPortal>

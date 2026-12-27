@@ -14,10 +14,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useCachedQuery } from '@/hooks/useCachedQuery';
 import { queries } from '@/zero/queries';
 import { listClawAuthAgents } from '@/services/claw/clawAuthAgentsService';
-import {
-  listMcpPublishRequests,
-  listPendingRequests,
-} from '@/services/claw/clawAdminService';
+import { listMcpPublishRequests, listPendingRequests } from '@/services/claw/clawAdminService';
 import { appsService } from '@/services/Apps/appsService';
 import type { AdminOrgScope } from '@/services/claw/clawAdminTypes';
 import { AgentsTab } from './AgentsTab';
