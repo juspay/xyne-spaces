@@ -22,6 +22,7 @@ import { useMcpHealth } from '@/hooks/useClawMcp';
 import { queryClient } from '@/services/clients/queryClient';
 import {
   approveClawDevice,
+  clawAdminActionErrorText,
   isClawDeviceNotApproved,
   signedInPasskeyUser,
 } from '@/services/claw/clawDevice';
@@ -211,7 +212,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
         refetch();
       }
     } catch (err) {
-      setConnectError(err instanceof Error ? err.message : 'Could not connect. Try again.');
+      setConnectError(clawAdminActionErrorText(err, 'Could not connect. Try again.'));
     } finally {
       setConnecting(false);
     }

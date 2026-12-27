@@ -86,6 +86,13 @@ it("asks nothing for a person who may not change the connector", async () => {
   expect(m.forget).not.toHaveBeenCalled();
 });
 
+it("saves nothing an admin could never approve", async () => {
+  for (const url of ["https://mcp.acme.example/caf\u00e9", "https://{{host}}.acme.example/sse"]) {
+    expect(await call("author", "POST", "/", { ...edit, httpConfigTemplate: { url } }), url).toBe(400);
+  }
+  expect(m.steps).toEqual([]);
+});
+
 describe("an approval", () => {
   const approve = () => call("admin", "POST", "/publish-requests/srv-1/approve");
   // An address, so nothing is looked up.

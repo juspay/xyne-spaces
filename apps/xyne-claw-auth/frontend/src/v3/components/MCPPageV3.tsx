@@ -465,24 +465,14 @@ export function MCPPageV3({ userId }: Props) {
   const handleAddConnection = useCallback(
     async (mcpServerId: string, credentials: Record<string, string>) => {
       const server = dedupedServers.find((s) => s.id === mcpServerId);
-      if (server?.type === "google") {
-        setShowAddDialog(false);
-        window.location.href = await connectOAuth(userId, "google");
-        return;
-      }
-      if (server?.type === "microsoft") {
-        setShowAddDialog(false);
-        window.location.href = await connectOAuth(userId, "microsoft");
-        return;
-      }
-      if (server?.oauth) {
-        // Generic OAuth connector (attio, honeycomb, …): redirect to consent
-        // instead of creating a credential-less (Unhealthy) connection.
-        setShowAddDialog(false);
-        window.location.href = await connectOAuth(userId, server.type);
-        return;
-      }
       try {
+        // An OAuth connector redirects to its consent page instead of creating a
+        // connection without credentials.
+        if (server && (server.type === "google" || server.type === "microsoft" || server.oauth)) {
+          setShowAddDialog(false);
+          window.location.href = await connectOAuth(userId, server.type);
+          return;
+        }
         await createConnection(userId, { mcpServerId, credentials });
         setShowAddDialog(false);
         reload();

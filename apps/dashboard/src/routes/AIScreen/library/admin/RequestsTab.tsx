@@ -454,7 +454,11 @@ export function RequestsTab({
       toast.success('Connector published');
       refreshMcp();
     },
-    onError: error => toast.error(clawAdminActionErrorText(error, 'Approve failed')),
+    onError: error => {
+      toast.error(clawAdminActionErrorText(error, 'Approve failed'));
+      // It may have changed since the list was loaded: show it as it is now.
+      refreshMcp();
+    },
   });
 
   const rejectMcp = useMutation({
