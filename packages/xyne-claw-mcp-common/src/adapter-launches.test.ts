@@ -55,6 +55,8 @@ describe("adapter launches vs the MCP service launch policy", () => {
     ["mongodb", { connectionString: "mongodb+srv://db.example.com/app?TLS=false" }],
     ["mongodb", { connectionString: "mongodb://db.example.com/app?tls=true&tlsAllowInvalidCertificates=true" }],
     ["mongodb", { connectionString: "mongodb+srv://db.example.com/?tlsInsecure=true" }],
+    ["clickhouse", { host: "db.example.com", port: "8123", secure: "false" }],
+    ["clickhouse", { host: "db.example.com", verify: " False" }],
   ])("%s starts only over TLS: %j", (type, credentials) => {
     expect(refusal(type, credentials)).toMatch(/^address: /);
     // A host the deployment lists may be reached without it, as an http launch's.
@@ -78,6 +80,7 @@ describe("adapter launches vs the MCP service launch policy", () => {
   it.each([
     ["grafana", { url: "https://grafana.example.com/path" }],
     ["databricks", { host: "dbc.example.com" }],
+    ["clickhouse", { host: "https://db.example.com", port: "8443" }],
     ["mongodb", { connectionString: "mongodb+srv://u:p@cluster.example.net/app?retryWrites=true&tls=true" }],
     ["mongodb", { connectionString: "mongodb://u:p@a.example.net:27017,b.example.net:27017/app?ssl=true&tlsAllowInvalidHostnames=false" }],
   ])("%s starts with %j", (type, credentials) => expect(refusal(type, credentials)).toBeNull());

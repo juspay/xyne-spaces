@@ -32,9 +32,8 @@ export const clickhouseAdapter: StdioMcpAdapter = {
     const user = String(credentials["user"] ?? "").trim();
     const password = String(credentials["password"] ?? "");
 
-    // SECURE/VERIFY default on (matches legacy behaviour) but are now
-    // credential-driven so plaintext-HTTP servers (e.g. port 8123) can opt out
-    // by setting secure="false". Only an explicit "false" disables them.
+    // On unless "false". The MCP service then starts it only for a host the deployment lists
+    // in MCP_ALLOWED_HTTP_HOSTS.
     const secure =
       String(credentials["secure"] ?? "true").trim().toLowerCase() === "false" ? "false" : "true";
     const verify =

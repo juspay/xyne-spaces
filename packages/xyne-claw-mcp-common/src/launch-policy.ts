@@ -7,8 +7,8 @@
  *   http <url>              https to a public host, or a host in MCP_ALLOWED_HTTP_HOSTS;
  *                           with MCP_HTTP_ONLY_LISTED=true, listed hosts only
  * and refuses env keys matching BLOCKED_ENV. The addresses given to an npx or uvx server or a binary
- * are https, and its MongoDB connection string asks for verified TLS, except for the hosts in
- * MCP_ALLOWED_HTTP_HOSTS and the deployment's own BITBUCKET_BASE_URL. Our own servers check theirs.
+ * are https, and its MongoDB connection string and ClickHouse settings ask for verified TLS, except for
+ * the hosts in MCP_ALLOWED_HTTP_HOSTS and the deployment's own BITBUCKET_BASE_URL. Our own servers check theirs.
  */
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -214,6 +214,13 @@ function checkMongoTls(value: string, policy: LaunchPolicy): string | null {
   return unchecked ? `address: a MongoDB connection string may not set ${unchecked[0]}` : null;
 }
 
+/** Why ClickHouse's settings may not be used: its server takes any value but "true" as off. */
+function checkClickHouseTls(env: Record<string, string>, policy: LaunchPolicy): string | null {
+  if (hostAllowed(env["CLICKHOUSE_HOST"] ?? "", policy.httpHosts)) return null;
+  const off = ["CLICKHOUSE_SECURE", "CLICKHOUSE_VERIFY"].some((key) => env[key] !== undefined && String(env[key]).toLowerCase() !== "true");
+  return off ? "address: ClickHouse is reached only over TLS with its certificate checked (secure and verify must be true)" : null;
+}
+
 /** Why an address among a stdio launch's env and arguments may not be used. */
 function checkStdioTls(values: string[], policy: LaunchPolicy): string | null {
   for (const [i, value] of values.map((v) => v.trim()).entries()) {
@@ -252,7 +259,7 @@ export function checkLaunch(spec: LaunchSpec, policy: LaunchPolicy): string | nu
     if (!name || rest.length > 0) return `${BUILTIN_SERVER_CMD}: expected exactly one server name`;
     return BUILTIN_SERVERS.has(name) ? null : `${BUILTIN_SERVER_CMD}: unknown server ${name}`;
   }
-  const withoutTls = checkStdioTls([...Object.values(spec.env), ...spec.args].map(String), policy);
+  const withoutTls = checkStdioTls([...Object.values(spec.env), ...spec.args].map(String), policy) ?? checkClickHouseTls(spec.env, policy);
   if (withoutTls) return withoutTls;
   // Exact command names only, not paths.
   if (spec.cmd === "npx") return checkNpx(spec.args, policy);
