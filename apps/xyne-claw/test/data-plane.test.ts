@@ -86,7 +86,7 @@ beforeAll(async () => {
     if (req.url === "/v1/sandbox/file") return json(200, { inline: { ref: "r_file", marker: "⟦ref:r_file⟧", facts: { chars: body.length, tokens: 1, empty: false } }, chars: body.length });
     if (req.url === "/v1/runs/end") return json(200, { ok: true });
     if (req.url === "/v1/runs/release") return releaseReply();
-    if (req.url === "/v1/decide") return json(200, { answers: { multiStep: { type: "noul", noul: 0.91 } } });
+    if (req.url === "/v1/decide") return json(200, { answers: { multiStep: { type: "noul", noul: 0.91 }, pii: { type: "noul", noul: body.includes("salary") ? 0.97 : 0.02 } } });
     if (req.url === "/v1/refs/seal") {
       const items = (JSON.parse(body).items as Array<{ text: string }>).map((it, i) => {
         const ref = `r_${String(i).padStart(24, "e")}`;
@@ -192,6 +192,33 @@ function kubeconfigToNowhere(): string {
   }));
   return file;
 }
+
+describe("an address a browser tool opens", () => {
+  it.each(["page-navigate", "open-url", "sandbox-pw-navigate"])("is judged at the data plane before %s opens it", async (slug) => {
+    // The direct xor key is for searches, not for this.
+    vi.stubEnv("XYNE_COLLEAGUE_CALL_XOR_API_KEY", "unused");
+    // The whole address is judged, to its end.
+    const url = `https://example.com/${slug}?from=${"1.".repeat(4_000)}&about=salary`;
+    try {
+      await dp.withDataPlaneRun("sess-browser", "tok", async () => {
+        const { loadCustomTools } = await import("../src/custom-tools.js");
+        const { tools } = loadCustomTools(
+          { sandboxRepo: "browser", tools: { custom: ["sandbox-pw-navigate"] } },
+          { userId: "u", conversationId: "conv-browser", agentSlug: "a" },
+          { sessionId: "sess-browser", sessionToken: "tok" },
+        );
+        const result = await tools.find((t) => t.name === slug)!.execute("call-1", { url }, undefined, undefined, {} as never);
+        expect(JSON.stringify(result)).toMatch(/Error: Blocked: .*PII/);
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const asked = seen.filter((s) => s.path === "/v1/decide");
+    expect(asked).toHaveLength(1);
+    expect(JSON.parse(asked[0]!.body)).toMatchObject({ credential: "r_classifier", request: { state: expect.stringContaining(url) } });
+    expect(seen.some((s) => s.path.includes("/surface/call"))).toBe(false);
+  });
+});
 
 describe("a sandbox's git list", () => {
   const request = { profileKey: "team", ns: "n", claim: "c", tpl: "t", exp: 1_900_000_000 };
@@ -515,6 +542,59 @@ describe("tool results", () => {
   });
 });
 
+describe("text from outside in a tool result", () => {
+  const REF = "⟦ref:r_0000000000000000000000a1⟧";
+  const MARKED = (inside: string) => new RegExp(`^<outside-text id="([0-9a-f]{12})">\\n${inside}\\n</outside-text id="\\1">$`);
+  const SEALED = "⟦ref:r_e+\\d⟧";
+  type History = { content: Array<{ type: string; text: string }>; details?: Record<string, unknown> };
+  const run = async (tool: { name: string; mcpToolName?: string; source?: string }, content: unknown[], details: Record<string, unknown> = {}) =>
+    dp.withDataPlaneRun("sess-outside", "tok", async () => {
+      const [sealed] = dp.sealToolResults([{ ...tool, execute: async (_id: string, _args: unknown) => ({ content, details }) }]);
+      const history = (await sealed!.execute("call-o", {})) as unknown as History;
+      return { history, card: dp.takeToolCard("call-o")! };
+    });
+  const text = (t: string) => ({ type: "text", text: t });
+  const sealedTexts = () => seen.filter((x) => x.path === "/v1/refs/seal").flatMap((x) => (JSON.parse(x.body).items as Array<{ text: string }>).map((i) => i.text));
+
+  it("an MCP result is marked by its reference, unopened; the stored card and the citation tokens stay as they were", async () => {
+    const { history, card } = await run({ name: "jira__search", mcpToolName: "search" }, [text(REF)], { clfTokens: ["[clf-call-o#1]"] });
+    expect(history.content[0]!.text).toMatch(MARKED(REF));
+    expect(card.result.content).toEqual([text(REF)]);
+    expect(card.result.details).toEqual({ clfTokens: ["[clf-call-o#1]"] });
+    const { extractSessionClfTokens } = await import("xyne-claw-shared");
+    expect(extractSessionClfTokens([{ role: "toolResult", ...history }])).toEqual(["[clf-call-o#1]"]);
+    expect(sealedTexts()).toEqual([]);
+  });
+
+  it("a notice around a reference stays outside the marks, for an MCP result and a saved one", async () => {
+    const notice = `[full result saved as "x"]\n\n${REF}`;
+    for (const tool of [{ name: "jira__search", mcpToolName: "search" }, (await import("../src/saved-result-tools.js")).createSavedResultTools()[0]!]) {
+      seen = [];
+      const { history, card } = await run(tool, [text(notice)]);
+      const [plain, marked] = sealedTexts();
+      expect(plain).toBe(notice);
+      expect(marked).toMatch(/^\[full result saved as "x"\]\n\n<outside-text id="([0-9a-f]{12})">\n⟦ref:r_0+a1⟧\n<\/outside-text id="\1">$/);
+      expect(history.content[0]!.text).toMatch(/^⟦ref:r_e+1⟧$/);
+      expect((card.result.content[0] as { text: string }).text).toMatch(/^⟦ref:r_e+0⟧$/);
+    }
+  });
+
+  it("a shared tool's text is marked whole, and an image stays as it is", async () => {
+    const image = { type: "image", data: "AAAA", mimeType: "image/png" };
+    const { history, card } = await run({ name: "sandbox-run", source: "custom:sandbox" }, [text("README text"), image]);
+    expect(history.content[0]!.text).toMatch(MARKED(SEALED));
+    expect(history.content[1]).toEqual(image);
+    expect((card.result.content[0] as { text: string }).text).toMatch(new RegExp(`^${SEALED}$`));
+  });
+
+  it("our own words aren't: a status, a queued write's notice, a subagent's answer", async () => {
+    const status = await run({ name: "Spaces__spaces-fetch-attachment", mcpToolName: "spaces-fetch-attachment" }, [text("Saved to .context/a.pdf")]);
+    const queued = await run({ name: "jira__create", mcpToolName: "create" }, [text(REF)], { ownText: true });
+    const subagent = await run({ name: "spaces" }, [text(REF)]);
+    for (const { history } of [status, queued, subagent]) expect(history.content[0]!.text).toMatch(/^⟦ref:r_[0-9a-e]+⟧$/);
+  });
+});
+
 describe("token estimates", () => {
   it("count a marker as its reference's tokens, learning unknown ones", async () => {
     await dp.withDataPlaneRun("sess-9", "tok", async () => {
@@ -798,6 +878,39 @@ describe("a run whose pod drains", () => {
     const result = seen.filter((s) => s.path.endsWith("/webhook/result")).map((s) => JSON.parse(s.body));
     expect(result).toEqual([expect.objectContaining({ status: "completed", pendingActions: [expect.objectContaining({ tool: "send" })] })]);
     if (cut) expect(result[0].result).toContain("restarted before I finished");
+  }, 30_000);
+
+  it("the model reads a connector's result between marks and a queued write's notice without; the system prompt, with the rule, is the same on every call", async () => {
+    const { executeRunFromPayload } = await import("../src/run-execution.js");
+    const { OUTSIDE_TEXT_RULE } = await import("../src/outside-text.js");
+    const tool = (name: string) => ({ name, description: name, inputSchema: { type: "object", properties: {} } });
+    mcpServers = [{ serverType: "jira", serverName: "jira", tools: [tool("search"), tool("send")] }];
+    toolReply = (body) =>
+      json(200, {
+        inline: { ref: REF, marker: MARKER, facts: { chars: 12, tokens: 3, empty: false } }, chars: 12, citationTokens: 0, clfTokens: [],
+        ...((body["call"] as { tool: string }).tool === "send" ? { pendingAction: { sealedJson: "⟦ref:r_0000000000000000000000c3⟧", tool: "send", signature: "s1" } } : {}),
+      });
+    ticketReply = () => json(200, { success: true, data: { runId: "run_1", claimTicket: "t1", platformCredentialRef: "r_platform", classifierCredentialRef: "r_classifier" } });
+    const prompts: Array<Array<{ role: string; content: unknown }>> = [];
+    llmReply = (body) => {
+      const messages = (body["request"] as { messages: Array<{ role: string; content: unknown }> }).messages;
+      prompts.push(messages);
+      return prompts.length === 1 ? callTool("jira__search") : prompts.length === 2 ? callTool("jira__send") : answer("done");
+    };
+    try {
+      await executeRunFromPayload({ sessionId: "sess-marks", sessionToken: "tok", userId: "u", task: "do it", agentConfig: { tools: { direct: ["jira__search", "jira__send"] } }, callbackUrl: `${process.env["XYNE_CLAW_AUTH_URL"]}/claw/api/v1/webhook/result` } as never);
+    } finally {
+      mcpServers = [];
+      ticketReply = undefined;
+    }
+    const system = prompts.slice(0, 3).map((messages) => JSON.stringify(messages[0]));
+    expect(system[0]).toContain(JSON.stringify(OUTSIDE_TEXT_RULE).slice(1, -1));
+    expect(new Set(system).size).toBe(1);
+    const results = prompts[2]!.filter((m) => m.role === "tool").map((m) => JSON.stringify(m.content));
+    expect(results).toHaveLength(2);
+    expect(results[0]).toMatch(new RegExp(`<outside-text id=[^>]+>\\\\n${MARKER}\\\\n</outside-text id=`));
+    expect(results[1]).toContain(MARKER);
+    expect(results[1]).not.toContain("outside-text");
   }, 30_000);
 
   it("ends here when it had finished its answer", async () => {

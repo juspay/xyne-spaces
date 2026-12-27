@@ -33,12 +33,13 @@ import { CardClick, INTAKE_KEY_CHANGED, TASK_SEAL_REFUSED, TransitKey, type RunC
 import { createLogger } from "../logger.js";
 import type { RunFile } from "./run-files.js";
 import { errMsg } from "./errors.js";
+import type { PasskeyProof } from "./passkey-proof.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { ENCRYPTION_SCOPE_TOKEN_HEADER, MAX_RUN_CREDENTIALS, runEncryptionScopeToken } from "./encryption-scope-token.js";
 import type { ProviderConfig } from "./agent-provider-config.js";
 import { runtimeKey } from "./providers.js";
 import { credentialClaim, credentialHandle, type CredentialScope } from "./provider-credential-scope.js";
-import { mintEncryptionScopeToken } from "./encryption-scope-token.js";
+import { mintEncryptionScopeToken, signedRequestScopeToken } from "./encryption-scope-token.js";
 import type { DispatchRequest } from "xyne-claw-shared/mcp/protocol";
 import { keepBotNote } from "./bot-notes.js";
 import { getAgentBotAuth } from "./spaces-bot.js";
@@ -163,6 +164,35 @@ export function runStartText(input: { task: string; signedTask?: string | undefi
 } {
   const command = input.command ?? taskCommandName(input.task);
   return { task: input.signedTask ?? input.task, ...(command ? { command } : {}) };
+}
+
+/** The command a device signature names beside its message (task-command-names.ts messageCommand). The data plane checks the signature. */
+export function signedCommand(deviceSignature: string): string | undefined {
+  try {
+    const claims = JSON.parse(Buffer.from(deviceSignature.split(".")[1] ?? "", "base64url").toString("utf8")) as { command?: unknown };
+    return typeof claims.command === "string" ? claims.command : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A command sent in a Spaces message, and what proves it: the sender's device signature, with Spaces' word for the agent it went to. */
+export interface SignedCommand {
+  command: string;
+  deviceSignature: string;
+  message: string;
+  spacesAgent?: string | undefined;
+}
+
+/** What `/v1/commands/check` needs besides the command, for `userId`'s message to `agent` in `conversationId`. */
+export function commandProof(signed: SignedCommand, agent: { id: string; orgId: string }, userId: string, conversationId: string): { scopeToken: string; deviceSignature: string; message: string; spacesAgent?: string } {
+  return { scopeToken: signedRequestScopeToken(agent, userId, conversationId), deviceSignature: signed.deviceSignature, message: signed.message, ...(signed.spacesAgent ? { spacesAgent: signed.spacesAgent } : {}) };
+}
+
+/** Have the data plane check a control command (plane/commands.rs): a DataPlaneError 403 when the sender's device didn't sign it. */
+export async function checkCommand(signed: SignedCommand, agent: { id: string; orgId: string }, userId: string, conversationId: string): Promise<void> {
+  const { scopeToken, ...proof } = commandProof(signed, agent, userId, conversationId);
+  await call("/v1/commands/check", { ...proof, command: signed.command }, AnyObject, { [ENCRYPTION_SCOPE_TOKEN_HEADER]: scopeToken });
 }
 
 export class DataPlaneError extends Error {
@@ -617,8 +647,10 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
   const continuation = !!input.approval && "continues" in input.approval;
   const context = !continuation && input.context?.trim() ? input.context : undefined;
   const cardClick = !!input.approval && "card" in input.approval && !!input.approval.card;
+  // A message's run has the command its signature names (`/design`), if any.
+  const messageCommand = input.approval && "deviceSignature" in input.approval && input.approval.message && !cardClick ? signedCommand(input.approval.deviceSignature) : undefined;
   // A sealed task has no text here: its command is the one the browser sent beside it and signed.
-  const start = input.sealedTask ? runStartText({ task: "", command: input.command }) : runStartText(input);
+  const start = input.sealedTask ? runStartText({ task: "", command: input.command }) : runStartText({ ...input, command: messageCommand ?? input.command });
   const spacesHistory = !continuation && input.spacesHistory ? await spacesHistoryFor(input.tokenScope.agentId, input.spacesHistory) : undefined;
   // Everything the run starts from is sealed at the data plane here: the task, the context
   // and what the user attached (run-files.ts). claw gets references and names.
@@ -626,6 +658,7 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     "/v1/runs/start",
     {
       ...(continuation || cardClick ? {} : input.sealedTask ? { sealedTask: input.sealedTask, ...(input.command ? { command: input.command } : {}) } : { task: start.task }),
+      ...(messageCommand ? { command: messageCommand } : {}),
       ...(input.makeTitle && !continuation && !cardClick ? { title: true } : {}),
       ...(context ? { context } : {}),
       ...(spacesHistory ? { spacesHistory } : {}),
@@ -1141,9 +1174,9 @@ export async function finishCredentialGrant(
   return call("/v1/credentials/grant/finish", { credential: credentialClaim(credential), kind, flow: input.flow, ...(input.code ? { code: input.code } : {}), deviceSignature: input.deviceSignature }, Reply, scoped(actor, [credential], ["encrypt"]));
 }
 
-/** A key copied to a shared row the acting person owns, on their signature (op "share"). */
-export async function copyCredential(actor: ConnectionActor, from: CredentialScope, to: CredentialScope, deviceSignature: string): Promise<SealedCredential> {
-  return call("/v1/credentials/copy", { from: credentialClaim(from), to: credentialClaim(to), deviceSignature }, Sealed, scoped(actor, [from, to], ["encrypt", "decrypt"]));
+/** A key copied to a shared row the acting person owns, on their passkey's approval (purpose "share"). */
+export async function copyCredential(actor: ConnectionActor, from: CredentialScope, to: CredentialScope, approval: PasskeyProof): Promise<SealedCredential> {
+  return call("/v1/credentials/copy", { from: credentialClaim(from), to: credentialClaim(to), approval }, Sealed, scoped(actor, [from, to], ["encrypt", "decrypt"]));
 }
 
 // ── Stored agent texts (the data plane's plane/texts.rs) ─────────────────────────────────────

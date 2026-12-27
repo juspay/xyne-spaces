@@ -264,6 +264,12 @@ function streamThenClose(response: Response, agent: { close(): Promise<unknown> 
 }
 
 async function bufferCapped(response: Response, maxBytes: number, url: string): Promise<Response> {
+  const { status, statusText, headers } = response;
+  return new Response(await readCapped(response, maxBytes, url), { status, statusText, headers });
+}
+
+/** The whole body, or SafeFetchError `response-too-large` as soon as it passes `maxBytes`. */
+export async function readCapped(response: Response, maxBytes: number, url: string): Promise<Buffer<ArrayBuffer>> {
   const chunks: Buffer[] = [];
   let total = 0;
   if (response.body) {
@@ -283,8 +289,7 @@ async function bufferCapped(response: Response, maxBytes: number, url: string): 
       await reader.cancel().catch(() => undefined);
     }
   }
-  const { status, statusText, headers } = response;
-  return new Response(Buffer.concat(chunks), { status, statusText, headers });
+  return Buffer.concat(chunks);
 }
 
 /**

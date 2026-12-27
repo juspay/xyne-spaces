@@ -322,7 +322,7 @@ export function AdminPage({ userId }: Props) {
     setGlobalMcpSaving(server.type);
     setGlobalMcpFormErrors((prev) => ({ ...prev, [server.type]: "" }));
     try {
-      await setAdminMcpGlobalCreds(userId, server.type, credentials);
+      await setAdminMcpGlobalCreds(userId, server, credentials);
       handleCloseForm(server.type);
       loadGlobalMcpServers();
     } catch (err) {

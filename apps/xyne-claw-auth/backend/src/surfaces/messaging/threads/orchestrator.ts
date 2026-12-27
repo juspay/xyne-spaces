@@ -156,6 +156,8 @@ async function dispatchTask(
       agent,
       userId,
       task,
+      // In a group, what goes around the sender's text can hold what others said there.
+      startedByPerson: !msg.isGroup || task === args.rawTask,
       conversationId,
       eventType: msg.isGroup ? "APP_MENTIONED" : "DIRECT_MESSAGE",
       idempotencyKey: `${account.channel}:${account.id}:${msg.messageId}:${conversationId}`,

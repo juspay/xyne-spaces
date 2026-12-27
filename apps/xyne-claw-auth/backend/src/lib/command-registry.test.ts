@@ -7,6 +7,7 @@ import {
   taskPrefixCommandNames,
 } from "@xyne/shared/commands";
 import { IMMEDIATE_TASK_COMMAND_RE, LOOP_COMMANDS, TASK_COMMAND_NAMES } from "xyne-claw-shared";
+import { messageCommand } from "xyne-claw-shared/task-command-names";
 import { parseSlashCommand } from "./parseSlashCommand.js";
 import { buildHelpText } from "./webhook-commands/help.js";
 
@@ -72,6 +73,7 @@ describe("every webhook command routes, is listed in /help, and has its own help
         parseExperimentCommand(invocation) !== null ||
         (def.kind === "task-prefix" && IMMEDIATE_TASK_COMMAND_RE.test(invocation));
       expect(routed).toBe(true);
+      expect(messageCommand(invocation)).toBeDefined();
       expect(buildHelpText({ chat: false })).toContain(`\`/${def.name}`);
       expect(buildHelpText({ chat: false, command: def.name })).toContain(`/${def.name}`);
       expect(parseSlashCommand(`/help ${def.name}`)).toEqual({ kind: "help", command: def.name });

@@ -39,7 +39,6 @@ export interface StreamRecord {
   query: string;
   channelIds: string[];
   webSearchEnabled: boolean;
-  deepResearchEnabled: boolean;
   attachments: MessageAttachment[];
   version?: 'v1' | 'v2';
 }
@@ -93,7 +92,6 @@ class XyneAIStreamStorage {
     query: string,
     channelIds: string[],
     webSearchEnabled: boolean,
-    deepResearchEnabled: boolean,
     attachments: MessageAttachment[],
     initialMessages: Message[],
     version?: 'v1' | 'v2',
@@ -119,7 +117,6 @@ class XyneAIStreamStorage {
         query,
         channelIds,
         webSearchEnabled,
-        deepResearchEnabled,
         attachments,
         ...(version && { version }),
       };

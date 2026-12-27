@@ -16,10 +16,8 @@ import * as sandbox from "./sandbox/index.js";
 import * as sandboxPw from "./sandbox-pw/index.js";
 import * as createReport from "./create-report/index.js";
 import * as deskReport from "./desk-report/index.js";
-import * as genius from "./genius/index.js";
 import * as visualize from "./visualize/index.js";
 import * as webSearch from "./web-search/index.js";
-import * as deepResearch from "./deep-research/index.js";
 import * as generateImage from "./generate-image/index.js";
 import * as postmanSbx from "./postman-sbx/index.js";
 import * as todo from "./todo/index.js";
@@ -164,17 +162,12 @@ register(reactArtifact.publishArtifactAppTool);
 register(createReport.createHtmlReportTool);
 register(deskReport.createDeskReportTool);
 
-// Register genius tools
-register(genius.geniusAnalyticsTool);
-register(genius.geniusInvestigationTool);
-
 // Register visualize tool — renders a chart from data the agent already has,
 // reusing the Analytics module's chart contracts + renderer registry.
 register(visualize.visualizeTool);
 
-// Register web-search and deep-research tools
+// Register web-search tool
 register(webSearch.webSearchTool);
-register(deepResearch.deepResearchTool);
 
 // Register generate-image tool
 register(generateImage.generateImageTool);

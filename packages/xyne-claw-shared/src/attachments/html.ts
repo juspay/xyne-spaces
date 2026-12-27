@@ -10,11 +10,6 @@
  *
  * Sibling of pdf-attachment.ts, xlsx-attachment.ts, video-attachment.ts.
  */
-import { matchesAttachmentType, HTML_ATTACHMENT } from "../attachment-types.js";
-
-export function isHtmlAttachment(fileName: string, mimeType?: string | null): boolean {
-  return matchesAttachmentType(fileName, mimeType, HTML_ATTACHMENT.mimeTypes, HTML_ATTACHMENT.extensions);
-}
 
 /** Cap total HTML size we write into context — anything bigger is truncated
  *  with a footer note so a runaway page doesn't poison the agent's context. */

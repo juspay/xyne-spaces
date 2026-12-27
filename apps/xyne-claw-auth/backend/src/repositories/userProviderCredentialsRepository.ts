@@ -4,8 +4,8 @@ import { sharedCredentialScope, userCredentialScope, type CredentialFields, type
 import type { UserProviderCredentials, SharedProviderCredential } from "@prisma/client";
 import type { SealedCredential } from "../lib/data-plane.js";
 
-/** A user's credential row as used: its key's vault scope attached (provider-credential-scope.ts). */
-export type EffectiveUserCredRow = UserProviderCredentials & { vaultScope: CredentialScope };
+/** A user's credential row as used: its key's vault scope attached (provider-credential-scope.ts), and the name of the shared key it uses, if any. */
+export type EffectiveUserCredRow = UserProviderCredentials & { vaultScope: CredentialScope; sharedCredentialName?: string };
 
 const withOwner = { sharedCredential: true, user: { select: { orgId: true } } } as const;
 
@@ -29,6 +29,7 @@ function materialize(
     baseUrl: rest.baseUrl ?? shared.baseUrl,
     reasoningEffort: rest.reasoningEffort ?? shared.reasoningEffort,
     vaultScope: sharedCredentialScope(shared),
+    sharedCredentialName: shared.name,
   };
 }
 

@@ -5,10 +5,12 @@
  *
  *   POST /devices/challenge { purpose: "register" | "approve" | "admin" | "org-admin" | "org-address"
  *                             | "agent-grant" | "llm-endpoint" | "add-passkey" | "remove-passkey" | "passkeys-reset"
- *                             | "revoke" | "delegate" | "delegate-connection", devicePublicKey?, label?, action?,
- *                             target?, agent?, grants?, origin?, passkey?, delegation? }  ("admin" and
- *                             "org-address": lib/admin-passkey.ts; the admin route that needs it, not the browser,
- *                             confirms it. "org-admin" and "agent-grant": confirmed by admins-change
+ *                             | "revoke" | "delegate" | "delegate-connection" | "share",
+ *                             devicePublicKey?, label?, action?, target?, agent?, grants?, origin?,
+ *                             passkey?, delegation?, share? }  ("admin" and "org-address":
+ *                             lib/admin-passkey.ts; the admin route that needs it, not the browser,
+ *                             confirms it. "share": sent back with the request that shares the key.
+ *                             "org-admin" and "agent-grant": confirmed by admins-change
  *                             (or push-allowed-change) and agent-grants-change)
  *   POST /devices/register  { challenge, credential, name?, spacesVouch | approval }: a first passkey
  *                             with Spaces' vouch → { emailCode: { id, sentTo } }, saved once its code
@@ -103,12 +105,14 @@ const Origin = z.string().min(1).max(256);
 // What the passkey approves for a scheduled job or a connection (devices.rs `delegation_hash`): relayed
 // whole, so a field added there isn't dropped here and the approval still matches.
 const Delegation = z.record(z.string().max(32), z.union([z.string().max(256), z.number()]));
+// A model key copied to a shared row (devices.rs `share_hash`).
+const Share = z.object({ from: z.string().max(256), fromAgent: z.string().max(128).optional(), to: z.string().max(256) }).strict();
 // A sandbox profile's target names every repo of it; any other target is short.
 const MAX_TARGET = 8192;
 const Proof = { challenge: b64, assertion: Assertion };
 const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   challenge: z.object({
-    purpose: z.enum(["register", "approve", "admin", "org-admin", "org-address", "agent-grant", "llm-endpoint", "add-passkey", "remove-passkey", "passkeys-reset", "revoke", "delegate", "delegate-connection"]),
+    purpose: z.enum(["register", "approve", "admin", "org-admin", "org-address", "agent-grant", "llm-endpoint", "add-passkey", "remove-passkey", "passkeys-reset", "revoke", "delegate", "delegate-connection", "share"]),
     devicePublicKey: b64.optional(),
     label: str,
     action: z.string().regex(/^[a-z-]{1,64}$/).optional(),
@@ -118,6 +122,7 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
     origin: Origin.optional(),
     passkey: b64.max(1024).optional(),
     delegation: Delegation.optional(),
+    share: Share.optional(),
   }),
   register: z.object({
     challenge: b64,

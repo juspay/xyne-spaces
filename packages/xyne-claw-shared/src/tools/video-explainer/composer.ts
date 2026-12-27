@@ -275,8 +275,8 @@ async function renderManim(
 
 /**
  * Render an ordered set of D2 boards to a silent progressive-reveal clip,
- * entirely offline: d2 (layout+SVG) → rsvg-convert (raster) → ffmpeg. No
- * headless browser and no network, so it runs in the sealed studio image.
+ * entirely offline: d2 (layout+SVG) → rsvg-convert (raster) → ffmpeg. It needs
+ * no headless browser and no network.
  */
 export function buildD2TransitionPlan(stepCount: number): {
   filterComplex: string;

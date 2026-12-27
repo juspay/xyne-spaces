@@ -40,6 +40,7 @@ vi.mock("./encryption-scope-token.js", () => ({
   MAX_RUN_CREDENTIALS: 64,
   runEncryptionScopeToken: (s: { creds: unknown[] }) => `token-with-${s.creds.length}-creds`,
   mintEncryptionScopeToken: mint,
+  signedRequestScopeToken: () => "scope-signed",
 }));
 
 // A tiny in-memory claw-auth database for ensureText: equality wheres (and Json `equals`).
@@ -156,6 +157,18 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("prepareDataPlaneRun", () => {
+  it("starts a message's run with the command its signature names", async () => {
+    fakePlane();
+    const signature = (claims: object) => `dev.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
+    const start = (claims: object, extra = {}) =>
+      prepareDataPlaneRun({ sessionId: "s", scopeToken: "t", tokenScope: scope(), task: "Reply to message m", context: undefined, providerConfigs: undefined, approval: { deviceSignature: signature(claims), message: "m", ...extra } });
+    const run = await start({ command: "/design" });
+    expect(calls.at(-1)!.body).toMatchObject({ message: "m", command: "/design" });
+    expect(run.taskMeta.command).toBe("/design");
+    await start({});
+    expect(calls.at(-1)!.body).not.toHaveProperty("command");
+  });
+
   it("starts the run under the scope token, seals task and context, and hands out credential handles", async () => {
     fakePlane();
     const [claude, codex, copilot, unlisted] = [cred("creds/user/claude"), cred("creds/user/codex"), cred("creds/user/copilot"), cred("creds/user/openrouter")];

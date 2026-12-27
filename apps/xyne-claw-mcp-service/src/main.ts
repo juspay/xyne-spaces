@@ -28,13 +28,14 @@ import { callEnv } from "xyne-claw-shared/mcp/call-env";
 import { SPACES_HOST_RELAY_PATH, SPACES_HOST_TOKEN_HEADER } from "xyne-claw-shared/mcp/protocol";
 import { configuredFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import { setMcpServersHost } from "xyne-claw-shared/mcp/spaces-tools/host";
+import { setUpReader } from "xyne-claw-shared/reader";
 import { clawAuthUrl } from "xyne-claw-shared/tools/claw-auth-url";
 import { AssertionVerifier, callerKeysFromEnv } from "./auth.js";
 import { createMcpServiceApp } from "./app.js";
 import { finishCalls, within } from "./finish-calls.js";
 import { numberSetting } from "./number-setting.js";
 import { poolCloseAll } from "./pool.js";
-import { checkChildSandbox } from "./child-sandbox.js";
+import { checkChildSandbox, readerSandboxFailure, sandboxedReader } from "./child-sandbox.js";
 import { childBaseEnv } from "./child-env.js";
 import { sharedStateFromEnv } from "./shared-state.js";
 
@@ -79,6 +80,10 @@ setMcpServersHost({
 const port = numberSetting("CLAW_MCP_PORT", 3010, 0);
 // Every stdio MCP server runs in a bubblewrap sandbox: one must start here, or none could.
 checkChildSandbox(childBaseEnv());
+// So does each file and web page read here, without the network: where that can't start, they are refused.
+const noReader = readerSandboxFailure();
+if (noReader) log.error(`[mcp-service] files and web pages can't be read here, no sandbox for them starts: ${noReader}`);
+setUpReader({ sandbox: sandboxedReader, unavailable: noReader !== undefined });
 
 const server = createMcpServiceApp(verifier, undefined, undefined, shared).listen(port, () => {
   log.info(`[mcp-service] listening on :${port}`);

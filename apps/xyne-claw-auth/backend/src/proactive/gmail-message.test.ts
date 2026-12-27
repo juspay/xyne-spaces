@@ -96,5 +96,7 @@ describe("message bodies", () => {
     expect(messageBodyText(plain)).toBe("Please confirm.");
     const html = message({ payload: { mimeType: "text/html", body: { data: encode("<p>Hi&nbsp;there</p><br>Thanks") } } });
     expect(messageBodyText(html)).toBe("Hi there\n\nThanks");
+    const styled = message({ payload: { mimeType: "text/html", body: { data: encode("Total<style>p{}</style>USD<script>x</script>50") } } });
+    expect(messageBodyText(styled)).toBe("Total USD 50");
   });
 });

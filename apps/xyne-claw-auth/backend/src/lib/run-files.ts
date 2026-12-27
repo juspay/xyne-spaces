@@ -10,6 +10,7 @@
  */
 import { MAX_OPENED_BYTES } from "./delivered-files.js";
 import { convertAttachments, type AttachmentInput, type ResolvedAttachment } from "xyne-claw-shared/attachments";
+import { withReaderCall } from "xyne-claw-shared/reader";
 
 /** One file for runs/start. */
 export interface RunFile {
@@ -91,8 +92,8 @@ async function resolve(attachments: AttachmentInput[], log: (m: string) => void)
       continue;
     }
     // Loaded only when needed: the storage client wants its bucket configured.
-    const storage = a.gcsRef ? await import("../services/storageService.js") : undefined;
-    const buf = a.gcsRef && storage ? await storage.gcsService.getFileBuffer(a.gcsRef).catch(() => null) : null;
+    const store = a.gcsRef ? await import("./run-attachment-store.js") : undefined;
+    const buf = a.gcsRef && store ? await store.readRunAttachment(a.gcsRef) : null;
     if (!buf) {
       log(`attachment ${attachments.indexOf(a)} could not be fetched; dropped`);
       continue;
@@ -104,17 +105,18 @@ async function resolve(attachments: AttachmentInput[], log: (m: string) => void)
 
 /**
  * The run's files for the data plane, and the attachments claw still needs (images, videos).
- * Throws when a document can't be converted, as claw did.
+ * A document that can't be read is a file that says so. They are read as `person`'s.
  */
 export async function runFiles(
   attachments: AttachmentInput[] | undefined,
   contextFiles: Array<{ path: string; content: string }>,
   log: (m: string) => void,
+  person: string,
 ): Promise<{ files: RunFile[]; forClaw: AttachmentInput[] }> {
   const all = attachments ?? [];
   const forClaw = all.filter(isImageOrVideo);
   const documents = await resolve(all.filter((a) => !isImageOrVideo(a)), log);
-  const converted = documents.length > 0 ? (await convertAttachments(documents, log)).derivedContextFiles : [];
+  const converted = documents.length > 0 ? (await withReaderCall({ person }, () => convertAttachments(documents, log))).derivedContextFiles : [];
   const files = withinLimits([...contextFiles, ...converted].map((f) => ({ name: fileNameFor(f.path), text: f.content })));
   return { files, forClaw };
 }

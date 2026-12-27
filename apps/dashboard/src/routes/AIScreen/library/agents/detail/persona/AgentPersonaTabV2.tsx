@@ -144,7 +144,7 @@ export function AgentPersonaTabV2({
 
       <PersonalHarnessSection agentSlug={agent.slug} />
 
-      <CredentialsCard slug={agent.slug} canRead={canEdit} canManage={canManageCredentials} />
+      <CredentialsCard agent={agent} canRead={canEdit} canManage={canManageCredentials} />
     </div>
   );
 }

@@ -4,6 +4,7 @@
  * sandbox router, list requests to a fake data plane that signs with a test key.
  */
 import { execFileSync, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +15,8 @@ import type { ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
 import { SHARED_SANDBOX_PROFILE_KEY } from "./shared-profile-keys.js";
 import { REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
+import { postmanSbxRunCollection } from "../postman-sbx/tools.js";
+import { createVideoExplainer } from "../video-explainer/tools.js";
 import { sandboxCreate, sandboxListProfiles, sandboxRepoSetup, sandboxRun, type RepoSetupConfig } from "./tools.js";
 import { startFakeK8s, startFakeRouter, fakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
 
@@ -143,6 +146,16 @@ describe("sandbox-create", () => {
     expect(Object.keys(claim!.metadata)).toEqual(["name", "namespace", "labels"]);
     expect(claim!.spec.sandboxTemplateRef.name).toBe("kata-workspace-template");
     expect(signer.requests.length).toBe(requests);
+  });
+
+  it("a sandbox lives at most a day, whatever the model asks for", async () => {
+    const before = k8s.claimBodies.length;
+    await sandboxCreate.execute({ timeoutMs: 30 * 24 * 3600_000, idleTimeoutMs: 2 ** 31 }, chat());
+    const [claim] = claimsSince(before);
+    const left = Date.parse(claim!.spec.lifecycle.shutdownTime) - Date.now();
+    expect(left).toBeGreaterThan(23 * 3600_000);
+    expect(left).toBeLessThanOrEqual(24 * 3600_000 + 60_000);
+    expect(claim!.metadata.labels!["xyne.ai/sandbox-idle-ms"]).toBe(String(3 * 3600_000));
   });
 
   it("with a template named by the agent and no profile: no annotation", async () => {
@@ -406,6 +419,29 @@ describe("sandbox-repo-setup", () => {
       expect(claims[0]!.spec.sandboxTemplateRef.name).toBe(SBX_GIT.template);
       expectVerifiedList(claims[0]!, SHARED_SANDBOX_PROFILE_KEY);
     });
+  });
+
+  it("keeps a delegated sandbox read-only even when setup asks to write", async () => {
+    await withSharedSandboxBuiltIn(async () => {
+      const ctx = chat({ forceReadOnlySandbox: "true" });
+      expect(await setup(ctx, "proj-a")).not.toMatch(/^Error/);
+      const before = router.sent.length;
+      expect(await postmanSbxRunCollection.execute({ collectionJson: "{}" }, ctx)).toContain("read-only");
+      const story = { title: "Demo", scenes: [{ kind: "title", narration: "Hello." }] };
+      expect(await createVideoExplainer.execute(story, ctx)).toContain("read-only");
+      expect(router.sent).toHaveLength(before);
+    });
+  });
+
+  it("a failed video render gives its error with secrets masked", async () => {
+    const ctx = chat();
+    expect(await setup(ctx, "proj-a")).not.toMatch(/^Error/);
+    const secret = randomBytes(24).toString("hex");
+    router.execute = (_sandbox, command) =>
+      command.includes("command -v ffmpeg") ? { stdout: "", stderr: `render failed\nAPI_TOKEN=${secret}`, exit_code: 1 } : undefined;
+    const out = await createVideoExplainer.execute({ title: "Demo", scenes: [{ kind: "title", narration: "Hello." }] }, ctx);
+    expect(out).toContain("render failed");
+    expect(out).not.toContain(secret);
   });
 
   it("a chat that is later pointed at the shared read-only sandbox does not get it back as its profile's sandbox", async () => {

@@ -65,7 +65,6 @@ export interface WorkerStartStreamMessage {
       conversationId: string;
       sessionId: string;
       webSearchEnabled: boolean;
-      deepResearchEnabled?: boolean;
       createCanvasEnabled?: boolean;
       /** Single search + single answer pass instead of the full agentic tool
        *  loop — see xyne-claw-auth's run-stream.ts POST / instant branch. */
@@ -354,7 +353,6 @@ async function executeStream(
         conversation_id: requestBody.conversationId,
         session_id: sessionId,
         web_search_enabled: requestBody.webSearchEnabled,
-        deep_research_enabled: requestBody.deepResearchEnabled ?? false,
         create_canvas_enabled: requestBody.createCanvasEnabled ?? false,
         instant: requestBody.instant ?? false,
         ...(requestBody.tab && { tab: requestBody.tab }),

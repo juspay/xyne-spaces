@@ -77,7 +77,7 @@ export const McpConnectDialog = ({
     setError(null);
     setSubmitting(true);
     try {
-      await createMcpConnection(userId, server.id, values);
+      await createMcpConnection(userId, server, values);
       onConnected();
       onOpenChange(false);
     } catch (err) {

@@ -137,7 +137,6 @@ const DEBUGGER_WIDTH_STORAGE_KEY = 'ask-ai-debug-width';
 
 interface XyneAIConfigResponse {
   webSearchAccessible: boolean;
-  deepResearchAccessible: boolean;
   v2Enabled?: boolean;
 }
 
@@ -397,7 +396,6 @@ const XyneAISidebar = ({
     setInputValue(seedQuery);
   }, [seedNonce, seedQuery]);
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
-  const [deepResearchEnabled, setDeepResearchEnabled] = useState(false);
   const [createCanvasEnabled, setCreateCanvasEnabled] = useState(false);
   const [activeThreadInfo, setActiveThreadInfo] = useState<ThreadInfo | null>(threadInfo ?? null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -871,7 +869,6 @@ const XyneAISidebar = ({
   });
 
   const webSearchAccessible = configData?.webSearchAccessible ?? false;
-  const deepResearchAccessible = configData?.deepResearchAccessible ?? false;
 
   // When forcedAgentSlug is set, reads/writes bypass the app-wide agent-selector store.
   const isAgentForced = forcedAgentSlug !== undefined;
@@ -1025,7 +1022,6 @@ const XyneAISidebar = ({
     setDebugEvents,
     setDebugArtifactsReadyVersion,
     webSearchEnabled: webSearchAccessible ? webSearchEnabled : false,
-    deepResearchEnabled: deepResearchAccessible ? deepResearchEnabled : false,
     researchContext: researchContext ?? null,
     createCanvasEnabled,
     isV2,
@@ -2518,9 +2514,6 @@ const XyneAISidebar = ({
     webSearchEnabled,
     webSearchAccessible,
     onWebSearchToggle: () => setWebSearchEnabled(!webSearchEnabled),
-    deepResearchEnabled,
-    deepResearchAccessible,
-    onDeepResearchToggle: () => setDeepResearchEnabled(!deepResearchEnabled),
     createCanvasEnabled,
     onCreateCanvasToggle: () => setCreateCanvasEnabled(!createCanvasEnabled),
     onUserTagsChange: setCurrentUserTags,

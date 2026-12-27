@@ -16,7 +16,6 @@
  */
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-// eslint-disable-next-line no-restricted-imports -- given configuredFetch below, so it opens no connection of its own
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import type { Session } from "@xyne/kata-sdk";

@@ -15,6 +15,7 @@ const dispatchChannelRun = vi.fn(
 );
 const resolveIdentity = vi.fn(async (_input: Record<string, unknown>) => "user-1" as string | null);
 const redisStore = new Map<string, string>();
+const overheard = { lines: [] as string[] };
 
 vi.mock("../../lib/run-control.js", () => ({ runFor: vi.fn(), cancelRun: vi.fn(), clearSession: vi.fn() }));
 vi.mock("../../config.js", () => ({ CONFIG: { internalUrl: "http://localhost" } }));
@@ -36,7 +37,7 @@ vi.mock("../../redis.js", () => ({
         return n;
       },
       expire: async () => 1,
-      lrange: async () => [],
+      lrange: async () => overheard.lines,
       ltrim: async () => undefined,
     }),
   },
@@ -292,6 +293,24 @@ describe("handleInbound", () => {
     const items = enqueueOutbound.mock.calls.map((c) => c[1] as { kind?: string; text?: string });
     expect(items.map((i) => i.text)).toContain("What would you like /assistant to do?");
     expect(items.some((i) => i.kind === "typing")).toBe(false);
+  });
+
+  it("counts a message as the sender's own, unless others' lines go in front of it", async () => {
+    const openGroups = {
+      account: { ...(account as object), config: { label: "mine", dmPolicy: "linked", groupPolicy: "open", requireMention: true, groupHistoryLimit: 5, channel: {} } },
+      plugin,
+    } as never;
+    const inGroup = () => msg({ isGroup: true, chatId: "g@g.us", mentionedSelf: true });
+    await handleInbound(ctx, msg());
+    await settle();
+    await handleInbound(openGroups, inGroup());
+    await settle();
+    overheard.lines = [JSON.stringify({ senderId: "920", senderName: "Asha", text: "ship it on Friday", at: Date.now() })];
+    await handleInbound(openGroups, inGroup());
+    await settle();
+    overheard.lines = [];
+    expect(dispatchChannelRun.mock.calls.map(([run]) => run["startedByPerson"])).toEqual([true, true, false]);
+    expect(dispatchChannelRun.mock.calls[2]![0]["task"]).toContain("ship it on Friday");
   });
 
   it("handles the same message id only once", async () => {

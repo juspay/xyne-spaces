@@ -245,13 +245,12 @@ Left group — each button renders **only if its callback prop is passed**:
 | Collections     | `BookOpen`   | Opens the KB dropdown (see Overlays) | —                                                                            |
 | Attach files    | `Plus`       | Opens the hidden file input          | —                                                                            |
 | Web search      | `Globe`      | Toggles web search                   | `!webSearchAccessible` → 50% opacity, not-allowed, "You don't have access"   |
-| Deep research   | `Microscope` | Toggles deep research                | same pattern via `deepResearchAccessible`                                    |
 | Create canvas   | `File`       | Toggles canvas creation for the turn | —                                                                            |
 | `AgentSelector` | —            | Picks the claw agent                 | `compact`                                                                    |
 | `ModelThinkingSelector` | —    | Pins a model + per-message thinking  | Shared with the /ai composer; Recommended row, search, Thinking flyout       |
 
 Enabled toggles go `bg-muted` + a status colour (`text-status-success` for web
-search, `text-status-pending` for deep research, `text-primary` for canvas).
+search, `text-primary` for canvas).
 Thin `h-4 w-px` dividers sit between them.
 
 Right group:

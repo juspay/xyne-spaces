@@ -20,7 +20,6 @@ import {
 } from '../services/Analytics/xyneAiTracking';
 import {
   trackWebSearchQuery,
-  trackDeepResearchQuery,
   trackCanvasModeQuery,
   trackAttachmentsAdded,
 } from '../services/otel/xyneAIMetrics';
@@ -36,7 +35,6 @@ import type { PageSelectionPayload } from '../components/AIScreen/Workspace/page
 export interface StreamOverrides {
   channelIds?: string[];
   webSearchEnabled?: boolean;
-  deepResearchEnabled?: boolean;
   createCanvasEnabled?: boolean;
   voiceMode?: boolean;
   /** Single search + single answer pass instead of the full agentic tool
@@ -89,7 +87,6 @@ interface UseXyneAIStreamParams {
   setConversationId: React.Dispatch<React.SetStateAction<string>>;
   setCurrentTraceId?: React.Dispatch<React.SetStateAction<string | undefined>>;
   webSearchEnabled?: boolean;
-  deepResearchEnabled?: boolean;
   researchContext?: ResearchContext | null;
   createCanvasEnabled?: boolean;
   voiceMode?: boolean;
@@ -167,7 +164,6 @@ export const useXyneAIStream = ({
   setConversationId,
   setCurrentTraceId,
   webSearchEnabled = false,
-  deepResearchEnabled = false,
   researchContext,
   createCanvasEnabled = false,
   instant = false,
@@ -355,8 +351,6 @@ export const useXyneAIStream = ({
       const ov = streamOverrides;
       const eWebSearchEnabled =
         ov && 'webSearchEnabled' in ov ? !!ov.webSearchEnabled : webSearchEnabled;
-      const eDeepResearchEnabled =
-        ov && 'deepResearchEnabled' in ov ? !!ov.deepResearchEnabled : deepResearchEnabled;
       const eCreateCanvasEnabled =
         ov && 'createCanvasEnabled' in ov ? !!ov.createCanvasEnabled : createCanvasEnabled;
       const eVoiceMode = ov && 'voiceMode' in ov ? !!ov.voiceMode : false;
@@ -518,7 +512,6 @@ export const useXyneAIStream = ({
             modelProvider: eModelProvider,
             thinkingLevel: eThinkingLevel,
             webSearchEnabled: eWebSearchEnabled,
-            deepResearchEnabled: eDeepResearchEnabled,
             createCanvasEnabled: eCreateCanvasEnabled,
             instant: eInstant,
             attachmentsCount: attachments.length,
@@ -542,7 +535,6 @@ export const useXyneAIStream = ({
       }
       // OpenTelemetry counters ride the same choke point so the /ai page counts too.
       if (eWebSearchEnabled) trackWebSearchQuery();
-      if (eDeepResearchEnabled) trackDeepResearchQuery();
       if (eCreateCanvasEnabled) trackCanvasModeQuery();
       if (attachments.length > 0) trackAttachmentsAdded(attachments.length);
 
@@ -560,7 +552,6 @@ export const useXyneAIStream = ({
           attachmentIds,
           canvasId,
           webSearchEnabled: eWebSearchEnabled,
-          deepResearchEnabled: eDeepResearchEnabled,
           createCanvasEnabled: eCreateCanvasEnabled,
           instant: eInstant,
           researchContext: eResearchContext,
@@ -609,7 +600,6 @@ export const useXyneAIStream = ({
       canvasId,
       researchContext,
       webSearchEnabled,
-      deepResearchEnabled,
       createCanvasEnabled,
       instant,
       isV2,
