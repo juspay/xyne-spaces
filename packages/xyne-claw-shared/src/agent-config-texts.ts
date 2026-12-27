@@ -18,7 +18,7 @@ export interface ConfigText {
 }
 
 /** The settings that are one text each: the key is the setting's name. */
-const WHOLE = ["planModePrompt", "designSystem"] as const;
+const WHOLE = ["planModePrompt", "designSystem", "verifyResponseCriteria"] as const;
 /** The lists whose entries hold texts: a text's key is `<prefix>.<entry id>`, and the field's suffix. */
 const LISTS = [
   { list: "skillTriggers", prefix: "trigger", fields: [["prompt", ""]] },

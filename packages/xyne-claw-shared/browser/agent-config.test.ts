@@ -26,7 +26,7 @@ beforeEach(() => vi.clearAllMocks());
 
 describe("configTexts", () => {
   it("names each text of a config once, by key", () => {
-    expect(configTexts({ ...stored, designSystem: m("d") }).map((t) => t.key)).toEqual(["planModePrompt", "designSystem", "outputFormat.template", "trigger.one"]);
+    expect(configTexts({ ...stored, designSystem: m("d"), verifyResponseCriteria: m("e") }).map((t) => t.key)).toEqual(["planModePrompt", "designSystem", "verifyResponseCriteria", "outputFormat.template", "trigger.one"]);
     expect(configTexts({ promptInjections: [{ id: "r", label: "", content: "Be brief.", enabled: true }, { id: "s", label: "Tone", content: "", enabled: false }] }).map((t) => t.key)).toEqual(["reminder.r.content", "reminder.s.label"]);
     expect(configTexts({ outputFormat: { type: "json", template: "{{title}}" } })).toEqual([]);
     for (const none of [undefined, null, "x", [], {}]) expect(configTexts(none)).toEqual([]);
@@ -38,7 +38,7 @@ describe("configTexts", () => {
   });
 
   it("knows its keys", () => {
-    for (const key of ["planModePrompt", "designSystem", "outputFormat.template", "trigger.one", "reminder.r-1.content", "reminder.r-1.label"]) expect(isConfigTextKey(key)).toBe(true);
+    for (const key of ["planModePrompt", "verifyResponseCriteria", "designSystem", "outputFormat.template", "trigger.one", "reminder.r-1.content", "reminder.r-1.label"]) expect(isConfigTextKey(key)).toBe(true);
     for (const key of ["model", "trigger.", "trigger.a/b", "trigger.a.b", "reminder.r-1", "reminder.r-1xlabel", "outputFormat", "toString"]) expect(isConfigTextKey(key)).toBe(false);
   });
 });

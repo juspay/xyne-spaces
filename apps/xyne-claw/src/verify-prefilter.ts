@@ -1,3 +1,4 @@
+import { isTextMarker } from "xyne-claw-shared/text-refs";
 import { xor, xorEnabled, xorThreshold, type XorAnswer, type XorAsk, type XorQuestion } from "./xor.js";
 import type { ResponseClaimError, VerifyResponseInput } from "./verify-response.js";
 
@@ -21,6 +22,7 @@ export function holdThreshold(): number {
   return xorThreshold("JEV_VERIFY_HOLD_THRESHOLD", 0.7);
 }
 
+/** The questions the criteria make: one per line, or one about all of them when they are a stored text's marker. */
 export function requirementLines(criteria: string | undefined): string[] {
   return (criteria ?? "")
     .split("\n")
@@ -58,7 +60,10 @@ export function buildPrecheckQuestions(criteria: string | undefined): Record<str
   requirementLines(criteria).forEach((line, i) => {
     questions[`req_${i}`] = {
       type: "noul",
-      instructions: `The agent's owner requires: "${line}". Does the DRAFT RESPONSE satisfy this requirement, as shown by the draft itself and the EVIDENCE?`,
+      instructions: isTextMarker(line)
+        ? // The data plane puts the text, all its lines, in the marker's place.
+          `The agent's owner requires ALL of the following:\n"""\n${line}\n"""\nDoes the DRAFT RESPONSE satisfy every one of these requirements, as shown by the draft itself and the EVIDENCE?`
+        : `The agent's owner requires: "${line}". Does the DRAFT RESPONSE satisfy this requirement, as shown by the draft itself and the EVIDENCE?`,
     };
   });
   return questions;
