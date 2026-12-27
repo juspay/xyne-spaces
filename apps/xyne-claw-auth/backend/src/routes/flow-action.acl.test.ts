@@ -318,6 +318,7 @@ describe("a scheduled job's card", async () => {
 });
 
 describe("a card of one of our own write tools", async () => {
+  beforeEach(() => void m.claim.mockResolvedValue("OK" as never));
   const { writeCardBinding } = await import("../lib/write-card-render.js");
   const params = { slug: "triage", description: `sealed:r_${"a".repeat(24)}` };
   const card = (runConversationId?: string) => {
