@@ -101,7 +101,8 @@ export function tabWorkspaceId(): string | undefined {
         ? localStorage.getItem(`lastActiveWorkspaceId_${userEmail}`) || undefined
         : undefined);
   }
-  return workspaceId && !['auth', 'sdk-sso', 'approve-device'].includes(workspaceId)
+  return workspaceId &&
+    !['auth', 'sdk-sso', 'approve-device', 'connect-finish'].includes(workspaceId)
     ? workspaceId
     : undefined;
 }
