@@ -1473,10 +1473,13 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
     }
 
     private func shouldUseMtlsDownload(for url: URL) -> Bool {
-        guard let apiHost = URL(string: Constants.apiBaseURL)?.host?.lowercased(), !apiHost.isEmpty else {
+        guard let apiURL = URL(string: Constants.apiBaseURL),
+              let apiHost = apiURL.host?.lowercased(), !apiHost.isEmpty else {
             return false
         }
-        return url.host?.lowercased() == apiHost
+        return url.scheme?.lowercased() == "https" &&
+            url.host?.lowercased() == apiHost &&
+            (url.port ?? 443) == (apiURL.port ?? 443)
     }
 
     private func resolveSenderPictureURL(from request: UNNotificationRequest) -> URL? {
@@ -2257,21 +2260,17 @@ private final class MtlsNotificationSessionDelegate: NSObject, URLSessionDelegat
         _ challenge: URLAuthenticationChallenge,
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
+        // A redirect can lead to another host, which must not see the device's certificate.
+        let apiHost = URL(string: Constants.apiBaseURL)?.host?.lowercased()
         switch challenge.protectionSpace.authenticationMethod {
-        case NSURLAuthenticationMethodClientCertificate:
+        case NSURLAuthenticationMethodClientCertificate
+            where challenge.protectionSpace.host.lowercased() == apiHost:
             let credential = URLCredential(
                 identity: identity,
                 certificates: [certificate],
                 persistence: .forSession
             )
             completionHandler(.useCredential, credential)
-
-        case NSURLAuthenticationMethodServerTrust:
-            guard let trust = challenge.protectionSpace.serverTrust else {
-                completionHandler(.performDefaultHandling, nil)
-                return
-            }
-            completionHandler(.useCredential, URLCredential(trust: trust))
 
         default:
             completionHandler(.performDefaultHandling, nil)
