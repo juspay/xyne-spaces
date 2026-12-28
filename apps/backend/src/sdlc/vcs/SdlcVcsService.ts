@@ -42,6 +42,8 @@ import { invalidateCredentialTx } from '@/bypassAcl/transactions/SdlcVcsService'
 import type { Db as DbClient, DbOrTx } from '@/database/db';
 
 const ACCESS_REFRESH_CHUNK = 5;
+/** Hosts come from the links users type, so the per-host adapters kept are capped. */
+const MAX_BITBUCKET_HOSTS = 100;
 
 export const PROVIDER_LABEL: Record<VcsProvider, string> = {
   GITHUB: 'GitHub',
@@ -702,6 +704,9 @@ export class SdlcVcsService implements SdlcVcs {
       let adapter = this.bitbucket.get(host);
       if (!adapter) {
         adapter = new BitbucketServerVcsAdapter(host);
+        // The oldest goes; a host dropped only reads its server version and reach again.
+        const [oldest] = this.bitbucket.keys();
+        if (this.bitbucket.size >= MAX_BITBUCKET_HOSTS && oldest !== undefined) this.bitbucket.delete(oldest);
         this.bitbucket.set(host, adapter);
       }
       return workspaceId ? adapter.forWorkspace(workspaceId) : adapter;
