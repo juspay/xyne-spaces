@@ -65,16 +65,12 @@ describe('callEncryptionService key ring', () => {
     expect(callEncryptionService.stateForNewCall({ callType: 'HEADLESS' as never })).toBeUndefined();
   });
 
-  it('encrypts a HEADLESS recording only for a client that joins encrypted, with keys from the encryption service', () => {
-    const headless = (clientSupportsEncryption?: boolean) =>
-      callEncryptionService.stateForNewCall({ callType: 'HEADLESS' as never, ...(clientSupportsEncryption !== undefined && { clientSupportsEncryption }) });
+  it('encrypts a HEADLESS recording when its key comes from the encryption service', () => {
+    const headless = () => callEncryptionService.stateForNewCall({ callType: 'HEADLESS' as never });
     try {
-      expect(headless(true)).toBeUndefined();
-      livekit.e2eeKeySource = 'encryption-service';
-      expect(headless(true)).toEqual({ enabled: true });
-      // Older recorders publish plaintext: they keep unencrypted recordings.
-      expect(headless(false)).toBeUndefined();
       expect(headless()).toBeUndefined();
+      livekit.e2eeKeySource = 'encryption-service';
+      expect(headless()).toEqual({ enabled: true });
     } finally {
       livekit.e2eeKeySource = 'derived';
     }

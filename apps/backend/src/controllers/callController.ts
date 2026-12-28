@@ -211,7 +211,6 @@ export class CallController {
         sdlcLink,
         summaryModelPreference,
         recordingType,
-        supportsEncryption,
       } = input.body;
       // Recording summary LLM tier the client carried from its localStorage;
       // stamped onto the detailed summary canvas so headless call-end
@@ -235,11 +234,6 @@ export class CallController {
       // participant joins. Handle this entirely separately from the channel-based
       // flow below.
       if (isHeadless) {
-        // Assuming support instead would still let an old client publish plaintext through LiveKit.
-        if (supportsEncryption !== true) {
-          logger.warn(`[${correlationId}] headless_recording_refused | reason=client_cannot_encrypt, user_id=${userId}`);
-          throw new ContractError(400, { success: false, error: 'Please update or refresh the app to record' });
-        }
         if (!['AUDIO', 'VIDEO'].includes(callType)) {
           throw new ContractError(400, { success: false, error: 'Invalid call type' });
         }
@@ -332,13 +326,9 @@ export class CallController {
           ...(headlessAgentName && { agentName: headlessAgentName }),
         });
 
-        // End-to-end encrypted when the recorder joins encrypted and the call can be recorded
-        // encrypted. Pinned now, not at activation: this response hands out the key.
+        // End-to-end encrypted. Pinned now, not at activation: this response hands out the key.
         const headlessE2ee = callEncryptionService.stateAtActivation(
-          callEncryptionService.stateForNewCall({
-            callType: CallType.HEADLESS,
-            clientSupportsEncryption: true,
-          }),
+          callEncryptionService.stateForNewCall({ callType: CallType.HEADLESS }),
         );
         if (!headlessE2ee) {
           logger.warn(`[${callExternalId}] headless_recording_unencrypted | reason=key_source_${config.livekit.e2eeKeySource}`);

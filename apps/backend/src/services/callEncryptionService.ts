@@ -100,15 +100,12 @@ class CallEncryptionService {
    * call this). Rows written before this shipped have no state and run unencrypted, so
    * in-flight calls survive a deploy.
    *
-   * A HEADLESS recording is encrypted only when its client says it joins encrypted
-   * (`clientSupportsEncryption`: the dashboard and mobile recorders, not older builds that
-   * would publish plaintext into it) and its key comes from the encryption service. Its other
-   * participant, the agent, holds the key already (sealed to its job).
+   * A HEADLESS recording is encrypted only when its key comes from the encryption service. Its
+   * other participant, the agent, holds the key already (sealed to its job).
    */
-  stateForNewCall(params: { callType: CallType; clientSupportsEncryption?: boolean }): CallEncryptionState | undefined {
+  stateForNewCall(params: { callType: CallType }): CallEncryptionState | undefined {
     if (params.callType !== CallType.HEADLESS) return { enabled: true };
-    const encryptable = config.livekit.e2eeKeySource === 'encryption-service';
-    return params.clientSupportsEncryption === true && encryptable ? { enabled: true } : undefined;
+    return config.livekit.e2eeKeySource === 'encryption-service' ? { enabled: true } : undefined;
   }
 
   /**
