@@ -126,6 +126,7 @@ export async function mapSealedExportPage(
           // A stand-in, one per file: the saved file is matched back to its sealed name by it.
           fileName: extension ? `attachment-${i + 1}.${extension}` : `attachment-${i + 1}`,
           sealedName,
+          extension: extension ?? null,
           fileUrl,
           mimeType: fact(`${at}.mimeType`)?.token ?? undefined,
           ...(typeof entry.size === 'number' && Number.isFinite(entry.size) && { size: entry.size }),

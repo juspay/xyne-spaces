@@ -54,6 +54,8 @@ import {
   parseFetchConfig,
 } from '@/apps/core/appFetchConfig';
 import { config } from '@/config/env';
+import { sendExternal } from '@/services/encryption/egress';
+import type { SealedFileSource } from '@/services/storage';
 import { AppDeskExportMessage, AppDeskExportPage } from './types';
 import { mapSealedExportPage } from './sealedExport';
 import { AppDeskExportError, AppDeskExportThrottledError } from './errors';
@@ -921,6 +923,18 @@ export class AppDeskRefetch extends BaseRefetch {
     try {
       const fetched: ExternalAttachment[] = [];
       for (const a of attachments) {
+        if (a.sealedName) {
+          const file = await this.fetchSealedAttachment(ctx, message, a);
+          if (file) {
+            fetched.push({
+              fileName: a.fileName,
+              fileUrl: a.fileUrl,
+              mimeType: a.mimeType,
+              sealed: { file, name: a.sealedName, extension: a.extension ?? null, workspaceId: ctx.workspaceId },
+            });
+          }
+          continue;
+        }
         const bytes = await this.fetchAttachmentBytes(ctx, message, a);
         if (bytes) {
           fetched.push({
@@ -938,14 +952,7 @@ export class AppDeskRefetch extends BaseRefetch {
         fetched,
         { scopeType: 'EXTERNAL_MESSAGE', scopeId: ctx.source.id },
       );
-      // A sealed export's files are saved under a stand-in name, then given their real, sealed one.
-      const sealedNames = new Map(attachments.flatMap(a => (a.sealedName ? [[a.fileName, a.sealedName]] : [])));
-      return AttachmentConversionService.convertDownloadedToUploaded(
-        downloaded.map(file => {
-          const sealedName = sealedNames.get(file.originalName as string);
-          return sealedName ? { ...file, originalName: sealedName } : file;
-        }),
-      );
+      return AttachmentConversionService.convertDownloadedToUploaded(downloaded);
     } catch (error) {
       logger.warn(`${TAG} could not download attachments — ingesting the message without them`, {
         externalId: message.externalId,
@@ -954,6 +961,46 @@ export class AppDeskRefetch extends BaseRefetch {
         error: error instanceof Error ? error.message : String(error),
       });
       return [];
+    }
+  }
+
+  /**
+   * A sealed export's attachment, downloaded by the egress gateway, which hands it back encrypted for storage:
+   * the backend never holds the file's bytes. Null if it cannot be fetched.
+   */
+  private async fetchSealedAttachment(
+    ctx: IngestContext,
+    message: AppDeskExportMessage,
+    attachment: { fileName: string; fileUrl: string },
+  ): Promise<SealedFileSource | null> {
+    const drop = (reason: string): null => {
+      logger.warn(`${TAG} attachment skipped`, {
+        externalId: message.externalId,
+        externalSourceId: ctx.source.id,
+        fileName: attachment.fileName,
+        reason,
+      });
+      return null;
+    };
+    try {
+      const { status, body } = await sendExternal({
+        direct: { url: attachment.fileUrl, method: 'GET' },
+        body: {},
+        workspaceId: ctx.workspaceId,
+        replyFile: { whole: true },
+        timeoutMs: ATTACHMENT_TIMEOUT_MS,
+        operation: 'app_desk.history.attachment',
+      });
+      if (status !== 200) return drop(`HTTP ${status}`);
+      const file = (body as { file?: unknown } | null)?.file;
+      if (typeof file !== 'string' || file === '') return drop('the gateway returned no file');
+      return {
+        kind: 'transit',
+        container: Buffer.from(file, 'base64'),
+        caller: { proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion } },
+      };
+    } catch (error) {
+      return drop(error instanceof Error ? error.message : String(error));
     }
   }
 

@@ -178,7 +178,7 @@ export interface ExternalRequest {
    * Through the gateway, a successful answer's base64url `field` comes back as a transit file container
    * for the backend's lane (`{ file, size }`), to store sealed (uploadSealedFile). Gmail only.
    */
-  replyFile?: { field: string };
+  replyFile?: { field: string } | { whole: true };
   timeoutMs?: number;
   /** For logs and metrics only. */
   operation: string;

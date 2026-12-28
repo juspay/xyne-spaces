@@ -612,6 +612,8 @@ export interface MappedExportAttachment {
   fileName: string;
   /** The file's real name, when the export came sealed: `fileName` is then a stand-in. */
   sealedName?: UnreadableString;
+  /** With `sealedName`: the name's extension, to store the file under. */
+  extension?: string | null;
   fileUrl: string;
   mimeType?: string;
   size?: number;
