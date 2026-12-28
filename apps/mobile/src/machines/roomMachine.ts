@@ -1240,12 +1240,8 @@ export const roomMachine = setup({
     storeConnectionParams: assign({
       token: ({ event }) => (event.type === 'CONNECT' ? event.token : null),
       serverUrl: ({ event }) => (event.type === 'CONNECT' ? event.serverUrl : null),
-      encryption: ({ event, context }) =>
-        event.type === 'CONNECT'
-          ? event.encryption === undefined
-            ? context.encryption
-            : event.encryption
-          : null,
+      // Never the previous call's key: a connection without its own key has none.
+      encryption: ({ event }) => (event.type === 'CONNECT' ? (event.encryption ?? null) : null),
       callType: ({ event }) => (event.type === 'CONNECT' ? event.callType : CallType.VIDEO),
       initialMicrophoneEnabled: () => true,
       initialCameraEnabled: ({ event }) =>
@@ -1265,6 +1261,8 @@ export const roomMachine = setup({
       room: () => null,
       token: () => null,
       serverUrl: () => null,
+      // The call's media key: nothing may read it once the call is over.
+      encryption: () => null,
       initialMicrophoneEnabled: () => true,
       initialCameraEnabled: () => false,
       participants: () => [],

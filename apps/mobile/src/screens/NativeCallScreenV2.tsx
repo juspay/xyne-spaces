@@ -81,8 +81,9 @@ interface NativeCallScreenProps {
   initialCameraEnabled?: boolean;
 }
 
-const selectUnencrypted = (context: { encryption: unknown }): boolean =>
-  context.encryption === null;
+// Only while there is a room: once the call ends its key is cleared, which isn't "unencrypted".
+const selectUnencrypted = (context: { encryption: unknown; room: unknown }): boolean =>
+  context.room !== null && context.encryption === null;
 
 const NativeCallScreenContent: React.FC<{
   callId: string;
