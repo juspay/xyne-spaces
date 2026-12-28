@@ -1,9 +1,8 @@
-import type { MessageType } from '@xyne/shared';
+import { isCiphertextValue, type MessageType } from '@xyne/shared';
 import {
   serializeInitialMessageMd,
   serializeParentMessageMd,
 } from '@xyne/shared/activity-metadata';
-import { isCiphertextValue } from '@xyne/shared/crypto/field-decrypt';
 
 const USER_MESSAGE = 'USER' as MessageType.USER;
 

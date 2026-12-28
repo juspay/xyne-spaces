@@ -32,8 +32,9 @@ import {
   hasFileContainerMagic,
   isClientEncryptedFileRoute,
   parseFileHeader,
-} from '@xyne/shared/crypto/file-container';
-import { toBase64, type TransitKeyring } from '@xyne/shared/crypto/keyring';
+  toBase64,
+  type TransitKeyring,
+} from '@xyne/shared';
 import { LotusTransitKey } from '@/src/modules/transit-key/NativeTransitKeyModule';
 import { getActiveKeyring } from '@/src/services/encryption/activeKeyring';
 
