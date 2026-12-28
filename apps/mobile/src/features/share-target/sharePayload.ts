@@ -52,7 +52,9 @@ export const normalizeIncomingSharePayload = (
   payload: IncomingSharePayload,
 ): IncomingSharePayload => {
   const sanitizedText = sanitizeShareText(payload.text);
-  const files = payload.files.length > 0 ? payload.files : recoverFilesFromText(payload.text);
+  // Android text comes from any app, so a path in it could point at our own private files.
+  const canRecoverFiles = payload.source === 'ios' && payload.files.length === 0;
+  const files = canRecoverFiles ? recoverFilesFromText(payload.text) : payload.files;
 
   return { ...payload, text: sanitizedText, files };
 };
