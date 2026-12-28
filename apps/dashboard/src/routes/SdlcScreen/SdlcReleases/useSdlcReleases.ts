@@ -298,7 +298,7 @@ export function useReleaseRepositories(releaseId: string): {
     let active = true;
     apiInstance
       .get<{ repos?: ReleaseRepositoryRow[]; analysisCanvasId?: string | null }>(
-        `/commits/analyze/repos/${releaseId}`,
+        `/commits/analyze/repos/${encodeURIComponent(releaseId)}`,
       )
       .then((response): void => {
         if (active) {

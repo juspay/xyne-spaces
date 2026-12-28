@@ -253,7 +253,7 @@ export const AddPeopleForm: React.FC<AddPeopleFormProps> = ({
           data-testid='add-people-confirm-full-history'
           data-track-category='ADD_CHAT_PARTICIPANTS'
           data-track-name='CONFIRM_FULL_HISTORY'
-          data-track-metadata={JSON.stringify({ selectedUsers })}
+          data-track-metadata={JSON.stringify({ selectedUserCount: selectedUsers.length })}
         >
           Confirm
         </Button>
@@ -311,7 +311,7 @@ export const AddPeopleForm: React.FC<AddPeopleFormProps> = ({
             disabled={isLoading}
             data-track-category='ADD_CHAT_PARTICIPANTS'
             data-track-name='Cancel_Add_People'
-            data-track-metadata={JSON.stringify({ selectedUsers: selectedUsers })}
+            data-track-metadata={JSON.stringify({ selectedUserCount: selectedUsers.length })}
           >
             Cancel
           </Button>
@@ -325,7 +325,7 @@ export const AddPeopleForm: React.FC<AddPeopleFormProps> = ({
           data-testid='add-people-submit'
           data-track-category='ADD_CHAT_PARTICIPANTS'
           data-track-name={isDirectConversation ? 'NEXT_HISTORY_SCOPE' : 'ADD_PEOPLE_SUBMIT'}
-          data-track-metadata={JSON.stringify({ selectedUsers })}
+          data-track-metadata={JSON.stringify({ selectedUserCount: selectedUsers.length })}
         >
           {isDirectConversation ? 'Next' : 'Add Selected Users'}
         </Button>

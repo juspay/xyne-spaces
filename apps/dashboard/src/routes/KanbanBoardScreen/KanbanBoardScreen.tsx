@@ -754,7 +754,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
         (acc[key] ??= []).push(ticket);
         return acc;
       },
-      {} as Record<string, Ticket[]>,
+      Object.create(null) as Record<string, Ticket[]>,
     );
   };
 

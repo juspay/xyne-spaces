@@ -139,7 +139,6 @@ class GlobalClickTracker {
     // Never record the typed content — only that the field was filled.
     const el = target;
     this.trackEvent(trackingData, TriggerType.BLUR, {
-      input_length: el.value.length,
       filled: el.value.length > 0,
     });
   };
