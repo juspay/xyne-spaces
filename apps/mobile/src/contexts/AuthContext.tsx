@@ -72,6 +72,7 @@ import {
 import { stopProxyAndClearAuth } from '../hooks/useMtlsProxy';
 import { clearMediaPreviewCache } from '../features/chat/v2/media/mediaPreviewCache';
 import { clearRecordingMediaCache } from '../services/recordingMediaCache';
+import { clearTranscriptCache } from '../components/chat/call-transcript-card/utils';
 import { clearStartupMetricsQueue } from '../services/metrics/metricsQueue';
 import { queryClient } from '../services/queryClient';
 import { clearPersistentDownloads } from '../modules/downloads/NativeAttachmentDownload';
@@ -546,6 +547,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             ]);
             clearStartupMetricsQueue();
             clearDismissedTwinDrafts();
+            clearTranscriptCache();
           },
         },
         {
@@ -966,6 +968,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     clearCustomEmojiCache(userId);
     queryClient.removeQueries({ queryKey: customEmojisQueryKey });
     queryClient.clear();
+    clearTranscriptCache();
   };
 
   const latestTokenRef = useRef(token);
