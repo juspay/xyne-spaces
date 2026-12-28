@@ -110,7 +110,29 @@ private class MtlsHTTPDelegate: NSObject, URLSessionDataDelegate {
     super.init()
   }
 
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest,
+    completionHandler: @escaping (URLRequest?) -> Void
+  ) {
+    guard let redirectURL = request.url, MtlsTransportPolicy.isApiHTTPSURL(redirectURL) else {
+      NSLog("[MtlsHTTPDelegate] Rejecting redirect outside the API origin")
+      completionHandler(nil)
+      return
+    }
+    completionHandler(request)
+  }
+
   func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    let space = challenge.protectionSpace
+    guard let challengeURL = URL(string: "https://\(space.host):\(space.port)"),
+          MtlsTransportPolicy.isApiHTTPSURL(challengeURL) else {
+      completionHandler(.performDefaultHandling, nil)
+      return
+    }
+
     switch challenge.protectionSpace.authenticationMethod {
     case NSURLAuthenticationMethodClientCertificate:
       let credential = URLCredential(identity: identity, certificates: [certificate], persistence: .forSession)
