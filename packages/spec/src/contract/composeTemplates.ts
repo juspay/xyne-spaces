@@ -1027,6 +1027,15 @@ export const hmacSha256HexTemplate = declareComposeTemplate({
   inputs: z.object({ key: unreadableString(), messageBase64: z.string() }),
 });
 
+/**
+ * A desk reply's editor HTML as Slack mrkdwn (utils/slack/htmlToMrkdwn.ts), sent as the message's
+ * `text` through the egress gateway, never stored. Empty when the HTML holds no text.
+ */
+export const slackMrkdwnTemplate = declareComposeTemplate({
+  name: 'slackMrkdwn',
+  inputs: z.object({ html: unreadableString() }),
+});
+
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
   linkPreview: linkPreviewTemplate,
@@ -1064,6 +1073,7 @@ export const COMPOSE_TEMPLATES = {
   keywordMatches: keywordMatchesTemplate,
   textContains: textContainsTemplate,
   replyQuote: replyQuoteTemplate,
+  slackMrkdwn: slackMrkdwnTemplate,
   telephonyCallBody: telephonyCallBodyTemplate,
   telephonyCallSummary: telephonyCallSummaryTemplate,
   deskEmailTagContext: deskEmailTagContextTemplate,

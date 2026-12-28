@@ -1,9 +1,10 @@
 import { Prisma } from '@prisma/client';
 import { EmailType, ActivityType, AttachmentEntityType } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { hasText as hasValue, slackMrkdwnTemplate, type UnreadableString } from '@xyne/spec';
 import { randomUUID } from 'crypto';
 import { sendExternal } from '@/services/encryption/egress';
-import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { answerFact, gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 import { DatabaseClient } from '@/database/client';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
 import { EmailRepository } from '@/database/repositories/emailRepository';
@@ -13,7 +14,6 @@ import { extractSlackChannelId } from '@/integrations/core/deskSources';
 import { dispatchEmailEventForEmailId } from '@/apps/core/emailUtils';
 import { ExternalAttachmentService } from '@/services/externalAttachmentService';
 import { logger } from '@/utils/logger';
-import { htmlToSlackMrkdwn } from '@/integrations/adapters/slack-desk/slackMrkdwn';
 import { sendSlackReplyTx } from '@/bypassAcl/transactions/slackDeskService';
 
 const TAG = '[SlackDeskService]';
@@ -37,7 +37,7 @@ export class SlackDeskService {
 
   async sendSlackReply(params: {
     conversationId: string;
-    body: string;
+    body: UnreadableString | undefined;
     userId: string;
     attachmentIds?: string[];
   }): Promise<{ emailId: string; slackTs: string }> {
@@ -116,33 +116,36 @@ export class SlackDeskService {
       senderName = user?.email ? `${user.name} <${user.email}>` : user?.name ?? senderName;
     }
 
-    const mrkdwnBody = htmlToSlackMrkdwn(body);
-    const hasText = mrkdwnBody.trim().length > 0;
-    if (!hasText && attachmentIds.length === 0) {
+    // The reply is sealed: the mrkdwn is built by compose and opened only inside the egress seal.
+    let text: UnreadableString | null = null;
+    if (body && hasValue(body)) {
+      const built = await composeSafe(
+        { template: slackMrkdwnTemplate, inputs: { html: body } },
+        { workspaceId: conversation.workspaceId },
+      );
+      if (!built.unchanged) text = built.value;
+    }
+    if (!text && attachmentIds.length === 0) {
       throw new Error('Reply must have text or at least one attachment');
     }
-    let messageTs: string;
+    let messageTs = `att-${randomUUID()}`;
+    let hasText = false;
 
-    if (hasText) {
+    if (text) {
       const postMessage = async (token: string) => {
-        const slackResponse = await fetch('https://slack.com/api/chat.postMessage', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            channel: slackChannelId,
-            thread_ts: threadTs,
-            text: mrkdwnBody,
-          }),
+        const response = await sendExternal({
+          direct: { url: 'https://slack.com/api/chat.postMessage', headers: { Authorization: `Bearer ${token}` } },
+          body: { channel: slackChannelId, thread_ts: threadTs, text },
+          workspaceId: conversation.workspaceId,
+          operation: 'slack.chat.postMessage',
         });
-
-        return (await slackResponse.json()) as {
-          ok: boolean;
-          error?: string;
-          ts?: string;
-          message?: { ts: string };
+        const raw = response.body;
+        const data = (typeof raw === 'string' ? JSON.parse(raw || '{}') : raw ?? {}) as { ok?: unknown };
+        const facts = await gatewayAnswerFacts('slackApiResult', response, conversation.workspaceId);
+        return {
+          ok: data.ok === true,
+          error: answerFact(facts, 'error', 'externalId'),
+          ts: answerFact(facts, 'ts', 'externalId'),
         };
       };
 
@@ -166,7 +169,14 @@ export class SlackDeskService {
         slackData = await postMessage(authToken);
       }
 
-      if (!slackData.ok) {
+      if (slackData.ok) {
+        if (!slackData.ts) {
+          throw new Error('Slack API returned ok but no message timestamp');
+        }
+        messageTs = slackData.ts;
+        hasText = true;
+      } else if (slackData.error !== 'no_text' || attachmentIds.length === 0) {
+        // `no_text`: the editor's HTML held no text (an attachment-only reply), seen only by Slack.
         logger.error(`${TAG} Slack chat.postMessage failed`, {
           error: slackData.error,
           channel: slackChannelId,
@@ -174,14 +184,6 @@ export class SlackDeskService {
         });
         throw new Error(`Slack API error: ${slackData.error}`);
       }
-
-      const ts = slackData.ts || slackData.message?.ts;
-      if (!ts) {
-        throw new Error('Slack API returned ok but no message timestamp');
-      }
-      messageTs = ts;
-    } else {
-      messageTs = `att-${randomUUID()}`;
     }
 
     // 3b. Upload reply attachments into the same Slack thread (best-effort). Collect
