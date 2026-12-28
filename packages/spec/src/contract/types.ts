@@ -1,5 +1,6 @@
 // Types, schemas and constants the contracts are built from, one section per area.
 import { z } from 'zod';
+import { unreadableString } from "../core/unreadable-string.js";
 
 // ─── channel ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -209,23 +210,6 @@ export const SDLC_GITHUB_HOST = "github.com";
 
 const sdlcCredentialNameSchema = z.string().trim().min(1).max(80);
 
-export const sdlcGithubTokenSchema = z
-  .string()
-  .trim()
-  .min(20)
-  .max(512)
-  .regex(
-    /^github_pat_[A-Za-z0-9_]+$/,
-    "Enter a GitHub fine-grained personal access token",
-  );
-
-export const sdlcBitbucketTokenSchema = z
-  .string()
-  .trim()
-  .min(20)
-  .max(512)
-  .regex(/^[A-Za-z0-9+/=_-]+$/, "Enter a Bitbucket personal HTTP access token");
-
 const sdlcBitbucketHostSchema = z
   .string()
   .trim()
@@ -237,20 +221,20 @@ export const createSdlcVcsCredentialSchema = z.discriminatedUnion("provider", [
   z.object({
     provider: z.literal("GITHUB"),
     name: sdlcCredentialNameSchema,
-    token: sdlcGithubTokenSchema,
+    token: unreadableString(),
   }),
   z.object({
     provider: z.literal("BITBUCKET_SERVER"),
     name: sdlcCredentialNameSchema,
     host: sdlcBitbucketHostSchema,
-    token: sdlcBitbucketTokenSchema,
+    token: unreadableString(),
   }),
 ]);
 
 export const updateSdlcVcsCredentialSchema = z
   .object({
     name: sdlcCredentialNameSchema.optional(),
-    token: z.string().trim().min(20).max(512).optional(),
+    token: unreadableString().optional(),
   })
   .refine((value) => value.name !== undefined || value.token !== undefined, {
     message: "Provide a name or a token",
