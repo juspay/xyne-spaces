@@ -4,8 +4,10 @@ import { authorizeAppDeskManager } from '@/api/integrations/app-desk.controller'
 import { db } from '@/database/client';
 import { ContractError, controller, type AccessCheck } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
+import { startDeskAudit } from '@/services/callAudit/deskAudits';
 import { findDeskAgentIds, findDeskCalls } from '@/services/callAudit/deskCalls';
 import { createRuleBookTx, saveRuleBookTx, withRules, type RuleBookInput, type RuleBookWithRules } from '@/services/callAudit/ruleBooks';
+import { sortRules } from '@/services/callAudit/sortRules';
 import type { AuthenticatedUser } from '@/types/express';
 import { listManagedDesks } from '@/utils/channelMembership';
 import { logger } from '@/utils/logger';
@@ -41,6 +43,24 @@ export const listAuditCalls = controller(api.callAudit.deskCalls, { checks: { de
   return findDeskCalls(access.desk, [...new Set(agentIds.split(','))], { last, unit });
 });
 
+const ruleBookNotFound = () => new ContractError(404, { error: 'Rule book not found' });
+
+export const runDeskAudit = controller(api.callAudit.deskAudit, { checks: { desk: callDesk } }, async ({ access, user, body }, reply) => {
+  const { userId, workspaceId } = signedIn(user);
+  const { ruleBookId, callIds } = body;
+  const books = await db.callAuditRuleBook.count({ where: { id: ruleBookId, workspaceId, archivedAt: null } });
+  if (books === 0) throw ruleBookNotFound();
+
+  const { started, skipped, runId } = await startDeskAudit(access.desk, { callIds, ruleBookId, requestedBy: userId });
+  if (started === 0) throw new ContractError(409, { error: 'These calls can no longer be audited' });
+  if (!runId) {
+    throw new ContractError(409, { error: 'No workflow audits this desk. Turn on one that starts with "When an audit is run"' });
+  }
+  logger.info('[CallAudit] Audit started', { deskId: access.desk.channelId, ruleBookId, runId, started, skipped, userId });
+  reply.status(202);
+  return { started, skipped, runId };
+});
+
 // ─── Call audit: rule books (/call-audit/rule-books), shared by the whole workspace ─────────
 
 const isSupportAdmin = resourceAccess('SUPPORT', AccessType.ADMIN);
@@ -52,13 +72,15 @@ const runsAudits: AccessCheck<void> = async (input) => {
   if (desks.length === 0) await isSupportAdmin(input);
 };
 
-const ruleBookNotFound = () => new ContractError(404, { error: 'Rule book not found' });
-
 /**
  * The book as sent, once every rule's content is there and not too long. It is sealed, so it is
  * checked on facts, filed per rule (`rules[0].content`): a rule without facts has no content.
  */
-function checkedRuleBook(body: RouteBody<typeof api.callAudit.ruleBookCreate>, facts: Record<string, FieldFacts | undefined> = {}): RuleBookInput {
+async function checkedRuleBook(
+  body: RouteBody<typeof api.callAudit.ruleBookCreate>,
+  facts: Record<string, FieldFacts | undefined> = {},
+  workspaceId: string,
+): Promise<RuleBookInput> {
   body.rules.forEach((_rule, index) => {
     const content = facts[`rules[${index}].content`];
     if (!content || content.textIsEmpty) {
@@ -68,7 +90,7 @@ function checkedRuleBook(body: RouteBody<typeof api.callAudit.ruleBookCreate>, f
       throw new ContractError(400, { error: `The text of rule ${index + 1} must be ${CALL_AUDIT_LIMITS.ruleContent} characters or less` });
     }
   });
-  return { name: body.name, description: body.description || null, rules: body.rules };
+  return { name: body.name, description: body.description || null, rules: await sortRules(body.rules, workspaceId) };
 }
 
 const toRuleBook = ({ id, name, description, updatedAt, rules }: RuleBookWithRules) => ({
@@ -101,7 +123,7 @@ export const getRuleBook = controller(api.callAudit.ruleBook, supportAdmin, asyn
 
 export const createRuleBook = controller(api.callAudit.ruleBookCreate, supportAdmin, async ({ user, body, derived }, reply) => {
   const caller = signedIn(user);
-  const book = await createRuleBookTx(caller, checkedRuleBook(body, derived?.fields));
+  const book = await createRuleBookTx(caller, await checkedRuleBook(body, derived?.fields, caller.workspaceId));
   logger.info('[CallAudit] Rule book created', { ruleBookId: book.id, rules: book.rules.length, userId: caller.userId });
   reply.status(201);
   return { ruleBook: toRuleBook(book) };
@@ -110,7 +132,7 @@ export const createRuleBook = controller(api.callAudit.ruleBookCreate, supportAd
 export const updateRuleBook = controller(api.callAudit.ruleBookUpdate, supportAdmin, async ({ user, params, body, derived }) => {
   const { userId, workspaceId } = signedIn(user);
   const { ruleBookId } = params;
-  const input = checkedRuleBook(body, derived?.fields);
+  const input = await checkedRuleBook(body, derived?.fields, workspaceId);
   const book = await saveRuleBookTx({ workspaceId, ruleBookId, openedAt: new Date(body.updatedAt) }, input);
   if (!book) {
     const exists = await db.callAuditRuleBook.count({ where: { id: ruleBookId, workspaceId, archivedAt: null } });

@@ -2,7 +2,8 @@ import { createId } from '@paralleldrive/cuid2';
 import type { Prisma } from '@prisma/client';
 import type { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
-import type { DbCallAuditRuleBook } from '@/database/db';
+import type { DbCallAuditRule, DbCallAuditRuleBook } from '@/database/db';
+import type { RuleTags } from './types';
 
 // Saving rule books. A book and its rules are written together or not at all.
 
@@ -14,20 +15,25 @@ export type RuleBookWithRules = DbCallAuditRuleBook<{ include: typeof withRules 
 export type RuleBookInput = {
   name: string;
   description: string | null;
-  rules: { id?: string; name: string; content: UnreadableString }[];
+  /** A rule without tags could not be sorted. */
+  rules: ({ id?: string; name: string; content: UnreadableString } & Partial<RuleTags>)[];
 };
 
-/** The rule list as rows of the book. A rule already in it keeps its id and creation date. */
+/** What a rule already in the book keeps, unless the save gives something new. */
+const kept = { id: true, createdAt: true, part: true, checkedIn: true, voice: true } satisfies Prisma.CallAuditRuleSelect;
+type KeptRule = Pick<DbCallAuditRule, keyof typeof kept>;
+
+/** The rule list as rows of the book. */
 function ruleRows(
   book: { workspaceId: string; ruleBookId: string },
   rules: RuleBookInput['rules'],
-  stored: { id: string; createdAt: Date }[] = [],
+  stored: KeptRule[] = [],
 ) {
   const unused = new Map(stored.map((rule) => [rule.id, rule]));
-  return rules.map(({ id, name, content }, position) => {
+  return rules.map(({ id, ...rule }, position) => {
     const same = id ? unused.get(id) : undefined;
     if (same) unused.delete(same.id);
-    return { ...same, ...book, name, content, position };
+    return { ...same, ...book, ...rule, position };
   });
 }
 
@@ -55,7 +61,7 @@ export async function saveRuleBookTx(
 ): Promise<RuleBookWithRules | null> {
   const asOpened = { id: ruleBookId, workspaceId, archivedAt: null, updatedAt: openedAt };
   const findAsOpened = () =>
-    db.callAuditRuleBook.findFirst({ where: asOpened, select: { rules: { select: { id: true, createdAt: true } } } });
+    db.callAuditRuleBook.findFirst({ where: asOpened, select: { rules: { select: kept } } });
 
   const opened = await findAsOpened();
   if (!opened) return null;
