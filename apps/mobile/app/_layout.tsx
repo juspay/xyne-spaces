@@ -168,7 +168,7 @@ function SharedAuthBridge({ children }: { children: React.ReactNode }): ReactEle
 function RootLayoutNav(): ReactElement {
   const { theme } = useUniwind();
   const { isSignedIn, isLoading: isAuthLoading, token } = useAuth();
-  const { isEnrolled, setIsEnrolled, isEnrollmentLoading, setIsEnrollmentLoading } =
+  const { isEnrolled, setIsEnrolled, isReEnrolling, isEnrollmentLoading, setIsEnrollmentLoading } =
     useEnrollment();
   const [coldStartCall, setColdStartCall] = useState<ColdStartCallInfo | null>(null);
   const [isNavigatorMounted, setIsNavigatorMounted] = useState(false);
@@ -479,11 +479,13 @@ function RootLayoutNav(): ReactElement {
 
   useEffect(() => {
     const signedOutSegment = segments[0] === 'login' || segments[0] === 'community';
-    if (signedOutSegment && isEnrolled === false) {
+    // A rejected certificate looks like bad internet to this check, which would send a user who
+    // asked to enroll again straight back to login.
+    if (signedOutSegment && isEnrolled === false && !isReEnrolling) {
       setIsEnrollmentLoading(true);
       void checkEnrollmentFull();
     }
-  }, [segments, isEnrolled, checkEnrollmentFull, setIsEnrollmentLoading]);
+  }, [segments, isEnrolled, isReEnrolling, checkEnrollmentFull, setIsEnrollmentLoading]);
 
   // dwell is recorded before metrics are flushed on background)
   useScreenDwellTracker();
