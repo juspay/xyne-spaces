@@ -235,6 +235,11 @@ export class CallController {
       // participant joins. Handle this entirely separately from the channel-based
       // flow below.
       if (isHeadless) {
+        // Assuming support instead would still let an old client publish plaintext through LiveKit.
+        if (supportsEncryption !== true) {
+          logger.warn(`[${correlationId}] headless_recording_refused | reason=client_cannot_encrypt, user_id=${userId}`);
+          throw new ContractError(400, { success: false, error: 'Please update or refresh the app to record' });
+        }
         if (!['AUDIO', 'VIDEO'].includes(callType)) {
           throw new ContractError(400, { success: false, error: 'Invalid call type' });
         }
@@ -332,9 +337,12 @@ export class CallController {
         const headlessE2ee = callEncryptionService.stateAtActivation(
           callEncryptionService.stateForNewCall({
             callType: CallType.HEADLESS,
-            clientSupportsEncryption: supportsEncryption === true,
+            clientSupportsEncryption: true,
           }),
         );
+        if (!headlessE2ee) {
+          logger.warn(`[${callExternalId}] headless_recording_unencrypted | reason=key_source_${config.livekit.e2eeKeySource}`);
+        }
 
         // The Call row is the webhook's only source of truth for this recording.
         // Written PENDING here; noteTakerWebhookController activates it on first join.

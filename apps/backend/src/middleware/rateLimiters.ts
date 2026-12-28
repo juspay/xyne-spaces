@@ -153,6 +153,23 @@ export const RATE_LIMITS = {
       timestamp: new Date().toISOString(),
     }),
   },
+  // These routes email invitees from the platform's mailbox.
+  callInvite: {
+    max: 20,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { success: false, error: 'Too many call invitations. Please wait a minute and try again.' },
+  },
+  appCallInvite: {
+    max: 20,
+    windowSec: 60,
+    by: 'install',
+    count: 'redis',
+    enforce: true,
+    message: { success: false, error: 'Too many call invitations. Please wait a minute and try again.' },
+  },
   webhook: {
     max: 5000,
     windowSec: 5 * 60,

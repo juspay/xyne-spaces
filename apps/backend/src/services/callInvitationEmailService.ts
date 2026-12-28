@@ -28,8 +28,6 @@ export interface CallInvitationParams {
   invitation: {
     bodyHtml: string;
     title?: string;
-    organizerName?: string;
-    organizerEmail?: string;
     orgName?: string;
     timezone?: string;
   };
@@ -55,9 +53,8 @@ async function buildInvitationPayload(params: CallInvitationParams) {
   }
 
   const title: MailText = params.invitation.title || params.callTitle;
-  const organizerName =
-    params.invitation.organizerName || organizer?.name || organizer?.email || 'A colleague';
-  const organizerEmail = params.invitation.organizerEmail || organizer?.email || '';
+  const organizerName = organizer?.name || organizer?.email || 'A colleague';
+  const organizerEmail = organizer?.email || '';
   const timezone = params.invitation.timezone || 'UTC';
   const joinUrl = call.roomLink;
   const userBodyHtml = sanitizeEmailBodyHtml(params.invitation.bodyHtml);

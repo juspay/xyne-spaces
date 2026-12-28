@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { CallRingNotification, MeetingStatus, RecordingType, RingStatus } from '../../../enums.js';
 import { recordingEmailContext, recordingSendEmail, recordingSharing } from '../recordings/index.js';
 import { callChatMessage } from '../chat/index.js';
+import { callExternalInvitees, callTargetUserIds } from '../schedule/index.js';
 
 // ── One call's actions (/calls/:callId/...) ──
 // The downloads (files) and the whiteboard (an upload) are in ../index.ts.
@@ -30,10 +31,10 @@ export const call = route('', {
           .refine((val) => val > Date.now(), 'startsAt must be in the future')
           .optional(),
         endsAt: z.number().optional(),
-        targetUserIds: z.array(z.string()).optional(),
+        targetUserIds: callTargetUserIds.optional(),
         channelId: z.string().optional(),
         callUpdatesChannel: z.string().optional(),
-        externalInvitees: z.array(z.string().email()).optional(),
+        externalInvitees: callExternalInvitees.optional(),
         notifyParticipantsByEmail: z.boolean().optional(),
         // null clears the pinned template (back to LLM selection).
         summaryTemplateId: z.string().trim().min(1).nullable().optional(),
