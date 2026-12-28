@@ -64,7 +64,10 @@ export default function EnrollmentScreen({ onEnrollmentComplete }: EnrollmentScr
   const isMountedRef = useRef(true);
   useReportStartupReady('enrollment', step !== 'checking');
 
-  const { setIsEnrolled } = useEnrollment();
+  const { setIsEnrolled, isReEnrolling } = useEnrollment();
+  // Starting an enrollment replaces the key the current certificate needs, so there is no
+  // working setup to go back to after that.
+  const [hasStartedEnrollment, setHasStartedEnrollment] = useState(false);
 
   const background = useCSSVariable('--color-enrollment-background') as string;
   const primaryText = useCSSVariable('--color-enrollment-primary-text') as string;
@@ -130,6 +133,7 @@ export default function EnrollmentScreen({ onEnrollmentComplete }: EnrollmentScr
 
   async function handleStartEnrollment() {
     resetEnrollment();
+    setHasStartedEnrollment(true);
     logQrEnrollment('info', { stage: 'enrollment', outcome: 'started' });
     setStep('preparing');
 
@@ -156,6 +160,11 @@ export default function EnrollmentScreen({ onEnrollmentComplete }: EnrollmentScr
       setError(errorMessage);
       setStep('error');
     }
+  }
+
+  function handleBackToLogin() {
+    setIsEnrolled(true);
+    onEnrollmentComplete();
   }
 
   function handleCancelEnrollment() {
@@ -390,6 +399,17 @@ export default function EnrollmentScreen({ onEnrollmentComplete }: EnrollmentScr
               Start Enrollment
             </Text>
           </TouchableOpacity>
+
+          {isReEnrolling && !hasStartedEnrollment && (
+            <TouchableOpacity
+              style={{ marginTop: 12, paddingHorizontal: 40, paddingVertical: 12 }}
+              onPress={handleBackToLogin}
+            >
+              <Text style={{ color: secondaryText, fontSize: 16, textAlign: 'center' }}>
+                Back to login
+              </Text>
+            </TouchableOpacity>
+          )}
         </View>
       </SafeAreaView>
     );
