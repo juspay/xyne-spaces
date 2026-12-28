@@ -61,6 +61,7 @@ import { clearCustomEmojiCache } from '../services/customEmojiCache';
 import { clearDismissedTwinDrafts } from '../features/drafts-sent/twin-draft-dismissed';
 import {
   beginWorkspaceSwitch,
+  switchStorageMember,
   syncResetWorkspaceSessionState,
 } from '../services/workspaceSessionReset';
 import { customEmojisQueryKey } from '../services/customEmojiQuery';
@@ -668,6 +669,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     }
     setString(USER_ID_KEY, profile.user_id);
     setJson(USER_CACHE_KEY, profile);
+    switchStorageMember(profile);
   };
 
   const persistTokenCache = async (

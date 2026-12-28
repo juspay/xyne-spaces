@@ -178,6 +178,13 @@ export const clearDraft = (id: string): void => {
   stateMachineActor.send({ type: 'REMOVE_DRAFT', lookupId: id });
 };
 
+/** Puts one person's drafts in place of another's. */
+export const replaceDrafts = (drafts: Record<string, DraftPayload>): void => {
+  Object.keys(stateMachineActor.getSnapshot().context.drafts).forEach(clearDraft);
+  clearedDraftLookupIds.clear();
+  Object.entries(drafts).forEach(([id, draft]) => setDraft(id, draft));
+};
+
 /** Text typed here that the server does not have yet. */
 export const hasUnsavedDraft = (id: string): boolean =>
   isDraftEdited(id) && !isDraftEmpty(getDraft(id));
