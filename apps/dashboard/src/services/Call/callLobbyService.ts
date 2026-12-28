@@ -132,9 +132,11 @@ export const callLobbyService = {
    * Cookie is set by the backend on success.
    */
   async requestToJoin(externalId: string, displayName: string): Promise<RequestToJoinResponse> {
+    // Most calls don't need the guest's key, so a browser that can't make one still asks to join.
+    const publicKey = await guestCallPublicKey(externalId).catch(() => undefined);
     const response = await apiInstance.post<RequestToJoinResponse>(
       `${BASE}/${externalId}/request`,
-      { displayName, publicKey: await guestCallPublicKey(externalId) },
+      { displayName, ...(publicKey && { publicKey }) },
     );
     return response.data;
   },

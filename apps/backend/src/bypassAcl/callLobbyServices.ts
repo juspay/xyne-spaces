@@ -99,6 +99,21 @@ function wasAdmitted(response: string | null): boolean {
   return response === InvitationResponse.ACCEPTED || response === InvitationResponse.LEFT;
 }
 
+/** The metadata with the guest's current public key. A box locked to an earlier key is dropped with it. */
+function withGuestKey(metadata: unknown, guestPublicKey: string | undefined): CallParticipantMetadata {
+  const meta = (metadata as CallParticipantMetadata | null) ?? {};
+  if (!guestPublicKey || meta.guestPublicKey === guestPublicKey) return meta;
+  const rest = { ...meta, guestPublicKey };
+  delete rest.guestKeyBox;
+  return rest;
+}
+
+/** Whether the call's key can reach a guest only as a box locked to the guest's key. */
+async function needsGuestKeyBox(callId: string): Promise<boolean> {
+  const call = await repositories.calls.findById(callId);
+  return call ? callEncryptionService.isServiceKeyedForJoin(call, pinCallEncryptionKeyVersion) : false;
+}
+
 /** Helper — set the HTTP-only session cookie for an external participant. */
 function setSessionCookie(
   res: CookieWriter,
@@ -287,7 +302,7 @@ export async function requestToJoinCallInCallWorkspace(input: LobbyInput<typeof 
     const { call, callSession, clearCookie } = input.access.lobby;
     if (clearCookie) clearExtCallCookie(reply, externalId);
     try {
-      const { displayName, publicKey } = input.body as { displayName?: string; publicKey?: unknown };
+      const { displayName, publicKey: guestPublicKey } = input.body as { displayName?: string; publicKey?: string };
 
       // Session exists — only restore an already-approved participant.
       if (callSession) {
@@ -298,6 +313,11 @@ export async function requestToJoinCallInCallWorkspace(input: LobbyInput<typeof 
         });
         if (!existing) {
           throw new ContractError(403, { error: 'Not authenticated for this call' });
+        }
+
+        const metadata = withGuestKey(existing.metadata, guestPublicKey);
+        if (guestPublicKey && guestPublicKey !== (existing.metadata as CallParticipantMetadata | null)?.guestPublicKey) {
+          await repositories.calls.updateParticipantMetadata(existing.id, metadata as Prisma.InputJsonValue);
         }
 
         if (hasRemovedByHost(existing.metadata)) {
@@ -314,6 +334,17 @@ export async function requestToJoinCallInCallWorkspace(input: LobbyInput<typeof 
         }
 
         if (!wasAdmitted(existing.response)) {
+          return { skipApproval: false, participantId: callSession.participantId };
+        }
+
+        // Admitted, but with no box this guest can open: someone in the call has to admit them again.
+        if (!metadata.guestKeyBox && (await needsGuestKeyBox(call.callId))) {
+          await repositories.calls.markExternalParticipantRequested({
+            participantId: callSession.participantId,
+            ...(trimmedName && { displayName: trimmedName }),
+            respondedAt: new Date(),
+          });
+          logger.info(`[call-lobby] requestToJoin: guest needs a new key box, re-requested approval | participantId=${callSession.participantId}`);
           return { skipApproval: false, participantId: callSession.participantId };
         }
 
@@ -335,12 +366,6 @@ export async function requestToJoinCallInCallWorkspace(input: LobbyInput<typeof 
       if (displayName.trim().length > 100) {
         throw new ContractError(400, { error: 'displayName must be 100 characters or fewer' });
       }
-
-      // Raw uncompressed P-256 point: 65 bytes, 88 base64 characters.
-      if (publicKey !== undefined && (typeof publicKey !== 'string' || Buffer.from(publicKey, 'base64').length !== 65)) {
-        throw new ContractError(400, { error: 'publicKey must be a base64 raw P-256 public key' });
-      }
-      const guestPublicKey = typeof publicKey === 'string' ? publicKey : undefined;
 
       const participant = await repositories.calls.createLobbyRequest({
         callId: call.callId,
@@ -395,6 +420,23 @@ export async function externalJoinCallInCallWorkspace(input: LobbyInput<typeof a
         throw new ContractError(403, { error: 'Not authenticated for this call' });
       }
 
+      const admitted = await repositories.calls.findExternalParticipantById({
+        participantId: callSession.participantId,
+        callId: call.callId,
+      });
+      if (admitted?.response !== InvitationResponse.ACCEPTED) {
+        throw new ContractError(403, { error: 'Not admitted or already joined' });
+      }
+
+      // A service-issued call key reaches a guest only as the box locked to the guest's key.
+      // Checked before externalJoin, which marks the guest as in the call.
+      const serviceKeyed = await needsGuestKeyBox(call.callId);
+      const keyBox = (admitted.metadata as CallParticipantMetadata | null)?.guestKeyBox;
+      if (serviceKeyed && !keyBox) {
+        logger.warn(`[call-lobby] externalJoin: no guest key box | callId=${call.roomName}, participantId=${admitted.id}`);
+        throw new ContractError(409, { error: 'Call key not shared with this guest' });
+      }
+
       const participant = await repositories.calls.externalJoin({
         participantId: callSession.participantId,
         callId: call.callId,
@@ -412,15 +454,6 @@ export async function externalJoinCallInCallWorkspace(input: LobbyInput<typeof a
       }
 
       const callRecord = await repositories.calls.findById(call.callId);
-      // A service-issued call key reaches a guest only as the box the host locked to the guest's key.
-      const keyBox = (participant.metadata as CallParticipantMetadata | null)?.guestKeyBox;
-      const serviceKeyed = callRecord
-        ? await callEncryptionService.isServiceKeyedForJoin(callRecord, pinCallEncryptionKeyVersion)
-        : false;
-      if (serviceKeyed && !keyBox) {
-        logger.warn(`[call-lobby] externalJoin: no guest key box | callId=${call.roomName}, participantId=${participant.id}`);
-        throw new ContractError(409, { error: 'Call key not shared with this guest' });
-      }
       const hostControls = getHostControls(callRecord);
       const hostControlledSources = hasTurnedOffHostControl(hostControls)
         ? allowedSourcesForHostControls(hostControls)

@@ -246,20 +246,30 @@ export const removeCallParticipant = controller(
   },
 );
 
-/** POST /calls/:callId/guest-key-box: stores the call key the host locked to a lobby guest's public key. */
+/**
+ * POST /calls/:callId/guest-key-box: stores the call key locked to a lobby guest's public key.
+ * Not host only: anyone in the call may admit a guest.
+ */
 export const setGuestKeyBox = controller(
   api.calls.call.guestKeyBox,
-  { invalidRequest: badBody('participantId and keyBox are required') },
+  { invalidRequest: badBody('participantId, guestPublicKey and keyBox are required') },
   async ({ params, body, user }) => {
     const { callId } = params;
-    const { participantId, keyBox } = body;
+    const { participantId, guestPublicKey, keyBox } = body;
     try {
-      const call = await hostedCall(callId, user!.id, 'guest-key-box', 'share the call key');
+      const call = await repositories.calls.findByExternalId(callId);
+      if (!call) throw new ContractError(404, { success: false, error: 'Call not found' });
+      const inCall = (await repositories.calls.findParticipant(call.id, user!.id))?.response === InvitationResponse.ACCEPTED;
+      if (!inCall && call.createdByUserId !== user!.id) {
+        logger.warn(`[CallHostControlController] guest-key-box not in call | callId=${callId}, userId=${user!.id}`);
+        throw new ContractError(403, { success: false, error: 'Only someone in the call can share the call key' });
+      }
+
       const guest = await repositories.calls.findExternalParticipantById({ participantId, callId: call.id });
       const metadata = metadataObject(guest?.metadata ?? null);
-      // Only a guest still waiting or admitted, who sent a key to lock to.
+      // Only a guest still waiting or admitted, and a box locked to the key they have now.
       const waitingOrAdmitted = guest?.response === InvitationResponse.REQUESTED || guest?.response === InvitationResponse.ACCEPTED;
-      if (!guest || !waitingOrAdmitted || typeof metadata.guestPublicKey !== 'string') {
+      if (!guest || !waitingOrAdmitted || metadata.guestPublicKey !== guestPublicKey) {
         throw new ContractError(409, { success: false, error: 'Guest is not waiting for the call key' });
       }
 

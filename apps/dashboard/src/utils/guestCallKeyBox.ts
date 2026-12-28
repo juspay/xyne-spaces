@@ -7,11 +7,12 @@ import {
 import type { TransitKeyPair } from '@xyne/shared';
 
 /**
- * The call key of a call keyed by the encryption service, for a lobby guest: the host's browser
- * locks it to the guest's public key, so no server sees it readable. P-256 ECDH -> HKDF-SHA256 ->
- * AES-256-GCM, with the room name as AAD so a box can't be used for another call. The guest's
- * pair is a non-extractable key in the transit key store (IndexedDB), kept per call so a page
- * refresh or rejoin can still open the box.
+ * The call key of a call keyed by the encryption service, for a lobby guest: the admitting
+ * member's browser locks it to the guest's public key, so no server is handed it readable. The
+ * backend relays that public key unverified: this does not stop a backend that swaps it.
+ * P-256 ECDH -> HKDF-SHA256 -> AES-256-GCM, with the room name as AAD so a box can't be used for
+ * another call. The guest's pair is a non-extractable key in the transit key store (IndexedDB),
+ * kept per call so a page refresh or rejoin can still open the box.
  * A box holds the call key as it was at Admit: if a call's key is ever rotated, its guest boxes
  * must be made again.
  */
@@ -43,7 +44,7 @@ export async function guestCallPublicKey(roomName: string): Promise<string> {
   return (await guestKeyPair(roomName)).publicKey;
 }
 
-/** Host side: locks `callKey` to the guest's public key. */
+/** Admitting side: locks `callKey` to the guest's public key. */
 export async function sealCallKeyForGuest(
   callKey: string,
   guestPublicKey: string,

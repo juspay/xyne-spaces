@@ -319,9 +319,12 @@ export function CustomLiveKitRoom({
       if (!zero || !internalCallId) return;
       // A guest that sent a public key gets the call key as a box locked to it, stored before admitting;
       // the server decides whether the call needs it.
-      const guestPublicKey = (
-        lobbyRequests.find(p => p.id === participantId)?.metadata as CallParticipantMetadata | null
-      )?.guestPublicKey;
+      const request = lobbyRequests.find(p => p.id === participantId);
+      const guestPublicKey = (request?.metadata as CallParticipantMetadata | null)?.guestPublicKey;
+      if (request?.isExternal && !guestPublicKey && encryption?.encryptedKey !== undefined) {
+        toast.error('This guest’s browser can’t receive the call key. Ask them to request again.');
+        return;
+      }
       void (async (): Promise<void> => {
         if (encryption && guestPublicKey) {
           try {
@@ -330,7 +333,7 @@ export function CustomLiveKitRoom({
               guestPublicKey,
               externalId,
             );
-            await callService.setGuestKeyBox(externalId, participantId, keyBox);
+            await callService.setGuestKeyBox(externalId, participantId, guestPublicKey, keyBox);
           } catch (error) {
             toast.error('Could not share the call key with the guest');
             logger.error(Logger.Event.FRONTEND_ERROR, {

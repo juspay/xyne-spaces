@@ -524,13 +524,18 @@ export class CallService {
     }
   }
 
-  /** Store the call key locked to a lobby guest's public key (host only). */
+  /** Store the call key locked to a lobby guest's public key, before admitting them. */
   async setGuestKeyBox(
     callId: string,
     participantId: string,
+    guestPublicKey: string,
     keyBox: GuestCallKeyBox,
   ): Promise<void> {
-    await apiInstance.post(`/calls/${callId}/guest-key-box`, { participantId, keyBox });
+    await apiInstance.post(`/calls/${callId}/guest-key-box`, {
+      participantId,
+      guestPublicKey,
+      keyBox,
+    });
   }
 
   /** Remove a participant from the call. */
