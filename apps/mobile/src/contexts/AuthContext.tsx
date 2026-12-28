@@ -556,6 +556,8 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
               ...(Platform.OS === 'android' ? [clearPersistentDownloads()] : []),
             ]);
             deleteCacheDirectory('attachment-download-jobs');
+            // Android's store of server replies.
+            deleteCacheDirectory('http-cache');
             clearStartupMetricsQueue();
             clearDismissedTwinDrafts();
             clearTranscriptCache();
