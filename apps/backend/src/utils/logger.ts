@@ -30,9 +30,10 @@ const MAX_LIBRARY_STACK_FRAMES = 3;
 const SAFE_ERROR_FIELDS = ['code', 'status', 'statusCode', 'errno', 'syscall'] as const;
 
 // A secret's name (`token`, `access_token`, `"clientSecret"`, `x-api-key`, …) with the value after it, and an email
-// address (its domain is kept).
-const SECRET_PAIR = /(["']?)\b([\w-]*(?:authorization|token|password|passwd|secret|api[_-]?key|cookie))\1\s*[:=]\s*(["']?)[^\s,;"'&]+\3/gi;
-const EMAIL = /\b[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b/g;
+// address (its domain is kept). Each starts only where a run of name characters starts (the lookbehinds), so a long
+// run is scanned once, not once per position in it: with `\b`, 80 KB of `a-a-a…` took seconds.
+const SECRET_PAIR = /(["']?)(?<![\w-])([\w-]*(?:authorization|token|password|passwd|secret|api[_-]?key|cookie))\1\s*[:=]\s*(["']?)[^\s,;"'&]+\3/gi;
+const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b/g;
 // A key whose value is a secret, whatever it holds.
 const SECRET_KEY = /(?:authorization|token|password|passwd|secret|api[_-]?key|cookie)$/i;
 const REDACT_DEPTH = 6;
