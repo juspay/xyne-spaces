@@ -53,7 +53,10 @@ import {
   type ChatInputSendPayload,
 } from '@/src/components/input-composer';
 import { findZeroDraftForComposer } from '@/src/components/input-composer/utils/drafts';
-import { getZeroDraftFlushContent } from '@/src/components/input-composer/utils/flushComposerDraft';
+import {
+  getLeaveDraftContent,
+  settleSavedDraft,
+} from '@/src/components/input-composer/utils/flushComposerDraft';
 import { useLatestRef } from '@/src/components/input-composer/utils/use-latest-ref';
 import { composerDraftLookupId } from '@/src/features/drafts-sent/drafts-sent-utils';
 import type { MessageItem } from '@/src/components/message-composer';
@@ -113,7 +116,10 @@ import {
   ConversationSkeleton,
   type ConversationItem,
 } from '@/src/features/chat/v2/components/conversation-composer';
-import { buildChatPaintRows } from '@/src/features/chat/v2/paint/buildChatPaintRows';
+import {
+  buildChatPaintRowsIncremental,
+  type IncrementalChatPaintRowsState,
+} from '@/src/features/chat/v2/paint/buildChatPaintRows';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
 import { retryPendingMessageFromV2 } from '@/src/features/chat/v2/pendingRetryTelemetry';
@@ -443,10 +449,11 @@ function ChatThreadInner({
   zeroRef.current = zero;
   const threadIdRef = useRef(threadId);
   threadIdRef.current = threadId;
-  const [zeroDrafts] = useQuery(queries.userDrafts());
-  const existingZeroDraftContentRef = useRef('');
-  existingZeroDraftContentRef.current =
-    findZeroDraftForComposer(zeroDrafts ?? [], channelId ?? '', threadId)?.content ?? '';
+  const [zeroDrafts, zeroDraftsDetails] = useQuery(queries.userDrafts());
+  const zeroDraftsRef = useRef(zeroDrafts);
+  zeroDraftsRef.current = zeroDrafts;
+  const draftsLoadedRef = useRef(false);
+  draftsLoadedRef.current = zeroDraftsDetails.type === 'complete';
   const { channel, channelUserStatus, shouldShowJoinChannel } = useJoinableChannel(channelId);
   const isChannelMember = isChannelQueryMember(channel, channelUserStatus);
   const composerHeightResetKey = `${channelId}:${threadId}:${hideHeader ? 'embedded' : 'full'}:${composerInsetMode}`;
@@ -469,18 +476,35 @@ function ChatThreadInner({
   useEffect(() => {
     if (!channelId || !threadId) return;
     return (): void => {
-      void zeroRef.current.mutate(
-        mutators.activities.markThreadActivitiesAsReadV2({
-          conversationId: threadId,
-          timestamp: Date.now(),
-          draftMessageId: uuidv4(),
-          draftMessage: getZeroDraftFlushContent(
-            composerDraftLookupId(channelId, threadId),
-            existingZeroDraftContentRef.current,
-          ),
-          participantId: uuidv4(),
-        }),
-      );
+      const leftAt = Date.now();
+      const lookupId = composerDraftLookupId(channelId, threadId);
+      // Looked up for the thread being left: the screen may already show another one.
+      const saved =
+        findZeroDraftForComposer(zeroDraftsRef.current ?? [], channelId, threadId)?.content ?? '';
+      const draftMessage = getLeaveDraftContent(lookupId, saved);
+      const leave = (content: string): ReturnType<typeof zeroRef.current.mutate> =>
+        zeroRef.current.mutate(
+          mutators.activities.markThreadActivitiesAsReadV2({
+            conversationId: threadId,
+            timestamp: leftAt,
+            draftMessageId: uuidv4(),
+            draftMessage: content,
+            participantId: uuidv4(),
+          }),
+        );
+      if (draftMessage !== undefined) {
+        settleSavedDraft(lookupId, draftMessage, leave(draftMessage));
+        return;
+      }
+      if (draftsLoadedRef.current) {
+        void leave(saved);
+        return;
+      }
+      // An empty draft deletes the synced one, so it has to be known before it can be kept.
+      void zeroRef.current
+        .run(queries.userDrafts(), { type: 'complete' })
+        .then(rows => leave(findZeroDraftForComposer(rows, channelId, threadId)?.content ?? ''))
+        .catch(() => undefined);
     };
   }, [channelId, threadId]);
   const postPaintTaskRef = useRef<{ cancel: () => void } | null>(null);
@@ -808,23 +832,30 @@ function ChatThreadInner({
     [channelId, data, threadId],
   );
 
-  const paintRows = useMemo(() => {
-    void usersForIdentityRefresh;
-    void data;
-    return buildChatPaintRows({
-      channelId: channelId ?? '',
-      channelType: channel?.scopeType,
-      conversations: threadConversations,
-      currentUser,
-    }).map(row => withoutThreadReplyChrome(row));
-  }, [
-    channel?.scopeType,
-    channelId,
-    currentUser,
-    data,
-    threadConversations,
-    usersForIdentityRefresh,
-  ]);
+  // Only messages that changed build a new row: building all of them on every reply froze long
+  // threads. Rows hold people's names, so a change to the directory builds them all again.
+  const paintStateRef = useRef<{
+    users: typeof usersForIdentityRefresh;
+    state: IncrementalChatPaintRowsState;
+  } | null>(null);
+  const paintState = useMemo(
+    () =>
+      buildChatPaintRowsIncremental({
+        channelId: channelId ?? '',
+        channelType: channel?.scopeType,
+        conversations: threadConversations,
+        currentUser,
+        previousState:
+          paintStateRef.current?.users === usersForIdentityRefresh
+            ? paintStateRef.current.state
+            : null,
+      }),
+    [channel?.scopeType, channelId, currentUser, threadConversations, usersForIdentityRefresh],
+  );
+  useLayoutEffect(() => {
+    paintStateRef.current = { users: usersForIdentityRefresh, state: paintState };
+  }, [paintState, usersForIdentityRefresh]);
+  const paintRows = useMemo(() => paintState.rows.map(withoutThreadReplyChrome), [paintState]);
 
   const paintItems = useMemo<ThreadPaintItem[]>(
     () =>
@@ -2184,7 +2215,13 @@ function ChatThreadInner({
         ) : null;
 
       const messageContent = (
-        <View>{animateEntrance ? <ChatRowEntrance>{content}</ChatRowEntrance> : content}</View>
+        <View>
+          {animateEntrance ? (
+            <ChatRowEntrance clips={!ThreadMessageRowComponent}>{content}</ChatRowEntrance>
+          ) : (
+            content
+          )}
+        </View>
       );
       const replyDivider =
         index === 0 && replyCount > 0 && !threadRootPost ? (
@@ -2326,6 +2363,13 @@ function ChatThreadInner({
       if (editingTarget) {
         const transformedHtml = buildComposerContentForSend(text, html);
         if (!transformedHtml) return;
+        // While Zero is still reconnecting it takes the edit into memory only, where
+        // closing the app loses it, so the edit stays open as when Zero refuses it.
+        if (zero.connection.state.current.name !== 'connected') {
+          Alert.alert('Failed to update message', "You're offline.");
+          restore();
+          return;
+        }
         const editingMessageId = editingTarget.messageId;
         setEditingTarget(null);
         subscribeMutationRestore(

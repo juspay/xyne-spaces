@@ -392,28 +392,45 @@ export const useMessageActions = ({
 
   const handleForward = useCallback(() => openForward(), [openForward]);
 
+  // While Zero is still reconnecting it takes a write into memory only, where closing the
+  // app loses it, so the write is refused here as Zero itself refuses it once disconnected.
+  const mutateOnline = useCallback(
+    (
+      request: Parameters<typeof zero.mutate>[0],
+      onFailure: (hint: string) => void,
+      onSettled?: Parameters<typeof subscribeMutationRestore>[2],
+    ): void => {
+      if (zero.connection.state.current.name !== 'connected') {
+        onFailure("You're offline.");
+        return;
+      }
+      subscribeMutationRestore(zero.mutate(request), onFailure, onSettled);
+    },
+    [zero],
+  );
+
   const handleTogglePin = useCallback(() => {
     if (!target) return;
-    subscribeMutationRestore(
-      zero.mutate(mutators.conversations.togglePin({ conversationId: target.conversationId })),
+    mutateOnline(
+      mutators.conversations.togglePin({ conversationId: target.conversationId }),
       hint => toast.error(`Couldn't ${target.isPinned ? 'unpin' : 'pin'} the message. ${hint}`),
     );
     closeActionSheet();
-  }, [closeActionSheet, target, zero]);
+  }, [closeActionSheet, mutateOnline, target]);
 
   const handleToggleBookmark = useCallback(() => {
     if (!messageId) return;
     const entity = { entityId: messageId, entityType: BookmarkEntityType.MESSAGE };
     const timestamp = Date.now();
-    subscribeMutationRestore(
+    mutateOnline(
       isBookmarked
-        ? zero.mutate(mutators.bookmark.remove({ ...entity, timestamp }))
-        : zero.mutate(mutators.bookmark.add({ ...entity, bookmarkId: uuidv4(), timestamp })),
+        ? mutators.bookmark.remove({ ...entity, timestamp })
+        : mutators.bookmark.add({ ...entity, bookmarkId: uuidv4(), timestamp }),
       hint =>
         toast.error(`Couldn't ${isBookmarked ? 'remove the bookmark' : 'add a bookmark'}. ${hint}`),
     );
     closeActionSheet();
-  }, [closeActionSheet, isBookmarked, messageId, zero]);
+  }, [closeActionSheet, isBookmarked, messageId, mutateOnline]);
 
   const handleOpenReminderOptions = useCallback(() => {
     if (!target || !openReminderOptions) return;
@@ -454,8 +471,8 @@ export const useMessageActions = ({
         style: 'destructive',
         onPress: (): void => {
           closeActionSheet(() => {
-            subscribeMutationRestore(
-              zero.mutate(mutators.messages.delete({ messageId })),
+            mutateOnline(
+              mutators.messages.delete({ messageId }),
               hint => toast.error(`Couldn't delete the message. ${hint}`),
               result => {
                 if (result === 'ok') void haptics.success();
@@ -465,7 +482,7 @@ export const useMessageActions = ({
         },
       },
     ]);
-  }, [closeActionSheet, messageId, target, zero]);
+  }, [closeActionSheet, messageId, mutateOnline, target]);
 
   const markAsUnreadIcon = useMemo(
     (): ReactNode => (

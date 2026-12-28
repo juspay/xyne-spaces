@@ -32,6 +32,16 @@ import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
 import type { ComposerAttachment } from '@/src/components/input-composer/input-composer.types';
+import { composerHtmlToPlainText } from '@/src/components/input-composer/utils/conversation-input.utils';
+import {
+  findZeroDraftForComposer,
+  getDraft,
+  isDraftEmpty,
+  isDraftSynced,
+  markDraftEdited,
+  setDraft,
+} from '@/src/components/input-composer/utils/drafts';
+import { useLatestRef } from '@/src/components/input-composer/utils/use-latest-ref';
 import Avatar from '@/src/components/ui/avatar';
 import { useAuth } from '@/src/contexts/AuthContext';
 import {
@@ -44,11 +54,13 @@ import {
 import { useAllUnreadCount, getChannelDisplayName } from '@/src/hooks/useChannels';
 import { useDmList } from '@/src/hooks/useDmList';
 import { useDraftAttachments } from '@/src/hooks/useDraftAttachments';
+import { useQuery } from '@/src/hooks/useQuery';
 import { useUsers } from '@/src/hooks/useUsers';
 import { useZero } from '@/src/hooks/useZero';
 import { stateMachineActor } from '@/src/machines/appStateMachine';
 import { ChannelService } from '@/src/services/ChannelService';
 import type { DmListItemData, LastMessagePreview } from '@/src/types/dm-list-item';
+import { queries } from '@/src/zero/queries';
 import { parseDMParticipantIds } from '@/src/utils/channel-utils';
 import { plainTextToHtml } from '@/src/utils/plainTextToHtml';
 import SearchBar from '@/src/components/ui/search-bar';
@@ -242,7 +254,9 @@ function ShareTargetScreen(): ReactElement {
   const { shareId } = useLocalSearchParams<{ shareId?: string }>();
   const { user, token } = useAuth();
   const zero = useZero();
-  const { addAttachments } = useDraftAttachments();
+  const { addAttachments, removeAttachment } = useDraftAttachments();
+  const [zeroDrafts] = useQuery(queries.userDrafts());
+  const zeroDraftsRef = useLatestRef(zeroDrafts);
   const insets = useSafeAreaInsets();
   const brand = (useCSSVariable('--color-chat-unread-count-badge-bg') as string) || '#335E40';
 
@@ -549,15 +563,21 @@ function ShareTargetScreen(): ReactElement {
       }
 
       if (attachments.length > 0) {
-        const results = await addAttachments(attachments, target.channelId, null);
-        const failed = results.find(item => !item.success);
-        if (failed) {
-          throw new Error(failed.error || 'Attachment upload failed');
+        try {
+          const results = await addAttachments(attachments, target.channelId, null);
+          const failed = results.find(item => !item.success);
+          if (failed) {
+            throw new Error(failed.error || 'Attachment upload failed');
+          }
+          await waitForAttachmentsUploaded(
+            zero,
+            attachments.map(a => a.attachmentId),
+          );
+        } catch (error) {
+          // The files that did upload sit in the chat's draft and would go out with its next message.
+          for (const { attachmentId } of attachments) void removeAttachment(attachmentId);
+          throw error;
         }
-        await waitForAttachmentsUploaded(
-          zero,
-          attachments.map(a => a.attachmentId),
-        );
       }
 
       const pendingAttachments = attachments.map(a => ({
@@ -568,6 +588,14 @@ function ShareTargetScreen(): ReactElement {
         ...(a.width !== undefined && { width: a.width }),
         ...(a.height !== undefined && { height: a.height }),
       }));
+
+      // Sending clears the chat's draft, but what is typed there is not what is shared.
+      let draft = getDraft(target.channelId);
+      const synced = findZeroDraftForComposer(zeroDraftsRef.current, target.channelId, undefined);
+      // Text the server had is only as new as the synced draft, which another device may have changed.
+      if (synced && (isDraftEmpty(draft) || isDraftSynced(target.channelId))) {
+        draft = { text: composerHtmlToPlainText(synced.content), html: synced.content };
+      }
 
       // Same path as ChatChannelScreen: pass attachmentIds so the mutator links
       // drafts → chat (do not rely on the legacy "scan channel draft" fallback).
@@ -583,6 +611,11 @@ function ShareTargetScreen(): ReactElement {
         },
       );
 
+      if (!isDraftEmpty(draft)) {
+        setDraft(target.channelId, draft);
+        markDraftEdited(target.channelId);
+      }
+
       await ShareTargetNative.clearShare(payload.id);
 
       // The operation has finished reading/deleting the source files. Allow
@@ -597,7 +630,16 @@ function ShareTargetScreen(): ReactElement {
       isSendingRef.current = false;
       setIsSending(false);
     }
-  }, [addAttachments, canSend, caption, payload, resolveSendTarget, zero]);
+  }, [
+    addAttachments,
+    canSend,
+    caption,
+    payload,
+    removeAttachment,
+    resolveSendTarget,
+    zero,
+    zeroDraftsRef,
+  ]);
 
   const handleEndReached = useCallback(() => {
     if (selectionMode === 'channels') return;

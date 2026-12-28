@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react';
 import { AppState } from 'react-native';
 
 import { useQuery } from '@/src/hooks/useQuery';
@@ -12,9 +12,11 @@ import {
   clearDraft,
   findZeroDraftForComposer,
   isDraftEmpty,
+  markDraftEdited,
   setDraft,
   shouldKeepRemoteDraftAfterComposerClear,
   unmarkDraftCleared,
+  unmarkDraftSync,
   claimRemoteUserDraftDelete,
 } from '../utils/drafts';
 import {
@@ -32,6 +34,8 @@ type UseComposerDraftPersistenceParams = {
   textRef: MutableRefObject<string>;
   htmlRef: MutableRefObject<string>;
   attachmentsRef: MutableRefObject<ComposerAttachment[]>;
+  /** The draft the user has changed in this mount, if any. */
+  editedDraftIdRef: MutableRefObject<string | null>;
   onUserEdit?: () => void;
 };
 
@@ -53,6 +57,7 @@ export function useComposerDraftPersistence({
   textRef,
   htmlRef,
   attachmentsRef,
+  editedDraftIdRef,
   onUserEdit,
 }: UseComposerDraftPersistenceParams): UseComposerDraftPersistenceReturn {
   const zero = useZero();
@@ -79,6 +84,8 @@ export function useComposerDraftPersistence({
       text,
       html: composerHtmlHasNativeBody(html) ? html : composerNativeSetValue(text, ''),
     };
+    // The field reports itself empty as text is written in; only the user can clear a draft.
+    if (isDraftEmpty(nextDraft) && editedDraftIdRef.current !== draftId) return;
     setDraft(draftId, nextDraft);
 
     if (!isDraftEmpty(nextDraft) || suppressDraftSyncRef.current || !channelId) return;
@@ -91,6 +98,12 @@ export function useComposerDraftPersistence({
       })
     ) {
       unmarkDraftCleared(draftId);
+      // Saving empty text leaves a draft with files as it is, so its text is emptied here.
+      if (row && !isDraftEmpty({ text: '', html: row.content })) {
+        void zeroRef.current.mutate(
+          mutators.draftMessages.edit({ id: row.id, content: '<p></p>', timestamp: Date.now() }),
+        );
+      }
       return;
     }
     if (!row) return;
@@ -101,6 +114,7 @@ export function useComposerDraftPersistence({
     attachmentsRef,
     channelId,
     draftId,
+    editedDraftIdRef,
     htmlRef,
     suppressDraftSyncRef,
     textRef,
@@ -125,7 +139,14 @@ export function useComposerDraftPersistence({
     }
     hasPendingWriteRef.current = false;
     clearDraft(draftId);
-  }, [draftId]);
+    if (findZeroDraftForComposer(zeroDraftsRef.current ?? [], channelId, threadId)) {
+      markDraftEdited(draftId);
+      return;
+    }
+    // Nothing synced to delete on leaving, so a draft that syncs in later is a new one.
+    unmarkDraftSync(draftId);
+    unmarkDraftCleared(draftId);
+  }, [channelId, draftId, threadId, zeroDraftsRef]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', nextAppState => {
@@ -136,9 +157,11 @@ export function useComposerDraftPersistence({
 
     return (): void => {
       subscription.remove();
-      flushDraftPersist();
     };
   }, [flushDraftPersist]);
+
+  // Before any passive cleanup: the screen saves the draft in one as it is left.
+  useLayoutEffect(() => flushDraftPersist, [flushDraftPersist]);
 
   return { scheduleDraftPersist, flushDraftPersist, clearPersistedDraft };
 }

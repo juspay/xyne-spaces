@@ -73,6 +73,7 @@ import { queries } from '@/src/zero/queries';
 import { stripHtml } from '../../utils/strip-html';
 import type { TicketDetailEmailSnapshot } from '../../types';
 import {
+  addSavedMailboxAttachments,
   describeEmailAttachmentSelection,
   mailboxAttachmentFromPicked,
   MAX_EMAIL_ATTACHMENT_FILES,
@@ -206,6 +207,9 @@ type MailboxReplyRootProps = {
   conversationId?: string | undefined;
   threadEmails?: readonly TicketDetailEmailSnapshot[] | undefined;
   draftId?: string | null | undefined;
+  /** Files saved with the reply draft. Undefined until they are known. */
+  savedAttachmentIds?: readonly string[] | undefined;
+  onUserEdit?: (() => void) | undefined;
   onBack: () => void;
   onReplyModeChange?: ((value: MailboxReplyMode) => void) | undefined;
   onSend?: ((payload: MailboxReplyDraftPayload) => void | Promise<void>) | undefined;
@@ -229,6 +233,8 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
   conversationId,
   threadEmails = [],
   draftId,
+  savedAttachmentIds,
+  onUserEdit,
   onBack,
   onReplyModeChange,
   onSend,
@@ -249,6 +255,9 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
   const bodyInputRef = useRef<EnrichedTextInputInstance | null>(null);
   const initialBodyHtmlRef = useRef(initialBodyHtml);
   const lastRecipientPresetKeyRef = useRef(recipientPresetKey);
+  const editedRecipientFieldsRef = useRef(new Set<RecipientFieldName>());
+  const lastInitialSubjectRef = useRef(initialSubject);
+  const wasBodyFocusedRef = useRef(false);
 
   const [uncontrolledReplyMode, setUncontrolledReplyMode] =
     useState<MailboxReplyMode>(initialReplyMode);
@@ -276,12 +285,14 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
   const isPickingAttachmentsRef = useRef(false);
   const attachmentsRef = useRef<MailboxEmailAttachment[]>([]);
   attachmentsRef.current = attachments;
+  const removedAttachmentIdsRef = useRef(new Set<string>());
+  const [savedAttachmentsAdded, setSavedAttachmentsAdded] = useState(composerMode === 'compose');
   const uploadedAttachmentIds = useMemo(
     () => uploadedMailboxAttachmentIds(attachments),
     [attachments],
   );
 
-  const { flushDraft } = useMailboxReplyDraft({
+  const { markDraftEdited, flushDraft } = useMailboxReplyDraft({
     composerMode,
     channelId,
     conversationId,
@@ -290,10 +301,20 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
     bodyHtml,
     bodyText,
     recipients,
-    attachmentIds: uploadedAttachmentIds,
+    attachmentIds: savedAttachmentsAdded ? uploadedAttachmentIds : undefined,
+    isSending,
   });
 
+  useEffect(() => {
+    if (!savedAttachmentIds) return;
+    setAttachments(prev =>
+      addSavedMailboxAttachments(prev, savedAttachmentIds, removedAttachmentIdsRef.current),
+    );
+    setSavedAttachmentsAdded(true);
+  }, [savedAttachmentIds]);
+
   const replyMode = controlledReplyMode ?? uncontrolledReplyMode;
+  const lastReplyModeRef = useRef(replyMode);
   const isUploadingAttachments = attachments.some(attachment => attachment.status === 'uploading');
   const canAddAttachments = attachments.length < MAX_EMAIL_ATTACHMENT_FILES && !isSending;
 
@@ -314,7 +335,28 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
     setCcBccVisible(true);
   }, []);
 
+  const editSubject = useCallback(
+    (value: string): void => {
+      onUserEdit?.();
+      setSubject(value);
+    },
+    [onUserEdit],
+  );
+
+  const changeBodyHtml = useCallback(
+    (value: string): void => {
+      // The input also reports the draft it was opened with; the user's changes come after a focus.
+      if (wasBodyFocusedRef.current) {
+        markDraftEdited();
+        onUserEdit?.();
+      }
+      setBodyHtml(value);
+    },
+    [markDraftEdited, onUserEdit],
+  );
+
   const showFormattingToolbar = useCallback((): void => {
+    wasBodyFocusedRef.current = true;
     setFormattingToolbarVisible(true);
   }, []);
 
@@ -326,20 +368,46 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
     if (!recipientPresetKey || lastRecipientPresetKeyRef.current === recipientPresetKey) return;
 
     lastRecipientPresetKeyRef.current = recipientPresetKey;
-    setRecipients({
-      to: enrichMailboxRecipients(initialToRecipients, recipientDirectory),
-      cc: enrichMailboxRecipients(initialCcRecipients, recipientDirectory),
-      bcc: enrichMailboxRecipients(initialBccRecipients, recipientDirectory),
-    });
-    setRecipientInputs({ to: '', cc: '', bcc: '' });
-    setCcBccVisible(initialCcRecipients.length > 0 || initialBccRecipients.length > 0);
+    const replyModeChanged = lastReplyModeRef.current !== replyMode;
+    lastReplyModeRef.current = replyMode;
+    if (replyModeChanged) {
+      editedRecipientFieldsRef.current.clear();
+      setRecipientInputs({ to: '', cc: '', bcc: '' });
+    }
+
+    // A new email changes the preset too, and must not replace what the user entered.
+    const edited = new Set(editedRecipientFieldsRef.current);
+    setRecipients(prev => ({
+      to: edited.has('to')
+        ? prev.to
+        : enrichMailboxRecipients(initialToRecipients, recipientDirectory),
+      cc: edited.has('cc')
+        ? prev.cc
+        : enrichMailboxRecipients(initialCcRecipients, recipientDirectory),
+      bcc: edited.has('bcc')
+        ? prev.bcc
+        : enrichMailboxRecipients(initialBccRecipients, recipientDirectory),
+    }));
+    setCcBccVisible(
+      prev =>
+        (prev && !replyModeChanged) ||
+        initialCcRecipients.length > 0 ||
+        initialBccRecipients.length > 0,
+    );
   }, [
     initialBccRecipients,
     initialCcRecipients,
     initialToRecipients,
     recipientDirectory,
     recipientPresetKey,
+    replyMode,
   ]);
+
+  useEffect(() => {
+    const previousInitialSubject = lastInitialSubjectRef.current;
+    lastInitialSubjectRef.current = initialSubject;
+    setSubject(prev => (prev === previousInitialSubject ? initialSubject : prev));
+  }, [initialSubject]);
 
   useEffect(() => {
     setRecipients(prev => {
@@ -365,6 +433,14 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
     });
   }, [recipientDirectory]);
 
+  const markRecipientsEdited = useCallback(
+    (field: RecipientFieldName): void => {
+      editedRecipientFieldsRef.current.add(field);
+      onUserEdit?.();
+    },
+    [onUserEdit],
+  );
+
   const addRecipients = useCallback((field: RecipientFieldName, next: MailboxRecipient[]) => {
     if (next.length === 0) return;
 
@@ -382,11 +458,12 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
 
   const updateRecipientInput = useCallback(
     (field: RecipientFieldName, value: string) => {
+      markRecipientsEdited(field);
       const parsed = parseRecipientInput(value, false, recipientDirectory);
       addRecipients(field, parsed.recipients);
       setRecipientInput(field, parsed.remainder);
     },
-    [addRecipients, recipientDirectory, setRecipientInput],
+    [addRecipients, markRecipientsEdited, recipientDirectory, setRecipientInput],
   );
 
   const commitRecipientInput = useCallback(
@@ -398,12 +475,16 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
     [addRecipients, recipientDirectory, recipientInputs, setRecipientInput],
   );
 
-  const removeLastRecipient = useCallback((field: RecipientFieldName) => {
-    setRecipients(prev => {
-      if (prev[field].length === 0) return prev;
-      return { ...prev, [field]: prev[field].slice(0, -1) };
-    });
-  }, []);
+  const removeLastRecipient = useCallback(
+    (field: RecipientFieldName) => {
+      markRecipientsEdited(field);
+      setRecipients(prev => {
+        if (prev[field].length === 0) return prev;
+        return { ...prev, [field]: prev[field].slice(0, -1) };
+      });
+    },
+    [markRecipientsEdited],
+  );
 
   const selectRecipientSuggestion = useCallback(
     (field: RecipientFieldName, suggestion: RecipientSuggestion): void => {
@@ -412,19 +493,26 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
         name: suggestion.name,
       });
       if (!recipient) return;
+      markRecipientsEdited(field);
       addRecipients(field, [recipient]);
       setRecipientInput(field, '');
     },
-    [addRecipients, recipientDirectory, setRecipientInput],
+    [addRecipients, markRecipientsEdited, recipientDirectory, setRecipientInput],
   );
 
-  const removeAttachment = useCallback((clientId: string): void => {
-    const target = attachmentsRef.current.find(attachment => attachment.clientId === clientId);
-    setAttachments(prev => prev.filter(attachment => attachment.clientId !== clientId));
-    if (target?.serverId && target.status === 'uploaded') {
-      void deleteMailboxEmailAttachment(target.serverId).catch(() => undefined);
-    }
-  }, []);
+  const removeAttachment = useCallback(
+    (clientId: string): void => {
+      markDraftEdited();
+      onUserEdit?.();
+      const target = attachmentsRef.current.find(attachment => attachment.clientId === clientId);
+      setAttachments(prev => prev.filter(attachment => attachment.clientId !== clientId));
+      if (target?.serverId && target.status === 'uploaded') {
+        removedAttachmentIdsRef.current.add(target.serverId);
+        void deleteMailboxEmailAttachment(target.serverId).catch(() => undefined);
+      }
+    },
+    [markDraftEdited, onUserEdit],
+  );
 
   const addPickedAttachments = useCallback(
     async (picked: ComposerAttachment[]): Promise<void> => {
@@ -432,6 +520,8 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
       const limitMessage = describeEmailAttachmentSelection(selection);
       if (limitMessage) showMessageToast(limitMessage);
       if (selection.accepted.length === 0) return;
+      markDraftEdited();
+      onUserEdit?.();
 
       const pending = selection.accepted.map(mailboxAttachmentFromPicked);
       setAttachments(prev => [...prev, ...pending]);
@@ -479,7 +569,7 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
         showMessageToast(message);
       }
     },
-    [channelId, composerMode, conversationId],
+    [channelId, composerMode, conversationId, markDraftEdited, onUserEdit],
   );
 
   const openAttachSheet = useCallback((): void => {
@@ -553,6 +643,8 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
       return;
     }
 
+    // The send deletes the draft, which must not remount the composer either.
+    onUserEdit?.();
     const nextRecipients = getRecipientsForSend();
 
     void onSend?.({
@@ -567,7 +659,17 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
       bcc: nextRecipients.bcc,
       attachmentIds: uploadedMailboxAttachmentIds(attachmentsRef.current),
     });
-  }, [bodyHtml, bodyText, fromEmail, getRecipientsForSend, isSending, onSend, replyMode, subject]);
+  }, [
+    bodyHtml,
+    bodyText,
+    fromEmail,
+    getRecipientsForSend,
+    isSending,
+    onSend,
+    onUserEdit,
+    replyMode,
+    subject,
+  ]);
 
   const value = useMemo<MailboxReplyContextValue>(
     () => ({
@@ -577,7 +679,7 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
       setReplyMode,
 
       subject,
-      setSubject,
+      setSubject: editSubject,
 
       recipients,
       recipientInputs,
@@ -596,7 +698,7 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
       bodyStyleState,
       formattingToolbarVisible,
       setBodyText,
-      setBodyHtml,
+      setBodyHtml: changeBodyHtml,
       setBodyStyleState,
       showFormattingToolbar,
       hideFormattingToolbar,
@@ -620,7 +722,9 @@ const MailboxReplyRoot = memo(function MailboxReplyRoot({
       bodyStyleState,
       canAddAttachments,
       ccBccVisible,
+      changeBodyHtml,
       commitRecipientInput,
+      editSubject,
       flushDraft,
       formattingToolbarVisible,
       fromEmail,
@@ -832,7 +936,9 @@ function AttachmentsList(): ReactElement | null {
             ? 'Uploading…'
             : attachment.status === 'failed'
               ? attachment.error || 'Upload failed'
-              : formatFileSize(attachment.size);
+              : attachment.localUri
+                ? formatFileSize(attachment.size)
+                : 'Saved with this draft';
 
         return (
           <View

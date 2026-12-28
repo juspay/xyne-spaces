@@ -55,11 +55,13 @@ import { useTabBarHeight } from '@/src/hooks/useTabBarHeight';
 import { useZero } from '@/src/hooks/useZero';
 import {
   claimRemoteUserDraftDelete,
-  clearDraft,
+  forgetDraft,
+  hasUnsavedDraft,
 } from '@/src/components/input-composer/utils/drafts';
 import { showMessageToast } from '@/src/utils/toast';
 import { formatScheduledToast } from '@/src/features/drafts-sent/schedule-message-utils';
 import { haptics } from '@/src/utils/haptics';
+import { awaitMutation } from '@/src/zero/awaitMutation';
 import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
 
@@ -178,10 +180,11 @@ export const ClassicDraftsSentScreen = (): ReactElement => {
       void haptics.success();
       void (async (): Promise<void> => {
         try {
-          const result = await zero.mutate(
-            mutators.draftMessages.send({ id: draft.id, timestamp: Date.now() }),
-          ).client;
-          if (result.type === 'error') throw new Error(result.error.message);
+          await awaitMutation(
+            zero.mutate(mutators.draftMessages.send({ id: draft.id, timestamp: Date.now() })),
+          );
+          const lookupId = composerDraftLookupId(draft.channelId, draft.conversationId);
+          if (!hasUnsavedDraft(lookupId)) forgetDraft(lookupId);
           openChat(
             router,
             draft.channelId,
@@ -205,7 +208,7 @@ export const ClassicDraftsSentScreen = (): ReactElement => {
           style: 'destructive',
           onPress: (): void => {
             void haptics.success();
-            clearDraft(composerDraftLookupId(draft.channelId, draft.conversationId));
+            forgetDraft(composerDraftLookupId(draft.channelId, draft.conversationId));
             const remoteId = claimRemoteUserDraftDelete(draft);
             if (!remoteId) return;
             void zero.mutate(mutators.draftMessages.delete({ id: remoteId }));
@@ -225,10 +228,11 @@ export const ClassicDraftsSentScreen = (): ReactElement => {
           onPress: (): void => {
             void (async (): Promise<void> => {
               try {
-                const result = await zero.mutate(
-                  mutators.delayedMessages.sendNow({ id: row.id, timestamp: Date.now() }),
-                ).client;
-                if (result.type === 'error') throw new Error(result.error.message);
+                await awaitMutation(
+                  zero.mutate(
+                    mutators.delayedMessages.sendNow({ id: row.id, timestamp: Date.now() }),
+                  ),
+                );
                 void haptics.success();
                 openChat(
                   router,
@@ -283,30 +287,33 @@ export const ClassicDraftsSentScreen = (): ReactElement => {
         if (!canSendDraft(draft.content, !!(draft.hasAttachment || draft.attachments?.length))) {
           throw new Error('Add a message or an attachment first.');
         }
-        const created = await zero.mutate(
-          mutators.delayedMessages.create({
-            id: draft.id,
-            channelId: draft.channelId,
-            ...(draft.conversationId ? { conversationId: draft.conversationId } : {}),
-            content: draft.content,
-            scheduledFor,
-            timestamp: Date.now(),
-          }),
-        ).client;
-        if (created.type === 'error') throw new Error(created.error.message);
-        clearDraft(composerDraftLookupId(draft.channelId, draft.conversationId));
+        await awaitMutation(
+          zero.mutate(
+            mutators.delayedMessages.create({
+              id: draft.id,
+              channelId: draft.channelId,
+              ...(draft.conversationId ? { conversationId: draft.conversationId } : {}),
+              content: draft.content,
+              scheduledFor,
+              timestamp: Date.now(),
+            }),
+          ),
+        );
+        const lookupId = composerDraftLookupId(draft.channelId, draft.conversationId);
+        if (!hasUnsavedDraft(lookupId)) forgetDraft(lookupId);
         showMessageToast(formatScheduledToast(scheduledFor), 'success');
         setActiveTab('scheduled');
         return;
       }
-      const rescheduled = await zero.mutate(
-        mutators.delayedMessages.reschedule({
-          id: target.row.id,
-          scheduledFor,
-          timestamp: Date.now(),
-        }),
-      ).client;
-      if (rescheduled.type === 'error') throw new Error(rescheduled.error.message);
+      await awaitMutation(
+        zero.mutate(
+          mutators.delayedMessages.reschedule({
+            id: target.row.id,
+            scheduledFor,
+            timestamp: Date.now(),
+          }),
+        ),
+      );
     },
     [zero],
   );

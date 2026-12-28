@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 
 import { useZero } from '@/src/hooks/useZero';
+import { toast } from '@/src/ui/toast';
 import { runQueuedMutation } from '@/src/utils/queued-mutation';
 import { mutators } from '@/src/zero/mutators';
 
@@ -28,7 +29,10 @@ export function useBookmarkMutations(): BookmarkMutations {
   return useMemo(() => {
     const entityType = BookmarkEntityType.MESSAGE;
     const run = (name: string, start: () => PromiseWithServerResult): void => {
-      void runQueuedMutation(name, start);
+      // The card has already said it worked, so a refusal has to be said too.
+      void runQueuedMutation(name, start).then(ok => {
+        if (!ok) toast.error('Could not save that change', { description: 'Please try again.' });
+      });
     };
 
     return {

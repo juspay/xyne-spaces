@@ -8,7 +8,6 @@ import { useZero } from '@/src/hooks/useZero';
 import { awaitMutation } from '@/src/zero/awaitMutation';
 import { mutators } from '@/src/zero/mutators';
 
-import { stripHtml } from '../../utils/strip-html';
 import {
   clearMailboxComposeDraft,
   loadMailboxComposeDraft,
@@ -16,6 +15,7 @@ import {
   type MailboxComposeDraftSnapshot,
 } from './mailbox-compose-draft-store';
 import type { MailboxComposerMode } from './mailbox-reply';
+import { hasMeaningfulBody } from './mailbox-reply.send';
 import type { MailboxRecipient } from './mailbox-reply.utils';
 
 const DRAFT_DEBOUNCE_MS = 800;
@@ -33,16 +33,18 @@ type UseMailboxReplyDraftArgs = {
     cc: MailboxRecipient[];
     bcc: MailboxRecipient[];
   };
-  attachmentIds: readonly string[];
+  /** Undefined until the files saved with the draft are known. */
+  attachmentIds: readonly string[] | undefined;
+  isSending: boolean;
 };
 
 function hasPersistableDraftContent(
   bodyHtml: string,
   bodyText: string,
-  attachmentIds: readonly string[],
+  attachmentIds: readonly string[] | undefined,
 ): boolean {
-  if (attachmentIds.length > 0) return true;
-  return Boolean(stripHtml(bodyHtml).trim() || bodyText.trim());
+  if (attachmentIds && attachmentIds.length > 0) return true;
+  return Boolean(hasMeaningfulBody(bodyHtml) || bodyText.trim());
 }
 
 function hasPersistableComposeDraft(
@@ -50,7 +52,7 @@ function hasPersistableComposeDraft(
   bodyHtml: string,
   bodyText: string,
   recipients: UseMailboxReplyDraftArgs['recipients'],
-  attachmentIds: readonly string[],
+  attachmentIds: readonly string[] | undefined,
 ): boolean {
   if (hasPersistableDraftContent(bodyHtml, bodyText, attachmentIds)) return true;
   if (subject.trim()) return true;
@@ -67,7 +69,9 @@ export function useMailboxReplyDraft({
   bodyText,
   recipients,
   attachmentIds,
+  isSending,
 }: UseMailboxReplyDraftArgs): {
+  markDraftEdited: () => void;
   flushDraft: () => Promise<void>;
   clearDraft: () => Promise<void>;
 } {
@@ -75,7 +79,12 @@ export function useMailboxReplyDraft({
   const userId = useAuth().user?.user_id ?? '';
   const draftIdRef = useRef(draftId?.trim() || uuidv4());
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isEditedRef = useRef(false);
+  // Whether a saved draft is behind this composer, so that emptying it may delete that draft.
+  const hasSavedDraftRef = useRef(Boolean(bodyHtml));
+  // Holds zero too: useZero returns a new proxy each render, which would re-arm the autosave.
   const latestRef = useRef({
+    zero,
     composerMode,
     channelId,
     conversationId,
@@ -84,9 +93,11 @@ export function useMailboxReplyDraft({
     bodyText,
     recipients,
     attachmentIds,
+    isSending,
   });
 
   latestRef.current = {
+    zero,
     composerMode,
     channelId,
     conversationId,
@@ -95,6 +106,7 @@ export function useMailboxReplyDraft({
     bodyText,
     recipients,
     attachmentIds,
+    isSending,
   };
 
   useEffect(() => {
@@ -103,29 +115,43 @@ export function useMailboxReplyDraft({
     }
   }, [draftId]);
 
+  const markDraftEdited = useCallback((): void => {
+    isEditedRef.current = true;
+  }, []);
+
   const persistReplyDraft = useCallback(async (): Promise<void> => {
     const snapshot = latestRef.current;
+    if (!isEditedRef.current) return;
     const normalizedChannelId = snapshot.channelId?.trim() ?? '';
     const normalizedConversationId = snapshot.conversationId?.trim() ?? '';
     if (!normalizedChannelId || !normalizedConversationId) return;
 
     if (!hasPersistableDraftContent(snapshot.bodyHtml, snapshot.bodyText, snapshot.attachmentIds)) {
-      return;
+      if (!hasSavedDraftRef.current) return;
+      if (snapshot.attachmentIds) {
+        await awaitMutation(
+          snapshot.zero.mutate(
+            mutators.emailDraft.delete({ conversationId: normalizedConversationId }),
+          ),
+        );
+        return;
+      }
     }
 
+    hasSavedDraftRef.current = true;
     await awaitMutation(
-      zero.mutate(
+      snapshot.zero.mutate(
         mutators.emailDraft.upsert({
           id: draftIdRef.current,
           conversationId: normalizedConversationId,
           channelId: normalizedChannelId,
           draftContent: snapshot.bodyHtml,
-          attachmentIds: [...snapshot.attachmentIds],
+          ...(snapshot.attachmentIds && { attachmentIds: [...snapshot.attachmentIds] }),
           updatedAt: Date.now(),
         }),
       ),
     );
-  }, [zero]);
+  }, []);
 
   const persistComposeDraft = useCallback((): void => {
     const snapshot = latestRef.current;
@@ -161,6 +187,7 @@ export function useMailboxReplyDraft({
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
+    if (latestRef.current.isSending) return;
 
     if (latestRef.current.composerMode === 'compose') {
       persistComposeDraft();
@@ -186,15 +213,21 @@ export function useMailboxReplyDraft({
     if (!normalizedConversationId) return;
 
     await awaitMutation(
-      zero.mutate(mutators.emailDraft.delete({ conversationId: normalizedConversationId })),
+      latestRef.current.zero.mutate(
+        mutators.emailDraft.delete({ conversationId: normalizedConversationId }),
+      ),
     );
-  }, [userId, zero]);
+  }, [userId]);
 
   useEffect(() => {
+    if (attachmentIds && attachmentIds.length > 0) hasSavedDraftRef.current = true;
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    // A write after the send would bring the sent text back as a draft.
+    if (isSending) return;
 
     debounceTimerRef.current = setTimeout(() => {
       debounceTimerRef.current = null;
+      if (latestRef.current.isSending) return;
       if (latestRef.current.composerMode === 'compose') {
         persistComposeDraft();
         return;
@@ -219,6 +252,7 @@ export function useMailboxReplyDraft({
     recipients.cc,
     recipients.bcc,
     attachmentIds,
+    isSending,
     persistComposeDraft,
     persistReplyDraft,
   ]);
@@ -236,7 +270,7 @@ export function useMailboxReplyDraft({
     };
   }, [flushDraft]);
 
-  return { flushDraft, clearDraft };
+  return { markDraftEdited, flushDraft, clearDraft };
 }
 
 export { loadMailboxComposeDraft };

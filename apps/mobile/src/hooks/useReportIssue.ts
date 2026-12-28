@@ -23,6 +23,15 @@ export interface ReportAttachment {
 
 const MAX_REPORT_ATTACHMENTS = 9;
 const ALL_FILE_TYPES = ['*/*'];
+/** Attachments on a slow network take far longer than the default request deadline. */
+const REPORT_UPLOAD_TIMEOUT_MS = 5 * 60_000;
+
+function submitErrorMessage(statusCode: number): string {
+  if (statusCode === 401) return 'Your session has expired. Please sign in again.';
+  if (statusCode === 413) return 'The attachments are too large. Remove some and try again.';
+  if (statusCode === 429) return 'Too many requests. Please wait a moment and try again.';
+  return 'Your report could not be sent. Please try again.';
+}
 
 function buildDescription(userText: string): string {
   return [
@@ -111,13 +120,15 @@ export function useReportIssue() {
           attachments.map((_, i) => ({ fileIndex: i, hasThumbnail: false })),
         ),
       });
-      await mtlsMultipartUpload({
+      const { statusCode } = await mtlsMultipartUpload({
         url: `${API_BASE_URL}/tickets`,
         fields,
         files: attachments.map(a => ({ uri: a.uri, name: a.name, type: a.type })),
         headers: { ...authHeaders, 'x-support-ticket': 'true' },
         allowRepeatedFields: true,
+        timeoutMs: REPORT_UPLOAD_TIMEOUT_MS,
       });
+      if (statusCode < 200 || statusCode >= 300) throw new Error(submitErrorMessage(statusCode));
       void haptics.success();
       setIsSubmitted(true);
     } catch (e) {

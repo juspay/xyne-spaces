@@ -354,7 +354,7 @@ export const ChatMessageRowShell = ({
 
   return (
     <View {...(isTargetRow ? { onLayout: handleLayout } : {})}>
-      {animateEntrance ? <ChatRowEntrance>{rowContent}</ChatRowEntrance> : rowContent}
+      {animateEntrance ? <ChatRowEntrance clips={false}>{rowContent}</ChatRowEntrance> : rowContent}
     </View>
   );
 };

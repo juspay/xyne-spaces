@@ -3,6 +3,7 @@ package net.juspay.xynespaces.http
 import android.content.Context
 import net.juspay.xynespaces.BuildConfig
 import android.os.StatFs
+import android.os.SystemClock
 import android.util.Log
 import android.webkit.CookieManager
 import java.io.File
@@ -13,6 +14,7 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.security.KeyStore
 import java.security.Principal
 import java.security.PrivateKey
@@ -52,7 +54,11 @@ data class MultipartFile(
     val mimeType: String
 )
 
-class MtlsNetworkClient(private val context: Context) {
+class MtlsNetworkClient(
+    private val context: Context,
+    /** Called with each API connection before it is used, so the caller can close it on a cancel. */
+    private val onConnection: (HttpURLConnection) -> Unit = {},
+) {
 
     companion object {
         private const val TAG = "MtlsNetworkClient"
@@ -64,6 +70,7 @@ class MtlsNetworkClient(private val context: Context) {
         private const val DOWNLOAD_CONNECT_TIMEOUT_MS = 30_000
         private const val DOWNLOAD_READ_TIMEOUT_MS = 180_000
         private const val CANCEL_WATCHDOG_INTERVAL_MS = 250L
+        private const val UPLOAD_STALL_TIMEOUT_MS = 60_000L
         private const val MAX_DOWNLOAD_REDIRECTS = 5
         // One SSLContext per process. Handshake crypto is expensive (CPU + battery).
         @Volatile
@@ -780,11 +787,15 @@ class MtlsNetworkClient(private val context: Context) {
                 }
             }
 
+            onConnection(connection)
+
             if (connection.doOutput) {
                 connection.outputStream.use { os ->
                     if (isMultipartStreaming) {
                         // Stream multipart data directly without loading into memory
-                        streamMultipartBody(os, boundary!!, fieldPairs!!, files!!)
+                        closeWhenStalled(connection) { onProgress ->
+                            streamMultipartBody(os, boundary!!, fieldPairs!!, files!!, onProgress)
+                        }
                     } else if (bodyBytes != null) {
                         os.write(bodyBytes)
                     }
@@ -855,11 +866,48 @@ class MtlsNetworkClient(private val context: Context) {
         }
     }
 
+    /**
+     * Runs [upload] and closes [connection] once nothing has been sent for
+     * UPLOAD_STALL_TIMEOUT_MS. Socket writes have no timeout of their own, so on a dead
+     * connection an upload would otherwise wait for minutes, holding one of the four
+     * transfer threads. A slow upload that still moves is left alone.
+     */
+    private fun closeWhenStalled(
+        connection: HttpURLConnection,
+        upload: (onProgress: () -> Unit) -> Unit,
+    ) {
+        val lastProgressAt = AtomicLong(SystemClock.elapsedRealtime())
+        val stalled = AtomicBoolean(false)
+        val watchdog = Thread({
+            try {
+                while (SystemClock.elapsedRealtime() - lastProgressAt.get() < UPLOAD_STALL_TIMEOUT_MS) {
+                    Thread.sleep(1_000L)
+                }
+                stalled.set(true)
+                connection.disconnect()
+            } catch (_: InterruptedException) {
+                // The upload ended.
+            }
+        }, "mtls-upload-stall").apply {
+            isDaemon = true
+            start()
+        }
+        try {
+            upload { lastProgressAt.set(SystemClock.elapsedRealtime()) }
+        } catch (error: Exception) {
+            if (stalled.get()) throw IOException("Upload stalled: nothing sent for ${UPLOAD_STALL_TIMEOUT_MS}ms", error)
+            throw error
+        } finally {
+            watchdog.interrupt()
+        }
+    }
+
     private fun streamMultipartBody(
         outputStream: java.io.OutputStream,
         boundary: String,
         fieldPairs: List<Pair<String, String>>,
-        files: List<MultipartFile>
+        files: List<MultipartFile>,
+        onProgress: () -> Unit,
     ) {
         val crlf = "\r\n".toByteArray(Charsets.UTF_8)
         val twoHyphens = "--".toByteArray(Charsets.UTF_8)
@@ -899,6 +947,7 @@ class MtlsNetworkClient(private val context: Context) {
                     var bytesRead: Int
                     while (fis.read(buffer).also { bytesRead = it } != -1) {
                         outputStream.write(buffer, 0, bytesRead)
+                        onProgress()
                     }
                 }
             } catch (e: Exception) {

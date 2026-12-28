@@ -23,8 +23,9 @@ import { formatFileSize } from '@/src/components/chat/message/message-attachment
 import { composerHtmlToPlainText } from '@/src/components/input-composer/utils/conversation-input.utils';
 import {
   claimRemoteUserDraftDelete,
-  clearDraft,
-  setDraft,
+  forgetDraft,
+  hasUnsavedDraft,
+  adoptSyncedDraft,
 } from '@/src/components/input-composer/utils/drafts';
 import { useUserSnapshot } from '@/src/components/ui/avatar/avatar.utils';
 import { ICON_SIZE, cssVar } from '@/src/design-system';
@@ -63,6 +64,7 @@ import { stateMachineActor } from '@/src/machines/appStateMachine';
 import { copyToClipboard } from '@/src/utils/clipboard';
 import { haptics } from '@/src/utils/haptics';
 import { runQueuedMutation } from '@/src/utils/queued-mutation';
+import { awaitMutation } from '@/src/zero/awaitMutation';
 import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
 
@@ -141,16 +143,28 @@ const copyText = (html: string): void =>
 
 /**
  * Runs a change at once, with no Undo, and says how it went: "Sent to # eng"
- * after Send now. A failure says so, and Zero puts the card back.
+ * after Send now. It waits for the server, which may refuse what the phone has already applied. A
+ * failure says so, and Zero puts the card back.
  */
 const runAndSay = async (
   name: string,
   start: Parameters<typeof runQueuedMutation>[1],
   done: string,
   failed: string,
-): Promise<void> => {
-  if (await runQueuedMutation(name, start)) toast.success(done);
+): Promise<boolean> => {
+  let accepted: Promise<boolean> = Promise.resolve(false);
+  const applied = await runQueuedMutation(name, () => {
+    const mutation = start();
+    accepted = awaitMutation(mutation).then(
+      () => true,
+      () => false,
+    );
+    return mutation;
+  });
+  const ok = applied && (await accepted);
+  if (ok) toast.success(done);
   else toast.error(failed, { description: 'Please try again.' });
+  return ok;
 };
 
 /** A message's first file, as its card's pill shows it. */
@@ -224,7 +238,7 @@ export const DraftCard = memo(function DraftCard({
 
   const open = (): void => {
     if (draft.content) {
-      setDraft(composerDraftLookupId(draft.channelId, draft.conversationId), {
+      adoptSyncedDraft(composerDraftLookupId(draft.channelId, draft.conversationId), {
         text: composerHtmlToPlainText(draft.content),
         html: draft.content,
       });
@@ -246,14 +260,17 @@ export const DraftCard = memo(function DraftCard({
       () => zero.mutate(mutators.draftMessages.send({ id: draft.id, timestamp: Date.now() })),
       `Sent to ${where}`,
       'Send failed',
-    );
+    ).then(sent => {
+      const lookupId = composerDraftLookupId(draft.channelId, draft.conversationId);
+      if (sent && !hasUnsavedDraft(lookupId)) forgetDraft(lookupId);
+    });
   };
   const remove = (): void =>
     handlers.remove(
       draft.id,
       { done: 'Draft deleted', failed: 'Could not delete this draft.' },
       async () => {
-        clearDraft(composerDraftLookupId(draft.channelId, draft.conversationId));
+        forgetDraft(composerDraftLookupId(draft.channelId, draft.conversationId));
         const remoteId = claimRemoteUserDraftDelete(draft);
         if (!remoteId) return true;
         return runQueuedMutation('draftMessages.delete', () =>

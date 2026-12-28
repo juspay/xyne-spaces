@@ -205,7 +205,8 @@ const AttachmentItem = ({ attachment, onRemove }: AttachmentItemProps): ReactEle
 const AttachmentsListComponent = ({ className }: AttachmentsListProps): ReactElement | null => {
   const { attachments } = useChatInputComposerState();
   const { setAttachments, beginAttachmentMutation, endAttachmentMutation } = useChatInputActions();
-  const { removeAttachment: deleteDraftAttachment } = useDraftAttachments();
+  const { discardFailedAttachment, removeAttachment: deleteDraftAttachment } =
+    useDraftAttachments();
 
   const handleRemove = useCallback(
     (attachmentId: string): void => {
@@ -213,6 +214,10 @@ const AttachmentsListComponent = ({ className }: AttachmentsListProps): ReactEle
       if (!removedAttachment) return;
 
       setAttachments(prev => prev.filter(item => item.attachmentId !== attachmentId));
+      if (removedAttachment.status === 'failed') {
+        discardFailedAttachment(attachmentId);
+        return;
+      }
       beginAttachmentMutation();
 
       void (async (): Promise<void> => {
@@ -235,6 +240,7 @@ const AttachmentsListComponent = ({ className }: AttachmentsListProps): ReactEle
       attachments,
       beginAttachmentMutation,
       deleteDraftAttachment,
+      discardFailedAttachment,
       endAttachmentMutation,
       setAttachments,
     ],
