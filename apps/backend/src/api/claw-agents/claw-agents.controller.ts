@@ -3,9 +3,9 @@ import { ContractError, controller } from '@/framework/api';
 import { syncCollectionAccessToVespa } from '@/services/collectionAccess';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import { agentBotDirectoryUser, agentBotFindUsers, agentBotGroupsByAlias, findAgentBotInstall, shareCollectionsWithAgentBot } from '@/bypassAcl/workspace/claw';
+import { agentBotDirectoryUser, agentBotFindUsers, agentBotGroupsByAlias, findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from '@/claw/passkeyVouch';
-import { ClawAgentError, mintAgentAppToken } from '@/claw/agentApps';
+import { ClawAgentError, mintAgentAppToken, shareCollectionsWithAgentBot } from '@/claw/agentApps';
 import { BOT_NOTE_HEADER, personBotNote, readBotNote } from '@/claw/botNote';
 
 /**

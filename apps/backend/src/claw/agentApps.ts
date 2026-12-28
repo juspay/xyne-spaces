@@ -17,8 +17,10 @@
 import { randomUUID } from 'crypto';
 import type { Request } from 'express';
 import { z } from 'zod';
-import { UserStatus, UserType } from '@xyne/shared';
+import { isBrainScope } from '@xyne/brain-core';
+import { CollectionRole, UserStatus, UserType } from '@xyne/shared';
 import { db } from '@/database/client';
+import { CLAW_SHARE_ID } from '@/database/acl/util/collection-access-helper';
 import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { SPACES_API_AUDIENCE, SPACES_ISSUER, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
 
@@ -123,4 +125,54 @@ const TransitLane = z.string().regex(/^[1-9]\d{0,8}$/).transform(Number);
 export function clawTransitLane(req: { headers: Readonly<Request['headers']> }): Request['proxyClient'] {
   const lane = TransitLane.safeParse(req.headers[CLAW_TRANSIT_LANE_HEADER]);
   return lane.success ? { role: 'claw', version: lane.data } : undefined;
+}
+
+/**
+ * Makes `collectionIds` (all the agent is granted) what its bot can view through Claw, as the request's user: shares
+ * the private root collections among them that the user can open (the table ACL; a Brain is never shared), and ends
+ * Claw's own shares of the others. Returns the roots changed, or null when the agent is not in the workspace.
+ */
+export async function shareCollectionsWithAgentBot(
+  user: { id: string; workspaceId: string },
+  appId: string,
+  collectionIds: string[],
+): Promise<{ shared: string[]; unshared: string[] } | null> {
+  const { workspaceId } = user;
+  const install = await findAgentInstall(appId, workspaceId);
+  if (!install) return null;
+  const { botUserId } = install;
+
+  const granted = await db.collection.findMany({
+    where: { id: { in: collectionIds }, deletedAt: null },
+    select: { id: true, rootCollectionId: true },
+  });
+  const rootIds = [...new Set(granted.map((c) => c.rootCollectionId ?? c.id))];
+
+  // A share someone raised to another role since is theirs now.
+  const ended = await db.collectionPermission.findMany({
+    where: { userId: botUserId, id: { startsWith: CLAW_SHARE_ID }, role: CollectionRole.VIEWER, collectionId: { notIn: rootIds } },
+    select: { id: true, collectionId: true },
+  });
+  await db.collectionPermission.deleteMany({ where: { id: { in: ended.map((p) => p.id) } } });
+
+  const roots = await db.collection.findMany({
+    where: { id: { in: rootIds }, isPrivate: true, deletedAt: null, permissions: { none: { userId: botUserId } } },
+    select: { id: true, scopeType: true },
+  });
+  const shared = roots.filter((root) => !isBrainScope(root.scopeType)).map((root) => root.id);
+  const now = new Date();
+  await db.collectionPermission.createMany({
+    data: shared.map((collectionId) => ({
+      id: `${CLAW_SHARE_ID}${randomUUID()}`,
+      workspaceId,
+      collectionId,
+      userId: botUserId,
+      role: CollectionRole.VIEWER,
+      grantedBy: user.id,
+      createdAt: now,
+      updatedAt: now,
+    })),
+    skipDuplicates: true,
+  });
+  return { shared, unshared: ended.map((p) => p.collectionId) };
 }
