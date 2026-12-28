@@ -1086,7 +1086,8 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
                 stringValue(request.content.body)
             ]) ?? "",
             "receivedAt": Int64(Date().timeIntervalSince1970 * 1000),
-            "rawData": stringMap(from: payload)
+            // buildSosTrayData needs only the type; everything else it uses is a field above.
+            "rawData": stringMap(from: payload.filter { $0.key == "type" })
         ]
 
         if let actionUrl {
