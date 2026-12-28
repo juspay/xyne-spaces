@@ -23,6 +23,30 @@ const splitBareUrlCandidate = (raw: string): { url: string; suffix: string; trai
   return { url: withoutTrailing, suffix: '', trailing };
 };
 
+const MARKDOWN_LINK = /\[([^[\]]+)\]\(([^)]+)\)/g;
+
+const replaceLinks = (text: string, link: RegExp, replacement: string): string => {
+  // No link can end after the last ")"; searching there is slow for a run of "[a](".
+  const end = text.lastIndexOf(')') + 1;
+  return text.slice(0, end).replace(link, replacement) + text.slice(end);
+};
+
+/** Replaces each Markdown image and link with its label. */
+export const markdownLinksToLabels = (markdown: string): string =>
+  replaceLinks(
+    replaceLinks(markdown, /!\[([^[\]]*)\]\([^)]*\)/g, '$1'),
+    /\[([^[\]]+)\]\([^)]*\)/g,
+    '$1',
+  );
+
+export const removeMarkdownLinks = (markdown: string): string =>
+  replaceLinks(markdown, MARKDOWN_LINK, ' ');
+
+/** The Markdown links in a text. Like above, it does not search after the last ")". */
+export const matchMarkdownLinks = (markdown: string): RegExpMatchArray[] => [
+  ...markdown.slice(0, markdown.lastIndexOf(')') + 1).matchAll(MARKDOWN_LINK),
+];
+
 /**
  * Where each `[label](url)` ends, keyed by the index of its `[`. One pass over the text:
  * searching again from every `[` froze the app on a message full of brackets.

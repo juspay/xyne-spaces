@@ -14,6 +14,7 @@ import {
 } from '@/src/utils/mentionHtmlToMarkdown';
 import { flowDefinitionToMarkdown, parseFlowJsonParts } from '@/src/utils/flowJsonMarkdown';
 import { buildMarkdownCodeBlock } from '@/src/utils/markdownCodeFence';
+import { markdownLinksToLabels } from '@/src/utils/markdownNativePreparation';
 /**
  * In-app mention targets (parsed in MessageContent onLinkPress). Re-exported
  * from the pure `mentionSchemes` module so parsers can depend on them without
@@ -124,14 +125,14 @@ export const normalizeActivityPreviewMarkdown = (markdown: string): string => {
 export const normalizeActivityPreviewText = (markdown: string): string => {
   if (!markdown) return '';
 
-  return markdown
+  const text = markdown
     .replace(INLINE_IMAGE_GUARD_PATTERN, '')
     .replace(/\r\n/g, '\n')
     .replace(/```([\s\S]*?)```/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
-    .replace(/^\s*>\s?/gm, '')
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+    .replace(/^[^\S\n]*>\s?/gm, '');
+
+  return markdownLinksToLabels(text)
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
     .replace(/~~([^~]+)~~/g, '$1')

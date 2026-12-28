@@ -49,7 +49,7 @@ const BLOCK_MARKDOWN_PATTERNS: readonly RegExp[] = [
   /(^|\n)\s{0,3}>/, // blockquote
   /(^|\n)\s{0,3}#{1,6}\s/, // ATX heading
   /(^|\n)\s{0,3}([-*+]|\d+[.)])\s/, // bullet / ordered list item
-  /(^|\n)\s*\|.*\|/, // table row
+  /(^|\n)[^\S\n]*\|.*\|/, // table row
   /(^|\n)\s{0,3}(-{3,}|\*{3,}|_{3,})\s*(\n|$)/, // thematic break
   /\$\$?[^$]/, // LaTeX math ($...$ / $$...$$)
   /!\[/, // image (incl. file:// custom emoji form)

@@ -32,6 +32,7 @@ import {
   type FlowJsonPart,
   type FlowTextNormalizationOptions,
 } from '@/src/utils/flowJsonMarkdown';
+import { markdownLinksToLabels } from '@/src/utils/markdownNativePreparation';
 
 import {
   ConversationComposerContext,
@@ -94,7 +95,7 @@ const getStringProp = (props: Record<string, unknown> | undefined, key: string):
 };
 
 const stripMarkdownSyntax = (value: string): string =>
-  value.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_~`]/g, '');
+  markdownLinksToLabels(value).replace(/[*_~`]/g, '');
 
 const STANDARD_EMOJIS = new Map<string, string>(
   ORDERED_EMOJIS.flatMap(emoji => [
