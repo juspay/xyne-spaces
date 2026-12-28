@@ -1,0 +1,230 @@
+import { useState, type ReactElement, type ReactNode } from 'react';
+import { toast } from 'sonner';
+import { CALL_AUDIT_RUN_LIMITS } from '@xyne/shared';
+import { Button } from '@/components/ui/Button';
+import { Field } from '@/components/ui/Field/Field';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/Select';
+import type { AuditDesk } from '@/services/clients/callAuditApi';
+import { cn } from '@/utils/classNames';
+import { AgentPicker } from './AgentPicker';
+import { CALL_AUDIT_TRACK, CALL_RANGES, pluralize } from './callAudit.utils';
+import { DeskCalls } from './DeskCalls';
+import { LoadError } from './LoadError';
+import { useDeskAudit } from './useDeskAudit';
+
+const FIELD_IDS = {
+  desk: 'call-audit-desk',
+  ruleBook: 'call-audit-rule-book',
+  agents: 'call-audit-agents',
+  calls: 'call-audit-calls',
+} as const;
+
+interface SelectFieldProps {
+  id: string;
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+  placeholder?: string;
+  error?: string | undefined;
+  trackName: string;
+  /** Shown under the select. */
+  children?: ReactNode;
+}
+
+const SelectField = ({
+  id,
+  label,
+  value,
+  options,
+  onChange,
+  placeholder,
+  error,
+  trackName,
+  children,
+}: SelectFieldProps): ReactElement => (
+  <Field label={label} htmlFor={id} error={error} className='gap-1.5'>
+    <Select value={value} onValueChange={onChange} disabled={options.length === 0}>
+      <SelectTrigger
+        id={id}
+        className='w-full'
+        aria-invalid={!!error || undefined}
+        data-track-category={CALL_AUDIT_TRACK}
+        data-track-name={trackName}
+      >
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map(option => (
+          <SelectItem key={option.value} value={option.value}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+    {children}
+  </Field>
+);
+
+/** Picks the calls and the rule book of an audit run. */
+export const DeskAuditForm = ({ desks }: { desks: AuditDesk[] }): ReactElement => {
+  const audit = useDeskAudit(desks);
+  const [uncheckedIds, setUncheckedIds] = useState<ReadonlySet<string>>(new Set());
+  const [showMissing, setShowMissing] = useState(false);
+  const { deskId, ruleBookId, agentIds, setPicks, ruleBooks, agents, calls } = audit;
+
+  const listedCalls = calls.data?.calls ?? [];
+  const selectedCount = listedCalls.filter(call => !uncheckedIds.has(call.id)).length;
+
+  const missing = {
+    desk: deskId ? undefined : 'Pick a desk',
+    ruleBook: ruleBookId ? undefined : 'Pick a rule book',
+    agents: agentIds.length > 0 ? undefined : 'Pick at least one agent',
+  };
+  const shownError = (field: keyof typeof missing): string | undefined =>
+    showMissing ? missing[field] : undefined;
+
+  const agentsPlaceholder = (): string => {
+    if (!deskId) return 'Pick a desk first';
+    if (agents.isPending) return 'Loading agents...';
+    return agents.data?.length === 0 ? 'No agents' : 'Pick agents';
+  };
+
+  const handleRun = (): void => {
+    const firstMissing = (['desk', 'ruleBook', 'agents'] as const).find(field => missing[field]);
+    if (firstMissing || selectedCount === 0) {
+      setShowMissing(true);
+      if (firstMissing) document.getElementById(FIELD_IDS[firstMissing])?.focus();
+      return;
+    }
+    // TODO: start the run once its API exists.
+    toast.info('Running audits is not connected yet', {
+      description: 'For now this page only picks the calls and the rule book.',
+    });
+  };
+
+  return (
+    <>
+      <div className='min-h-0 flex-1 overflow-y-auto'>
+        <div className='mx-auto flex w-full max-w-[800px] flex-col gap-5 px-4 pb-6 pt-5 md:px-6'>
+          <div className='flex flex-col gap-1'>
+            <h1 className='text-2xl font-semibold leading-tight tracking-tight text-foreground'>
+              Call Audit
+            </h1>
+            <p className='text-sm text-muted-foreground'>
+              Pick recorded calls from a desk and the rule book to check them against
+            </p>
+          </div>
+
+          <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
+            <SelectField
+              id={FIELD_IDS.desk}
+              label='Desk'
+              value={deskId}
+              options={desks.map(desk => ({ value: desk.id, label: desk.name }))}
+              onChange={id => setPicks({ desk: id, agents: '' })}
+              placeholder='Pick a desk'
+              error={shownError('desk')}
+              trackName='Open_Desks'
+            />
+
+            <SelectField
+              id={FIELD_IDS.ruleBook}
+              label='Rule book'
+              value={ruleBookId}
+              options={(ruleBooks.data ?? []).map(book => ({
+                value: book.id,
+                label: `${book.name} (${pluralize(book.ruleCount, 'rule')})`,
+              }))}
+              onChange={id => setPicks({ ruleBook: id })}
+              placeholder={ruleBooks.isPending ? 'Loading rule books...' : 'Pick a rule book'}
+              error={ruleBooks.data?.length ? shownError('ruleBook') : undefined}
+              trackName='Open_Rule_Books'
+            >
+              {ruleBooks.isLoadingError && (
+                <LoadError what='rule books' onRetry={() => void ruleBooks.refetch()} />
+              )}
+              {ruleBooks.data?.length === 0 && (
+                <p
+                  className={cn(
+                    'text-xs',
+                    showMissing ? 'text-destructive' : 'text-muted-foreground',
+                  )}
+                >
+                  No rule books yet. A Support admin has to add one first.
+                </p>
+              )}
+            </SelectField>
+
+            <Field
+              label='Agents'
+              htmlFor={FIELD_IDS.agents}
+              error={agents.data?.length ? shownError('agents') : undefined}
+              className='gap-1.5'
+            >
+              <AgentPicker
+                id={FIELD_IDS.agents}
+                agents={agents.data ?? []}
+                selectedIds={agentIds}
+                onChange={ids => setPicks({ agents: ids.join(',') })}
+                placeholder={agentsPlaceholder()}
+                invalid={!!shownError('agents')}
+              />
+              {agents.isLoadingError && (
+                <LoadError what='agents' onRetry={() => void agents.refetch()} />
+              )}
+              {agents.data?.length === 0 && (
+                <p className='text-xs text-muted-foreground'>
+                  Nobody took a call on this desk in the last {CALL_AUDIT_RUN_LIMITS.days} days.
+                </p>
+              )}
+            </Field>
+
+            <SelectField
+              id={FIELD_IDS.calls}
+              label='Calls'
+              value={audit.callRangeKey}
+              options={CALL_RANGES.map(range => ({ value: range.key, label: range.label }))}
+              onChange={key => setPicks({ calls: key })}
+              trackName='Open_Call_Ranges'
+            />
+          </div>
+
+          <DeskCalls
+            calls={calls}
+            hasAgents={agentIds.length > 0}
+            agentName={audit.agentName}
+            uncheckedIds={uncheckedIds}
+            onUncheckedIdsChange={setUncheckedIds}
+          />
+        </div>
+      </div>
+
+      <div className='border-t border-border'>
+        <div className='mx-auto flex w-full max-w-[800px] items-center justify-end gap-3 px-4 py-3 md:px-6'>
+          {showMissing && listedCalls.length > 0 && selectedCount === 0 && (
+            <p role='alert' className='text-sm text-destructive'>
+              Select at least one call
+            </p>
+          )}
+          <Button
+            type='button'
+            onClick={handleRun}
+            // Until the picked calls are here, the count is not theirs.
+            disabled={calls.isLoading || calls.isPlaceholderData}
+            data-track-category={CALL_AUDIT_TRACK}
+            data-track-name='Run_Audit'
+          >
+            {selectedCount > 0 ? `Run audit on ${pluralize(selectedCount, 'call')}` : 'Run audit'}
+          </Button>
+        </div>
+      </div>
+    </>
+  );
+};

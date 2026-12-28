@@ -1,22 +1,58 @@
-import { AccessType, CALL_AUDIT_LIMITS } from '@xyne/shared';
+import { AccessType, CALL_AUDIT_LIMITS, ChannelType } from '@xyne/shared';
 import { api, type FieldFacts, type RouteBody } from '@xyne/spec';
+import { authorizeAppDeskManager } from '@/api/integrations/app-desk.controller';
 import { createRuleBookTx, saveRuleBookTx, withRules, type RuleBookInput, type RuleBookWithRules } from '@/bypassAcl/transactions/callAuditController';
 import { db } from '@/database/client';
-import { ContractError, controller } from '@/framework/api';
+import { ContractError, controller, type AccessCheck } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
+import { findDeskAgentIds, findDeskCalls } from '@/services/callAudit/deskCalls';
 import type { AuthenticatedUser } from '@/types/express';
+import { listManagedDesks } from '@/utils/channelMembership';
 import { logger } from '@/utils/logger';
-
-// ─── Call audit: rule books (/call-audit/rule-books), shared by the whole workspace ─────────
-
-const supportAdmin = { checks: { support: resourceAccess('SUPPORT', AccessType.ADMIN) } };
-
-const ruleBookNotFound = () => new ContractError(404, { error: 'Rule book not found' });
 
 function signedIn(user: AuthenticatedUser | undefined): { userId: string; workspaceId: string } {
   if (!user?.id || !user.workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
   return { userId: user.id, workspaceId: user.workspaceId };
 }
+
+function managedCallDesks(user: AuthenticatedUser | undefined) {
+  const { userId, workspaceId } = signedIn(user);
+  return listManagedDesks(userId, workspaceId, ChannelType.CALL);
+}
+
+// ─── Call audit: a desk's recorded calls (/call-audit/desks), for whoever manages the desk ──
+
+/** The call desk in the path, when the caller manages it. */
+const callDesk: AccessCheck<{ workspaceId: string; channelId: string }> = async ({ user, params }) => {
+  const { userId, workspaceId } = signedIn(user);
+  const desk = await authorizeAppDeskManager((params as { channelId: string }).channelId, userId, workspaceId);
+  if (desk.type !== ChannelType.CALL) throw new ContractError(400, { error: 'Not a call desk' });
+  return { workspaceId, channelId: desk.id };
+};
+
+export const listAuditDesks = controller(api.callAudit.desks, async ({ user }) => ({ desks: await managedCallDesks(user) }));
+
+export const listAuditAgents = controller(api.callAudit.deskAgents, { checks: { desk: callDesk } }, async ({ access }) => ({
+  agentIds: await findDeskAgentIds(access.desk),
+}));
+
+export const listAuditCalls = controller(api.callAudit.deskCalls, { checks: { desk: callDesk } }, async ({ access, query }) => {
+  const { agentIds, last, unit } = query;
+  return findDeskCalls(access.desk, [...new Set(agentIds.split(','))], { last, unit });
+});
+
+// ─── Call audit: rule books (/call-audit/rule-books), shared by the whole workspace ─────────
+
+const isSupportAdmin = resourceAccess('SUPPORT', AccessType.ADMIN);
+const supportAdmin = { checks: { support: isSupportAdmin } };
+
+/** Whoever can run an audit has to pick a rule book: the managers of a call desk, and Support admins. */
+const runsAudits: AccessCheck<void> = async (input) => {
+  const desks = await managedCallDesks(input.user);
+  if (desks.length === 0) await isSupportAdmin(input);
+};
+
+const ruleBookNotFound = () => new ContractError(404, { error: 'Rule book not found' });
 
 /**
  * The book as sent, once every rule's content is there and not too long. It is sealed, so it is
@@ -43,7 +79,7 @@ const toRuleBook = ({ id, name, description, updatedAt, rules }: RuleBookWithRul
   rules: rules.map((rule) => ({ id: rule.id, name: rule.name, content: rule.content })),
 });
 
-export const listRuleBooks = controller(api.callAudit.ruleBooks, supportAdmin, async ({ user }) => {
+export const listRuleBooks = controller(api.callAudit.ruleBooks, { checks: { audits: runsAudits } }, async ({ user }) => {
   const { workspaceId } = signedIn(user);
   const books = await db.callAuditRuleBook.findMany({
     where: { workspaceId, archivedAt: null },

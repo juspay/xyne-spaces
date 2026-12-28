@@ -217,6 +217,7 @@ const UserThreads = lazy(() => import('../components/Chat/UserThreads/UserThread
 const UnreadsInbox = lazy(() => import('../components/Chat/UnreadsInbox/UnreadsInbox'));
 const NotFoundScreen = lazy(() => import('./NotFoundScreen/NotFoundScreen'));
 const CallsRoute = lazy(() => import('./CallsRoute/CallsRoute'));
+const CallAuditScreen = lazy(() => import('./CallAuditScreen/CallAuditScreen'));
 const CallsAdminScreen = lazy(() => import('./CallsAdminScreen/CallsAdminScreen'));
 const CallDetailScreen = lazy(() => import('./CallDetailScreen/CallDetailScreen'));
 const RecordingsRoute = lazy(() => import('./RecordingsRoute/RecordingsRoute'));
@@ -1806,6 +1807,14 @@ export const router = createBrowserRouter([
                   <ToolbarProtectedRoute path='/calls'>
                     <CallsAdminScreen />
                   </ToolbarProtectedRoute>
+                ),
+              },
+              {
+                path: 'call-audit',
+                element: (
+                  <ResourceProtectedRoute resourceName='SUPPORT' minAccess='READ'>
+                    <CallAuditScreen />
+                  </ResourceProtectedRoute>
                 ),
               },
               {

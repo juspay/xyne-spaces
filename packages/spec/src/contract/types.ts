@@ -14,6 +14,17 @@ export const CALL_AUDIT_LIMITS = {
   ruleContent: 1500,
 } as const;
 
+/** Limits of one audit run on a desk's calls. */
+export const CALL_AUDIT_RUN_LIMITS = {
+  /** Calls in one run. */
+  calls: 100,
+  /** The furthest back "the last N days" goes. */
+  days: 90,
+} as const;
+
+/** Given as a call's agent id when the call was matched to no Spaces user. */
+export const UNMATCHED_AGENT = 'unmatched';
+
 // ─── channel ─────────────────────────────────────────────────────────────────────────────────────
 
 /** Longest app id accepted in channel_published_tabs.appId (ids are 25-char cuids). */
