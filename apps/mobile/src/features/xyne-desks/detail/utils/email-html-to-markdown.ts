@@ -1,7 +1,13 @@
 import { htmlToMD } from '@/src/features/chat/v2/components/conversation-composer/utils/htmlToMD';
 
 import { looksLikeHtml, preprocessEmailHtml } from './preprocess-email-html';
-import { decodeBasicEntitiesWithApos, stripHtmlTags } from '@/src/utils/htmlText';
+import {
+  capHtmlRuns,
+  decodeBasicEntitiesWithApos,
+  isUnsafeToConvert,
+  stripHtmlTags,
+  unsafeHtmlToText,
+} from '@/src/utils/htmlText';
 
 /**
  * Convert desk email HTML → chat markdown for `ConversationComposerMarkdownBody`
@@ -14,7 +20,9 @@ import { decodeBasicEntitiesWithApos, stripHtmlTags } from '@/src/utils/htmlText
 export function emailHtmlToMarkdown(raw: string): string {
   if (!raw || !raw.trim()) return '';
 
-  const preprocessed = preprocessEmailHtml(raw);
+  if (isUnsafeToConvert(raw)) return unsafeHtmlToText(raw);
+
+  const preprocessed = preprocessEmailHtml(capHtmlRuns(raw));
   if (!looksLikeHtml(preprocessed)) {
     return preprocessed.trim();
   }
