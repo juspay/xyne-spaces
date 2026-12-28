@@ -82,7 +82,7 @@ const toBrowseItem = (
       id: tool.slug,
       name: humanize(tool.name || tool.slug),
       description: info?.description ?? '',
-      risk: info?.riskLevel ?? 'read',
+      risk: info?.riskLevel ?? 'unknown',
     } satisfies BuiltinBrowseTool;
   });
   return {
