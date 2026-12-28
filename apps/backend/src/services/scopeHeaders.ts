@@ -12,7 +12,7 @@
  *    record the call is for (`parent`): `target.parent`, else the running job's, else the workspace being
  *    provisioned (`explicit`) or the org (org-wide calls). A call with none of these throws: pass `parent`.
  *
- * A call with no token to send throws: a job of a tokenless queue can make no internal calls.
+ * A call with no token to send throws.
  */
 import { currentRequest, currentWorkspaceId, getContextOrNull } from '@/database/tenant/context';
 import { canMintScopeTokens, mintScopeToken, SCOPE_TOKEN_HEADER, scopeTokenWorkspace, ScopeTokenError } from '@/services/encryption/scopeToken';

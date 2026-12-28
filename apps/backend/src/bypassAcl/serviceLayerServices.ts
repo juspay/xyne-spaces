@@ -225,16 +225,19 @@ export async function findWorkspaceLoginsOfSessions(
   authSessionIds: string[],
   workspaceId: string,
 ): Promise<Array<{ id: string; authSessionId: string }>> {
-  return asService(
-    ['AuthSessionWorkspaceAccess'],
-    'notification delivery: which of these auth sessions have entered the workspace',
-    'notification-delivery',
-    workspaceId,
-    async () =>
-      await db.authSessionWorkspaceAccess.findMany({
-        where: { authSessionId: { in: authSessionIds }, workspaceId, status: AuthSessionStatus.ACTIVE },
-        select: { id: true, authSessionId: true },
-      }),
+  // The recipient can be in another workspace than the job sending the notification: crossing is deliberate.
+  return asSystem(['AuthSessionWorkspaceAccess'], "notification delivery: crosses workspaces on purpose, to the recipient's workspace", () =>
+    asService(
+      ['AuthSessionWorkspaceAccess'],
+      'notification delivery: which of these auth sessions have entered the workspace',
+      'notification-delivery',
+      workspaceId,
+      async () =>
+        await db.authSessionWorkspaceAccess.findMany({
+          where: { authSessionId: { in: authSessionIds }, workspaceId, status: AuthSessionStatus.ACTIVE },
+          select: { id: true, authSessionId: true },
+        }),
+    ),
   );
 }
 

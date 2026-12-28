@@ -29,7 +29,6 @@ import { notificationService } from '@/notification-service'
 import { redisService } from '@/services/redisService'
 import type Bull from 'bull';
 import {
-  removeRetiredQueues,
   schedulerRedisConfig,
   startPersonalizationSyncUserWorker,
 } from './workers/personalizationSchedule';
@@ -40,8 +39,6 @@ import { initializeBotRegistry } from '@/bots/registry';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { delayedMessageWorker } from '@/workers/delayedMessageWorker';
 import { scheduledMessageWorker } from '@/workers/scheduledMessageWorker';
-// import { stageEtaDeadlineWorker } from '@/workers/stageEtaDeadlineWorker';
-// import { etaDeadlineWorker } from '@/workers/etaDeadlineWorker';
 import { emailFetchWorker } from '@/workers/emailFetchWorker';
 import { gmailPollWorker } from '@/workers/gmailPollWorker';
 import { xStreamSupervisor } from '@/integrations/adapters/social-media/x/streamWorker';
@@ -122,10 +119,7 @@ class WorkerService {
       if (vespaEnabled) {
         await vespaWorker.start()
         if (workerSchedulerEnabled) {
-          const redis = schedulerRedisConfig()
-          // The hourly sweep runs in the API; the per-user syncs it queues run here.
-          this.personalizationQueue = startPersonalizationSyncUserWorker(redis)
-          await removeRetiredQueues(redis)
+          this.personalizationQueue = startPersonalizationSyncUserWorker(schedulerRedisConfig())
         } else {
           logger.info('Worker scheduler is disabled (ENABLE_WORKER_SCHEDULER=false)')
         }
@@ -223,15 +217,8 @@ class WorkerService {
       // const { scheduledMessageQueue } = await import('@/queues/scheduledMessageQueue');
       // await scheduledMessageQueue.initialize();
 
-      // Initialize recording cleanup queue (daily cron to delete expired recordings)
-      // Disabled (not yet brought up)
-      // logger.info('Initializing recording cleanup queue...');
-      // const { recordingCleanupQueue } = await import('@/queues/recordingCleanupQueue');
-      // await recordingCleanupQueue.initialize();
-
-      // Opted-in people's Google Meet transcripts (every minute): from Xyne Automatic, the
-      // Meet bot, when it is configured (MEET_BOT_URL); else from Meet's own transcripts.
-      // The minute's pass runs in the API; the per-call jobs it queues run here.
+      // Opted-in people's Google Meet transcripts: from Xyne Automatic, the Meet bot, when it
+      // is configured (MEET_BOT_URL); else from Meet's own transcripts. Per-call jobs run here.
       if (appConfig.meetBot.enabled) {
         logger.info('Starting Meet bot call worker...');
         const { meetBotQueue } = await import('@/queues/meetBotQueue');
@@ -280,18 +267,6 @@ class WorkerService {
         logger.info('Starting scheduled message worker...');
         await scheduledMessageWorker.start();
       }
-
-      // Disabled (not yet brought up)
-      // if (appConfig.enableStageEtaDeadlineWorker) {
-      //   logger.info('Starting stage ETA deadline worker...');
-      //   await stageEtaDeadlineWorker.start();
-      // }
-
-      // Disabled (not yet brought up)
-      // if (appConfig.enableEtaDeadlineWorker) {
-      //   logger.info('Starting ETA deadline worker...');
-      //   await etaDeadlineWorker.start();
-      // }
 
       if (appConfig.enableAutomationWorker) {
         logger.info('Initializing notification service for automation worker...');
@@ -342,7 +317,7 @@ class WorkerService {
       // Gmail notifications over Pub/Sub StreamingPull run in the API (app.ts, ENABLE_GMAIL_PULL_WORKER): each
       // ingest runs in the mailbox's workspace and queues its follow-up jobs from there.
 
-      // Gmail polled over the Gmail API (no Pub/Sub). The tick runs in the API; the mailbox polls it queues run here.
+      // Gmail polled over the Gmail API (no Pub/Sub): the mailbox polls run here.
       if (appConfig.enableGmailPollWorker) {
         if (appConfig.google.pubsubDeliveryMode === 'poll') {
           logger.info('Initializing notification service for Gmail poll worker...');
@@ -540,16 +515,6 @@ class WorkerService {
       if (appConfig.enableScheduledMessageWorker) {
         await scheduledMessageWorker.shutdown();
       }
-
-      // Disabled (not yet brought up)
-      // if (appConfig.enableStageEtaDeadlineWorker) {
-      //   await stageEtaDeadlineWorker.shutdown();
-      // }
-
-      // Disabled (not yet brought up)
-      // if (appConfig.enableEtaDeadlineWorker) {
-      //   await etaDeadlineWorker.shutdown();
-      // }
 
       if (appConfig.enableEmailFetchWorker) {
         await emailFetchWorker.shutdown();

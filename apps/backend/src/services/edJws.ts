@@ -18,6 +18,19 @@ export function ed25519KeyFromSeed(seedHex: string): Ed25519Key {
   return { privateKey, publicKey: createPublicKey(privateKey) };
 }
 
+// SPKI wrapping of a raw 32-byte Ed25519 public key (RFC 8410).
+const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
+
+/** The public key of a 64 hex character raw Ed25519 public key (the format ed25519PublicKeyHex gives). */
+export function ed25519PublicKeyFromHex(publicHex: string): Pick<Ed25519Key, 'publicKey'> {
+  return { publicKey: createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, Buffer.from(publicHex, 'hex')]), format: 'der', type: 'spki' }) };
+}
+
+/** `key`'s raw 32-byte public key, as 64 hex characters. */
+export function ed25519PublicKeyHex(key: Pick<Ed25519Key, 'publicKey'>): string {
+  return key.publicKey.export({ format: 'der', type: 'spki' }).subarray(ED25519_SPKI_PREFIX.length).toString('hex');
+}
+
 const base64url = (value: Buffer | string): string => Buffer.from(value).toString('base64url');
 
 /** `payload` as a compact JWS of type `typ`. */

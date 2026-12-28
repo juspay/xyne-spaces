@@ -68,7 +68,6 @@ import { tts } from './tts/index.js';
 import { ticketReports } from './ticket-reports/index.js';
 import { notionMigration } from './notion-migration/index.js';
 import { callLobby } from './call-lobby/index.js';
-import { queues } from './queues/index.js';
 import { admin } from './admin/index.js';
 import { auditLogs } from './audit-logs/index.js';
 import { transit } from './transit/index.js';
@@ -166,7 +165,6 @@ export const api = route('', {
   ticketReports,
   notionMigration,
   callLobby,
-  queues,
   admin,
   auditLogs,
   transit,
@@ -581,7 +579,6 @@ export const auth = defineAuth(api, {
   },
   // The call lobby's guests: no account, through the ingress transit proxy, which encrypts for them.
   callLobby: 'guest',
-  queues: 'session',
   admin: 'session',
   auditLogs: 'session',
   transit: 'session',

@@ -2,10 +2,8 @@
  * Gmail poller (GOOGLE_PUBSUB_DELIVERY_MODE=poll). Reads each mailbox's history from its
  * lastSyncCursor on a fixed interval, so a stack needs neither Pub/Sub nor an inbound endpoint.
  *
- * A repeating tick, run by the API, adds one job per active mailbox to the mailbox queue, from
- * the mailbox's workspace; the worker polls each mailbox in its job. The job id is the source id,
- * so a mailbox still being polled is not queued again; runExclusiveMailboxSync also keeps it apart
- * from a reconnect catch-up. Several replicas can run either side.
+ * The worker polls each mailbox in its job on the mailbox queue. runExclusiveMailboxSync keeps a
+ * poll apart from a reconnect catch-up. Several replicas can run.
  */
 
 import Bull from 'bull';
@@ -15,30 +13,21 @@ import '@/integrations';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
 import {
   isFailedPoll,
-  isPollableSource,
   pollBackoffMs,
   POLL_CATCH_UP_OPTIONS,
   type PollDeps,
 } from '@/integrations/adapters/google/mailboxPoll';
-import { addJobInWorkspace } from '@/bypassAcl/jobFanOutServices';
-import {
-  catchUpEmailSource,
-  findActiveGmailSourcesInEveryWorkspace,
-  pollGmailMailboxInWorkspace,
-} from '@/bypassAcl/emailFetchServices';
+import { catchUpEmailSource, pollGmailMailboxInWorkspace } from '@/bypassAcl/emailFetchServices';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { GmailWatchProvider } from '@/pubsub/providers/GmailWatchProvider';
-import { MAILBOX_RUN_TIMEOUT_MS, runExclusiveMailboxSync } from '@/services/gmailMailboxLock';
+import { runExclusiveMailboxSync } from '@/services/gmailMailboxLock';
 import { GoogleService, getHttpStatus } from '@/services/googleService';
 import { redisService } from '@/services/redisService';
 import { seedSyncCursor } from '@/services/syncCursorRecovery';
 
 const TAG = '[GmailPollWorker]';
-/** The tick (repeatable, every workspace): it only queues one job per mailbox. */
-const QUEUE_NAME = 'gmail-poll';
 /** One mailbox's poll, for that mailbox. */
 const MAILBOX_QUEUE_NAME = 'gmail-poll-mailbox';
-const TICK_JOB = 'tick';
 const MAILBOX_JOB = 'mailbox';
 const FAILURE_TTL_SECONDS = 60 * 60;
 
@@ -53,46 +42,15 @@ const failureKey = (sourceId: string): string => `gmail-poll:failures:${sourceId
 const mailboxQueueOf = (): Bull.Queue<MailboxJobData> =>
   new Bull<MailboxJobData>(MAILBOX_QUEUE_NAME, {
     redis: { ...redisService.getRedisConfig(), lazyConnect: false },
-    // Never retried or kept: the next tick queues the mailbox again, which needs its id free.
+    // Never retried or kept.
     defaultJobOptions: { attempts: 1, removeOnComplete: true, removeOnFail: true },
   });
 
 class GmailPollWorker {
-  /** The tick's queue (the API). */
-  private tickQueue: Bull.Queue | null = null;
-  /** The mailbox queue: the API adds to it, the worker processes it. */
+  /** The mailbox queue: the worker processes it. */
   private queue: Bull.Queue<MailboxJobData> | null = null;
   private processing = false;
   private stopping = false;
-
-  /** The tick: run by the API. */
-  async startTick(): Promise<void> {
-    if (this.tickQueue) return;
-    const { pollIntervalMs } = config.google;
-
-    const tickQueue = new Bull(QUEUE_NAME, {
-      redis: { ...redisService.getRedisConfig(), lazyConnect: false },
-      defaultJobOptions: { attempts: 1, removeOnComplete: true, removeOnFail: true },
-    });
-    this.tickQueue = tickQueue;
-    const mailboxQueue = this.queue ?? mailboxQueueOf();
-    this.queue = mailboxQueue;
-    this.stopping = false;
-
-    tickQueue.on('error', error => logger.error(`${TAG} tick queue error`, { error: error.message }));
-    tickQueue.on('failed', (job, error) =>
-      logger.error(`${TAG} tick failed`, { jobName: job.name, jobId: job.id, error: error.message }),
-    );
-    void tickQueue.process(TICK_JOB, 1, () => this.enqueueMailboxes(mailboxQueue));
-
-    // Re-registered so a changed interval takes effect.
-    for (const job of await tickQueue.getRepeatableJobs()) {
-      if (job.name === TICK_JOB) await tickQueue.removeRepeatableByKey(job.key);
-    }
-    await tickQueue.add(TICK_JOB, {}, { repeat: { every: pollIntervalMs }, jobId: 'gmail-poll-tick' });
-
-    logger.info(`${TAG} tick started`, { intervalMs: pollIntervalMs });
-  }
 
   /** The mailbox polls: run by the worker. */
   async start(): Promise<void> {
@@ -111,19 +69,6 @@ class GmailPollWorker {
     void queue.process(MAILBOX_JOB, pollConcurrency, job => this.poll(job.data));
 
     logger.info(`${TAG} started`, { concurrency: pollConcurrency });
-  }
-
-  private async enqueueMailboxes(queue: Bull.Queue<MailboxJobData>): Promise<void> {
-    if (this.stopping) return;
-    const sources = await findActiveGmailSourcesInEveryWorkspace();
-    for (const source of sources) {
-      if (!isPollableSource(source)) continue;
-      await addJobInWorkspace(queue, 'gmail-poll-worker', source.workspaceId, 'gmail poll tick', {
-        name: MAILBOX_JOB,
-        data: { sourceId: source.id, workspaceId: source.workspaceId } satisfies MailboxJobData,
-        opts: { jobId: `mailbox-${source.id}`, timeout: MAILBOX_RUN_TIMEOUT_MS },
-      }).catch(error => logger.error(`${TAG} queueing a mailbox failed`, { sourceId: source.id, error }));
-    }
   }
 
   private async poll({ sourceId, workspaceId }: MailboxJobData): Promise<void> {
@@ -215,10 +160,8 @@ class GmailPollWorker {
 
   /** Running polls stop after their current message; their cursor is held. */
   async shutdown(): Promise<void> {
-    if (!this.queue && !this.tickQueue) return;
+    if (!this.queue) return;
     this.stopping = true;
-    await this.tickQueue?.close();
-    this.tickQueue = null;
     await this.queue?.close();
     this.queue = null;
     this.processing = false;

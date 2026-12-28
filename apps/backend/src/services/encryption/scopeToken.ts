@@ -1,5 +1,5 @@
 import { decodeJwsUnverified, signEdJws, type Ed25519Key } from '@/services/edJws';
-import { tokenSignKey, verifySignedToken } from '@/services/tokenSignKey';
+import { tokenSignKey, tokenVerifyKey, verifyTokenWithPublicKey } from '@/services/tokenSignKey';
 import { formatParent, parseParent, type Parent } from '@/services/scopeParent';
 
 /**
@@ -89,12 +89,18 @@ export function scopeTokenParent(token: string): Parent | null {
   return typeof parent === 'string' ? parseParent(parent) : null;
 }
 
+/** Whether this deployment can verify scope tokens: it holds TOKEN_SIGNING_KEY or TOKEN_VERIFY_KEY. */
+export function canVerifyScopeTokens(): boolean {
+  return tokenVerifyKey() !== null;
+}
+
 /**
  * The claims of `token` when it is a scope token this backend signed (signature and `typ` checked with
- * the public half of TOKEN_SIGNING_KEY) and names a parent; null otherwise, and where the key is not set.
+ * the public half of TOKEN_SIGNING_KEY, or TOKEN_VERIFY_KEY where only that is set) and names a parent;
+ * null otherwise, and where neither key is set.
  */
 export function verifyScopeToken(token: string): ScopeClaims | null {
-  const payload = verifySignedToken(token, SCOPE_TOKEN_TYP);
+  const payload = verifyTokenWithPublicKey(token, SCOPE_TOKEN_TYP);
   if (!payload || typeof payload.sub !== 'string' || typeof payload.parent !== 'string') return null;
   const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
   return {

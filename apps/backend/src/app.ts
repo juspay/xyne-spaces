@@ -43,16 +43,12 @@ import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
 // Disabled (LLM)
 // import { decisionEvaluationQueue } from '@/queues/decisionEvaluationQueue';
-import { warmUserRegistryQueue } from '@/queues/warmUserRegistryQueue';
 import { watchRenewalQueue } from '@/pubsub';
-import { etaDeadlineQueue } from '@/queues/etaDeadlineQueue';
-import { stageEtaDeadlineQueue } from '@/queues/stageEtaDeadlineQueue';
 import { boardConfigCopyQueue } from '@/queues/boardConfigCopyQueue';
 // Disabled (all workers)
 // import { boardConfigCopyWorker } from '@/workers/boardConfigCopyWorker';
 import { assignmentReactivationQueue } from '@/queues/assignmentReactivationQueue';
 import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
-import { onCallRotationQueue } from '@/queues/onCallRotationQueue';
 import { autoAssignSweepQueue } from '@/queues/autoAssignSweepQueue';
 import { assignmentDrainQueue } from '@/queues/assignmentDrainQueue';
 import { scheduledMessageQueue } from '@/queues/scheduledMessageQueue';
@@ -183,14 +179,6 @@ export class App {
           await presenceCleanupQueue.initialize();
         })(),
         (async () => {
-          logger.info('Initializing ETA deadline queue...');
-          await etaDeadlineQueue.initialize();
-        })(),
-        (async () => {
-          logger.info('Initializing stage ETA deadline queue...');
-          await stageEtaDeadlineQueue.initialize();
-        })(),
-        (async () => {
           logger.info('Initializing board config copy queue...');
           await boardConfigCopyQueue.initialize();
           // Disabled (all workers)
@@ -207,10 +195,6 @@ export class App {
         (async () => {
           logger.info('Initializing assignment drain queue...');
           await assignmentDrainQueue.initialize();
-        })(),
-        (async () => {
-          logger.info('Initializing on-call rotation queue...');
-          await onCallRotationQueue.initialize();
         })(),
         (async () => {
           // The agent's transcript-ready work (summary): the webhook only enqueues.
@@ -251,12 +235,6 @@ export class App {
       logger.info('Initializing presence cleanup queue...');
       await presenceCleanupQueue.initialize();
 
-      logger.info('Initializing ETA deadline queue...');
-      await etaDeadlineQueue.initialize();
-
-      logger.info('Initializing stage ETA deadline queue...');
-      await stageEtaDeadlineQueue.initialize();
-
       logger.info('Initializing board config copy queue...');
       await boardConfigCopyQueue.initialize();
       // Disabled (all workers)
@@ -270,9 +248,6 @@ export class App {
 
       logger.info('Initializing assignment drain queue...');
       await assignmentDrainQueue.initialize();
-
-      logger.info('Initializing on-call rotation queue...');
-      await onCallRotationQueue.initialize();
 
       // The agent's transcript-ready work (summary): consumed here, where it ran before it was
       // queued; the webhook only enqueues.
@@ -341,34 +316,6 @@ export class App {
     logger.info('Initializing unified watch renewal queue...');
     await watchRenewalQueue.initialize();
 
-    logger.info('Initializing warm user registry queue...');
-    await warmUserRegistryQueue.initialize();
-
-    // Sweeps and polls whose per-row work needs a scope token: the tick runs here and queues one
-    // job per row from the row's workspace; the worker runs those jobs (worker.ts, same flags).
-    if (config.meetBot.enabled) {
-      logger.info('Initializing Meet bot pass...');
-      const { meetBotQueue } = await import('@/queues/meetBotQueue');
-      await meetBotQueue.initialize();
-      this.sweepClosers.push(() => meetBotQueue.close());
-    } else if (config.meetTranscripts.enabled) {
-      logger.info('Initializing Meet transcript pass...');
-      const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');
-      await meetTranscriptQueue.initialize();
-      this.sweepClosers.push(() => meetTranscriptQueue.close());
-    }
-    if (config.enableGmailPollWorker && config.google.pubsubDeliveryMode === 'poll') {
-      logger.info('Starting Gmail poll tick...');
-      const { gmailPollWorker } = await import('@/workers/gmailPollWorker');
-      await gmailPollWorker.startTick();
-      this.sweepClosers.push(() => gmailPollWorker.shutdown());
-    }
-    if (config.workerSchedulerEnabled) {
-      logger.info('Scheduling personalization sync sweep...');
-      const { schedulerRedisConfig, startPersonalizationSyncQueue } = await import('@/workers/personalizationSchedule');
-      const personalizationSyncQueue = await startPersonalizationSyncQueue(schedulerRedisConfig());
-      this.sweepClosers.push(() => personalizationSyncQueue.close());
-    }
     // Gmail notifications over Pub/Sub StreamingPull (no public push endpoint), handled here like the push
     // route's: each ingest runs in the mailbox's workspace, and its follow-up jobs are queued from there.
     if (config.enableGmailPullWorker) {
@@ -517,17 +464,8 @@ export class App {
       await watchRenewalQueue.close();
       for (const close of this.sweepClosers.splice(0)) await close();
 
-      // Close warm user registry queue
-      await warmUserRegistryQueue.close();
-
       // Close presence cleanup queue
       await presenceCleanupQueue.close();
-
-      // Close ETA deadline queue
-      await etaDeadlineQueue.close();
-
-      // Close stage ETA deadline queue
-      await stageEtaDeadlineQueue.close();
 
       // Close board config copy queue
       await boardConfigCopyQueue.close();
@@ -539,9 +477,6 @@ export class App {
       await ticketReassignmentQueue.close();
 
       await assignmentDrainQueue.close();
-
-      // Close on-call rotation queue
-      await onCallRotationQueue.close();
 
       // Close auto-assign sweep queue
       await autoAssignSweepQueue.close();

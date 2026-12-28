@@ -77,8 +77,7 @@ To switch a stack to poll:
 Connected mailboxes continue from their `lastSyncCursor`; nobody reconnects. Watches made
 earlier expire within 7 days, and notifications they still publish are acked without
 ingesting. To go back to push or pull, set the mode back, set
-`ENABLE_GMAIL_POLL_WORKER=false` and trigger `POST /api/admin/gmail-watch-renewal`, because
-poll mode doesn't renew watches.
+`ENABLE_GMAIL_POLL_WORKER=false`. Poll mode doesn't renew watches.
 
 - **One sync per mailbox**: each mailbox has one job, and a Redis lock keeps polls,
   reconnect catch-ups and manual fetches apart across pods. Polling of a mailbox pauses while

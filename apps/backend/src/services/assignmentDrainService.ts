@@ -296,24 +296,6 @@ async function dropGroupQueue(userGroupId: string): Promise<void> {
   await client.hdel(GROUPS_KEY, userGroupId);
 }
 
-export async function listQueuedGroups(): Promise<Array<{ groupId: string; workspaceId: string }>> {
-  const client = redisService.getClient();
-  const groups = await client.hgetall(GROUPS_KEY);
-  const queued: Array<{ groupId: string; workspaceId: string }> = [];
-  for (const [groupId, workspaceId] of Object.entries(groups)) {
-    if ((await client.zcard(queueKey(groupId))) > 0) {
-      queued.push({ groupId, workspaceId });
-      continue;
-    }
-    await client.hdel(GROUPS_KEY, groupId);
-    if ((await client.zcard(queueKey(groupId))) > 0) {
-      await client.hset(GROUPS_KEY, groupId, workspaceId);
-      queued.push({ groupId, workspaceId });
-    }
-  }
-  return queued;
-}
-
 export async function listAutoAssignQueue(
   userGroupId: string,
   limit = 50,

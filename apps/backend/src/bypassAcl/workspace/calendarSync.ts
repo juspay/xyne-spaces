@@ -1,4 +1,4 @@
-import { inWorkspace } from '../base';
+import { asSystem, inWorkspace, type TableName } from '../base';
 import { type CalendarCredentials } from '@/services/calendarTokenRefresh';
 import { type CalendarSyncTimeRange } from '@/services/calendarCallStore.utils';
 import { storeGCalEventsAsCallsForUser, type GCalEvent } from '@/services/googleCalendarCallStore';
@@ -6,6 +6,16 @@ import { storeMsCalEventsAsCallsForUser, type MSCalEvent } from '@/services/micr
 import { reconcileXyneCallLinks } from '@/services/xyneCallLinkInjector';
 
 type CalendarStoreOptions = { isFullSync?: boolean; timeRange?: CalendarSyncTimeRange; skipCancelRemoved?: boolean };
+
+/**
+ * A scope for the calendar owner's workspace. It is read from the owner's user row, so it can differ from the
+ * workspace of the source the sync job is for: the crossing is deliberate, hence the asSystem around it.
+ */
+function inOwnerWorkspace<T>(tables: TableName[], reason: string, scope: { userId: string; workspaceId: string }, fn: () => Promise<T>): Promise<T> {
+  return asSystem(tables, "calendar sync: crosses workspaces on purpose, the owner's workspace may not be the source's", () =>
+    inWorkspace(tables, reason, scope, fn),
+  );
+}
 
 /**
  * Relocated from queues/googleCalendarSyncQueue.ts. The sync worker has no ambient context, so the
@@ -18,7 +28,7 @@ export function reconcileGoogleCalendarCallLinks(
   credentials: CalendarCredentials,
   userEmail: string,
 ): Promise<GCalEvent[]> {
-  return inWorkspace(
+  return inOwnerWorkspace(
     ['Call', 'Channel', 'ChannelParticipant'],
     'calendar sync worker has no ambient context; reconciles Xyne call links for the calendar owner\'s workspace',
     { userId, workspaceId },
@@ -37,7 +47,7 @@ export function storeGoogleCalendarEventsAsCalls(
   userEmail: string,
   options: CalendarStoreOptions,
 ): Promise<void> {
-  return inWorkspace(
+  return inOwnerWorkspace(
     ['Call'],
     'calendar sync worker has no ambient context; stores the owner\'s Google events as calls in their workspace',
     { userId, workspaceId },
@@ -56,7 +66,7 @@ export function reconcileAndStoreGoogleCalendarChanges(
   credentials: CalendarCredentials,
   userEmail: string,
 ): Promise<void> {
-  return inWorkspace(
+  return inOwnerWorkspace(
     ['Call', 'Channel', 'ChannelParticipant'],
     'calendar sync worker has no ambient context; reconciles and stores changed Google events in the owner\'s workspace',
     { userId, workspaceId },
@@ -78,7 +88,7 @@ export function storeMicrosoftCalendarEventsAsCalls(
   userEmail: string,
   options: CalendarStoreOptions,
 ): Promise<void> {
-  return inWorkspace(
+  return inOwnerWorkspace(
     ['Call'],
     'calendar sync worker has no ambient context; stores the owner\'s Microsoft events as calls in their workspace',
     { userId, workspaceId },

@@ -4,7 +4,7 @@
  * data. Everything the job does runs inside `runWithJobScope`, so internal service calls send that token
  * without any call site passing it.
  *
- * A job of a queue declared tokenless (queues/registry.ts) runs with no token, and can make no internal calls.
+ * Every queue declares a parent (queues/registry.ts), so every job runs with a token.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Parent } from '@/services/scopeParent';

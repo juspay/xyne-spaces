@@ -179,7 +179,6 @@ import {
   clawWorkflowMetrics,
   clawWorkflows,
   clawWorkflowStats,
-  ClearqueueManagementController,
   collectionController,
   communityJoin,
   communityJoinRequests,
@@ -329,7 +328,6 @@ import {
   getWorkspaceDeskStatus,
   githubWorkspaceWebhook,
   globalFields,
-  GmailWatchRenewalController,
   googleCalendarWebhook,
   googleCallback,
   googleCallback_drive,
@@ -1886,11 +1884,6 @@ export const routes = implement(api, {
     participants: callLobbyController.getParticipants,
     recordingState: callLobbyController.getRecordingState,
   },
-  queues: {
-    stats: ClearqueueManagementController.getQueueStats,
-    clear: ClearqueueManagementController.clearQueue,
-    allStats: ClearqueueManagementController.getAllStats,
-  },
   admin: {
     migrateTicketsXyneid: {
       migrate: TicketMigrationController.migrateTickets,
@@ -1899,9 +1892,6 @@ export const routes = implement(api, {
     boardConfigCopy: {
       prepare: BoardConfigCopyController.prepare,
       startTicketMigration: BoardConfigCopyController.startTicketMigration,
-    },
-    gmailWatchRenewal: {
-      trigger: GmailWatchRenewalController.trigger,
     },
     callRoutingBackfill: {
       status: callRoutingBackfillStatus,

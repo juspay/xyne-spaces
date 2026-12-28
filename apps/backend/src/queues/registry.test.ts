@@ -49,7 +49,7 @@ describe('queue registry', () => {
   it('lists every queue named in a new Bull(...) in src', () => {
     const names = bullQueueNames();
     // The scan itself still finds the queues (guards against a regex that matches nothing).
-    expect(names.length).toBeGreaterThan(50);
+    expect(names.length).toBeGreaterThan(40);
     const missing = names.filter(({ name }) => queueDefOf(name) === undefined);
     expect(missing).toEqual([]);
   });
@@ -92,7 +92,7 @@ describe('queue registry', () => {
     expect(fetch.parentOf({ sourceIds: ['s1'], channelId: 'ch1' })).toEqual({ kind: 'channel', id: 'ch1' });
   });
 
-  it("names each sweep's per-row job by its row, and keeps the ticks tokenless", () => {
+  it('names each per-row job by its row', () => {
     const expected: Array<[string, Record<string, unknown>, Parent]> = [
       ['meet-bot-call', { action: 'auto-join', callId: 'room-1', workspaceId: 'ws1' }, { kind: 'call', id: 'room-1' }],
       ['meet-transcript-call', { action: 'save', callId: 'room-2', workspaceId: 'ws1' }, { kind: 'call', id: 'room-2' }],
@@ -104,17 +104,13 @@ describe('queue registry', () => {
       if (def?.token !== 'perParent') throw new Error(`${name} should be perParent`);
       expect(def.parentOf(data)).toEqual(parent);
     }
-    for (const name of ['meet-bot', 'meet-transcript', 'personalization-sync', 'gmail-poll']) {
-      expect(queueDefOf(name)).toMatchObject({ token: 'none' });
-    }
   });
 
-  it('gives every tokenless queue a reason', () => {
-    for (const def of QUEUES) {
-      if (def.token === 'none') expect(def.reason).toBeTruthy();
+  it('declares every queue perParent, and no queue it does not list', () => {
+    for (const def of QUEUES) expect(def.token).toBe('perParent');
+    for (const name of ['meet-bot', 'meet-transcript', 'personalization-sync', 'gmail-poll', 'no-such-queue']) {
+      expect(queueDefOf(name)).toBeUndefined();
     }
-    expect(queueDefOf('gmail-poll')).toEqual({ name: 'gmail-poll', token: 'none', reason: 'external-poll' });
-    expect(queueDefOf('no-such-queue')).toBeUndefined();
   });
 });
 

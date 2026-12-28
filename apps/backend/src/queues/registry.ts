@@ -1,11 +1,7 @@
 /**
- * Every Bull queue the backend creates, in one table, with how its jobs are scoped:
- *
- * - `perParent`: every job belongs to one DB row (its parent), read from the job's data by
- *   `parentOf`. The job is queued with a scope token for that row, from the row's workspace.
- * - `none`: the queue's jobs carry no token and can't make internal service calls. Each names why
- *   (TokenlessReason). A sweep that has per-row work to do queues it on a `perParent` queue, from
- *   each row's workspace, and does none of it itself.
+ * Every Bull queue the backend creates, in one table, with how its jobs are scoped: every job
+ * belongs to one DB row (its parent), read from the job's data by `parentOf`. The job is queued
+ * with a scope token for that row, from the row's workspace.
  *
  * A queue missing here can't be queued on. The table is one constant in this file, so a lookup
  * never depends on which modules have been loaded.
@@ -13,30 +9,10 @@
 import { config } from '@/config/env';
 import type { Parent, ParentKind } from '@/services/scopeParent';
 
-/** Why a queue's jobs carry no scope token. */
-export type TokenlessReason =
-  /**
-   * A repeatable system job over every workspace (or rows across workspaces). It reads plain
-   * columns, touches Redis, or queues per-row jobs from each row's workspace; it belongs to no row.
-   */
-  | 'cross-workspace-sweep'
-  /** A timer that polls an outside system for every connected account, in no one workspace. */
-  | 'external-poll'
-  /** Copies of failed jobs, kept for inspection. Nothing processes them. */
-  | 'dead-letter'
-  /** A queue that is no longer used: opened only to delete what is left of it in Redis. */
-  | 'retired';
-
-export type QueueDef<D = any> =
-  | { name: string; token: 'perParent'; parentOf: (data: D) => Parent }
-  | { name: string; token: 'none'; reason: TokenlessReason };
+export type QueueDef<D = any> = { name: string; token: 'perParent'; parentOf: (data: D) => Parent };
 
 export function defineTokenQueue<D>(name: string, parentOf: (data: D) => Parent): QueueDef<D> {
   return { name, token: 'perParent', parentOf };
-}
-
-export function defineTokenlessQueue(name: string, reason: TokenlessReason): QueueDef {
-  return { name, token: 'none', reason };
 }
 
 /** Job data as `parentOf` reads it: the fields named below, whatever else it carries. */
@@ -66,33 +42,6 @@ function vespaQueueNames(): string[] {
   return [...new Set(names)];
 }
 
-const TOKENLESS: ReadonlyArray<readonly [string, TokenlessReason]> = [
-  // Sweeps run by the API.
-  ['assignment-drain-sweep', 'cross-workspace-sweep'],
-  ['on-call-rotation', 'cross-workspace-sweep'],
-  ['warm-user-registry', 'cross-workspace-sweep'],
-  ['watch-renewal', 'cross-workspace-sweep'],
-  // Ticks run by the API that queue per-row jobs (on the perParent queues below) and do no work.
-  ['personalization-sync', 'cross-workspace-sweep'],
-  ['gmail-poll', 'external-poll'],
-  ['meet-bot', 'external-poll'],
-  ['meet-transcript', 'external-poll'],
-  // The API adds these repeatables but nothing processes them.
-  ['eta-deadline-check', 'cross-workspace-sweep'],
-  ['stage-eta-deadline-check', 'cross-workspace-sweep'],
-  // Never started.
-  ['recording-cleanup', 'cross-workspace-sweep'],
-  ['gmail-watch-renewal', 'cross-workspace-sweep'],
-  ['recap-cleanup', 'cross-workspace-sweep'],
-  ['desk-report-generation', 'cross-workspace-sweep'],
-  ['desk-report-cleanup', 'cross-workspace-sweep'],
-  ['instagram-token-refresh', 'cross-workspace-sweep'],
-  ['facebook-catch-up', 'cross-workspace-sweep'],
-  ['notification-dlq', 'dead-letter'],
-  ['call-push-dlq', 'dead-letter'],
-  ['product-insights-recluster', 'retired'],
-];
-
 const PER_PARENT: ReadonlyArray<QueueDef<JobData>> = [
   // Notifications: the recipient.
   byField('notification-queue', 'user', 'userId'),
@@ -101,13 +50,13 @@ const PER_PARENT: ReadonlyArray<QueueDef<JobData>> = [
   byField('scheduled-call-reminders', 'call', 'callExternalId'),
   byField('bookmark-reminders', 'user', 'userId'),
   byField('proactive-nudge', 'user', 'userId'),
-  // One user's personalization signals, queued by the hourly sweep.
+  // One user's personalization signals.
   byField('personalization-sync-user', 'user', 'userId'),
 
   // Calls and recordings. A call is named by its room name (Call.externalId).
   byField('transcript-ready', 'call', 'callId'),
   byField('call-calendar-push', 'call', 'callExternalId'),
-  // The Meet bot's and Meet transcripts' per-call jobs, queued by their minute's pass.
+  // The Meet bot's and Meet transcripts' per-call jobs.
   byField('meet-bot-call', 'call', 'callId'),
   byField('meet-transcript-call', 'call', 'callId'),
   byField('recording-stitch', 'recording', 'recordingId'),
@@ -176,10 +125,7 @@ const PER_PARENT: ReadonlyArray<QueueDef<JobData>> = [
   ...vespaQueueNames().map((name) => byField(name, 'workspace', 'workspaceId')),
 ];
 
-export const QUEUES: readonly QueueDef[] = [
-  ...PER_PARENT,
-  ...TOKENLESS.map(([name, reason]) => defineTokenlessQueue(name, reason)),
-];
+export const QUEUES: readonly QueueDef[] = PER_PARENT;
 
 const BY_NAME: ReadonlyMap<string, QueueDef> = (() => {
   const byName = new Map<string, QueueDef>();

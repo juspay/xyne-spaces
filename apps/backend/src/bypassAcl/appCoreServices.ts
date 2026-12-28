@@ -298,8 +298,8 @@ export async function processMobilePushJobInRecipientWorkspaceData(job: Bull.Job
 // ─── pubsub/queues/WatchRenewalQueue.ts ────────────────────────────────────────
 
 /**
- * One workspace's watch renewal for `providerType`, queued per workspace by the provider's sweep: finds its
- * expiring watches, renews them and deactivates failures, all in that workspace's scope.
+ * One workspace's watch renewal for `providerType`: finds its expiring watches, renews them and
+ * deactivates failures, all in that workspace's scope.
  */
 export function renewExpiringWatchesInWorkspace(
   providerType: string,

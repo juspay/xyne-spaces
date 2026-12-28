@@ -1,9 +1,8 @@
 /**
- * Scope tokens for Bull jobs, for every queue at once. Every queue is declared in queues/registry.ts: a
- * `perParent` queue's jobs each carry a scope token for the one record they are for (`parentOf(data)`), a
- * `none` queue's jobs carry none (and can make no internal service calls).
+ * Scope tokens for Bull jobs, for every queue at once. Every queue is declared in queues/registry.ts, and each
+ * of its jobs carries a scope token for the one record it is for (`parentOf(data)`).
  *
- * - Queuing (`add` / `addBulk`) on a `perParent` queue:
+ * - Queuing (`add` / `addBulk`):
  *   - where this process can sign (the backend's API pods), the parent's workspace must be the context's (or,
  *     inside a running job, its token's), and a token `{ wid, sub: 'job:<queue>', parent }` is signed. An org
  *     parent is in no workspace: it must be the org of the context's workspace (or the running token's org),
@@ -12,18 +11,30 @@
  *     derives one for the new parent from it (services/deriveScopeToken.ts). A worker with no running token
  *     cannot queue such a job.
  *   The token travels in the job's data (`__scope`), with the parent it is for (`__parent`).
- * - Running (`process`): both are taken out of the job's data, a `perParent` job is refused without a token or
- *   with one for another parent, and the handler runs inside `runWithJobScope`, so internal service calls made
- *   by the job send its token.
+ * - Running (`process`): both are taken out of the job's data, a job is refused without a token,
+ *   with one that does not verify (TOKEN_SIGNING_KEY's public half, or TOKEN_VERIFY_KEY in a worker) or with one
+ *   for another parent, and the handler runs inside `runWithJobScope`, so internal service calls made by the job
+ *   send its token. The token's `wid` is the only workspace the handler may open a DB scope for
+ *   (database/tenant/jobWorkspace.ts), except inside asSystem.
  *
  * A queue missing from the registry is refused.
  */
 import Bull from 'bull';
 import { currentWorkspaceId } from '@/database/tenant/context';
-import { canMintScopeTokens, isAccessToken, mintScopeToken, scopeTokenOrg, scopeTokenParent, scopeTokenWorkspace } from '@/services/encryption/scopeToken';
+import { runWithJobWorkspace } from '@/database/tenant/jobWorkspace';
+import {
+  canMintScopeTokens,
+  canVerifyScopeTokens,
+  isAccessToken,
+  mintScopeToken,
+  scopeTokenOrg,
+  scopeTokenParent,
+  scopeTokenWorkspace,
+  verifyScopeToken,
+} from '@/services/encryption/scopeToken';
 import { deriveScopeToken } from '@/services/deriveScopeToken';
 import { currentJobScopeToken, runWithJobScope } from '@/services/scopeContext';
-import { formatParent, orgOfWorkspace, workspaceOfParent, type Parent } from '@/services/scopeParent';
+import { formatParent, orgOfWorkspace, parseParent, workspaceOfParent, type Parent } from '@/services/scopeParent';
 import { queueDefOf } from './registry';
 import { logger } from '@/utils/logger';
 
@@ -101,18 +112,10 @@ async function checkedOrg(queue: string, parent: Parent, workspace: string | und
   return oid;
 }
 
-/** `data` as queued on `queue`: with its token and parent on a `perParent` queue, without any on a `none` one. */
+/** `data` as queued on `queue`: with its token and parent. */
 async function withToken(queue: string, data: unknown): Promise<unknown> {
   const def = queueDefOf(queue);
   if (!def) throw new JobScopeRefused(`Queue ${queue} is not declared in queues/registry.ts`);
-  if (def.token === 'none') {
-    // A tokenless job never inherits the token of the data it was copied from.
-    if (isPlainObject(data) && (JOB_SCOPE_FIELD in data || JOB_PARENT_FIELD in data)) {
-      const { [JOB_SCOPE_FIELD]: _token, [JOB_PARENT_FIELD]: _parent, ...rest } = data;
-      return rest;
-    }
-    return data;
-  }
   if (!isPlainObject(data)) throw new JobScopeRefused(`A job on ${queue} needs object data to carry its scope token`);
   const { [JOB_SCOPE_FIELD]: _token, [JOB_PARENT_FIELD]: _parent, ...rest } = data;
   let parent: Parent;
@@ -137,20 +140,32 @@ function takeScope(job: Bull.Job): { token?: string; parent?: string } {
   };
 }
 
-type RunScope = { token?: string; queue: string; parent?: Parent };
+/** `workspaceId`: the verified token's `wid`, the one workspace the job's DB access may open (tenant/jobWorkspace.ts). */
+type RunScope = { token?: string; queue: string; parent?: Parent; workspaceId?: string };
 
 /** The scope a job runs in, or why it may not run. */
 function scopeOf(queue: string, job: Bull.Job): RunScope | JobScopeRefused {
   const { token, parent } = takeScope(job);
   const def = queueDefOf(queue);
   if (!def) return new JobScopeRefused(`Job ${String(job.id)} on ${queue}: the queue is not declared in queues/registry.ts`);
-  if (def.token === 'none') return { queue };
   if (!token) return new JobScopeRefused(`Job ${String(job.id)} on ${queue} has no scope token`);
-  const tokenParent = scopeTokenParent(token);
+  // The token's workspace scopes the job's DB access, so it is trusted only once its signature checks out.
+  if (!canVerifyScopeTokens()) {
+    return new JobScopeRefused(`Job ${String(job.id)} on ${queue}: scope tokens cannot be verified here (neither TOKEN_SIGNING_KEY nor TOKEN_VERIFY_KEY is set)`);
+  }
+  const claims = verifyScopeToken(token);
+  if (!claims) return new JobScopeRefused(`Job ${String(job.id)} on ${queue}: its scope token does not verify`);
+  const tokenParent = parseParent(claims.parent);
   if (!tokenParent || !parent || formatParent(tokenParent) !== parent) {
     return new JobScopeRefused(`Job ${String(job.id)} on ${queue}: its scope token is for another parent than ${parent ?? 'none'}`);
   }
-  return { token, queue, parent: tokenParent };
+  // An org token (org-wide work) has no `wid`: the job runs with no workspace pin.
+  return { token, queue, parent: tokenParent, workspaceId: claims.wid };
+}
+
+/** Runs `fn` in the job's scope: its token for internal calls, its workspace as the only one its DB access may open. */
+function runInJobScope<T>({ workspaceId, ...scope }: RunScope, fn: () => T): T {
+  return runWithJobScope(scope, () => runWithJobWorkspace(workspaceId ? { queue: scope.queue, workspaceId } : undefined, fn));
 }
 
 function wrapHandler(queue: QueueProto, handler: Handler): Handler {
@@ -159,13 +174,13 @@ function wrapHandler(queue: QueueProto, handler: Handler): Handler {
     return function (this: unknown, job: Bull.Job, done?: Bull.DoneCallback) {
       const scope = scopeOf(queue.name, job);
       if (scope instanceof JobScopeRefused) return done ? done(scope) : Promise.reject(scope);
-      return runWithJobScope(scope, () => handler.call(this, job, done));
+      return runInJobScope(scope, () => handler.call(this, job, done));
     };
   }
   return function (this: unknown, job: Bull.Job) {
     const scope = scopeOf(queue.name, job);
     if (scope instanceof JobScopeRefused) return Promise.reject(scope);
-    return runWithJobScope(scope, () => handler.call(this, job));
+    return runInJobScope(scope, () => handler.call(this, job));
   };
 }
 

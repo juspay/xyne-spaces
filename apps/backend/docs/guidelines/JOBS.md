@@ -9,11 +9,10 @@ Background jobs using Bull queues with Redis. Located in `src/queues/` and `src/
 | Queue | Location | Schedule | Purpose |
 |-------|----------|----------|---------|
 | `vespa-ingestion` | `vespaQueue.ts` | On-demand | Vespa document indexing (failures stored in `VespaFailure` table for retry) |
-| `eta-deadline-check` | `etaDeadlineQueue.ts` | Daily (midnight) | Check ticket ETA deadlines |
 | `presence-cleanup` | `presenceCleanupQueue.ts` | Every 5 min | Mark inactive users offline |
 | `assignment-reactivation` | `assignmentReactivationQueue.ts` | Delayed | Reactivate user assignments |
 | `metrics-sync` | `metricsSyncQueue.ts` | Hourly/48h | Sync message/user/call counts |
-| `personalization-sync` | `workers/index.ts` | Every 6 hours | Sync user personalization |
+| `personalization-sync-user` | `workers/personalizationSchedule.ts` | On-demand | Sync one user's personalization |
 
 ---
 

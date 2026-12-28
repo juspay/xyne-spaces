@@ -1,6 +1,6 @@
 const mockConfig = {
   enc: { enableDbEncryption: true },
-  internal: { tokenSigningKey: '' },
+  internal: { tokenSigningKey: '', tokenVerifyKey: '' },
 };
 const context: { workspaceId: string | null } = { workspaceId: null };
 
@@ -22,7 +22,6 @@ jest.mock(
         },
       },
       orgwide: { name: 'orgwide', token: 'perParent', parentOf: (d: { orgId: string }) => ({ kind: 'org', id: d.orgId }) },
-      cron: { name: 'cron', token: 'none', reason: 'system sweep' },
     };
     return { queueDefOf: (name: string) => defs[name] };
   },
@@ -45,8 +44,9 @@ jest.mock('bull', () => {
 import Bull from 'bull';
 import { childScopeToken, JOB_PARENT_FIELD, JOB_SCOPE_FIELD, JobScopeRefused } from './jobScopeHooks';
 import { currentJobParent, currentJobScopeToken, runWithJobScope } from '@/services/scopeContext';
-import { mintScopeToken } from '@/services/encryption/scopeToken';
-import { ed25519KeyFromSeed, signEdJws } from '@/services/edJws';
+import { mintScopeToken, SCOPE_TOKEN_TYP } from '@/services/encryption/scopeToken';
+import { ed25519KeyFromSeed, ed25519PublicKeyHex, signEdJws } from '@/services/edJws';
+import { currentJobWorkspace } from '@/database/tenant/jobWorkspace';
 import { orgOfWorkspace, workspaceOfParent } from '@/services/scopeParent';
 import { deriveScopeToken } from '@/services/deriveScopeToken';
 
@@ -64,6 +64,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockConfig.enc.enableDbEncryption = true;
   mockConfig.internal.tokenSigningKey = SEED;
+  mockConfig.internal.tokenVerifyKey = '';
   context.workspaceId = 'ws1';
   jest.mocked(workspaceOfParent).mockResolvedValue('ws1');
   jest.mocked(orgOfWorkspace).mockResolvedValue('o1');
@@ -113,15 +114,6 @@ describe('queuing where the backend can sign', () => {
     await expect(queue('notify').add('just a string', {})).rejects.toBeInstanceOf(JobScopeRefused);
     await expect(queue('notify').add(['c1'])).rejects.toBeInstanceOf(JobScopeRefused);
     expect(originals.add).not.toHaveBeenCalled();
-  });
-
-  it('queues a tokenless job as it is, without an inherited token', async () => {
-    const running = mintScopeToken({ wid: 'ws1', sub: 'job:x', parent: conv('c0') });
-    await runWithJobScope({ token: running, queue: 'x' }, () => queue('cron').add({ a: 1, [JOB_SCOPE_FIELD]: 'old', [JOB_PARENT_FIELD]: 'conversation:c0' }));
-    expect(queued()).toEqual({ a: 1 });
-    await queue('cron').add('plain');
-    expect(queued()).toBe('plain');
-    expect(workspaceOfParent).not.toHaveBeenCalled();
   });
 });
 
@@ -224,13 +216,6 @@ describe('running a job', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it('runs a tokenless queue with no token', async () => {
-    const seen: unknown[] = [];
-    const run = wrap('cron', (job) => seen.push(job.data, currentJobScopeToken()));
-    await run({ id: 1, data: { a: 1, [JOB_SCOPE_FIELD]: 'stray' } });
-    expect(seen).toEqual([{ a: 1 }, undefined]);
-  });
-
   it('keeps a callback handler in callback style', async () => {
     const done = jest.fn();
     queue('notify').process((_job: unknown, _done: unknown) => undefined);
@@ -238,5 +223,60 @@ describe('running a job', () => {
     expect(run.length).toBe(2);
     run({ id: 1, data: {} }, done);
     expect(done).toHaveBeenCalledWith(expect.any(JobScopeRefused));
+  });
+});
+
+describe("a running job's verified token and workspace pin", () => {
+  type Wrapped = (job: { id: number; data: unknown }) => Promise<unknown>;
+  const wrap = (name: string, handler: (job: { data: unknown }) => unknown): Wrapped => {
+    queue(name).process(handler);
+    return originals.process.mock.calls.at(-1)?.at(-1) as Wrapped;
+  };
+  const tokened = (token: string, parent: string, data: Record<string, unknown>) => ({ ...data, [JOB_SCOPE_FIELD]: token, [JOB_PARENT_FIELD]: parent });
+  const OTHER_SEED = '4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb';
+
+  it("pins the handler to its token's workspace", async () => {
+    const token = mintScopeToken({ wid: 'ws1', sub: 'job:notify', parent: conv('c1') });
+    const seen: unknown[] = [];
+    const run = wrap('notify', () => seen.push(currentJobWorkspace()));
+    await run({ id: 1, data: tokened(token, 'conversation:c1', { conversationId: 'c1' }) });
+    expect(seen).toEqual([{ queue: 'notify', workspaceId: 'ws1' }]);
+    expect(currentJobWorkspace()).toBeUndefined();
+  });
+
+  it('pins no workspace for an org token', async () => {
+    const token = mintScopeToken({ oid: 'o1', sub: 'job:orgwide', parent: { kind: 'org', id: 'o1' } });
+    const seen: unknown[] = [];
+    const run = wrap('orgwide', () => seen.push(currentJobWorkspace()));
+    await run({ id: 1, data: tokened(token, 'org:o1', { orgId: 'o1' }) });
+    expect(seen).toEqual([undefined]);
+  });
+
+  it('verifies with TOKEN_VERIFY_KEY in a worker without TOKEN_SIGNING_KEY', async () => {
+    const token = mintScopeToken({ wid: 'ws1', sub: 'job:notify', parent: conv('c1') });
+    mockConfig.internal.tokenSigningKey = '';
+    mockConfig.internal.tokenVerifyKey = ed25519PublicKeyHex(ed25519KeyFromSeed(SEED));
+    const handler = jest.fn();
+    await wrap('notify', handler)({ id: 1, data: tokened(token, 'conversation:c1', { conversationId: 'c1' }) });
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a token another key signed, or a forged one, before the handler runs', async () => {
+    const handler = jest.fn();
+    const run = wrap('notify', handler);
+    const foreign = signEdJws(SCOPE_TOKEN_TYP, { wid: 'ws2', sub: 'job:notify', parent: 'conversation:c1' }, ed25519KeyFromSeed(OTHER_SEED));
+    await expect(run({ id: 1, data: tokened(foreign, 'conversation:c1', { conversationId: 'c1' }) })).rejects.toThrow(/does not verify/);
+    const [h, , s] = mintScopeToken({ wid: 'ws1', sub: 'job:notify', parent: conv('c1') }).split('.');
+    const body = Buffer.from(JSON.stringify({ wid: 'ws2', sub: 'job:notify', parent: 'conversation:c1' })).toString('base64url');
+    await expect(run({ id: 2, data: tokened(`${h}.${body}.${s}`, 'conversation:c1', { conversationId: 'c1' }) })).rejects.toBeInstanceOf(JobScopeRefused);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('refuses every job where neither key is set', async () => {
+    const token = mintScopeToken({ wid: 'ws1', sub: 'job:notify', parent: conv('c1') });
+    mockConfig.internal.tokenSigningKey = '';
+    const handler = jest.fn();
+    await expect(wrap('notify', handler)({ id: 1, data: tokened(token, 'conversation:c1', { conversationId: 'c1' }) })).rejects.toThrow(/TOKEN_VERIFY_KEY/);
+    expect(handler).not.toHaveBeenCalled();
   });
 });

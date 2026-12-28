@@ -106,8 +106,6 @@ const envSchema = Joi.object({
   GCS_SESSION_RECORDING_BUCKET_NAME: Joi.string().default(''),
   ENABLE_EXTERNAL_SOURCE_REGISTRATION: Joi.boolean().default(true),
   ENABLE_SCHEDULED_MESSAGE_WORKER: Joi.boolean().default(false),
-  ENABLE_STAGE_ETA_DEADLINE_WORKER: Joi.boolean().default(false),
-  ENABLE_ETA_DEADLINE_WORKER: Joi.boolean().default(false),
   ENABLE_AUTOMATION_WORKER: Joi.boolean().default(false),
   AUTOMATION_WORKER_CONCURRENCY: Joi.number().integer().min(1).max(10).default(1),
   ENABLE_DELAYED_MESSAGE_WORKER: Joi.boolean().default(false),
@@ -195,7 +193,6 @@ const envSchema = Joi.object({
   META_IG_APP_ID: Joi.string().allow('').default(''), // Instagram App ID (for Instagram Login OAuth)
   META_IG_APP_SECRET: Joi.string().allow('').default(''), // Instagram App Secret (for Instagram Login OAuth)
   META_IG_REDIRECT_URI: Joi.string().allow('').default(''), // Override redirect URI for Instagram OAuth (e.g. ngrok URL in local dev)
-  ENABLE_INSTAGRAM_REFRESH_WORKER: Joi.boolean().default(false),
   SLACK_SIGNING_SECRET: Joi.string().allow('').default(''), // Slack signing secret for request verification
   SLACK_MIGRATION_APPROVALS: Joi.string().allow('').default(''), // Comma-separated list of approved Slack user IDs
   SLACK_IGNORED_BOT_IDS: Joi.string().allow('').default(''), // Comma-separated list of bot IDs to exclude from migration
@@ -367,14 +364,6 @@ const envSchema = Joi.object({
   ENABLE_CONVERSATIONAL_FLOW_WORKER: Joi.boolean().default(false),
   CONVERSATIONAL_FLOW_WORKER_CONCURRENCY: Joi.number().integer().min(1).default(50),
   CONVERSATIONAL_FLOW_LOCK_DURATION_MS: Joi.number().integer().min(60_000).default(60_000),
-  ENABLE_RECAP_SCHEDULER: Joi.boolean().default(true),
-  RECAP_GENERATION_CRON: Joi.string().default('15 0 * * *'), //5:45 IST daily
-  RECAP_CLEANUP_CRON: Joi.string().default('30 23 * * *'), //5:00 IST daily
-  RECAP_RETENTION_DAYS: Joi.number().default(30),
-  ENABLE_DESK_REPORT_SCHEDULER: Joi.boolean().default(false),
-  DESK_REPORT_GENERATION_CRON: Joi.string().default('30 22 * * *'), //4:00 IST daily
-  DESK_REPORT_CLEANUP_CRON: Joi.string().default('30 21 * * *'), //3:00 IST daily
-  DESK_REPORT_RETENTION_DAYS: Joi.number().default(3),
   RECENT_VISITED_LOOKBACK_DAYS: Joi.number().integer().min(1).default(7),
   ACTIVITY_CLASSIFICATION_MAX_RETRIES: Joi.number().default(2),
   TICKET_DESC_CLEAN_MODEL: Joi.string().default(''),
@@ -668,6 +657,10 @@ const envSchema = Joi.object({
   // the backend (API) deployment only: workers carry the token their job was queued with, or one the backend
   // derives from it (/internal/scope-token/derive), and never get it.
   TOKEN_SIGNING_KEY: Joi.string().allow('').pattern(/^[0-9a-fA-F]{64}$/).default(''),
+  // The public half of TOKEN_SIGNING_KEY (64 hex, the raw 32-byte Ed25519 public key), for workers: they verify
+  // each job's scope token with it before trusting the workspace it names, and refuse a job whose token fails.
+  // Not secret. Unused where TOKEN_SIGNING_KEY is set (its public half is derived).
+  TOKEN_VERIFY_KEY: Joi.string().allow('').pattern(/^[0-9a-fA-F]{64}$/).default(''),
   ENCRYPTION_SERVICE_URL: Joi.string().uri().default('http://localhost:3012'),
   ENCRYPTION_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1).default(5000),
   // The transit proxies (and the encryption service) are deployed. true:
@@ -883,9 +876,6 @@ const envSchema = Joi.object({
   ENABLE_USER_ACTIVITY_EVENTS: Joi.boolean().empty('').default(false),
   ENABLE_CALL_VALIDATION_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_NOTIFICATION_PRODUCER: Joi.boolean().empty('').default(false),
-  GMAIL_WATCH_RENEWAL_CRON: Joi.string().empty('').default('0 3 * * *'),
-  CALENDAR_RENEWAL_CRON: Joi.string().empty('').default('0 2 * * *'),
-  WARM_USER_REGISTRY_CRON: Joi.string().empty('').default('0 3 * * *'),
   VESPA_NAMESPACE: Joi.string().empty('').default('namespace'),
   CLUSTER: Joi.string().empty('').default('my_content'),
   VESPA_PAGE_SIZE: Joi.number().integer().empty('').default(10),
@@ -933,8 +923,6 @@ const envSchema = Joi.object({
   RELEASE_AUTOSTUB_MISSING_TICKETS: Joi.string().allow('').default(''),
   SOFFICE_PATH: Joi.string().empty('').default('soffice'),
   SOFFICE_MAX_CONCURRENCY: Joi.number().integer().min(1).empty('').default(3),
-  STAGE_ETA_DEADLINE_BATCH_SIZE: Joi.number().integer().empty('').default(15),
-  STAGE_ETA_DEADLINE_BATCH_SLEEP_MS: Joi.number().integer().empty('').default(1000),
   LANGFUSE_PROMPT_CACHE_TTL: Joi.number().empty('').default(300), // seconds
   LITELLM_FAST_MODEL: Joi.string().allow('').default(''),
   LITELLM_BEST_MODEL: Joi.string().allow('').default(''),
@@ -1170,8 +1158,6 @@ export const config = {
   },
   enableExternalSourceRegistration: envVars.ENABLE_EXTERNAL_SOURCE_REGISTRATION,
   enableScheduledMessageWorker: envVars.ENABLE_SCHEDULED_MESSAGE_WORKER,
-  enableStageEtaDeadlineWorker: envVars.ENABLE_STAGE_ETA_DEADLINE_WORKER,
-  enableEtaDeadlineWorker: envVars.ENABLE_ETA_DEADLINE_WORKER,
   enableAutomationWorker: envVars.ENABLE_AUTOMATION_WORKER,
   enableDelayedMessageWorker: envVars.ENABLE_DELAYED_MESSAGE_WORKER,
   enableEmailFetchWorker: envVars.ENABLE_EMAIL_FETCH_WORKER,
@@ -1267,7 +1253,6 @@ export const config = {
   META_IG_APP_ID: envVars.META_IG_APP_ID as string,
   META_IG_APP_SECRET: envVars.META_IG_APP_SECRET as string,
   META_IG_REDIRECT_URI: envVars.META_IG_REDIRECT_URI as string,
-  enableInstagramTokenRefreshWorker: envVars.ENABLE_INSTAGRAM_REFRESH_WORKER as boolean,
   slackSigningSecret: envVars.SLACK_SIGNING_SECRET,
   slackMigrationApprovals: envVars.SLACK_MIGRATION_APPROVALS
     ? envVars.SLACK_MIGRATION_APPROVALS.split(',')
@@ -1481,18 +1466,6 @@ export const config = {
     minThreadSize: envVars.MESSAGE_CLASSIFICATION_MIN_THREAD_SIZE as number,
   },
   runWorkerInBackend: envVars.RUN_WORKER_IN_BACKEND,
-  recapScheduler: {
-    enabled: envVars.ENABLE_RECAP_SCHEDULER,
-    generationCron: envVars.RECAP_GENERATION_CRON,
-    cleanupCron: envVars.RECAP_CLEANUP_CRON,
-    retentionDays: envVars.RECAP_RETENTION_DAYS,
-  },
-  deskReportScheduler: {
-    enabled: envVars.ENABLE_DESK_REPORT_SCHEDULER,
-    generationCron: envVars.DESK_REPORT_GENERATION_CRON,
-    cleanupCron: envVars.DESK_REPORT_CLEANUP_CRON,
-    retentionDays: envVars.DESK_REPORT_RETENTION_DAYS,
-  },
   otel: {
     metricsEnabled: envVars.ENABLE_OTEL_METRICS,
     baseUrl: envVars.OTEL_BASE_URL,
@@ -1663,6 +1636,7 @@ export const config = {
     serviceSigningKey: envVars.SERVICE_SIGNING_KEY as string,
     encryptionServicePublicKeys: envVars.ENCRYPTION_SERVICE_PUBLIC_KEYS as string,
     tokenSigningKey: envVars.TOKEN_SIGNING_KEY as string,
+    tokenVerifyKey: envVars.TOKEN_VERIFY_KEY as string,
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,
     transcriptSealingEnabled: envVars.TRANSCRIPT_SEALING_ENABLED as boolean,
@@ -1825,11 +1799,6 @@ export const config = {
   userActivityEventsEnabled: envVars.ENABLE_USER_ACTIVITY_EVENTS as boolean,
   callValidationWorkerEnabled: envVars.ENABLE_CALL_VALIDATION_WORKER as boolean,
   notificationProducerEnabled: envVars.ENABLE_NOTIFICATION_PRODUCER as boolean,
-  cron: {
-    gmailWatchRenewal: envVars.GMAIL_WATCH_RENEWAL_CRON as string,
-    calendarRenewal: envVars.CALENDAR_RENEWAL_CRON as string,
-    warmUserRegistry: envVars.WARM_USER_REGISTRY_CRON as string,
-  },
   vespa: {
     namespace: envVars.VESPA_NAMESPACE as string,
     cluster: envVars.CLUSTER as string,
@@ -1881,10 +1850,6 @@ export const config = {
   soffice: {
     path: envVars.SOFFICE_PATH as string,
     maxConcurrency: envVars.SOFFICE_MAX_CONCURRENCY as number,
-  },
-  stageEtaDeadline: {
-    batchSize: envVars.STAGE_ETA_DEADLINE_BATCH_SIZE as number,
-    batchSleepMs: envVars.STAGE_ETA_DEADLINE_BATCH_SLEEP_MS as number,
   },
   retry: {
     attempts: envVars.RETRY_ATTEMPTS as number,
