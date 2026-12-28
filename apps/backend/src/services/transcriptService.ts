@@ -534,7 +534,7 @@ export class TranscriptService {
 
       // 4. Parse JSONL entries
       logger.info(`[${callId}] transcript_parsing_started`);
-      const entries = this.parseTranscriptEntries(transcriptContent);
+      const entries = this.parseTranscriptEntries(transcriptContent, callId);
       if (entries.length === 0) {
         logger.error(`[${callId}] transcript_parsing_failed`, { entries_count: 0 });
         throw new Error(`No valid transcript entries found for call: ${callId}`);
@@ -754,19 +754,17 @@ export class TranscriptService {
   /**
    * Parse JSONL content into transcript entries
    */
-  parseTranscriptEntries(jsonlContent: string): TranscriptEntry[] {
-    const lines = jsonlContent
-      .trim()
-      .split('\n')
-      .filter((l) => l.trim());
+  parseTranscriptEntries(jsonlContent: string, callId: string): TranscriptEntry[] {
     const entries: TranscriptEntry[] = [];
 
-    for (const line of lines) {
+    for (const [index, line] of jsonlContent.split('\n').entries()) {
+      if (!line.trim()) continue;
       try {
         const entry = JSON.parse(line) as TranscriptEntry;
         entries.push(entry);
-      } catch (error) {
-        logger.warn(`Skipping malformed JSONL line:`, error);
+      } catch {
+        // Not the error: its message quotes the transcript.
+        logger.warn(`[${callId}] transcript_line_malformed`, { line: index + 1 });
       }
     }
 
@@ -838,7 +836,7 @@ export class TranscriptService {
       }
 
       const buffer = await this.transcriptStorage.getFileBuffer(identifiedGcsPath);
-      const entries = this.parseTranscriptEntries(buffer.toString('utf-8'));
+      const entries = this.parseTranscriptEntries(buffer.toString('utf-8'), callId);
       if (entries.length === 0) return;
 
       const formatted = this.formatTranscript(entries, callId);
@@ -925,7 +923,7 @@ export class TranscriptService {
       const rawContent = await this.retrieveTranscript(callId);
       if (!rawContent) return null;
 
-      const entries = this.parseTranscriptEntries(rawContent);
+      const entries = this.parseTranscriptEntries(rawContent, callId);
       if (entries.length === 0) return null;
 
       return this.formatTranscript(entries, callId);
@@ -1003,7 +1001,7 @@ export class TranscriptService {
       const exists = await this.transcriptStorage.fileExists(gcsPath);
       if (!exists) return null;
       const buffer = await this.transcriptStorage.getFileBuffer(gcsPath);
-      const entries = this.parseTranscriptEntries(buffer.toString('utf-8'));
+      const entries = this.parseTranscriptEntries(buffer.toString('utf-8'), callId);
       if (entries.length === 0) return null;
       return this.formatTranscript(entries, callId);
     } catch (error) {
@@ -1964,7 +1962,7 @@ export class TranscriptService {
         logger.info(`[${callId}] transcript_reconcile_skipped`, { reason: 'no_gcs_transcript' });
         return;
       }
-      const currentCount = this.parseTranscriptEntries(content).length;
+      const currentCount = this.parseTranscriptEntries(content, callId).length;
 
       // What we last processed, read from the existing attachment's entryCount metadata.
       const existing = await repositories.messageAttachments.findTranscriptByCallId(callId);
@@ -2346,7 +2344,7 @@ export class TranscriptService {
         return;
       }
 
-      const entries = this.parseTranscriptEntries(transcriptContent);
+      const entries = this.parseTranscriptEntries(transcriptContent, callId);
       if (entries.length === 0) {
         logger.warn(`[${callId}] ai_summary_skipped`, { reason: 'no_transcript_entries' });
         return;

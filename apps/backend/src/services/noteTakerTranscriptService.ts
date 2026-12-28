@@ -150,7 +150,7 @@ class NoteTakerTranscriptService {
         logger.warn(`[${callId}] note_taker_process_skipped`, { reason: 'no_gcs_transcript' });
         return;
       }
-      const entries = transcriptService.parseTranscriptEntries(rawContent);
+      const entries = transcriptService.parseTranscriptEntries(rawContent, callId);
       if (entries.length === 0) {
         logger.warn(`[${callId}] note_taker_process_skipped`, { reason: 'no_transcript_entries' });
         return;

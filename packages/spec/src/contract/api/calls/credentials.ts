@@ -17,7 +17,6 @@ export const callInitiateBody = z.object({
   sdlcLink: z.unknown().optional(),
   summaryModelPreference: z.unknown().optional(),
   recordingType: z.unknown().optional(),
-  supportsEncryption: z.unknown().optional(),
 });
 
 /** POST /calls/join: the call's external id. */
