@@ -566,6 +566,10 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
           },
         },
         {
+          stage: 'clear_global_user_context',
+          run: (): void => mmkvStorageAdapter.clearGlobalUserContext(),
+        },
+        {
           stage: 'close_user_database',
           run: (): void => mmkvStorageAdapter.close(),
         },
@@ -602,10 +606,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         {
           stage: 'clear_global_auth_token',
           run: (): void => mmkvStorageAdapter.clearGlobalAuthToken(),
-        },
-        {
-          stage: 'clear_global_user_context',
-          run: (): void => mmkvStorageAdapter.clearGlobalUserContext(),
         },
         {
           stage: 'clear_native_auth_context',
