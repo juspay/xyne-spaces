@@ -14,6 +14,7 @@ import CallNotificationDataModule, {
   type CallNotificationData,
 } from '@/src/modules/CallNotificationDataModule';
 import { getString, setString } from '@/src/services/localStorage';
+import { readStoredVoipToken, storeVoipToken } from './voipTokenStore';
 import {
   getAuthOperation,
   getAuthSessionGeneration,
@@ -44,7 +45,6 @@ import { isStoredAuthTokenSignedOut } from '@/src/services/protectedAuthTokenSto
 
 const INCOMING_CALL_CATEGORY = 'INCOMING_CALL';
 const PUSH_DEVICE_ID_KEY = '@lotus_push_device_id';
-const IOS_VOIP_TOKEN_KEY = '@lotus_voip_token';
 
 let disposed = false;
 let callSetupGeneration = 0;
@@ -95,12 +95,7 @@ export function getLatestVoipTokenForSync(): string | null {
   if (runtimeToken) {
     return runtimeToken;
   }
-  const persisted = getString(IOS_VOIP_TOKEN_KEY);
-  if (!persisted) {
-    return null;
-  }
-  const trimmed = persisted.trim();
-  return trimmed.length > 0 ? trimmed : null;
+  return readStoredVoipToken();
 }
 
 async function syncVoipToken(authToken: string, voipToken: string): Promise<boolean> {
@@ -146,7 +141,7 @@ async function syncVoipToken(authToken: string, voipToken: string): Promise<bool
 
   registeredVoipToken = voipToken;
   pendingVoipToken = voipToken;
-  setString(IOS_VOIP_TOKEN_KEY, voipToken);
+  storeVoipToken(voipToken);
   console.log('[XYNE_CALL] syncVoipToken: success');
   return true;
 }
@@ -169,7 +164,7 @@ async function handleVoipTokenFromEvent(
   });
 
   pendingVoipToken = voipToken;
-  setString(IOS_VOIP_TOKEN_KEY, voipToken);
+  storeVoipToken(voipToken);
   if (!isCurrentSetup()) return;
   if (!authToken) {
     console.log('[XYNE_CALL] handleVoipTokenFromEvent: no auth token yet, token stored for later');
