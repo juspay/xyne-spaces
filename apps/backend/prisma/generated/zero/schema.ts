@@ -3439,6 +3439,32 @@ export const brainPageTable = table("brain_pages")
   })
   .primaryKey("id");
 
+export const callAuditRuleBookTable = table("call_audit_rule_books")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    name: string(),
+    description: string().optional(),
+    createdBy: string(),
+    archivedAt: number().optional(),
+    createdAt: number(),
+    updatedAt: number(),
+  })
+  .primaryKey("id");
+
+export const callAuditRuleTable = table("call_audit_rules")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    ruleBookId: string(),
+    name: string(),
+    content: string(),
+    position: number(),
+    createdAt: number(),
+    updatedAt: number(),
+  })
+  .primaryKey("id");
+
 
 // Define relationships
 
@@ -5634,6 +5660,22 @@ export const entityAliasTableRelationships = relationships(entityAliasTable, ({ 
   })
 }));
 
+export const callAuditRuleBookTableRelationships = relationships(callAuditRuleBookTable, ({ many }) => ({
+  rules: many({
+    sourceField: ["id"],
+    destField: ["ruleBookId"],
+    destSchema: callAuditRuleTable,
+  })
+}));
+
+export const callAuditRuleTableRelationships = relationships(callAuditRuleTable, ({ one }) => ({
+  ruleBook: one({
+    sourceField: ["ruleBookId"],
+    destField: ["id"],
+    destSchema: callAuditRuleBookTable,
+  })
+}));
+
 // Define schema
 
 export const schema = createSchema(
@@ -5841,6 +5883,8 @@ export const schema = createSchema(
       clawUserBindingTable,
       brainInboxItemTable,
       brainPageTable,
+      callAuditRuleBookTable,
+      callAuditRuleTable,
     ],
     relationships: [
       agentTableRelationships,
@@ -5967,6 +6011,8 @@ export const schema = createSchema(
       doclingAsyncPartTableRelationships,
       entityTableRelationships,
       entityAliasTableRelationships,
+      callAuditRuleBookTableRelationships,
+      callAuditRuleTableRelationships,
     ],
   }
 );
@@ -6175,3 +6221,5 @@ export type AgentProactivityXorQuestion = Row<typeof schema.tables.agent_proacti
 export type ClawUserBinding = Row<typeof schema.tables.claw_user_bindings>;
 export type BrainInboxItem = Row<typeof schema.tables.brain_inbox>;
 export type BrainPage = Row<typeof schema.tables.brain_pages>;
+export type CallAuditRuleBook = Row<typeof schema.tables.call_audit_rule_books>;
+export type CallAuditRule = Row<typeof schema.tables.call_audit_rules>;

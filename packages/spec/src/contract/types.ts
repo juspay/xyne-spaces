@@ -1,6 +1,18 @@
 // Types, schemas and constants the contracts are built from, one section per area.
 import { z } from 'zod';
 
+// ─── callAudit ───────────────────────────────────────────────────────────────────────────────────
+
+/** Limits of a rule book, in characters except for `rules`. */
+export const CALL_AUDIT_LIMITS = {
+  bookName: 120,
+  bookDescription: 500,
+  /** Rules in one book. */
+  rules: 50,
+  ruleName: 120,
+  ruleContent: 1500,
+} as const;
+
 // ─── channel ─────────────────────────────────────────────────────────────────────────────────────
 
 /** Longest app id accepted in channel_published_tabs.appId (ids are 25-char cuids). */
