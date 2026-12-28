@@ -10,6 +10,7 @@ import { hasMarkdownTable } from '@/src/utils/markdownTable';
 import { useMentionPress } from '@/src/features/chat/v2/components/conversation-composer/utils/useMentionPress';
 import { useCustomEmojis } from '@/src/hooks/useCustomEmojis';
 import { replaceEmojiShortcodesWithMarkdown } from '@/src/utils/flowJsonMarkdown';
+import { isSafeExternalUrl } from '@/src/utils/webViewSecurity';
 
 import { emailHtmlToMarkdown } from '../../utils/email-html-to-markdown';
 
@@ -77,7 +78,8 @@ export const EmailBody = memo(function EmailBody({ body }: EmailBodyProps) {
 
   const onLinkPress = useCallback(
     (event: LinkPressEvent) => {
-      void handleMentionPress(event.url);
+      // Anyone can write to a desk, and an in-app link would start a chat with whoever they chose.
+      if (isSafeExternalUrl(event.url)) void handleMentionPress(event.url);
     },
     [handleMentionPress],
   );
