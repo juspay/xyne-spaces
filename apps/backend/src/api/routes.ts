@@ -927,6 +927,8 @@ import {
  * checks, and whether the test and SDK routes are mounted at all. A missing route, an extra one,
  * or a controller made for another route is a type error. Mounted once at startup (app.ts).
  */
+import { approve as approveConnection } from './connect-approvals/connect-approvals.controller';
+
 export const routes = implement(api, {
   apps: {
     chat: {
@@ -1226,6 +1228,9 @@ export const routes = implement(api, {
     byDate,
     switched,
     regenerate,
+  },
+  connectApprovals: {
+    approve: approveConnection,
   },
   health: {
     health,
