@@ -47,7 +47,7 @@ import {
 import { transformComposerCustomEmojiHtmlForSend } from '@/src/utils/customEmoji';
 import { useLatestRef } from './utils/use-latest-ref';
 import { NATIVE_EMPTY_ECHO_GRACE_MS, shouldDeferEmptyReport } from './utils/native-empty-echo';
-import { getDraft } from './utils/drafts';
+import { getDraft, markDraftEdited } from './utils/drafts';
 import {
   composerNativeSetValue,
   composerHtmlToPlainText,
@@ -61,6 +61,8 @@ import { useComposerFocusManager } from './hooks/useComposerFocusManager';
 import { useComposerEditBaseline } from './hooks/useComposerEditBaseline';
 import { useComposerDraft } from './hooks/useComposerDraft';
 import { useComposerDraftPersistence } from './hooks/useComposerDraftPersistence';
+import { showMessageToast } from '@/src/utils/toast';
+import { awaitMutation } from '@/src/zero/awaitMutation';
 import { registerComposerFocusDismissHandler } from '@/src/utils/composerFocusDismissRegistry';
 
 const EMPTY_ATTACHMENTS: ComposerAttachment[] = [];
@@ -249,10 +251,18 @@ const RootComponent = ({
   );
 
   const markComposerDraftDirtyRef = useRef(() => {});
+  const editedDraftIdRef = useRef<string | null>(null);
   // Stable, so the draft persister and every handler built on it keep their identity per keystroke.
-  const onUserEdit = useCallback((): void => {
+  const markUserEdit = useCallback((): void => {
+    if (suppressDraftSyncRef.current) return;
     markComposerDraftDirtyRef.current();
-  }, []);
+    editedDraftIdRef.current = draftId;
+    markDraftEdited(draftId);
+  }, [draftId]);
+  const onUserEdit = useCallback((): void => {
+    // Unfocused, it is the field reporting text we wrote into it.
+    if (isInputFocusedRef.current) markUserEdit();
+  }, [markUserEdit]);
 
   const { scheduleDraftPersist, flushDraftPersist, clearPersistedDraft } =
     useComposerDraftPersistence({
@@ -263,6 +273,7 @@ const RootComponent = ({
       textRef,
       htmlRef,
       attachmentsRef,
+      editedDraftIdRef,
       onUserEdit,
     });
 
@@ -396,24 +407,29 @@ const RootComponent = ({
   );
 
   // --- Draft management ---
-  const { restoreDraftComposer, restoreComposerSnapshot, markComposerDraftDirty } =
-    useComposerDraft({
-      draftId,
-      channelId: conversationId,
-      threadId: threadId || undefined,
-      suppressDraftSync,
-      suppressDraftSyncRef,
-      htmlRef,
-      textRef,
-      attachmentsRef,
-      setAttachmentsState,
-      setAlsoSendToChannelState,
-      syncInputValue,
-      syncSendUi,
-      resetComposerAndInput,
-      paintDraftOnMount: paintsDraft,
-      initialNativeValue: draftDefaultValue,
-    });
+  const {
+    restoreDraftComposer,
+    restoreComposerSnapshot,
+    markComposerDraftDirty,
+    isAwaitingDraftFiles,
+  } = useComposerDraft({
+    draftId,
+    channelId: conversationId,
+    threadId: threadId || undefined,
+    suppressDraftSync,
+    suppressDraftSyncRef,
+    htmlRef,
+    textRef,
+    attachmentsRef,
+    attachmentCount: attachments.length,
+    setAttachmentsState,
+    setAlsoSendToChannelState,
+    syncInputValue,
+    syncSendUi,
+    resetComposerAndInput,
+    paintDraftOnMount: paintsDraft,
+    initialNativeValue: draftDefaultValue,
+  });
   markComposerDraftDirtyRef.current = markComposerDraftDirty;
 
   // --- Edit baseline (mention guard + async custom emoji hydration) ---
@@ -462,6 +478,8 @@ const RootComponent = ({
             visibleEnd = result.nextText.length;
             expectedText = result.nextText;
             htmlRef.current = result.nextHtml;
+            // The picker may have taken the focus.
+            markUserEdit();
             setText(result.nextText);
             setHtmlState(result.nextHtml);
           }
@@ -477,7 +495,7 @@ const RootComponent = ({
         scheduleFocusAtEnd(visibleEnd, expectedText);
       })();
     },
-    [htmlRef, inputRef, scheduleFocusAtEnd, setHtmlState, setText, syncInputValue],
+    [htmlRef, inputRef, markUserEdit, scheduleFocusAtEnd, setHtmlState, setText, syncInputValue],
   );
 
   const beginTwinEdit = useCallback(
@@ -519,6 +537,12 @@ const RootComponent = ({
     }
   }, [resetComposerAndInput, suppressDraftSync]);
 
+  const refusesWithoutDraftFiles = useCallback((): boolean => {
+    if (suppressDraftSyncRef.current || !isAwaitingDraftFiles()) return false;
+    showMessageToast('A file in this draft has not loaded yet. Reconnect to send it.', 'warning');
+    return true;
+  }, [isAwaitingDraftFiles]);
+
   const send = useCallback(async (): Promise<void> => {
     if (isSendingRef.current) return;
     if (isMutatingAttachmentsRef.current) return;
@@ -547,6 +571,7 @@ const RootComponent = ({
     const sendableState = currentSendableState();
     const uploadedAttachments = attachmentsRef.current.filter(isUploadedAttachment);
     if (!shouldAttemptComposerSend(sendableState, uploadedAttachments.length)) return;
+    if (refusesWithoutDraftFiles()) return;
 
     const snapshot: ComposerSnapshot = {
       text: readSendableComposerText(sendableState),
@@ -600,6 +625,7 @@ const RootComponent = ({
     isMutatingAttachmentsRef,
     isSendingRef,
     onSendRef,
+    refusesWithoutDraftFiles,
     resetComposerAndInput,
     restoreComposerSnapshot,
     scheduleDraftPersist,
@@ -631,8 +657,25 @@ const RootComponent = ({
     ) {
       return;
     }
+    if (refusesWithoutDraftFiles()) return;
+    if (alsoSendToChannelRef.current) {
+      // A scheduled reply only goes to its thread.
+      showMessageToast(
+        'A scheduled reply can’t also go to the channel. Untick that first.',
+        'warning',
+      );
+      return;
+    }
     openScheduleRef.current?.();
-  }, [attachmentsRef, isEditingRef, isMutatingAttachmentsRef, isOfflineRef, isSendingRef]);
+  }, [
+    alsoSendToChannelRef,
+    attachmentsRef,
+    isEditingRef,
+    isMutatingAttachmentsRef,
+    isOfflineRef,
+    isSendingRef,
+    refusesWithoutDraftFiles,
+  ]);
 
   const confirmSchedule = useCallback(
     async (scheduledFor: number): Promise<void> => {
@@ -641,7 +684,8 @@ const RootComponent = ({
       if (isSendingRef.current || isMutatingAttachmentsRef.current) {
         throw new Error('Wait for the current send or upload to finish.');
       }
-      if (isOfflineRef.current) {
+      // Not `isOffline`: that waits out the first minute, when Zero would only queue this.
+      if (zeroRef.current.connection.state.current.name !== 'connected') {
         void haptics.warning();
         throw new Error("You're offline. Reconnect to schedule a message.");
       }
@@ -673,17 +717,18 @@ const RootComponent = ({
 
       const threadConversationId = threadId || undefined;
       try {
-        const result = await zeroRef.current.mutate(
-          mutators.delayedMessages.create({
-            id: uuidv4(),
-            channelId: conversationId,
-            ...(threadConversationId ? { conversationId: threadConversationId } : {}),
-            content: content.trim(),
-            scheduledFor,
-            timestamp: Date.now(),
-          }),
-        ).client;
-        if (result.type === 'error') throw new Error(result.error.message);
+        await awaitMutation(
+          zeroRef.current.mutate(
+            mutators.delayedMessages.create({
+              id: uuidv4(),
+              channelId: conversationId,
+              ...(threadConversationId ? { conversationId: threadConversationId } : {}),
+              content: content.trim(),
+              scheduledFor,
+              timestamp: Date.now(),
+            }),
+          ),
+        );
       } catch (error) {
         restoreComposerSnapshot(snapshot);
         scheduleDraftPersist();
@@ -697,7 +742,6 @@ const RootComponent = ({
       conversationId,
       isEditingRef,
       isMutatingAttachmentsRef,
-      isOfflineRef,
       isSendingRef,
       resetComposerAndInput,
       restoreComposerSnapshot,
@@ -737,6 +781,17 @@ const RootComponent = ({
   const closeLinkModal = useCallback((): void => {
     setIsLinkModalOpenState(false);
   }, []);
+
+  const applyLink = useCallback(
+    (text: string, href: string): void => {
+      const start = linkModal.selection?.start ?? 0;
+      const end = linkModal.selection?.end ?? start;
+      // The link fields hold the focus.
+      markUserEdit();
+      inputRef.current?.setLink(start, end, text, href);
+    },
+    [linkModal.selection?.end, linkModal.selection?.start, markUserEdit],
+  );
 
   const setLinkModalText = useCallback((text: string): void => {
     setLinkModal(prev => ({ ...prev, text }));
@@ -832,12 +887,14 @@ const RootComponent = ({
       },
       openLinkModal,
       closeLinkModal,
+      applyLink,
       setLinkModalText,
       setLinkModalUrl,
       beginAttachmentMutation,
       endAttachmentMutation,
     }),
     [
+      applyLink,
       beginAttachmentMutation,
       closeLinkModal,
       endAttachmentMutation,

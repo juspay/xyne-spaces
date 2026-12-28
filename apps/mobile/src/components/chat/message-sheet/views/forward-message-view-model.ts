@@ -111,6 +111,9 @@ export function useForwardMessageViewModel({
   const [searchQuery, setSearchQuery] = useState('');
   const [optionalMessage, setOptionalMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // A second tap can land before `isSubmitting` renders. Released only on failure: after a
+  // success the sheet is closing, and it mounts afresh for the next forward.
+  const submittingRef = useRef(false);
   const [isInputFocused, setIsInputFocused] = useState(false);
   const blurTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deferBlurCloseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -272,11 +275,12 @@ export function useForwardMessageViewModel({
   );
 
   const handleForward = useCallback(async () => {
-    if (selectedTargets.length === 0 || isSubmitting || !zero) return;
+    if (selectedTargets.length === 0 || submittingRef.current || !zero) return;
 
     const firstTarget = selectedTargets[0];
     if (!firstTarget) return;
 
+    submittingRef.current = true;
     setIsSubmitting(true);
 
     try {
@@ -333,10 +337,10 @@ export function useForwardMessageViewModel({
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Please try again.';
       Alert.alert('Failed to forward message', errorMessage);
-    } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
-  }, [target, selectedTargets, optionalMessage, isSubmitting, zero, closeThenNavigate]);
+  }, [target, selectedTargets, optionalMessage, zero, closeThenNavigate]);
 
   const canSubmit = selectedTargets.length > 0 && !isSubmitting;
   const relativeTime = target.initialMessage?.createdAt

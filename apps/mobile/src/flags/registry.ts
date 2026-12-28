@@ -26,6 +26,11 @@ export type FlagDefinition = {
    * shell. Everything else is read where it renders and swaps in place.
    */
   readonly remountsShell?: true;
+  /**
+   * Not offered: no switch on the Beta screen, and always its default, whatever
+   * an earlier build stored. Otherwise that value could never be turned off.
+   */
+  readonly hidden?: true;
 };
 
 export const FLAGS = {
@@ -42,6 +47,8 @@ export const FLAGS = {
     description: 'The rewritten chat screens. Leave and reopen a conversation after changing this.',
     default: false,
     removeBy: '2026-12-31',
+    // Not ready to try.
+    hidden: true,
   },
   'ui.dms': {
     label: 'New DMs screen',
@@ -176,6 +183,11 @@ export function isFlagKey(value: string): value is FlagKey {
 export function parentFlag(key: FlagKey): FlagKey | undefined {
   const parent = (FLAGS[key] as FlagDefinition).requires;
   return parent !== undefined && isFlagKey(parent) ? parent : undefined;
+}
+
+/** Whether this flag is not offered, so it stays at its default. */
+export function isHiddenFlag(key: FlagKey): boolean {
+  return (FLAGS[key] as FlagDefinition).hidden === true;
 }
 
 /** Whether applying a change to this flag remounts the protected shell. */

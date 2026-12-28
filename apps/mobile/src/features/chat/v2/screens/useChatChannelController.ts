@@ -27,7 +27,10 @@ import {
   canMarkChannelAsViewed,
   findZeroDraftForComposer,
 } from '@/src/components/input-composer/utils/drafts';
-import { getZeroDraftFlushContent } from '@/src/components/input-composer/utils/flushComposerDraft';
+import {
+  getLeaveDraftContent,
+  settleSavedDraft,
+} from '@/src/components/input-composer/utils/flushComposerDraft';
 import { sendMessage } from '@xyne/shared/messages';
 import { useChannelDisplayName } from '@/src/hooks/useChannels';
 import { useJoinableChannel } from '@/src/hooks/useJoinableChannel';
@@ -208,7 +211,6 @@ export function useChatChannelController(
   }, []);
   const messageNavigationPendingRef = useRef(false);
   const skipMarkAsReadRef = useRef(false);
-  const existingZeroDraftContentRef = useRef('');
   const canMarkChannelAsViewedRef = useRef(false);
   const [zeroDrafts] = useQuery(queries.userDrafts());
   const channelUserStatusQuery = useMemo(
@@ -218,8 +220,8 @@ export function useChatChannelController(
   const [zeroChannelUserStatus] = useQuery(channelUserStatusQuery, {
     enabled: Boolean(channelId),
   });
-  existingZeroDraftContentRef.current =
-    findZeroDraftForComposer(zeroDrafts ?? [], channelId ?? '', undefined)?.content ?? '';
+  const zeroDraftsRef = useRef(zeroDrafts);
+  zeroDraftsRef.current = zeroDrafts;
   canMarkChannelAsViewedRef.current = canMarkChannelAsViewed(zeroChannelUserStatus);
   const postPaintTaskRef = useRef<{ cancel: () => void } | null>(null);
   const openChannelIdRef = useRef<string | null>(channelId ?? null);
@@ -504,14 +506,18 @@ export function useChatChannelController(
         channelId,
         updates: { lastViewedAt: leaveTimestamp, unreadCount: 0 },
       });
-      zeroRef.current.mutate(
+      // Looked up for the channel being left: the screen may already show another one.
+      const saved =
+        findZeroDraftForComposer(zeroDraftsRef.current ?? [], channelId, undefined)?.content ?? '';
+      const draftMessage = getLeaveDraftContent(channelId, saved);
+      const mutation = zeroRef.current.mutate(
         mutators.channel.markChannelAsViewed({
           channelId,
           timestamp: leaveTimestamp,
-          draftMessageId: uuidv4(),
-          draftMessage: getZeroDraftFlushContent(channelId, existingZeroDraftContentRef.current),
+          ...(draftMessage === undefined ? {} : { draftMessageId: uuidv4(), draftMessage }),
         }),
       );
+      if (draftMessage !== undefined) settleSavedDraft(channelId, draftMessage, mutation);
     };
   }, [channelId]);
   const handleBackNavigation = useCallback((): void => {
@@ -683,6 +689,13 @@ export function useChatChannelController(
       const editingTarget = editingTargetRef.current;
       if (editingTarget) {
         if (!transformedHtml) return;
+        // While Zero is still reconnecting it takes the edit into memory only, where
+        // closing the app loses it, so the edit stays open as when Zero refuses it.
+        if (zero.connection.state.current.name !== 'connected') {
+          Alert.alert('Failed to update message', "You're offline.");
+          restore();
+          return;
+        }
         const editingMessageId = editingTarget.messageId;
         setEditingTargetState(null);
         const mutation = zero.mutate(

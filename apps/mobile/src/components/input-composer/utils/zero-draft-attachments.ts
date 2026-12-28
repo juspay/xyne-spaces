@@ -1,3 +1,5 @@
+import { isAttachmentUploaded } from '@xyne/shared/zero/mutators';
+
 import type { ComposerAttachment } from '../input-composer.types';
 
 export type ZeroDraftAttachment = {
@@ -10,6 +12,7 @@ export type ZeroDraftAttachment = {
   url?: string | null;
   thumbnailUrl?: string | null;
   isDeleted?: boolean | null;
+  uploadStatus?: string | null;
 };
 
 export const zeroDraftAttachmentsToComposerAttachments = (
@@ -26,5 +29,9 @@ export const zeroDraftAttachmentsToComposerAttachments = (
       ...(typeof row.height === 'number' && row.height > 0 ? { height: row.height } : {}),
       localUri: '',
       source: 'file',
-      status: 'uploaded',
+      // The row exists from the moment a file is picked. If its upload was cut off, the message
+      // would be sent without the file.
+      status: isAttachmentUploaded({ url: row.url ?? '', uploadStatus: row.uploadStatus ?? null })
+        ? 'uploaded'
+        : 'failed',
     }));

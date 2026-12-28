@@ -20,6 +20,7 @@ import { getBoolean, lotusStorage, setBoolean } from '@/src/services/localStorag
 import {
   FLAGS,
   FLAG_KEYS,
+  isHiddenFlag,
   parentFlag,
   remountsShell,
   type FlagKey,
@@ -34,6 +35,7 @@ function storageKey(key: FlagKey): string {
 
 /** What storage holds, ignoring the `requires` rule. The Beta screen's switch position. */
 export function storedFlag(key: FlagKey): boolean {
+  if (isHiddenFlag(key)) return FLAGS[key].default;
   return getBoolean(storageKey(key)) ?? FLAGS[key].default;
 }
 

@@ -143,11 +143,32 @@ async function preseedImageCache(attachmentId: string, localUri: string): Promis
   }
 }
 
+// Removed while an earlier visit to the chat may still be uploading them.
+const discardedAttachmentIds = new Set<string>();
+
 const isVideoMime = (mime: string): boolean => mime.startsWith('video/');
 const isImageMime = (mime: string): boolean => mime.startsWith('image/');
 
 export function useDraftAttachments() {
   const zero = useZero();
+
+  const cleanupLocalDraftAttachmentRows = useCallback(
+    async (ids: string[]): Promise<void> => {
+      if (ids.length === 0) return;
+      try {
+        await Promise.resolve(
+          zero.mutate(mutators.messageAttachment.deleteMany({ attachmentIds: ids })),
+        );
+      } catch (cleanupError) {
+        logger.error(Event.ZERO_MUTATION_ERROR, {
+          context: 'draft_attachment_cleanup_failed',
+          attachmentIds: ids,
+          error: cleanupError,
+        });
+      }
+    },
+    [zero],
+  );
 
   /**
    * Upload attachments to draft endpoint
@@ -207,20 +228,6 @@ export function useDraftAttachments() {
 
       // Generate attachment IDs (already generated in picker, use those)
       const attachmentIds = localAttachments.map(a => a.attachmentId);
-      const cleanupLocalDraftAttachmentRows = async (ids: string[]): Promise<void> => {
-        if (ids.length === 0) return;
-        try {
-          await Promise.resolve(
-            zero.mutate(mutators.messageAttachment.deleteMany({ attachmentIds: ids })),
-          );
-        } catch (cleanupError) {
-          logger.error(Event.ZERO_MUTATION_ERROR, {
-            context: 'draft_attachment_cleanup_failed',
-            attachmentIds: ids,
-            error: cleanupError,
-          });
-        }
-      };
       const notifyUploadProgress = (attachmentId: string, progress: number): void => {
         try {
           onProgress?.(attachmentId, progress);
@@ -456,7 +463,11 @@ export function useDraftAttachments() {
           return result;
         });
 
-        await cleanupLocalDraftAttachmentRows(getFailedDraftAttachmentIds(uploadResults));
+        await cleanupLocalDraftAttachmentRows([
+          ...getFailedDraftAttachmentIds(uploadResults),
+          // The upload wrote the row back after it was removed.
+          ...attachmentIds.filter(id => discardedAttachmentIds.has(id)),
+        ]);
 
         return uploadResults;
       } catch (error) {
@@ -467,7 +478,19 @@ export function useDraftAttachments() {
         return uploadResults;
       }
     },
-    [zero],
+    [cleanupLocalDraftAttachmentRows, zero],
+  );
+
+  /**
+   * Drop an attachment whose upload failed. There is no file on the server to delete first,
+   * so it never waits for the network; the row, if one is left, goes in the background.
+   */
+  const discardFailedAttachment = useCallback(
+    (attachmentId: string): void => {
+      discardedAttachmentIds.add(attachmentId);
+      void cleanupLocalDraftAttachmentRows([attachmentId]);
+    },
+    [cleanupLocalDraftAttachmentRows],
   );
 
   /**
@@ -528,6 +551,7 @@ export function useDraftAttachments() {
 
   return {
     addAttachments,
+    discardFailedAttachment,
     removeAttachment,
   };
 }

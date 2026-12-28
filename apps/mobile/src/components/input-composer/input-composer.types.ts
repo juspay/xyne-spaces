@@ -133,6 +133,8 @@ export type ChatInputActions = {
   setAttachments: (attachments: SetStateAction<ComposerAttachment[]>) => void;
   openLinkModal: (selection: ChatInputSelection | null) => void;
   closeLinkModal: () => void;
+  /** Puts the link over the selection the link modal opened with. */
+  applyLink: (text: string, href: string) => void;
   setLinkModalText: (text: string) => void;
   setLinkModalUrl: (url: string) => void;
   beginAttachmentMutation: () => void;

@@ -17,6 +17,8 @@ const ENTRANCE_TRANSFORM_EASING = Easing.bezier(0.2, 0.8, 0.2, 1);
 
 type ChatRowEntranceProps = {
   children: ReactNode;
+  /** Off for rows drawn a little above their own top (the new design's follow-ups), whose letters a clip cuts. */
+  clips?: boolean;
 };
 
 /**
@@ -25,6 +27,7 @@ type ChatRowEntranceProps = {
  */
 export const ChatRowEntrance = memo(function ChatRowEntrance({
   children,
+  clips = true,
 }: ChatRowEntranceProps): ReactElement {
   const isReducedMotion = useReducedMotion();
   const translateY = useSharedValue(isReducedMotion ? 0 : ENTRANCE_TRANSLATE_Y);
@@ -62,7 +65,7 @@ export const ChatRowEntrance = memo(function ChatRowEntrance({
   }));
 
   return (
-    <View style={{ overflow: 'hidden' }}>
+    <View style={{ overflow: clips ? 'hidden' : 'visible' }}>
       <Animated.View style={style}>{children}</Animated.View>
     </View>
   );

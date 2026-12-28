@@ -16,6 +16,7 @@ import { useZero } from '@/src/hooks/useZero';
 import { buildComposerContentForSend } from '@/src/utils/prepareComposerContentForSend';
 import { showMessageToast } from '@/src/utils/toast';
 import { haptics } from '@/src/utils/haptics';
+import { awaitMutation } from '@/src/zero/awaitMutation';
 import { mutators } from '@/src/zero/mutators';
 
 import type { DelayedMessageRow } from './drafts-sent-utils';
@@ -59,14 +60,15 @@ export function useScheduledMessageEdit(
       }
 
       try {
-        const result = await zero.mutate(
-          mutators.delayedMessages.edit({
-            id: row.id,
-            content: content.trim(),
-            updatedAt: row.updatedAt,
-          }),
-        ).client;
-        if (result.type === 'error') throw new Error(result.error.message);
+        await awaitMutation(
+          zero.mutate(
+            mutators.delayedMessages.edit({
+              id: row.id,
+              content: content.trim(),
+              updatedAt: row.updatedAt,
+            }),
+          ),
+        );
         feedback.saved();
       } catch (error: unknown) {
         restore();

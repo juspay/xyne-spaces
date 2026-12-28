@@ -40,6 +40,8 @@ export interface MtlsMultipartUploadOptions {
   thumbnails?: ThumbnailFile[];
   headers?: Record<string, string>;
   allowRepeatedFields?: boolean;
+  /** Passed to `mtlsFetch`; the native multipart path (no `allowRepeatedFields`) has no JS deadline. */
+  timeoutMs?: number;
 }
 
 export interface MtlsUploadResponse {
@@ -171,7 +173,15 @@ export async function mtlsMultipartUpload(
 async function sendMultipartUpload(
   options: MtlsMultipartUploadOptions,
 ): Promise<MtlsUploadResponse> {
-  const { url, fields = {}, files, thumbnails, headers = {}, allowRepeatedFields } = options;
+  const {
+    url,
+    fields = {},
+    files,
+    thumbnails,
+    headers = {},
+    allowRepeatedFields,
+    timeoutMs,
+  } = options;
 
   // Build FormData for upload
   const formData = buildFormData(fields, files, thumbnails);
@@ -192,6 +202,7 @@ async function sendMultipartUpload(
     body: formData,
     headers,
     ...(allowRepeatedFields !== undefined && { allowRepeatedFields }),
+    ...(timeoutMs !== undefined && { timeoutMs }),
   });
 
   // Decode base64 response body if needed. Non-base64 JSON responses may already come back

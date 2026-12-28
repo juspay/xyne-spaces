@@ -15,7 +15,7 @@ import {
 import { BackHandler, StyleSheet, View } from 'react-native';
 
 import type { EmptyIllustrationName } from '@/src/components/ui/empty-state';
-import { clearDraft } from '@/src/components/input-composer/utils/drafts';
+import { forgetSentDraft } from '@/src/components/input-composer/utils/flushComposerDraft';
 import { useAuthContextValues } from '@/src/contexts/AuthContext';
 import { reminderSetLabel } from '@/src/features/bookmarks/bookmark-utils';
 import { useSpacesTabBarHeight } from '@/src/features/bottom-navigation';
@@ -37,6 +37,7 @@ import type { GlyphProps } from '@/src/ui/icons';
 import { Pager } from '@/src/ui/pager';
 import { TOAST_DURATIONS, toast } from '@/src/ui/toast';
 import { runQueuedMutation } from '@/src/utils/queued-mutation';
+import { awaitMutation } from '@/src/zero/awaitMutation';
 import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
 
@@ -242,26 +243,31 @@ export function DraftsSentScreen(): ReactElement {
         if (!canSendDraft(draft.content, hasAttachments(draft))) {
           throw new Error('Add a message or an attachment first.');
         }
-        const created = await zero.mutate(
-          mutators.delayedMessages.create({
-            id: draft.id,
-            channelId: draft.channelId,
-            ...(draft.conversationId ? { conversationId: draft.conversationId } : {}),
-            content: draft.content,
-            scheduledFor,
-            timestamp: Date.now(),
-          }),
-        ).client;
-        if (created.type === 'error') throw new Error(created.error.message);
-        clearDraft(composerDraftLookupId(draft.channelId, draft.conversationId));
+        await awaitMutation(
+          zero.mutate(
+            mutators.delayedMessages.create({
+              id: draft.id,
+              channelId: draft.channelId,
+              ...(draft.conversationId ? { conversationId: draft.conversationId } : {}),
+              content: draft.content,
+              scheduledFor,
+              timestamp: Date.now(),
+            }),
+          ),
+        );
+        forgetSentDraft(
+          composerDraftLookupId(draft.channelId, draft.conversationId),
+          draft.content,
+        );
         showScheduledToast(scheduledFor);
         return;
       }
       const { row } = scheduleTarget;
-      const moved = await zero.mutate(
-        mutators.delayedMessages.reschedule({ id: row.id, scheduledFor, timestamp: Date.now() }),
-      ).client;
-      if (moved.type === 'error') throw new Error(moved.error.message);
+      await awaitMutation(
+        zero.mutate(
+          mutators.delayedMessages.reschedule({ id: row.id, scheduledFor, timestamp: Date.now() }),
+        ),
+      );
       // Undo puts it back only while its old time is still ahead once the toast has gone.
       if (row.scheduledFor - Date.now() <= TOAST_DURATIONS.prolonged) {
         showScheduledToast(scheduledFor);

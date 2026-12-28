@@ -79,6 +79,7 @@ function SpacesTabs({ screenOptions }: SpacesTabsProps): ReactElement {
     <TabBarMetricsContext.Provider value={metrics}>
       <Tabs
         tabBar={props => <AppTabBar {...props} onCustomize={openCustomize} />}
+        backBehavior='history'
         screenLayout={menuScreenLayout}
         screenOptions={screenOptions}
       >

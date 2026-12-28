@@ -19,6 +19,7 @@ import { haptics } from '@/src/utils/haptics';
 
 import {
   appliesTo,
+  channelLabel,
   dateLabel,
   filterCount,
   mentionCount,
@@ -304,7 +305,7 @@ function FiltersView({
         <FilterRow
           label='In'
           value={names(
-            filters.in.map(channel => ({ label: `#${channel.label}` })),
+            filters.in.map(channel => ({ label: channelLabel(channel) })),
             'Anywhere',
           )}
           onPress={() => onOpen('in')}

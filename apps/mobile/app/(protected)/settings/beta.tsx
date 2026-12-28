@@ -8,6 +8,7 @@ import { betaFlags } from '@/src/features/beta-flags';
 import {
   FLAGS,
   applyFlagChanges,
+  isHiddenFlag,
   parentFlag,
   setFlag,
   storedFlag,
@@ -15,10 +16,7 @@ import {
 } from '@/src/flags';
 import { haptics } from '@/src/utils/haptics';
 
-// Chat v3 is not ready to try. The flag itself stays in the registry; remove it
-// from here to offer it again.
-const HIDDEN_BETA_FLAGS: ReadonlySet<FlagKey> = new Set<FlagKey>(['chat.v3']);
-const flags = betaFlags().filter(flag => !HIDDEN_BETA_FLAGS.has(flag.key));
+const flags = betaFlags().filter(flag => !isHiddenFlag(flag.key));
 
 export default function BetaSettingsScreen(): ReactElement {
   const sectionBg = useCSSVariable('--color-settings-section-bg') as string;

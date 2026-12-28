@@ -11,14 +11,21 @@ import {
 } from '../utils/zero-draft-attachments';
 import { prepareDraftComposerContent } from '@/src/utils/prepareEditComposerContent';
 import {
-  clearDraft,
   findZeroDraftForComposer,
+  forgetDraft,
   getDraft,
+  hasDraftFiles,
   isDraftCleared,
+  isDraftEdited,
   isDraftEmpty,
+  isDraftSynced,
+  markDraftSynced,
   setDraft,
+  setDraftHasFiles,
   shouldClearLocalDraftForRemoteDelete,
+  unmarkDraftSync,
 } from '../utils/drafts';
+import { getZeroDraftFlushContent } from '../utils/flushComposerDraft';
 import type { ComposerSnapshot } from '../input-composer.types';
 import { useQuery } from '@/src/hooks/useQuery';
 import { queries } from '@/src/zero/queries';
@@ -32,6 +39,7 @@ type UseComposerDraftParams = {
   htmlRef: MutableRefObject<string>;
   textRef: MutableRefObject<string>;
   attachmentsRef: MutableRefObject<ComposerAttachment[]>;
+  attachmentCount: number;
   setAttachmentsState: (attachments: ComposerAttachment[]) => void;
   setAlsoSendToChannelState: (enabled: boolean) => void;
   syncInputValue: (value: string) => void;
@@ -55,6 +63,8 @@ type UseComposerDraftReturn = {
   restoreDraftComposer: () => void;
   restoreComposerSnapshot: (snapshot: ComposerSnapshot) => void;
   markComposerDraftDirty: () => void;
+  /** The draft has files that have not loaded, so sending now would leave them out. */
+  isAwaitingDraftFiles: () => boolean;
 };
 
 export function useComposerDraft({
@@ -66,6 +76,7 @@ export function useComposerDraft({
   htmlRef,
   textRef,
   attachmentsRef,
+  attachmentCount,
   setAttachmentsState,
   setAlsoSendToChannelState,
   syncInputValue,
@@ -76,8 +87,11 @@ export function useComposerDraft({
 }: UseComposerDraftParams): UseComposerDraftReturn {
   const initialNativeValueRef = useRef(initialNativeValue);
   const hydrationSeqRef = useRef(0);
-  const appliedRemoteRowIdRef = useRef<string | null>(null);
+  // The synced draft shown last: its row and text, since another device changes the same row.
+  const appliedRemoteRef = useRef<string | null>(null);
   const composerDirtyRef = useRef(false);
+  // The clear or send made here has reached the synced draft.
+  const clearAppliedRef = useRef(false);
   const [zeroDrafts, zeroDraftsDetails] = useQuery(queries.userDrafts());
 
   const markComposerDraftDirty = useCallback((): void => {
@@ -218,7 +232,8 @@ export function useComposerDraft({
 
   useEffect(() => {
     composerDirtyRef.current = false;
-    appliedRemoteRowIdRef.current = null;
+    appliedRemoteRef.current = null;
+    clearAppliedRef.current = false;
   }, [draftId]);
 
   // With `paintDraftOnMount` this runs again as an edit ends, which reset the
@@ -240,23 +255,59 @@ export function useComposerDraft({
       row && (row.content?.trim() || remoteAttachments.length > 0 || row.hasAttachment),
     );
 
+    if (localEmpty && isDraftCleared(draftId)) {
+      if (!hasRemoteDraft) {
+        clearAppliedRef.current = true;
+      } else if (clearAppliedRef.current) {
+        // Not the draft cleared here but a new one, started on another device since.
+        clearAppliedRef.current = false;
+        composerDirtyRef.current = false;
+        appliedRemoteRef.current = null;
+        forgetDraft(draftId);
+      }
+    }
+
     if (hasRemoteDraft && row) {
       if (
-        !composerDirtyRef.current &&
+        // Text typed before the draft loaded must not leave its files behind.
+        (!composerDirtyRef.current || hasDraftFiles(draftId)) &&
         attachmentsRef.current.length === 0 &&
         remoteAttachments.length > 0
       ) {
         setAttachmentsState(remoteAttachments);
         syncSendUi();
       }
-      if (composerDirtyRef.current || !localEmpty) return;
-      if (appliedRemoteRowIdRef.current === (row.id ?? row.content)) return;
+      // A file that was still uploading when it was restored may have finished since.
+      const finished = attachmentsRef.current.map(attachment =>
+        attachment.status === 'failed' && !attachment.localUri
+          ? (remoteAttachments.find(
+              remote =>
+                remote.attachmentId === attachment.attachmentId && remote.status === 'uploaded',
+            ) ?? attachment)
+          : attachment,
+      );
+      if (finished.some((attachment, index) => attachment !== attachmentsRef.current[index])) {
+        setAttachmentsState(finished);
+        syncSendUi();
+      }
+      if (composerDirtyRef.current) return;
+      if (!localEmpty && getZeroDraftFlushContent(draftId) === row.content) {
+        markDraftSynced(draftId);
+        return;
+      }
+      // Text the server had is only replaced by what it has now, changed on another device.
+      if (!localEmpty && !isDraftSynced(draftId)) return;
+      const remoteDraft = `${row.id}:${row.content}`;
+      if (appliedRemoteRef.current === remoteDraft) return;
       if (isDraftCleared(draftId) && remoteAttachments.length === 0) return;
-      if (!row.content?.trim()) return;
-      appliedRemoteRowIdRef.current = row.id ?? row.content;
+      if (isDraftEmpty({ text: '', html: row.content ?? '' })) return;
+      appliedRemoteRef.current = remoteDraft;
       hydrateAndApplyDraftContent(composerHtmlToPlainText(row.content), row.content, {
         persistDraft: true,
       });
+      // Also over an `edited` left by a clear or send of an earlier run, whose text is gone.
+      unmarkDraftSync(draftId);
+      markDraftSynced(draftId);
       if (remoteAttachments.length > 0) {
         setAttachmentsState(remoteAttachments);
       }
@@ -267,17 +318,17 @@ export function useComposerDraft({
       !shouldClearLocalDraftForRemoteDelete({
         remoteQueryComplete: zeroDraftsDetails.type === 'complete',
         hasRemoteDraft: false,
-        composerDirty: composerDirtyRef.current,
+        composerDirty: composerDirtyRef.current || isDraftEdited(draftId),
         localEmpty,
-        hasAppliedRemoteDraft: appliedRemoteRowIdRef.current !== null,
+        hasAppliedRemoteDraft: appliedRemoteRef.current !== null || isDraftSynced(draftId),
       })
     ) {
       return;
     }
 
     hydrationSeqRef.current += 1;
-    appliedRemoteRowIdRef.current = null;
-    clearDraft(draftId);
+    appliedRemoteRef.current = null;
+    forgetDraft(draftId);
     textRef.current = '';
     htmlRef.current = '';
     resetComposerAndInput('', '', { skipInputSync: true });
@@ -300,5 +351,27 @@ export function useComposerDraft({
     zeroDraftsDetails.type,
   ]);
 
-  return { restoreDraftComposer, restoreComposerSnapshot, markComposerDraftDirty };
+  const areDraftsLoaded = zeroDraftsDetails.type === 'complete';
+  const filesDraftIdRef = useRef(draftId);
+  // After the effect above, which reads this as the draft loads.
+  useEffect(() => {
+    // The first count for another draft is still the last one's.
+    const isOtherDraft = filesDraftIdRef.current !== draftId;
+    filesDraftIdRef.current = draftId;
+    if (isOtherDraft || editSuppressesDraftSync || suppressDraftSyncRef.current) return;
+    if (attachmentCount > 0) setDraftHasFiles(draftId, true);
+    else if (areDraftsLoaded) setDraftHasFiles(draftId, false);
+  }, [areDraftsLoaded, attachmentCount, draftId, editSuppressesDraftSync, suppressDraftSyncRef]);
+
+  const isAwaitingDraftFiles = useCallback(
+    (): boolean => !areDraftsLoaded && hasDraftFiles(draftId),
+    [areDraftsLoaded, draftId],
+  );
+
+  return {
+    restoreDraftComposer,
+    restoreComposerSnapshot,
+    markComposerDraftDirty,
+    isAwaitingDraftFiles,
+  };
 }
