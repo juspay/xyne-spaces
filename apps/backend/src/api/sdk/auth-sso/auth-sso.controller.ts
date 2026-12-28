@@ -26,7 +26,6 @@ import { UserStatus } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { sdkSsoService } from '@/services/sdkSsoService';
 import { jwtService } from '@/services/jwtService';
-import { sdkSsoInitLimiter, sdkSsoPollLimiter, sdkSsoRefreshLimiter } from '@/middleware/rateLimiters';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
@@ -82,7 +81,7 @@ export const consent = controller(api.sdk.authSso.consent, async (input) => {
  * Initiate the device authorization flow.
  * No authentication required - this is called by the SDK before user logs in.
  */
-export const sdkSsoInit = controller(api.sdk.authSso.init, { rateLimit: sdkSsoInitLimiter, invalidRequest }, async ({ body, ip, userAgent }) => {
+export const sdkSsoInit = controller(api.sdk.authSso.init, { rateLimit: 'sdkSsoInit', invalidRequest }, async ({ body, ip, userAgent }) => {
   try {
     // The consent URL is served by the backend, so it is built on backendUrl.
     // Where the request came from is shown on the consent page, so the person
@@ -115,7 +114,7 @@ export const sdkSsoInit = controller(api.sdk.authSso.init, { rateLimit: sdkSsoIn
  * Poll for the authorization result.
  * No authentication required - SDK polls with the device_code.
  */
-export const sdkSsoPoll = controller(api.sdk.authSso.poll, { rateLimit: sdkSsoPollLimiter, invalidRequest }, async ({ body, ip, userAgent }) => {
+export const sdkSsoPoll = controller(api.sdk.authSso.poll, { rateLimit: 'sdkSsoPoll', invalidRequest }, async ({ body, ip, userAgent }) => {
   let result: Awaited<ReturnType<typeof sdkSsoService.pollForAuthorization>>;
   try {
     result = await sdkSsoService.pollForAuthorization(body.deviceCode);
@@ -196,7 +195,7 @@ export const sdkSsoPoll = controller(api.sdk.authSso.poll, { rateLimit: sdkSsoPo
  * Trade a refresh token for a new session and a new refresh token.
  * No authentication required - the refresh token is the credential.
  */
-export const sdkSsoRefresh = controller(api.sdk.authSso.refresh, { rateLimit: sdkSsoRefreshLimiter, invalidRequest }, async ({ body }) => {
+export const sdkSsoRefresh = controller(api.sdk.authSso.refresh, { rateLimit: 'sdkSsoRefresh', invalidRequest }, async ({ body }) => {
   let result: Awaited<ReturnType<typeof sdkSsoService.refresh>>;
   try {
     result = await sdkSsoService.refresh(body.refreshToken);
@@ -240,7 +239,7 @@ export const sdkSsoRefresh = controller(api.sdk.authSso.refresh, { rateLimit: sd
  * End the session a refresh token renews. Idempotent: an unknown or already
  * revoked token also answers 204.
  */
-export const sdkSsoLogout = controller(api.sdk.authSso.logout, { rateLimit: sdkSsoRefreshLimiter, invalidRequest }, async ({ body }, reply) => {
+export const sdkSsoLogout = controller(api.sdk.authSso.logout, { rateLimit: 'sdkSsoRefresh', invalidRequest }, async ({ body }, reply) => {
   try {
     await sdkSsoService.revokeRefreshToken(body.refreshToken);
   } catch (error) {

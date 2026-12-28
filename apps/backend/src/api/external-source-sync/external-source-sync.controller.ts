@@ -18,7 +18,6 @@ import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { facebookPageIdsInPayload } from '@/integrations/adapters/social-media/facebook/flow';
 import { logger } from '@/utils/logger';
 import { logSourceName } from '@/utils/redact';
-import { webhookLimiter } from '@/middleware/rateLimiters';
 import { ContractError, controller, stream } from '@/framework/api';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { emailFetchQueue } from '@/queues/emailFetchQueue';
@@ -143,7 +142,7 @@ async function assertChannelParticipant(channelId: string, userId: string): Prom
 }
 
 /** The providers' webhooks: no login (their adapter authenticates them), rate limited. */
-const ingestOptions = { rateLimit: webhookLimiter };
+const ingestOptions = { rateLimit: 'webhook' as const };
 
 /**
  * GET /external-source-sync/:sourceName/ingest: a provider checking the address. `OK`, or the
