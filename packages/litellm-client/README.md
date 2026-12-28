@@ -17,3 +17,8 @@ const response = await fetchLiteLLM(url, requestInit, {
 Retryable responses are `429`, `500`, `502`, `503`, and `504`. Network-level
 failures are also retried. The helper honors `Retry-After`, then falls back to
 approximately 5s, 15s, and 45s backoff.
+
+Redirects are never followed: a `3xx` comes back as the final, non-OK response.
+The URL must be `https`; plain `http` is accepted only for `localhost`,
+`127.0.0.1` and `[::1]` (a local gateway). Anything else throws before a request
+is sent.

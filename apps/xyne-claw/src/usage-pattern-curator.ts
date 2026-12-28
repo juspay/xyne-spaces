@@ -23,9 +23,11 @@ const log = createLogger("usage-pattern-curator");
  * identifier-shaped text. This module never sees them and must never ask for them.
  */
 
-import { fetchLiteLLMWithRetry } from "@xyne/litellm-client";
+import { LITELLM } from "./config.js";
+import { fetchGatewayLLM } from "./gateway-llm.js";
 
-const LITELLM_URL = (process.env["LITELLM_URL"] ?? "https://llm.example.com").replace(/\/$/, "");
+// The gateway base, as config.ts reads it (the origin fetchGatewayLLM allows).
+const LITELLM_URL = LITELLM.url;
 // Background job: prefer the low-priority automation key so synthesis bursts
 // can't queue interactive agent turns on the main key's parallel-slot pool.
 const LITELLM_API_KEY = process.env["LITELLM_AUTOMATION_API_KEY"]?.trim() || (process.env["LITELLM_API_KEY"] ?? "");
@@ -260,7 +262,7 @@ export async function curateUsagePatterns(req: UsagePatternRequest): Promise<Usa
 
   try {
     const startedAt = Date.now();
-    const res = await fetchLiteLLMWithRetry(`${LITELLM_URL}/v1/chat/completions`, {
+    const res = await fetchGatewayLLM(`${LITELLM_URL}/v1/chat/completions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

@@ -35,6 +35,24 @@ export interface LiteLLMFetchOptions {
   onRetry?: (event: LiteLLMRetryEvent) => void;
 }
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * The gateway is reached over https; plain http only on loopback (a local gateway in
+ * development). The request carries the caller's key and the whole prompt.
+ */
+function assertGatewayUrl(url: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new TypeError(`LiteLLM URL is not a valid URL: ${url}`);
+  }
+  if (parsed.protocol === "https:") return;
+  if (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname)) return;
+  throw new TypeError(`LiteLLM URL must be https (http only on localhost): ${parsed.origin}`);
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -81,6 +99,7 @@ export async function fetchLiteLLMWithRetry(
   if (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0) {
     throw new RangeError("timeoutMs must be a positive finite number");
   }
+  assertGatewayUrl(url);
 
   let lastError: unknown;
   let lastResponse: UndiciResponse | undefined;
@@ -100,9 +119,11 @@ export async function fetchLiteLLMWithRetry(
     }
 
     try {
+      // A redirect is never followed: a 307/308 would send the key-bearing request and the
+      // whole prompt again to whatever host the reply names. The 3xx is returned as the final,
+      // non-OK response (no retry). After ...init, so no caller turns following back on.
       const response = await undiciFetch(url, {
         ...init,
-        // The gateway never redirects: another address would get the key and the prompt. A 3xx is the answer.
         redirect: "manual",
         signal: AbortSignal.timeout(options.timeoutMs),
         dispatcher: llmDispatcher,

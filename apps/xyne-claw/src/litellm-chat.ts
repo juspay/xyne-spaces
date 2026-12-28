@@ -1,7 +1,9 @@
 // One LiteLLM /v1/chat/completions POST plus the response shape the twin/memory callers read.
-import { fetchLiteLLMWithRetry, type LiteLLMFetchOptions } from "@xyne/litellm-client";
+import { LITELLM } from "./config.js";
+import { fetchGatewayLLM, type LiteLLMFetchOptions } from "./gateway-llm.js";
 
-const LITELLM_URL = (process.env["LITELLM_URL"] ?? "https://llm.example.com").replace(/\/$/, "");
+// The gateway base, as config.ts reads it (the origin fetchGatewayLLM allows).
+const LITELLM_URL = LITELLM.url;
 
 export interface ChatCompletionResponse {
   choices?: Array<{
@@ -17,7 +19,7 @@ export interface ChatCompletionResponse {
 }
 
 export function postChatCompletion(apiKey: string, body: Record<string, unknown>, opts: LiteLLMFetchOptions): Promise<Response> {
-  return fetchLiteLLMWithRetry(
+  return fetchGatewayLLM(
     `${LITELLM_URL}/v1/chat/completions`,
     {
       method: "POST",

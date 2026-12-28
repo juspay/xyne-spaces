@@ -12,7 +12,7 @@
  * prompt, nothing else.
  */
 
-import { fetchLiteLLMWithRetry } from "@xyne/litellm-client";
+import { fetchGatewayLLM } from "./gateway-llm.js";
 import { withLlmSlot, pauseLlmGate, retryAfterMs } from "./llm-gate.js";
 import { LITELLM } from "./config.js";
 
@@ -171,7 +171,7 @@ export async function completeEntityPrompt(
   // stop — independent throttles together blow the cap and burn retries on 429s.
   const res = await withEntitySlot(() =>
     withLlmSlot(() =>
-      fetchLiteLLMWithRetry(
+      fetchGatewayLLM(
         `${LITELLM.url.replace(/\/+$/, "")}/chat/completions`,
         {
           method: "POST",

@@ -1,4 +1,4 @@
-import { fetchLiteLLMWithRetry } from "@xyne/litellm-client";
+import { fetchGatewayLLM } from "./gateway-llm.js";
 import { recordChatCompletion } from "./llm-usage.js";
 import { LITELLM, litellmEndpoint } from "./config.js";
 
@@ -74,7 +74,7 @@ export async function generateRoutingCard(input: RoutingCardInput): Promise<stri
 
 async function complete(messages: Array<{ role: string; content: string }>): Promise<string> {
   const startedAt = Date.now();
-  const res = await fetchLiteLLMWithRetry(
+  const res = await fetchGatewayLLM(
     litellmEndpoint("/v1/chat/completions"),
     {
       method: "POST",
