@@ -147,7 +147,6 @@
     "morgan": "1.12.1",
     "multer": "2.5.0",
     "node-fetch": "2.7.0",
-    "node-html-markdown": "2.0.0",
     "node-html-parser": "6.1.13",
     "node-rsa": "1.1.1",
     "nodemailer": "10.3.1",

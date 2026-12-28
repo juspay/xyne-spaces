@@ -5,6 +5,7 @@
  * unreadable fields as plain strings and must be pure: same inputs, same output.
  */
 import { buildTelephonyCallBody, deskEmailTagContext, replyQuoteHtml, stripReplyPrefix, telephonyCallSummary } from './utils/deskEmail.js';
+import { htmlToSlackMrkdwn } from './utils/slack/htmlToMrkdwn.js';
 import { addReplyToData, buildInitialMessageMd, parseInitialMessageMd, parseRepliesMd, serializeParentMessageMd, serializeRepliesMd, serializeSubTicketsMd, serializeTicketMd, type ConversationAnchorType, type TicketCardSummary } from './utils/activityMetadataParser.js';
 import { gmailMessageText, parseGmailMessage } from './utils/gmailMessage.js';
 import { renderCallInvitationHtml } from './utils/callInvitation.js';
@@ -253,6 +254,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   appActionActioned: inputs => markAppActionActioned(text(inputs.content), inputs.actionId, inputs.actionedAt),
   notificationPreview: inputs => buildNotificationPreview({ ...inputs, content: text(inputs.content) }),
   keywordMatches: inputs => JSON.stringify(buildKeywordMatches({ ...inputs, content: text(inputs.content) })),
+  slackMrkdwn: ({ html }) => htmlToSlackMrkdwn(text(html)),
   replyQuote: ({ body, unreadableBody, quoted, from, dateLabel }) =>
     replyQuoteHtml({ body: (unreadableBody as unknown as string | undefined) ?? body ?? '', quoted: (quoted as unknown as string | null) ?? '', from, dateLabel }),
   telephonyCallBody: ({ previous, payload, keep }) =>

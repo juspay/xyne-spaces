@@ -84,12 +84,12 @@ export const GATEWAY_ANSWERS = {
       sourceToDerived: { externalId: { externalId: derive.externalId } },
     }),
   },
-  /** A Slack Web API answer (`{ ok, error }`): `ok` is a boolean, read as it is; the error code is a fact. */
+  /** A Slack Web API answer (`{ ok, error, ts }`): `ok` is a boolean, read as it is; the error code and a posted message's `ts` are facts. */
   slackApiResult: {
     path: '/internal/gateway-answers/slack-api-result',
     contract: defineRequestContract({
-      schema: z.object({ error: unreadableString().optional() }),
-      sourceToDerived: { error: { externalId: derive.externalId } },
+      schema: z.object({ error: unreadableString().optional(), ts: unreadableString().optional() }),
+      sourceToDerived: { error: { externalId: derive.externalId }, ts: { externalId: derive.externalId } },
     }),
   },
   /** Gmail `messages.send` (`{ id, threadId }`). */
