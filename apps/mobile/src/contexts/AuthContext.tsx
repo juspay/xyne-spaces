@@ -70,6 +70,7 @@ import {
 } from '../hooks/useMtlsAttachmentFile';
 import { stopProxyAndClearAuth } from '../hooks/useMtlsProxy';
 import { clearMediaPreviewCache } from '../features/chat/v2/media/mediaPreviewCache';
+import { clearRecordingMediaCache } from '../services/recordingMediaCache';
 import { clearStartupMetricsQueue } from '../services/metrics/metricsQueue';
 import { queryClient } from '../services/queryClient';
 import { clearPersistentDownloads } from '../modules/downloads/NativeAttachmentDownload';
@@ -481,6 +482,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
               clearMtlsAttachmentCache(),
               clearMtlsEmojiCache(),
               clearMediaPreviewCache(),
+              clearRecordingMediaCache(),
               ...(Platform.OS === 'android' ? [clearPersistentDownloads()] : []),
             ]);
             clearStartupMetricsQueue();

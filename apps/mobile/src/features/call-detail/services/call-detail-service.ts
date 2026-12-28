@@ -14,6 +14,7 @@ import { mtlsDownloadToFile, mtlsFetch } from '@/src/utils/mtlsHttpClient';
 import { isApprovedTransportDestination } from '@/src/utils/mtlsTransportPolicy';
 
 import type { CallRecordingSession, CallRecordingType } from '../utils/call-detail-format';
+import { CALL_RECORDINGS_CACHE_DIR } from '@/src/services/recordingMediaCache';
 
 export type CallShareTarget = { type: 'user' | 'channel' | 'user_group'; id: string };
 
@@ -145,7 +146,7 @@ export const callDetailService = {
     recordingType: CallRecordingType,
   ): Promise<string> {
     const extension = recordingType === 'AUDIO_ONLY' ? 'm4a' : 'mp4';
-    const cacheDir = `${FileSystem.cacheDirectory}call-recordings`;
+    const cacheDir = `${FileSystem.cacheDirectory}${CALL_RECORDINGS_CACHE_DIR}`;
     const localPath = `${cacheDir}/${enc(callId)}-${enc(recordingId)}.${extension}`;
 
     const existing = await FileSystem.getInfoAsync(localPath);
