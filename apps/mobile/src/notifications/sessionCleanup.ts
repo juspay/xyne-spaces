@@ -9,6 +9,7 @@ import {
   getCallLaunchLifecycleGeneration,
 } from '@/src/services/callLaunchLifecycle';
 
+import { clearNotificationAvatarCache } from './display/resolveNotificationAvatar';
 import { clearNotificationNavigationState } from './tapNavigation';
 import { notificationService } from './NotificationService';
 import { getUserNotificationStorageKeys } from './notificationStorageKeys';
@@ -41,6 +42,7 @@ export async function clearNotificationSessionArtifacts(): Promise<void> {
   notificationService.stop();
   clearNotificationNavigationState();
   resetSosAlerts();
+  clearNotificationAvatarCache();
   const callLaunchGeneration = getCallLaunchLifecycleGeneration();
 
   const userScopedKeys = getUserNotificationStorageKeys(getAllKeys());
