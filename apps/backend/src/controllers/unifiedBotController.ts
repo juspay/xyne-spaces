@@ -175,7 +175,8 @@ export const executeBot = controller(api.bots.execute, async (input) => {
     const { botId } = input.params;
     const channelId = input.body?.channelId;
     const conversationId = input.body?.conversationId;
-    const parameters = input.body?.parameters as Record<string, any> | undefined;
+    const facts = input.derived?.fields['parameters.message'];
+    const message = facts?.textIsEmpty ? undefined : input.body?.parameters?.message;
     const user = input.user;
 
     if (!user?.id) {
@@ -196,21 +197,21 @@ export const executeBot = controller(api.bots.execute, async (input) => {
     const triggerMessage = await messageRepository.create({
       conversationId: conversationId as string,
       senderId: user.id,
-      content: parameters?.message || `@${botId}`,
+      content: message || `@${botId}`,
       msgType: MessageType.USER,
+      contentLength: message ? facts?.textLength : undefined,
     });
 
     // Execute via orchestrator
     const result = await executionOrchestrator.execute({
       botId,
-      message: parameters?.message || '',
+      message: message || '',
       channelId: channelId as string,
       conversationId: conversationId as string,
       userMessageId: triggerMessage.messageId,
       userId: user.id,
       userEmail: user.email,
       userName: user.name,
-      parameters,
     });
 
     return {

@@ -69,9 +69,11 @@ export const bots = route('/bots', {
       .object({
         channelId: z.unknown().optional(),
         conversationId: z.unknown().optional(),
-        parameters: z.unknown().optional(),
+        // Only the message, sealed: the backend never reads it. Other keys are dropped.
+        parameters: z.object({ message: unreadableString().optional() }).optional(),
       })
       .optional(),
+    sourceToDerived: { 'parameters.message': { textIsEmpty: derive.textIsEmpty, textLength: derive.textLength } },
     response: z.object({
       success: z.literal(true),
       data: z.object({
