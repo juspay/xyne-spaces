@@ -12,6 +12,7 @@
  * (Filename kept as `zohoUploadController` for route-import stability.)
  */
 
+import { clientFileCaller } from '@/middleware/clientFileEncryption';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import axios from 'axios';
 import FormData from 'form-data';
@@ -232,6 +233,11 @@ export class ZohoUploadController {
   // ─── Zoho strategy (unchanged behavior) ────────────────────────────────────
 
   private async uploadToZoho(ctx: UploadContext): Promise<UploadOutcome> {
+    // Zoho takes the file itself at upload, and has no egress gateway target: an encrypted
+    // upload (the dashboard's, whose files the backend cannot read) is refused.
+    if (clientFileCaller()) {
+      throw new ContractError(400, { error: 'Attachments cannot be sent through a Zoho desk while file encryption is on' });
+    }
     const credentials = JSON.parse(decrypt(ctx.externalSource.credentials));
 
     let accessToken: string;

@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { unreadableFile } from '../../../core/unreadable-file.js';
 import { z } from 'zod';
 import { unreadableString } from '../../../core/unreadable-string.js';
 import { claw } from './claw/index.js';
@@ -30,6 +31,8 @@ export const attachments = route('/attachments', {
       sdlcParentType: z.unknown().optional(),
       sdlcParentId: z.unknown().optional(),
       sdlcTrackId: z.unknown().optional(),
+      files: unreadableFile(),
+      thumbnails: unreadableFile(),
     }),
     response: z.object({
       success: z.literal(true),

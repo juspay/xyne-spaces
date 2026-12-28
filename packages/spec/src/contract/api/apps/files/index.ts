@@ -1,4 +1,5 @@
 import { route } from '../../../../core/api-route.js';
+import { unreadableFile } from '../../../../core/unreadable-file.js';
 import { z } from 'zod';
 import { unreadableString } from '../../../../core/unreadable-string.js';
 
@@ -28,6 +29,8 @@ export const files = route('/files', {
         markdownText: z.string().optional(),
         metadata: z.string().optional(),
         conversationId: z.string().trim().optional(),
+        files: unreadableFile(),
+        thumbnails: unreadableFile(),
       })
       .refine((data) => !!data.channelId || !!data.channelName || !!data.conversationId, {
         message: 'Either channelId, channelName, or conversationId is required',

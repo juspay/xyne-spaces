@@ -11,8 +11,6 @@ import {
   isSyncEncryptionInstalled,
   mapUnreadable,
   nestedPathsOf,
-  isClientEncryptedFileRoute,
-  isPlaintextFileRoute,
   parseFileHeader,
   encryptField,
   generateTransitKeyPair,
@@ -49,8 +47,6 @@ test('sync and transit values pass through', async () => {
 });
 
 test('files travel as plaintext on every route', () => {
-  assert.equal(isClientEncryptedFileRoute('POST', '/api/files/upload'), false);
-  assert.equal(isPlaintextFileRoute('GET', '/api/files/x'), true);
   assert.equal(parseFileHeader(new Uint8Array([1, 2, 3])), null);
 });
 

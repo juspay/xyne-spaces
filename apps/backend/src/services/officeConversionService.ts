@@ -10,7 +10,7 @@ import { logger } from "@/utils/logger"
 import { storageService } from "@/services/storage"
 import { isPreconditionFailed } from "@xyne/storage"
 import { config } from '@/config/env';
-import { assertZipWithinLimits } from "@/services/fileProcessor/zipLimits"
+import { assertZipWithinLimits } from "@xyne/file-extract"
 
 /**
  * Converts an office document (pptx, docx, xlsx, ...) to PDF via LibreOffice's

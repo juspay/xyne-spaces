@@ -15,7 +15,7 @@ import { ExternalSourceRepository } from '@/database/repositories/externalSource
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { config as appConfig } from '@/config/env';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
-import { buildGmailRaw, plainMailText, type MailText } from '@/services/email/unreadableMail';
+import { buildGmailRaw, hasStoredMailFile, plainMailText, type MailText } from '@/services/email/unreadableMail';
 import { answerFact } from '@/services/callAi/gatewayLlm';
 import { answerItems, freshAccessToken, gmailCall, GmailApiError, type DeskGmailMailbox } from '@/services/gmail/deskGmailApi';
 import type { DbExternalSource } from '@/database/db';
@@ -898,7 +898,7 @@ export class GoogleService {
           source.workspaceId,
         );
 
-        const sent = await service.sendMessage(raw, params.threadId);
+        const sent = await service.sendMessage(raw, params.threadId, hasStoredMailFile(params.attachments));
         const messageId = sent.id;
         const threadId = sent.threadId || params.threadId;
 
@@ -928,7 +928,7 @@ export class GoogleService {
           source.workspaceId,
         );
 
-        const sent = await service.sendMessage(raw);
+        const sent = await service.sendMessage(raw, undefined, hasStoredMailFile(params.attachments));
         const messageId = sent.id;
         const threadId = sent.threadId || messageId;
 
@@ -938,14 +938,15 @@ export class GoogleService {
     };
   }
 
-  /** Sends a built `raw` (sealed or plain) through the gateway with the mailbox's sealed token: its ids as facts. */
-  async sendMessage(raw: string | UnreadableString, threadId?: string): Promise<{ id: string; threadId: string }> {
+  /** Sends a built `raw` (sealed or plain) through the gateway with the mailbox's sealed token: its ids as facts. `fileRequest`: it carries a stored file (larger body limit). */
+  async sendMessage(raw: string | UnreadableString, threadId?: string, fileRequest?: boolean): Promise<{ id: string; threadId: string }> {
     const { facts } = await gmailCall(this.mailbox, {
       method: 'POST',
       path: '/messages/send',
       body: { raw, ...(threadId && { threadId }) },
       answer: 'gmailSendResult',
       operation: 'messages.send',
+      ...(fileRequest && { fileRequest }),
     });
     return { id: answerFact(facts, 'id', 'externalId') ?? '', threadId: answerFact(facts, 'threadId', 'externalId') ?? threadId ?? '' };
   }

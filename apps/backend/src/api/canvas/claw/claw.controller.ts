@@ -8,12 +8,12 @@ import {
   notifyCanvasMention,
   removeCanvasLabelsFor,
   suggestCanvasLabels,
-  uploadCanvasFile,
+  // uploadCanvasFile, (POST /canvas/claw/upload is commented out)
 } from '@/api/canvas/canvas.controller';
 import { clawReader } from '@/api/clawReader';
 import { ContractError, controller } from '@/framework/api';
 import { AppError } from '@/middleware/errorHandler';
-import { uploadSingle } from '@/middleware/upload';
+// import { uploadSingle } from '@/middleware/upload'; (POST /canvas/claw/upload is commented out)
 import { readClawCanvas, writeClawCanvas } from '@/services/clawCanvasContent';
 
 // ─── Canvases for Claw (/canvas/claw/...) ───────────────────────────────────────
@@ -124,16 +124,19 @@ export const clawCreateCanvas = controller(
   },
 );
 
-/** POST /canvas/claw/upload: one multipart file `file` (the dashboard's upload step), for a canvas the caller may edit. */
-export const clawCanvasUpload = controller(
-  api.canvas.claw.upload,
-  {
-    upload: uploadSingle(),
-    // Only a body that is not an object (a JSON array) fails: it has no canvasId, as answered before.
-    invalidRequest: () => new ContractError(400, { error: 'Canvas ID is required' }),
-  },
-  async ({ body, user, files }) => uploadCanvasFile(user, body, files?.[0]),
-);
+// /**
+ // * POST /canvas/claw/upload: one multipart file `file` (the dashboard's upload step), for a canvas the caller may edit.
+ // * Commented out: no client calls it, so it is no plaintext upload path.
+ // */
+// export const clawCanvasUpload = controller(
+  // api.canvas.claw.upload,
+  // {
+    // upload: uploadSingle(),
+    // // Only a body that is not an object (a JSON array) fails: it has no canvasId, as answered before.
+    // invalidRequest: () => new ContractError(400, { error: 'Canvas ID is required' }),
+  // },
+  // async ({ body, user, files }) => uploadCanvasFile(user, body, files?.[0]),
+// );
 
 /** GET /canvas/claw/labels/suggestions?query=&offset=&limit= */
 export const clawCanvasLabelSuggestions = controller(api.canvas.claw.labelSuggestions, async ({ query, user }) =>

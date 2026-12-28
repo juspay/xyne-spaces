@@ -17,7 +17,7 @@ import { derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { fileSchema, type InsertDocument } from '@/vespa/src/types';
-import { PdfFallbackProcessor } from '@/services/fileProcessor/PdfFallbackProcessor';
+import { PdfFallbackProcessor } from '@xyne/transform/file-processor';
 import { getDoclingFile, completeDoclingFileViaSyncFallback } from '../docling/scheduler/store';
 import { readSourceBuffer } from '../docling/scheduler/storage';
 

@@ -1,7 +1,8 @@
-import { BaseStrategy } from "./BaseStrategy"
-import type { ProcessingResult, StrategyConfig } from "../types"
-import { config } from '../../../config/env.js'
-import { logger } from '../../../utils/logger.js'
+import { Buffer } from 'node:buffer'
+import { BaseStrategy } from "./BaseStrategy.js"
+import type { ProcessingResult, StrategyConfig } from "../types.js"
+import { config } from "../runtime.js";
+import { logger } from "../runtime.js";
 
 /**
  * Prompt used to turn an image into searchable text. The description is what

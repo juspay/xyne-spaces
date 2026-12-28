@@ -63,7 +63,7 @@ import { collections } from './collections/index.js';
 import { calls } from './calls/index.js';
 import { meet } from './meet/index.js';
 import { attachments } from './attachments/index.js';
-import { voiceInput } from './voice-input/index.js';
+// import { voiceInput } from './voice-input/index.js';
 import { tts } from './tts/index.js';
 import { ticketReports } from './ticket-reports/index.js';
 import { notionMigration } from './notion-migration/index.js';
@@ -92,7 +92,7 @@ import { joinRequests } from './join-requests/index.js';
 import { community } from './community/index.js';
 import { ysweet } from './ysweet/index.js';
 import { formFieldValues } from './form-field-values/index.js';
-import { officeConversion } from './office-conversion/index.js';
+// import { officeConversion } from './office-conversion/index.js'; // Disabled: office conversion (LibreOffice) is in no image; encrypted preview returns with its own sandboxed converter.
 import { flow } from './flow/index.js';
 
 /**
@@ -161,7 +161,7 @@ export const api = route('', {
   collections,
   calls,
   attachments,
-  voiceInput,
+  // voiceInput,
   tts,
   ticketReports,
   notionMigration,
@@ -191,7 +191,7 @@ export const api = route('', {
   community,
   ysweet,
   formFieldValues,
-  officeConversion,
+  // officeConversion,
   flow,
   clawAgents,
   workflowsV2,
@@ -566,7 +566,7 @@ export const auth = defineAuth(api, {
     saveWhiteboard: 'session',
   },
   attachments: { claw: 'app', upload: 'session', stream: 'session', download: 'session', thumbnail: 'session' },
-  voiceInput: 'session',
+  // voiceInput: 'session',
   tts: 'session',
   ticketReports: 'session',
   notionMigration: {
@@ -651,7 +651,7 @@ export const auth = defineAuth(api, {
     validate: 'ysweet-token',
   },
   formFieldValues: 'session',
-  officeConversion: 'session',
+  // officeConversion: 'session',
   flow: 'session',
   // claw-auth's signed service assertion (claw/serviceAuth.ts); the user routes take the session.
   // The Claw user binding is claw-auth calling on the user's own session: a session login, and the
