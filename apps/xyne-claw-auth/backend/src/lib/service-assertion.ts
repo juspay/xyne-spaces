@@ -14,6 +14,7 @@
  *          body as sent; a route whose body names whom the call is for takes only a signed one, signedBody) }.
  */
 
+import { requestPath } from "./request-path.js";
 import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, verify, type KeyObject } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { CONFIG } from "../config.js";
@@ -225,10 +226,6 @@ export function verifyServiceAssertion(
 /** Accept each assertion once (shared across replicas). "unavailable" when Redis can't say. */
 export function claimAssertionJti(jti: string, waitMs?: number): Promise<Claim> {
   return claimOnce(`service-assertion:${jti}`, JTI_TTL_SECONDS, waitMs);
-}
-
-function requestPath(req: Request): string {
-  return (req.originalUrl || req.url || "").split("?")[0] ?? "";
 }
 
 /** The request's query string as received, without its `?`. */

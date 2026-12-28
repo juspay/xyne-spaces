@@ -139,7 +139,7 @@ export async function synthesizeMemoryFile(req: SynthesizeFileRequest): Promise<
     if (!res.ok) {
       const body = await res.text().catch(() => "");
       log.warn(`[twin-soul-synth] LiteLLM ${res.status} file=${req.fileName}: ${body.slice(0, 200)}`);
-      return { content: null, error: `llm-http-${res.status}`, trace: traced({ rawOutput: body.slice(0, 20_000) }) };
+      return { content: null, error: `llm-http-${res.status}`, trace: traced() };
     }
     const data = (await res.json()) as ChatCompletionResponse;
     recordChatCompletion("curator", SYNTH_MODEL, data, { startedAt: callStartedAt });

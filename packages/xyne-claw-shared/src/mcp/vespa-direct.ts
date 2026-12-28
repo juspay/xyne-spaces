@@ -671,7 +671,7 @@ function splitYqlClauses(yql: string): { whereStart: number | null; tailStart: n
 }
 
 /**
- * Inject the correct per-schema ACL guard into agent-written YQL if missing.
+ * Inject the correct per-schema ACL guard into the YQL, whatever it already names.
  * Matches the ACL logic of backend YqlBuilder exactly.
  *
  * The guard must land INSIDE the where clause — before any `order by` /
@@ -680,10 +680,6 @@ function splitYqlClauses(yql: string): { whereStart: number | null; tailStart: n
  * (`where a or b and ACL` would parse as `a or (b and ACL)`).
  */
 function injectAclGuard(yql: string, userId: string): string {
-  // If any ACL field is already present, trust the agent.
-  // Use \b to avoid false match on "channelPermissions contains" for the bare "permissions" check.
-  if (/\bpermissions\s+contains|ownerId\s+contains|channelPermissions\s+contains/i.test(yql)) return yql;
-
   // Extract the source from `from sources <source>`. The source may be
   // cluster-qualified (e.g. `my_content.chat_message`), so capture the full
   // dotted token and use the last segment as the schema name.
@@ -732,8 +728,8 @@ export interface DirectSearchResponse {
 
 /**
  * Execute a raw agent-written YQL query directly against Vespa.
- * ACL guard (`permissions contains "<userId>"`) is injected automatically
- * if the agent omitted it.
+ * ACL guard (`permissions contains "<userId>"`) and the workspace guard are
+ * always injected.
  */
 export async function queryDirect(
   yql: string,
@@ -742,20 +738,20 @@ export async function queryDirect(
   hits: number,
   offset: number,
   vespaQueryEndpoint: string,
-  rankProfile?: string,
-  rankInputs?: Record<string, unknown>,
-  workspaceId?: string,
+  rankProfile: string | undefined,
+  rankInputs: Record<string, unknown> | undefined,
+  workspaceId: string,
   includeRawFields = false,
   /** presentation.summary for the hits; omitted → the schema's `default` summary. */
   summary?: string,
 ): Promise<DirectSearchResponse> {
   if (!userId) throw new Error("queryDirect: userId is required for ACL enforcement — XYNE_USER_ID is not set.");
-  if (workspaceId !== undefined && !workspaceId.trim()) throw new Error("queryDirect: workspaceId is required for workspace enforcement.");
+  if (!workspaceId?.trim()) throw new Error("queryDirect: workspaceId is required for workspace enforcement.");
   // Rewrite any dd/mm/yy date literals the agent wrote inline to epoch ms before
   // ACL injection / execution — the timestamp fields Vespa compares against are ms.
   const datedYql = convertDateLiteralsToMs(yql.trim());
   const aclYql = injectAclGuard(datedYql, userId);
-  const safeYql = workspaceId ? injectWorkspaceGuard(aclYql, workspaceId.trim()) : aclYql;
+  const safeYql = injectWorkspaceGuard(aclYql, workspaceId.trim());
 
   // Rank profile selection:
   //  1. An explicit profile wins — the caller (agent) reads the schema's

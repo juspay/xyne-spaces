@@ -9,8 +9,6 @@ import {
   listAgentUsageStats,
   listAdminScheduledJobs, deleteScheduledJob,
   listMcpPublishRequests, rejectServerPublish,
-  listWorkflowGlobalRequests, approveWorkflowGlobalRequest, rejectWorkflowGlobalRequest,
-  type WorkflowGlobalRequest,
   listAdminMcpServers, getAdminMcpGlobalCreds, setAdminMcpGlobalCreds,
   deleteAdminMcpGlobalCreds,
   getCredentialFields,
@@ -36,7 +34,7 @@ function OrgBadge({ orgName, orgId }: { orgName?: string | null; orgId?: string 
 
 export function AdminPage({ userId }: Props) {
   const navigate = useNavigate();
-  const [tab, setTab] = useState<"requests" | "connectors" | "workflowreqs" | "agents" | "admins" | "audit" | "usage" | "scheduled" | "globalmcp">("requests");
+  const [tab, setTab] = useState<"requests" | "connectors" | "agents" | "admins" | "audit" | "usage" | "scheduled" | "globalmcp">("requests");
   // Connector reviews, org connector credentials and the admins list are org-admin only.
   const [orgAdmin, setOrgAdmin] = useState(false);
   useEffect(() => {
@@ -50,10 +48,6 @@ export function AdminPage({ userId }: Props) {
   const [mcpRequestsLoading, setMcpRequestsLoading] = useState(false);
   const [mcpRejectingId, setMcpRejectingId] = useState<string | null>(null);
   const [mcpRejectNote, setMcpRejectNote] = useState("");
-  const [workflowRequests, setWorkflowRequests] = useState<WorkflowGlobalRequest[]>([]);
-  const [workflowRequestsLoading, setWorkflowRequestsLoading] = useState(false);
-  const [workflowRejectingId, setWorkflowRejectingId] = useState<string | null>(null);
-  const [workflowRejectNote, setWorkflowRejectNote] = useState("");
   const [usageStats, setUsageStats] = useState<AgentUsageStat[]>([]);
   const [usageRange, setUsageRange] = useState<7 | 30 | "all">(30);
   const [usageLoading, setUsageLoading] = useState(false);
@@ -157,47 +151,6 @@ export function AdminPage({ userId }: Props) {
       loadMcpRequests();
     } catch (err) {
       console.error("[admin] reject mcp publish error:", err);
-      alert(err instanceof Error ? err.message : "Failed to reject");
-    }
-  };
-
-  // Edit-request queue — distinct from the publish queue above. Loaded on
-  // tab switch so we don't poll until the admin actually opens this view.
-  // "Push to Global" workflow promotion queue.
-  const loadWorkflowRequests = useCallback(async () => {
-    setWorkflowRequestsLoading(true);
-    try {
-      const rows = await listWorkflowGlobalRequests(userId, adminOrgScope);
-      setWorkflowRequests(rows);
-    } catch (err) {
-      console.error("[admin] workflow global-requests load error:", err);
-    } finally {
-      setWorkflowRequestsLoading(false);
-    }
-  }, [userId, adminOrgScope]);
-
-  useEffect(() => {
-    if (tab === "workflowreqs") loadWorkflowRequests();
-  }, [tab, loadWorkflowRequests]);
-
-  const handleApproveWorkflow = async (id: string) => {
-    try {
-      await approveWorkflowGlobalRequest(id, userId);
-      loadWorkflowRequests();
-    } catch (err) {
-      console.error("[admin] approve workflow global error:", err);
-      alert(err instanceof Error ? err.message : "Failed to approve");
-    }
-  };
-
-  const handleRejectWorkflow = async (id: string) => {
-    try {
-      await rejectWorkflowGlobalRequest(id, userId, workflowRejectNote.trim() || undefined);
-      setWorkflowRejectingId(null);
-      setWorkflowRejectNote("");
-      loadWorkflowRequests();
-    } catch (err) {
-      console.error("[admin] reject workflow global error:", err);
       alert(err instanceof Error ? err.message : "Failed to reject");
     }
   };
@@ -513,14 +466,13 @@ export function AdminPage({ userId }: Props) {
 
       {/* Tabs */}
       <div className="mb-6 flex gap-1 border-b border-zinc-800">
-        {(["requests", "connectors", "workflowreqs", "agents", "admins", "audit", "usage", "scheduled", "globalmcp"] as const)
+        {(["requests", "connectors", "agents", "admins", "audit", "usage", "scheduled", "globalmcp"] as const)
           .filter((t) => orgAdmin || (t !== "connectors" && t !== "admins" && t !== "globalmcp"))
           .map((t) => (
           <button key={t} onClick={() => setTab(t)}
             className={`px-4 py-2 text-sm font-medium transition ${tab === t ? "border-b-2 border-zinc-100 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"}`}>
             {t === "requests" ? `Requests${requests.length > 0 ? ` (${requests.length})` : ""}`
               : t === "connectors" ? `MCP Publish${mcpRequests.length > 0 ? ` (${mcpRequests.length})` : ""}`
-              : t === "workflowreqs" ? `Workflow Requests${workflowRequests.length > 0 ? ` (${workflowRequests.length})` : ""}`
               : t === "agents" ? `All Agents (${agents.length})`
               : t === "admins" ? `Admins (${admins.length})`
               : t === "audit" ? `Audit Log${auditTotal > 0 ? ` (${auditTotal})` : ""}`
@@ -755,93 +707,6 @@ export function AdminPage({ userId }: Props) {
 }, null, 2)}
                     </pre>
                   </details>
-                </div>
-              );
-            })
-          )}
-        </div>
-      )}
-
-      {/* ── Workflow Requests Tab (Push to Global) ── */}
-      {tab === "workflowreqs" && (
-        <div className="space-y-3">
-          {workflowRequestsLoading ? (
-            <p className="text-sm text-zinc-500">Loading…</p>
-          ) : workflowRequests.length === 0 ? (
-            <p className="text-sm text-zinc-500">No pending workflow promotion requests.</p>
-          ) : (
-            workflowRequests.map((req) => {
-              const channels = Array.from(
-                new Set((req.workflow.bindings ?? []).map((b) => b.channelId)),
-              );
-              return (
-                <div key={req.id} className="rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-zinc-100">{req.workflow.name}</span>
-                        <span className="rounded bg-green-900/40 px-1.5 py-0.5 text-xs text-green-300">push to global</span>
-                        {allOrgs && <OrgBadge orgName={req.orgName} orgId={req.orgId} />}
-                      </div>
-                      <p className="mt-1 text-xs text-zinc-500">
-                        Requested by{" "}
-                        <span className="text-zinc-400">
-                          {req.requestedByUser?.name || req.requestedByUser?.email || req.requestedByUserId}
-                        </span>
-                        {" · "}
-                        {new Date(req.createdAt).toLocaleString()}
-                      </p>
-                      <p className="mt-1 text-xs text-zinc-500">
-                        Will wire to all users on{" "}
-                        {channels.length > 0
-                          ? channels.map((c) => (
-                              <code key={c} className="mr-1 rounded bg-zinc-950 px-1 text-zinc-400">{c === "*" ? "all channels" : c}</code>
-                            ))
-                          : <span className="text-amber-400">no bound channels (nothing to wire)</span>}
-                      </p>
-                      <p className="mt-1 text-xs text-zinc-600 font-mono">{req.id}</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <button
-                        onClick={() => handleApproveWorkflow(req.id)}
-                        className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-emerald-500"
-                      >
-                        Allow
-                      </button>
-                      <button
-                        onClick={() => { setWorkflowRejectingId(req.id); setWorkflowRejectNote(""); }}
-                        className="rounded-md px-3 py-1.5 text-sm text-red-400 transition hover:bg-red-950 hover:text-red-300"
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  </div>
-
-                  {workflowRejectingId === req.id && (
-                    <div className="mt-3 rounded-md border border-zinc-800 bg-zinc-950 p-3">
-                      <textarea
-                        value={workflowRejectNote}
-                        onChange={(e) => setWorkflowRejectNote(e.target.value)}
-                        rows={3}
-                        placeholder="Reason for rejection (optional)…"
-                        className="w-full rounded border border-zinc-700 bg-zinc-900 p-2 text-sm text-zinc-200 placeholder-zinc-600 focus:border-red-500 focus:outline-none"
-                      />
-                      <div className="mt-2 flex items-center justify-end gap-2">
-                        <button
-                          onClick={() => { setWorkflowRejectingId(null); setWorkflowRejectNote(""); }}
-                          className="rounded px-3 py-1 text-sm text-zinc-400 transition hover:text-zinc-200"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          onClick={() => handleRejectWorkflow(req.id)}
-                          className="rounded bg-red-600 px-3 py-1 text-sm font-medium text-white transition hover:bg-red-500"
-                        >
-                          Confirm Reject
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </div>
               );
             })

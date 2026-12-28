@@ -105,12 +105,6 @@ export default [
     rules: {
       "acl/route-needs-guard": ["error", {
         unmountedRouters: [
-          "src/routes/chain-workflows.ts#router",
-          "src/routes/evals/folders.ts#router",
-          "src/routes/evals/generations.ts#router",
-          "src/routes/evals/import.ts#router",
-          "src/routes/evals/index.ts#router",
-          "src/routes/evals/judging.ts#router",
           "src/routes/experiments-internal.ts#experimentsInternalRouter",
           "src/routes/proactive-inbox.ts#proactiveInboxRouter",
           "src/routes/proactive-inbox.ts#gmailPushRouter",
@@ -119,11 +113,6 @@ export default [
           "src/routes/admin-sandbox-repos.ts#adminSandboxReposRouter",
           "src/routes/artifact-app-storage.ts#artifactAppStorageRouter",
           "src/routes/xyne-colleague-config.ts#adminXyneColleagueRouter",
-          "src/surfaces/messaging/connect.ts#connectRouter",
-          "src/surfaces/messaging/routes/webhook.ts#webhookRouter",
-          "src/surfaces/messaging/hosted-files.ts#hostedFilesRouter",
-          "src/surfaces/messaging/routes/accounts.ts#router",
-          "src/surfaces/messaging/routes/numbers.ts#router",
         ],
       }],
     },
@@ -201,6 +190,7 @@ export default [
       "src/extensions/provider-accounts/service.ts",
       "src/otel/daily-brief-metrics.ts",
       "src/queue/fast-drift-sweeper.ts",
+      "src/queue/key-deletion-sweeper.ts",
       "src/queue/scheduled-jobs-worker.ts",
       "src/services/digitalTwinDailyCron.ts",
       "src/services/localHarnessExpiry.ts",

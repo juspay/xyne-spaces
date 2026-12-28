@@ -14,7 +14,9 @@
 
 import { Queue } from "bullmq";
 import { errMsg } from "../lib/errors.js";
+import { conflict, G4_PAUSED } from "../lib/http.js";
 import { redisService } from "../redis.js";
+import { sealJob, type SealedJob } from "./sealed-job.js";
 import {
   BACKFILL_SOURCES,
   type BackfillJobProbe,
@@ -30,16 +32,16 @@ export interface BackfillJobData {
   to: string;
 }
 
-export const DIGITAL_TWIN_BACKFILL_QUEUE_NAME = "digital-twin-backfill";
+export const DIGITAL_TWIN_BACKFILL_QUEUE_NAME = "digital-twin-backfill-sealed";
 const BACKFILL_MAX_ATTEMPTS = 5;
 /** Job states that mean a job is still progressing (prioritized stays not-live). */
 const LIVE_STATES = new Set(["active", "waiting", "delayed", "waiting-children"]);
 
-let queue: Queue<BackfillJobData> | undefined;
+let queue: Queue<SealedJob> | undefined;
 
-function getBackfillQueue(): Queue<BackfillJobData> {
+function getBackfillQueue(): Queue<SealedJob> {
   if (!queue) {
-    queue = new Queue<BackfillJobData>(DIGITAL_TWIN_BACKFILL_QUEUE_NAME, {
+    queue = new Queue<SealedJob>(DIGITAL_TWIN_BACKFILL_QUEUE_NAME, {
       connection: redisService.getConnection(),
       defaultJobOptions: {
         // The curator can fail (LLM rate-limit, Spaces 5xx) — keep retrying.
@@ -67,6 +69,7 @@ export async function enqueueDigitalTwinBackfill(args: {
   from: Date;
   to: Date;
 }): Promise<string> {
+  if (G4_PAUSED) throw conflict("memory-curation-paused");
   const data: BackfillJobData = {
     userId: args.userId,
     source: args.source,
@@ -93,7 +96,7 @@ export async function enqueueDigitalTwinBackfill(args: {
       throw err;
     }
   }
-  await getBackfillQueue().add("backfill", data, { jobId: id });
+  await getBackfillQueue().add("backfill", sealJob(DIGITAL_TWIN_BACKFILL_QUEUE_NAME, id, data), { jobId: id });
   return id;
 }
 

@@ -5,8 +5,8 @@
  *   1. the browser asks: a frontend that can decrypt sends its transit public key in
  *      `x-claw-transit-key` (`<keyId>.<base64url P-256 point>`); the chat routes put it on the
  *      run as `transitKey`;
- *   2. the run's reply goes to that browser: never for Slack, a Spaces channel or thread,
- *      WhatsApp or email, which need plain text.
+ *   2. the run's reply goes to that browser: never for Slack, a Spaces channel or thread
+ *      or email, which need plain text.
  *
  * Then claw-auth passes the key at run start, keeps the data plane's wrapped run key for the
  * browser (GET /runs/:sessionId/stream-keys), relays encrypted deltas, and stores the answer

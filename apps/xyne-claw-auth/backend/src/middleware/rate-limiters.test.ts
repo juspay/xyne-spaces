@@ -346,3 +346,26 @@ describe("isUnlimitedSpacesCall", () => {
     expect(limiter).toBeGreaterThan(skip);
   });
 });
+
+describe("runCallLimiter", () => {
+  it("counts each run on its own", async () => {
+    const { runCallLimiter } = await import("./rate-limiters.js");
+    const { runAs } = await import("../acl/principal.js");
+    const app = express();
+    app.use((req, _res, next) => {
+      runAs({ kind: "run", userId: "u", ids: ["u"], orgId: "o", sessionId: req.headers["x-run"] as string, agentSlug: "helper" }, next);
+    });
+    app.get("/ping", runCallLimiter, (_req, res) => void res.json({ ok: true }));
+    server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/ping`;
+    const ask = async (run: string) => {
+      const res = await fetch(url, { headers: { "x-run": run } });
+      await res.text();
+      return res.status;
+    };
+    for (let i = 0; i < 300; i += 1) expect(await ask("run-1")).toBe(200);
+    expect(await ask("run-1")).toBe(429);
+    expect(await ask("run-2")).toBe(200);
+  });
+});

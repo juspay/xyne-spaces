@@ -6,7 +6,6 @@ import type {
   ClaudeModelInfo,
   AvailableTools,
   DashboardAgentRow,
-  ChainWorkflow,
   Skill,
   ProviderCredential,
 } from "../../lib/api";
@@ -22,8 +21,6 @@ import {
   setUserAgentConfig,
   listSkills,
   getAgentDashboard,
-  listChainWorkflows,
-  deleteChainWorkflow,
   deleteAgent,
   promoteAgent,
   demoteAgent,
@@ -59,7 +56,6 @@ import { AgentDetailSkeleton } from "./agent-detail/AgentDetailSkeleton";
 import { AgentNotFound } from "./agent-detail/AgentNotFound";
 import type { AgentToolSelection } from "./ToolPickerDialog";
 import { SkillPickerDialog } from "./SkillPickerDialog";
-import { ChainWorkflowModal } from "./ChainWorkflowModal";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { RenameHandleDialog } from "./agent-detail/RenameHandleDialog";
 import { CloneAgentDialog } from "./agent-detail/CloneAgentDialog";
@@ -275,15 +271,9 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
   const [skillPickerOpen, setSkillPickerOpen] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
 
-  /* ── chain workflow state ──────────────────────────────────────── */
-  const [chainWorkflows, setChainWorkflows] = useState<ChainWorkflow[]>([]);
-  const [chainLoading, setChainLoading] = useState(true);
-  const [chainModalOpen, setChainModalOpen] = useState(false);
-  const [editingChainWorkflow, setEditingChainWorkflow] = useState<ChainWorkflow | null>(null);
   const [allAgents, setAllAgents] = useState<AgentLight[]>([]);
   const [delegationGrants, setDelegationGrants] = useState<AgentDelegationGrant[]>([]);
   const [delegationLoading, setDelegationLoading] = useState(false);
-  const [deleteWorkflowTarget, setDeleteWorkflowTarget] = useState<ChainWorkflow | null>(null);
 
   /* ── delete agent state ────────────────────────────────────────── */
   const [deleteAgentOpen, setDeleteAgentOpen] = useState(false);
@@ -309,10 +299,9 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
       listScheduledJobs({ agentSlug: slug, userId }).catch(() => [] as ScheduledJob[]),
       listClaudeModelsForUser(userId).catch(() => [] as ClaudeModelInfo[]),
       listAgents(userId).catch(() => [] as AgentLight[]),
-      listChainWorkflows().catch(() => [] as Array<ChainWorkflow | { workflow: ChainWorkflow }>),
       listAgentShares(slug, userId).catch(() => [] as AgentShare[]),
     ])
-      .then(([agentData, agentConfig, jobs, models, agentsList, rawWorkflows, sharesData]) => {
+      .then(([agentData, agentConfig, jobs, models, agentsList, sharesData]) => {
         setAgent(agentData);
         setScheduledJobs(jobs);
         setAvailableModels(models);
@@ -367,16 +356,10 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
         setDraftOutputRequireTools(Array.isArray(outputFormat?.requireToolsBeforeSubmit) ? outputFormat.requireToolsBeforeSubmit.join(", ") : "");
         const rawTriggers = ((agentData.config as { skillTriggers?: Array<{ toolName: string; skillSlug: string; when: string; prompt?: string }> })?.skillTriggers ?? []);
         setSkillTriggers(rawTriggers.map((t) => ({ ...t, when: t.when as "before" | "after", prompt: t.prompt ?? "" })));
-
-        const normalizedWorkflows = (rawWorkflows ?? [])
-          .map((w) => ("workflow" in w ? w.workflow : w))
-          .filter((w) => w.definition.nodes.some((n) => n.agentSlug === agentData.slug));
-        setChainWorkflows(normalizedWorkflows);
       })
       .catch(console.error)
       .finally(() => {
         setLoading(false);
-        setChainLoading(false);
       });
   }, [slug, userId]);
 
@@ -869,22 +852,6 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
     }
   }, [addCallableAgentSlug, persistToolsConfig, showSnackbar]);
 
-  const handleCreateDelegationGrantForConfig = useCallback(async (calleeSlug: string) => {
-    if (!agent) return;
-    try {
-      const grant = await createDelegationGrant(agent.slug, { calleeSlug, identityMode: "user" });
-      upsertGrantState(grant);
-      await persistToolsConfig(addCallableAgentSlug(calleeSlug));
-      showSnackbar({ variant: "success", title: "Delegation grant fixed" });
-    } catch (err) {
-      showSnackbar({
-        variant: "error",
-        title: "Failed to fix delegation grant",
-        description: err instanceof Error ? err.message : undefined,
-      });
-    }
-  }, [agent, addCallableAgentSlug, persistToolsConfig, upsertGrantState, showSnackbar]);
-
   const handleRemoveDelegationConfigEntry = useCallback(async (calleeSlug: string) => {
     try {
       await persistToolsConfig(removeCallableAgentSlug(calleeSlug));
@@ -897,39 +864,6 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
       });
     }
   }, [persistToolsConfig, removeCallableAgentSlug, showSnackbar]);
-
-  const handleDeleteWorkflow = useCallback(async () => {
-    if (!deleteWorkflowTarget) return;
-    try {
-      await deleteChainWorkflow(deleteWorkflowTarget.id);
-      setChainWorkflows((prev) => prev.filter((w) => w.id !== deleteWorkflowTarget.id));
-      showSnackbar({ variant: "success", title: "Workflow deleted" });
-    } catch (err) {
-      showSnackbar({
-        variant: "error",
-        title: "Failed to delete workflow",
-        description: err instanceof Error ? err.message : undefined,
-      });
-    } finally {
-      setDeleteWorkflowTarget(null);
-    }
-  }, [deleteWorkflowTarget, showSnackbar]);
-
-  const refreshChainWorkflows = useCallback(async () => {
-    if (!agent) return;
-    setChainLoading(true);
-    try {
-      const raw = await listChainWorkflows();
-      const normalized = (raw ?? [])
-        .map((w) => ("workflow" in w ? w.workflow : w))
-        .filter((w) => w.definition.nodes.some((n) => n.agentSlug === agent.slug));
-      setChainWorkflows(normalized);
-    } catch {
-      // silently fail
-    } finally {
-      setChainLoading(false);
-    }
-  }, [agent]);
 
   const handleDeleteAgent = useCallback(async () => {
     if (!agent || deletingAgent) return;
@@ -1128,7 +1062,6 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
             onAddDelegationGrant={handleAddDelegationGrant}
             onDeleteDelegationGrant={handleDeleteDelegationGrant}
             onAddDelegationConfigEntry={handleAddDelegationConfigEntry}
-            onCreateDelegationGrantForConfig={handleCreateDelegationGrantForConfig}
             onRemoveDelegationConfigEntry={handleRemoveDelegationConfigEntry}
             draftSkillIds={draftSkillIds}
             onToggleSkill={toggleSkill}
@@ -1210,17 +1143,6 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
             onJobsChange={handleJobsChange}
             agentStats={agentStats}
             shareCount={shares.length}
-            workflows={chainWorkflows}
-            workflowsLoading={chainLoading}
-            onCreateWorkflow={() => {
-              setEditingChainWorkflow(null);
-              setChainModalOpen(true);
-            }}
-            onEditWorkflow={(workflow) => {
-              setEditingChainWorkflow(workflow);
-              setChainModalOpen(true);
-            }}
-            onDeleteWorkflow={(workflow) => setDeleteWorkflowTarget(workflow)}
           />
         </div>
       </div>
@@ -1231,26 +1153,6 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
         userId={userId}
         selectedIds={draftSkillIds}
         onApply={(ids) => setDraftSkillIds(ids)}
-      />
-
-      <ChainWorkflowModal
-        open={chainModalOpen}
-        onOpenChange={setChainModalOpen}
-        agents={allAgents}
-        onSaved={refreshChainWorkflows}
-        editingWorkflow={editingChainWorkflow}
-      />
-
-      <ConfirmDialog
-        open={!!deleteWorkflowTarget}
-        onOpenChange={(open) => {
-          if (!open) setDeleteWorkflowTarget(null);
-        }}
-        title="Delete workflow?"
-        description={`"${deleteWorkflowTarget?.name ?? ""}" will be permanently removed. This cannot be undone.`}
-        confirmLabel="Delete"
-        danger
-        onConfirm={handleDeleteWorkflow}
       />
 
       <ConfirmDialog

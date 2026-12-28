@@ -8,9 +8,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   tables: {} as Record<string, Array<Record<string, unknown>>>,
   admins: new Set<string>(),
-  jobs: new Map<string, { data: Record<string, string> }>(),
+  jobs: new Map<string, { id: string; data: unknown }>(),
 }));
 
+vi.mock("../../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../../middleware/agent-acl.js", () => ({
   isAgentAdmin: vi.fn(async (userId: string, orgId: string) => state.admins.has(`${orgId}|${userId}`)),
@@ -21,6 +22,7 @@ vi.mock("../../lib/users-jit.js", () => ({
   userIdAliasesFor: vi.fn(async (id: string) => [id]),
 }));
 vi.mock("../../queue/agent-backfill-queue.js", () => ({
+  AGENT_BACKFILL_QUEUE_NAME: "agent-memory-backfill-sealed",
   getAgentBackfillQueue: () => ({ getJob: async (id: string) => state.jobs.get(id) ?? null }),
 }));
 // agent.ts's relation filters are beyond the testkit: owner sees and edits, "editors" edit.
@@ -45,6 +47,7 @@ vi.mock("../../db.js", async () => {
   return { prisma: db.client };
 });
 
+const { sealJob } = await import("../../queue/sealed-job.js");
 const { grantsFor, runAs } = await import("../principal.js");
 type Principal = import("../principal.js").Principal;
 const { prisma } = await import("../../db.js");
@@ -130,7 +133,9 @@ describe("memory-bank policy", () => {
   });
 
   it("backfillJob: the job's org and the route's agent", async () => {
-    state.jobs.set("j1", { data: { orgId: "org-1", agentSlug: "helper" } });
+    state.jobs.set("j1", { id: "j1", data: sealJob("agent-memory-backfill-sealed", "j1", { orgId: "org-1", agentSlug: "helper" }) });
+    state.jobs.set("plain", { id: "plain", data: { orgId: "org-1", agentSlug: "helper" } });
+    expect(await as(A, () => bank.backfillJob(A, "plain", req("helper")))).toBe(false);
     expect(await as(A, () => bank.backfillJob(A, "j1", req("helper")))).toBe(true);
     expect(await as(A, () => bank.backfillJob(A, "j1", req("open")))).toBe(false);
     expect(await as(C, () => bank.backfillJob(C, "j1", req("helper")))).toBe(false);

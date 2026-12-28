@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
+import { useClawUserId } from '@/hooks/useIsAgentAdmin';
 import { useClawAuthAgents } from '@/hooks/useClawAuthAgents';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import {
@@ -41,6 +42,7 @@ export function useCallableAgents({
   onSelectedChange: (next: string[]) => void;
 }): UseCallableAgentsResult {
   const { user } = useAuth();
+  const clawUserId = useClawUserId();
   const queryClient = useQueryClient();
   const [busySlug, setBusySlug] = useState<string | null>(null);
   const agents = useClawAuthAgents();
@@ -73,7 +75,7 @@ export function useCallableAgents({
           ownerName: grant?.callee?.ownerName ?? entry.owner?.name ?? entry.owner?.email ?? null,
           status: added ? (grant?.status ?? 'missing') : null,
           needsApproval:
-            !entry.ownerUserId || !agentOwnerUserId || entry.ownerUserId !== agentOwnerUserId,
+            !clawUserId || entry.ownerUserId !== clawUserId || agentOwnerUserId !== clawUserId,
           agent: entry,
         };
       });
@@ -95,7 +97,7 @@ export function useCallableAgents({
       });
     }
     return rows;
-  }, [agents.data, agentSlug, agentOwnerUserId, grantBySlug, selected]);
+  }, [agents.data, agentSlug, agentOwnerUserId, clawUserId, grantBySlug, selected]);
 
   const add = useCallback(
     (calleeSlug: string, requestReason: string): void => {

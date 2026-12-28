@@ -101,7 +101,7 @@ export async function findAgents(orgId: string, need: string, opts: FindAgentsOp
  * passage is quoted back, so the same agent always explains itself the same way
  * instead of quoting whichever chunk happened to score highest.
  */
-const KIND_PRIORITY: readonly IndexKind[] = ["usage", "persona", "identity"];
+const KIND_PRIORITY: readonly IndexKind[] = ["usage", "identity"];
 
 function byPriority(a: IndexKind, b: IndexKind): number {
   return KIND_PRIORITY.indexOf(a) - KIND_PRIORITY.indexOf(b);

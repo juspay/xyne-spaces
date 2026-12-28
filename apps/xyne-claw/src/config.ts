@@ -74,7 +74,7 @@ export const LITELLM = {
   // it only replaces the PLATFORM DEFAULT for batch traffic.
   automationModel: process.env["LITELLM_AUTOMATION_MODEL"]?.trim() || litellmModel,
   model: litellmModel,
-  // Cheap-and-fast model used by judge/boss roles (chain-judge, goal-judge).
+  // Cheap-and-fast model used by judge/boss roles (goal-judge).
   // Boss decisions are short structured calls; running them on the same big
   // model as the worker would double the per-turn cost for marginal quality.
   fastModel: litellmFastModel,

@@ -1,34 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { isMessagingConversationId } from "../src/messaging-conversation.js";
-
-const account = "acct_0123456789abcdef01234567";
-
-describe("isMessagingConversationId", () => {
-  it("takes a WhatsApp chat's id, with or without a task", () => {
-    for (const id of [`whatsapp-${account}-helper-919800000000_s_whatsapp_net`, `whatsapp-cloud-${account}-my-agent-919800000000`, `whatsapp-${account}-helper-123_g_us-t-9f`]) {
-      expect(isMessagingConversationId(id), id).toBe(true);
-    }
-  });
-
-  it("takes no Spaces thread, chat or other id", () => {
-    for (const id of [
-      "cmrxqlmnj16r79h08f92j9q6f",
-      "6f1c2b9a-1111-4222-8333-444455556666",
-      "chat-6f1c2b9a-1111-4222-8333-444455556666",
-      "slack-T1-C1-1712345678_000100",
-      "scheduled_1",
-      "app_1",
-      "whatsapp-6f1c2b9a-1111-4222-8333-444455556666",
-      `whatsapp-${account}`,
-      `whatsapp-${account}-helper`,
-      `chat-whatsapp-${account}-helper-1`,
-      `whatsapp-${account}-helper-1\ncmrxqlmnj16r79h08f92j9q6f`,
-      `whatsapp-${account.toUpperCase()}-helper-1`,
-    ]) {
-      expect(isMessagingConversationId(id), id).toBe(false);
-    }
-  });
-});
 
 const { checkCommand, deleteSession } = vi.hoisted(() => ({ checkCommand: vi.fn(), deleteSession: vi.fn(async (_key: string) => {}) }));
 vi.mock("../src/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<Record<string, unknown>>()), checkCommand }));
@@ -71,10 +41,5 @@ describe("POST /clear-session", () => {
     expect(await clear({ conversationId: "conv", agentSlug: "helper", signed })).toBe(502);
     expect(await clear({ conversationId: "conv", agentSlug: "helper" })).toBe(403);
     expect(deleteSession).not.toHaveBeenCalled();
-  });
-
-  it("clears a WhatsApp chat without a signature", async () => {
-    expect(await clear({ conversationId: `whatsapp-${account}-helper-1`, agentSlug: "helper" })).toBe(200);
-    expect(deleteSession).toHaveBeenCalledTimes(1);
   });
 });

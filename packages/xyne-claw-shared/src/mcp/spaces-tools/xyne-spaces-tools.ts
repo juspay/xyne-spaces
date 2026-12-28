@@ -2179,14 +2179,17 @@ async function renderUserActivityContext(args: Record<string, unknown>): Promise
           ? "oldest known signal first"
           : "strongest affinity first";
 
-    const channelLines = channels.map((entry) => {
+    // Only what the caller's own reads could look up.
+    const channelLines = channels.flatMap((entry) => {
       const channel = channelInfo.get(entry.id);
-      const label = channel?.name ? `#${channel.name}` : entry.id;
+      if (!channel) return [];
+      const label = channel.name ? `#${channel.name}` : "(unnamed channel)";
       return `- ${label} — weight: ${entry.weight.toFixed(3)}; ${formatSignalTime(entry.lastSignalAt)}; channelId: ${entry.id}`;
     });
-    const userLines = collaborators.map((entry) => {
+    const userLines = collaborators.flatMap((entry) => {
       const user = userInfo.get(entry.id);
-      const label = user?.name ? `${user.name}${user.email ? ` <${user.email}>` : ""}` : entry.id;
+      if (!user) return [];
+      const label = user.name ? `${user.name}${user.email ? ` <${user.email}>` : ""}` : "(unnamed)";
       return `- ${label} — weight: ${entry.weight.toFixed(3)}; ${formatSignalTime(entry.lastSignalAt)}; userId: ${entry.id}`;
     });
 
@@ -2196,11 +2199,11 @@ async function renderUserActivityContext(args: Record<string, unknown>): Promise
         `Profile computed at: ${updatedAt}`,
         `Ordering: ${orderLabel}`,
         "",
-        `Channels (${channels.length} of ${Object.keys(data.channelWeights ?? {}).length} signals):`,
-        ...(channelLines.length > 0 ? channelLines : ["- No channel signals recorded."]),
+        `Channels (${channelLines.length} of ${Object.keys(data.channelWeights ?? {}).length} signals):`,
+        ...(channelLines.length > 0 ? channelLines : ["- No channel signals you can see."]),
         "",
-        `Collaborators (${collaborators.length} of ${Object.keys(data.userWeights ?? {}).length} signals):`,
-        ...(userLines.length > 0 ? userLines : ["- No collaborator signals recorded."]),
+        `Collaborators (${userLines.length} of ${Object.keys(data.userWeights ?? {}).length} signals):`,
+        ...(userLines.length > 0 ? userLines : ["- No collaborator signals you can see."]),
         "",
         "Interpretation: weights and signal times show where this user has interacted, not whether a particular fact is current. For freshness-sensitive answers, use these IDs to search the relevant channels/users, then compare the timestamps of the returned messages or documents.",
       ].join("\n"),
@@ -2214,7 +2217,8 @@ const spacesUserActivityContext: ToolDef = {
   name: "spaces-user-activity-context",
   description:
     "Fetch a user activity/affinity profile by Spaces userId without changing search ranking. " +
-    "Returns compact, name-resolved channel and collaborator signals with affinity weights and last-signal timestamps. " +
+    "Returns compact, name-resolved channel and collaborator signals with affinity weights and last-signal timestamps: " +
+    "only channels you can read, and collaborators only for your own profile. " +
     "Use orderBy=recent to find currently active sources, orderBy=stale to find old relationship signals, or orderBy=weight for strongest sources. " +
     "This identifies likely sources of fresh or stale information; it does not prove a message or fact is stale, so follow up with spaces-search/spaces-messages and compare content timestamps.",
   inputSchema: {
@@ -5049,7 +5053,7 @@ function normalizeEmailList(value: unknown): string[] {
 // only ships attachments from the @mention message itself; without these
 // tools, the agent has no way to reach files posted earlier in the
 // thread. Both tools read attachment details through /api/attachments/claw
-// (MessageAttachmentsACL, workspaceId scoped).
+// which checks the caller’s access to each attachment in the workspace.
 
 interface SignedAttachmentUrlResponse {
   url: string;
@@ -5228,7 +5232,7 @@ const spacesThreadAttachments: ToolDef = {
       );
 
       if (rows.length === 0) {
-        return ok(`No attachments in conversation ${conversationId}.`);
+        return ok(`No attachments you can open in conversation ${conversationId}.`);
       }
 
       const citations: Citation[] = [];
@@ -5358,7 +5362,7 @@ const spacesFetchAttachment: ToolDef = {
 
       // Look up metadata so we can name the file correctly downstream.
       const m = await getClawAttachment(attachmentId);
-      if (!m) return err(`Attachment ${attachmentId} not found or deleted`);
+      if (!m) return err(`Attachment ${attachmentId} not found, or you can't open it`);
       const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
       // Resolve the bytes. PRIMARY: ask Spaces for a short-lived signed GCS URL
@@ -5430,7 +5434,7 @@ const spacesFetchAttachment: ToolDef = {
 
       // Metadata via /api/attachments/claw (dual-auth — accepts the app token).
       const m = await getClawAttachment(attachmentId);
-      if (!m) return err(`Attachment ${attachmentId} not found or deleted`);
+      if (!m) return err(`Attachment ${attachmentId} not found, or you can't open it`);
       const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
       let dl: { buffer: Buffer; contentType: string };

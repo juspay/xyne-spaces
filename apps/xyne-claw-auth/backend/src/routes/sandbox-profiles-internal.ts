@@ -185,10 +185,10 @@ sandboxProfilesInternalRouter.put(
       if (!SANDBOX_REPO_KEY_PATTERN.test(key)) {
         throw badRequest("key must be lowercase letters, digits, '.', '_' or '-' (max 64 chars)");
       }
-      // A key is unique across orgs: taken when any org has it, in this workspace or another.
+      // A key is unique in its org: taken when the org has it, in this workspace or another.
       const taken = conflict(`sandbox profile key "${key}" is already taken`, "sandbox_profile_exists");
       // a shared read-only sandbox's key is never a workspace's own profile, built-in yet or not
-      if (isBuiltIn(key) || isSharedSandboxProfileKey(key) || (await sandboxRepoConfigRepository.keyTakenInAnyOrg(key))) {
+      if (isBuiltIn(key) || isSharedSandboxProfileKey(key)) {
         throw taken;
       }
       const row = await sandboxRepoConfigRepository.create(orgId, key, config, workspaceId, actorUserId).catch((err) => {

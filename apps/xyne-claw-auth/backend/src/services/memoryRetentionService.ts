@@ -205,7 +205,7 @@ export async function runRetentionSweep(
     examples,
   };
   logger.info(opts.dryRun ? "[memory-retention] Dry-run sweep complete" : "[memory-retention] Live sweep complete", {
-    agentSlug, minAgeDays, maxInvalidations, droppedByCap, ...summary,
+    agentSlug, minAgeDays, maxInvalidations, droppedByCap, ...summary, examples: examples.length,
   });
   return summary;
 }

@@ -109,12 +109,7 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
         // benchmark Vespa endpoint on this session. Direct-query the bench
         // cluster from THIS child, never through prod's spaces backend.
         ...(credentials["directVespa"] === "true"
-          ? {
-              ONYX_BENCH_VESPA: "true",
-              ...(typeof credentials["vespaEndpoint"] === "string" && (credentials["vespaEndpoint"] as string).trim()
-                ? { VESPA_QUERY_ENDPOINT: String(credentials["vespaEndpoint"]).trim() }
-                : {}),
-            }
+          ? { ONYX_BENCH_VESPA: "true" }
           : {}),
       },
     };

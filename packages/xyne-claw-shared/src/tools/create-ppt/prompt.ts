@@ -45,7 +45,8 @@ Respond with ONLY a valid JSON object. No markdown fences, no explanation, no pr
 10. **Shape names:** use runtime keys: "RECTANGLE", "ROUNDED_RECTANGLE", "OVAL", "TRIANGLE", "RIGHT_TRIANGLE", "DIAMOND", "PENTAGON", "HEXAGON", "LINE", "RIGHT_ARROW", "LEFT_ARROW". Do NOT use ShapeType enum.
 11. **Chart types:** "BAR", "BAR3D", "LINE", "PIE", "DOUGHNUT", "AREA", "SCATTER".
 12. **Chart data format:** [{ "name": "Series 1", "labels": ["Q1","Q2","Q3"], "values": [100,200,150] }]
-13. **background on slide:** { "color": "1E2761" } or { "path": "..." } — set directly, not via a full-slide rectangle.
+13. **background on slide:** { "color": "1E2761" } or { "path": "https://..." } — set directly, not via a full-slide rectangle.
+    **Images:** "data" as above, or "path" with a public https link that the brief gives. Never a file path, an http link or a made-up link.
 14. **Transparency:** use "transparency": 50 (0-100) INSIDE "fill" or "line" objects — never at the shape root. Example: "fill": { "color": "1E2761", "transparency": 40 }. NOT valid on "text" objects.
 15. **Text valign:** "top", "middle", "bottom". **align:** "left", "center", "right".
 

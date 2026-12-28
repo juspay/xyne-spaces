@@ -118,7 +118,7 @@ export class KataClient {
   private readonly namespace: string;
   private readonly template: string;
   private readonly k8sClient: CustomObjectsApi;
-  private readonly signCall: SandboxCallSigner | undefined;
+  private readonly signCall: SandboxCallSigner;
   private readonly minCreateSpacingMs: number;
 
   constructor(options: KataClientOptions) {
@@ -218,7 +218,7 @@ export class KataClient {
       namespace,
       routerUrl: this.routerUrl,
       k8sClient: this.k8sClient,
-      ...(this.signCall && { signCall: this.signCall }),
+      signCall: this.signCall,
       idleTimeoutMs,
       ...(kept && { kept }),
       createdAt,
@@ -300,7 +300,7 @@ export class KataClient {
           sandboxId, claimName, namespace, idleTimeoutMs, createdAt, endsAt, kept: true,
           routerUrl: this.routerUrl,
           k8sClient: this.k8sClient,
-          ...(this.signCall && { signCall: this.signCall }),
+          signCall: this.signCall,
         },
       }];
     });

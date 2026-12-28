@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback } from "react";
 import { getClawIdentity, getMe, getLoginUrl, upsertUser } from "../lib/api";
 import { frontendConfig } from "../lib/config";
+import { forgetDevice } from "../lib/device";
 import { setCurrentUserIds, setPasskeyAccount } from "../lib/identity";
+import { endSession, finishSignIn, takeSignInReturn } from "../lib/signIn";
 import type { User } from "../lib/types";
 
 type AuthState =
@@ -9,56 +11,16 @@ type AuthState =
   | { status: "authenticated"; user: User }
   | { status: "unauthenticated" };
 
+/** The desktop app signs in on the Spaces page only. */
+const SIGNS_IN_ON_SPACES = "electronAPI" in window;
 const AUTH_BASE_URL = `${frontendConfig.spacesAuthBaseUrl}/api/auth`;
 
-/**
- * Gate the authV2 two-step login handshake (Google callback redirect with
- * `?success=true&workspaces=[...]` → POST /api/auth/login-workspace) behind
- * a hardcoded constant. Set `true` only when the Spaces backend in your
- * target environment ships `/api/auth/login-workspace`. Flip on deploy.
- */
-const USE_AUTH_V2 = true;
+/** Read before the router reads the address. How a login that came back to this page ended. */
+let signInReturn = takeSignInReturn();
+/** Why the last login didn't end in a session, for the sign-in page. */
+let loginError = signInReturn && "error" in signInReturn ? signInReturn.error : null;
 
-/**
- * authV2 callback redirects here with `?success=true&email=...&workspaces=[...]`
- * AND a 10-min HttpOnly `google_access_token` cookie holding pending Google auth.
- * To complete login we must POST workspaceId to /api/auth/login-workspace, which
- * exchanges the pending cookie for a real `xyne_ws_<id>_token` session cookie.
- *
- * Without this step, /api/auth/validate keeps returning 401 because no session
- * row exists yet (we saw "No workspace session cookie present" in prod logs).
- */
-async function completeAuthV2HandshakeIfNeeded(): Promise<void> {
-  if (!USE_AUTH_V2) return;
-
-  const params = new URLSearchParams(window.location.search);
-  if (params.get("success") !== "true") return;
-
-  const workspacesRaw = params.get("workspaces");
-  if (!workspacesRaw) return;
-
-  let workspaces: Array<{ workspaceId: string }> = [];
-  try {
-    workspaces = JSON.parse(workspacesRaw);
-  } catch {
-    return;
-  }
-  if (workspaces.length === 0) return;
-
-  // Auto-pick the first workspace. (Multi-workspace selection UI lives in the
-  // Spaces dashboard; for the claw-auth SPA we just use whichever the user has.)
-  const workspaceId = workspaces[0]?.workspaceId;
-  if (!workspaceId) return;
-
-  await fetch(`${AUTH_BASE_URL}/login-workspace`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ workspaceId }),
-  });
-}
-
-/** One validate/identity round per page load, shared by every `useAuth()` instance; dropped on failure or logout. */
+/** One validate/identity round per page load, shared by every `useAuth()` instance; dropped on failure. */
 type ResolvedAuth = { status: "authenticated"; user: User } | { status: "unauthenticated" };
 
 let sharedAuth: Promise<ResolvedAuth> | null = null;
@@ -67,15 +29,15 @@ let settledAuth: ResolvedAuth | null = null;
 function resolveAuth(): Promise<ResolvedAuth> {
   if (sharedAuth) return sharedAuth;
   const attempt: Promise<ResolvedAuth> = (async () => {
-    const params = new URLSearchParams(window.location.search);
-    const justLoggedIn = USE_AUTH_V2 && params.get("success") === "true";
-    if (justLoggedIn) {
-      await completeAuthV2HandshakeIfNeeded().catch(() => {});
-      // Strip auth params from URL so a refresh doesn't re-trigger the handshake.
-      window.history.replaceState(null, "", window.location.pathname);
-    }
-
     try {
+      // The login left no session yet: finishing it in a workspace makes one.
+      const back = signInReturn;
+      signInReturn = null;
+      if (back && "workspaceId" in back) {
+        await finishSignIn(AUTH_BASE_URL, back.workspaceId).catch(() => {
+          loginError = "Your workspace couldn't be opened. Sign in again.";
+        });
+      }
       const user = await getMe();
       await upsertUser(user).catch(() => {});
       // Both id forms of "me" (canonical Claw id + raw Spaces id) — Claw-owned
@@ -103,11 +65,6 @@ function resolveAuth(): Promise<ResolvedAuth> {
   return attempt;
 }
 
-function forgetSharedAuth(): void {
-  sharedAuth = null;
-  settledAuth = null;
-}
-
 export function useAuth() {
   const [state, setState] = useState<AuthState>(() => settledAuth ?? { status: "loading" });
 
@@ -122,16 +79,20 @@ export function useAuth() {
   }, []);
 
   const login = useCallback(() => {
-    window.location.href = getLoginUrl();
+    window.location.href = SIGNS_IN_ON_SPACES ? "/" : getLoginUrl();
   }, []);
 
-  const logout = useCallback(() => {
-    document.cookie = "google_access_token=; Max-Age=0; path=/";
-    document.cookie = "user_session_id=; Max-Age=0; path=/";
-    setCurrentUserIds([]);
-    forgetSharedAuth();
-    setState({ status: "unauthenticated" });
+  /** Ends the Spaces session Claw shares; the person stays signed in here when that fails. */
+  const logout = useCallback(async () => {
+    if (!(await endSession(AUTH_BASE_URL, !SIGNS_IN_ON_SPACES))) {
+      window.alert(SIGNS_IN_ON_SPACES ? "Couldn't log out here. Log out in Spaces instead." : "Couldn't log out. Check your connection and try again.");
+      return;
+    }
+    // Whoever uses this browser next can't sign with the person's key.
+    await forgetDevice().catch(() => {});
+    if (SIGNS_IN_ON_SPACES) window.location.assign("/");
+    else window.location.reload();
   }, []);
 
-  return { ...state, login, logout };
+  return { ...state, loginError, login, logout };
 }

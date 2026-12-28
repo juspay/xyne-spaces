@@ -997,7 +997,6 @@ router.get("/internal/sessions/:convId/debug", requireClawAuthOrRuntime, async (
       success: true,
       data: {
         conversationId: convId,
-        debugDir: primaryDebugDir,
         debugSession,
         debugEvents,
         runs,
@@ -1031,7 +1030,7 @@ router.get(
         !BLOB_HASH_RE.test(hash) ||
         runId === undefined ||
         !isSafeId(runId) ||
-        (storeKey !== undefined && !isSafeId(storeKey))
+        (storeKey !== undefined && !(isSafeId(storeKey) && sessionDirMatchesConversation(storeKey, convId)))
       ) {
         metric.count("debug_blob", { result: "invalid_id" });
         res.status(400).json({ success: false, error: "Invalid conversation id, hash, run id, or store key", code: "invalid_id" });

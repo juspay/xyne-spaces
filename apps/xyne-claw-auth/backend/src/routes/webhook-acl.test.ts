@@ -78,6 +78,12 @@ describe("/webhook/result for a session that was never registered", () => {
     expect(state.setSession).toEqual(["sess-new"]);
   });
 
+  it("keeps an API run's callback, so its caller gets the result", async () => {
+    const externalResultCallback = { url: "https://caller.example/result" };
+    state.runs.set("sess-new", { ...state.runs.get("sess-new"), metadata: { externalResultCallback } });
+    expect(await runAs(runOf("alice", "org-a"), () => resolveResultContext("sess-new"))).toMatchObject({ externalResultCallback });
+  });
+
   it("refuses a session with no row, and a row that isn't the token run's", async () => {
     expect(await runAs(runOf("alice", "org-a", "sess-none"), () => resolveResultContext("sess-none"))).toBeNull();
     expect(await runAs(runOf("bob", "org-a"), () => resolveResultContext("sess-new"))).toBeNull();
@@ -86,6 +92,14 @@ describe("/webhook/result for a session that was never registered", () => {
     expect(await runAs({ ...runOf("carol", "org-c"), ids: ["carol", "alice"] } as Principal, () => resolveResultContext("sess-new"))).toBeNull();
     expect(await runAs(runOf("alice", "org-a", "sess-other"), () => resolveResultContext("sess-new"))).toBeNull();
     expect(state.setSession).toEqual([]);
+  });
+
+  it("makes a digital twin's answer a draft for its owner, and nothing for anyone else's run", async () => {
+    state.runs.set("sess-new", { ...state.runs.get("sess-new"), agentSlug: "digital-twin" });
+    expect(await runAs(runOf("bob", "org-a"), () => resolveResultContext("sess-new"))).toBeNull();
+    expect(state.setSession).toEqual([]);
+    expect(await runAs(runOf("alice", "org-a"), () => resolveResultContext("sess-new")))
+      .toMatchObject({ fromRow: true, responseMode: "approval", mentionedUserId: "alice", targetUserId: "alice" });
   });
 
   it("uses the registered session as is", async () => {

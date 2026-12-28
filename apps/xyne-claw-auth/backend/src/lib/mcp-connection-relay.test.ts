@@ -68,6 +68,13 @@ describe("runApprovedMcpWrite", () => {
     expect(executeApproved).not.toHaveBeenCalled();
   });
 
+  it("runs only on the connection the write was queued on", async () => {
+    await runApprovedMcpWrite({ ...write, connection: "c" });
+    expect(executeApproved).toHaveBeenCalledTimes(1);
+    await expect(runApprovedMcpWrite({ ...write, connection: "other" })).rejects.toThrow("has changed since this was requested");
+    expect(executeApproved).toHaveBeenCalledTimes(1);
+  });
+
   it("reports no connection, and a tool error the data plane returned", async () => {
     state.effective = null;
     await expect(runApprovedMcpWrite(write)).rejects.toBeInstanceOf(NoConnectionError);

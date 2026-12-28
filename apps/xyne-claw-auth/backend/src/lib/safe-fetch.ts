@@ -27,31 +27,45 @@ function toOrigin(value: string | undefined): string | null {
   }
 }
 
-export function configOrigins(): string[] {
-  const extra = (process.env["CLUSTER_CALLBACK_ORIGINS"] ?? "")
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-  return [
+const toOrigins = (values: ReadonlyArray<string | undefined>): string[] =>
+  values.map(toOrigin).filter((origin): origin is string => origin !== null);
+
+/**
+ * Where a run's result or progress may go as an internal call: claw-auth, claw and the Spaces
+ * backend. A Spaces backend that is reached under another name too is listed in
+ * CLUSTER_CALLBACK_ORIGINS (comma-separated origins).
+ */
+function callbackOrigins(): string[] {
+  return toOrigins([
     CONFIG.selfUrl,
     CONFIG.internalUrl,
     CONFIG.xyneClawUrl,
     CONFIG.spacesInternalUrl,
     CONFIG.spacesBackendUrl,
-    CONFIG.clawDataPlaneUrl,
-    CONFIG.clawEncryptionUrl,
-    // The platform's LiteLLM gateway, research agent, Vespa feed and the admin
-    // dashboard's Bitbucket: deployment config, often in-cluster.
-    CONFIG.litellmBaseUrl,
-    CONFIG.researchAgentBaseUrl,
-    CONFIG.vespaFeedEndpoint,
-    CONFIG.bitbucketDashboardBaseUrl,
-    // The python agent's /transcribe-audio (surfaces/messaging/transcribe.ts).
-    CONFIG.pythonAgentUrl,
-    ...extra,
-  ]
-    .map(toOrigin)
-    .filter((origin): origin is string => origin !== null);
+    ...(process.env["CLUSTER_CALLBACK_ORIGINS"] ?? "").split(",").map((entry) => entry.trim()),
+  ]);
+}
+
+/** Exact-origin match against callbackOrigins. */
+export function isCallbackOrigin(rawUrl: string): boolean {
+  const candidate = toOrigin(rawUrl);
+  return candidate !== null && callbackOrigins().includes(candidate);
+}
+
+export function configOrigins(): string[] {
+  return [
+    ...callbackOrigins(),
+    ...toOrigins([
+      CONFIG.clawDataPlaneUrl,
+      CONFIG.clawEncryptionUrl,
+      // The platform's LiteLLM gateway, research agent, Vespa feed and the admin
+      // dashboard's Bitbucket: deployment config, often in-cluster.
+      CONFIG.litellmBaseUrl,
+      CONFIG.researchAgentBaseUrl,
+      CONFIG.vespaFeedEndpoint,
+      CONFIG.bitbucketDashboardBaseUrl,
+    ]),
+  ];
 }
 
 /** Exact-origin match against the configured internal services. */
@@ -94,27 +108,18 @@ export async function providerFetch(rawUrl: string, hosts: readonly string[], in
   if (!hosts.some((allowed) => host === allowed.toLowerCase())) {
     throw new SafeFetchError(`${host} is not one of the provider's hosts`, "blocked-address", rawUrl);
   }
-  return fetch(url, init);
+  return fetch(url, { ...init, redirect: "error" });
+}
+
+// Spaces advertises either backend service name in the same Kubernetes namespace.
+export function spacesServiceOrigin(origin: string): string {
+  return origin.replace(/^(https?:\/\/xyne-backend)(?:-02)?(\.[\w-]+\.svc)(?:\.cluster\.local)?(:\d+)?$/, "$1$2$3");
 }
 
 /**
- * A callback or progress URL a run named: a configured internal origin as it is, anything
- * else only when it resolves to a public address (safeFetch).
+ * A callback or progress URL a run named: one of callbackOrigins as it is, anything else only
+ * over https to a public address (safeFetch).
  */
 export function callbackFetch(rawUrl: string, init: RequestInit = {}, opts: SafeFetchOptions = {}): Promise<Response> {
-  if (isConfigOrigin(rawUrl)) return internalFetch(rawUrl, init, opts);
-  // A Kubernetes service name only resolves inside the cluster: Spaces' own callback
-  // targets under another service name (xyne-backend vs xyne-backend-02). Names only,
-  // never private IP literals (the metadata address is one).
-  if (isClusterServiceName(rawUrl)) return safeFetch(rawUrl, init, { ...opts, allowPrivate: true });
-  return safeFetch(rawUrl, init, opts);
-}
-
-function isClusterServiceName(rawUrl: string): boolean {
-  try {
-    const host = new URL(rawUrl).hostname.toLowerCase();
-    return host.endsWith(".svc") || host.endsWith(".svc.cluster.local") || host.endsWith(".cluster.local");
-  } catch {
-    return false;
-  }
+  return isCallbackOrigin(rawUrl) ? internalFetch(rawUrl, init, opts) : safeFetch(rawUrl, init, opts);
 }

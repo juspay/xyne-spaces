@@ -107,3 +107,12 @@ describe('TextNode status marks', () => {
     expect(render('❌ Deploy failed\n- step one', 'default')).toContain('❌');
   });
 });
+
+it('keeps shorter fences inside a text code block', () => {
+  const content = '````\nfirst\n```\n*literal*\n`````\nafter';
+  const html = renderToStaticMarkup(
+    <TextNode node={{ id: 'x', type: 'text', props: { content } }} />,
+  );
+  expect(html).toContain('first\n```\n*literal*');
+  expect(html).toContain('after');
+});

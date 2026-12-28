@@ -88,7 +88,7 @@ A `selectionKey` links a listed tool to its config slug so the runtime gates it.
 **Provider-agnostic via LiteLLM.** Supported providers: `spaces` (LiteLLM platform
 default), `claude`, `copilot`, `codex`, `openrouter`. Two platform models:
 `LITELLM_MODEL` = the **worker** model; `LITELLM_FAST_MODEL` = the cheap **judge/boss**
-model used by chain-judge, goal-judge, eval roles (using the worker model there would
+model used by goal-judge (using the worker model there would
 double per-turn cost for marginal quality).
 
 **Levels where provider/model can be set:**
@@ -326,7 +326,7 @@ Repos: `xyne-claw-auth` (gateway + DB + MCP), `xyne-claw` (agent runtime),
 - **Tools catalog** → `src/routes/tools.ts` (buildAvailableToolsCatalog).
 - **Agents API / config validation** → `src/routes/agents.ts`,
   `src/lib/agent-config-validation.ts`.
-- **Workflows / automations** → `src/routes/chain-workflows.ts`, `scheduled-jobs.ts`.
+- **Automations** → `src/routes/scheduled-jobs.ts`.
 - **Memory** → `src/routes/memory.ts`, `services/memoryCronService.ts`,
   `xyne-claw/src/curator.ts`, `xyne-claw-shared/src/memory/`.
 - **Runtime loop / latency** → `xyne-claw/src/agent.ts`, `src/routes/run.ts`,

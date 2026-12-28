@@ -13,7 +13,8 @@ export { PRESENTATION_TOOL_SOURCES, PRESENTATION_CATALOG_SOURCE, isPresentationT
 export { classifyToolRisk, riskAtOrBelow, TOOL_RISK_LADDER, type ToolRiskLevel } from "./tools/tool-risk.js";
 export { openPaletteMode, openPaletteModeFromTools, openPaletteAdmits, type OpenPaletteMode } from "./tools/open-palette.js";
 export { getSandboxSession, startIdleSandboxSweep, isLimitedSandbox, CUSTOM_PROFILE_NOTE, fetchOnlyNote, runPush, type RunPush, type SealForClaimRequest, probeSession, buildSandboxStoreKey, sandboxConversationIdFromMeta, sandboxContentType, DEFAULT_REPO_CONFIGS, SBX_GIT, type RepoSetupConfig, type SetupStep, buildEffectiveRepoConfigs, getCachedRepoConfigs, getRepoConfig, getRepoConfigs, getRepoConfigsFor, getsSandbox, isBuiltInProfile, repoConfigsForWorkspace, setRepoConfigLoader, type RepoConfigLoader, type RepoConfigMap, type RepoConfigOverride, isSameTemplateFamily, cleanRepoAddress, normalizeRepoUrl, repoAddressProblem, rotationVariantNames, pushBranchesNote } from "./tools/sandbox/index.js";
-export { findSecretKinds } from "./tools/sandbox/redact.js";
+export { readOnlyGuard, shSingleQuote } from "./tools/sandbox/tools.js";
+export { findSecretKinds, redactSecrets } from "./tools/sandbox/redact.js";
 export { checkWebEgress, judgeWebEgressOnly, findSensitiveText, findSensitiveUrl, siteOf, webEgressConfig, webEgressJevContext, webEgressJevFinding, webEgressJevItem, WEB_EGRESS_JEV_QUESTIONS, type WebEgressConfig, type WebEgressFinding, type WebEgressJudge, type WebEgressKind } from "./tools/web-egress-guard.js";
 export type { Citation, CitationIconKey } from "./types/citation.js";
 export { citationIconUrl, citationIconKey, iconUrlForKey, toolIconKey, CITATION_ICONS } from "./types/citation.js";
@@ -65,7 +66,7 @@ export {
 export type { SkillDiff, SkillFileUpdateAuthz } from "./skill-diff/index.js";
 export { createSkillTool, updateSkillTool } from "./tools/skill-management/index.js";
 export { FORK_TO_CONVERSATION_TOOL, forkToConversationTool } from "./tools/conversation-fork/index.js";
-export { FlowBuilder, mdToMrkdwn, buildWriteApprovalFlow, buildWriteResultFlow, buildUserQuestionFlow, buildCapacityRetryFlow, buildGoalSuggestionFlow, buildAgentCallProposalFlow, buildCloneApprovalFlow, buildSkillUpdateApprovalFlow, buildMcpSuggestFlow, type McpSuggestConnector, buildProviderSuggestFlow, type ProviderSuggestItem, buildCodeFlow, buildDiffFlow, buildTicketProposalFlow, buildChartFlow, buildScheduledJobApprovalFlow, type ScheduledJobApprovalFlowParams, withSpacesAppId, buildBrainBuildFlow, brainBuildCardText, brainCardContent, BRAIN_RETRY_ACTION_ID, BRAIN_STOP_ACTION_ID, type BrainCardContent, type BrainCardState, type BrainCardItem } from "./flow/builder.js";
+export { FlowBuilder, approvalFields, mdToMrkdwn, buildWriteApprovalFlow, buildWriteResultFlow, buildUserQuestionFlow, buildCapacityRetryFlow, buildGoalSuggestionFlow, buildAgentCallProposalFlow, buildCloneApprovalFlow, buildSkillUpdateApprovalFlow, buildMcpSuggestFlow, type McpSuggestConnector, buildProviderSuggestFlow, type ProviderSuggestItem, buildCodeFlow, buildDiffFlow, buildTicketProposalFlow, buildChartFlow, buildScheduledJobApprovalFlow, type ScheduledJobApprovalFlowParams, withSpacesAppId, buildBrainBuildFlow, brainBuildCardText, brainCardContent, BRAIN_RETRY_ACTION_ID, BRAIN_STOP_ACTION_ID, type BrainCardContent, type BrainCardState, type BrainCardItem } from "./flow/builder.js";
 export type { FlowDefinition, FlowComponent, FlowAction, SelectOption, ChartArtifact } from "./flow/builder.js";
 export { buildPlanFlow, PLAN_COMPONENT_ID } from "./flow/plan-flow.js";
 export { cardClickStartsRun } from "./flow/card-runs.js";
@@ -220,7 +221,6 @@ export {
 } from "./attachment-types.js";
 export type { AttachmentFamily, InboundAttachmentFamily } from "./attachment-types.js";
 
-export * from "./reply-format/index.js";
 export { LOOP_KINDS, LOOP_COMMANDS, parseLoopKind, withLoopKind, loopCommandFor, loopCommandForWord, loopModeLog, type LoopKind, type LoopKey, type LoopCloseCheck, type LoopCommandDef, type LoopJudge, type CustomLoopInfo, loopFromPayload, resolveLoop } from "./loop-commands.js";
 export { LOOP_SKILL_BUNDLES, LOOP_SKILL_BUNDLE_IDS, LOOP_TEMPLATES, LOOP_TEMPLATE_IDS, DEFAULT_MAX_RETRIES, MAX_SEQUENCE_STEPS, MIN_SEQUENCE_STEPS, fillStepArgs, getLoopTemplate, buildCustomLoopDef, type LoopSequenceStep, type LoopTemplate, type LoopTemplateId, type CustomLoopCommand } from "./loop-templates.js";
 export {

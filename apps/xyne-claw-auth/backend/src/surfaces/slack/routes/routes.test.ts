@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../../lib/internal-call.js", () => ({ serviceCallsConfigured: () => true, runtimeAuthHeaders: () => ({}) }));
 import express, { type NextFunction, type Request, type Response } from "express";
-import { URL_VERIFICATION_SCANS_PER_MINUTE } from "../const.js";
 import { ORG_LEVEL_TENANT_ID } from "../store.js";
 
 vi.stubEnv("ENCRYPTION_KEY", "00".repeat(32));
@@ -25,9 +24,9 @@ const mocks = vi.hoisted(() => ({
   surfaceAgent: null as Record<string, any> | null,
   install: null as Record<string, any> | null,
   surfaceAgentStatuses: [] as Array<Record<string, any>>,
-  challengeSecrets: [] as Array<{ signingSecret: string | null }>,
+  challengeSecret: null as { signingSecret: string | null } | null,
   workspaceFindManyArgs: null as Record<string, unknown> | null,
-  challengeFindManyArgs: [] as Array<Record<string, unknown>>,
+  challengeFindArgs: [] as Array<Record<string, unknown>>,
   userFindFirstArgs: null as Record<string, unknown> | null,
   connectedUpsert: vi.fn(async () => ({})),
   surfaceAgentUpsert: vi.fn(async () => ({ id: "surface-agent-1" })),
@@ -241,12 +240,12 @@ vi.mock("../../../db.js", () => ({
       upsert: mocks.surfaceAgentUpsert,
       update: mocks.surfaceAgentUpdate,
       findUnique: vi.fn(async () => mocks.surfaceAgent),
-      findFirst: vi.fn(async () => mocks.surfaceAgent),
-      findMany: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
-        if ("agent" in where) return mocks.surfaceAgentStatuses;
-        mocks.challengeFindManyArgs.push(where);
-        return mocks.challengeSecrets;
+      findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
+        if (!("signingSecret" in where)) return mocks.surfaceAgent;
+        mocks.challengeFindArgs.push(where);
+        return mocks.challengeSecret;
       }),
+      findMany: vi.fn(async () => mocks.surfaceAgentStatuses),
     },
     surfaceAgentInstall: {
       findUnique: vi.fn(async () => mocks.install),
@@ -384,9 +383,9 @@ describe("Slack surfaces route", () => {
       botUserId: "U-BOT",
     };
     mocks.surfaceAgentStatuses = [];
-    mocks.challengeSecrets = [];
+    mocks.challengeSecret = null;
     mocks.workspaceFindManyArgs = null;
-    mocks.challengeFindManyArgs = [];
+    mocks.challengeFindArgs = [];
     mocks.userFindFirstArgs = null;
     mocks.connectedUpsert.mockClear();
     mocks.surfaceAgentUpsert.mockReset().mockResolvedValue({ id: "surface-agent-1" });
@@ -513,6 +512,7 @@ describe("Slack surfaces route", () => {
     });
     expect(response.status).toBe(200);
     expect(mocks.rotateStored).toHaveBeenCalledWith("org-slack");
+    expect(mocks.slack.manifestCreate.mock.calls[0]![0].manifest.settings.event_subscriptions.request_url).toMatch(/\/surfaces\/slack\/events\?agent=agent-1$/);
     expect(mocks.surfaceAgentUpsert).toHaveBeenCalledWith(
       expect.objectContaining({
         create: expect.objectContaining({
@@ -599,8 +599,10 @@ describe("Slack surfaces route", () => {
     >;
     const storedManifestHash = updateCalls[0]![0].data.manifestHash;
     const { createHash } = await import("node:crypto");
+    // The hash is of the template: the same manifest without the agent named in its events URL.
+    const template = JSON.stringify(updateArgs.manifest).replace(/\?agent=[^"]*/, "");
     expect(storedManifestHash).toBe(
-      createHash("sha256").update(JSON.stringify(updateArgs.manifest)).digest("hex"),
+      createHash("sha256").update(template).digest("hex"),
     );
     const install = new URL(response.body.data.installUrl);
     expect(install.searchParams.get("client_id")).toBe("client-per-agent");
@@ -1331,30 +1333,21 @@ describe("Slack surfaces route", () => {
     expect(apology).toMatchObject({ channel: "C123", thread_ts: "401.01" });
   });
 
-  it("checks stored per-app secrets until one verifies a url_verification challenge", async () => {
-    mocks.challengeSecrets = [
-      { signingSecret: "encrypted:first-secret" },
-      { signingSecret: "encrypted:matching-secret" },
-    ];
+  it("checks a url_verification against the one app its URL or body names", async () => {
+    const body = { type: "url_verification", challenge: "challenge-token" };
+    mocks.challengeSecret = { signingSecret: "encrypted:matching-secret" };
     mocks.acceptedSecrets.add("matching-secret");
-    const response = await request("POST", "/events", {
-      body: { type: "url_verification", challenge: "challenge-token" },
-    });
-    expect(response).toEqual({ status: 200, body: { challenge: "challenge-token" } });
+    expect(await request("POST", "/events?agent=agent-1", { body })).toEqual({ status: 200, body: { challenge: "challenge-token" } });
+    expect((await request("POST", "/events", { body: { ...body, api_app_id: "A-MATCH" } })).status).toBe(200);
+    const rest = { surface: { key: "slack" }, signingSecret: { not: null } };
+    expect(mocks.challengeFindArgs).toEqual([{ agentId: "agent-1", ...rest }, { externalAppId: "A-MATCH", ...rest }]);
   });
 
-  it("checks api_app_id-matched secrets before the url_verification fallback scan", async () => {
-    mocks.challengeSecrets = [{ signingSecret: "encrypted:matching-secret" }];
+  it("answers 401 to a url_verification that names no app, reading no secret", async () => {
+    mocks.challengeSecret = { signingSecret: "encrypted:matching-secret" };
     mocks.acceptedSecrets.add("matching-secret");
-    const response = await request("POST", "/events", {
-      body: { type: "url_verification", api_app_id: "A-MATCH", challenge: "challenge-token" },
-    });
-    expect(response.status).toBe(200);
-    expect(mocks.challengeFindManyArgs[0]).toEqual({
-      signingSecret: { not: null },
-      externalAppId: "A-MATCH",
-    });
-    expect(mocks.challengeFindManyArgs).toHaveLength(1);
+    expect((await request("POST", "/events", { body: { type: "url_verification", challenge: "challenge-token" } })).status).toBe(401);
+    expect(mocks.challengeFindArgs).toHaveLength(0);
   });
 
   const now = (): string => String(Math.floor(Date.now() / 1000));
@@ -1364,30 +1357,14 @@ describe("Slack surfaces route", () => {
     ["an old timestamp", () => ({ "x-slack-request-timestamp": String(Number(now()) - 3600), "x-slack-signature": signature })],
     ["a signature of another form", () => ({ "x-slack-request-timestamp": now(), "x-slack-signature": "v0=short" })],
   ])("answers 401 to a url_verification with %s, reading no secret", async (_what, slackHeaders) => {
-    mocks.challengeSecrets = [{ signingSecret: "encrypted:matching-secret" }];
+    mocks.challengeSecret = { signingSecret: "encrypted:matching-secret" };
     mocks.acceptedSecrets.add("matching-secret");
-    const response = await request("POST", "/events", {
+    const response = await request("POST", "/events?agent=agent-1", {
       body: { type: "url_verification", challenge: "challenge-token" },
       slackHeaders: slackHeaders(),
     });
     expect(response.status).toBe(401);
-    expect(mocks.challengeFindManyArgs).toHaveLength(0);
-  });
-
-  it("limits url_verification checks against every app per address, not those that match the named app", async () => {
-    const body = { type: "url_verification", challenge: "challenge-token" };
-    const ip = "192.0.2.77";
-    for (let i = 0; i < URL_VERIFICATION_SCANS_PER_MINUTE; i++) {
-      expect((await request("POST", "/events", { body, ip })).status).toBe(401);
-    }
-    const scans = mocks.challengeFindManyArgs.length;
-    expect((await request("POST", "/events", { body, ip })).status).toBe(429);
-    expect(mocks.challengeFindManyArgs).toHaveLength(scans);
-
-    mocks.challengeSecrets = [{ signingSecret: "encrypted:matching-secret" }];
-    mocks.acceptedSecrets.add("matching-secret");
-    expect((await request("POST", "/events", { body: { ...body, api_app_id: "A-MATCH" }, ip })).status).toBe(200);
-    expect((await request("POST", "/events", { body, ip: "192.0.2.78" })).status).toBe(200);
+    expect(mocks.challengeFindArgs).toHaveLength(0);
   });
 });
 

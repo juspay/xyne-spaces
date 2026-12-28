@@ -20,7 +20,8 @@
  */
 import { isDigitalTwinAgent } from "xyne-claw-shared";
 import { prisma } from "../../db.js";
-import { getAgentBackfillQueue } from "../../queue/agent-backfill-queue.js";
+import { AGENT_BACKFILL_QUEUE_NAME, getAgentBackfillQueue, type AgentBackfillJobData } from "../../queue/agent-backfill-queue.js";
+import { openJob } from "../../queue/sealed-job.js";
 import { addGrant, isPersonInOrg, isSelf, type Principal } from "../principal.js";
 import * as agent from "./agent.js";
 import * as org from "./org.js";
@@ -95,6 +96,6 @@ export async function batch(p: Principal, id: string): Promise<boolean> {
  */
 export async function backfillJob(p: Principal, jobId: string, req: { params: Record<string, string | undefined> }): Promise<boolean> {
   if (p.kind !== "user" || !p.orgId) return false;
-  const job = await getAgentBackfillQueue().getJob(jobId);
-  return !!job && job.data.orgId === p.orgId && job.data.agentSlug === req.params["agentSlug"];
+  const job = openJob<AgentBackfillJobData>(AGENT_BACKFILL_QUEUE_NAME, await getAgentBackfillQueue().getJob(jobId));
+  return !!job && job.orgId === p.orgId && job.agentSlug === req.params["agentSlug"];
 }

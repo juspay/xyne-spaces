@@ -66,6 +66,10 @@ describe("formatStopReply", () => {
       .toBe("_**Stopped.** Cancelled 1 run._");
   });
 
+  it("names runs that waited for the model provider", () => {
+    expect(formatStopReply("askpmm", { ...base, retries: 1 }, false)).toContain("ropped 1 run waiting for the model provider");
+  });
+
   it("never mentions a zero count", () => {
     const reply = formatStopReply("askpmm", { ...base, stopped: 1, hadRunningRows: true }, false);
     expect(reply).not.toContain("0 ");

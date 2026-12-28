@@ -27,16 +27,19 @@ export interface AgentPrivacy {
 export const DEFAULT_AGENT_PRIVACY: AgentPrivacy = { mode: "everyone", whitelist: [] };
 
 /**
- * Read the privacy block from an agent's config. Tolerant of legacy/absent
- * shapes: anything that isn't an explicit, well-formed "whitelist" resolves to
- * "everyone" so a malformed config never silently locks an agent.
+ * Read the privacy block from an agent's config. Absent (or empty) is
+ * "everyone"; a block that says something else than the two modes is nobody,
+ * until it is saved again.
  */
 export function parseAgentPrivacy(config: Record<string, unknown> | null | undefined): AgentPrivacy {
   const raw = (config as Record<string, unknown> | null | undefined)?.["privacy"];
-  if (!raw || typeof raw !== "object") return { ...DEFAULT_AGENT_PRIVACY };
+  if (raw === undefined || raw === null) return { ...DEFAULT_AGENT_PRIVACY };
+  if (typeof raw !== "object" || Array.isArray(raw)) return { mode: "whitelist", whitelist: [] };
+  if (Object.keys(raw).length === 0) return { ...DEFAULT_AGENT_PRIVACY };
 
   const obj = raw as { mode?: unknown; whitelist?: unknown };
-  if (obj.mode !== "whitelist") return { ...DEFAULT_AGENT_PRIVACY };
+  if (obj.mode === "everyone") return { ...DEFAULT_AGENT_PRIVACY };
+  if (obj.mode !== "whitelist") return { mode: "whitelist", whitelist: [] };
 
   const whitelist = Array.isArray(obj.whitelist)
     ? obj.whitelist.filter((u): u is string => typeof u === "string" && u.length > 0)

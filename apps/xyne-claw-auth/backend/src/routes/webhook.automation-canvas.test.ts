@@ -69,7 +69,6 @@ vi.mock("../repositories/index.js", () => ({
   agentShareRepository: {},
   agentRunRepository: {},
   chatMessageRepository: {},
-  agentChainWorkflowRepository: {},
   activeGoalRepository: {},
   experimentRepository: {},
   agentRequestRepository: {},

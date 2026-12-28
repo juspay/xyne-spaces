@@ -6,6 +6,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  A2A_DEFAULTS,
   AgentDelegationGovernor,
   buildCallableAgentTools,
   clampMaxDelegationsPerRun,
@@ -77,6 +78,41 @@ describe("A2A delegation governor", () => {
     // One runs, the other is refused as tool output (never thrown).
     expect(results.filter((r) => r.isError)).toHaveLength(1);
     expect(order.filter((o) => o.startsWith("start:"))).toHaveLength(1);
+  });
+
+  it("a finite concurrency runs that many at once and the rest as they end", async () => {
+    let running = 0;
+    let most = 0;
+    const slow: NestedAgentRunner = async ({ question }) => {
+      most = Math.max(most, ++running);
+      await sleep(10);
+      running--;
+      return { text: question };
+    };
+    const g = new AgentDelegationGovernor({ ownerSlug: "xyne", maxDelegationsPerRun: 7, concurrency: 3 });
+    const [tool] = buildCallableAgentTools([infra], g, slow);
+    const results = await Promise.all(Array.from({ length: 7 }, (_, i) => tool.execute(`c${i}`, { task: `t${i}` })));
+    expect(results.map((r) => r.content[0].text)).toEqual(["t0", "t1", "t2", "t3", "t4", "t5", "t6"]);
+    expect(most).toBe(3);
+  });
+
+  it("the runs of one pod share its delegation slots", async () => {
+    let running = 0;
+    let most = 0;
+    const slow: NestedAgentRunner = async ({ question }) => {
+      most = Math.max(most, ++running);
+      await sleep(10);
+      running--;
+      return { text: question };
+    };
+    const calls = Array.from({ length: 3 }, (_, run) => {
+      const g = new AgentDelegationGovernor({ ownerSlug: `r${run}`, maxDelegationsPerRun: 20, concurrency: 20 });
+      const [tool] = buildCallableAgentTools([infra], g, slow);
+      return Array.from({ length: 20 }, (_, i) => tool.execute(`c${i}`, { task: "t" }));
+    }).flat();
+    const results = await Promise.all(calls);
+    expect(results.some((r) => r.isError)).toBe(false);
+    expect(most).toBe(A2A_DEFAULTS.CONCURRENCY_PER_POD);
   });
 
   it("childGovernor inherits the parent's concurrency", () => {

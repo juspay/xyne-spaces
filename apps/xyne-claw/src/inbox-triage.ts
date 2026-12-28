@@ -166,7 +166,7 @@ export interface ExtractedLoop {
   confidence: number;
 }
 
-export interface ExtractResult {
+interface ExtractResult {
   summary: string;
   loops: ExtractedLoop[];
 }

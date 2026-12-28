@@ -22,6 +22,7 @@ import { holdRunScopeToken } from "./run-encryption-scope.js";
 import { isSafeId, isSafeObjectKey, isSessionOf } from "./safe-id.js";
 import { finishedResult, type MarkerRun } from "./result-marker.js";
 import { runMemoryBankId } from "./memory-search.js";
+import { isAllowedCwd } from "./workspace.js";
 
 const clog = createLogger("run-execution");
 
@@ -129,7 +130,6 @@ export interface InternalRunPayload {
   /** Names of the background tasks stopped at the last handover (run-queue-worker.ts). */
   stoppedTasks?: string[];
   optimizations?: unknown;
-  memoryBankId?: string;
   /** Digital Twin mention flow: who @mentioned the user, and the channel name.
    *  Fed into the twin_deliver mandate's who/where line in the SYSTEM prompt so
    *  the model knows who's asking and where — the thread history only carries a
@@ -250,7 +250,6 @@ export async function executeRunFromPayload(
     fastMode,
     resumedFromHandoff,
     optimizations,
-    memoryBankId: payloadMemoryBankId,
     orgId,
     senderName,
     channelName,
@@ -277,13 +276,17 @@ export async function executeRunFromPayload(
     clog.error(`[run-execution] refusing run: one of its ids has an unsafe format`);
     return "failed";
   }
+  if (requestCwd !== undefined && !(typeof requestCwd === "string" && isAllowedCwd(requestCwd))) {
+    clog.error(`[run-execution] refusing run: its cwd is not under an allowed root`);
+    return "failed";
+  }
   // Queued runs reach here without /run; hold the encryption scope for them too.
   if (payload.encryptionScopeToken !== undefined && !holdRunScopeToken(sessionId, (userId ?? "").trim(), String(payload.encryptionScopeToken))) {
     clog.error(`[run-execution] refusing run: encryptionScopeToken does not match its session/user (sessionId=${sessionId})`);
     return "failed";
   }
   // The agent's bank in the run's org, as /run derives it (memory-search.ts).
-  const memoryBankId = runMemoryBankId(agentSlug, orgId, payloadMemoryBankId);
+  const memoryBankId = runMemoryBankId(agentSlug, orgId);
   const effectiveMode = resolveTaskCommandMode(payload.dataPlane?.task?.command, mode);
   const experiment = normalizeExperimentContext(rawExperiment);
   const activeRun = ensureActiveRun(sessionId, payload);

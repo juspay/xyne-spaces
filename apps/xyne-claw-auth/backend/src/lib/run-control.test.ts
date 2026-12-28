@@ -38,7 +38,7 @@ vi.mock("./run-bridge.js", () => ({
   postBrokenSseTerminalCallback: m.postBrokenSseTerminalCallback,
 }));
 
-const { runFor, openRunStream, cancelRun, cloneSession } = await import("./run-control.js");
+const { runFor, openRunStream, cancelRun, clearSession, cloneSession } = await import("./run-control.js");
 
 const sse = (...frames: string[]) =>
   new ReadableStream<Uint8Array>({
@@ -271,6 +271,16 @@ describe("run-control", () => {
       signed: { scopeToken: "scope o1/u1/a1/chat-1", deviceSignature: "d.p.s" },
       encryptionTransferToken: "transfer o1/u1/a1 chat-1 chat-2", refs: ["r_1"],
     });
+  });
+
+  it("waits for the bucket when a session is cleared or copied", async () => {
+    m.internalFetch.mockImplementation(async () => new Response(JSON.stringify({ success: true }), { status: 200 }));
+    await clearSession({ conversationId: "chat-1" });
+    await cloneSession({ ...copy, source: "chat-1", target: "chat-2", fork: {} });
+    expect(m.internalFetch.mock.calls.map(([url, , opts]) => [url, opts])).toEqual([
+      ["http://claw.local/clear-session", { timeoutMs: 120_000 }],
+      ["http://claw.local/clone-session", { timeoutMs: 120_000 }],
+    ]);
   });
 
   it("cloneSession names a copy the person's device didn't approve as a run is named, and no other failure", async () => {

@@ -2,11 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowClockwiseIcon, DownloadSimpleIcon, LockKeyIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import {
   ApiError,
-  getLoginUrl,
   getPublicDesignArtifact,
   getPublicDesignArtifactHtml,
   type PublicDesignArtifact,
 } from "../../lib/api";
+import { useAuth } from "../../hooks/useAuth";
 import { HtmlPreviewFrame } from "./HtmlPreviewFrame";
 
 function tokenFromFragment(): string {
@@ -18,6 +18,8 @@ function tokenFromFragment(): string {
 }
 
 export function PublicDesignSharePage() {
+  // Settled once a login that comes back here is finished; until then the share would ask for one again.
+  const auth = useAuth();
   const token = useMemo(tokenFromFragment, []);
   const [metadata, setMetadata] = useState<PublicDesignArtifact | null>(null);
   const [html, setHtml] = useState<string | null>(null);
@@ -28,6 +30,7 @@ export function PublicDesignSharePage() {
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
+    if (auth.status === "loading") return;
     let cancelled = false;
     setError(null);
     setAuthRequired(false);
@@ -52,13 +55,7 @@ export function PublicDesignSharePage() {
         setError(err instanceof Error ? err.message : "This shared design is unavailable.");
       });
     return () => { cancelled = true; };
-  }, [token, reload]);
-
-  const signIn = () => {
-    const loginUrl = getLoginUrl();
-    const separator = loginUrl.includes("?") ? "&" : "?";
-    window.location.href = `${loginUrl}${separator}redirect_to=${encodeURIComponent(window.location.href)}`;
-  };
+  }, [token, reload, auth.status]);
 
   const download = () => {
     if (html === null) return;
@@ -122,11 +119,12 @@ export function PublicDesignSharePage() {
               </p>
               <button
                 type="button"
-                onClick={signIn}
+                onClick={auth.login}
                 className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-md bg-xyne-fg-primary px-4 text-[12px] font-medium text-xyne-fg-inverse"
               >
                 Sign in and continue
               </button>
+              {auth.loginError && <p role="alert" className="mt-3 text-[13px] text-xyne-error">{auth.loginError}</p>}
             </div>
           </div>
         ) : error ? (
