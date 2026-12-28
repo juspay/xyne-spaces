@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../core/unreadable-string.js';
 import { CommandAccessibility, CommandType } from '../../enums.js';
 import { channel } from './channel/index.js';
 import { installed } from './installed/index.js';
@@ -25,7 +26,7 @@ const appCommand = z.object({
   updatedAt: dateish,
 });
 
-/** An app, as stored (its signing secret is returned to its creator on create; see `signing-secret`). */
+/** An app, as stored, without its signing secret (see `signing-secret`). */
 const appRow = z.object({
   id: z.string(),
   name: z.string(),
@@ -35,7 +36,6 @@ const appRow = z.object({
   createdBy: z.string(),
   workspaceId: z.string(),
   webhookUrl: z.string().nullable(),
-  signingSecret: z.string(),
   version: z.number(),
   orgId: z.string(),
   scope: z.string(),
@@ -83,7 +83,7 @@ export const appManagement = route('/app-management', {
     response: z.object({ message: z.string(), webhookUrl: z.string().nullable() }),
   },
   regenerateJwt: { method: 'POST', path: '/regenerate-jwt/:appId', params: appId, response: z.object({ jwtToken: z.string() }) },
-  signingSecret: { method: 'POST', path: '/signing-secret/:appId', params: appId, response: z.object({ signingSecret: z.string() }) },
+  signingSecret: { method: 'POST', path: '/signing-secret/:appId', params: appId, response: z.object({ signingSecret: unreadableString() }) },
   botChannels: {
     method: 'GET',
     path: '/bot-channels/:appId',

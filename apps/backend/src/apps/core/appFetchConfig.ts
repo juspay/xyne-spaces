@@ -26,6 +26,7 @@ import {
 } from '@/automations/engine/webhook-step-encryption';
 import { buildWebhookHeaders, toWebhookFormBody } from '@/automations/engine/webhook-request';
 import { buildSignedAppRequestHeaders } from './webhookRequestSigner';
+import { signAppFetch, type AppSecret } from '@/services/encryption/appSecret';
 
 /** Path suggested when an install has no config yet. */
 export const DEFAULT_EXPORT_PATH = '/export/messages';
@@ -651,12 +652,12 @@ export interface SignedFetchRequest {
  * Returns the URL and init separately; dispatching (host rewriting, SSRF guard)
  * stays with the caller, which already owns that policy.
  */
-export function buildSignedFetchRequest(params: {
+export async function buildSignedFetchRequest(params: {
   config: AppFetchConfig;
   vars: AppFetchVariables;
-  signingSecret: string;
-}): SignedFetchRequest {
-  const { config, vars, signingSecret } = params;
+  app: AppSecret;
+}): Promise<SignedFetchRequest> {
+  const { config, vars, app } = params;
 
   // Query values are percent-encoded; the template's own separators are not.
   const renderedUrl = renderTemplate(config.url, vars, 'url');
@@ -694,15 +695,17 @@ export function buildSignedFetchRequest(params: {
 
   Object.assign(
     headers,
-    buildSignedAppRequestHeaders({
-      signingSecret,
-      method: config.method,
-      host: url.host,
-      pathWithQuery: `${url.pathname}${url.search}`,
-      installedAppId: vars.installedApp.id,
-      channelId: vars.channel.id,
-      bodyHash: sha256Hex(body ?? ''),
-    }),
+    buildSignedAppRequestHeaders(
+      await signAppFetch(app, {
+        method: config.method,
+        host: url.host,
+        pathWithQuery: `${url.pathname}${url.search}`,
+        installedAppId: vars.installedApp.id,
+        channelId: vars.channel.id,
+        bodyHash: sha256Hex(body ?? ''),
+      }),
+      { installedAppId: vars.installedApp.id, channelId: vars.channel.id },
+    ),
   );
 
   return {

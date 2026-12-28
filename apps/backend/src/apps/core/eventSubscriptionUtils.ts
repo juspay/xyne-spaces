@@ -5,38 +5,27 @@ import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import type { CanvasRefs } from '@/utils/canvasRef';
-import { decrypt } from '@/services/encryptionService';
 import { prepareAppWebhookDispatch } from './appUrlResolver';
 import { safeWebhookFetch } from '@/utils/ssrfGuard';
 import { externalBody, type ExternalResponse } from '@/services/encryption/egress';
-import crypto from 'crypto';
 import { repositories } from '@/database/repositories';
 import { agentInstallsForUsers, dispatchAgentEvent } from '@/claw/events';
+import { signForApp, webhookSecret, type AppSecret } from '@/services/encryption/appSecret';
 
 const installedAppsRepository = new InstalledAppsRepository();
 
 
-export function signWebhookPayload(payload: string, signingSecret: string): string {
-    return crypto
-        .createHmac('sha256', signingSecret)
-        .update(payload)
-        .digest('hex');
-}
-
 export async function sendWebhookNotification(
     webhookUrl: string,
     event: BaseAppEvent,
-    signingSecret: string,
+    app: AppSecret,
     canvasRefs?: CanvasRefs,
 ): Promise<ExternalResponse> {
     // Sealed fields (message content, file names, call titles) go out as the values they hold:
     // ciphertext the egress proxy opens inside its seal, or the text when nothing is encrypted.
     const payload = externalBody(event);
-    const signature = signWebhookPayload(payload, signingSecret);
-
     const { url, headers, isInternal } = await prepareAppWebhookDispatch(webhookUrl, {
         'Content-Type': 'application/json',
-        'X-Xyne-Signature': signature,
         'X-Source': 'XyneSpaces',
     });
 
@@ -44,7 +33,7 @@ export async function sendWebhookNotification(
     // signs and seals the event to the proxy's key, so only the proxy can read it or see
     // where it goes. Internal targets (trusted in-cluster pods) stay direct.
     if (config.internal.transitProxyEgressUrl && !isInternal) {
-        return deliverViaEgressProxy(url, payload, signingSecret, event, canvasRefs);
+        return deliverViaEgressProxy(url, payload, app, event, canvasRefs);
     }
     // `{{canvasRef:…}}` is filled in only by the egress proxy; the backend can't.
     // TODO(claw-enc): the only internal target, claw-auth, ignores CALL_SUMMARY_READY today. If it
@@ -56,7 +45,7 @@ export async function sendWebhookNotification(
     try {
         const init: RequestInit = {
             method: 'POST',
-            headers,
+            headers: { ...headers, 'X-Xyne-Signature': await signForApp(app, payload) },
             body: payload,
             // 'manual' so a 3xx to an internal host cannot bypass the guard above.
             redirect: 'manual',
@@ -95,7 +84,7 @@ export async function sendWebhookNotification(
 async function deliverViaEgressProxy(
     webhookUrl: string,
     payload: string,
-    signingSecret: string,
+    app: AppSecret,
     event: BaseAppEvent,
     canvasRefs?: CanvasRefs,
 ): Promise<ExternalResponse> {
@@ -104,7 +93,7 @@ async function deliverViaEgressProxy(
         proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
         body: payload,
         ...('workspaceId' in event.payload && event.payload.workspaceId ? { workspaceId: event.payload.workspaceId } : {}),
-        target: { type: 'webhook', url: webhookUrl, signingSecret },
+        target: { type: 'webhook', url: webhookUrl, ...webhookSecret(app) },
     });
     const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
         method: 'POST',
@@ -193,13 +182,11 @@ export async function handleEventSubscriptionsForUsers(
 
     appsToNotify.map(async (app) => {
         try {
-            const secretEnc = app.app?.signingSecret;
-            if (!secretEnc) {
+            if (!app.app?.signingSecret) {
                 logger.warn(`App has no signing secret; skipping webhook`, { userId: app.userId });
                 return { success: false, userId: app.userId, webhookUrl: app.webhookUrl };
             }
-            const decryptedSigningSecret = decrypt(secretEnc);
-            await sendWebhookNotification(app.webhookUrl!, event, decryptedSigningSecret);
+            await sendWebhookNotification(app.webhookUrl!, event, app.app);
             return { success: true, userId: app.userId, webhookUrl: app.webhookUrl };
         } catch (error) {
             logger.error(`Failed to send webhook notification`, {

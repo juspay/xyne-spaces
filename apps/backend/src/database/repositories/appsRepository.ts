@@ -4,7 +4,7 @@ import { vespaQueue } from '@/queues/vespaQueue';
 import { appSchema } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
 import crypto from 'crypto';
-import { encrypt } from '@/services/encryptionService';
+import type { DbApps } from '@/database/db';
 
 export interface CreateAppInput {
   name: string;
@@ -15,7 +15,7 @@ export interface CreateAppInput {
 }
 
 export class AppsRepository extends BaseRepository<
-  Prisma.AppsGetPayload<{}>,
+  DbApps,
   Prisma.AppsUncheckedCreateInput,
   Prisma.AppsUpdateInput
 > {
@@ -66,7 +66,7 @@ export class AppsRepository extends BaseRepository<
       workspaceId: creator.workspaceId,
       scope: "ORG",
       version: 1,
-      signingSecret: await encrypt(crypto.randomBytes(32).toString('hex')),
+      signingSecret: crypto.randomBytes(32).toString('hex'),
       createdAt: now,
       updatedAt: now,
     };

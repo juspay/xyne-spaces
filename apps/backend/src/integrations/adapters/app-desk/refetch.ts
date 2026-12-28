@@ -21,7 +21,6 @@ import { BaseRefetch, RefetchOptions, RefetchResult } from '../../core/baseRefet
 import { resolveAppDeskInstalledAppId, scopeExternalMessageIdToSource } from '../../core/deskSources';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
-import { decrypt } from '@/services/encryptionService';
 import { repositories } from '@/database/repositories';
 import { ExternalSourceRepository, MAILBOX_SOURCE_TYPES } from '@/database/repositories/externalSourceRepository';
 import { ExternalMessageRepository } from '@/database/repositories/externalMessageRepository';
@@ -59,6 +58,7 @@ import { AppDeskExportMessage, AppDeskExportPage } from './types';
 import { mapSealedExportPage } from './sealedExport';
 import { AppDeskExportError, AppDeskExportThrottledError } from './errors';
 import { DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
+import type { AppSecret } from '@/services/encryption/appSecret';
 
 const TAG = '[AppDeskRefetch]';
 const MAX_PAGES = 500;
@@ -195,7 +195,7 @@ export class AppDeskRefetch extends BaseRefetch {
         appId: true,
         webhookUrl: true,
         userId: true,
-        app: { select: { signingSecret: true } },
+        app: { select: { signingSecret: true, workspaceId: true } },
       },
     });
     if (!installedApp) {
@@ -208,7 +208,7 @@ export class AppDeskRefetch extends BaseRefetch {
         `${TAG} app backing source ${source.name} has no signing secret — cannot authenticate export`,
       );
     }
-    const signingSecret = decrypt(installedApp.app.signingSecret);
+    const app = installedApp.app;
     // How to call the app — URL, method, headers, body template — is per-install
     // configuration, not something this adapter derives. A missing or malformed
     // config is a hard stop: there is no default endpoint to fall back to.
@@ -399,7 +399,7 @@ export class AppDeskRefetch extends BaseRefetch {
         try {
           page = await this.fetchPage(
             fetchConfig,
-            signingSecret,
+            app,
             buildVars(cursor, offset),
             deadline,
             source.workspaceId,
@@ -577,7 +577,7 @@ export class AppDeskRefetch extends BaseRefetch {
    */
   private async fetchPage(
     fetchConfig: AppFetchConfig,
-    signingSecret: string,
+    app: AppSecret,
     vars: AppFetchVariables,
     deadline: number,
     workspaceId: string,
@@ -587,7 +587,7 @@ export class AppDeskRefetch extends BaseRefetch {
       // we back off, and the contract has apps reject signatures outside a
       // ±5 min skew window. The body is re-rendered with it so it stays the
       // body the fresh signature covers.
-      const request = buildSignedFetchRequest({ config: fetchConfig, vars, signingSecret });
+      const request = await buildSignedFetchRequest({ config: fetchConfig, vars, app });
 
       let response: Response;
       let sealed: boolean;
