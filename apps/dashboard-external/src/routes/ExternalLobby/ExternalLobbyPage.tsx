@@ -251,6 +251,12 @@ export function ExternalLobbyPage() {
         dispatch({ type: 'SET_CALL_ENDED' });
         return;
       }
+      // Every call is encrypted: never connect without a key.
+      if (!joinData.encryption) {
+        setJoinError('Couldn’t get this call’s encryption key. Please ask to join again.');
+        dispatch({ type: 'JOIN_FAILED' });
+        return;
+      }
       setJoinError('');
       dispatch({
         type: 'SET_IN_CALL',

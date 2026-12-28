@@ -195,6 +195,7 @@ import { redisService } from '@/services/redisService';
 import { queueScheduledCallPillSync } from '@/services/scheduledCallPillSync';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import type { CallEncryptionState } from '@/database/repositories/callRepository';
+import type { DbCall } from '@/database/db';
 import { config } from '@/config/env';
 import { processMeetLinksFromChatMessage } from '@/services/meetLinkService';
 import { bookmarkReminderService } from '@/services/bookmarkReminderService';
@@ -5471,6 +5472,13 @@ export function createMutators(
         async ({ tx, args: { callId, participantId } }) => {
           const call = await tx.run(zql.calls.where('id', callId).one());
           if (!call) throw new Error('Call not found');
+          const participant = await tx.run(zql.call_participants.where('id', participantId).one());
+          if (participant?.callId !== call.id) throw new Error('Participant not found in this call');
+          // Without a key box the guest could not join: keep them waiting for someone who can share the key.
+          const hasKeyBox = Boolean((participant.metadata as CallParticipantMetadata | null)?.guestKeyBox);
+          if (participant.isExternal && !hasKeyBox && (await callEncryptionService.isServiceKeyedForJoin({ ...call, metadata: call.metadata as DbCall['metadata'] }, async () => null))) {
+            throw new Error('The call key has not been shared with this guest');
+          }
           await tx.mutate.call_participants.update({
             id: participantId,
             response: InvitationResponse.ACCEPTED,
