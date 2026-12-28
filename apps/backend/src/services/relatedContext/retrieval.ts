@@ -174,7 +174,6 @@ export {};
 //         mail: {},
 //         call: {},
 //         workspaceId: ctx.auth.workspaceId,
-//         privateQuery: true,
 //         literalQuery: true,
 //         ...kind.filters,
 //       }

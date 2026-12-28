@@ -2,6 +2,10 @@ import { BaseStrategy } from "./BaseStrategy.js"
 import type { ProcessingResult, StrategyConfig, ChunkMetadata } from "../types.js"
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs"
 
+/** Where reading stops: what was read by then is kept, so the start of a very long PDF can still be found. */
+const MAX_TEXT_CHARS = 10_000_000
+const MAX_READ_MS = 40_000
+
 export class PdfJsStrategy extends BaseStrategy {
     private config: Required<Pick<StrategyConfig, "chunkSize" | "chunkOverlap">>
 
@@ -24,18 +28,15 @@ export class PdfJsStrategy extends BaseStrategy {
      * Parse PDF and extract text chunks using pdfjs-dist with spatial awareness
      */
     async parse(buffer: Buffer, vespaDocId: string): Promise<ProcessingResult> {
-        try {
+        // Load the document using legacy build for Node.js compatibility
+        const loadingTask = pdfjsLib.getDocument({
             // Convert Buffer to Uint8Array for pdfjs-dist
-            const data = new Uint8Array(buffer)
-
-            // Load the document using legacy build for Node.js compatibility
-            const loadingTask = pdfjsLib.getDocument({
-                data,
-                useSystemFonts: true,
-                disableFontFace: true,
-                verbosity: 0, // Suppress warnings
-            })
-
+            data: new Uint8Array(buffer),
+            useSystemFonts: true,
+            disableFontFace: true,
+            verbosity: 0, // Suppress warnings
+        })
+        try {
             const doc = await loadingTask.promise
             const numPages = doc.numPages
             // Track which pages each paragraph came from
@@ -43,7 +44,9 @@ export class PdfJsStrategy extends BaseStrategy {
             const paragraphPages: number[] = []  // parallel: page number for each paragraph
 
             // Extract text from each page using spatial logic
-            for (let i = 1; i <= numPages; i++) {
+            const stopAt = Date.now() + MAX_READ_MS
+            let textChars = 0
+            for (let i = 1; i <= numPages && textChars < MAX_TEXT_CHARS && Date.now() < stopAt; i++) {
                 const page = await doc.getPage(i)
 
                 const textContent = await page.getTextContent({
@@ -114,6 +117,7 @@ export class PdfJsStrategy extends BaseStrategy {
                     .filter(l => l.length > 0)
 
                 for (const para of pageParagraphs) {
+                    textChars += para.length
                     allParagraphs.push(para)
                     paragraphPages.push(i)  // record the 1-indexed page for this paragraph
                 }
@@ -121,10 +125,6 @@ export class PdfJsStrategy extends BaseStrategy {
                 // Clean up page resources
                 page.cleanup()
             }
-
-            // pdfjs-dist v6 moved destroy() to the loading task; it tears down
-            // the document and its worker.
-            await loadingTask.destroy()
 
             // Chunk based on paragraphs, tracking which pages each chunk covers
             const { chunks, chunks_map } = this.chunkByParagraphsWithMeta(allParagraphs, paragraphPages)
@@ -143,6 +143,10 @@ export class PdfJsStrategy extends BaseStrategy {
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error)
             throw new Error(`PDF.js parsing failed: ${message}`)
+        } finally {
+            // pdfjs-dist v6 moved destroy() to the loading task; it tears down
+            // the document and its worker.
+            await loadingTask.destroy()
         }
     }
 

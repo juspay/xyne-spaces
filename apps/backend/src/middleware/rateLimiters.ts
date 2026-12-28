@@ -117,6 +117,23 @@ export const RATE_LIMITS = {
       timestamp: new Date().toISOString(),
     }),
   },
+  clawSearch: {
+    max: 120,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { success: false, error: 'Too many searches. Please slow down and try again shortly.' },
+  },
+  // A corpus scan or an evidence pack is up to 29 queries.
+  clawScan: {
+    max: 20,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { success: false, error: 'Too many searches. Please slow down and try again shortly.' },
+  },
   brainRead: {
     max: 120,
     windowSec: 60,

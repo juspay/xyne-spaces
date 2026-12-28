@@ -60,6 +60,7 @@ type SearchMessagesArgs = {
 
 type NudgeToolContext = {
   senderId: string;
+  workspaceId: string;
   sourceMessageId: string;
   sourceConversationId: string;
 };
@@ -83,7 +84,7 @@ function createSearchMessagesTool(): Tool<SearchMessagesArgs, NudgeToolContext> 
           args.query,
           context.senderId,
           ['chat'],
-          { offset: 0, limit: VESPA_MESSAGE_LIMIT, slack: {} },
+          { offset: 0, limit: VESPA_MESSAGE_LIMIT, slack: {}, workspaceId: context.workspaceId },
         );
 
         const hits = (vespaResults.root.children || []) as Array<{
@@ -110,7 +111,6 @@ function createSearchMessagesTool(): Tool<SearchMessagesArgs, NudgeToolContext> 
           }));
 
         logger.info('[FIND_RELATED_MESSAGE] search_messages tool result', {
-          query: args.query,
           hitCount: messages.length,
         });
 
@@ -260,6 +260,7 @@ async function runRelatedMessageAgent(
     currentAgentName: 'FindRelatedMessageAgent',
     context: {
       senderId: context.message.senderId,
+      workspaceId: current.workspaceId ?? '',
       sourceMessageId: context.message.messageId,
       sourceConversationId: context.message.conversationId,
     },

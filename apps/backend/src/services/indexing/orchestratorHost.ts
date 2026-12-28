@@ -147,7 +147,7 @@ async function removeFromVespa(job: IndexJob): Promise<void> {
     logger.warn(`[ORCHESTRATOR] Skipping delete: ${skipReason}`);
     return;
   }
-  await orchestratorWrites.delete(job.docId, job.schema as VespaSchema);
+  await orchestratorWrites.delete(job.docId, job.schema as VespaSchema, job.workspaceId);
 }
 
 function fetchers(): Record<string, Fetcher> {

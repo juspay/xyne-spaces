@@ -213,7 +213,7 @@ async function vespaAnswer<T>(work: () => Promise<T>): Promise<T> {
  * re-encrypts for Claw. cmd+K's searches never set it, and keep hashed values.
  */
 const runVespa = (request: VespaRequest, workspaceId: string) =>
-  vespaClient.search<unknown>(request.payload, { privateQuery: true, encryptedSummaries: true, workspaceId });
+  vespaClient.search<unknown>(request.payload, { encryptedSummaries: true, workspaceId });
 
 /** What the answer may hold, from the deployment and the caller: see AnswerPolicy. */
 const policyFor = (source: string, principal: Principal, transitCaller: TransitCaller) => ({
@@ -233,7 +233,7 @@ const logShape = (route: string, hits: number, shaper: { foreign: number; trunca
 /** POST /vespaSearch/claw/areas/search: one structured search over a search area. */
 export const clawAreaSearch = controller(
   api.vespaSearch.claw.areaSearch,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: 'clawSearch', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
@@ -248,7 +248,7 @@ export const clawAreaSearch = controller(
 /** POST /vespaSearch/claw/areas/corpus-scan: per-term counts over time buckets, and the scope's totals. */
 export const clawCorpusScan = controller(
   api.vespaSearch.claw.corpusScan,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: 'clawScan', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
@@ -275,7 +275,7 @@ export const clawCorpusScan = controller(
 /** POST /vespaSearch/claw/areas/evidence-pack: per-term counts, then the earliest hits of each non-empty cell. */
 export const clawEvidencePack = controller(
   api.vespaSearch.claw.evidencePack,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: 'clawScan', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
@@ -356,7 +356,7 @@ function kbPolicyFor(principal: Principal, transitCaller: TransitCaller) {
 /** POST /vespaSearch/claw/kb/search: KB files matching a query, each with its best chunks. */
 export const clawKbSearch = controller(
   api.vespaSearch.claw.kbSearch,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: 'clawSearch', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
@@ -370,7 +370,7 @@ export const clawKbSearch = controller(
 /** POST /vespaSearch/claw/kb/doc-search: one KB file's chunks that best match a query. */
 export const clawKbDocSearch = controller(
   api.vespaSearch.claw.kbDocSearch,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: 'clawSearch', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);

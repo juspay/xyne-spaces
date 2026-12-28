@@ -172,7 +172,7 @@ const put = (schema: string, ctx: BrainCtx, id: string, fields: Record<string, u
   writeBrainDocument(schema, vespaDocId(ctx.ownerId, id), { op: 'put', fields }, writeOptions(ctx.workspaceId));
 
 const remove = (schema: string, ctx: BrainCtx, id: string) =>
-  writeBrainDocument(schema, vespaDocId(ctx.ownerId, id), { op: 'delete' }, writeOptions(ctx.workspaceId));
+  writeBrainDocument(schema, vespaDocId(ctx.ownerId, id), { op: 'delete', ownerId: ctx.ownerId }, writeOptions(ctx.workspaceId));
 
 // ─── folders ──────────────────────────────────────────────────────────────
 
