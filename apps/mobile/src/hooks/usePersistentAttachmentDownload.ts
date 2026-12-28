@@ -9,6 +9,7 @@ import {
   isPersistentAttachmentDownloadAvailable,
   startPersistentAttachmentDownload,
 } from '@/src/modules/downloads/NativeAttachmentDownload';
+import { isValidAttachmentId } from '@/src/hooks/attachmentCachePolicy';
 import { cacheMtlsAttachmentFile } from '@/src/hooks/useMtlsAttachmentFile';
 import { getActiveKeyring } from '@/src/services/encryption/activeKeyring';
 import { shareOrSaveAttachment } from '@/src/components/attachments-viewer/utils/saveAttachment';
@@ -18,7 +19,7 @@ export function usePersistentAttachmentDownload() {
 
   const download = useCallback(
     async (attachmentId: string, filename?: string | null, mimeType?: string) => {
-      if (isStarting) return;
+      if (isStarting || !isValidAttachmentId(attachmentId)) return;
       setIsStarting(true);
       try {
         // The background job cannot decrypt, so encrypted files go through the shared download.
