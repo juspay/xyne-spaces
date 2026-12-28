@@ -2503,15 +2503,20 @@ class LotusIncomingCallMessagingService : FirebaseMessagingService() {
    * already showing by the time this runs. Signed out (no stored auth) → skipped.
    */
   private fun reportRingStatus(callId: String) {
-    // Same stored auth the Decline action uses (written by AuthContextModule on sign-in).
-    val authPrefs = getSharedPreferences("XyneAuthContext", Context.MODE_PRIVATE)
-    val authToken = authPrefs.getString("auth_token", null)
-    val apiBaseUrl = authPrefs.getString("api_base_url", null)
-    if (authToken.isNullOrBlank() || apiBaseUrl.isNullOrBlank()) return
     val ringStatus = if (isOnAnotherCall()) "BUSY" else "RINGING"
     val appContext = applicationContext
     Thread {
       try {
+        // Same stored auth the Decline action uses (written by AuthContextModule on sign-in),
+        // read through the store: the plaintext key it once used is removed after the upgrade.
+        // Read here, so opening the Keystore never holds up the FCM thread.
+        val authContext = AuthContextStore.read(appContext)
+        val authToken = authContext?.token
+        val apiBaseUrl = authContext?.apiBaseUrl
+        if (authToken.isNullOrBlank() || apiBaseUrl.isNullOrBlank()) {
+          Log.d(TAG, "Ring status not reported: no stored auth")
+          return@Thread
+        }
         val response = MtlsNetworkClient(appContext).makeMtlsRequest(
           urlString = "$apiBaseUrl/calls/$callId/ring-status",
           method = "POST",

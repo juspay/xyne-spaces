@@ -282,4 +282,17 @@ describe('Android incoming-call credential handoff policy', () => {
       'the JS call push must not show an incoming call after sign-out',
     );
   });
+  it('reports Ringing / On another call with the protected stored auth', () => {
+    const report = SOURCE.match(/private fun reportRingStatus[\s\S]*?\n  \}\n/)?.[0] ?? '';
+    assert.match(
+      report,
+      /AuthContextStore\.read\(appContext\)/,
+      'ring status must read the protected store',
+    );
+    assert.doesNotMatch(
+      report,
+      /getString\("auth_token"/,
+      'the plaintext key is removed after the upgrade, so reading it reports nothing',
+    );
+  });
 });
