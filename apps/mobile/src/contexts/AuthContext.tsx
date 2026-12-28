@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { NativeModules, Platform } from 'react-native';
 import Constants from 'expo-constants';
+import { Image } from 'expo-image';
 import CookieManager from '@react-native-cookies/cookies';
 import { clearAllAuthCookies } from '@/src/utils/clearAllAuthCookies';
 import { isRestoredFromAnotherInstall } from '@/src/services/authDeviceId';
@@ -543,6 +544,8 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
               clearMtlsEmojiCache(),
               clearMediaPreviewCache(),
               clearRecordingMediaCache(),
+              Image.clearDiskCache(),
+              Image.clearMemoryCache(),
               ...(Platform.OS === 'android' ? [clearPersistentDownloads()] : []),
             ]);
             clearStartupMetricsQueue();
