@@ -3,6 +3,7 @@ import { Pressable, View, type ViewStyle, type StyleProp } from 'react-native';
 import { SendHorizontal } from 'lucide-react-native';
 
 import {
+  useChatInputComposerState,
   useChatInputConversation,
   useChatInputHandlers,
   useChatInputText,
@@ -11,6 +12,7 @@ import type { ChatInputSendHandler } from './input-composer.types';
 import { COMPOSER_SEND_BUTTON_SIZE, composerSendOpacity } from './composer-input-typography';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
+import { showMessageToast } from '@/src/utils/toast';
 import { useBubbleAccent } from '@/src/theme/useBubbleAccent';
 
 type SendProps = {
@@ -35,6 +37,9 @@ const SendComponent = ({
   const { isEditing, isTwinEditing } = useChatInputConversation();
   const { accentBg, accentFg } = useBubbleAccent();
   const { canSend } = useChatInputText();
+  const { attachments } = useChatInputComposerState();
+  // A failed file blocks sending. The button stays dim, but a tap says why.
+  const hasFailedFile = !canSend && attachments.some(({ status }) => status === 'failed');
   const { send, openSchedule, registerSendOverride } = useChatInputHandlers();
 
   useEffect(() => {
@@ -47,6 +52,10 @@ const SendComponent = ({
   }, [isEditing, isTwinEditing, onSend, registerSendOverride]);
 
   const handlePress = (): void => {
+    if (hasFailedFile) {
+      showMessageToast('A file didn’t upload. Remove it or add it again to send.', 'warning');
+      return;
+    }
     if (!canSend) return;
     void haptics.buttonTap();
     void send();
@@ -85,12 +94,12 @@ const SendComponent = ({
         onPress={handlePress}
         onLongPress={handleLongPress}
         delayLongPress={350}
-        disabled={!canSend}
+        disabled={!canSend && !hasFailedFile}
         accessibilityRole='button'
         accessibilityLabel={
           isTwinEditing ? 'Send twin draft' : isEditing ? 'Save edited message' : 'Send message'
         }
-        accessibilityState={{ disabled: !canSend }}
+        accessibilityState={{ disabled: !canSend && !hasFailedFile }}
       >
         {children ?? <SendHorizontal size={20} color={accentFg} />}
       </Pressable>

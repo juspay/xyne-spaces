@@ -24,9 +24,9 @@ import { composerHtmlToPlainText } from '@/src/components/input-composer/utils/c
 import {
   claimRemoteUserDraftDelete,
   forgetDraft,
-  hasUnsavedDraft,
   adoptSyncedDraft,
 } from '@/src/components/input-composer/utils/drafts';
+import { forgetSentDraft } from '@/src/components/input-composer/utils/flushComposerDraft';
 import { useUserSnapshot } from '@/src/components/ui/avatar/avatar.utils';
 import { ICON_SIZE, cssVar } from '@/src/design-system';
 import {
@@ -261,8 +261,11 @@ export const DraftCard = memo(function DraftCard({
       `Sent to ${where}`,
       'Send failed',
     ).then(sent => {
-      const lookupId = composerDraftLookupId(draft.channelId, draft.conversationId);
-      if (sent && !hasUnsavedDraft(lookupId)) forgetDraft(lookupId);
+      if (sent)
+        forgetSentDraft(
+          composerDraftLookupId(draft.channelId, draft.conversationId),
+          draft.content,
+        );
     });
   };
   const remove = (): void =>

@@ -56,8 +56,8 @@ import { useZero } from '@/src/hooks/useZero';
 import {
   claimRemoteUserDraftDelete,
   forgetDraft,
-  hasUnsavedDraft,
 } from '@/src/components/input-composer/utils/drafts';
+import { forgetSentDraft } from '@/src/components/input-composer/utils/flushComposerDraft';
 import { showMessageToast } from '@/src/utils/toast';
 import { formatScheduledToast } from '@/src/features/drafts-sent/schedule-message-utils';
 import { haptics } from '@/src/utils/haptics';
@@ -183,8 +183,10 @@ export const ClassicDraftsSentScreen = (): ReactElement => {
           await awaitMutation(
             zero.mutate(mutators.draftMessages.send({ id: draft.id, timestamp: Date.now() })),
           );
-          const lookupId = composerDraftLookupId(draft.channelId, draft.conversationId);
-          if (!hasUnsavedDraft(lookupId)) forgetDraft(lookupId);
+          forgetSentDraft(
+            composerDraftLookupId(draft.channelId, draft.conversationId),
+            draft.content,
+          );
           openChat(
             router,
             draft.channelId,
@@ -299,8 +301,10 @@ export const ClassicDraftsSentScreen = (): ReactElement => {
             }),
           ),
         );
-        const lookupId = composerDraftLookupId(draft.channelId, draft.conversationId);
-        if (!hasUnsavedDraft(lookupId)) forgetDraft(lookupId);
+        forgetSentDraft(
+          composerDraftLookupId(draft.channelId, draft.conversationId),
+          draft.content,
+        );
         showMessageToast(formatScheduledToast(scheduledFor), 'success');
         setActiveTab('scheduled');
         return;

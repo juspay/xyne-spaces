@@ -3,8 +3,10 @@ import type { PromiseWithServerResult } from '@rocicorp/zero';
 import { buildComposerContentForSend } from '@/src/utils/prepareComposerContentForSend';
 
 import {
+  forgetDraft,
   getDraft,
   getDraftFlushContent,
+  hasUnsavedDraft,
   isDraftCleared,
   isDraftEdited,
   isDraftEmpty,
@@ -58,4 +60,13 @@ export const settleSavedDraft = (
       if (content) markDraftSynced(lookupId);
     })
     .catch(() => undefined);
+};
+
+/**
+ * Drops the local copy of a draft sent or scheduled outside its composer, unless it holds newer
+ * text. The same text can still be marked unsaved, when the server's answer never arrived.
+ */
+export const forgetSentDraft = (lookupId: string, sentContent: string): void => {
+  if (hasUnsavedDraft(lookupId) && getZeroDraftFlushContent(lookupId) !== sentContent) return;
+  forgetDraft(lookupId);
 };

@@ -15,7 +15,7 @@ import {
 import { BackHandler, StyleSheet, View } from 'react-native';
 
 import type { EmptyIllustrationName } from '@/src/components/ui/empty-state';
-import { forgetDraft, hasUnsavedDraft } from '@/src/components/input-composer/utils/drafts';
+import { forgetSentDraft } from '@/src/components/input-composer/utils/flushComposerDraft';
 import { useAuthContextValues } from '@/src/contexts/AuthContext';
 import { reminderSetLabel } from '@/src/features/bookmarks/bookmark-utils';
 import { useSpacesTabBarHeight } from '@/src/features/bottom-navigation';
@@ -255,8 +255,10 @@ export function DraftsSentScreen(): ReactElement {
             }),
           ),
         );
-        const lookupId = composerDraftLookupId(draft.channelId, draft.conversationId);
-        if (!hasUnsavedDraft(lookupId)) forgetDraft(lookupId);
+        forgetSentDraft(
+          composerDraftLookupId(draft.channelId, draft.conversationId),
+          draft.content,
+        );
         showScheduledToast(scheduledFor);
         return;
       }

@@ -539,7 +539,6 @@ const RootComponent = ({
 
   const refusesWithoutDraftFiles = useCallback((): boolean => {
     if (suppressDraftSyncRef.current || !isAwaitingDraftFiles()) return false;
-    void haptics.warning();
     showMessageToast('A file in this draft has not loaded yet. Reconnect to send it.', 'warning');
     return true;
   }, [isAwaitingDraftFiles]);
@@ -661,7 +660,6 @@ const RootComponent = ({
     if (refusesWithoutDraftFiles()) return;
     if (alsoSendToChannelRef.current) {
       // A scheduled reply only goes to its thread.
-      void haptics.warning();
       showMessageToast(
         'A scheduled reply can’t also go to the channel. Untick that first.',
         'warning',
