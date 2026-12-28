@@ -33,6 +33,7 @@ export const SHARED_CACHE_IMPORT_PREFIXES = [
   '@lotus_activity_rows',
   '@lotus_channel_messages',
   '@lotus_thread_messages',
+  '@lotus_threads_snapshot',
 ] as const;
 
 export function isHandoffKey(key: string): boolean {
