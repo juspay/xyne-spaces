@@ -34,14 +34,12 @@ import {
 } from './workers/personalizationSchedule';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
 import { callTimeoutWorker } from '@/workers/callTimeoutWorker';
-import { callValidationWorker } from '@/workers/callValidationWorker';
 import { initializeBotRegistry } from '@/bots/registry';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { delayedMessageWorker } from '@/workers/delayedMessageWorker';
 import { scheduledMessageWorker } from '@/workers/scheduledMessageWorker';
 import { emailFetchWorker } from '@/workers/emailFetchWorker';
 import { gmailPollWorker } from '@/workers/gmailPollWorker';
-import { xStreamSupervisor } from '@/integrations/adapters/social-media/x/streamWorker';
 import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { microsoftCalendarSyncQueue } from '@/queues/microsoftCalendarSyncQueue';
 import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
@@ -49,7 +47,6 @@ import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
 // import { teamIntelligenceWorker } from '@/workers/teamIntelligenceWorker';
 import { emailClassificationWorker } from '@/workers/emailClassificationWorker';
 // import { decisionEvaluationWorker } from '@/workers/decisionEvaluationWorker';
-import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
 import { assignmentDrainQueue } from '@/queues/assignmentDrainQueue';
 import { autoDraftWorker } from '@/workers/autoDraftWorker';
 // Disabled (LLM)
@@ -57,7 +54,6 @@ import { autoDraftWorker } from '@/workers/autoDraftWorker';
 // import { aiProvisioningWorker } from '@/workers/aiProvisioningWorker';
 import { tagGenerationPipeline, registerDeskEmailTags, DESK_EMAIL_SOURCE_TYPE, enqueueTagVespaRefeed } from '@/tags';
 import { emitTagGenerated } from '@/automations/triggers/tag-generated.trigger';
-import { socialMediaSyncWorker } from '@/workers/socialMediaSyncWorker';
 import { workflowsWorker } from '@/workers/workflowsWorker';
 import { conversationalFlowWorker } from '@/workers/conversationalFlowWorker';
 // import { callTranscriptionQueue } from '@/queues/callTranscriptionQueue';
@@ -105,8 +101,6 @@ class WorkerService {
       const workerSchedulerEnabled = appConfig.workerSchedulerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
-      const callValidationEnabled = appConfig.callValidationWorkerEnabled
-      const socialMediaSyncEnabled = appConfig.enableSocialMediaSyncWorker
       const workflowsEnabled = appConfig.workflows.workerEnabled
       // Disabled (LLM)
       // const messageClassificationEnabled = appConfig.messageClassificationEnabled
@@ -175,17 +169,11 @@ class WorkerService {
       //   await proactiveNudgeWorker.start()
       // }
 
-      if (callValidationEnabled) {
-        logger.info('Starting call validation worker service...');
-        await callValidationWorker.start();
-      }
-
-      if (socialMediaSyncEnabled) {
-        logger.info('Initializing email classification queue (producer)...');
-        await emailClassificationQueue.initialize();
-        logger.info('Starting social media review sync worker...');
-        socialMediaSyncWorker.start();
-      }
+      // Call validation (ENABLE_CALL_VALIDATION_WORKER), the social media review sync
+      // (ENABLE_SOCIAL_MEDIA_SYNC_WORKER), the X activity streams (ENABLE_X_STREAM_WORKER), the re-enqueue of pending
+      // delayed messages (ENABLE_DELAYED_MESSAGE_WORKER) and the cron workflow schedule recovery
+      // (ENABLE_WORKFLOWS_WORKER) run in the API (app.ts): they queue jobs outside any job, which needs a scope
+      // token only the API can sign.
 
       if (workflowsEnabled) {
         logger.info('Starting workflows worker...');
@@ -329,12 +317,6 @@ class WorkerService {
         }
       }
 
-      // X activity streams: one leased reader per tenant X app.
-      if (appConfig.enableXStreamWorker) {
-        logger.info('Starting X activity stream supervisor...');
-        await xStreamSupervisor.start();
-      }
-
       // Calendar sync consumers. The API owns the Google/Microsoft webhook
       // endpoints and only enqueues; the paging, upserts and cursor bookkeeping
       // run here so a webhook burst never lands on the request path.
@@ -408,7 +390,6 @@ class WorkerService {
       if (delayedMessageWorkerEnabled) {
         logger.info('Starting delayed message worker...');
         await delayedMessageWorker.start();
-        await delayedMessageWorker.reenqueuePendingMessages();
       }
 
       if (enableNotificationProducer) {
@@ -444,8 +425,6 @@ class WorkerService {
       const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
-      const callValidationEnabled = appConfig.callValidationWorkerEnabled
-      const socialMediaSyncEnabled = appConfig.enableSocialMediaSyncWorker
       const workflowsEnabled = appConfig.workflows.workerEnabled
       // Disabled (LLM)
       // const messageClassificationEnabled = appConfig.messageClassificationEnabled
@@ -480,16 +459,6 @@ class WorkerService {
       //   await proactiveNudgeWorker.shutdown()
       // }
 
-      if (callValidationEnabled) {
-        callValidationWorker.stop();
-      }
-
-      if (socialMediaSyncEnabled) {
-        socialMediaSyncWorker.stop();
-        if (!appConfig.enableEmailClassificationWorker) {
-          await emailClassificationQueue.close();
-        }
-      }
       // Disabled (LLM)
       // if (messageClassificationEnabled) {
       //   await messageClassificationQueue.shutdown()
@@ -521,10 +490,6 @@ class WorkerService {
       }
 
       await gmailPollWorker.shutdown();
-
-      if (appConfig.enableXStreamWorker) {
-        await xStreamSupervisor.stop();
-      }
 
       if (appConfig.meetBot.enabled) {
         const { meetBotQueue } = await import('@/queues/meetBotQueue');

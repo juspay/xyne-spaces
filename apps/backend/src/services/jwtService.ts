@@ -31,6 +31,15 @@ export interface JwtPayload {
   aud?: string;
 }
 
+/**
+ * HS256 access tokens issued at or after this are refused, whatever their claims say. Every access token since
+ * the switch to EdDSA is signed with the token key, so none legitimately carries a later `iat`. Once this date plus
+ * JWT_EXPIRATION_SECONDS has passed, no HS256 token can still be valid: delete the whole HS256 path then
+ * (this constant, verifyLegacy, isLegacyAccessToken, reissueLegacyToken and their callers in middleware/auth.ts
+ * and zero/server.ts).
+ */
+export const LEGACY_HS256_ISSUED_BEFORE = new Date('2027-02-01T00:00:00Z');
+
 export class JwtService {
   private readonly issuer = 'xyne';
   private readonly audience = 'xyne-user';
@@ -137,13 +146,20 @@ export class JwtService {
    * (and isLegacyAccessToken, and the re-mint in middleware/auth.ts and zero/server.ts) once every such
    * token has expired: an access token lives at most JWT_EXPIRATION_SECONDS (getAccessTokenLifetimeSeconds;
    * default 15 minutes) after it is minted, so one release after the deploy that switched to EdDSA.
+   * Refused as well: one with no `iat` or `exp`, one that lives longer than an access token is issued for
+   * (exp - iat > JWT_EXPIRATION_SECONDS), and one issued at or after LEGACY_HS256_ISSUED_BEFORE.
    */
   private verifyLegacy(token: string): JwtPayload {
-    return jwt.verify(token, this.secret, {
+    const payload = jwt.verify(token, this.secret, {
       algorithms: ['HS256'],
       issuer: this.issuer,
       audience: this.audience,
     }) as JwtPayload;
+    const { iat, exp } = payload;
+    if (typeof iat !== 'number' || typeof exp !== 'number') throw new Error('Invalid JWT token');
+    if (exp - iat > config.jwt.expirationSeconds) throw new Error('Invalid JWT token');
+    if (iat * 1000 >= LEGACY_HS256_ISSUED_BEFORE.getTime()) throw new Error('Invalid JWT token');
+    return payload;
   }
 
   /** Whether `token` is an HS256 access token from before the switch (see verifyLegacy). Read unverified. */
@@ -152,13 +168,21 @@ export class JwtService {
   }
 
   /**
-   * A token signed with the token key for the claims of a verified legacy token, expiring when it does.
-   * See verifyLegacy for when this goes.
+   * Seconds the token reissued for a verified legacy token lives: until the legacy token expires, but never
+   * longer than an access token is issued for (JWT_EXPIRATION_SECONDS). At least 1.
+   */
+  legacyReissueLifetimeSeconds(payload: JwtPayload): number {
+    const left = payload.exp ? payload.exp - Math.floor(Date.now() / 1000) : config.jwt.expirationSeconds;
+    return Math.max(Math.min(left, config.jwt.expirationSeconds), 1);
+  }
+
+  /**
+   * A token signed with the token key for the claims of a verified legacy token, expiring when it does or after
+   * JWT_EXPIRATION_SECONDS, whichever is sooner (legacyReissueLifetimeSeconds). See verifyLegacy for when this goes.
    */
   reissueLegacyToken(payload: JwtPayload): string {
-    const { iat: _iat, exp, iss: _iss, aud: _aud, ...claims } = payload;
-    const left = exp ? exp - Math.floor(Date.now() / 1000) : config.jwt.expirationSeconds;
-    return this.generateToken(claims, Math.max(left, 1));
+    const { iat: _iat, exp: _exp, iss: _iss, aud: _aud, ...claims } = payload;
+    return this.generateToken(claims, this.legacyReissueLifetimeSeconds(payload));
   }
 
   /**

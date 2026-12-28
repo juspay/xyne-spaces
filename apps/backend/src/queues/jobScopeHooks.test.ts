@@ -107,6 +107,17 @@ describe('queuing where the backend can sign', () => {
     expect(claimsOf(queued()[JOB_SCOPE_FIELD] as string)).toMatchObject({ wid: 'ws1', parent: 'conversation:c1' });
   });
 
+  it("refuses to sign from a running token that does not verify, when there is no context to go by", async () => {
+    context.workspaceId = null;
+    const other = '4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb';
+    const forged = signEdJws(SCOPE_TOKEN_TYP, { wid: 'ws1', sub: 'job:x', parent: 'conversation:c0' }, ed25519KeyFromSeed(other));
+    await expect(runWithJobScope({ token: forged, queue: 'x' }, () => queue('notify').add({ conversationId: 'c1' }))).rejects.toThrow(/does not verify/);
+    const forgedOrg = signEdJws(SCOPE_TOKEN_TYP, { oid: 'o1', sub: 'job:x', parent: 'org:o1' }, ed25519KeyFromSeed(other));
+    await expect(runWithJobScope({ token: forgedOrg, queue: 'x' }, () => queue('orgwide').add({ orgId: 'o1' }))).rejects.toBeInstanceOf(JobScopeRefused);
+    expect(originals.add).not.toHaveBeenCalled();
+    expect(workspaceOfParent).not.toHaveBeenCalled();
+  });
+
   it('refuses an undeclared queue, data that names no parent, and data that is not an object', async () => {
     await expect(queue('undeclared').add({ conversationId: 'c1' })).rejects.toThrow(/not declared/);
     await expect(queue('broken').add({})).rejects.toBeInstanceOf(JobScopeRefused);

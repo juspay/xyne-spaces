@@ -27,12 +27,11 @@ import {
   canVerifyScopeTokens,
   isAccessToken,
   mintScopeToken,
-  scopeTokenOrg,
   scopeTokenParent,
-  scopeTokenWorkspace,
   verifyScopeToken,
 } from '@/services/encryption/scopeToken';
 import { deriveScopeToken } from '@/services/deriveScopeToken';
+import { verifyForwardedToken, type ForwardedClaims } from '@/services/forwardedScopeToken';
 import { currentJobScopeToken, runWithJobScope } from '@/services/scopeContext';
 import { formatParent, orgOfWorkspace, parseParent, workspaceOfParent, type Parent } from '@/services/scopeParent';
 import { queueDefOf } from './registry';
@@ -65,15 +64,19 @@ const sameParent = (a: Parent | undefined | null, b: Parent): boolean => Boolean
 /**
  * The scope token for work queued now on `queue` for `parent`:
  * - signed here where this process can sign, when `parent` is in the context's workspace (or, inside a running
- *   job, the running token's);
+ *   job or internal hop, the running token's, once it verifies);
  * - in a worker, the running job's token when it is for `parent`, else one the backend derives from it.
  * Throws when the parent's workspace is not the one the work runs in, or there is nothing to sign or derive from.
  */
 export async function childScopeToken(queue: string, parent: Parent): Promise<string> {
   const running = currentJobScopeToken();
   if (canMintScopeTokens()) {
-    const workspace = currentWorkspaceId() ?? (running ? scopeTokenWorkspace(running) : undefined);
-    const scope = parent.kind === 'org' ? { oid: await checkedOrg(queue, parent, workspace, running) } : { wid: await checkedWorkspace(queue, parent, workspace) };
+    const context = currentWorkspaceId();
+    // With no context, the running token's workspace or org is what gets signed for: it is read only once it checks
+    // out (an internal hop's token came from another service).
+    const runningClaims = !context && running ? verifiedRunning(queue, parent, running) : undefined;
+    const workspace = context ?? runningClaims?.wid;
+    const scope = parent.kind === 'org' ? { oid: await checkedOrg(queue, parent, workspace, runningClaims?.oid) } : { wid: await checkedWorkspace(queue, parent, workspace) };
     return mintScopeToken({ ...scope, sub: `job:${queue}`, parent });
   }
   // A worker never queues a user's access token: it would sit in Redis for as long as the job waits.
@@ -83,6 +86,15 @@ export async function childScopeToken(queue: string, parent: Parent): Promise<st
   // The token's own parent, not the ambient one: a scope opened for another record (runWithScopeParent) keeps the token.
   if (sameParent(scopeTokenParent(running), parent)) return running;
   return deriveScopeToken(running, parent);
+}
+
+/** The checked claims of the running token; throws when it does not check out. */
+function verifiedRunning(queue: string, parent: Parent, running: string): ForwardedClaims {
+  const claims = verifyForwardedToken(running);
+  if (!claims) {
+    throw new JobScopeRefused(`A job on ${queue} for ${formatParent(parent)} is queued under a scope token that does not verify`);
+  }
+  return claims;
 }
 
 /** The workspace of `parent`, when it is `expected` (the one the work runs in); throws otherwise. */
@@ -99,10 +111,11 @@ async function checkedWorkspace(queue: string, parent: Parent, expected: string 
 
 /**
  * The org `parent` names, when it is the org the work runs in: the context workspace's org, else the running
- * token's. Throws otherwise. Org-wide work is in no workspace, so its token names only the org.
+ * token's (`runningOrg`, from its checked claims). Throws otherwise. Org-wide work is in no workspace, so its token
+ * names only the org.
  */
-async function checkedOrg(queue: string, parent: Parent, workspace: string | undefined, running: string | undefined): Promise<string> {
-  const oid = workspace ? await orgOfWorkspace(workspace) : running ? scopeTokenOrg(running) : undefined;
+async function checkedOrg(queue: string, parent: Parent, workspace: string | undefined, runningOrg: string | undefined): Promise<string> {
+  const oid = workspace ? await orgOfWorkspace(workspace) : runningOrg;
   if (!oid) {
     throw new JobScopeRefused(`A job on ${queue} for ${formatParent(parent)} is queued with no org context`);
   }

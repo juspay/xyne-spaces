@@ -12,6 +12,7 @@ import { recordCsatRating, getExistingCsatRating } from '@/services/csatFields';
 import { unifiedBotUserService } from '@/bots/unified/index.js';
 import { pubSubWatchService } from '@/pubsub/index';
 import { WORKFLOWS_SCOPE } from '@/workflowsV2/constants';
+import { restoreWorkspaceCronSchedules } from '@/workflowsV2/cronRecovery';
 import { toWorkflowRecord } from '@/workflowsV2/utils';
 import { automationWorker } from '@/automations/queue/automation.worker';
 import type { AutomationJobData } from '@/automations/queue/automation.queue';
@@ -333,15 +334,31 @@ export async function generateTagsJobInWorkspaceData(job: Bull.Job<TagGeneration
 // ─── workflowsV2/adapters/persistence.ts ───────────────────────────────────────
 
 /**
- * Relocated from workflowsV2/adapters/persistence.ts listAllActiveWorkflows. Cold-start cron
- * recovery: every ACTIVE SDK workflow, one workspace at a time, each read inside that workspace's scope.
+ * Relocated from workers/workflowsWorker.ts recoverCronSchedules (its read was persistence.ts
+ * listAllActiveWorkflows). Cold-start cron recovery, run by the API on boot: each workspace's ACTIVE SDK
+ * workflows are read, and their cron schedules re-registered, inside that workspace's scope, so the ticks
+ * queued are signed for that workspace (queues/jobScopeHooks.ts). A workspace that fails is logged and
+ * skipped; this never throws.
  */
-export async function listAllActiveWorkflowsData() {
-  const perWorkspace = await forEachWorkspace(
-    ['Workflow'],
-    'cold-start cron recovery: ACTIVE workflows, one workspace at a time',
-    'workflows-worker',
-    async () => await db.workflow.findMany({ where: { ...WORKFLOWS_SCOPE, status: 'ACTIVE' } }),
-  );
-  return perWorkspace.flat().map(toWorkflowRecord);
+export async function restoreCronSchedulesInEveryWorkspaceData(): Promise<void> {
+  try {
+    const perWorkspace = await forEachWorkspace(
+      ['Workflow'],
+      'cold-start cron recovery: ACTIVE workflows and their schedules, one workspace at a time',
+      'workflows-cron-recovery',
+      async (workspaceId) => {
+        const rows = await db.workflow.findMany({ where: { ...WORKFLOWS_SCOPE, status: 'ACTIVE' } });
+        return await restoreWorkspaceCronSchedules(rows.map(toWorkflowRecord), workspaceId);
+      },
+    );
+    const restored = perWorkspace.reduce((sum, n) => sum + n, 0);
+    if (restored > 0) {
+      logger.info(`[WORKFLOWS-CRON] Cold-start: restored ${String(restored)} cron schedule(s)`);
+    }
+  } catch (err) {
+    logger.error(
+      '[WORKFLOWS-CRON] Cold-start cron recovery failed — cron workflows may not fire until the next restart',
+      err,
+    );
+  }
 }

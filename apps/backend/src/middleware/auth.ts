@@ -163,8 +163,8 @@ export class AuthMiddleware {
 
   /**
    * `token` as it is, or, for an HS256 access token from before the switch to EdDSA, one signed with the
-   * token key for the same claims and expiring when it does: the request goes on with it, and a
-   * cookie login gets it as its new token cookie (set as /auth/refresh-session sets it). A Bearer client keeps its
+   * token key for the same claims, expiring when it does or after JWT_EXPIRATION_SECONDS, whichever is sooner:
+   * the request goes on with it, and a cookie login gets it as its new token cookie (set as /auth/refresh-session sets it). A Bearer client keeps its
    * token until it refreshes. Remove once every HS256 access token has expired: an access token lives at
    * most JWT_EXPIRATION_SECONDS (jwtService.getAccessTokenLifetimeSeconds; default 15 minutes).
    */
@@ -172,7 +172,7 @@ export class AuthMiddleware {
     if (!jwtService.isLegacyAccessToken(token)) return token;
     const reissued = jwtService.reissueLegacyToken(payload);
     if (!bearer) {
-      const lifetimeSeconds = Math.max(1, (payload.exp ?? 0) - Math.floor(Date.now() / 1000));
+      const lifetimeSeconds = jwtService.legacyReissueLifetimeSeconds(payload);
       setWorkspaceTokenCookie(req, res, payload.workspaceId, { token: reissued, lifetimeSeconds });
     }
     return reissued;
