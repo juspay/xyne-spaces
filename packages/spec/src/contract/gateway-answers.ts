@@ -347,14 +347,6 @@ export const GATEWAY_ANSWERS = {
       sourceToDerived: { 'object.sha': { externalId: derive.externalId } },
     }),
   },
-  /** `GET /repos/{owner}/{repo}/commits/{sha}/statuses` (a list, sent as `{ statuses }`): each context's hash. */
-  githubCommitStatuses: {
-    path: '/internal/gateway-answers/github-commit-statuses',
-    contract: defineRequestContract({
-      schema: z.object({ statuses: z.array(z.object({ context: unreadableString().optional() })) }),
-      sourceToDerived: { 'statuses[].context': { textHash: derive.textHash } },
-    }),
-  },
   // ── Bitbucket Server REST (SDLC, PR analytics, release repo test): names and ids as facts; numbers and booleans as they are ──
   /** `GET /rest/api/1.0/users?filter=`: each user's login and email. */
   bitbucketUsers: {

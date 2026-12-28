@@ -491,17 +491,11 @@ const envSchema = Joi.object({
   // Per-query ACL coverage metric db_query_total{site, category} (database/tenant/queryMetrics.ts). Off by default: it reads the call site of every query.
   ENABLE_ACL_QUERY_METRICS: Joi.boolean().default(false),
   SCM_WEBHOOK_SECRET: Joi.string().default(''),
-  BITBUCKET_AUTH: Joi.string().allow('').default(''),
   BITBUCKET_SSH_BASE_URL: Joi.string().allow('').default(''),
   BITBOT_BASE_URL: Joi.string().allow('').default(''),
   // Bitbucket Configuration
   BITBUCKET_BASE_URL: Joi.string().allow('').default(''),
-  BITBUCKET_USERNAME: Joi.string().allow('').default(''),
-  BITBUCKET_PASSWORD: Joi.string().allow('').default(''),
-  BITBUCKET_TOKEN: Joi.string().allow('').default(''),
   JENKINS_WEBHOOK_SECRET: Joi.string().allow('').default(''),
-  GITHUB_TOKEN: Joi.string().allow('').default(''),
-  GITHUB_API_URL: Joi.string().uri().default('https://api.github.com'),
   //Presence Queue Configuration
   PRESENCE_CLEANUP_INTERVAL_MS: Joi.number().default(600000),
   PRESENCE_OFFLINE_GRACE_PERIOD_MS: Joi.number().default(300000),
@@ -1416,17 +1410,11 @@ export const config = {
   mettleToken: envVars.METTLE_TOKEN,
   bitbucket: {
     webhookSecret: envVars.SCM_WEBHOOK_SECRET,
-    apiToken: envVars.BITBUCKET_AUTH,
-    apiUsername: envVars.BITBUCKET_USERNAME,
     sshBaseUrl: envVars.BITBUCKET_SSH_BASE_URL,
     baseUrl: envVars.BITBUCKET_BASE_URL,
-    password: envVars.BITBUCKET_PASSWORD,
-    token: envVars.BITBUCKET_TOKEN,
   },
   github: {
     webhookSecret: envVars.SCM_WEBHOOK_SECRET,
-    token: envVars.GITHUB_TOKEN,
-    apiUrl: envVars.GITHUB_API_URL,
   },
   workingHours: {
     start: envVars.WORKING_HOUR_START,
