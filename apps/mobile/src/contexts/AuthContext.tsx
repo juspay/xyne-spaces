@@ -445,9 +445,8 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
   const [user, setUser] = useState<User | null>(cachedAuthSnapshot.user);
   const [googleUser, setGoogleUser] = useState<GoogleUser>(null);
   const [token, setToken] = useState<string | null>(cachedAuthSnapshot.token);
-  const [workspaceSessionKey, setWorkspaceSessionKey] = useState(() =>
-    makeWorkspaceSessionKey(cachedAuthSnapshot.user),
-  );
+  // Taken from the user, so every way of signing in changes it.
+  const workspaceSessionKey = makeWorkspaceSessionKey(user);
   const [pendingAuth, setPendingAuth] = useState<PendingAuthState | null>(null);
   const [communityJoinRequest, setCommunityJoinRequest] =
     useState<CommunityJoinRequestState | null>(null);
@@ -1273,13 +1272,11 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     }
 
     commitAuthSession();
-    const nextKey = makeWorkspaceSessionKey(nextUser);
     setString(USER_ID_KEY, nextUser.user_id);
     setUser(nextUser);
     setToken(nextToken);
     setActiveWorkspaceId(nextUser.workspaceId);
     setPendingAuth(null);
-    setWorkspaceSessionKey(nextKey);
     if (Platform.OS === 'android') {
       void clearPersistentDownloads();
     }
