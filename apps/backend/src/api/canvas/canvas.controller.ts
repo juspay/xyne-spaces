@@ -133,9 +133,13 @@ async function assertCanvasAccess(user: AuthenticatedUser | undefined, canvasId:
 }
 
 /** GET /canvas/labels/suggestions */
-export const canvasLabelSuggestions = controller(api.canvas.labelSuggestions, async ({ query: input, user }) => {
+export const canvasLabelSuggestions = controller(api.canvas.labelSuggestions, ({ query, user }) => suggestLabels(query, user?.workspaceId));
+
+/** POST /canvas/labels/suggestions: the same, with the parameters in the body. */
+export const canvasLabelSuggestionsByBody = controller(api.canvas.labelSuggestionsByBody, ({ body, user }) => suggestLabels(body, user?.workspaceId));
+
+async function suggestLabels(input: { query?: unknown; offset?: unknown; limit?: unknown }, workspaceId: string | undefined) {
   try {
-    const workspaceId = user?.workspaceId;
     if (!workspaceId) {
       throw new ContractError(401, { error: 'Unauthorized' });
     }
@@ -172,7 +176,7 @@ export const canvasLabelSuggestions = controller(api.canvas.labelSuggestions, as
       error: 'Failed to fetch canvas label suggestions',
     });
   }
-});
+}
 
 /** GET /canvas/labels?canvasIds=a,b: labels of the canvases the caller can view, keyed by the id asked for. */
 export const canvasLabels = controller(api.canvas.labels, async ({ query, user }) => {

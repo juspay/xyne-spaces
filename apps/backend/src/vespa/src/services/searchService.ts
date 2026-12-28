@@ -113,11 +113,6 @@ interface SearchOptions {
   // Display name(s) of scoped mention chips, highlighted as exact phrases in results (not in YQL).
   mentionHighlights?: string[];
   /**
-   * The query is text the user has not sent — a composer draft. It is kept out of
-   * the logs and the search analytics; the search itself is unchanged.
-   */
-  privateQuery?: boolean;
-  /**
    * Search the query as plain text: words like "today" or "latest" stay search terms
    * instead of turning into a time filter, and a query in double quotes is not an
    * exact phrase. For prose, such as a draft, rather than a search someone typed.
@@ -325,7 +320,6 @@ export class SearchService {
         mentionHighlights = [],
         workspaceId,
         captureDebug,
-        privateQuery = false,
         literalQuery = false,
       } = options;
       // alpha belongs to `tunable` alone; every other profile searches exactly as without it.
@@ -565,7 +559,8 @@ export class SearchService {
         {}
       );
       const payload = buildPayload(useSemanticAnyway, enableWorkspaceFiltering ? effectiveWorkspaceId : undefined);
-      this.logger.info(`Payload: ${privateQuery ? '(private query, not logged)' : JSON.stringify(payload)}`);
+      // Never the payload: its query and yql hold what the user typed.
+      this.logger.info(`Searching Vespa: searchId=${searchId || ''}, apps=${app.join(',')}, rankProfile=${rankProfile}`);
       if (captureDebug) {
         captureDebug({
           stage: "exact",
@@ -576,7 +571,7 @@ export class SearchService {
 
       const totalStartTime = Date.now();
       const exactStartTime = Date.now();
-      let response = await this.vespa.search<VespaSearchResponse>(payload, { privateQuery });
+      let response = await this.vespa.search<VespaSearchResponse>(payload);
       // Vespa may hold hashed values (encryption gateway): refill with plaintext before anything reads or highlights it.
       // Loaded lazily: a static import closes a cycle back to services/vespaSearch, which crashes the worker at startup.
       const { hydrateHitsFromDb } = await import('@/services/vespaSearch/hydrateHits');
@@ -667,7 +662,6 @@ export class SearchService {
         searchId: searchId || '',
         userId,
         apps: app.join(','),
-        searchQuery: privateQuery ? '' : searchQuery || '',
         queryLength: searchQuery?.trim()?.split(/\s+/)?.filter(Boolean)?.length || 0,
         rankProfile,
         useSemanticAnyway,
@@ -684,8 +678,7 @@ export class SearchService {
       return response;
 
     } catch (error) {
-      const loggedQuery = options.privateQuery ? '(private)' : `"${query}"`;
-      this.logger.error(`Error in searchVespa with query ${loggedQuery}: ${getErrorMessage(error)}`);
+      this.logger.error(`Error in searchVespa: ${getErrorMessage(error)}`);
       throw error;
     }
   };

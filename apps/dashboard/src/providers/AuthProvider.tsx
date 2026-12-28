@@ -9,6 +9,7 @@ import {
   reactNativeBridge,
 } from '../utils/reactNativeBridge';
 import { setupElectronAuthListeners } from '../utils/electronAuth';
+import { loggablePage } from '../utils/searchPageUrl';
 import { usePlatform } from '../hooks/usePlatform';
 import { apiInstance } from '../services/clients/apiClient';
 import {
@@ -266,7 +267,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           authActor.send({ type: 'SESSION_VALIDATED', user });
 
           logger.info(LoggerEvent.APP_REFRESH, {
-            url: window.location.href,
+            url: loggablePage().href,
             trigger: 'AUTH_SUCCESS_REDIRECT',
           });
         } else {

@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from 'node:http';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { api, SDLC_MEMBERSHIP_RELATION } from '@xyne/shared';
@@ -925,8 +926,20 @@ export class XyneAIControllerV2 {
    * Query: allAgents=1 with agentSlug, q, limit, cursor (paged); without
    * allAgents, agentSlug (defaults to 'ask-ai') for the whole per-agent list.
    */
-  listConversations = controller(api.xyneAi.conversations, async (input) => {
-    const userId = input.user?.id;
+  listConversations = controller(api.xyneAi.conversations, ({ query, user, headers }) =>
+    this.conversationsFor(query, user?.id, headers)
+  );
+
+  /** POST /api/xyne-ai/v2/conversations/search: the same, with the parameters in the body. */
+  searchConversations = controller(api.xyneAi.searchConversations, ({ body, user, headers }) =>
+    this.conversationsFor(body, user?.id, headers)
+  );
+
+  private async conversationsFor(
+    query: Record<string, unknown>,
+    userId: string | undefined,
+    headers: Readonly<IncomingHttpHeaders>
+  ) {
     if (!userId) {
       throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
@@ -934,14 +947,13 @@ export class XyneAIControllerV2 {
     // allAgents=1: every agent's chats in pages of 50 (agentSlug filters, q
     // searches titles, cursor continues). Without it: one agent's whole list
     // (ask-ai by default) — the shape older dashboard builds ask for.
-    const query = input.query as Record<string, unknown>;
     const param = (name: string): string | undefined =>
       typeof query[name] === 'string' && query[name] ? (query[name] as string) : undefined;
     const allAgents = query.allAgents === '1';
 
     try {
       return await listClawConversations(
-        { headers: input.headers, userId },
+        { headers, userId },
         allAgents
           ? {
               agentSlug: param('agentSlug'),
@@ -960,7 +972,7 @@ export class XyneAIControllerV2 {
       // this it would read as "claw-auth is down" and the client would retry.
       throw new ContractError(clawStatusFor(error), { success: false, error: message });
     }
-  });
+  }
 
   /**
    * GET /api/xyne-ai/v2/conversations/:convId/messages

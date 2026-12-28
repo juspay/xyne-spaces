@@ -24,11 +24,25 @@ export const vespaSearch = route('/vespaSearch', {
     // Always a JSON object, of several shapes; passed through whole.
     response: z.record(z.string(), z.unknown()),
   },
+  /** `search` with its parameters in the body, so the words never land in a URL. The dashboard uses this one. */
+  searchByBody: {
+    method: 'POST',
+    path: '',
+    body: anyQuery,
+    response: z.record(z.string(), z.unknown()),
+  },
   /** Whether `q` is a keyword lookup or a question for AI; `data` is null when there is no verdict. */
   intent: {
     method: 'GET',
     path: '/intent',
     query: anyQuery,
+    response: z.object({ success: z.literal(true), data: z.unknown() }),
+  },
+  /** `intent` with `q` in the body. */
+  intentByBody: {
+    method: 'POST',
+    path: '/intent',
+    body: anyQuery,
     response: z.object({ success: z.literal(true), data: z.unknown() }),
   },
   /**

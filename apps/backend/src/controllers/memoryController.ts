@@ -133,7 +133,6 @@ export class MemoryController {
     const { query, scope, limit, offset, docType, tags, repoUrl, commitId, sessionId, filePointers, ticketId, parentRef, reviewStatus, includeQuery, includeSummary, docId } = body;
 
     logger.info('Searching memory documents', {
-      query: query?.substring(0, 100),
       scope,
       limit,
       offset,

@@ -5,6 +5,7 @@ import { ContractError, controller, file as fileAnswer } from '@/framework/api';
 import { internal } from '@/api/settings.helpers';
 import { collectionUpload, versionUpload } from '@/middleware/upload';
 import { logger } from '@/utils/logger';
+import type { AuthenticatedUser } from '@/types/express';
 import { z } from 'zod';
 import { uploadFilesSchema, DuplicateStrategy } from '../validators/fileUploadValidator';
 import { storageService } from '@/services/storage';
@@ -880,12 +881,12 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
         }
     });
 
-    searchItems = controller(api.collections.search, async (input) => {
-        try {
-            const { collectionId } = input.params;
-            const { query } = input.query;
-            const user = input.user;
+    searchItems = controller(api.collections.search, ({ params, query, user }) => this.searchIn(params.collectionId, query.query, user));
 
+    searchItemsByBody = controller(api.collections.searchByBody, ({ params, body, user }) => this.searchIn(params.collectionId, body.query, user));
+
+    private async searchIn(collectionId: string, query: unknown, user: AuthenticatedUser | undefined) {
+        try {
             if (!user) throw new ContractError(401, { error: 'Unauthorized' });
             if (!collectionId || typeof collectionId !== 'string' || collectionId.trim() === '') {
                 throw new ContractError(400, { error: 'Collection ID is required' });
@@ -910,7 +911,7 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
         } catch (error) {
             throw internal(error, 'Error searching items:');
         }
-    });
+    }
 
     // ── Version history endpoints ──────────────────────────────────────────
 

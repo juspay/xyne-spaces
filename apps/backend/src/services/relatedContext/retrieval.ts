@@ -150,7 +150,6 @@ async function search(
         mail: {},
         call: {},
         workspaceId: ctx.auth.workspaceId,
-        privateQuery: true,
         literalQuery: true,
         ...kind.filters,
       }

@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, ArrowRight } from '@xyne/icons';
 import { ResizableGroup, Panel, Separator } from '../../ui/Resizable/Resizable';
 import {
@@ -63,6 +63,7 @@ import {
 import {
   DEFAULT_SEARCH_FILTERS,
   saveLastSearchState,
+  useSearchPageParams,
   type SearchResultsFilters,
 } from '../../../hooks/useSearchResultsScreen';
 import {
@@ -282,7 +283,7 @@ function writeFiltersToParams(filters: SearchResultsFilters, params: URLSearchPa
 }
 
 const SearchResults = (): ReactElement => {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchPageParams();
   const navigate = useNavigate();
   const { isMobile } = usePlatform();
   const [selectedPanel, setSelectedPanel] = useState<SidePanelState>(null);
@@ -290,7 +291,8 @@ const SearchResults = (): ReactElement => {
 
   const query = searchParams.get('query')?.trim() ?? '';
   // Opened on what was typed as Cmd+K grew into it (see TYPED_QUERY_STATE_KEY).
-  const locationState: unknown = useLocation().state;
+  const location = useLocation();
+  const locationState: unknown = location.state;
   const typedQuery = !!(locationState as Record<string, unknown> | null)?.[TYPED_QUERY_STATE_KEY];
 
   const [filters, setFilters] = useState<SearchResultsFilters>(() =>
@@ -769,7 +771,8 @@ const SearchResults = (): ReactElement => {
   // Always replaces: refining the search edits this screen, it doesn't navigate. Back
   // leaves the screen rather than walking every intermediate refinement.
   useEffect(() => {
-    if (desiredSearch === searchParams.toString()) return;
+    // An old `?query=` link is rewritten too, so its words leave the address right away.
+    if (desiredSearch === searchParams.toString() && !location.search) return;
     setSearchParams(new URLSearchParams(desiredSearch), {
       replace: true,
       preventScrollReset: true,

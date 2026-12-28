@@ -119,6 +119,23 @@ const channelAgent = z.object({
   description: z.string().nullish(),
 });
 
+const conversationsParams = z.object({
+  allAgents: anyQueryValue,
+  agentSlug: anyQueryValue,
+  q: anyQueryValue,
+  limit: anyQueryValue,
+  cursor: anyQueryValue,
+  projectId: anyQueryValue,
+});
+
+const conversationsAnswer = known({
+  success: z.boolean(),
+  data: z.array(conversationSummary),
+  nextCursor: z.string().nullable().optional(),
+  agents: z.array(known({ slug: z.string(), count: z.number() })).optional(),
+  projectCounts: z.record(z.string(), z.number()).optional(),
+});
+
 /** `/xyne-ai`: Ask AI. Key order is the mount order. */
 export const xyneAi = route('/xyne-ai', {
   /**
@@ -192,21 +209,15 @@ export const xyneAi = route('/xyne-ai', {
   conversations: {
     method: 'GET',
     path: '/v2/conversations',
-    query: z.object({
-      allAgents: anyQueryValue,
-      agentSlug: anyQueryValue,
-      q: anyQueryValue,
-      limit: anyQueryValue,
-      cursor: anyQueryValue,
-      projectId: anyQueryValue,
-    }),
-    response: known({
-      success: z.boolean(),
-      data: z.array(conversationSummary),
-      nextCursor: z.string().nullable().optional(),
-      agents: z.array(known({ slug: z.string(), count: z.number() })).optional(),
-      projectCounts: z.record(z.string(), z.number()).optional(),
-    }),
+    query: conversationsParams,
+    response: conversationsAnswer,
+  },
+  /** `conversations` with its parameters in the body, so the words never land in a URL. */
+  searchConversations: {
+    method: 'POST',
+    path: '/v2/conversations/search',
+    body: conversationsParams,
+    response: conversationsAnswer,
   },
   conversationMessages: {
     method: 'GET',

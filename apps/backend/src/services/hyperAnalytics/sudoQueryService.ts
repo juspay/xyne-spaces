@@ -1,5 +1,6 @@
 import { SudoQuery } from 'sudo-query';
 import { logger } from '@/utils/logger';
+import { redactSensitiveUrl } from '@/utils/redact';
 import { config } from '@/config/env';
 
 interface SudoQueryUser {
@@ -16,6 +17,9 @@ type JSONSerializable =
   | JSONSerializable[]
   | { [key: string]: JSONSerializable };
 type EventProperties = Record<string, JSONSerializable>;
+
+/** Search words can name a person or their condition: they never leave for sudo-query, whatever a client sends. */
+const SEARCH_TEXT_KEYS = new Set(['query', 'queryText', 'query_text', 'searchQuery']);
 
 class SudoQueryService {
   private isInitialized = false;
@@ -78,7 +82,11 @@ class SudoQueryService {
     }
 
     try {
-      SudoQuery.track(eventName, properties || {});
+      const safe = Object.entries(properties || {})
+        .filter(([key]) => !SEARCH_TEXT_KEYS.has(key))
+        // A page address can carry them too (a shared search link opened in the desktop app).
+        .map(([key, value]) => [key, typeof value === 'string' ? redactSensitiveUrl(value) : value]);
+      SudoQuery.track(eventName, Object.fromEntries(safe));
     } catch (error) {
       logger.error('[SudoQuery] Track failed:', error);
     }

@@ -1,6 +1,7 @@
 import { detectPlatform, type Platform } from '../hooks/usePlatform';
 import type { ErrorReportNativeLog } from '../types/electron';
 import { logger, Event as LogEvent, limitLibraryStackFrames } from './logger';
+import { loggablePage } from './searchPageUrl';
 
 type LogLevel = 'error' | 'window.error' | 'unhandledrejection';
 
@@ -146,10 +147,11 @@ export const createErrorReportLogFile = async (): Promise<{
   const nativeLogs = await getNativeLogs();
   const bundleVersion = await window.electronAPI?.getBundleVersion?.();
 
+  const page = loggablePage();
   const context: ErrorReportContext = {
     platform: detectPlatform(),
-    route: `${window.location.pathname}${window.location.search}${window.location.hash}`,
-    url: window.location.href,
+    route: `${page.path}${page.search}${page.hash}`,
+    url: page.href,
     appVersion: __APP_VERSION__,
     bundleVersion: bundleVersion ?? null,
     clientSessionId: logger.clientSessionId ?? null,

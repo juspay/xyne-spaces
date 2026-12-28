@@ -666,7 +666,6 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
         sudoQueryService.track('search_session_end', {
           searchSessionId,
           ...(surfaceRef.current && { surface: surfaceRef.current }),
-          queryText: queryTextForEnd || '',
           totalImpressions: impressionCountRef.current,
           dwellTimeMs,
           endReason,
@@ -726,7 +725,6 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
       sudoQueryService.track('search_impression', {
         searchSessionId,
         ...(surfaceRef.current && { surface: surfaceRef.current }),
-        queryText: params.queryText,
         totalHits: params.totalHits,
         latencyMs,
         ...Object.entries(params.facetCounts).reduce(
@@ -858,7 +856,6 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
       sudoQueryService.track('search_click', {
         searchSessionId,
         ...(surfaceRef.current && { surface: surfaceRef.current }),
-        queryText: params.queryText,
         clickedDocId: params.clickedDocId,
         clickedDocType: params.clickedDocType,
         rankPosition: params.rankPosition,

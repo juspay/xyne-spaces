@@ -117,7 +117,7 @@ export abstract class BaseStrategy {
                 return undefined
             }
 
-            logger.info(`[BaseStrategy] Document outline generated (${text.length} chars): ${text.slice(0, 200)}`)
+            logger.info(`[BaseStrategy] Document outline generated (${text.length} chars)`)
             return text
         } catch (err) {
             logger.warn('[BaseStrategy] LiteLLM outline generation failed:', err)

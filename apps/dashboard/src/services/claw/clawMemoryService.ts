@@ -16,13 +16,18 @@ export async function listClawAgentMemories(
   agentSlug: string,
   search: string,
 ): Promise<{ memories: ClawAgentMemory[]; total: number }> {
-  const params = new URLSearchParams({ limit: '50', status: 'approved' });
-  if (search.trim()) params.set('search', search.trim());
   const body = await clawRequest<{
     success: boolean;
     data: ClawAgentMemory[];
     total: number;
-  }>(`/api/v1/memory/banks/${encodeURIComponent(agentSlug)}/memories?${params.toString()}`);
+  }>(`/api/v1/memory/banks/${encodeURIComponent(agentSlug)}/memories/search`, {
+    method: 'POST',
+    body: JSON.stringify({
+      limit: '50',
+      status: 'approved',
+      ...(search.trim() && { search: search.trim() }),
+    }),
+  });
   return { memories: body.data, total: body.total };
 }
 

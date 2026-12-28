@@ -60,6 +60,7 @@ import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';
 import { getUserDisplayName } from '../../utils/userDisplayName';
 import { DEFAULT_SEARCH_FILTERS, readLastSearchState } from '../../hooks/useSearchResultsScreen';
+import { readSearchPageParams, searchPageHref } from '../../utils/searchPageUrl';
 import { buildChips, buildQueryText, readFiltersFromParams } from '../../search/filterRegistry';
 import {
   OPEN_TICKET_SEARCH_EVENT,
@@ -265,9 +266,8 @@ const GlobalCommandMenu = ({
             const params = restored
               ? resultsParamsForQuery({ ...restored, text })
               : new URLSearchParams(text.trim() ? { query: text.trim() } : {});
-            const query = params.toString();
             void navigate(
-              `/search-results${query ? `?${query}` : ''}`,
+              searchPageHref(params),
               typed.trim() ? { state: { [TYPED_QUERY_STATE_KEY]: true } } : undefined,
             );
           });
@@ -533,7 +533,9 @@ const GlobalCommandMenu = ({
 
   // The URL restore (top-bar screen search) or a collapse from full page, which carries the
   // results page's search because the location has already moved on by the time it opens.
-  const restoreSearch = restoreQueryFromUrl ? location.search : collapsedSearch;
+  const restoreSearch = restoreQueryFromUrl
+    ? readSearchPageParams(location).toString()
+    : collapsedSearch;
 
   const initialQuery = useMemo(
     () =>

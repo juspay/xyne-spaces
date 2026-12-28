@@ -370,7 +370,6 @@ export async function extractAllUsersForNotification(
     logger.info('🏷️ [SPECIAL-MENTION-DEBUG] extractSpecialMentions result', {
       hasChannel: specialMentions.hasChannel,
       hasHere: specialMentions.hasHere,
-      contentSnippet: content.slice(0, 200),
       hasAtChannel: content.includes('@channel'),
       hasBroadcastToken: content.includes('<broadcast:channel>'),
     });

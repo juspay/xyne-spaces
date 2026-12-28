@@ -112,7 +112,7 @@ export async function searchCollectionItems(
   // synced schema uses everywhere else — see CollectionTreeDataSync's
   // filesByFolder map) rather than `parentId`. Mapped explicitly below
   // instead of trusting a response type that never matched reality.
-  const response = await apiInstance.get<{
+  const response = await apiInstance.post<{
     success: boolean;
     items: Array<{
       id: string;
@@ -126,9 +126,7 @@ export async function searchCollectionItems(
       collectionId: string;
     }>;
     query: string;
-  }>(`/collections/${collectionId}/search`, {
-    params: { query },
-  });
+  }>(`/collections/${collectionId}/search`, { query });
 
   return response.data.items.map(item => ({
     id: item.id,

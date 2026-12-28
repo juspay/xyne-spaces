@@ -1319,7 +1319,6 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
           context: [
             {
               offset,
-              query: normalizedQuery || '*',
               error,
             },
           ],

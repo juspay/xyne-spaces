@@ -635,12 +635,16 @@ memoryRouter.post("/banks/:agentSlug/retention-sweep", requireClawAdmin, async (
  * Lists Hindsight's extracted memories for this agent, joined with the
  * last-7d recall-hit counts from MemoryRecallHit. Scope is inferred from
  * the memory's tags (`shared` or `user:{uid}`).
+ *
+ * POST /memory/banks/:agentSlug/memories/search is the same with the parameters in the
+ * body, so the words searched for never land in a URL.
  */
-memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, async (req, res) => {
+const listBankMemories = async (req: Request, res: Response): Promise<void> => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
-    const { scope, search, subsystem, limit = "50", offset = "0" } = req.query as Record<string, string>;
-    let userTag = req.query["userTag"] as string | undefined;
+    const input = (req.method === "POST" ? (req.body ?? {}) : req.query) as Record<string, string | undefined>;
+    const { scope, search, subsystem, limit = "50", offset = "0" } = input;
+    let userTag = input["userTag"];
     const take = Math.min(Number(limit) || 50, 200);
     const skip = Math.max(Number(offset) || 0, 0);
 
@@ -856,7 +860,9 @@ memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, async (req, res)
     logger.error("[memory] GET /banks/:agentSlug/memories failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+};
+memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, listBankMemories);
+memoryRouter.post("/banks/:agentSlug/memories/search", requireUserAuth, listBankMemories);
 
 /**
  * GET /memory/banks/:agentSlug/stats?range=7d|30d|90d

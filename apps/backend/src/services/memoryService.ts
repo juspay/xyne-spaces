@@ -293,8 +293,6 @@ export async function searchMemory(
     }
   }
 
-  logger.info(`[Memory] Search payload: ${JSON.stringify(payload)}`);
-
   const response = await vespaClient.search<VespaSearchResponse>(payload);
 
   const hits = response.root?.children || [];
