@@ -41,7 +41,7 @@ export const ShareLinkModal = ({
       }}
       title={`Share ${title}`}
       description={`Share a link to "${title}"`}
-      className='max-w-md bg-popover border border-border'
+      className='bg-popover border border-border'
     >
       <div className='p-6'>
         <div className='flex items-center justify-between mb-6'>

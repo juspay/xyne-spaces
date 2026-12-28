@@ -365,7 +365,8 @@ export const AILandingHero = ({ renderInput, className }: AILandingHeroProps): R
           if (!open) setSelectedCard(null);
         }}
         title={selectedCard ? `#${selectedCard.channelName} recap` : 'Recap'}
-        className='max-w-sm rounded-2xl p-0'
+        size='sm'
+        className='rounded-2xl p-0'
       >
         {selectedCard && (
           <div className='flex flex-col'>
@@ -477,7 +478,8 @@ export const AILandingHero = ({ renderInput, className }: AILandingHeroProps): R
         open={isRecapModalOpen}
         onOpenChange={setIsRecapModalOpen}
         title='Recap'
-        className='max-w-3xl h-[80vh]'
+        size='3xl'
+        className='h-[80vh]'
       >
         <div className='h-[80vh]'>
           <RecapPanel />

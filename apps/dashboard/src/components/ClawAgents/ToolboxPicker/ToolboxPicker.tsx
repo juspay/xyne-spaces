@@ -902,7 +902,7 @@ export function ToolboxPicker({
         onOpenChange={setRefineDialogOpen}
         title='Suggest tools'
         description="Describe what this agent needs to do and we'll suggest tools to add."
-        className='max-w-md p-0'
+        className='p-0'
       >
         <div className='px-6 pt-6 pb-1'>
           <h2 className='text-lg font-semibold text-foreground tracking-tight'>Suggest tools</h2>

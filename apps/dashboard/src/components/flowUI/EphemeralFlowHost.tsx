@@ -57,7 +57,8 @@ export const EphemeralFlowHost: React.FC = () => {
       onOpenChange={open => !open && handleClose()}
       title={flowJSON?.title ?? 'Message'}
       description='Ephemeral message — visible only to you, and gone when you reload'
-      className='max-w-lg p-4 max-h-[85vh] overflow-hidden'
+      size='lg'
+      className='p-4 overflow-hidden'
     >
       {flowJSON ? (
         // Rendered from the flow object the server sent, not by re-parsing the

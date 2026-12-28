@@ -1045,7 +1045,8 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
         e.preventDefault();
         document.getElementById('call-title')?.focus();
       }}
-      className='max-w-[584px] rounded-xl flex flex-col top-1/3 -translate-y-1/3!'
+      size='xl'
+      className='rounded-xl flex flex-col top-1/3 -translate-y-1/3!'
     >
       <form
         className='flex flex-col w-full'

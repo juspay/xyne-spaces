@@ -220,7 +220,8 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
     <Dialog
       open={isOpen}
       onOpenChange={open => !open && handleClose()}
-      className='max-w-[584px] max-h-[85vh] rounded-xl overflow-hidden flex flex-col'
+      size='xl'
+      className='rounded-xl overflow-hidden flex flex-col'
       {...(!isMobile ? { focusRef: selectorInputFocusRef } : {})}
     >
       <div className='flex flex-col w-full min-h-0 flex-1'>

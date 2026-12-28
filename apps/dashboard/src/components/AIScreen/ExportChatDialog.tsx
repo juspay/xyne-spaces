@@ -57,7 +57,7 @@ export function ExportChatDialog({
       }}
       title='Export chat'
       description={`Download "${title || 'Untitled'}" for Claude Code or as Markdown`}
-      className='max-w-[460px] p-0'
+      className='p-0'
       testId='export-chat-dialog'
     >
       <div>

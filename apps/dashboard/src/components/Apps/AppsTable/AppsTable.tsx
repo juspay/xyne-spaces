@@ -483,7 +483,8 @@ export const AppsTable = ({
           }}
           title={`Edit App: ${editingApp.name}`}
           description='Update the app description and webhook URL'
-          className='max-w-3xl max-h-[85vh] overflow-hidden'
+          size='3xl'
+          className='overflow-hidden'
         >
           <EditAppForm
             appId={editingApp.id}

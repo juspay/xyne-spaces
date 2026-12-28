@@ -121,7 +121,7 @@ const CreateRoleDialog = ({
       onOpenChange={onOpenChange}
       title='Create role'
       description='Name and describe the new role for this workspace.'
-      className='max-w-sm'
+      size='sm'
       focusRef={nameRef}
     >
       <div className='p-5'>
@@ -345,7 +345,7 @@ const AddMembersDialog = ({
       onOpenChange={onOpenChange}
       title='Add members'
       description={`Add users to the "${roleName}" role.`}
-      className='max-w-sm'
+      size='sm'
       focusRef={searchRef}
     >
       <div className='p-5'>

@@ -98,7 +98,8 @@ export function RunDetailDialog({
       }}
       title={run.task || 'Untitled run'}
       description={run.sessionId}
-      className='max-w-[720px] p-0'
+      size='3xl'
+      className='p-0'
       testId='run-detail-dialog'
     >
       <div className='flex items-start gap-3 border-b border-border px-5 py-4'>

@@ -61,7 +61,7 @@ export const AddDriveLinkModal = ({
       }}
       title='Add from Google Drive link'
       description="Paste a Google Drive file or folder link. You'll connect your Google Drive the first time so files can be imported as you — public, private, and Google Docs, Sheets and Slides are all supported."
-      className='max-w-md bg-secondary border border-border'
+      className='bg-secondary border border-border'
     >
       <form
         className='p-4'

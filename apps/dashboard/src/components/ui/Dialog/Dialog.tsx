@@ -7,7 +7,6 @@ import React, {
   useEffect,
   useState,
 } from 'react';
-import type * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
   Dialog as XDialog,
   DialogContent,
@@ -35,6 +34,20 @@ const KEEP_OPEN_SELECTOR = [
   '[data-slot="toast"]',
   '[data-slot="toast-viewport"]',
   '[data-above-dialogs]',
+].join(', ');
+
+/** Open modal popups, innermost last: only the topmost one pulls focus back. */
+const openModalPopups: HTMLElement[] = [];
+
+/** Layers that legitimately hold focus outside a modal popup (their own portals, nested layers, toasts). */
+const FOCUS_OUTSIDE_OK_SELECTOR = [
+  KEEP_OPEN_SELECTOR,
+  '[data-overlay-portal]',
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[role="listbox"]',
+  '[role="menu"]',
+  '[role="tooltip"]',
 ].join(', ');
 
 /**
@@ -78,12 +91,35 @@ const KeepFocusInside = (): React.ReactElement => {
       pending = true;
       setTimeout(settle, 0);
     });
+    // Radix's FocusScope pulled focus back whenever it left a modal dialog, so a page autofocus that
+    // fires after the dialog opens (a search box mounting late) could not steal it. Base UI's focus
+    // manager does not, so this restores that. Layers that legitimately live outside the popup keep
+    // focus, and a closing popup (focus returning to its trigger) is left alone.
+    let lastInside: HTMLElement | null = null;
+    openModalPopups.push(popup);
+    const onFocusIn = (event: FocusEvent): void => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (popup.contains(target)) {
+        lastInside = target;
+        return;
+      }
+      if (openModalPopups[openModalPopups.length - 1] !== popup) return;
+      if (popup.hasAttribute('data-closed') || !popup.isConnected) return;
+      if (target.closest(FOCUS_OUTSIDE_OK_SELECTOR)) return;
+      const back = lastInside?.isConnected ? lastInside : popup;
+      back.focus({ preventScroll: true });
+    };
+    document.addEventListener('focusin', onFocusIn);
     document.addEventListener('pointerdown', onDown, true);
     document.addEventListener('pointerup', onUp, true);
     document.addEventListener('pointercancel', onUp, true);
     observer.observe(popup, { childList: true, subtree: true });
     return (): void => {
       observer.disconnect();
+      document.removeEventListener('focusin', onFocusIn);
+      const at = openModalPopups.indexOf(popup);
+      if (at !== -1) openModalPopups.splice(at, 1);
       document.removeEventListener('pointerdown', onDown, true);
       document.removeEventListener('pointerup', onUp, true);
       document.removeEventListener('pointercancel', onUp, true);
@@ -92,10 +128,28 @@ const KeepFocusInside = (): React.ReactElement => {
   return <span ref={marker} hidden />;
 };
 
-/** This wrapper's dialogs are always modal; the root and the popup's `aria-modal` both read this. */
-const IS_MODAL = true;
+/** The event a Radix-style outside-press handler receives (its shape, kept so call sites stay as they are). */
+type PointerDownOutsideEvent = CustomEvent<{ originalEvent: PointerEvent }>;
+type FocusOutsideEvent = CustomEvent<{ originalEvent: FocusEvent }>;
 
-type ContentProps = React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>;
+/** Width steps, in px: sm 384, md 448 (default), lg 512, xl 576, 2xl 672, 3xl 768, 4xl 896, 5xl 1024, full. */
+export type DialogSize = 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl' | '5xl' | 'full';
+
+const SIZE_CLASS: Record<DialogSize, string> = {
+  sm: 'sm:max-w-sm',
+  md: '',
+  lg: 'sm:max-w-lg',
+  xl: 'sm:max-w-xl',
+  '2xl': 'sm:max-w-2xl',
+  '3xl': 'sm:max-w-3xl',
+  '4xl': 'sm:max-w-4xl',
+  '5xl': 'sm:max-w-5xl',
+  // As big as the screen: no height cap either.
+  full: 'max-w-[calc(100%-2rem)] sm:max-w-[calc(100%-2rem)] max-h-none',
+};
+
+/** Which dismissals close the dialog. `false` blocks both, an object picks one. */
+export type DialogDismissible = boolean | { escape?: boolean; outsidePress?: boolean };
 
 /**
  * Hands a Base UI dismiss to a Radix-style handler: the handler gets a cancelable event (dispatched
@@ -117,7 +171,7 @@ const dismissPrevented = (
 /** Extra attributes for the dialog's popup: `data-*` markers and the pointer handlers a viewer listens to. */
 export type DialogContentExtraProps = Pick<
   React.HTMLAttributes<HTMLDivElement>,
-  'onMouseEnter' | 'onMouseLeave' | 'onTouchStart'
+  'onMouseEnter' | 'onMouseLeave' | 'onTouchStart' | 'aria-modal'
 > &
   Partial<Record<`data-${string}`, string>>;
 
@@ -129,6 +183,31 @@ export interface DialogProps {
   title?: ReactNode;
   description?: ReactNode;
   className?: string;
+  /** Width step; omit for the default 448px (`md`). A site's own `max-w-*` class still wins. */
+  size?: DialogSize;
+  /**
+   * What may close the dialog: `false` blocks Escape and outside presses, `{ escape, outsidePress }`
+   * picks one. Default true. Replaces hand-written `onEscapeKeyDown` / `onInteractOutside` that only
+   * call `preventDefault()`.
+   */
+  dismissible?: DialogDismissible;
+  /**
+   * `false` draws a window that does not block the page: no backdrop (unless `backdropClassName` asks
+   * for one), no focus trap, no page-scroll lock, and the keyboard scope stays with the page.
+   * Default true.
+   */
+  modal?: boolean;
+  /**
+   * The one switch for the dimmed backdrop. An explicit value always wins, so it cannot disagree
+   * with `modal`: `false` leaves the page undimmed even on a modal dialog (focus trap kept, the
+   * Cmd+K palette); `true` dims even a non-modal window. Unset: a modal dialog dims, a non-modal one
+   * does not, unless `backdropClassName` is given (the light dim of the citation preview).
+   */
+  backdrop?: boolean;
+  /** Render into this element instead of `<body>` (the desktop app's floating incoming-call window). */
+  container?: HTMLElement;
+  /** `top` pins the popup near the top edge (command palettes); `center` is the default. */
+  placement?: 'center' | 'top';
   /**
    * Tailwind z-index class for the overlay + content. Defaults to `z-50`. Raise
    * it (e.g. `z-10000`) when the dialog is opened from inside a higher-z
@@ -142,9 +221,14 @@ export interface DialogProps {
    * the dialog stealing focus so a child can manage focus on its own schedule.
    */
   onOpenAutoFocus?: (e: Event) => void;
-  onEscapeKeyDown?: ContentProps['onEscapeKeyDown'];
-  onPointerDownOutside?: ContentProps['onPointerDownOutside'];
-  onInteractOutside?: ContentProps['onInteractOutside'];
+  /**
+   * Runs when the dialog has closed and focus is about to go back to where it was.
+   * `preventDefault()` leaves focus where it is (e.g. a pick that navigated).
+   */
+  onCloseAutoFocus?: (e: Event) => void;
+  onEscapeKeyDown?: (event: KeyboardEvent) => void;
+  onPointerDownOutside?: (event: PointerDownOutsideEvent) => void;
+  onInteractOutside?: (event: PointerDownOutsideEvent | FocusOutsideEvent) => void;
   testId?: string;
   /** Keep the centred dialog on small screens instead of switching to the bottom drawer. */
   mobileVariant?: 'drawer' | 'dialog';
@@ -191,9 +275,16 @@ export const Dialog = ({
   title,
   description,
   className,
+  size,
+  dismissible = true,
+  modal = true,
+  placement = 'center',
+  backdrop,
+  container,
   zIndexClassName = 'z-50',
   focusRef,
   onOpenAutoFocus,
+  onCloseAutoFocus,
   onEscapeKeyDown,
   onPointerDownOutside,
   onInteractOutside,
@@ -205,10 +296,10 @@ export const Dialog = ({
   contentProps,
 }: DialogProps): React.ReactElement => {
   const [isMobile, setIsMobile] = useState(false);
-  useOverlayEffect(open ?? false);
+  useOverlayEffect(modal && (open ?? false));
   // Claims the keyboard for as long as the dialog is up, so shortcuts belonging
   // to the page behind it stay out of the way.
-  useScope('modal', open ?? false);
+  useScope('modal', modal && (open ?? false));
 
   // Detect screen size changes
   useEffect(() => {
@@ -232,6 +323,17 @@ export const Dialog = ({
       details?: { reason: string; event: Event; cancel: () => void; allowPropagation: () => void },
     ): void => {
       if (!next && details) {
+        const canEscape =
+          typeof dismissible === 'object' ? dismissible.escape !== false : dismissible;
+        const canPress =
+          typeof dismissible === 'object' ? dismissible.outsidePress !== false : dismissible;
+        if (
+          (details.reason === 'escape-key' && !canEscape) ||
+          (details.reason === 'outside-press' && !canPress)
+        ) {
+          details.cancel();
+          return;
+        }
         if (details.reason === 'escape-key') {
           // A tooltip is open on top of the dialog: Escape closes only the tooltip, as Radix's
           // tooltip did. Base UI's dialog and tooltip each close on the same Escape (measured), so
@@ -269,7 +371,7 @@ export const Dialog = ({
       }
       onOpenChange?.(next);
     },
-    [onEscapeKeyDown, onPointerDownOutside, onInteractOutside, onOpenChange],
+    [dismissible, onEscapeKeyDown, onPointerDownOutside, onInteractOutside, onOpenChange],
   );
 
   // Radix's `onOpenAutoFocus` / `focusRef` become Base UI's `initialFocus`.
@@ -307,20 +409,30 @@ export const Dialog = ({
 
   // Use Dialog for desktop screens
   return (
-    <XDialog {...(open !== undefined && { open })} modal={IS_MODAL} onOpenChange={handleOpenChange}>
+    <XDialog {...(open !== undefined && { open })} modal={modal} onOpenChange={handleOpenChange}>
       {trigger && <DialogTrigger render={trigger as ReactElement} />}
 
       <DialogContent
         showCloseButton={false}
         // Follows the root's `modal`: tells assistive tech, and the composer's autofocus guard, that focus here is kept.
-        {...(IS_MODAL && { 'aria-modal': true })}
+        {...(modal && { 'aria-modal': true })}
+        // A non-modal window leaves the page clear unless the site asks for a light dim.
+        showOverlay={backdrop ?? (modal || backdropClassName !== undefined)}
         {...((overlayProps !== undefined || backdropClassName !== undefined) && {
           overlayProps: {
             ...overlayProps,
             ...(backdropClassName !== undefined && { className: backdropClassName }),
           },
         })}
+        {...(container !== undefined && { container })}
         {...(initialFocus !== undefined && { initialFocus })}
+        {...(onCloseAutoFocus !== undefined && {
+          finalFocus: (): boolean => {
+            const event = new Event('focusScope.autoFocusOnUnmount', { cancelable: true });
+            onCloseAutoFocus(event);
+            return !event.defaultPrevented;
+          },
+        })}
         {...(style !== undefined && { style })}
         {...contentProps}
         data-testid={testId ?? 'dialog-content'}
@@ -332,6 +444,8 @@ export const Dialog = ({
           'block p-0 text-[1rem] leading-normal',
           // The package popup's layer is z-50; a raised site lifts the popup only.
           zIndexClassName === 'z-50' ? undefined : zIndexClassName,
+          size !== undefined && SIZE_CLASS[size],
+          placement === 'top' && 'top-[14vh] translate-y-0',
           // A site's own `max-w-*` has to win at every width, and the package popup also sets
           // `sm:max-w-md`, which would otherwise beat it from 640px up.
           className,
@@ -342,7 +456,8 @@ export const Dialog = ({
             .join(' '),
         )}
       >
-        <KeepFocusInside />
+        {/* A non-modal window does not own focus, so there is nothing to keep inside it. */}
+        {modal && <KeepFocusInside />}
         {/* Hidden title and description for accessibility */}
         {title && <DialogTitle className='sr-only'>{title}</DialogTitle>}
         {description && <DialogDescription className='sr-only'>{description}</DialogDescription>}

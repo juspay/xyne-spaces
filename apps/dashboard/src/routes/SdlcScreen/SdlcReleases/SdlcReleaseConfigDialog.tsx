@@ -69,7 +69,8 @@ export function SdlcReleaseConfigDialog({
       onOpenChange={next => !next && onClose()}
       title='Release configuration'
       mobileVariant='dialog'
-      className='flex h-[min(680px,calc(100vh-48px))] max-w-[820px] flex-col overflow-hidden rounded-2xl bg-background leading-tight'
+      size='3xl'
+      className='flex h-[min(680px,calc(100vh-48px))] flex-col overflow-hidden rounded-2xl bg-background leading-tight'
     >
       {repo ? (
         <RepoForm

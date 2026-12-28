@@ -26,7 +26,7 @@ export function CallExternalChatDialog({
   }, [open]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} className='max-w-lg'>
+    <Dialog open={open} onOpenChange={onOpenChange} size='lg'>
       <div className='flex flex-col w-full max-h-[70vh] overflow-hidden'>
         {/* Header */}
         <div className='px-4 py-3 border-b border-border'>

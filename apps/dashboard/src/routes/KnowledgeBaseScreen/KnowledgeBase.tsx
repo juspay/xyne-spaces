@@ -253,7 +253,7 @@ const KnowledgeBaseScreen = (): ReactElement => {
       <Dialog
         open={selectedDocument !== null}
         onOpenChange={() => setSelectedDocument(null)}
-        className='max-w-3xl'
+        size='3xl'
       >
         <div className='prose prose-sm w-full max-h-[70vh] overflow-auto max-w-3xl relative'>
           <div className='flex items-center justify-between gap-4 text-sm mb-4 p-4 border-b sticky top-0 bg-background rounded-t-lg'>

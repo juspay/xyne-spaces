@@ -154,7 +154,7 @@ const CreateCollectionModal = ({
       }}
       title='Create Collection'
       description='Create a collection first. You can upload files or folders inside it next.'
-      className='max-w-md bg-secondary border border-border'
+      className='bg-secondary border border-border'
     >
       <form
         className='p-4'

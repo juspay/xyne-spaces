@@ -5,12 +5,12 @@
  * from here. Opened with ⌘P, or the strip's own button.
  */
 import type { ReactElement, ReactNode } from 'react';
-import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
 import { Kbd, KbdGroup } from '@xyne/ui/components/kbd';
 import { Check, Save, Search, X } from 'lucide-react';
 import { cn } from '../../utils/classNames';
 import { Button } from '@/components/ui/Button';
+import { Dialog } from '@/components/ui/Dialog';
 
 /** One open tab, as the switcher lists it. */
 export interface TabSwitcherEntry {
@@ -139,90 +139,89 @@ export function TabSwitcher(props: {
   );
 
   return (
-    <DialogPrimitive.Root open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className='fixed inset-0 z-50 bg-black/50 backdrop-blur-xs data-[state=closed]:animate-out data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0' />
-        <DialogPrimitive.Content
-          aria-describedby={undefined}
-          className='fixed inset-x-0 top-[14vh] z-50 mx-auto w-[min(600px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl duration-100 focus:outline-hidden data-[state=closed]:animate-out data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0'
-        >
-          <DialogPrimitive.Title className='sr-only'>Open tabs</DialogPrimitive.Title>
-          <Command
-            label='Open tabs'
-            loop
-            // By what a reader sees — the name, the site — never the tab's kind and
-            // id, which would match "re" or "1" in a uuid.
-            filter={(_value, search, keywords) =>
-              (keywords ?? []).some(keyword =>
-                keyword.toLowerCase().includes(search.trim().toLowerCase()),
-              )
-                ? 1
-                : 0
-            }
+    <Dialog
+      open={props.open}
+      onOpenChange={props.onOpenChange}
+      title='Open tabs'
+      size='xl'
+      placement='top'
+      mobileVariant='dialog'
+      className='overflow-hidden rounded-xl border border-border text-popover-foreground shadow-2xl'
+    >
+      <Command
+        label='Open tabs'
+        loop
+        // By what a reader sees — the name, the site — never the tab's kind and
+        // id, which would match "re" or "1" in a uuid.
+        filter={(_value, search, keywords) =>
+          (keywords ?? []).some(keyword =>
+            keyword.toLowerCase().includes(search.trim().toLowerCase()),
+          )
+            ? 1
+            : 0
+        }
+      >
+        <div className='flex items-center gap-2.5 border-b border-border px-4'>
+          <Search className='size-4 shrink-0 text-muted-foreground' />
+          <Command.Input
+            autoFocus
+            placeholder='Search open tabs…'
+            className='h-12 min-w-0 flex-1 bg-transparent text-[15px] outline-hidden placeholder:text-muted-foreground'
+            data-track-category={props.trackCategory}
+            data-track-name='FolderTabListSearched'
+          />
+          <span className='shrink-0 text-xs tabular-nums text-muted-foreground'>
+            {props.entries.length} open
+          </span>
+          <Kbd>esc</Kbd>
+        </div>
+        {/* One fixed height: more tabs scroll here, and searching never resizes it. */}
+        <Command.List className='h-[360px] overflow-y-auto p-2'>
+          <Command.Empty className='px-3 py-8 text-center text-sm text-muted-foreground'>
+            No open tab matches that.
+          </Command.Empty>
+          {groups.map(group => (
+            <Command.Group
+              key={group.heading ?? ''}
+              {...(group.heading && { heading: group.heading })}
+              className={GROUP_CLASS}
+            >
+              {group.entries.map(row)}
+            </Command.Group>
+          ))}
+        </Command.List>
+        <div className='flex items-center gap-4 border-t border-border px-4 py-2 text-xs text-muted-foreground'>
+          <span className='flex items-center gap-1.5'>
+            <KbdGroup>
+              <Kbd>↑</Kbd>
+              <Kbd>↓</Kbd>
+            </KbdGroup>
+            to move
+          </span>
+          <span className='flex items-center gap-1.5'>
+            <Kbd>↵</Kbd>
+            to open
+          </span>
+          <span className='flex items-center gap-1.5'>
+            <Kbd>⌘P</Kbd>
+            {props.where}
+          </span>
+          <Button
+            variant='ghost'
+            size='inline'
+            type='button'
+            onClick={() => {
+              props.onOpenChange(false);
+              props.onCloseAll();
+            }}
+            className='px-2 py-1 text-xs ml-auto'
+            data-track-category={props.trackCategory}
+            data-track-name='FolderTabsAllClosed'
           >
-            <div className='flex items-center gap-2.5 border-b border-border px-4'>
-              <Search className='size-4 shrink-0 text-muted-foreground' />
-              <Command.Input
-                autoFocus
-                placeholder='Search open tabs…'
-                className='h-12 min-w-0 flex-1 bg-transparent text-[15px] outline-hidden placeholder:text-muted-foreground'
-                data-track-category={props.trackCategory}
-                data-track-name='FolderTabListSearched'
-              />
-              <span className='shrink-0 text-xs tabular-nums text-muted-foreground'>
-                {props.entries.length} open
-              </span>
-              <Kbd>esc</Kbd>
-            </div>
-            {/* One fixed height: more tabs scroll here, and searching never resizes it. */}
-            <Command.List className='h-[360px] overflow-y-auto p-2'>
-              <Command.Empty className='px-3 py-8 text-center text-sm text-muted-foreground'>
-                No open tab matches that.
-              </Command.Empty>
-              {groups.map(group => (
-                <Command.Group
-                  key={group.heading ?? ''}
-                  {...(group.heading && { heading: group.heading })}
-                  className={GROUP_CLASS}
-                >
-                  {group.entries.map(row)}
-                </Command.Group>
-              ))}
-            </Command.List>
-            <div className='flex items-center gap-4 border-t border-border px-4 py-2 text-xs text-muted-foreground'>
-              <span className='flex items-center gap-1.5'>
-                <KbdGroup>
-                  <Kbd>↑</Kbd>
-                  <Kbd>↓</Kbd>
-                </KbdGroup>
-                to move
-              </span>
-              <span className='flex items-center gap-1.5'>
-                <Kbd>↵</Kbd>
-                to open
-              </span>
-              <span className='flex items-center gap-1.5'>
-                <Kbd>⌘P</Kbd>
-                {props.where}
-              </span>
-              <Button
-                variant='ghost'
-                size='inline'
-                type='button'
-                onClick={() => {
-                  props.onOpenChange(false);
-                  props.onCloseAll();
-                }}
-                className='px-2 py-1 text-xs ml-auto'
-                data-track-category={props.trackCategory}
-                data-track-name='FolderTabsAllClosed'
-              >
-                Close all
-              </Button>
-            </div>
-          </Command>
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+            Close all
+          </Button>
+        </div>
+      </Command>
+    </Dialog>
   );
 }

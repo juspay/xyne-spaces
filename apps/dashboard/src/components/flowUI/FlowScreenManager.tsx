@@ -173,7 +173,8 @@ export const FlowScreenManager: React.FC<FlowScreenManagerProps> = ({
         title={popupScreen?.title ?? 'Flow action'}
         description='App flow action screen'
         mobileVariant='dialog'
-        className='block w-full max-w-sm gap-0 rounded-none bg-transparent p-0 shadow-none ring-0'
+        size='sm'
+        className='block w-full gap-0 rounded-none bg-transparent p-0 shadow-none ring-0'
       >
         <div className='rounded-xl border border-border bg-popover text-popover-foreground shadow-xl overflow-hidden'>
           {/* Header */}

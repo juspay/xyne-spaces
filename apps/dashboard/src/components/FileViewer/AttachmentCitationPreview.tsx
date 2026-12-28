@@ -13,7 +13,7 @@
  */
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { X, Download, FileText } from 'lucide-react';
-import * as Dialog from '@radix-ui/react-dialog';
+import { Dialog } from '@/components/ui/Dialog';
 import { fetchFile, downloadFile } from '../../services/clients/fileFetchService';
 import TxtViewer from './TxtViewer';
 import ImageViewer from './ImageViewer';
@@ -309,93 +309,84 @@ const AttachmentCitationPreviewInner: React.FC = () => {
   const close = () => attachmentCitationPreviewStore.close();
 
   return (
-    <Dialog.Root
+    <Dialog
       open={isOpen}
       modal={false}
+      // Pressing Escape or clicking elsewhere never closes the preview: the page behind stays in use
+      // beside it, and only the close button closes it.
+      dismissible={false}
       onOpenChange={open => {
         if (!open) close();
       }}
+      title={ref?.fileName ?? 'File Preview'}
+      mobileVariant='dialog'
+      zIndexClassName='z-71'
+      // The one light dim in a non-modal window (ovp3): it blurs the page a little and never takes a click.
+      backdropClassName='z-70 pointer-events-none supports-backdrop-filter:backdrop-blur-[2px] bg-black/10'
+      className='flex flex-col bg-white dark:bg-[#1E1E1E] shadow-2xl rounded-2xl overflow-hidden border border-gray-200 dark:border-gray-700 left-14 right-[35vw] mx-auto translate-x-0 w-[min(700px,48vw)] max-w-none h-[85vh]'
     >
-      <Dialog.Portal>
-        {isOpen && (
-          <div className='fixed inset-0 z-70 pointer-events-none backdrop-blur-[2px] bg-black/10' />
+      {/* Header */}
+      <div className='flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700 shrink-0'>
+        <div className='flex flex-col min-w-0'>
+          <div className='text-sm font-semibold text-gray-900 dark:text-gray-100 truncate'>
+            {ref?.fileName ?? 'File Preview'}
+          </div>
+          {ref?.initialPage && ref.initialPage > 1 && (
+            <span className='text-xs text-gray-500 dark:text-gray-400'>Page {ref.initialPage}</span>
+          )}
+        </div>
+        <div className='flex items-center gap-2 shrink-0'>
+          <Button
+            variant='ghost'
+            size='icon-sm'
+            onClick={handleDownload}
+            title='Download'
+            aria-label='Download'
+            data-track-category='CitationPreview'
+            data-track-name='DOWNLOAD_FILE'
+          >
+            <Download className='size-4 h-4 w-4' />
+          </Button>
+          <Button variant='ghost' size='icon-sm' title='Close' aria-label='Close' onClick={close}>
+            <X className='size-4 h-4 w-4' />
+          </Button>
+        </div>
+      </div>
+
+      {/* Body */}
+      <div className='flex-1 overflow-auto min-h-0'>
+        {loading && (
+          <div className='flex items-center justify-center h-full'>
+            <div className='flex flex-col items-center gap-3'>
+              <div className='animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600' />
+              <p className='text-sm text-gray-500 dark:text-gray-400'>Loading file…</p>
+            </div>
+          </div>
         )}
-        <Dialog.Content
-          className='fixed z-71 flex flex-col bg-white dark:bg-[#1E1E1E] shadow-2xl rounded-2xl overflow-hidden border border-gray-200 dark:border-gray-700 left-14 right-[35vw] mx-auto top-1/2 -translate-y-1/2 w-[min(700px,48vw)] h-[85vh] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95'
-          aria-label='Citation file preview'
-          onInteractOutside={e => e.preventDefault()}
-          onEscapeKeyDown={e => e.preventDefault()}
-        >
-          {/* Header */}
-          <div className='flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700 shrink-0'>
-            <div className='flex flex-col min-w-0'>
-              <Dialog.Title className='text-sm font-semibold text-gray-900 dark:text-gray-100 truncate'>
-                {ref?.fileName ?? 'File Preview'}
-              </Dialog.Title>
-              {ref?.initialPage && ref.initialPage > 1 && (
-                <span className='text-xs text-gray-500 dark:text-gray-400'>
-                  Page {ref.initialPage}
-                </span>
-              )}
-            </div>
-            <div className='flex items-center gap-2 shrink-0'>
-              <Button
-                variant='ghost'
-                size='icon-sm'
-                onClick={handleDownload}
-                title='Download'
-                aria-label='Download'
-                data-track-category='CitationPreview'
-                data-track-name='DOWNLOAD_FILE'
-              >
-                <Download className='size-4 h-4 w-4' />
-              </Button>
-              <Dialog.Close asChild>
-                <Button variant='ghost' size='icon-sm' title='Close' aria-label='Close'>
-                  <X className='size-4 h-4 w-4' />
-                </Button>
-              </Dialog.Close>
+
+        {fetchError && !loading && (
+          <div className='flex items-center justify-center h-full p-6'>
+            <div className='bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 max-w-md text-center'>
+              <p className='text-red-800 dark:text-red-200 font-semibold'>Failed to load file</p>
+              <p className='text-red-600 dark:text-red-300 text-sm mt-1'>{fetchError}</p>
             </div>
           </div>
+        )}
 
-          {/* Body */}
-          <div className='flex-1 overflow-auto min-h-0'>
-            {loading && (
-              <div className='flex items-center justify-center h-full'>
-                <div className='flex flex-col items-center gap-3'>
-                  <div className='animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600' />
-                  <p className='text-sm text-gray-500 dark:text-gray-400'>Loading file…</p>
-                </div>
-              </div>
-            )}
-
-            {fetchError && !loading && (
-              <div className='flex items-center justify-center h-full p-6'>
-                <div className='bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 max-w-md text-center'>
-                  <p className='text-red-800 dark:text-red-200 font-semibold'>
-                    Failed to load file
-                  </p>
-                  <p className='text-red-600 dark:text-red-300 text-sm mt-1'>{fetchError}</p>
-                </div>
-              </div>
-            )}
-
-            {!loading && !fetchError && (
-              // containerRef scopes useScopedFind's text search to the viewer area
-              <div ref={containerRef} className='h-full' data-container-ref='true'>
-                <Suspense
-                  fallback={
-                    <DelayedSpinner className='flex h-full w-full items-center justify-center' />
-                  }
-                >
-                  {viewerElement}
-                </Suspense>
-              </div>
-            )}
+        {!loading && !fetchError && (
+          // containerRef scopes useScopedFind's text search to the viewer area
+          <div ref={containerRef} className='h-full' data-container-ref='true'>
+            <Suspense
+              fallback={
+                <DelayedSpinner className='flex h-full w-full items-center justify-center' />
+              }
+            >
+              {viewerElement}
+            </Suspense>
           </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        )}
+      </div>
+    </Dialog>
   );
 };
 

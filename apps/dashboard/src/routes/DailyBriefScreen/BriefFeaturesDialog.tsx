@@ -128,7 +128,8 @@ export function BriefFeaturesDialog({
       onOpenChange={onOpenChange}
       title='Xyne Brief'
       description='What you can do with your daily brief'
-      className='h-[560px] w-[540px] max-w-[540px] rounded-[28px] border border-border p-1.5 pb-5'
+      size='lg'
+      className='h-[560px] w-[540px] rounded-[28px] border border-border p-1.5 pb-5'
     >
       <div className='flex h-full flex-col items-center gap-4'>
         <div className='flex min-h-0 flex-1 flex-col items-center gap-3 self-stretch'>

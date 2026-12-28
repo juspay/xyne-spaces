@@ -1824,7 +1824,7 @@ const ChatDirectory = ({
             setShowOrganizer(open);
             if (!open && sectionDraft) setShowAddSectionForm(true);
           }}
-          className='max-w-lg'
+          size='lg'
         >
           {showOrganizer && (
             <SectionOrganizerDialog

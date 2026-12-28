@@ -204,7 +204,7 @@ const DelayedMessageRow = ({
           }}
           title='Send now?'
           description={`Are you sure you want to send this message to ${displayName} now?`}
-          className='max-w-[420px] p-0'
+          className='p-0'
         >
           <div>
             <div className='flex items-start justify-between gap-3 px-5 py-4'>
@@ -267,7 +267,7 @@ const DelayedMessageRow = ({
           }}
           title='Delete message?'
           description={`Are you sure you want to delete this scheduled message to ${displayName}?`}
-          className='max-w-[420px] p-0'
+          className='p-0'
         >
           <div>
             <div className='flex items-start justify-between gap-3 px-5 py-4'>

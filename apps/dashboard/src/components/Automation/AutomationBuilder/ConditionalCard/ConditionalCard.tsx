@@ -197,7 +197,7 @@ export function ConditionalCard({
             onOpenChange={setEditorOpen}
             title='Edit condition'
             description='Combine variables and operators to gate the next branch. Use AND/OR groups to nest.'
-            className='sm:max-w-3xl max-h-[85vh] flex flex-col overflow-hidden border border-border'
+            className='sm:max-w-3xl flex flex-col overflow-hidden border border-border'
           >
             <div className='flex max-h-[85vh] flex-col'>
               <div className='flex flex-col gap-1 border-b border-border px-5 py-4'>

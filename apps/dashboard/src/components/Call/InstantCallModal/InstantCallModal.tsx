@@ -192,7 +192,8 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
     <Dialog
       open={isOpen}
       onOpenChange={open => !open && handleClose()}
-      className='max-w-[584px] rounded-xl overflow-hidden'
+      size='xl'
+      className='rounded-xl overflow-hidden'
       data-testid='instant-call-modal'
     >
       <div className='flex flex-col w-full'>

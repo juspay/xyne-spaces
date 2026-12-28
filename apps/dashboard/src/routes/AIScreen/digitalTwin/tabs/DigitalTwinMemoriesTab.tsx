@@ -200,7 +200,7 @@ const DigitalTwinMemoriesTab = (): ReactElement => {
         onOpenChange={setRecallOpen}
         title='Test recall'
         description='Runs the retrieval your Twin uses when drafting a reply.'
-        className='max-w-2xl'
+        size='2xl'
       >
         <div className='p-4'>
           <DigitalTwinRecallTab />

@@ -30,7 +30,8 @@ export function DayTicketsModal({
       onOpenChange={open => {
         if (!open) onClose();
       }}
-      className='max-w-lg max-h-[80vh] overflow-hidden'
+      size='lg'
+      className='overflow-hidden'
       title={format(date, 'EEEE, MMMM d, yyyy')}
       description={`${tickets.length} ticket${tickets.length !== 1 ? 's' : ''} created`}
     >

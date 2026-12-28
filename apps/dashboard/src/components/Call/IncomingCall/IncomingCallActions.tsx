@@ -1,6 +1,6 @@
 import { PhoneDefault } from '@xyne/icons';
 import { X } from 'lucide-react';
-import type { ReactElement } from 'react';
+import type { ReactElement, RefObject } from 'react';
 
 interface IncomingCallActionsProps {
   callId: string;
@@ -8,6 +8,8 @@ interface IncomingCallActionsProps {
   isInActiveCall: boolean;
   onAccept: () => void;
   onReject: () => void;
+  /** The dialog puts focus here on open, as the Radix dialog did (Decline is first in tab order). */
+  declineRef?: RefObject<HTMLButtonElement | null>;
 }
 
 const CIRCLE =
@@ -41,6 +43,7 @@ export function IncomingCallActions({
   isInActiveCall,
   onAccept,
   onReject,
+  declineRef,
 }: IncomingCallActionsProps): ReactElement {
   // `source` marks this as the in-app ringing card specifically. Accepts that
   // arrive from the Electron or mobile notification never reach a DOM click, so
@@ -55,6 +58,7 @@ export function IncomingCallActions({
     <div className='flex items-start justify-center gap-6'>
       <div className='flex flex-col items-center'>
         <button
+          ref={declineRef}
           type='button'
           onClick={onReject}
           aria-label='Decline call'

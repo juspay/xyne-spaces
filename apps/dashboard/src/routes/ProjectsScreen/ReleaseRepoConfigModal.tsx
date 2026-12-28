@@ -75,7 +75,8 @@ const ReleaseRepoConfigModal = ({
           if (!open) onClose();
         }}
         title={`Configure repositories · ${project.name}`}
-        className='max-w-[640px] overflow-hidden p-0'
+        size='2xl'
+        className='overflow-hidden p-0'
       >
         {/* Header */}
         <div className='flex items-start justify-between gap-3 border-b border-border px-6 py-4'>

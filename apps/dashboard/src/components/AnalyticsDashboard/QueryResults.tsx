@@ -580,7 +580,8 @@ const QueryResults: React.FC<QueryResultsProps> = ({
       <Dialog
         open={expandedQueryId !== null}
         onOpenChange={open => !open && setExpandedQueryId(null)}
-        className='max-w-6xl w-[90vw]'
+        size='5xl'
+        className='w-[90vw]'
         title={expandedResult?.queryTitle}
       >
         {expandedResult && (

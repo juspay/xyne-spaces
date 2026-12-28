@@ -78,7 +78,7 @@ export const DelayedMessageEditModal = ({
       }}
       title='Edit scheduled message'
       description='Update the content of your scheduled message'
-      className='max-w-lg'
+      size='lg'
     >
       <div className='p-6 space-y-4'>
         {/* Header */}

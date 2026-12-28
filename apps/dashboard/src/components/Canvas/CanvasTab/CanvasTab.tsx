@@ -1063,7 +1063,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
           }}
           title='Create Folder'
           description='Create a folder for this channel'
-          className='max-w-lg'
+          size='lg'
         >
           <div className='space-y-5 p-5'>
             <div className='flex items-start gap-3'>

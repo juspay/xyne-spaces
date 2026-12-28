@@ -114,7 +114,7 @@ export const PreviewSplitDialog: React.FC<PreviewSplitDialogProps> = ({
         // The viewer's own box and (transparent) surface; the body wrapper below draws the background.
         'block overflow-hidden bg-transparent ring-0 focus:outline-hidden',
         isMobile
-          ? 'top-0 left-0 h-screen w-screen max-w-none translate-x-0 translate-y-0 rounded-none'
+          ? 'top-0 left-0 h-screen max-h-none w-screen max-w-none translate-x-0 translate-y-0 rounded-none'
           : 'h-[95vh] w-[95vw] max-w-none rounded-2xl',
         contentClassName,
       )}

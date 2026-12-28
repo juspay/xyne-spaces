@@ -1,6 +1,5 @@
 import { ReactElement, useMemo } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Loader2 } from 'lucide-react';
 import { AutomationBuilder } from '../../components/Automation/AutomationBuilder/AutomationBuilder';
 import { VersionHistory } from '../../components/Automation/AutomationVersions/VersionHistory/VersionHistory';
@@ -8,6 +7,7 @@ import { VersionDiffView } from '../../components/Automation/AutomationVersions/
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { useAuthContextValues } from '../../hooks/useAuth';
 import { useOverlayEffect } from '../../machines/stateMachine';
+import { useShortcutById } from '../../shortcuts';
 import { queries } from '../../zero/queries';
 import {
   isAutomationWorkflow,
@@ -54,6 +54,12 @@ export default function AutomationBuilderScreen(): ReactElement {
   const isComparing = !!(cmpFrom && cmpTo);
   const versionsPanelOpen = panel === 'versions' && !isComparing;
   useOverlayEffect(versionsPanelOpen);
+  // Escape closes the panel, unless a menu or dialog on top closed on the same press (it marks the event).
+  useShortcutById(
+    'automations.closeVersions',
+    () => setPanelParams({ panel: null, versionsId: null }),
+    { enabled: versionsPanelOpen, when: event => !event.defaultPrevented },
+  );
 
   const isNew = !params.id || params.id === 'new';
   const { workspaceId } = useAuthContextValues();
@@ -150,23 +156,13 @@ export default function AutomationBuilderScreen(): ReactElement {
         />
       </div>
 
-      {/* Rendered inline (no Portal, no `fixed`) as a flex sibling so it
-          pushes/shrinks the builder pane instead of overlaying it — a real
-          docked sidebar, not a modal. `modal={false}` keeps the builder pane
-          interactive; outside clicks don't dismiss it, only Back/Escape do. */}
-      <DialogPrimitive.Root
-        open={versionsPanelOpen}
-        modal={false}
-        onOpenChange={open => {
-          if (!open) setPanelParams({ panel: null, versionsId: null });
-        }}
-      >
-        <DialogPrimitive.Content
-          onPointerDownOutside={e => e.preventDefault()}
-          onInteractOutside={e => e.preventDefault()}
+      {/* A docked sidebar, not a modal: a flex sibling that pushes/shrinks the builder pane, which
+          stays interactive. Only Back or Escape (through the shortcuts layer) closes it. */}
+      {versionsPanelOpen && (
+        <aside
+          aria-label='Version history'
           className='flex h-full w-[420px] shrink-0 flex-col border-l border-border bg-background outline-hidden'
         >
-          <DialogPrimitive.Title className='hidden'>Version history</DialogPrimitive.Title>
           {versionsId && (
             <VersionHistory
               automationId={versionsId}
@@ -177,8 +173,8 @@ export default function AutomationBuilderScreen(): ReactElement {
               }
             />
           )}
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Root>
+        </aside>
+      )}
     </div>
   );
 }

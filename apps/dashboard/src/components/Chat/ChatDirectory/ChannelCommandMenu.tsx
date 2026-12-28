@@ -2,6 +2,7 @@ import { logger, Event as LogEvent } from '../../../utils/logger';
 import React, { ReactElement, useEffect, useMemo, useState, useRef, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Command } from 'cmdk';
+import { Dialog } from '@/components/ui/Dialog';
 import {
   CalendarDays,
   LayoutGrid,
@@ -32,7 +33,6 @@ import {
 } from '@xyne/icons';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { Kbd, KbdGroup } from '@xyne/ui/components/kbd';
-import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Channel, ChannelVisibility, isDeskChannelType, TicketPriority } from '@xyne/shared';
 import { ChannelChipIcon, resolveChipName, PRIORITY_ICON_COLOR } from './FilterChipNode';
 import {
@@ -1396,6 +1396,25 @@ const ChannelCommandMenuContent = ({
     onSetTextReady,
     handleEditorText,
   } = slash;
+
+  // Picking a person or channel swaps the search for a composer. Base UI's focus manager parks focus
+  // on the popup when the search input unmounts, which can land after the composer's own autofocus, so
+  // hand focus to the composer once the dust settles (Radix left it where the composer had put it).
+  const composerHostRef = useRef<HTMLDivElement>(null);
+  const composerOpen = isComposing && commandTarget !== null;
+  useEffect(() => {
+    if (!composerOpen) return;
+    const timers = [0, 60, 200].map(ms =>
+      window.setTimeout(() => {
+        const host = composerHostRef.current;
+        const active = document.activeElement;
+        if (!host || host.contains(active)) return;
+        if (active && active !== document.body && !active.matches('[role="dialog"]')) return;
+        host.querySelector<HTMLElement>('[contenteditable="true"]')?.focus();
+      }, ms),
+    );
+    return () => timers.forEach(window.clearTimeout);
+  }, [composerOpen]);
 
   // ⌥↵ Actions menu: the highlighted user/channel result to act on (Message / Call). Null = closed.
   const [actionsMenuTarget, setActionsMenuTarget] = useState<CommandTarget | null>(null);
@@ -4268,7 +4287,19 @@ const ChannelCommandMenuContent = ({
 
     // A picked target renders its own UI (composer or confirm modal) — let it own all
     // keys (typing, Enter to send/confirm, its own @/# mention pickers).
-    if (commandTarget) return;
+    if (commandTarget) {
+      // The picked target's composer swallows Escape before it reaches the dialog's own listener, so
+      // close here, in the capture phase, as the Radix dialog did. Overlays opened from the composer
+      // (emoji, canvas) own their Escape.
+      if (
+        e.key === 'Escape' &&
+        !e.defaultPrevented &&
+        !(e.target as Element | null)?.closest?.('[data-overlay-portal]')
+      ) {
+        onOpenChange(false);
+      }
+      return;
+    }
 
     // While the ⌥↵ Actions menu is open it owns the keyboard (via its own document-level capture
     // handler); the palette must stay inert underneath.
@@ -4946,6 +4977,7 @@ const ChannelCommandMenuContent = ({
         )}
         {isComposing && commandTarget && (
           <div
+            ref={composerHostRef}
             role='presentation'
             className='flex-1 min-h-0 overflow-y-auto focus:outline-hidden focus-visible:outline-hidden'
             onKeyDown={e => e.stopPropagation()}
@@ -6187,107 +6219,104 @@ const ChannelCommandMenuContent = ({
   // destination screen instead of restoring it to the pre-open element.
   return (
     <>
-      <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-        <DialogPrimitive.Portal>
-          <DialogPrimitive.Overlay />
-          <DialogPrimitive.Content
-            // Radix gives Content tabIndex={-1} and focuses it on open; opening via
-            // Cmd+K means the browser treats that as keyboard focus and outlines the
-            // whole palette. It's a container, never a navigation position.
-            className='focus:outline-hidden focus-visible:outline-hidden'
-            onInteractOutside={event => {
-              // Growing into full page: the hand-off closes the palette itself.
-              if (growingToFullPageRef.current) {
-                event.preventDefault();
-                return;
-              }
-              // Keep the palette open when the interaction comes from a composer
-              // overlay portaled to <body> (canvas/emoji modals). They live
-              // outside this dialog's DOM subtree, so Radix would otherwise read
-              // the click as "outside" and dismiss everything. Mirrors the
-              // toast guard in Dialog.tsx.
-              const target = (event.detail?.originalEvent?.target ?? null) as Element | null;
-              if (target?.closest?.('[data-overlay-portal]')) {
-                event.preventDefault();
-              }
-            }}
-            onEscapeKeyDown={event => {
-              if (growingToFullPageRef.current) {
-                event.preventDefault();
-                return;
-              }
-              // Esc in the feedback view goes back to the results instead of closing the palette.
-              if (feedbackOpen) {
-                event.preventDefault();
-                closeFeedback();
-                return;
-              }
-              // While the ⌥↵ Actions menu is open, Escape closes only it — never the palette.
-              if (actionsMenuTarget !== null) {
-                event.preventDefault();
-                setActionsMenuTarget(null);
-                return;
-              }
-              // While focus is inside such an overlay, Escape should close only
-              // the overlay (it owns that via OverlayPortal), not the palette.
-              // Scoped to the focused target — not a global query — so the
-              // palette's own Escape is unchanged when no overlay is focused.
-              const target = event.target as Element | null;
-              if (target?.closest?.('[data-overlay-portal]')) {
-                event.preventDefault();
-              }
-            }}
-            onCloseAutoFocus={e => {
-              const href = window.location.pathname + window.location.search;
-              if (href !== openedAtHrefRef.current) e.preventDefault();
-            }}
-          >
-            <Command
-              ref={attachCommandRef}
-              // See inline <Command> above: pin cmdk's value to a sentinel ('__none__') that matches no
-              // item so it never adds a second highlighted row next to the imperatively-managed one.
-              value='__none__'
-              onValueChange={() => undefined}
-              data-nav-active={hasNavigated ? 'true' : undefined}
-              data-mention-active={mentionSearchType ? 'true' : undefined}
-              shouldFilter={false}
-              onMouseMove={() => {
-                if (suppressHover) {
-                  commandRef.current
-                    ?.querySelectorAll('[cmdk-item][aria-selected="true"]')
-                    .forEach(item => {
-                      item.setAttribute('aria-selected', 'false');
-                    });
-                  setSuppressHover(false);
-                }
-                reconcileHoverSelection();
-              }}
-              className={cn(
-                // cmdk root carries tabIndex={-1} — see the inline branch above.
-                'fixed left-0 md:left-1/2 top-0 md:top-[14vh] translate-x-0 md:-translate-x-1/2 md:translate-y-0 w-full flex flex-col focus:outline-hidden focus-visible:outline-hidden',
-                isMobile ? 'h-dvh' : 'h-screen',
-                contextSelectionMode ? 'md:max-w-4xl' : 'md:max-w-3xl',
-                // Fixed height (not max-height) so the shell doesn't grow/shrink as results
-                // come and go. Header + footer are shrink-0; Command.List is flex-1 and
-                // absorbs the remainder, so a wrapped filter-chip row or a hidden tab bar
-                // changes the list height, never the total. Mobile keeps h-[100dvh]/h-screen.
-                //
-                // The feedback view is shorter, so the height shrinks to fit it while open.
-                // The full-page collapse lands on the 549px box and this shadow before the palette
-                // exists to measure (cmdkFullPage's modalBox and MODAL_SHADOW): restyle them
-                // together.
-                feedbackOpen ? 'md:h-auto' : 'md:h-[549px]',
-                'md:w-full md:overflow-hidden bg-card md:rounded-2xl shadow-[0px_7px_15px_0px_#0000000D,0px_28px_28px_0px_#00000017,0px_62px_37px_0px_#0000000D,0px_111px_44px_0px_#00000003,0px_173px_48px_0px_#00000000] border border-border',
-                showMergeDialog ? 'z-40' : 'z-9999',
-                growingToFullPage && 'pointer-events-none',
-              )}
-              onKeyDownCapture={handleCommandKeyDown}
-            >
-              {commandBody}
-            </Command>
-          </DialogPrimitive.Content>
-        </DialogPrimitive.Portal>
-      </DialogPrimitive.Root>
+      <Dialog
+        open={open}
+        onOpenChange={onOpenChange}
+        title='Command menu'
+        mobileVariant='dialog'
+        placement='top'
+        // Cmd+K dims nothing (ovp5); it still traps focus and keeps the shortcuts scope.
+        backdrop={false}
+        // A picked person or channel mounts a composer that focuses itself unless focus sits in an
+        // `aria-modal` dialog; the palette never announced itself as one on main, so it still does not.
+        contentProps={{ 'aria-modal': false }}
+        zIndexClassName={showMergeDialog ? 'z-40' : 'z-9999'}
+        // The popup is the palette's box: full screen on a phone, a fixed-height card from md up.
+        className={cn(
+          'top-0 left-0 h-dvh max-h-none w-full max-w-none translate-x-0 translate-y-0 rounded-none bg-card focus:outline-hidden focus-visible:outline-hidden sm:max-w-none',
+          'md:top-[14vh] md:left-1/2 md:-translate-x-1/2 md:overflow-hidden md:rounded-2xl',
+          contextSelectionMode ? 'md:max-w-4xl' : 'md:max-w-3xl',
+          // Fixed height (not max-height) so the shell doesn't grow/shrink as results come and go.
+          // The feedback view is shorter, so the height shrinks to fit it while open. The full-page
+          // collapse lands on the 549px box and this shadow before the palette exists to measure
+          // (cmdkFullPage's modalBox and MODAL_SHADOW): restyle them together.
+          feedbackOpen ? 'md:h-auto' : 'md:h-[549px]',
+          'md:shadow-[0px_7px_15px_0px_#0000000D,0px_28px_28px_0px_#00000017,0px_62px_37px_0px_#0000000D,0px_111px_44px_0px_#00000003,0px_173px_48px_0px_#00000000]',
+          growingToFullPage && 'pointer-events-none',
+        )}
+        onInteractOutside={event => {
+          // Growing into full page: the hand-off closes the palette itself.
+          if (growingToFullPageRef.current) {
+            event.preventDefault();
+            return;
+          }
+          // Keep the palette open when the interaction comes from a composer
+          // overlay portaled to <body> (canvas/emoji modals). They live
+          // outside this dialog's DOM subtree, so Radix would otherwise read
+          // the click as "outside" and dismiss everything. Mirrors the
+          // toast guard in Dialog.tsx.
+          const target = (event.detail?.originalEvent?.target ?? null) as Element | null;
+          if (target?.closest?.('[data-overlay-portal]')) {
+            event.preventDefault();
+          }
+        }}
+        onEscapeKeyDown={event => {
+          if (growingToFullPageRef.current) {
+            event.preventDefault();
+            return;
+          }
+          // Esc in the feedback view goes back to the results instead of closing the palette.
+          if (feedbackOpen) {
+            event.preventDefault();
+            closeFeedback();
+            return;
+          }
+          // While the ⌥↵ Actions menu is open, Escape closes only it — never the palette.
+          if (actionsMenuTarget !== null) {
+            event.preventDefault();
+            setActionsMenuTarget(null);
+            return;
+          }
+          // While focus is inside such an overlay, Escape should close only
+          // the overlay (it owns that via OverlayPortal), not the palette.
+          // Scoped to the focused target — not a global query — so the
+          // palette's own Escape is unchanged when no overlay is focused.
+          const target = event.target as Element | null;
+          if (target?.closest?.('[data-overlay-portal]')) {
+            event.preventDefault();
+          }
+        }}
+        onCloseAutoFocus={e => {
+          const href = window.location.pathname + window.location.search;
+          if (href !== openedAtHrefRef.current) e.preventDefault();
+        }}
+      >
+        <Command
+          ref={attachCommandRef}
+          // See inline <Command> above: pin cmdk's value to a sentinel ('__none__') that matches no
+          // item so it never adds a second highlighted row next to the imperatively-managed one.
+          value='__none__'
+          onValueChange={() => undefined}
+          data-nav-active={hasNavigated ? 'true' : undefined}
+          data-mention-active={mentionSearchType ? 'true' : undefined}
+          shouldFilter={false}
+          onMouseMove={() => {
+            if (suppressHover) {
+              commandRef.current
+                ?.querySelectorAll('[cmdk-item][aria-selected="true"]')
+                .forEach(item => {
+                  item.setAttribute('aria-selected', 'false');
+                });
+              setSuppressHover(false);
+            }
+            reconcileHoverSelection();
+          }}
+          className='flex h-full w-full flex-col focus:outline-hidden focus-visible:outline-hidden'
+          onKeyDownCapture={handleCommandKeyDown}
+        >
+          {commandBody}
+        </Command>
+      </Dialog>
       {/* Siblings of the Cmd+K dialog (NOT children) so closing Cmd+K can't tear them down; the
           `/call` channel confirmation and the `/record` conflict dialog render after Cmd+K is
           dismissed, clear of z-[9999]. */}

@@ -129,12 +129,7 @@ export const AddThreadToCanvasDialog = ({
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title='Add thread to canvas'
-      className='max-w-[460px]'
-    >
+    <Dialog open={open} onOpenChange={onOpenChange} title='Add thread to canvas'>
       <div className='p-6 flex flex-col gap-5'>
         <p className='text-sm text-muted-foreground'>
           Create a knowledge base from this ticket&apos;s thread in the desk channel.

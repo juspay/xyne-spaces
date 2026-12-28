@@ -200,7 +200,7 @@ export const StageFormConflictDialog: React.FC<StageFormConflictDialogProps> = (
         if (anyPreviewOpen) event.preventDefault();
       }}
       title='Review form changes'
-      className='max-w-2xl'
+      size='2xl'
     >
       <div className='p-6'>
         <div className='mb-5 flex items-start gap-3'>

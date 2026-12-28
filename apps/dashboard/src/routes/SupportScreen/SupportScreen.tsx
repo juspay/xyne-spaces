@@ -334,7 +334,8 @@ const ChannelInfoModal = ({
   if (!channel) return null;
   return (
     <Dialog
-      className='max-w-[760px] rounded-2xl overflow-hidden'
+      size='3xl'
+      className='rounded-2xl'
       open={isOpen}
       onOpenChange={open => {
         if (!open) onClose();
@@ -5022,7 +5023,8 @@ const SupportScreen = (): ReactElement => {
         onOpenChange={setShowDeskIntegrationsModal}
         title='Desk Integrations'
         description='Manage workspace connections used by Email and Call Desks'
-        className='max-w-3xl overflow-hidden rounded-xl'
+        size='3xl'
+        className='overflow-hidden rounded-xl'
         testId='desk-integrations-modal'
       >
         <div className='flex max-h-[85vh] flex-col'>

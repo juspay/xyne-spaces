@@ -321,7 +321,7 @@ const ProviderConfigDialog = ({
       }}
       title={meta.name}
       description={meta.description}
-      className='max-w-xl'
+      size='xl'
     >
       <div className='flex max-h-[85vh] flex-col overflow-y-auto p-6'>
         <div className='mb-5'>

@@ -307,7 +307,7 @@ export function FiltersModal({
       open={open}
       onOpenChange={onOpenChange}
       title='Filter by'
-      className='flex max-h-[660px] max-w-[460px] flex-col overflow-hidden'
+      className='flex max-h-[660px] flex-col overflow-hidden'
       trigger={
         <Button
           variant='outline'

@@ -319,11 +319,7 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
       </Card>
 
       {/* Confirmation Dialog */}
-      <Dialog
-        open={showConfirmDialog}
-        onOpenChange={setShowConfirmDialog}
-        className='max-w-md rounded-xl'
-      >
+      <Dialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog} className='rounded-xl'>
         <div className='p-6 space-y-4'>
           <div className='flex items-center gap-3'>
             <div className='w-10 h-10 rounded-full bg-amber-100 dark:bg-amber-900/30 flex items-center justify-center'>

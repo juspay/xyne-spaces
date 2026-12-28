@@ -326,7 +326,7 @@ const OrgMembersSection = ({
         <Dialog
           open={showAddDialog}
           onOpenChange={setShowAddDialog}
-          className='max-w-md rounded-xl'
+          className='rounded-xl'
           {...(!isMobile ? { focusRef: emailInputRef } : {})}
         >
           <div className='p-6 space-y-4'>
@@ -554,7 +554,7 @@ const OrgMembersSection = ({
       <Dialog
         open={memberToRemove !== null}
         onOpenChange={open => !open && setMemberToRemove(null)}
-        className='max-w-md rounded-xl'
+        className='rounded-xl'
       >
         <div className='p-6 space-y-4'>
           <div className='flex items-center gap-3'>
@@ -867,7 +867,7 @@ export const OrganisationsScreen = (): ReactElement => {
           <Dialog
             open={showCreateDialog}
             onOpenChange={setShowCreateDialog}
-            className='max-w-md rounded-xl'
+            className='rounded-xl'
             {...(!isMobile ? { focusRef: orgNameInputRef } : {})}
           >
             <div className='p-6 space-y-4'>

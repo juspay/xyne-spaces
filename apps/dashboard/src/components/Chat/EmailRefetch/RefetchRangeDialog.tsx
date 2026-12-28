@@ -182,7 +182,7 @@ export const RefetchRangeDialog: React.FC<RefetchRangeDialogProps> = ({
       onOpenChange={onOpenChange}
       title={title}
       description='Choose how much history to pull.'
-      className='max-w-lg'
+      size='lg'
     >
       <div className='p-6 space-y-5'>
         {/* Header */}

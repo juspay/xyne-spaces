@@ -58,7 +58,8 @@ export const RecordingTranscriptModal = ({
       }}
       title='Transcript'
       description='Transcript of the attached recording'
-      className='h-[80vh] max-w-2xl overflow-hidden rounded-2xl p-0'
+      size='2xl'
+      className='h-[80vh] overflow-hidden rounded-2xl p-0'
       mobileVariant='dialog'
       testId='recording-transcript-modal'
       focusRef={containerRef}

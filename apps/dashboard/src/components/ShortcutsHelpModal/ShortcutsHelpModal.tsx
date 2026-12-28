@@ -52,7 +52,8 @@ export const ShortcutsHelpModal = ({ isOpen, onClose }: ShortcutsHelpModalProps)
       open={isOpen}
       onOpenChange={onClose}
       title='Keyboard Shortcuts'
-      className='max-w-2xl w-[90vw]'
+      size='2xl'
+      className='w-[90vw]'
     >
       <div className='flex flex-col max-h-[80vh]'>
         {/* Header */}

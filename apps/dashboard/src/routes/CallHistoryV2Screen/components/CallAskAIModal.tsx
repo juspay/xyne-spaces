@@ -181,7 +181,8 @@ const CallAskAIModal = ({
       onOpenChange={onOpenChange}
       title='Choose context'
       description='Pick the calls Ask AI should answer from'
-      className='max-w-xl overflow-hidden rounded-[18px] p-0'
+      size='xl'
+      className='overflow-hidden rounded-[18px] p-0'
       testId='call-ask-ai-modal'
     >
       <div className='flex max-h-[90vh] w-full flex-col'>

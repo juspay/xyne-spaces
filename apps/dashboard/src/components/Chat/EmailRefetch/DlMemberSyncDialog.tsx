@@ -193,7 +193,7 @@ export const DlMemberSyncDialog: React.FC<DlMemberSyncDialogProps> = ({
       onOpenChange={handleOpenChange}
       title='Sync older emails'
       description='Backfill older DL emails from a member mailbox.'
-      className='max-w-lg'
+      size='lg'
     >
       <div className='p-6 space-y-5'>
         <div>

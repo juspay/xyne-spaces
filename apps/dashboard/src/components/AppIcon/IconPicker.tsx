@@ -132,7 +132,8 @@ export const IconPicker = ({
       description='Search the Xyne icon set by name or category, then pick one.'
       // `max-w-*` as well as width: the base content class sets `max-w-md`, and
       // a width alone loses to it.
-      className='w-[min(92vw,48rem)] max-w-3xl'
+      size='3xl'
+      className='w-[min(92vw,48rem)]'
       {...(!controlled && {
         trigger: (
           <Button

@@ -670,7 +670,7 @@ export function DeskSavedViewsControls({
         }}
         title='Delete saved view'
         zIndexClassName='z-70'
-        className='max-w-sm'
+        size='sm'
       >
         {viewToDelete && (
           <div className='flex flex-col'>

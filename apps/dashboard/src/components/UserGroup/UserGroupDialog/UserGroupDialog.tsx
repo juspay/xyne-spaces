@@ -15,7 +15,7 @@ export const UserGroupDialog = (): ReactElement => {
       open={isOpen && !!userGroup}
       onOpenChange={close}
       title={userGroup?.name}
-      className='flex flex-col max-h-[80vh] overflow-hidden'
+      className='flex flex-col overflow-hidden'
     >
       {groupId && <UserGroupSidePanel groupId={groupId} onClose={close} />}
     </Dialog>

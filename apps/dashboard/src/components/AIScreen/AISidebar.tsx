@@ -641,7 +641,7 @@ function SessionHistory({
           }}
           title='Delete chat?'
           description={`Delete the chat "${pendingSession.title || 'Untitled'}"? This can't be undone.`}
-          className='max-w-[420px] p-0'
+          className='p-0'
           testId='delete-session-dialog'
         >
           <div>

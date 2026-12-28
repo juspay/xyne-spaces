@@ -52,7 +52,7 @@ export function SdlcItemInfoDialog(props: {
         if (!open) props.onClose();
       }}
       title={item ? `${sdlcItemName(item)} info` : 'Info'}
-      className='max-w-lg'
+      size='lg'
     >
       {item && (
         <div className='p-6'>

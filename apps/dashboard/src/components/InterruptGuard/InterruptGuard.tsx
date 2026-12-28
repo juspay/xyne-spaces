@@ -269,7 +269,7 @@ export function InterruptGuard(): ReactElement | null {
       title={copy.title}
       description={copy.body}
       testId='interrupt-guard'
-      className='max-w-[460px] overflow-hidden rounded-xl'
+      className='overflow-hidden rounded-xl'
     >
       <div className='px-5 pb-5 pt-5'>
         <motion.div

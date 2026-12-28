@@ -202,7 +202,7 @@ function ServerConnectionsDialog({
           ? 'Saved on this agent. Its runs use these ahead of each person’s own connection, so add only keys you would share with everyone who can run it.'
           : 'This server is no longer available. Its saved connections can still be tested or removed.'
       }
-      className='max-w-xl'
+      size='xl'
     >
       <div className='flex flex-col gap-3'>
         {instances.map(connection => (

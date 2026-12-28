@@ -287,7 +287,7 @@ const Info = ({
   return (
     <div
       ref={popoverContainerRef}
-      className='overflow-clip h-[720px] bg-background flex flex-col'
+      className='overflow-clip h-[min(720px,calc(100dvh-2rem))] bg-background flex flex-col'
       style={{ position: 'relative' }}
     >
       <div className='w-full flex items-start justify-between gap-2 p-4 pb-6'>

@@ -196,7 +196,8 @@ export const CallConnectionDialog = ({
       open={open}
       onOpenChange={onOpenChange}
       title={isEdit ? 'Manage call connection' : 'Add call connection'}
-      className='max-w-3xl w-[96vw] rounded-[24px]'
+      size='3xl'
+      className='w-[96vw] rounded-[24px]'
     >
       <div className='flex max-h-[88vh] flex-col overflow-hidden rounded-[24px] bg-background text-foreground'>
         <div className='flex items-start justify-between gap-4 border-b border-border px-6 py-5'>

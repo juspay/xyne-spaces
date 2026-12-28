@@ -320,7 +320,7 @@ const PriceDialog = ({
         if (!open) close();
       }}
       title={form?.locked ? `Price for ${form.model}` : 'Add a price'}
-      className='max-w-lg'
+      size='lg'
     >
       {form && (
         <form

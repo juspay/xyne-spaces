@@ -106,7 +106,7 @@ export const ShareViewDialog = ({
       }}
       title='Share view'
       description={`Share "${viewName}" with other users in your workspace.`}
-      className='max-w-md rounded-2xl'
+      className='rounded-2xl'
     >
       <div className='flex flex-col gap-4 p-5'>
         <div className='relative'>

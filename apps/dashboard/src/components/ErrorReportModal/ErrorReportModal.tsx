@@ -346,7 +346,8 @@ export const ErrorReportModal = ({
         }
       }}
       title='Report Issue'
-      className='max-w-2xl w-[92vw] rounded-2xl'
+      size='2xl'
+      className='w-[92vw] rounded-2xl'
     >
       <div className='flex flex-col max-h-[85vh] overflow-hidden rounded-2xl bg-background text-foreground'>
         <div className='flex items-center justify-between px-6 py-4 border-b border-border bg-background'>

@@ -758,7 +758,7 @@ const ReleaseConfigWizardForm = ({
               ? 'Edit Service Release Config'
               : 'Edit Repository Config'
       }
-      className='max-w-5xl'
+      size='5xl'
     >
       <div className='p-4 w-full relative'>
         {suggestions && (

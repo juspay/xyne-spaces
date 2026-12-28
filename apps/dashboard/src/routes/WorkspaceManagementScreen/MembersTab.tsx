@@ -256,7 +256,7 @@ export const MembersTab = (): ReactElement => {
       <Dialog
         open={userToRemove !== null}
         onOpenChange={open => !open && setUserToRemove(null)}
-        className='max-w-md rounded-xl'
+        className='rounded-xl'
       >
         <div className='p-6 space-y-4'>
           <div className='flex items-center gap-3'>

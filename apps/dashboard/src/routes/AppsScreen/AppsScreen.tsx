@@ -432,7 +432,7 @@ const AppsScreen = (): ReactElement => {
                 onOpenChange={setIsCreateModalOpen}
                 title='Create New App'
                 description='Create a new xyne-app to integrate with your workspace'
-                className='max-w-lg max-h-[85vh]'
+                size='lg'
               >
                 <CreateAppForm
                   onSuccess={() => setIsCreateModalOpen(false)}

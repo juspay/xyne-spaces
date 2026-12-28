@@ -554,7 +554,7 @@ export const WorkspaceInviteDialog = ({
       onOpenChange={handleOpenChange}
       title='Invite people to Workspace'
       description='Invite people by email.'
-      className='max-w-[460px] rounded-[18px] border border-border/70 bg-background p-0 shadow-2xl'
+      className='rounded-[18px] border border-border/70 bg-background p-0 shadow-2xl'
       testId='workspace-invite-dialog'
     >
       <div className='px-5 pb-5 pt-4'>

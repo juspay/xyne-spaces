@@ -29,7 +29,7 @@ export const RecordingDeleteDialog = ({
       onOpenChange={onOpenChange}
       title='Delete recording'
       description={`${title}: everything in this recording will be permanently removed.`}
-      className='max-w-md overflow-hidden rounded-xl p-0'
+      className='overflow-hidden rounded-xl p-0'
       testId='recordings-v2-delete-dialog'
     >
       <div className='flex items-center gap-2.5 border-b border-border py-3 pl-4 pr-3'>

@@ -4719,7 +4719,7 @@ export default function SdlcScreen(): ReactElement {
           }
         }}
         title='Create an artifact'
-        className='max-w-[520px]'
+        size='lg'
       >
         <div>
           <div className='flex items-start gap-3 px-6 pb-4 pt-5'>
@@ -5504,7 +5504,7 @@ export default function SdlcScreen(): ReactElement {
         open={membersDialog}
         onOpenChange={setMembersDialog}
         title='Repository members'
-        className='max-w-2xl'
+        size='2xl'
       >
         <Info
           channel={channel as unknown as VisibleChannel}

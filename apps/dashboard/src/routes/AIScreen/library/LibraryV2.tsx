@@ -340,7 +340,7 @@ const LibraryV2 = ({
         onOpenChange={setImportSkillOpen}
         title='Import skill'
         description='Import a skill from skills.sh or a GitHub repo.'
-        className='max-w-2xl'
+        size='2xl'
       >
         <div className='flex h-[min(560px,80vh)] max-h-[85vh] flex-col'>
           <div className='flex items-start gap-3 px-6 pb-4 pt-6'>

@@ -3267,7 +3267,8 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           title={`Discard this ${noun.singular}?`}
           description='The details you have filled in will be lost.'
           zIndexClassName='z-60'
-          className='max-w-sm rounded-xl border border-border'
+          size='sm'
+          className='rounded-xl border border-border'
           testId='discard-ticket-confirm'
         >
           <div className='p-5'>

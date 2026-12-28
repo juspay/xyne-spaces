@@ -316,6 +316,12 @@ export const shortcuts = {
     description: 'Close the empty Create skill page',
     category: 'SDLC',
   },
+  'automations.closeVersions': {
+    keys: 'escape',
+    scope: 'global',
+    description: 'Close the automation version history',
+    category: 'Automations',
+  },
   'files.openInWindow': {
     keys: 'mod+enter',
     scope: 'sdlc-files',

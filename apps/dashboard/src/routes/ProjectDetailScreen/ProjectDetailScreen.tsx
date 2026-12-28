@@ -1060,7 +1060,7 @@ const ProjectDetailScreen = (): ReactElement => {
             if (!open) setHistoryBoard(null);
           }}
           title={`Change history — ${historyBoard.name}`}
-          className='max-h-[80vh] overflow-y-auto sm:max-w-2xl'
+          className='overflow-y-auto sm:max-w-2xl'
         >
           <AuditLogSection
             entityType={AuditEntityType.BOARD}

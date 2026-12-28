@@ -88,7 +88,7 @@ export function BriefSettingsDialog({
       onOpenChange={onOpenChange}
       title='Brief settings'
       description='Customise how your daily brief is written'
-      className='max-w-2xl'
+      size='2xl'
     >
       <div className='p-6'>
         <div className='mb-6'>

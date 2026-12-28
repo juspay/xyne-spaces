@@ -57,7 +57,7 @@ export function ProjectDialogs({
         }}
         title='Delete project?'
         description={`Delete "${label}"? Chats in this project will not be deleted.`}
-        className='max-w-[420px] p-0'
+        className='p-0'
         testId='delete-project-dialog'
       >
         <div>
@@ -134,7 +134,7 @@ export function ProjectDialogs({
         if (!open) close();
       }}
       title={heading}
-      className='max-w-[420px] p-0'
+      className='p-0'
       testId={`${kind}-project-dialog`}
     >
       <div>

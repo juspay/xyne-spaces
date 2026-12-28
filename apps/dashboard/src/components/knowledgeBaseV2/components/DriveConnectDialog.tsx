@@ -28,7 +28,7 @@ export const DriveConnectDialog = (): ReactElement => {
       }}
       title='Grant access to Drive'
       description='To import this file, allow Xyne read-only access to your Google Drive. You’ll approve it on Google’s screen — no password and no re-login.'
-      className='max-w-md bg-secondary border border-border'
+      className='bg-secondary border border-border'
     >
       <div className='p-4'>
         <div className='mb-4 flex items-start gap-3 rounded-lg border border-border bg-muted/40 p-3'>

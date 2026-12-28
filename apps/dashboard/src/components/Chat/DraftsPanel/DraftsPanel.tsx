@@ -205,7 +205,7 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
           }}
           title='Delete draft?'
           description={`Are you sure you want to delete this draft to ${displayName}?`}
-          className='max-w-[420px] p-0'
+          className='p-0'
         >
           <div>
             <div className='flex items-start justify-between gap-3 px-5 py-4'>
@@ -266,7 +266,7 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
           }}
           title='Send now?'
           description={`Are you sure you want to send this message to ${displayName} now?`}
-          className='max-w-[420px] p-0'
+          className='p-0'
         >
           <div>
             <div className='flex items-start justify-between gap-3 px-5 py-4'>

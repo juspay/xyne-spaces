@@ -818,11 +818,7 @@ const ConversationHeader = ({
       </Tabs>
       {tabDrag.layer}
 
-      <Dialog
-        className='max-w-[760px] rounded-2xl overflow-hidden'
-        open={isInfoOpen}
-        onOpenChange={setIsInfoOpen}
-      >
+      <Dialog size='3xl' className='rounded-2xl' open={isInfoOpen} onOpenChange={setIsInfoOpen}>
         <Info
           channel={channel}
           {...(previousChannelId !== undefined && { previousChannelId })}

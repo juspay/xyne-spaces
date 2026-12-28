@@ -112,7 +112,6 @@ export const AppPickerDialog = ({
       onOpenChange={onOpenChange}
       title='Add apps'
       description={description}
-      className='max-w-md'
       mobileVariant='dialog'
     >
       {/* This Dialog renders `title`/`description` for screen readers only and

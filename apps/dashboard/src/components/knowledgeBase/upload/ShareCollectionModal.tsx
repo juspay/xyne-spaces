@@ -480,7 +480,7 @@ export const ShareCollectionModal = ({
       }}
       title='Share Collection'
       description={`Share "${collectionName}" with other users`}
-      className='max-w-md max-h-[85vh] overflow-y-auto bg-popover border border-border'
+      className='overflow-y-auto bg-popover border border-border'
     >
       <div className='p-6'>
         {/* Header */}

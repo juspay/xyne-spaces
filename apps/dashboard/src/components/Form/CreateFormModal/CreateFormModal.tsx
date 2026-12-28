@@ -336,7 +336,8 @@ export const CreateFormModal = ({
       open={open}
       onOpenChange={onOpenChange}
       title={getDialogTitle()}
-      className='max-w-[800px] max-h-[85vh] rounded-[16px] overflow-hidden'
+      size='3xl'
+      className='rounded-[16px] overflow-hidden'
     >
       <div className='flex flex-col max-h-[85vh]'>
         {/* Header — form name on the left, Edit + close on the right */}

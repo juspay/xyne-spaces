@@ -257,7 +257,7 @@ const UserGroupsScreen = (): ReactElement => {
           open={showCreateModal}
           onOpenChange={setShowCreateModal}
           title='Create New User Group'
-          className='max-w-xl'
+          size='xl'
         >
           <UserGroupForm
             onSubmit={handleCreateUserGroup}
@@ -273,7 +273,7 @@ const UserGroupsScreen = (): ReactElement => {
           if (!open) setEditingUserGroup(null);
         }}
         title='Edit User Group'
-        className='max-w-xl'
+        size='xl'
       >
         {editingUserGroup && (
           <UserGroupForm

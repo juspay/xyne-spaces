@@ -22,7 +22,8 @@ export const BoardTypeChooserDialog: React.FC<BoardTypeChooserDialogProps> = ({
     }}
     title='Create Board'
     description='Choose the kind of board you want to create.'
-    className='max-w-[780px] p-6'
+    size='3xl'
+    className='p-6'
   >
     <div className='flex flex-col gap-4'>
       <div>

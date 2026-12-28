@@ -254,7 +254,8 @@ export function AutoLabelWizard({
       onOpenChange={onOpenChange}
       title='Auto-label emails'
       description='Configure a personal email auto-label rule for this desk.'
-      className='max-w-xl overflow-hidden'
+      size='xl'
+      className='overflow-hidden'
     >
       <header className='border-b border-border px-5 pb-4 pt-5'>
         <div className='flex items-start gap-3'>

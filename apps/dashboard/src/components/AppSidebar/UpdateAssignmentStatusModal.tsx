@@ -117,7 +117,7 @@ export const UpdateAssignmentStatusModal: React.FC<UpdateAssignmentStatusModalPr
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose} className='max-w-lg rounded-2xl'>
+    <Dialog open={isOpen} onOpenChange={onClose} size='lg' className='rounded-2xl'>
       <div ref={modalContentRef} className='p-6 space-y-4'>
         <div className='flex items-center justify-between'>
           <h2 className='text-lg font-semibold'>Ticket Assignment Availability</h2>

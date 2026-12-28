@@ -772,7 +772,7 @@ export function SdlcKnowledgeSection(props: {
           </>
         )}
 
-        <Dialog open={aiOpen} onOpenChange={setAiOpen} title='Create with AI' className='max-w-lg'>
+        <Dialog open={aiOpen} onOpenChange={setAiOpen} title='Create with AI' size='lg'>
           {aiDraft && (
             <form
               className='p-6'
@@ -902,7 +902,6 @@ export function SdlcKnowledgeSection(props: {
             if (!open) setShareSkill(null);
           }}
           title='Share with everyone'
-          className='max-w-md'
         >
           <div className='p-6'>
             <h2 className='text-lg font-semibold'>Share {shareSkill?.name || shareSkill?.slug}?</h2>
@@ -946,7 +945,7 @@ export function SdlcKnowledgeSection(props: {
               ? 'A global skill reaches every member. A personal one reaches only you.'
               : 'Your personal skills. Only a hub admin can link a global skill.'
           }
-          className='max-w-2xl'
+          size='2xl'
         >
           <div className='flex max-h-[75vh] flex-col gap-5 p-8'>
             <div className='flex items-start gap-3'>

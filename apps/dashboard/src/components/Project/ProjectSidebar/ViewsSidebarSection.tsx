@@ -518,7 +518,8 @@ const ViewsSidebarSection = ({ searchQuery = '' }: ViewsSidebarSectionProps): Re
         onOpenChange={open => !open && setDeleteTarget(null)}
         title='Delete view'
         description={deleteTarget ? `${deleteTarget.name} will be permanently removed.` : undefined}
-        className='max-w-sm rounded-2xl'
+        size='sm'
+        className='rounded-2xl'
       >
         <div className='flex flex-col gap-5 p-5'>
           <div className='flex items-start gap-3' aria-hidden='true'>

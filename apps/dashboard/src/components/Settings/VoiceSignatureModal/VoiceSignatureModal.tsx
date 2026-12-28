@@ -167,7 +167,6 @@ export const VoiceSignatureModal: React.FC<VoiceSignatureModalProps> = ({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      className='max-w-md'
       title='Voice Signature'
       description='Record or upload audio to create your voice signature for meeting identification.'
     >

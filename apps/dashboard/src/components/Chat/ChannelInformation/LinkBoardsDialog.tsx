@@ -233,7 +233,7 @@ export const LinkBoardsDialog = ({
           ? `Tickets from the boards you link appear in #${channelName}.`
           : 'Tickets from the boards you link appear in this channel.'
       }
-      className='max-w-md rounded-2xl'
+      className='rounded-2xl'
     >
       <div className='flex flex-col gap-4 p-5'>
         <div className='flex flex-col gap-1'>

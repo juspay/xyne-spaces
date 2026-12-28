@@ -309,7 +309,7 @@ export const GuestUsersTab = ({ isActive = false }: GuestUsersTabProps): ReactEl
         onOpenChange={open => {
           if (!open && !isRevoking) setRevokeTarget(null);
         }}
-        className='max-w-md rounded-xl'
+        className='rounded-xl'
       >
         <div className='p-6 space-y-4'>
           <div className='flex items-center gap-3'>

@@ -914,7 +914,8 @@ export default function CallDetailScreen(): ReactElement {
           onOpenChange={open => !open && setShowEmailModal(false)}
           title='Review draft email'
           description='Review the call recap before sending it by email.'
-          className='max-w-[1120px] overflow-hidden rounded-xl p-0'
+          size='5xl'
+          className='overflow-hidden rounded-xl p-0'
           testId='post-call-to-email-dialog'
         >
           <PostRecordingToEmailModal
@@ -938,7 +939,8 @@ export default function CallDetailScreen(): ReactElement {
           onOpenChange={open => !open && setShowGoogleDocModal(false)}
           title='Preview Google Doc'
           description='Review the call summary before creating a Google Doc.'
-          className='max-w-[720px] overflow-hidden rounded-[18px] p-0'
+          size='3xl'
+          className='overflow-hidden rounded-[18px] p-0'
           testId='call-google-doc-preview-dialog'
         >
           <GoogleDocPreviewModal

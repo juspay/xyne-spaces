@@ -908,7 +908,7 @@ const FilePreviewModalInner: React.FC<FilePreviewModalProps> = ({
       }}
       className={`block bg-black ring-0 focus:outline-hidden overflow-hidden ${
         isMobile
-          ? 'top-0 left-0 h-screen w-screen max-w-none translate-x-0 translate-y-0 rounded-none'
+          ? 'top-0 left-0 h-screen max-h-none w-screen max-w-none translate-x-0 translate-y-0 rounded-none'
           : 'h-[95vh] w-[95vw] max-w-none rounded-2xl before:absolute before:inset-0 before:bg-black/80 before:z-0 before:backdrop-blur-md bg-black/30'
       }`}
       onEscapeKeyDown={event => {

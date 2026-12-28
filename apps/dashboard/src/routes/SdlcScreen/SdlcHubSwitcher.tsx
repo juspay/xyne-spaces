@@ -4,12 +4,12 @@
  * with ⌘J; global ⌘K search is left alone.
  */
 import type { ReactElement } from 'react';
-import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
 import { Kbd, KbdGroup } from '@xyne/ui/components/kbd';
 import { Check, Hash, Lock, Plus, Search } from 'lucide-react';
 import type { SdlcHubOption } from './SdlcHubSidebar';
 import { Button } from '@/components/ui/Button';
+import { Dialog } from '@/components/ui/Dialog';
 
 const ITEM_CLASS =
   'flex h-10 cursor-pointer select-none items-center gap-3 rounded-lg px-3 text-foreground aria-selected:bg-accent';
@@ -34,101 +34,100 @@ export function SdlcHubSwitcher(props: {
   };
 
   return (
-    <DialogPrimitive.Root open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className='fixed inset-0 z-50 bg-black/50 backdrop-blur-xs data-[state=closed]:animate-out data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0' />
-        <DialogPrimitive.Content
-          aria-describedby={undefined}
-          className='fixed inset-x-0 top-[14vh] z-50 mx-auto w-[min(560px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl duration-100 focus:outline-hidden data-[state=closed]:animate-out data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0'
-        >
-          <DialogPrimitive.Title className='sr-only'>Switch hub</DialogPrimitive.Title>
-          <Command label='Switch hub' loop>
-            <div className='flex items-center gap-2.5 border-b border-border px-4'>
-              <Search className='size-4 shrink-0 text-muted-foreground' />
-              <Command.Input
-                autoFocus
-                placeholder='Search hubs…'
-                className='h-12 min-w-0 flex-1 bg-transparent text-[15px] outline-hidden placeholder:text-muted-foreground'
-                data-track-category='SdlcHub'
-                data-track-name='HubSwitcherSearched'
-              />
-              <Button
-                variant='ghost'
-                size='icon-sm'
-                type='button'
-                onClick={() => {
-                  props.onOpenChange(false);
-                  props.onNewHub();
-                }}
-                title='New hub'
-                aria-label='New hub'
-                className='flex shrink-0 items-center justify-center'
-                data-track-category='SdlcHub'
-                data-track-name='NewHubOpened'
-                data-track-metadata={JSON.stringify({ place: 'hub-switcher' })}
-              >
-                <Plus className='size-4' />
-              </Button>
-              <Kbd>esc</Kbd>
-            </div>
-            {/* One fixed height: more hubs scroll here, and searching never resizes the dialog. */}
-            <Command.List className='h-[320px] overflow-y-auto p-2'>
-              <Command.Empty className='px-3 py-8 text-center text-sm text-muted-foreground'>
-                No hubs match that.
-              </Command.Empty>
-              <Command.Group>
-                {hubs.map(hub => {
-                  const current = hub.id === props.currentHubId;
-                  return (
-                    <Command.Item
-                      key={hub.id}
-                      value={hub.id}
-                      keywords={[hub.name]}
-                      onSelect={() => choose(hub.id)}
-                      className={ITEM_CLASS}
-                      data-track-category='SdlcHub'
-                      data-track-name='HubSwitched'
-                      data-track-metadata={JSON.stringify({ current })}
-                    >
-                      <span className='flex size-4 shrink-0 items-center justify-center text-muted-foreground'>
-                        {hub.visibility === 'PUBLIC' ? (
-                          <Hash className='size-4' />
-                        ) : (
-                          <Lock className='size-4' />
-                        )}
-                      </span>
-                      <span className='min-w-0 flex-1 truncate text-sm'>{hub.name}</span>
-                      {current && (
-                        <span className='flex shrink-0 items-center gap-1 text-xs text-muted-foreground'>
-                          <Check className='size-3.5' />
-                          Current
-                        </span>
-                      )}
-                    </Command.Item>
-                  );
-                })}
-              </Command.Group>
-            </Command.List>
-            <div className='flex items-center gap-4 border-t border-border px-4 py-2 text-xs text-muted-foreground'>
-              <span className='flex items-center gap-1.5'>
-                <KbdGroup>
-                  <Kbd>↑</Kbd>
-                  <Kbd>↓</Kbd>
-                </KbdGroup>
-                to move
-              </span>
-              <span className='flex items-center gap-1.5'>
-                <Kbd>↵</Kbd>
-                to open
-              </span>
-              <span className='ml-auto flex items-center gap-1.5'>
-                <Kbd>⌘J</Kbd>
-                anywhere in SDLC
-              </span>
-            </div>
-          </Command>
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+    <Dialog
+      open={props.open}
+      onOpenChange={props.onOpenChange}
+      title='Switch hub'
+      size='xl'
+      placement='top'
+      mobileVariant='dialog'
+      className='overflow-hidden rounded-xl border border-border text-popover-foreground shadow-2xl'
+    >
+      <Command label='Switch hub' loop>
+        <div className='flex items-center gap-2.5 border-b border-border px-4'>
+          <Search className='size-4 shrink-0 text-muted-foreground' />
+          <Command.Input
+            autoFocus
+            placeholder='Search hubs…'
+            className='h-12 min-w-0 flex-1 bg-transparent text-[15px] outline-hidden placeholder:text-muted-foreground'
+            data-track-category='SdlcHub'
+            data-track-name='HubSwitcherSearched'
+          />
+          <Button
+            variant='ghost'
+            size='icon-sm'
+            type='button'
+            onClick={() => {
+              props.onOpenChange(false);
+              props.onNewHub();
+            }}
+            title='New hub'
+            aria-label='New hub'
+            className='flex shrink-0 items-center justify-center'
+            data-track-category='SdlcHub'
+            data-track-name='NewHubOpened'
+            data-track-metadata={JSON.stringify({ place: 'hub-switcher' })}
+          >
+            <Plus className='size-4' />
+          </Button>
+          <Kbd>esc</Kbd>
+        </div>
+        {/* One fixed height: more hubs scroll here, and searching never resizes the dialog. */}
+        <Command.List className='h-[320px] overflow-y-auto p-2'>
+          <Command.Empty className='px-3 py-8 text-center text-sm text-muted-foreground'>
+            No hubs match that.
+          </Command.Empty>
+          <Command.Group>
+            {hubs.map(hub => {
+              const current = hub.id === props.currentHubId;
+              return (
+                <Command.Item
+                  key={hub.id}
+                  value={hub.id}
+                  keywords={[hub.name]}
+                  onSelect={() => choose(hub.id)}
+                  className={ITEM_CLASS}
+                  data-track-category='SdlcHub'
+                  data-track-name='HubSwitched'
+                  data-track-metadata={JSON.stringify({ current })}
+                >
+                  <span className='flex size-4 shrink-0 items-center justify-center text-muted-foreground'>
+                    {hub.visibility === 'PUBLIC' ? (
+                      <Hash className='size-4' />
+                    ) : (
+                      <Lock className='size-4' />
+                    )}
+                  </span>
+                  <span className='min-w-0 flex-1 truncate text-sm'>{hub.name}</span>
+                  {current && (
+                    <span className='flex shrink-0 items-center gap-1 text-xs text-muted-foreground'>
+                      <Check className='size-3.5' />
+                      Current
+                    </span>
+                  )}
+                </Command.Item>
+              );
+            })}
+          </Command.Group>
+        </Command.List>
+        <div className='flex items-center gap-4 border-t border-border px-4 py-2 text-xs text-muted-foreground'>
+          <span className='flex items-center gap-1.5'>
+            <KbdGroup>
+              <Kbd>↑</Kbd>
+              <Kbd>↓</Kbd>
+            </KbdGroup>
+            to move
+          </span>
+          <span className='flex items-center gap-1.5'>
+            <Kbd>↵</Kbd>
+            to open
+          </span>
+          <span className='ml-auto flex items-center gap-1.5'>
+            <Kbd>⌘J</Kbd>
+            anywhere in SDLC
+          </span>
+        </div>
+      </Command>
+    </Dialog>
   );
 }

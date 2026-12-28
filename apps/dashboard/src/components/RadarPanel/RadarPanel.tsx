@@ -3249,7 +3249,8 @@ const RadarPanel = (): ReactElement => {
       }}
       title='Radar settings'
       description='Teams and everything else Radar keeps per person.'
-      className='max-w-[940px] rounded-2xl border border-border overflow-hidden'
+      size='4xl'
+      className='rounded-2xl border border-border overflow-hidden'
       // The drawer variant drops title, description and className on the
       // floor; a dialog at every width keeps this one surface.
       mobileVariant='dialog'

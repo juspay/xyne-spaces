@@ -79,6 +79,120 @@ describe('ui/Dialog modal semantics', () => {
   });
 });
 
+const pressEscape = async (): Promise<void> => {
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await new Promise(resolve => setTimeout(resolve, 30));
+  });
+};
+
+describe('ui/Dialog size, placement and height', () => {
+  it('maps size steps to the matching width and leaves the default alone', async () => {
+    await mount({ size: '2xl' });
+    const popup = document.querySelector('[role=dialog]');
+    expect(popup?.className).toContain('sm:max-w-2xl');
+    expect(popup?.className).toContain('sm:max-w-2xl');
+    act(() => root?.unmount());
+    host?.remove();
+    document.body.innerHTML = '';
+    await mount({});
+    expect(document.querySelector('[role=dialog]')?.className).toContain('sm:max-w-md');
+  });
+
+  it('placement top pins the popup near the top; the popup caps its height and scrolls inside', async () => {
+    await mount({ placement: 'top' });
+    const cls = document.querySelector('[role=dialog]')?.className ?? '';
+    expect(cls).toContain('top-[14vh]');
+    expect(cls).not.toContain('top-1/2');
+    expect(cls).toContain('max-h-[calc(100dvh-2rem)]');
+    expect(cls).toContain('overflow-y-auto');
+  });
+});
+
+describe('ui/Dialog height cap', () => {
+  it('size full is not capped in height; a site can lift the cap with max-h-none; others keep it', async () => {
+    await mount({ size: 'full' });
+    expect(document.querySelector('[role=dialog]')?.className).toContain('max-h-none');
+    act(() => root?.unmount());
+    host?.remove();
+    document.body.innerHTML = '';
+    await mount({ className: 'h-screen max-h-none' });
+    expect(document.querySelector('[role=dialog]')?.className).toContain('max-h-none');
+    expect(document.querySelector('[role=dialog]')?.className).not.toContain('max-h-[calc');
+    act(() => root?.unmount());
+    host?.remove();
+    document.body.innerHTML = '';
+    await mount({ className: 'rounded-xl' });
+    expect(document.querySelector('[role=dialog]')?.className).toContain(
+      'max-h-[calc(100dvh-2rem)]',
+    );
+  });
+});
+
+describe('ui/Dialog dismissible', () => {
+  it('dismissible false keeps the dialog open on Escape', async () => {
+    const onOpenChange = vi.fn();
+    await mount({ dismissible: false, onOpenChange });
+    await pressEscape();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('{ escape: false } blocks Escape only; a default dialog closes on Escape', async () => {
+    const blocked = vi.fn();
+    await mount({ dismissible: { escape: false }, onOpenChange: blocked });
+    await pressEscape();
+    expect(blocked).not.toHaveBeenCalled();
+    act(() => root?.unmount());
+    host?.remove();
+    document.body.innerHTML = '';
+    const closed = vi.fn();
+    await mount({ onOpenChange: closed });
+    await pressEscape();
+    expect(closed).toHaveBeenCalledWith(false);
+  });
+});
+
+describe('ui/Dialog backdrop and close focus', () => {
+  it('backdrop false on a modal dialog leaves the page undimmed but keeps aria-modal', async () => {
+    await mount({ backdrop: false });
+    expect(document.querySelector('[data-slot=dialog-overlay]')).toBeNull();
+    expect(document.querySelector('[role=dialog]')?.getAttribute('aria-modal')).toBe('true');
+  });
+
+  it('onCloseAutoFocus runs on close and preventDefault keeps focus where it is', async () => {
+    const seen: boolean[] = [];
+    const onCloseAutoFocus = (e: Event): void => {
+      seen.push(e.cancelable);
+      e.preventDefault();
+    };
+    await mount({ onCloseAutoFocus });
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    act(() => root?.render(createElement(Dialog, { open: false, onCloseAutoFocus } as never)));
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 60));
+    });
+    expect(seen).toEqual([true]);
+    expect(document.activeElement).not.toBe(outside);
+  });
+});
+
+describe('ui/Dialog non-modal', () => {
+  it('modal false draws no backdrop and does not claim aria-modal', async () => {
+    await mount({ modal: false });
+    expect(document.querySelector('[data-slot=dialog-overlay]')).toBeNull();
+    expect(document.querySelector('[aria-modal="true"]')).toBeNull();
+    expect(document.querySelector('[role=dialog]')).not.toBeNull();
+  });
+
+  it('modal false with backdropClassName keeps a light dim', async () => {
+    await mount({ modal: false, backdropClassName: 'bg-black/10' });
+    expect(document.querySelector('[data-slot=dialog-overlay]')?.className).toContain(
+      'bg-black/10',
+    );
+  });
+});
+
 describe('ui/Dialog content pass-throughs', () => {
   it('puts backdropClassName on the backdrop, after the package look, and leaves the default alone', async () => {
     await mount({ backdropClassName: 'z-56' });
@@ -372,5 +486,81 @@ describe('ui/Dialog keeps focus inside when the focused element is removed', () 
       await wait(30);
     });
     expect(document.activeElement).toBe(next);
+  });
+
+  describe('focus stays in a modal dialog', () => {
+    const addOutside = (): HTMLInputElement => {
+      const input = document.createElement('input');
+      input.id = 'page-input';
+      document.body.appendChild(input);
+      return input;
+    };
+
+    it('pulls back a page autofocus that lands outside after open', async () => {
+      const outside = addOutside();
+      await mount({ open: true });
+      const inside = document.getElementById('inside');
+      act(() => inside?.focus());
+      act(() => outside.focus());
+      expect(document.activeElement).toBe(inside);
+    });
+
+    it('leaves focus in a Radix popup portalled outside the dialog', async () => {
+      await mount({ open: true });
+      const list = document.createElement('div');
+      list.setAttribute('data-radix-select-content', '');
+      const option = document.createElement('button');
+      list.appendChild(option);
+      document.body.appendChild(list);
+      act(() => option.focus());
+      expect(document.activeElement).toBe(option);
+    });
+
+    it('leaves focus in a listbox, an overlay portal and a toast', async () => {
+      await mount({ open: true });
+      for (const attr of ['role=listbox', 'data-overlay-portal', 'data-slot=toast']) {
+        const [k, v] = attr.split('=');
+        const layer = document.createElement('div');
+        layer.setAttribute(k as string, v ?? '');
+        const btn = document.createElement('button');
+        layer.appendChild(btn);
+        document.body.appendChild(layer);
+        act(() => btn.focus());
+        expect(document.activeElement).toBe(btn);
+      }
+    });
+
+    it('does not pull focus back when modal={false}', async () => {
+      const outside = addOutside();
+      await mount({ open: true, modal: false });
+      act(() => outside.focus());
+      expect(document.activeElement).toBe(outside);
+    });
+
+    it('lets a nested dialog keep focus and only the topmost acts', async () => {
+      host = document.createElement('div');
+      document.body.appendChild(host);
+      root = createRoot(host);
+      act(() => {
+        root?.render(
+          createElement(
+            Dialog,
+            { open: true, testId: 'outer' } as never,
+            createElement('button', { id: 'outer-btn' }, 'outer'),
+            createElement(
+              Dialog,
+              { open: true, testId: 'inner' } as never,
+              createElement('button', { id: 'inner-btn' }, 'inner'),
+            ),
+          ),
+        );
+      });
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 30));
+      });
+      const innerBtn = document.getElementById('inner-btn');
+      act(() => innerBtn?.focus());
+      expect(document.activeElement).toBe(innerBtn);
+    });
   });
 });

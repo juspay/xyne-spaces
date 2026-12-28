@@ -259,7 +259,7 @@ export const DeskLabelsSidebar = ({
         }}
         title='New label'
         description='Create a new label'
-        className='max-w-[420px] p-0'
+        className='p-0'
       >
         <div>
           <div className='flex items-start justify-between gap-3 px-5 py-4'>
@@ -332,7 +332,7 @@ export const DeskLabelsSidebar = ({
         }}
         title='Delete label'
         description='Review label dependencies before deleting.'
-        className='max-w-[460px] p-0'
+        className='p-0'
       >
         {deleteImpact && (
           <div>

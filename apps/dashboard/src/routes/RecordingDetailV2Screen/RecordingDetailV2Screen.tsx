@@ -1961,7 +1961,8 @@ export default function RecordingDetailV2Screen({
           onOpenChange={open => !open && setShowPostToEmailModal(false)}
           title='Review draft email'
           description='Review the recording recap before sending it by email.'
-          className='max-w-[1120px] overflow-hidden rounded-xl p-0'
+          size='5xl'
+          className='overflow-hidden rounded-xl p-0'
           testId='post-recording-to-email-dialog'
         >
           <PostRecordingToEmailModal
@@ -1978,7 +1979,8 @@ export default function RecordingDetailV2Screen({
           onOpenChange={open => !open && setShowGoogleDocPreviewModal(false)}
           title='Preview Google Doc'
           description='Review the recording summary before creating a Google Doc.'
-          className='max-w-[720px] overflow-hidden rounded-[18px] p-0'
+          size='3xl'
+          className='overflow-hidden rounded-[18px] p-0'
           testId='google-doc-preview-dialog'
         >
           <GoogleDocPreviewModal

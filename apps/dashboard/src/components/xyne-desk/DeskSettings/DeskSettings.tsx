@@ -285,7 +285,8 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
         }}
         title='Discard unsaved changes?'
         description='You have unsaved changes that will be lost.'
-        className='max-w-sm p-5'
+        size='sm'
+        className='p-5'
       >
         <div className='flex flex-col gap-[8px]'>
           <div className='text-base font-semibold text-foreground'>Discard unsaved changes?</div>

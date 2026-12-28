@@ -124,7 +124,7 @@ export function DateModeDialog({
         if (!next) onCancel();
       }}
       title={title}
-      className='max-w-[380px]'
+      size='sm'
       zIndexClassName='z-70'
     >
       <div className='flex items-center justify-between px-5 pb-2 pt-4'>

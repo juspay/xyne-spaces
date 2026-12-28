@@ -41,7 +41,7 @@ export const RemoveMemberDialog = ({
       }}
       title='Remove member from group?'
       zIndexClassName='z-60'
-      className='max-w-md rounded-xl border border-border'
+      className='rounded-xl border border-border'
       mobileVariant='dialog'
       testId='remove-member-confirm'
     >
