@@ -13,7 +13,7 @@ import { logger } from '@/utils/logger';
  * session), logs it to stdout as JSON, and tracks whitelisted module opens. Identity comes from
  * the session, never from the body.
  */
-export const logActivity = controller(api.activity.log, async (input) => {
+export const logActivity = controller(api.activity.log, { rateLimit: 'activityLog' }, async (input) => {
   try {
     if (!input.user?.id) throw new ContractError(401, { success: false, error: 'Unauthorized' });
     const validated = { ...input.body, userId: input.user.id, userEmail: input.user.email ?? '' };

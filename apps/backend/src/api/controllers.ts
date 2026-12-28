@@ -40,7 +40,7 @@ export { clawListBoards } from '@/api/boards/claw/claw.controller';
 export { getBot, listBots } from '@/api/bots/bots.controller';
 export { cacConfig } from '@/api/cac-config/cac-config.controller';
 export { googleCallback, init, microsoftCallback } from '@/api/calendar/oauth/oauth.controller';
-export { calendarProvider, meetBot, meetTranscripts, sendMeetBot, sendMeetBotToLink, setMeetTranscripts, stopMeetBot, syncGoogle, syncMicrosoft } from '@/api/calendar/sync/sync.controller';
+export { calendarProvider, meetTranscripts, setMeetTranscripts, syncGoogle, syncMicrosoft } from '@/api/calendar/sync/sync.controller';
 export { disconnect, watchGoogle, watchMicrosoft, watchStatus } from '@/api/calendar/watch/watch.controller';
 
 export { canLinkBoards, channelMembers, checkDuplicate, connectedEmail, emailAlias, memberCounts, publishTargets, searchForMentions, shareAgentStatus, vespaParticipants } from '@/api/channels/channels.controller';
@@ -262,11 +262,20 @@ export { listFormFieldValues } from '@/api/form-field-values/form-field-values.c
 export { convertOfficeToPdf } from '@/api/office-conversion/office-conversion.controller';
 export { executeFlowAction } from '@/apps/controllers/flowController';
 export { conversationController } from '@/controllers/conversationController';
-export { multiPullRequestController } from '@/controllers/multiPullRequestController';
+// Disabled (unused route)
+// export { multiPullRequestController } from '@/controllers/multiPullRequestController';
 export { clawAgentAppToken, clawAgentDirectoryGroups, clawAgentDirectoryUser, clawAgentDirectoryUsers, clawAgentPasskeyVouch, clawAgentWebOrigin, clawAgentPersonBotNote, clawAgentShareCollections, clawAgentUserBinding } from '@/api/claw-agents/claw-agents.controller';
 export { initiateCall, joinCall, leaveCall } from '@/api/calls/calls.controller';
 export { callRoutingBackfillRun, callRoutingBackfillStatus } from '@/api/admin/call-routing-backfill.controller';
 export { activateWorkflow, approveWorkflow, createTriggerDraft, createWorkflow, createWorkflowFolder, deactivateWorkflow, deleteTriggerDraft, deleteWorkflow, deleteWorkflowFolder, getWorkflow, getWorkflowFolder, listMyTriggerDrafts, listPendingWorkflows, listTriggerDrafts, listWorkflowFolders, listWorkflows, moveWorkflowsBatch, rejectWorkflow, runTriggerDraft, triggerWorkflowManually, updateTriggerDraft, updateWorkflow, updateWorkflowFolder, validateWorkflow, workflowCapabilities, workflowCounts, workflowLastRuns } from '@/api/workflows-v2/workflows.controller';
 export { auditTrail as workflowsV2AuditTrail, cancelExecution as workflowsV2CancelExecution, converse as workflowsV2Converse, downloadAttachment as workflowsV2DownloadAttachment, endConversation as workflowsV2EndConversation, executionStepEvents as workflowsV2ExecutionStepEvents, executionStream as workflowsV2ExecutionStream, getConversation as workflowsV2GetConversation, getExecution as workflowsV2GetExecution, listExecutions as workflowsV2ListExecutions, pendingApprovals as workflowsV2PendingApprovals, pendingApprovalsCount as workflowsV2PendingApprovalsCount, pendingApprovalsFacets as workflowsV2PendingApprovalsFacets, rerunExecution as workflowsV2RerunExecution, resumeExecution as workflowsV2ResumeExecution, uploadFiles as workflowsV2UploadFiles, workflowEvents as workflowsV2WorkflowEvents } from '@/api/workflows-v2/executions.controller';
-export { workflowsAnalyticsSummary, workflowsAnalyticsApprovals, workflowsAnalyticsTopErrors, workflowsAnalyticsConversations, workflowsSchemaCredentials, workflowsSchemaTriggers, workflowsSchemaSteps, workflowsSchemaTrigger, workflowsSchemaStep, workflowsSchemaFieldOptions, workflowsSchemaOperators, workflowsSchemaAvailableContext, workflowsCredentialsList, workflowsCredentialsCreate, workflowsCredentialsReplace, workflowsCredentialsRevoke, workflowsBackfillCredentials, workflowsBackfillRuns } from '@/api/workflows-v2/settings.controller';
+export { workflowsAnalyticsSummary, workflowsAnalyticsApprovals, workflowsAnalyticsTopErrors, workflowsAnalyticsConversations, workflowsSchemaCredentials, workflowsSchemaTriggers, workflowsSchemaSteps, workflowsSchemaTrigger, workflowsSchemaStep, workflowsSchemaFieldOptions, workflowsSchemaOperators, workflowsSchemaAvailableContext, workflowsCredentialsList, workflowsCredentialsCreate, workflowsCredentialsReplace, workflowsCredentialsRevoke, workflowsCredentialsUpdateAccess, workflowsBackfillCredentials, workflowsBackfillRuns, workflowsBackfillOwners } from '@/api/workflows-v2/settings.controller';
 export { workflowsWebhookHandshake, workflowsWebhookReceive } from '@/api/workflows-v2/webhooks.controller';
+export {
+  workflowsSharingGet,
+  workflowsSharingGetCredentialHosts,
+  workflowsSharingGrant,
+  workflowsSharingRevoke,
+  workflowsSharingSetCredentialHosts,
+  workflowsSharingSetPublic,
+} from '@/api/workflows-v2/sharing.controller';
