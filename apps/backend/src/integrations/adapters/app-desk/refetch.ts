@@ -44,7 +44,7 @@ import {
 import { extractEmailAddress } from '@/utils/email';
 import {
   AppFetchResponseTooLargeError,
-  dispatchAppFetch,
+  dispatchSealedAppFetch,
   readCappedText,
 } from '@/apps/core/appFetchDispatch';
 import {
@@ -56,6 +56,7 @@ import {
 } from '@/apps/core/appFetchConfig';
 import { config } from '@/config/env';
 import { AppDeskExportMessage, AppDeskExportPage } from './types';
+import { mapSealedExportPage } from './sealedExport';
 import { AppDeskExportError, AppDeskExportThrottledError } from './errors';
 import { DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
 
@@ -402,6 +403,7 @@ export class AppDeskRefetch extends BaseRefetch {
             buildVars(cursor, offset),
             deadline,
             installedApp.webhookUrl,
+            source.workspaceId,
           );
         } catch (error) {
           // Throttled beyond what this run can wait out. Stop cleanly rather
@@ -580,6 +582,7 @@ export class AppDeskRefetch extends BaseRefetch {
     vars: AppFetchVariables,
     deadline: number,
     ownWebhookUrl: string | null,
+    workspaceId: string,
   ): Promise<AppDeskExportPage> {
     for (let attempt = 0; ; attempt += 1) {
       // Rebuilt every attempt rather than hoisted: X-Xyne-Timestamp ages while
@@ -589,17 +592,18 @@ export class AppDeskRefetch extends BaseRefetch {
       const request = buildSignedFetchRequest({ config: fetchConfig, vars, signingSecret });
 
       let response: Response;
+      let sealed: boolean;
       try {
         // Clamped to what is left of the run budget: timeoutMs may be up to
         // 10 minutes, which on a late page would outlive the Bull lock. The job
         // would then be marked stalled and re-run while this one is still
         // ingesting, giving two concurrent exports over the same window.
         const remainingMs = deadline - Date.now();
-        response = await dispatchAppFetch(
+        ({ response, sealed } = await dispatchSealedAppFetch(
           request,
           Math.max(1_000, Math.min(fetchConfig.timeoutMs, remainingMs)),
           { ownWebhookUrl },
-        );
+        ));
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         throw new AppDeskExportError(`${TAG} export request failed: ${msg}`);
@@ -625,7 +629,8 @@ export class AppDeskRefetch extends BaseRefetch {
       }
 
       if (!response.ok) {
-        const detail = (await readCappedText(response).catch(() => '')).slice(0, 200);
+        // A sealed answer's error text can't be shown: only its status is.
+        const detail = sealed ? '' : (await readCappedText(response).catch(() => '')).slice(0, 200);
         throw new AppDeskExportError(
           `${TAG} export returned ${response.status}${detail ? `: ${detail}` : ''}`,
           response.status,
@@ -647,7 +652,9 @@ export class AppDeskRefetch extends BaseRefetch {
       // match ours — see AppFetchResponseMappingSchema. A mapping that points at
       // a field the app does not send fails with that path named.
       try {
-        return mapExportPage(raw, fetchConfig.response, fetchConfig.pagination);
+        return sealed
+          ? await mapSealedExportPage(raw, fetchConfig.response, fetchConfig.pagination, workspaceId)
+          : mapExportPage(raw, fetchConfig.response, fetchConfig.pagination);
       } catch (error) {
         throw new AppDeskExportError(
           `${TAG} ${error instanceof Error ? error.message : String(error)}`,
@@ -775,7 +782,8 @@ export class AppDeskRefetch extends BaseRefetch {
         ? `${ctx.actingUser.name} <${ctx.actingUser.email}>`
         : ctx.actingUser.name ?? 'External user';
     }
-    const emailSubject = message.subject?.trim() || '(no subject)';
+    const emailSubject =
+      (typeof message.subject === 'string' ? message.subject.trim() : message.subject) || '(no subject)';
     const recipients = (message.recipients ?? []).map(r => r.trim()).filter(Boolean);
     const emailTo = recipients.length > 0 ? recipients : [ctx.recipientEmail];
 
@@ -847,6 +855,8 @@ export class AppDeskRefetch extends BaseRefetch {
       externalSourceId: source.id,
       externalThreadId,
       externalMessageId,
+      ...(message.ticketTitle && { ticketTitle: message.ticketTitle }),
+      ...(message.subjectPriority && { subjectPriority: message.subjectPriority }),
       ticketMetadata: {
         deskSource: {
           type: 'app',
@@ -931,7 +941,14 @@ export class AppDeskRefetch extends BaseRefetch {
         fetched,
         { scopeType: 'EXTERNAL_MESSAGE', scopeId: ctx.source.id },
       );
-      return AttachmentConversionService.convertDownloadedToUploaded(downloaded);
+      // A sealed export's files are saved under a stand-in name, then given their real, sealed one.
+      const sealedNames = new Map(attachments.flatMap(a => (a.sealedName ? [[a.fileName, a.sealedName]] : [])));
+      return AttachmentConversionService.convertDownloadedToUploaded(
+        downloaded.map(file => {
+          const sealedName = sealedNames.get(file.originalName as string);
+          return sealedName ? { ...file, originalName: sealedName } : file;
+        }),
+      );
     } catch (error) {
       logger.warn(`${TAG} could not download attachments — ingesting the message without them`, {
         externalId: message.externalId,

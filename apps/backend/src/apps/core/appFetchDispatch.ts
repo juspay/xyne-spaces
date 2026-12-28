@@ -8,6 +8,7 @@
  * worker actually sends.
  */
 
+import { isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 import { isInternalMappedHost, prepareAppWebhookDispatch } from './appUrlResolver';
 import { safeWebhookFetch } from '@/utils/ssrfGuard';
 import type { SignedFetchRequest } from './appFetchConfig';
@@ -67,6 +68,42 @@ export class AppFetchForbiddenHostError extends Error {
     );
     this.name = 'AppFetchForbiddenHostError';
   }
+}
+
+/**
+ * The same fetch for a caller that must not read the answer: an external https app is called
+ * through the egress gateway, which seals every string of what it answers (`sealed`). Internal
+ * pods, http URLs and deployments without the gateway are fetched directly, as dispatchAppFetch.
+ */
+export async function dispatchSealedAppFetch(
+  request: SignedFetchRequest,
+  timeoutMs: number,
+  options: { ownWebhookUrl?: string | null } = {},
+): Promise<{ response: Response; sealed: boolean }> {
+  const dispatch = await prepareAppWebhookDispatch(
+    request.url,
+    request.init.headers as Record<string, string>,
+  );
+  if (dispatch.isInternal || !isEgressGatewayOn() || new URL(dispatch.url).protocol !== 'https:') {
+    return { response: await dispatchAppFetch(request, timeoutMs, options), sealed: false };
+  }
+  const answer = await sendExternal({
+    direct: { url: dispatch.url, method: request.init.method, headers: dispatch.headers },
+    // The signature covers these exact bytes.
+    body: typeof request.init.body === 'string' ? request.init.body : '',
+    rawBody: true,
+    timeoutMs,
+    operation: 'app-desk-export',
+  });
+  // A Response, so status, Retry-After and the size cap are handled as for a direct fetch.
+  const bodyless = answer.status === 204 || answer.status === 304;
+  return {
+    response: new Response(bodyless ? null : JSON.stringify(answer.body), {
+      status: answer.status,
+      headers: answer.headers,
+    }),
+    sealed: true,
+  };
 }
 
 export async function dispatchAppFetch(

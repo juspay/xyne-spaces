@@ -182,6 +182,48 @@ export const GATEWAY_ANSWERS = {
       sourceToDerived: { text: { gmailMessage: derive.gmailMessage } },
     }),
   },
+  /**
+   * A page of an app's history export (App Desk), laid out by the backend from the app's still
+   * sealed answer by the install's field mapping. Subject, body, file names and form values stay
+   * sealed; the rest comes back only as shaped facts.
+   */
+  appDeskExportPage: {
+    path: '/internal/gateway-answers/app-desk-export-page',
+    contract: defineRequestContract({
+      schema: z.object({
+        nextCursor: unreadableString().optional(),
+        messages: z.array(
+          z.object({
+            externalId: unreadableString().optional(),
+            externalThreadId: unreadableString().optional(),
+            sentAt: unreadableString().optional(),
+            subject: unreadableString().optional(),
+            body: unreadableString().optional(),
+            senderEmail: unreadableString().optional(),
+            senderName: unreadableString().optional(),
+            recipients: z.array(unreadableString()).optional(),
+            attachments: z.array(z.object({ fileName: unreadableString().optional(), fileUrl: unreadableString().optional(), mimeType: unreadableString().optional() })).optional(),
+            fields: z.array(z.object({ value: unreadableString().optional() })).optional(),
+          }),
+        ),
+      }),
+      sourceToDerived: {
+        nextCursor: { token: derive.token },
+        'messages[].externalId': { token: derive.token },
+        'messages[].externalThreadId': { token: derive.token },
+        'messages[].sentAt': { timestampMs: derive.timestampMs },
+        'messages[].subject': { textIsEmpty: derive.textIsEmpty, subjectPriority: derive.subjectPriority },
+        'messages[].body': { textIsEmpty: derive.textIsEmpty },
+        'messages[].senderEmail': { emailAddress: derive.emailAddress },
+        'messages[].senderName': { shortText: derive.shortText },
+        'messages[].recipients[]': { token: derive.token },
+        'messages[].attachments[].fileName': { fileExtension: derive.fileExtension },
+        'messages[].attachments[].fileUrl': { token: derive.token },
+        'messages[].attachments[].mimeType': { token: derive.token },
+        'messages[].fields[].value': { shortText: derive.shortText, textHash: derive.textHash },
+      },
+    }),
+  },
   /** A Google API error answer: its status and reasons (rateLimitExceeded, …), for retries; the message is dropped. */
   googleApiError: {
     path: '/internal/gateway-answers/google-api-error',

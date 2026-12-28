@@ -83,6 +83,9 @@ export const EXTRACTORS = [
   'gmailMessage',
   'messageRefs',
   'verifiedIdToken',
+  'shortText',
+  'token',
+  'timestampMs',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -309,6 +312,15 @@ export interface ExtractorOutput {
    * without those params). `name` and `picture` are short profile values a sign-in creates a user with.
    */
   verifiedIdToken: VerifiedIdToken | null;
+  /**
+   * One line of at most 20 characters, trimmed: a person's name or a picked option from another
+   * app's answer. Null for anything longer or with a line break, so a message doesn't come back.
+   */
+  shortText: string | null;
+  /** A value without spaces or line breaks, at most 2048: another app's id, cursor or URL; null otherwise. */
+  token: string | null;
+  /** A date or date-time, in any form `Date` parses (at most 64 characters), as epoch milliseconds: never its text. */
+  timestampMs: number | null;
 }
 
 /** fact `gmailMessage`: a Gmail message's shaped values (each null or left out when not shaped). */
@@ -547,6 +559,9 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   hrefUrls: z.array(z.string()).optional(),
   isoDateTime: z.string().nullable().optional(),
   httpEtag: z.string().nullable().optional(),
+  shortText: z.string().nullable().optional(),
+  token: z.string().nullable().optional(),
+  timestampMs: z.number().nullable().optional(),
   pageToken: z.string().nullable().optional(),
   gmailMessage: z
     .object({

@@ -905,6 +905,12 @@ export const replyJsonTextTemplate = declareComposeTemplate({
   }),
 });
 
+/** An email subject's ticket title: the subject without reply / forward prefixes, else the subject. */
+export const emailTicketTitleTemplate = declareComposeTemplate({
+  name: 'emailTicketTitle',
+  inputs: z.object({ subject: unreadableString() }),
+});
+
 /**
  * One text of a desk mailbox's Gmail message (users.messages.get, format `full`, as JSON), for the
  * sealed columns it goes to: `subject` (emails.subject), `ticketTitle` (the subject without reply /
@@ -1095,6 +1101,7 @@ export const COMPOSE_TEMPLATES = {
   callInvitationHtml: callInvitationHtmlTemplate,
   callInvitationIcs: callInvitationIcsTemplate,
   mailMime: mailMimeTemplate,
+  emailTicketTitle: emailTicketTitleTemplate,
   gmailMessageText: gmailMessageTextTemplate,
   jsonMerge: jsonMergeTemplate,
   livekitToken: livekitTokenTemplate,

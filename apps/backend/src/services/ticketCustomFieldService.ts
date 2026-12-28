@@ -55,8 +55,22 @@ export type CustomFieldWritePayload = {
     fieldId: string;
     fieldValue: string;
     value: Prisma.InputJsonValue;
+    /** With a sealed text value (a history import's). */
+    textHash?: string;
   }>;
 };
+
+/**
+ * A form value from a sealed import: a text field keeps it sealed with its textHash; any other
+ * field reads only `short` (a name or option of at most 20 characters).
+ */
+export class SealedImportValue {
+  constructor(
+    readonly sealed: UnreadableString,
+    readonly textHash: string | null,
+    readonly short: string | null,
+  ) {}
+}
 
 /**
  * Resolves each field's latest saved value on a ticket (as a plain string) — used to check
@@ -344,8 +358,22 @@ export const buildPartialCustomFieldWritePayload = async (
       continue;
     }
 
+    if (rawValue instanceof SealedImportValue && field.fieldType === FormFieldType.STRING) {
+      // No textHash means the text is blank.
+      if (rawValue.textHash) {
+        fieldValues.push({
+          fieldName,
+          fieldId: field.id,
+          fieldValue: '',
+          value: rawValue.sealed as unknown as Prisma.InputJsonValue,
+          textHash: rawValue.textHash,
+        });
+      }
+      continue;
+    }
+
     try {
-      const normalized = normalizeCustomFieldValue(field, rawValue);
+      const normalized = normalizeCustomFieldValue(field, rawValue instanceof SealedImportValue ? rawValue.short : rawValue);
       const fieldValue = {
         fieldName,
         fieldId: field.id,
@@ -709,6 +737,7 @@ export const syncCustomFieldValues = async (
         version: currentVersion,
         fieldType: assertFormFieldType(definitions.get(fieldValue.fieldId)?.fieldType, fieldValue.fieldId),
         value: fieldValue.value,
+        textHash: fieldValue.textHash,
         updatedAt: new Date(),
       });
 

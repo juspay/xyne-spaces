@@ -11,6 +11,11 @@ export function stripReplyPrefix(subject: string): string {
   return subject.replace(SUBJECT_PREFIX_REGEX, '').trim();
 }
 
+/** A new ticket's title for an email subject. */
+export function emailTicketTitle(subject: string): string {
+  return subject.replace(SUBJECT_PREFIX_REGEX, '').trim() || subject;
+}
+
 /** A ticket's priority from keywords in its email subject (emailService.derivePriorityFromSubject). */
 export function subjectPriority(subject: string): SubjectPriority {
   const normalized = subject.replace(SUBJECT_PREFIX_REGEX, '').toLowerCase();

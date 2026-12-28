@@ -4,6 +4,7 @@
  * declared template (a missing or unknown name is a compile error). Builds get the inputs with the
  * unreadable fields as plain strings and must be pure: same inputs, same output.
  */
+import { emailTicketTitle } from './utils/deskEmail.js';
 import { buildTelephonyCallBody, deskEmailTagContext, replyQuoteHtml, stripReplyPrefix, telephonyCallSummary } from './utils/deskEmail.js';
 import { htmlToSlackMrkdwn } from './utils/slack/htmlToMrkdwn.js';
 import { addReplyToData, buildInitialMessageMd, parseInitialMessageMd, parseRepliesMd, serializeParentMessageMd, serializeRepliesMd, serializeSubTicketsMd, serializeTicketMd, type ConversationAnchorType, type TicketCardSummary } from './utils/activityMetadataParser.js';
@@ -180,6 +181,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     if (md === null) throw new Error('subTicketsMd: no sub-tickets');
     return md;
   },
+  emailTicketTitle: ({ subject }) => emailTicketTitle(subject as unknown as string),
   gmailMessageText: ({ message, part, index }) => gmailMessageText(parseGmailMessage(message as unknown as string), part, index),
   jsonMerge: ({ json, patch }) => {
     let base: Record<string, unknown> = {};

@@ -15,6 +15,7 @@
  * Sensitive header values are `enc:`-encrypted at rest by the same helpers.
  */
 
+import type { UnreadableString } from '@xyne/spec';
 import crypto from 'crypto';
 import { z } from 'zod';
 import { tokenize } from '@xyne/shared/automations/variable-ref';
@@ -474,7 +475,7 @@ export function renderTemplate(
 }
 
 /** Resolve a dot-separated path against an arbitrary decoded JSON value. */
-function readPath(source: unknown, path: string): unknown {
+export function readPath(source: unknown, path: string): unknown {
   if (!path) return source;
   let current: unknown = source;
   for (const segment of path.split('.')) {
@@ -608,6 +609,8 @@ export function mapExportPage(
 /** One attachment an app offers for download alongside a pulled message. */
 export interface MappedExportAttachment {
   fileName: string;
+  /** The file's real name, when the export came sealed: `fileName` is then a stand-in. */
+  sealedName?: UnreadableString;
   fileUrl: string;
   mimeType?: string;
   size?: number;

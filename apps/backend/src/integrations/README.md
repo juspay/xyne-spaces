@@ -369,6 +369,16 @@ These two exist so a **pulled** ticket lands the same way a **pushed** one does 
 
   `fileUrl` is app-supplied, so it is fetched through the same SSRF guard as the export URL itself (`safeWebhookFetch`): the host is DNS-pinned and refused if it resolves to a private, loopback, link-local or cloud-metadata address, and redirects are **not** followed — a 3xx is a URL the guard has not validated, so the attachment is dropped rather than chased. At most 20 attachments per message and 25MB each are taken; the rest are skipped with a warning, because neither number is bounded by the 32MB page limit.
 
+##### Limits when the call goes through the egress gateway
+
+An `https` app outside the cluster is called through the egress gateway, which seals every text of
+the answer before Xyne reads it. Xyne then reads only what has a safe shape:
+
+- A page is at most 16MB (32MB otherwise). Send a smaller page size if needed.
+- `externalId`, `externalThreadId`, the cursor, recipients, attachment URLs and MIME types hold no spaces or line breaks.
+- A sender name, and a choice / number / date form value, is one line of at most 20 characters; longer ones are left empty.
+- On an error answer only the status code is shown, not its text.
+
 ##### `externalId` must be unique per app, not per thread
 
 > This is the one hard requirement on the app, and the only one Xyne cannot paper over.
