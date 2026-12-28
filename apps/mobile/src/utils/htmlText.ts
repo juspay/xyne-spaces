@@ -33,7 +33,8 @@ export function stripHtmlTags(html: string, tagPattern: RegExp = HTML_TAG): stri
 
 /** Wraps the trimmed content of each `<tag>…</tag>` in a Markdown marker. */
 export function wrapTagContent(html: string, tags: string, marker: string): string {
-  const pattern = new RegExp(`<(?:${tags})\\b[^>]*>([\\s\\S]*?)</(?:${tags})>`, 'gi');
+  const end = `/(?:${tags})>`;
+  const pattern = new RegExp(`<(?:${tags})\\b[^>]*>([^<]*(?:<(?!${end})[^<]*)*)<${end}`, 'gi');
   return html.replace(pattern, (_, inner: string) => `${marker}${inner.trim()}${marker}`);
 }
 
@@ -64,10 +65,13 @@ export function capHtmlRuns(html: string): string {
 const MAX_BROKEN_TAGS = 20;
 const MAX_QUOTES_IN_TAG = 100;
 const MAX_TAG_DEPTH = 300;
-/** Each unclosed tag makes the converters search the rest, once for every few of its attributes. */
-const MAX_UNCLOSED_COST = 10_000_000;
+/** Characters the converters may read again. */
+const MAX_COST = 10_000_000;
 const ATTRIBUTE_LENGTH = 20;
-/** The tags whose end the converters search for. */
+const VOID_TAG = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
+/** The converters look for attributes in these, and start over at each one. */
+const SEARCHED_TAG = /^(?:a|code|mention|pre|span)$/;
+/** The tags whose end the converters search for: when it is missing, through all of the rest. */
 const PAIRED_TAG =
   /^(?:a|b|blockquote|body|cite|citation|code|codeblock|del|em|i|li|mention|ol|p|pre|s|script|span|strike|strong|style|table|t[dhr]|u|ul)$/;
 
@@ -78,40 +82,51 @@ const countOf = (text: string, part: string): number => text.split(part).length 
  * freeze the app or overflow the stack. Scans the text once.
  */
 export function isUnsafeToConvert(html: string): boolean {
-  let unclosed = countOf(html.slice(html.lastIndexOf('<![endif]') + 1), '<!--[if');
+  let unclosed = countOf(html.slice(html.lastIndexOf('<![endif]-->') + 1), '<!--[if');
   let broken = 0;
   const open: string[] = [];
   const costs: number[] = [];
 
-  for (const [, body = '', end] of html.matchAll(/<([^<>]*)(>?)/g)) {
+  for (const { 1: body = '', 2: end, index = 0 } of html.matchAll(/<([^<>]*)(>?)/g)) {
     if (!end && !body.startsWith('!--') && ++broken > MAX_BROKEN_TAGS) return true;
     if (countOf(body, '"') + countOf(body, "'") > MAX_QUOTES_IN_TAG) return true;
 
-    // Read as the converters do: `<b/>` and `<b-x>` open a `b`, and only `</b>` closes it.
-    const [, slash, rawName, rest = ''] = /^(\/?)([a-z][a-z0-9]*)([^]*)/i.exec(body) ?? [];
-    const name = rawName?.toLowerCase();
-    if (!end || !name || !PAIRED_TAG.test(name)) continue;
+    const [, slash = '', full = '', first = ''] =
+      /^(\/?)(([a-z][a-z0-9]*)[\w:-]*)/i.exec(body)?.map(part => part.toLowerCase()) ?? [];
+    // The converters take `<b/>` and `<b-x>` for a `<b>`, and only `</b>` for its end.
+    const paired = PAIRED_TAG.test(first);
+    if (!first || VOID_TAG.test(first) || (!paired && body.endsWith('/'))) continue;
+    const name = paired ? first : full;
     if (!slash) {
-      if (open.push(name) > MAX_TAG_DEPTH) return true;
-      costs.push(1 + rest.length / ATTRIBUTE_LENGTH);
+      // Without a `>` of its own, the tag runs on to the next one.
+      const length = end ? body.length : (html.indexOf('>', index) + 1 || html.length) - index;
+      const cost = SEARCHED_TAG.test(name) ? 1 + length / ATTRIBUTE_LENGTH : Number(paired);
+      if (cost * length > MAX_COST || open.push(name) > MAX_TAG_DEPTH) return true;
+      costs.push(cost);
       continue;
     }
     const start = open.lastIndexOf(name);
-    if (rest || start < 0) continue;
+    if (!end || start < 0 || (paired && body.length > name.length + 1)) continue;
     open.length = start;
     for (const cost of costs.splice(start).slice(1)) unclosed += cost;
   }
 
   for (const cost of costs) unclosed += cost;
-  return unclosed * html.length > MAX_UNCLOSED_COST;
+  return unclosed * html.length > MAX_COST;
 }
+
+/** Puts the name of each custom emoji in place of its picture. */
+export const emojiImagesToText = (html: string): string =>
+  html.replace(/<img\b[^<>]*>/gi, tag =>
+    /\bdata-emoji="true"/i.test(tag) ? (/\salt="([^"]*)"/i.exec(tag)?.[1] ?? tag) : tag,
+  );
 
 /** Plain text for HTML that `isUnsafeToConvert` rejects; never searches past the next `<`. */
 export function unsafeHtmlToText(html: string): string {
-  const text = html
+  const text = emojiImagesToText(html)
     .replace(/<(?:script|style|title)\b[^<>]*>[^<]*/gi, '')
-    .replace(/<a\b[^<>]*>/gi, tag => `${/\bhref="(https?:[^"]*)"/i.exec(tag)?.[1] ?? ''} `)
-    .replace(/<(?:br|\/?(?:p|div|li|tr))\b[^<>]*>/gi, '\n')
+    .replace(/<a\b[^<>]*>/gi, tag => `${/\shref=["'](https?:[^"']*)/i.exec(tag)?.[1] ?? ''} `)
+    .replace(/<(?:br|\/?(?:p|div|li|tr|h[1-6]|pre|blockquote))\b[^<>]*>/gi, '\n')
     .replace(/<\/?t[dh]\b[^<>]*>/gi, ' ')
     .replace(/<[/!a-z][^<>]*>/gi, '');
   return decodeBasicEntities(text)

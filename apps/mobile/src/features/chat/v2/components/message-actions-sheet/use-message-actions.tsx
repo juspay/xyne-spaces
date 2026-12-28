@@ -58,16 +58,21 @@ import { useChannel } from '@/src/hooks/useChannels';
 import type { ChatInputEditingMessage } from '@/src/components/input-composer/input-composer.types';
 
 import type { MessageAction, MessageActionsTarget } from './message-actions-target';
-import { decodeBasicEntitiesExact, HTML_TAG_OR_EMPTY, stripHtmlTags } from '@/src/utils/htmlText';
+import {
+  decodeBasicEntitiesExact,
+  emojiImagesToText,
+  HTML_TAG_OR_EMPTY,
+  stripHtmlTags,
+} from '@/src/utils/htmlText';
 import { isUndecryptableMessage } from '@/src/utils/undecryptableMessage';
 
-const EMOJI_IMG_RE = /<img[^>]*data-emoji="true"[^>]*>/i;
+const EMOJI_IMG_RE = /<img\b[^<>]*data-emoji="true"/i;
 const DESTRUCTIVE_COLOR = '#dc2626';
 
 const channelHtmlToPlainText = (html: string): string => {
   let s = html.replace(/<br\s*\/?>/gi, '\n');
   s = s.replace(/<\/(p|div|h[1-6]|li)>/gi, '\n');
-  s = s.replace(/<img[^<>]*data-emoji="true"[^<>]*alt="([^"]*)"[^<>]*>/gi, '$1');
+  s = emojiImagesToText(s);
   s = stripHtmlTags(s, HTML_TAG_OR_EMPTY);
   s = decodeBasicEntitiesExact(s);
   return s.trim();

@@ -128,7 +128,7 @@ export const normalizeActivityPreviewText = (markdown: string): string => {
   const text = markdown
     .replace(INLINE_IMAGE_GUARD_PATTERN, '')
     .replace(/\r\n/g, '\n')
-    .replace(/```([\s\S]*?)```/g, '$1')
+    .replace(/```([^`]*(?:`(?!``)[^`]*)*)```/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/^[^\S\n]*>\s?/gm, '');
 
@@ -149,7 +149,7 @@ export const normalizeActivityPreviewText = (markdown: string): string => {
  */
 function listItemInnerToMarkdownFragment(inner: string): string {
   let s = inner.trim();
-  s = s.replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, (_, c: string) => c.trim());
+  s = s.replace(/<p\b[^>]*>([^<]*(?:<(?!\/p>)[^<]*)*)<\/p>/gi, (_, c: string) => c.trim());
   s = s.replace(/<br\s*\/?>/gi, '\n');
   s = s.replace(/[ \t]*\n[ \t]*/g, ' ').trim();
   return s;
@@ -165,8 +165,8 @@ function convertHtmlListsToMarkdown(html: string): string {
   for (let pass = 0; pass < maxPasses; pass++) {
     const before = md;
 
-    md = md.replace(/<ol\b[^>]*>([\s\S]*?)<\/ol>/gi, (_, inner: string) => {
-      const items = Array.from(inner.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi));
+    md = md.replace(/<ol\b[^>]*>([^<]*(?:<(?!\/ol>)[^<]*)*)<\/ol>/gi, (_, inner: string) => {
+      const items = Array.from(inner.matchAll(/<li\b[^>]*>([^<]*(?:<(?!\/li>)[^<]*)*)<\/li>/gi));
       if (items.length === 0) return '';
       const lines = items.map((m, i) => {
         const fragment = listItemInnerToMarkdownFragment(m[1] ?? '');
@@ -175,8 +175,8 @@ function convertHtmlListsToMarkdown(html: string): string {
       return `\n${lines.join('\n')}\n\n`;
     });
 
-    md = md.replace(/<ul\b[^>]*>([\s\S]*?)<\/ul>/gi, (_, inner: string) => {
-      const items = Array.from(inner.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi));
+    md = md.replace(/<ul\b[^>]*>([^<]*(?:<(?!\/ul>)[^<]*)*)<\/ul>/gi, (_, inner: string) => {
+      const items = Array.from(inner.matchAll(/<li\b[^>]*>([^<]*(?:<(?!\/li>)[^<]*)*)<\/li>/gi));
       if (items.length === 0) return '';
       const lines = items.map(m => {
         const fragment = listItemInnerToMarkdownFragment(m[1] ?? '');
@@ -240,22 +240,24 @@ const htmlToMDInternal = (html: string, selfUserId?: string): HtmlToMDResult => 
 
   // 1. Code blocks: <pre...><code class="language-xxx">...</code></pre>
   md = md.replace(
-    /<pre[^>]*>\s*<code[^>]*class="[^"]*language-(\w+)[^"]*"[^>]*>([\s\S]*?)<\/code>\s*<\/pre>/gi,
+    /<pre\b[^>]*>\s*<code\b[^>]*class="[^"]*language-(\w+)[^"]*"[^>]*>([^<]*(?:<(?!\/code>)[^<]*)*)<\/code>\s*<\/pre>/gi,
     (_, lang: string, text: string) => buildMarkdownCodeBlock(text.trim(), lang),
   );
 
   // 2. Code blocks: <pre...><code>...</code></pre> (no language)
-  md = md.replace(/<pre[^>]*>\s*<code[^>]*>([\s\S]*?)<\/code>\s*<\/pre>/gi, (_, text: string) =>
-    buildMarkdownCodeBlock(text.trim()),
+  md = md.replace(
+    /<pre\b[^>]*>\s*<code\b[^>]*>([^<]*(?:<(?!\/code>)[^<]*)*)<\/code>\s*<\/pre>/gi,
+    (_, text: string) => buildMarkdownCodeBlock(text.trim()),
   );
 
   // 2.5. Native react-native-enriched code blocks: <codeblock>...</codeblock>
-  md = md.replace(/<codeblock[^>]*>([\s\S]*?)<\/codeblock>/gi, (_, text: string) =>
-    buildMarkdownCodeBlock(text.trim()),
+  md = md.replace(
+    /<codeblock\b[^>]*>([^<]*(?:<(?!\/codeblock>)[^<]*)*)<\/codeblock>/gi,
+    (_, text: string) => buildMarkdownCodeBlock(text.trim()),
   );
 
   // 3. Inline code: <code>...</code> (not inside pre - simple case)
-  md = md.replace(/<code(?![^>]*language-)[^>]*>([\s\S]*?)<\/code>/gi, '`$1`');
+  md = md.replace(/<code\b(?![^>]*language-)[^>]*>([^<]*(?:<(?!\/code>)[^<]*)*)<\/code>/gi, '`$1`');
 
   // 3.5. Custom emoji `<img>` — dashboard (`data-emoji-id`), API stream, or legacy
   //      native `file://…/emojis/{id}.gif` from broken optimistic sends.
@@ -268,17 +270,17 @@ const htmlToMDInternal = (html: string, selfUserId?: string): HtmlToMDResult => 
   // 4. Strikethrough — before generic spans are stripped (md4c: ~~text~~)
   md = wrapTagContent(md, 's|del|strike', '~~');
   md = md.replace(
-    /<span\b[^>]*\bstyle="[^"]*text-decoration:\s*line-through\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bstyle="[^"]*text-decoration:\s*line-through\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '~~$1~~',
   );
   md = md.replace(
-    /<span\b[^>]*\bclass="[^"]*\bline-through\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bclass="[^"]*\bline-through\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '~~$1~~',
   );
 
   // 5. Mentions — plain `[label](url)` via mentionHtmlToMarkdown; before bold/italic rules.
   md = md.replace(
-    /<span([^>]*\bdata-channel-mention[^>]*)>([\s\S]*?)<\/span>/gi,
+    /<span\b([^>]*\bdata-channel-mention[^>]*)>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     (_, attrs: string, inner: string) => {
       const idMatch = /\bdata-channel-id=["']([^"']*)["']/.exec(attrs);
       const channelId = idMatch?.[1] ?? '';
@@ -292,7 +294,7 @@ const htmlToMDInternal = (html: string, selfUserId?: string): HtmlToMDResult => 
   );
 
   md = md.replace(
-    /<span([^>]*\bdata-user-id=["']([^"']*)["'][^>]*)>([\s\S]*?)<\/span>/gi,
+    /<span\b([^>]*\bdata-user-id=["']([^"']*)["'][^>]*)>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     (_, attrs: string, userId: string, inner: string) => {
       if (selfUserId && userId === selfUserId) hasSelfMention = true;
       const label = userMentionLabelFromSpan(attrs, inner);
@@ -305,7 +307,7 @@ const htmlToMDInternal = (html: string, selfUserId?: string): HtmlToMDResult => 
   );
 
   md = md.replace(
-    /<span([^>]*\bdata-mention-type=["']group["'][^>]*\bdata-group-id=["']([^"']*)["'][^>]*)>([\s\S]*?)<\/span>/gi,
+    /<span\b([^>]*\bdata-mention-type=["']group["'][^>]*\bdata-group-id=["']([^"']*)["'][^>]*)>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     (_, attrs: string, groupId: string, inner: string) => {
       const label = groupMentionLabelFromSpan(attrs, inner);
       if (!groupId) return label;
@@ -320,7 +322,7 @@ const htmlToMDInternal = (html: string, selfUserId?: string): HtmlToMDResult => 
   // `data-channel-mention` and were already consumed above; what's left with
   // `data-mention-type="channel"|"here"` is the dashboard's special-mention span.
   md = md.replace(
-    /<span[^>]*\bdata-mention-type=["'](channel|here)["'][^>]*>[\s\S]*?<\/span>/gi,
+    /<span\b[^>]*\bdata-mention-type=["'](channel|here)["'][^>]*>[^<]*(?:<(?!\/span>)[^<]*)*<\/span>/gi,
     (match, type: string) => {
       if (/\bdata-channel-mention\b/.test(match) || /\bdata-channel-id=/.test(match)) {
         return match;
@@ -332,24 +334,27 @@ const htmlToMDInternal = (html: string, selfUserId?: string): HtmlToMDResult => 
 
   // 6. Inline styles from TipTap / dashboard (class-based prose)
   md = md.replace(
-    /<span\b[^>]*\bstyle="[^"]*font-style:\s*italic\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bstyle="[^"]*font-style:\s*italic\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '*$1*',
   );
   md = md.replace(
-    /<span\b[^>]*\bstyle="[^"]*font-weight:\s*(?:bold|[67]00)\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bstyle="[^"]*font-weight:\s*(?:bold|[67]00)\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '**$1**',
   );
   md = md.replace(
-    /<span\b[^>]*\bstyle="[^"]*text-decoration:\s*underline\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bstyle="[^"]*text-decoration:\s*underline\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '__$1__',
   );
-  md = md.replace(/<span\b[^>]*\bclass="[^"]*\bitalic\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi, '*$1*');
   md = md.replace(
-    /<span\b[^>]*\bclass="[^"]*\bfont-semibold\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bclass="[^"]*\bitalic\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
+    '*$1*',
+  );
+  md = md.replace(
+    /<span\b[^>]*\bclass="[^"]*\bfont-semibold\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '**$1**',
   );
   md = md.replace(
-    /<span\b[^>]*\bclass="[^"]*\bunderline\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bclass="[^"]*\bunderline\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '__$1__',
   );
 
@@ -357,7 +362,10 @@ const htmlToMDInternal = (html: string, selfUserId?: string): HtmlToMDResult => 
   md = convertEmphasisTags(md);
 
   // 11. Links: <a href="url">text</a>
-  md = md.replace(/<a[^>]*href=["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi, '[$2]($1)');
+  md = md.replace(
+    /<a\b[^>]*href=["']([^"']*)["'][^>]*>([^<]*(?:<(?!\/a>)[^<]*)*)<\/a>/gi,
+    '[$2]($1)',
+  );
 
   // 12. Escape paragraph text that only looks like a Markdown list. Real
   // <ul>/<ol> structure is converted below and remains a list.

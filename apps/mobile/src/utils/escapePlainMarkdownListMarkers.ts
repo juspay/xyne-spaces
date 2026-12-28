@@ -23,8 +23,11 @@ const escapeMarkdownListMarkersInParagraphInnerHtml = (inner: string): string =>
     .replace(ORDERED_MARKDOWN_LIST_MARKER_IN_HTML_PARAGRAPH, '$1$2$3\\$4');
 
 export function escapePlainTextMarkdownListMarkersInHtmlParagraphs(html: string): string {
-  return html.replace(/<p(\s[^>]*)?>([\s\S]*?)<\/p>/gi, (match, attrs = '', inner: string) => {
-    if (isBlankParagraphInnerHtml(inner)) return match;
-    return `<p${attrs}>${escapeMarkdownListMarkersInParagraphInnerHtml(inner)}</p>`;
-  });
+  return html.replace(
+    /<p(\s[^>]*)?>([^<]*(?:<(?!\/p>)[^<]*)*)<\/p>/gi,
+    (match, attrs = '', inner: string) => {
+      if (isBlankParagraphInnerHtml(inner)) return match;
+      return `<p${attrs}>${escapeMarkdownListMarkersInParagraphInnerHtml(inner)}</p>`;
+    },
+  );
 }

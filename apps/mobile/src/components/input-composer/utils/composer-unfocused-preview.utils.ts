@@ -10,7 +10,7 @@ import { stripHtmlTags } from '@/src/utils/htmlText';
 export type ComposerUnfocusedPreviewSegment =
   { type: 'text'; value: string } | { type: 'mention'; label: string };
 
-const MENTION_TAG_REGEX = /<mention\b([^>]*)>([\s\S]*?)<\/mention>/gi;
+const MENTION_TAG_REGEX = /<mention\b([^>]*)>([^<]*(?:<(?!\/mention>)[^<]*)*)<\/mention>/gi;
 
 const parseAttrs = (attrString: string): Record<string, string> => {
   const attrs: Record<string, string> = {};

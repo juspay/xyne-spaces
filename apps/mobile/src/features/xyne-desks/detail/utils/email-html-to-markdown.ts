@@ -23,6 +23,8 @@ export function emailHtmlToMarkdown(raw: string): string {
   if (isUnsafeToConvert(raw)) return unsafeHtmlToText(raw);
 
   const preprocessed = preprocessEmailHtml(capHtmlRuns(raw));
+  // Removing Office blocks can take closing tags with them.
+  if (isUnsafeToConvert(preprocessed)) return unsafeHtmlToText(preprocessed);
   if (!looksLikeHtml(preprocessed)) {
     return preprocessed.trim();
   }
@@ -67,13 +69,22 @@ function normalizeEmailMentionsForChat(html: string): string {
   let out = html;
 
   // Flatten nested pill chrome so outer pill matching is safe.
-  out = out.replace(/<span\b[^>]*\bemail-recipient-pill-initial\b[^>]*>[\s\S]*?<\/span>/gi, '');
-  out = out.replace(/<span\b[^>]*\bemail-recipient-pill-label\b[^>]*>([\s\S]*?)<\/span>/gi, '$1');
-  out = out.replace(/<a\b[^>]*\bemail-recipient-pill-link\b[^>]*>([\s\S]*?)<\/a>/gi, '$1');
+  out = out.replace(
+    /<span\b[^>]*\bemail-recipient-pill-initial\b[^>]*>[^<]*(?:<(?!\/span>)[^<]*)*<\/span>/gi,
+    '',
+  );
+  out = out.replace(
+    /<span\b[^>]*\bemail-recipient-pill-label\b[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
+    '$1',
+  );
+  out = out.replace(
+    /<a\b[^>]*\bemail-recipient-pill-link\b[^>]*>([^<]*(?:<(?!\/a>)[^<]*)*)<\/a>/gi,
+    '$1',
+  );
 
   // Platform recipient pills: <span data-recipient-pill ...>
   out = out.replace(
-    /<span\b([^>]*\bdata-recipient-pill\b[^>]*)>([\s\S]*?)<\/span>/gi,
+    /<span\b([^>]*\bdata-recipient-pill\b[^>]*)>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     (_, attrs: string, inner: string) => {
       const userId = attrValue(attrs, 'data-user-id');
       const email = attrValue(attrs, 'data-recipient-email') ?? '';
@@ -86,7 +97,7 @@ function normalizeEmailMentionsForChat(html: string): string {
 
   // Anchors marked as recipient pills (post-dashboard normalize shape)
   out = out.replace(
-    /<a\b([^>]*(?:\bdata-recipient-pill\b|\bemail-recipient-pill\b)[^>]*)>([\s\S]*?)<\/a>/gi,
+    /<a\b([^>]*(?:\bdata-recipient-pill\b|\bemail-recipient-pill\b)[^>]*)>([^<]*(?:<(?!\/a>)[^<]*)*)<\/a>/gi,
     (_, attrs: string, inner: string) => {
       const userId = attrValue(attrs, 'data-user-id');
       const email =
@@ -101,7 +112,7 @@ function normalizeEmailMentionsForChat(html: string): string {
 
   // Ingested Gmail / third-party `+Name` mailto links → plain text (external)
   out = out.replace(
-    /<a\b([^>]*href=["']mailto:[^"']*["'][^>]*)>([\s\S]*?)<\/a>/gi,
+    /<a\b([^>]*href=["']mailto:[^"']*["'][^>]*)>([^<]*(?:<(?!\/a>)[^<]*)*)<\/a>/gi,
     (match, attrs: string, inner: string) => {
       const text = stripTags(inner);
       if (!text.startsWith('+')) return match;

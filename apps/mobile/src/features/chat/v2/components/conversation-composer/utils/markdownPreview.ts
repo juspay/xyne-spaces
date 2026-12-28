@@ -8,7 +8,7 @@ export const stripMarkdownForPreview = (markdown: string): string => {
   const text = markdown
     .replace(INLINE_IMAGE_GUARD_PATTERN, '')
     .replace(/\r\n/g, '\n')
-    .replace(/```(?:[A-Za-z0-9_-]+)?\n?([\s\S]*?)```/g, '$1')
+    .replace(/```(?:[A-Za-z0-9_-]+)?\n?([^`]*(?:`(?!``)[^`]*)*)```/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/^\s{0,3}>\s?/gm, '');
 

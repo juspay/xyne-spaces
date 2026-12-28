@@ -80,7 +80,7 @@ function formatNativeMentionTag(
 
 /** Channel dashboard spans → enriched `<mention>` tags. */
 const dashboardChannelSpanToMention: HtmlTransformer = html => {
-  const re = /<span\s+([^>]*\bdata-channel-mention\b[^>]*)>([\s\S]*?)<\/span>/gi;
+  const re = /<span\s+([^>]*\bdata-channel-mention\b[^>]*)>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi;
   return html.replace(re, (_, attrStr: string, inner: string) => {
     const attrs = parseHtmlAttrs(attrStr);
     const channelId = attrs['data-channel-id'] ?? '';
@@ -105,7 +105,8 @@ const dashboardChannelSpanToMention: HtmlTransformer = html => {
 
 /** User dashboard spans → enriched `<mention>` tags. */
 const dashboardUserSpanToMention: HtmlTransformer = html => {
-  const re = /<span\s+([^>]*\bclass\s*=\s*["']chat-input-mention["'][^>]*)>([\s\S]*?)<\/span>/gi;
+  const re =
+    /<span\s+([^>]*\bclass\s*=\s*["']chat-input-mention["'][^>]*)>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi;
   return html.replace(re, (_, attrStr: string, inner: string) => {
     const attrs = parseHtmlAttrs(attrStr);
     const userId = attrs['data-user-id'] ?? '';
@@ -130,7 +131,7 @@ const dashboardUserSpanToMention: HtmlTransformer = html => {
 /** Group dashboard spans → enriched `<mention>` tags. */
 const dashboardGroupSpanToMention: HtmlTransformer = html => {
   const re =
-    /<span\s+([^>]*\bclass\s*=\s*["'][^"']*chat-input-group-mention[^"']*["'][^>]*)>([\s\S]*?)<\/span>/gi;
+    /<span\s+([^>]*\bclass\s*=\s*["'][^"']*chat-input-group-mention[^"']*["'][^>]*)>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi;
   return html.replace(re, (_, attrStr: string, inner: string) => {
     const attrs = parseHtmlAttrs(attrStr);
     const groupId = attrs['data-group-id'] ?? '';
@@ -161,7 +162,7 @@ const dashboardGroupSpanToMention: HtmlTransformer = html => {
 /** Special dashboard spans (@channel/@here) → enriched `<mention>` tags. */
 const dashboardSpecialSpanToMention: HtmlTransformer = html => {
   const re =
-    /<span\s+([^>]*\bclass\s*=\s*["'][^"']*chat-input-special-mention[^"']*["'][^>]*)>([\s\S]*?)<\/span>/gi;
+    /<span\s+([^>]*\bclass\s*=\s*["'][^"']*chat-input-special-mention[^"']*["'][^>]*)>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi;
   return html.replace(re, (_, attrStr: string, inner: string) => {
     const attrs = parseHtmlAttrs(attrStr);
     const mentionType = attrs['data-mention-type'] ?? '';
@@ -203,10 +204,10 @@ const simplifyDashboardLinks: HtmlTransformer = html => {
 const dashboardPreCodeToCodeblock: HtmlTransformer = html => {
   return html
     .replace(
-      /<pre\b[^>]*>\s*<code\b[^>]*>([\s\S]*?)<\/code>\s*<\/pre>/gi,
+      /<pre\b[^>]*>\s*<code\b[^>]*>([^<]*(?:<(?!\/code>)[^<]*)*)<\/code>\s*<\/pre>/gi,
       (_match, inner: string) => codeTextToNativeCodeblock(inner),
     )
-    .replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_match, inner: string) =>
+    .replace(/<pre\b[^>]*>([^<]*(?:<(?!\/pre>)[^<]*)*)<\/pre>/gi, (_match, inner: string) =>
       codeTextToNativeCodeblock(inner),
     );
 };
