@@ -7,13 +7,13 @@ import { REQUIRED_TOKENS } from "../../tokens/contract";
 
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from ".";
 
-// dialog/index.tsx is shadcn's generated file (pika close icon) with documented value edits (decided
+// dialog/dialog.tsx is shadcn's generated file (pika close icon) with documented value edits (decided
 // 17 Dec 2026, overlays O6 and O10): 8px corners, 20px padding, a 20px/12px footer band, a 448px
 // default width and the 50% scrim. These tests pin those values and what the dashboard wrapper
 // relies on.
 
 const source = readFileSync(
-  fileURLToPath(new URL("./index.tsx", import.meta.url)),
+  fileURLToPath(new URL("./dialog.tsx", import.meta.url)),
   "utf8",
 );
 

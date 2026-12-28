@@ -6,12 +6,12 @@ import { REQUIRED_TOKENS } from "../../tokens/contract"
 
 import { Select, SelectTrigger, SelectValue } from "."
 
-// select/index.tsx is shadcn's generated file with documented edits (the dashboard's card look, P6; sizes lg and xl; p-1 on the list): classes read tokens
+// select/select.tsx is shadcn's generated file with documented edits (the dashboard's card look, P6; sizes lg and xl; p-1 on the list): classes read tokens
 // through --theme() (the small trigger's corners) and the glyphs are pika icons. The list only
 // mounts in a browser (it sits in a portal), so these tests read the file for the classes hosts
 // depend on and render the trigger on the server.
 
-const source = readFileSync(new URL("./index.tsx", import.meta.url), "utf8")
+const source = readFileSync(new URL("./select.tsx", import.meta.url), "utf8")
 
 const classNames = (): string[] =>
   [...source.matchAll(/"([^"\n]*\s[^"\n]*)"/g)].flatMap((m) => m[1]!.split(/\s+/))

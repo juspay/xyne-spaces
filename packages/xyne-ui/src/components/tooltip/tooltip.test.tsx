@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest"
 
 import { Tooltip, TooltipProvider, TooltipTrigger } from "."
 
-// tooltip/index.tsx is shadcn's generated file with one Xyne edit (decided
+// tooltip/tooltip.tsx is shadcn's generated file with one Xyne edit (decided
 // 16 Dec 2026): TooltipContent also takes `positionerClassName` and
 // `showArrow`, so a host can raise a tooltip above its raised popups and draw
 // the one popover-coloured tooltip without an arrow. Both are temporary (see
@@ -12,7 +12,7 @@ import { Tooltip, TooltipProvider, TooltipTrigger } from "."
 // browser (it sits in a portal), so these tests read the file for the classes
 // the dashboard depends on and render the trigger on the server.
 
-const source = readFileSync(new URL("./index.tsx", import.meta.url), "utf8")
+const source = readFileSync(new URL("./tooltip.tsx", import.meta.url), "utf8")
 
 describe("Tooltip (shadcn base-nova)", () => {
   it("renders the trigger with its slot and leaves the popup closed", () => {

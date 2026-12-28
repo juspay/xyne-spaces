@@ -5,7 +5,7 @@ import { REQUIRED_TOKENS } from "../../tokens/contract"
 
 import { Skeleton } from "."
 
-// skeleton/index.tsx is shadcn's generated file plus one Xyne edit: a div with
+// skeleton/skeleton.tsx is shadcn's generated file plus one Xyne edit: a div with
 // animate-pulse rounded-md bg-muted, and motion-reduce:animate-none so it holds
 // still for people who ask for reduced motion, merged with the caller's className through
 // cn. These tests pin what hosts rely on, chiefly that a caller's own radius

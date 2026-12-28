@@ -6,12 +6,12 @@ import { REQUIRED_TOKENS } from "../../tokens/contract"
 
 import { Popover, PopoverTrigger } from "."
 
-// popover/index.tsx is shadcn's generated file. It has no var() classes, so the
+// popover/popover.tsx is shadcn's generated file. It has no var() classes, so the
 // --theme() edit changes nothing here (the Popover wave, run log P1); its card look is the dashboard's (P6). The popup
 // only mounts in a browser (it sits in a portal), so these tests read the file
 // for the classes hosts depend on and render the trigger on the server.
 
-const source = readFileSync(new URL("./index.tsx", import.meta.url), "utf8")
+const source = readFileSync(new URL("./popover.tsx", import.meta.url), "utf8")
 
 const classNames = (): string[] =>
   [...source.matchAll(/"([^"\n]*\s[^"\n]*)"/g)].flatMap((m) => m[1]!.split(/\s+/))

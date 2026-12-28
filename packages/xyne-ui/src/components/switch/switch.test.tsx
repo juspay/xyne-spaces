@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 
 import { Switch } from "."
 
-// switch/index.tsx is shadcn's Switch on Base UI (base-nova). These tests pin what the
+// switch/switch.tsx is shadcn's Switch on Base UI (base-nova). These tests pin what the
 // dashboard wrapper relies on: a role=switch span with the state, a hidden checkbox beside it
 // that carries the id, the two sizes, and the host's on and off colour tokens.
 

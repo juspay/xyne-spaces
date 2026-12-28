@@ -6,11 +6,11 @@ import { describe, expect, it } from "vitest";
 import { cn } from "cn";
 import { Drawer, DrawerContent, DrawerTrigger } from ".";
 
-// drawer/index.tsx is shadcn's generated Base UI Drawer with two documented edits: the 50% scrim
+// drawer/drawer.tsx is shadcn's generated Base UI Drawer with two documented edits: the 50% scrim
 // (overlays O10, 17 Dec 2026) and the bleed strip reading --theme(--color-popover).
 
 const source = readFileSync(
-  fileURLToPath(new URL("./index.tsx", import.meta.url)),
+  fileURLToPath(new URL("./drawer.tsx", import.meta.url)),
   "utf8",
 );
 

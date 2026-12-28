@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 import { REQUIRED_TOKENS } from "../../tokens/contract"
 import { toast } from "./index"
 
-const source = readFileSync(join(__dirname, "index.tsx"), "utf8")
+const source = readFileSync(join(__dirname, "toast.tsx"), "utf8")
 
 // Tailwind utilities that share a color utility's prefix but are not colors.
 const NOT_COLORS = new Set([
