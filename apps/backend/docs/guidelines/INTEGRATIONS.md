@@ -10,7 +10,7 @@ External integrations for syncing data from third-party platforms. Located in `s
 |----------|------|---------|----------|
 | **Slack** | Webhook Adapter | Sync messages to tickets/conversations | `src/integrations/adapters/slack-webhook-tickets/` |
 | **Zoho** | Webhook Adapter | Sync Zoho Desk tickets/threads | `src/integrations/adapters/zoho/` |
-| **Bitbucket** | Direct API | PR operations, webhooks, repository data | `src/services/bitbucketService.ts`, `src/bitbucket/` |
+| **Bitbucket** | Direct API | PR operations, webhooks, repository data | `src/git-providers/bitbucket/`, `src/bitbucket/` |
 | **Jenkins** | Direct API | CI/CD build triggers, status monitoring | `src/services/jenkinsService.ts` |
 | **JAF** | AI Framework | Agent execution via `@xynehq/jaf` | `src/agents/`, `framework/` |
 
@@ -121,9 +121,7 @@ Git integration for PR operations, webhooks, and repository interactions.
 
 | Service | Purpose |
 |---------|---------|
-| `bitbucketService.ts` | API operations, PR fetching, comments |
 | `bitbucketWebhookService.ts` | Process Bitbucket webhooks |
-| `multiBitbucketService.ts` | Multi-repository operations |
 
 ### Configuration
 
@@ -146,7 +144,7 @@ BITBUCKET_PASSWORD or BITBUCKET_TOKEN - Authentication
 
 ### Location
 - API wrapper: `src/bitbucket/apis.ts`
-- Service: `src/services/bitbucketService.ts`
+- Service: `src/git-providers/bitbucket/apis.ts`
 - Routes: Applied in `app.ts` with auth middleware
 
 ---

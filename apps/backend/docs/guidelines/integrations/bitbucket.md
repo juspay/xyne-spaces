@@ -2,7 +2,7 @@
 
 Git integration for PR operations, webhooks, and repository interactions.
 
-**Location:** `src/services/bitbucketService.ts`, `src/bitbucket/`
+**Location:** `src/git-providers/bitbucket/`, `src/bitbucket/`
 
 ---
 
@@ -10,9 +10,7 @@ Git integration for PR operations, webhooks, and repository interactions.
 
 | Service | Purpose |
 |---------|---------|
-| `bitbucketService.ts` | API operations, PR fetching, comments |
 | `bitbucketWebhookService.ts` | Process Bitbucket webhooks |
-| `multiBitbucketService.ts` | Multi-repository operations |
 
 ---
 
@@ -106,32 +104,9 @@ Response format:
 | File | Purpose |
 |------|---------|
 | `src/bitbucket/apis.ts` | API wrapper functions |
-| `src/services/bitbucketService.ts` | Main service class |
 | `src/services/bitbucketWebhookService.ts` | Webhook processing |
-| `src/services/multiBitbucketService.ts` | Multi-repo operations |
 | `src/middleware/bitbucketWebhookValidator.ts` | Webhook signature validation |
 | `src/types/bitbucket.ts` | Type definitions |
-
----
-
-## Usage Example
-
-```typescript
-import { BitbucketService } from '@/services/bitbucketService';
-
-const bitbucket = new BitbucketService({
-  baseUrl: config.bitbucket.baseUrl,
-  projectKey: 'XYNE',
-  repositorySlug: 'xyne-spaces',
-  token: config.bitbucket.token,
-});
-
-// Get open PRs
-const openPRs = await bitbucket.getPullRequests('OPEN');
-
-// Get PRs from last 3 days
-const recentPRs = await bitbucket.getPullRequestsFromLastDays(3);
-```
 
 ---
 

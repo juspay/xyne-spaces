@@ -450,7 +450,6 @@ import {
   microsoftAuthController,
   microsoftCalendarWebhook,
   microsoftCallback,
-  // multiPullRequestController,
   muteAllParticipants,
   muteParticipant,
   myAffinity,
@@ -1105,8 +1104,6 @@ export const routes = implement(api, {
     delete: deleteEmoji,
   },
   analytics: group({ checks: { workspace: analyticsWorkspace(), acl: routeAcl(), analytics: resourceAccess('ANALYTICS', AccessType.ADMIN) } }, {
-    // Disabled (unused route)
-    // multiPullRequests: multiPullRequestController.getAllPullRequests,
     messagesExchanged,
     activeUsers,
     currentActiveUsers,
