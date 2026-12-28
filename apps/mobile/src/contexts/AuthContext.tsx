@@ -441,7 +441,6 @@ interface AuthProviderProps {
 }
 
 type ClearStoredAuthOptions = {
-  dropUserDatabases?: boolean;
   generation?: number;
   operation?: number;
   waitForOperations?: boolean;
@@ -463,7 +462,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
   const clearNativeAuthContext = clearNativeAuthHandoff;
 
   const clearStoredAuth = async ({
-    dropUserDatabases = false,
     generation = getAuthSessionGeneration(),
     operation = getAuthOperation(),
     waitForOperations = true,
@@ -580,12 +578,10 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         {
           stage: 'drop_user_databases',
           run: async (): Promise<void> => {
-            if (dropUserDatabases) {
-              // A person can have a different user_id in each workspace. Explicit
-              // sign-out must remove every workspace-scoped database, not only the
-              // last active workspace identity stored in local auth.
-              await mmkvStorageAdapter.dropAllUserDatabases();
-            }
+            // A person can have a different user_id in each workspace. Every way of ending the
+            // session must remove every workspace-scoped database, not only the last active
+            // workspace identity stored in local auth.
+            await mmkvStorageAdapter.dropAllUserDatabases();
           },
         },
         {
@@ -892,6 +888,13 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             stage: 'stored_token_missing_refresh_failed',
             kind: refreshResult.kind,
           });
+          if (refreshResult.kind === 'unauthorized') {
+            await clearStoredAuth({
+              generation: beginAuthSession(),
+              operation: getAuthOperation(),
+              waitForOperations: false,
+            });
+          }
           return;
         }
         storedToken = refreshResult.token;
@@ -1067,7 +1070,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       void clearStoredAuthRef.current({
         // Only the server's explicit session-ended codes get here, never a network error.
         // This drops cached server data; unsent messages and drafts are stored elsewhere.
-        dropUserDatabases: true,
         generation: cleanupGeneration,
         operation: getAuthOperation(),
         waitForOperations: false,
@@ -1878,7 +1880,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       }
 
       const storedStages = await clearStoredAuth({
-        dropUserDatabases: true,
         generation,
         operation,
       });
@@ -1904,7 +1905,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       generation = beginAuthSession();
       operation = getAuthOperation();
       const storedStages = await clearStoredAuth({
-        dropUserDatabases: true,
         generation,
         operation,
       });
