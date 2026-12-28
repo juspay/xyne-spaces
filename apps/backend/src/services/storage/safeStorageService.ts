@@ -17,6 +17,7 @@ import type {
 import { createWriteStream } from 'fs';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
+import { config } from '@/config/env';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { clientFileCaller, isUnencryptedFileWrite } from '@/middleware/clientFileEncryption';
 import { getEncryptionProvider, type TransitCaller } from '@/services/encryption';
@@ -263,6 +264,21 @@ export class SafeStorageService implements StorageService {
   private async openContainer(path: string): Promise<Readable> {
     const caller = readerCaller(path);
     return openForCaller((await this.inner.createReadStream(path)) as AsyncIterable<Buffer>, caller);
+  }
+
+  /**
+   * An encrypted file for the egress gateway, which alone opens it: `size` is the file's own, and
+   * `open` streams it encrypted for the gateway. `null` for any other object.
+   */
+  async forEgressGateway(path: string): Promise<{ size: number; open: () => Promise<Readable> } | null> {
+    const layout = await this.encryptedLayout(path);
+    if (!layout) return null;
+    const workspaceId = requireWorkspaceId();
+    const caller: TransitCaller = { proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion } };
+    return {
+      size: layout.plaintextSize,
+      open: async () => reencryptFileForClient((await this.inner.createReadStream(path)) as AsyncIterable<Buffer>, { workspaceId, caller }),
+    };
   }
 
   /**

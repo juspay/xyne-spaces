@@ -249,6 +249,8 @@ export type SealEventTarget =
   | { type: 'ai-call'; path: string; baseUrl?: string; apiKey?: string; timeoutSecs?: number }
   /** A desk mailbox's Gmail, People or OAuth token call, POST by default; a GET's or a token's answer is encrypted for this lane. */
   | { type: 'gmail'; path: string; authorization?: string; method?: 'GET'; encryptReply?: boolean }
+  /** Slack's upload address for one file: the egress proxy sends it the file streamed beside the seal (uploadSlackFile). */
+  | { type: 'slack-file'; url: string }
   /**
    * LiveKit work with our LiveKit API key pair, given as KMS ciphertext (base64) that only the encryption
    * service opens. The transformer signs with it (livekitToken, livekitWebhook); the pair is in no seal. An `api`

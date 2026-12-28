@@ -1,3 +1,4 @@
+import type { Readable } from 'stream';
 /**
  * The way a sealed value (UnreadableString) leaves the backend for another service: an AI model, a
  * mail / calendar / chat provider, an app's webhook. Callers build the request with the boxes in
@@ -276,6 +277,41 @@ export async function deliverThroughGateway(input: { operation: string; target: 
     target: input.target,
   });
   return deliverSealed(sealed, input.operation, input.target.type, input.signal);
+}
+
+const SLACK_UPLOAD_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * Sends one file to the address Slack gave for it, through the egress gateway: `file` is encrypted for the gateway,
+ * which opens it chunk by chunk as it sends, and `size` is the file's own. The seal is for Slack's upload host only.
+ */
+export async function uploadSlackFile({ url, file, size, workspaceId }: { url: string; file: Readable; size: number; workspaceId: string }): Promise<void> {
+  const operation = 'slack.files.upload';
+  let ok = false;
+  try {
+    const { sealed } = await getEncryptionProvider().sealEvent({
+      proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+      body: '{}',
+      workspaceId,
+      target: { type: 'slack-file', url },
+    });
+    const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'x-egress-seal': sealed, 'x-file-size': String(size) },
+      body: file,
+      duplex: 'half',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(SLACK_UPLOAD_TIMEOUT_MS),
+    } as unknown as RequestInit);
+    const text = await response.text().catch(() => '');
+    if (!response.ok) throw new EgressGatewayRefusal(operation, 'slack-file', response.status, text.slice(0, 200));
+    const { status } = JSON.parse(text) as { status?: number };
+    if (status !== 200) throw new Error(`Slack upload failed: ${status}`);
+    ok = true;
+  } finally {
+    file.destroy();
+    recordApiEgress({ operation, via: 'gateway', status: ok ? 'ok' : 'error' });
+  }
 }
 
 /** Hands a seal to the gateway: the target's answer, with only its safe headers. */

@@ -2,7 +2,9 @@ import { Prisma } from '@prisma/client';
 import { EmailType, ActivityType, AttachmentEntityType } from '@xyne/shared';
 import { hasText as hasValue, slackMrkdwnTemplate, type UnreadableString } from '@xyne/spec';
 import { randomUUID } from 'crypto';
-import { sendExternal } from '@/services/encryption/egress';
+import { isEgressGatewayOn, sendExternal, uploadSlackFile } from '@/services/encryption/egress';
+import { fileForEgressGateway, storageService } from '@/services/storage';
+import { repositories } from '@/database/repositories';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { answerFact, gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 import { DatabaseClient } from '@/database/client';
@@ -12,7 +14,6 @@ import { decrypt } from '@/services/encryptionService';
 import { syncTicketEmailCount } from '@/database/syncTicketEmailCount';
 import { extractSlackChannelId } from '@/integrations/core/deskSources';
 import { dispatchEmailEventForEmailId } from '@/apps/core/emailUtils';
-import { ExternalAttachmentService } from '@/services/externalAttachmentService';
 import { logger } from '@/utils/logger';
 import { sendSlackReplyTx } from '@/bypassAcl/transactions/slackDeskService';
 
@@ -188,12 +189,18 @@ export class SlackDeskService {
 
     // 3b. Upload reply attachments into the same Slack thread (best-effort). Collect
     //     the staged rows so we can rebind them to the reply email below.
-    let stagedAttachmentRowIds: string[] = [];
+    const stagedAttachmentRowIds: string[] = [];
     if (attachmentIds.length > 0) {
       try {
-        const { attachments, stagedRowIds } = await new ExternalAttachmentService().prepareOutboundAttachments({ attachmentIds });
-        stagedAttachmentRowIds = stagedRowIds;
-        await this.uploadAttachmentsToSlack(creds.botOauthToken, slackChannelId, threadTs, attachments, conversation.workspaceId);
+        for (const id of new Set(attachmentIds)) {
+          const row = await repositories.messageAttachments.findById(id);
+          if (!row) {
+            logger.warn(`${TAG} Staged attachment not found`, { id });
+            continue;
+          }
+          stagedAttachmentRowIds.push(row.id);
+          await this.uploadAttachmentToSlack(creds.botOauthToken, slackChannelId, threadTs, row, conversation.workspaceId);
+        }
       } catch (err) {
         logger.error(`${TAG} Failed to upload attachments to Slack`, { err });
       }
@@ -287,59 +294,66 @@ export class SlackDeskService {
     return { emailId: email.id, slackTs: messageTs };
   }
 
-  private async uploadAttachmentsToSlack(
+  /**
+   * One staged file into the Slack thread. An encrypted file is not read here: the egress gateway gets it encrypted
+   * for itself and sends it to Slack. Without the gateway, or for a file stored unencrypted, it is read and sent here.
+   */
+  private async uploadAttachmentToSlack(
     botToken: string,
     slackChannelId: string,
     threadTs: string,
     /** A staged attachment's name is sealed (MessageAttachment.originalFilename). */
-    attachments: Array<{ name: string | UnreadableString; contentType: string; content: Buffer | string }>,
+    row: { url: string; mimetype: string; originalFilename: string | UnreadableString },
     workspaceId: string,
   ): Promise<void> {
-    for (const att of attachments) {
-      const buffer = typeof att.content === 'string' ? Buffer.from(att.content) : att.content;
-      // A sealed name cannot go in the form-encoded / multipart upload: the file is uploaded under
-      // a generic name and the real one is set as its title (a whole JSON value) on completion.
-      const plainName = typeof att.name === 'string' ? att.name : null;
-      const uploadName = plainName ?? `attachment${GENERIC_EXTENSIONS[att.contentType] ?? ''}`;
+    const sealed = isEgressGatewayOn() ? await fileForEgressGateway(row.url) : null;
+    const buffer = sealed ? null : await storageService.getFileBuffer(row.url);
+    // A sealed name cannot go in the form-encoded / multipart upload: the file is uploaded under
+    // a generic name and the real one is set as its title (a whole JSON value) on completion.
+    const plainName = typeof row.originalFilename === 'string' ? row.originalFilename : null;
+    const uploadName = plainName ?? `attachment${GENERIC_EXTENSIONS[row.mimetype] ?? ''}`;
 
-      const getResp = await fetch('https://slack.com/api/files.getUploadURLExternal', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${botToken}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ filename: uploadName, length: String(buffer.length) }),
-      });
-      const getData = (await getResp.json()) as { ok: boolean; error?: string; upload_url?: string; file_id?: string };
-      if (!getData.ok || !getData.upload_url || !getData.file_id) {
-        throw new Error(`files.getUploadURLExternal failed: ${getData.error ?? 'unknown'}`);
-      }
+    const getResp = await fetch('https://slack.com/api/files.getUploadURLExternal', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${botToken}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ filename: uploadName, length: String(sealed?.size ?? buffer!.length) }),
+    });
+    const getData = (await getResp.json()) as { ok: boolean; error?: string; upload_url?: string; file_id?: string };
+    if (!getData.ok || !getData.upload_url || !getData.file_id) {
+      throw new Error(`files.getUploadURLExternal failed: ${getData.error ?? 'unknown'}`);
+    }
 
+    if (sealed) {
+      await uploadSlackFile({ url: getData.upload_url, file: await sealed.open(), size: sealed.size, workspaceId });
+    } else {
       const form = new FormData();
-      form.append('file', new Blob([buffer], { type: att.contentType || 'application/octet-stream' }), uploadName);
+      form.append('file', new Blob([buffer!], { type: row.mimetype || 'application/octet-stream' }), uploadName);
       const uploadResp = await fetch(getData.upload_url, { method: 'POST', body: form });
       if (!uploadResp.ok) {
         throw new Error(`Slack upload_url POST failed: ${uploadResp.status}`);
       }
-
-      const authorization = `Bearer ${botToken}`;
-      const completeResp = await sendExternal({
-        direct: { url: 'https://slack.com/api/files.completeUploadExternal', headers: { Authorization: authorization } },
-        body: {
-          files: [{ id: getData.file_id, title: att.name }],
-          channel_id: slackChannelId,
-          thread_ts: threadTs,
-        },
-        workspaceId,
-        // The answer comes back encrypted for this lane: `ok` (a boolean) is read as it is, the
-        // error code as a fact.
-        operation: 'slack.files.completeUploadExternal',
-      });
-      const rawComplete = completeResp.body;
-      const completeData = (typeof rawComplete === 'string' ? JSON.parse(rawComplete || '{}') : rawComplete ?? {}) as { ok?: unknown };
-      if (completeData.ok !== true) {
-        const facts = await gatewayAnswerFacts('slackApiResult', completeResp, workspaceId);
-        throw new Error(`files.completeUploadExternal failed: ${facts.error?.externalId ?? 'unknown'}`);
-      }
-      logger.info(`${TAG} Uploaded attachment to Slack thread`, { name: uploadName, threadTs });
     }
+
+    const authorization = `Bearer ${botToken}`;
+    const completeResp = await sendExternal({
+      direct: { url: 'https://slack.com/api/files.completeUploadExternal', headers: { Authorization: authorization } },
+      body: {
+        files: [{ id: getData.file_id, title: row.originalFilename }],
+        channel_id: slackChannelId,
+        thread_ts: threadTs,
+      },
+      workspaceId,
+      // The answer comes back encrypted for this lane: `ok` (a boolean) is read as it is, the
+      // error code as a fact.
+      operation: 'slack.files.completeUploadExternal',
+    });
+    const rawComplete = completeResp.body;
+    const completeData = (typeof rawComplete === 'string' ? JSON.parse(rawComplete || '{}') : rawComplete ?? {}) as { ok?: unknown };
+    if (completeData.ok !== true) {
+      const facts = await gatewayAnswerFacts('slackApiResult', completeResp, workspaceId);
+      throw new Error(`files.completeUploadExternal failed: ${facts.error?.externalId ?? 'unknown'}`);
+    }
+    logger.info(`${TAG} Uploaded attachment to Slack thread`, { name: uploadName, threadTs });
   }
 }
 
