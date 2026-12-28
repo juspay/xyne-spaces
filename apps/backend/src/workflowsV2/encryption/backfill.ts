@@ -2,6 +2,11 @@
  * Rows from before run data and credentials were stored encrypted, brought to the form new rows
  * have, one workspace at a time (the maintenance routes, api/workflows-v2/settings.controller.ts).
  *
+ * A credential's secret is sealed with the hosts it may be sent to (sealedCredential.ts): the ones
+ * it already has, else those its workflows' steps send it to today (credentialHosts.ts
+ * hostsInUse), so nothing that works now stops; one no step sends gets none and goes nowhere until
+ * someone names its hosts.
+ *
  * Nothing here has a rule of its own: a credential goes through `credentialDataToStore` and a
  * run's `context` and its steps' `data` through `sealRunJson`, the same calls a save makes, so a
  * backfilled row is what the row would be had it been written today. (A run's `output` is built
@@ -12,6 +17,7 @@ import type { AuthSpecificValues, CredentialAuthType } from '@xyne/workflow-sdk'
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { WORKFLOWS_TYPE } from '../constants';
+import { hostsInUse } from '../credentialHosts';
 import { credentialDataToStore, storedCredentialValues } from './sealedCredential';
 import { sealRunJson } from './storedRunJson';
 
@@ -39,30 +45,44 @@ async function sealedIfJson(text: string | null, workspaceId: string): Promise<s
   return sealRunJson(text, workspaceId);
 }
 
-/** Every credential of `workspaceId`, whatever its status: each secret field as workspace ciphertext. */
+/** Every credential of `workspaceId`, whatever its status: each secret field as workspace ciphertext, sealed with its hosts. */
 export async function backfillCredentials(workspaceId: string): Promise<BackfillResult> {
   const result: BackfillResult = { scanned: 0, changed: 0, skipped: 0, failed: 0, next: null };
   const rows = await db.workflowCredential.findMany({
     where: { workspaceId },
-    select: { id: true, name: true, authType: true, data: true, updatedAt: true },
+    select: {
+      id: true,
+      name: true,
+      authType: true,
+      data: true,
+      allowedHosts: true,
+      updatedAt: true,
+    },
   });
+  const inUse = await hostsInUse(workspaceId);
   for (const row of rows) {
     result.scanned += 1;
     try {
+      const hosts =
+        row.allowedHosts.length > 0 ? row.allowedHosts : [...(inUse.get(row.name) ?? [])];
       const data = await credentialDataToStore(
         row.authType as CredentialAuthType,
         storedCredentialValues(row.data) as AuthSpecificValues,
-        workspaceId
+        workspaceId,
+        hosts
       );
+      const sameHosts =
+        hosts.length === row.allowedHosts.length &&
+        hosts.every((host, index) => host === row.allowedHosts[index]);
       // Unchanged, or a type with no secret field (it has no new form: it stays as it was written).
-      if (data === row.data || !data.trimStart().startsWith('{')) {
+      if ((data === row.data && sameHosts) || !data.trimStart().startsWith('{')) {
         result.skipped += 1;
         continue;
       }
       // Only if nobody replaced its values meanwhile; the row's own time is kept (nothing about the credential changed).
       const { count } = await db.workflowCredential.updateMany({
         where: { id: row.id, workspaceId, data: row.data },
-        data: { data, updatedAt: row.updatedAt },
+        data: { data, allowedHosts: hosts, updatedAt: row.updatedAt },
       });
       if (count === 1) result.changed += 1;
       else result.skipped += 1;

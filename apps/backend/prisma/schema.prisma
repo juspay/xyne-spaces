@@ -10,7 +10,7 @@ generator client {
 
 generator zero {
   provider      = "prisma-generator-zero"
-  excludeTables = ["WorkspaceJoinRequest", "AiProvisioningStatus", "OrgLLMServiceAccountCredential", "OrganizationDomain", "QuestionnaireResponse", "ExternalSource", "WorkflowFolder", "WorkflowCredential", "WorkflowTriggerDraft", "WorkflowAuditEntry", "AgentConversationShare", "OrgMemberCredential"]
+  excludeTables = ["WorkspaceJoinRequest", "AiProvisioningStatus", "OrgLLMServiceAccountCredential", "OrganizationDomain", "QuestionnaireResponse", "ExternalSource", "WorkflowFolder", "WorkflowCredential", "WorkflowTriggerDraft", "WorkflowAuditEntry", "WorkflowResourcePermission", "WorkflowCredentialAccess", "WorkflowAttachment", "WorkflowAttachmentLink", "AgentConversationShare", "OrgMemberCredential"]
 }
 
 datasource db {
@@ -466,6 +466,8 @@ model Workflow {
   scheduledAt      DateTime? // Do the deployment only after 12 AM
   folderId         String?
   summary          String?
+  /// Workflows (SDK) only: everyone in the workspace may view it. Grants live in sdk_resource_permissions.
+  isPublic         Boolean   @default(false)
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
@@ -474,6 +476,8 @@ model Workflow {
   ticket             Ticket?             @relation(fields: [ticketId], references: [id])
   deskAutoLabelRuleReferences DeskAutoLabelRuleReference[]
   triggerDrafts      WorkflowTriggerDraft[]
+  credentialAccess   WorkflowCredentialAccess[]
+  attachmentLinks    WorkflowAttachmentLink[]
 
   @@index([ticketId])
   @@index([ticketId, createdAt, id])
@@ -665,6 +669,7 @@ model WorkflowFolder {
   name        String
   metadata    String? // JSON: host metadata
   parentId    String? // null = top-level folder
+  isPublic    Boolean  @default(false) // everyone in the workspace may view it
   createdAt   DateTime
   updatedAt   DateTime
 
@@ -672,6 +677,30 @@ model WorkflowFolder {
   @@index([workspaceId, parentId])
   @@map("workflow_folders")
   @@schema("workflow")
+}
+
+/// Who may do what on one SDK workflow or folder (workflowsV2). One row per (user, resource);
+/// ownership is a row with role 'owner'. `resourceId` has no FK: it points at workflows or
+/// workflow_folders depending on `resourceType`. `role` and `resourceType` are plain strings
+/// (no new enums), validated in workflowsV2/rolePolicy.ts.
+model WorkflowResourcePermission {
+  id           String   @id @default(cuid())
+  workspaceId  String
+  userId       String
+  resourceType String // 'workflow' | 'folder'
+  resourceId   String
+  role         String   @default("viewer") // 'owner' | 'editor' | 'viewer'
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, resourceType, resourceId])
+  @@index([resourceType, resourceId])
+  @@index([userId])
+  @@index([workspaceId])
+  @@map("sdk_resource_permissions")
+  @@schema("public")
 }
 
 model WorkflowCredential {
@@ -682,12 +711,75 @@ model WorkflowCredential {
   authType    String // stored value shape: bearer | basic | custom_header | oauth2_client_credentials | secret
   data        String // ENCRYPTED JSON — auth values
   status      String // ACTIVE | REVOKED — set explicitly, see WorkflowFolder
+  isPublic    Boolean  @default(false) // everyone in the workspace may use it, as a viewer
+  allowedHosts String[] @default([]) // the hosts its secret may be sent to; sealed into `data` too, which is what is enforced
   createdAt   DateTime
   updatedAt   DateTime
+
+  workflowAccess WorkflowCredentialAccess[]
 
   @@unique([workspaceId, name])
   @@index([workspaceId])
   @@map("workflow_credentials")
+  @@schema("workflow")
+}
+
+/// One workflow allowed to use a credential (@xyne/workflow-sdk credential allow-list), checked when a
+/// run resolves the credential: a workflow with no row here may not use it.
+model WorkflowCredentialAccess {
+  workspaceId  String // denormalized tenant key (the credential's)
+  credentialId String
+  workflowId   String
+  createdAt    DateTime
+
+  credential WorkflowCredential @relation(fields: [credentialId], references: [id], onDelete: Cascade)
+  workflow   Workflow           @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@id([credentialId, workflowId])
+  @@index([workflowId])
+  @@index([workspaceId])
+  @@map("workflow_credential_access")
+  @@schema("workflow")
+}
+
+/// A file stored for an SDK workflow (uploads, webhook deliveries, files a step writes): what it is
+/// and who stored it. What uses it is WorkflowAttachmentLink. The bytes are in object storage under
+/// `handle`. Who may open or use it: src/workflowsV2/attachmentAccess.ts.
+model WorkflowAttachment {
+  id               String   @id @default(cuid())
+  handle           String   @unique // the storage key the package hands around
+  workspaceId      String // denormalized tenant key (the key's own)
+  uploadedByUserId String? // null when a webhook, an API caller or a run's step stored it
+  fileName         String
+  mimeType         String
+  sizeBytes        Int
+  createdAt        DateTime @default(now())
+
+  links WorkflowAttachmentLink[]
+
+  @@index([workspaceId])
+  @@map("workflow_attachments")
+  @@schema("workflow")
+}
+
+/// One use of a workflow file: by a workflow (executionId null) or by one of its runs. Anyone who
+/// can read that workflow or run may open the file, and the workflow's runs may read it.
+model WorkflowAttachmentLink {
+  id           String   @id @default(cuid())
+  attachmentId String
+  workflowId   String
+  executionId  String? // null for a link to the workflow itself, not to one run
+  workspaceId  String // denormalized tenant key (the file's)
+  createdAt    DateTime @default(now())
+
+  attachment WorkflowAttachment @relation(fields: [attachmentId], references: [id], onDelete: Cascade)
+  workflow   Workflow           @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@index([attachmentId])
+  @@index([executionId])
+  @@index([workflowId])
+  @@index([workspaceId])
+  @@map("workflow_attachment_links")
   @@schema("workflow")
 }
 
@@ -1049,6 +1141,7 @@ model User {
 
   permissions CollectionPermission[]
   requestedTicketExports TicketExport[] @relation("RequestedTicketExports")
+  workflowResourcePermissions WorkflowResourcePermission[]
   @@unique([providerUserId, workspaceId])
   @@unique([email, workspaceId])
   @@index([email])
