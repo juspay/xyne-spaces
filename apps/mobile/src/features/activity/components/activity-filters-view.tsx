@@ -34,7 +34,6 @@ import {
   applyActivityPreferences,
   setActionable,
   setActorKind,
-  setUnreadOnly,
   setViewMode,
 } from '../state/preferences-store';
 
@@ -212,7 +211,6 @@ function PersonRow(): ReactElement {
 export function ActivityFiltersView(): ReactElement {
   const zero = useZero();
   const foreground = useIconColor();
-  const unreadOnly = useValue(activityPreferences$.unreadOnly);
   const actorKind = useValue(activityPreferences$.actorKind);
   const actionable = useValue(activityPreferences$.actionable);
   const viewMode = useValue(activityPreferences$.viewMode);
@@ -228,10 +226,6 @@ export function ActivityFiltersView(): ReactElement {
           closeActivityTray();
         }}
       />
-
-      <Divider />
-
-      <SwitchRow label='Unread' value={unreadOnly} onValueChange={setUnreadOnly} />
 
       <Divider />
 

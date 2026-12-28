@@ -2,9 +2,9 @@ import { type ReactElement } from 'react';
 import { View } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 
-import { ActivityFilterButton } from './activity-filter-button';
 import { ActivityFilterTray } from './activity-filter-tray';
 import { ActivityList } from './activity-list';
+import { ActivityUnreadsButton } from './activity-unreads-button';
 import { ScreenHeader } from '@/src/features/screen-header';
 import { BlurTarget } from '@/src/ui/chrome-blur';
 
@@ -18,7 +18,7 @@ export function ActivityScreen(): ReactElement {
         <ActivityList scrollOffset={scrollOffset} />
       </BlurTarget>
       <ScreenHeader scrollOffset={scrollOffset} title='Activity' searchTab='messages' />
-      <ActivityFilterButton />
+      <ActivityUnreadsButton />
       <ActivityFilterTray />
     </View>
   );
