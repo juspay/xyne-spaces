@@ -669,7 +669,6 @@ import {
   telephonySoftphone,
   telephonySubscribe,
   testAuthController,
-  testConnection,
   testFixturesController,
   TicketMigrationController,
   ticketReportController,
@@ -1672,7 +1671,6 @@ export const routes = implement(api, {
   commitsAnalyze: {
     latestDeployed,
     repos,
-    testConnection,
   },
   customInstruction: {
     get: getCustomInstruction,

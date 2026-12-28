@@ -48,7 +48,7 @@ export { autoAssignUnassigned } from '@/api/channels/desk/desk.controller';
 export { deskMetrics } from '@/api/channels/metrics/metrics.controller';
 export { channelConversationsByTags, channelGeneratedTagCategories, channelGeneratedTags, channelGeneratedTagsByConversation, getChannelTagsConfig, previewChannelTagGeneration, updateChannelTagsConfig } from '@/api/channels/tags-config/tags-config.controller';
 export { allHeaderOverrides, myHeaderOverrides, postClientEvent, removeHeaderOverrides } from '@/api/client-events/client-events.controller';
-export { latestDeployed, repos, testConnection } from '@/api/commits/commits.controller';
+export { latestDeployed, repos } from '@/api/commits/commits.controller';
 export { labelDelete, labelDeleteImpact, labelUnreadCount, labelUnreadCounts } from '@/api/conversation-labels/conversation-labels.controller';
 export { byDate, dates, getConfig, getSettings, history, latest, regenerate, saveConfig, saveSettings, switched } from '@/api/daily-brief/daily-brief.controller';
 export { aiCategories, aiRetrigger, aiRetriggerStatus, overrideClassificationValues, patchClassificationRawField, previewClassification, previewPriorityClassification, updatePriorityClassificationConfig } from '@/api/channels/classification/classification.controller';
