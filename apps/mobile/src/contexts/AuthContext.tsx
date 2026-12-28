@@ -77,6 +77,7 @@ import { clearMediaPreviewCache } from '../features/chat/v2/media/mediaPreviewCa
 import { clearPickedFiles } from '../components/input-composer/utils/composer-attachments-picker';
 import { clearProfilePictureCache } from '../hooks/useProfilePictureUri';
 import { deleteCacheDirectory } from '../utils/mtlsDiskCache';
+import { clearWebsiteData } from '../utils/mtlsWebView';
 import { clearRecordingMediaCache } from '../services/recordingMediaCache';
 import { clearTranscriptCache } from '../components/chat/call-transcript-card/utils';
 import { clearStartupMetricsQueue } from '../services/metrics/metricsQueue';
@@ -111,6 +112,7 @@ import { ShareTargetNative } from '../features/share-target/nativeShareTarget';
 // Storage keys
 const USER_ID_KEY = '@lotus_user_id';
 const USER_CACHE_KEY = '@lotus_user_cache';
+const WEB_PAGE_CLOSE_MS = 1_000;
 const PROTECTED_NATIVE_AUTH_CONTEXT_VERSION = 2;
 const CLEAR_PENDING_SHARE_TIMEOUT_MS = 1000;
 let nativeAuthContextCapability: Promise<boolean> | null = null;
@@ -636,12 +638,22 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             queryClient.clear();
           },
         },
+        { stage: 'clear_website_data', run: clearWebsiteData },
         { stage: 'clear_member_workspaces', run: clearMemberWorkspacesCache },
         { stage: 'clear_log_identity', run: clearLogIdentity },
         {
           stage: 'clear_logger_email',
           run: async (): Promise<void> => {
             await logger.clearEmailId();
+          },
+        },
+        {
+          // An open page saves its data again until its screen has closed.
+          stage: 'clear_website_data_of_open_page',
+          run: async (): Promise<void> => {
+            if (!user) return;
+            await new Promise(resolve => setTimeout(resolve, WEB_PAGE_CLOSE_MS));
+            await clearWebsiteData();
           },
         },
       ],

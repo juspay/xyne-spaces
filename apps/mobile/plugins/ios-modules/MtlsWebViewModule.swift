@@ -73,6 +73,17 @@ class MtlsWebViewModule: NSObject {
     resolve(Self.isConfigured)
   }
 
+  /// Removes everything web pages stored, except cookies, which are cleared separately.
+  @objc(clearWebsiteData:reject:)
+  func clearWebsiteData(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      let types = WKWebsiteDataStore.allWebsiteDataTypes().subtracting([WKWebsiteDataTypeCookies])
+      WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) {
+        resolve(true)
+      }
+    }
+  }
+
   // MARK: - Private Methods
 
   private func getPrivateKeyFromKeychain() -> SecKey? {
