@@ -620,6 +620,12 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             setCommunityJoinError(null);
           },
         },
+        {
+          // The next member to sign in must not be shown this one's messages. After the user is
+          // cleared, so the open screens close instead of showing up empty.
+          stage: 'clear_in_memory_session',
+          run: syncResetWorkspaceSessionState,
+        },
         { stage: 'clear_member_workspaces', run: clearMemberWorkspacesCache },
         { stage: 'clear_log_identity', run: clearLogIdentity },
         {
