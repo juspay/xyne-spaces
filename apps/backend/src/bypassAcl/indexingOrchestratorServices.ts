@@ -28,7 +28,8 @@ export function processIndexJobInWorkspace(job: IndexJob, deps: PipelineDeps): P
 
 /**
  * A knowledge-base file's ingestion status, set as the file worker sets it: PROCESSING on a feed, COMPLETED on a feed
- * that indexed the content (a name-only feed leaves that to the full one), FAILED after the last attempt of any job.
+ * that indexed the content (a name-only feed leaves that to the full one), FAILED after the last attempt of a feed.
+ * An update or a delete that fails leaves the status as it is: the file's content is still indexed.
  * In the job's workspace: FAILED is set from the lane's failed event, outside processIndexJobInWorkspace.
  */
 export async function setIndexJobStatusInWorkspace(
@@ -39,7 +40,7 @@ export async function setIndexJobStatusInWorkspace(
     return;
   }
   const isFeed = job.jobType === 'feed';
-  if (status === 'PROCESSING' && !isFeed) {
+  if ((status === 'PROCESSING' || status === 'FAILED') && !isFeed) {
     return;
   }
   if (status === 'COMPLETED' && (!isFeed || job.nameOnly)) {
