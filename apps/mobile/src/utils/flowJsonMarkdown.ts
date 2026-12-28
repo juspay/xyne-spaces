@@ -115,12 +115,12 @@ export type FlowTextNormalizationOptions = {
 };
 
 const FLOW_JSON_DIV_PATTERN = /<div\b[^<>]*\bdata-flow-json\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>/gi;
-const ANGLE_LINK_PATTERN = /<(https?:[^|>]*)\|([^>]+)>|<(https?:[^>\s]+)>/g;
-const FLOW_MENTION_PATTERN = /<(userid|channelid|groupid|broadcast):([^:>]+)(?::([^>]+))?>/gi;
-const USER_MENTION_PATTERN = /<@([A-Za-z0-9_.-]+)(?:\|([^>]*))?>/g;
-const GROUP_MENTION_PATTERN = /<!subteam\^([A-Za-z0-9_.-]+)(?:\|([^>]*))?>/g;
-const CHANNEL_MENTION_PATTERN = /<#([A-Za-z0-9_.-]+)(?:\|([^>]*))?>/g;
-const BROADCAST_MENTION_PATTERN = /<!([a-z]+)(?:\|[^>]*)?>/gi;
+const ANGLE_LINK_PATTERN = /<(https?:[^|<>]*)\|([^<>]+)>|<(https?:[^<>\s]+)>/g;
+const FLOW_MENTION_PATTERN = /<(userid|channelid|groupid|broadcast):([^:<>]+)(?::([^<>]+))?>/gi;
+const USER_MENTION_PATTERN = /<@([A-Za-z0-9_.-]+)(?:\|([^<>]*))?>/g;
+const GROUP_MENTION_PATTERN = /<!subteam\^([A-Za-z0-9_.-]+)(?:\|([^<>]*))?>/g;
+const CHANNEL_MENTION_PATTERN = /<#([A-Za-z0-9_.-]+)(?:\|([^<>]*))?>/g;
+const BROADCAST_MENTION_PATTERN = /<!([a-z]+)(?:\|[^<>]*)?>/gi;
 const SHORTCODE_PATTERN = /:([a-zA-Z0-9_+-]+):/g;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
