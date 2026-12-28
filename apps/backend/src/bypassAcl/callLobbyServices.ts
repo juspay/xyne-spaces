@@ -21,7 +21,6 @@ import {
   type RouteAnswer,
 } from '@/framework/api';
 import { callEncryptionService } from '@/services/callEncryptionService';
-import { openCallRoom } from '@/services/callRoom';
 import { callInviteRoutingService } from '@/services/callInviteRoutingService';
 import {
   externalCallTokenService,
@@ -389,6 +388,12 @@ export async function externalJoinCallInCallWorkspace(input: LobbyInput<typeof a
         throw new ContractError(403, { error: 'Not authenticated for this call' });
       }
 
+      // Only members open a call's room. LiveKit would create a missing one for whoever holds a token, so a guest
+      // gets none until the room is open. Before externalJoin, which marks the guest as joined.
+      if ((await livekitService.listRooms([call.roomName])).length === 0) {
+        throw new ContractError(409, { error: 'This call isn’t open right now. Try again once the host is in the call.' });
+      }
+
       const participant = await repositories.calls.externalJoin({
         participantId: callSession.participantId,
         callId: call.callId,
@@ -406,8 +411,6 @@ export async function externalJoinCallInCallWorkspace(input: LobbyInput<typeof a
       }
 
       const callRecord = await repositories.calls.findById(call.callId);
-      // The room closes once everyone has left. A guest let in after that gets it back set up as a member's join does.
-      if (callRecord && !(await livekitService.getRoomInfo(call.roomName))) await openCallRoom(callRecord);
       const hostControls = getHostControls(callRecord);
       const hostControlledSources = hasTurnedOffHostControl(hostControls)
         ? allowedSourcesForHostControls(hostControls)

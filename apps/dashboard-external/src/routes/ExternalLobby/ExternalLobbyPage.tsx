@@ -262,8 +262,10 @@ export function ExternalLobbyPage() {
         participantId: joinData.participantId,
       });
     },
-    onError: () => {
-      setJoinError('Couldn’t join the call. Please try again.');
+    onError: (err: unknown) => {
+      const response = (err as { response?: { status?: number; data?: { error?: string } } })?.response;
+      // 409: nobody has the call open. The server's message says so.
+      setJoinError((response?.status === 409 && response.data?.error) || 'Couldn’t join the call. Please try again.');
       // Decided in the reducer: this callback can close over a stale stage
       // (e.g. DISCONNECTED when the join was started from rejoin).
       dispatch({ type: 'JOIN_FAILED' });
