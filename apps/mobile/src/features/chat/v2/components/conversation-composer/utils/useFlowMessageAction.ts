@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { MessageType, type FlowAction } from '@xyne/shared';
 
 import { useConversationComposer } from '../conversation-composer-context';
+import { useSenderIsAgent } from '@/src/features/conversation/hooks/use-sender-is-agent';
 import { executeFlowAction } from '@/src/services/flowActionService';
 import { showMessageToast } from '@/src/utils/toast';
 import {
@@ -38,6 +39,9 @@ export const useFlowMessageAction = (flow: FlowDefinitionLike): UseFlowMessageAc
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isForwarded = summary?.msgType === MessageType.FORWARDED;
+  // Anyone can send a message that looks like an app's card; only the sender id is the server's.
+  const isFromApp = useSenderIsAgent(summary?.senderId ?? '');
+  const canPressButtons = isFromApp && !isForwarded;
   const target = resolveFlowActionTarget({
     messageId: summary?.messageId,
     conversationId: summary?.conversationId,
@@ -78,7 +82,7 @@ export const useFlowMessageAction = (flow: FlowDefinitionLike): UseFlowMessageAc
 
   const executeAction = useCallback(
     async (action: FlowAction): Promise<boolean> => {
-      if (isForwarded) return false;
+      if (!canPressButtons) return false;
 
       // Dashboard FlowRenderer handles these client-side with no network call.
       if (
@@ -169,14 +173,14 @@ export const useFlowMessageAction = (flow: FlowDefinitionLike): UseFlowMessageAc
         if (tracksSubmit && !holdUntilSyncRef.current) releaseSubmit();
       }
     },
-    [isForwarded, releaseSubmit, target.canExecute, target.conversationId, target.messageId],
+    [canPressButtons, releaseSubmit, target.canExecute, target.conversationId, target.messageId],
   );
 
   return {
     activeFlow,
     isSubmitting,
     canExecute: target.canExecute,
-    canPressButtons: !isForwarded,
+    canPressButtons,
     executeAction,
     updateFieldValue,
   };

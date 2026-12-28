@@ -35,6 +35,8 @@ WebBrowser.maybeCompleteAuthSession();
 
 type FlowMcpSuggestMessageProps = {
   component: FlowComponentLike;
+  /** False when the sender is not an app: then the card is someone's look-alike. */
+  canPressButtons: boolean;
   containerStyle?: StyleProp<ViewStyle>;
 };
 
@@ -178,6 +180,7 @@ const urlHasConnectedFlag = (url: string): boolean => {
 
 const FlowMcpSuggestMessageComponent = ({
   component,
+  canPressButtons,
   containerStyle,
 }: FlowMcpSuggestMessageProps): ReactElement | null => {
   const borderColor = useCSSVariable('--color-border') as string;
@@ -291,7 +294,7 @@ const FlowMcpSuggestMessageComponent = ({
                   isConnected={isConnected}
                   isBusy={busyType === connector.serverType}
                   hasError={errorType === connector.serverType}
-                  canConnect={Boolean(server && userId)}
+                  canConnect={Boolean(canPressButtons && server && userId)}
                   borderColor={borderColor}
                   muted={muted}
                   onConnect={() => void handleConnect(connector.serverType)}

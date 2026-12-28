@@ -807,7 +807,11 @@ const FlowJsonMessageBodyComponent = ({
 
       return (
         <View key={key} style={[{ alignSelf: 'stretch', minWidth: 0, width: '100%' }, renderStyle]}>
-          <FlowMcpSuggestMessage component={component} containerStyle={inheritedContainerStyle} />
+          <FlowMcpSuggestMessage
+            component={component}
+            canPressButtons={canPressButtons}
+            containerStyle={inheritedContainerStyle}
+          />
         </View>
       );
     }

@@ -49,11 +49,7 @@ type SpecializedComponentContext = FlowActionContext & {
   updateFieldValue: (name: string, value: unknown) => void;
 };
 
-const CARD_WRAPPER_STYLE: ViewStyle = {
-  alignSelf: 'stretch',
-  minWidth: 0,
-  width: '100%',
-};
+const CARD_WRAPPER_STYLE: ViewStyle = { alignSelf: 'stretch', minWidth: 0, width: '100%' };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -185,6 +181,7 @@ export const renderFlowSpecializedComponent = (
       <View key={componentKey} style={[CARD_WRAPPER_STYLE, renderStyle]}>
         <FlowMcpSuggestCard
           component={component}
+          canPressButtons={context.canPressButtons}
           containerStyle={inheritedContainerStyle}
           recyclingKey={`${model.conversationId}:${componentKey}`}
         />
