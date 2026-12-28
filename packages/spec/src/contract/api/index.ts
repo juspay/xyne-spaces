@@ -412,7 +412,6 @@ export const auth = defineAuth(api, {
       connectWorkspace: 'session',
       connectWorkspaceInit: 'session',
       seedSyncCursors: 'session',
-      migrateToSharedSub: 'session',
     },
     microsoft: {
       callback: 'public',

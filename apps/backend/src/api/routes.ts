@@ -450,7 +450,6 @@ import {
   microsoftAuthController,
   microsoftCalendarWebhook,
   microsoftCallback,
-  migrateToSharedSub,
   // multiPullRequestController,
   muteAllParticipants,
   muteParticipant,
@@ -1498,7 +1497,6 @@ export const routes = implement(api, {
     },
     google: {
       seedSyncCursors,
-      migrateToSharedSub,
       connectInit,
       connect,
       connectWorkspaceInit,
