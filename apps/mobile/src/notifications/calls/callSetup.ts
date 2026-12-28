@@ -40,6 +40,7 @@ import {
   handleCallKitEnd,
   setNotificationV2CallAuthToken,
 } from './callActions';
+import { isStoredAuthTokenSignedOut } from '@/src/services/protectedAuthTokenStore';
 
 const INCOMING_CALL_CATEGORY = 'INCOMING_CALL';
 const PUSH_DEVICE_ID_KEY = '@lotus_push_device_id';
@@ -345,6 +346,15 @@ export async function handleFcmCallMessage(
 
   const payload = parseIncomingCallPayload(data);
   if (!payload) return;
+
+  // Signed out, but the server still has this device (the sign-out never reached it,
+  // say offline): the call is for an account that has left, so don't ring or show it.
+  if (isStoredAuthTokenSignedOut()) {
+    console.log('[XYNE_CALL] handleFcmCallMessage: INCOMING_CALL while signed out ignored', {
+      callId: payload.callId,
+    });
+    return;
+  }
 
   const sentAt = getRemoteMessageSentAt(remoteMessage);
   if (isStaleCallPush(sentAt)) {

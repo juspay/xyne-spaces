@@ -1526,6 +1526,17 @@ internal object AuthContextStore {
       context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
     ) { "Unable to clear auth context" }
   }
+
+  /**
+   * Whether someone is signed in on this device: signing in stores the token here and
+   * signing out clears it. Only presence is checked, so a Keystore that cannot decrypt
+   * right now never silences a real call.
+   */
+  @Synchronized
+  fun hasSignedInUser(context: Context): Boolean {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return prefs.contains(CIPHERTEXT_KEY) || !prefs.getString(LEGACY_TOKEN_KEY, null).isNullOrBlank()
+  }
 }
 
 class AuthContextModule(reactContext: ReactApplicationContext) :
@@ -2249,6 +2260,13 @@ class LotusIncomingCallMessagingService : FirebaseMessagingService() {
     val pushAgeMs = if (sentTime > 0L) System.currentTimeMillis() - sentTime else -1L
     if (pushAgeMs > IncomingCallActivity.STALE_CALL_PUSH_THRESHOLD_MS) {
       Log.w(TAG, "Stale INCOMING_CALL (age=" + pushAgeMs + "ms) — not ringing")
+      return
+    }
+
+    // Signed out, but the server still has this device (the sign-out never reached it,
+    // say offline): the call is for an account that has left, so don't ring or show it.
+    if (!AuthContextStore.hasSignedInUser(this)) {
+      Log.w(TAG, "INCOMING_CALL while signed out — not ringing")
       return
     }
 

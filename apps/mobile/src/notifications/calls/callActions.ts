@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { Alert, Platform } from 'react-native';
 
 import { CallType } from '@xyne/shared';
+import CallNotificationDataModule from '@/src/modules/CallNotificationDataModule';
 import { roomActor } from '@/src/machines/roomMachine';
 import { callKitService } from '@/src/services/CallKitService';
 import type { CallKitPayload } from '@/src/services/CallKit.types';
@@ -287,10 +288,22 @@ async function requestJoinCredentials(
   return null;
 }
 
+/**
+ * An answer that ends without reaching the call screen. Answering from the lock screen
+ * lets the app show over it for the call; with no call to show, hand the phone back to
+ * the lock screen, or the app would stay usable there without unlocking. Only the call
+ * screen does this otherwise, and it never opened. True when the lock screen came back.
+ */
+function returnToLockScreenAfterAnswer(): Promise<boolean> {
+  return CallNotificationDataModule.returnToKeyguardIfLockedAnsweredCall();
+}
+
 /** The answer could not become a join: end the native call rather than show it as connected. */
-function failAcceptedCall(payload: CallKitPayload): void {
+async function failAcceptedCall(payload: CallKitPayload): Promise<void> {
   clearAcceptedCallTracking(payload.callId);
   callKitService.reportCallEnded(payload.callUUID, 'FAILED');
+  // Back on the lock screen, a popup would wait there for whoever unlocks next.
+  if (await returnToLockScreenAfterAnswer()) return;
   Alert.alert('Failed to join call', 'Unable to connect to the call. Please try again.');
 }
 
@@ -323,10 +336,13 @@ export async function acceptIncomingCall(
     pendingAccept = null;
 
     // Hung up while the server was answering: the call has ended, so don't join it.
-    if (answerWasHungUp(payload.callId)) return;
+    if (answerWasHungUp(payload.callId)) {
+      void returnToLockScreenAfterAnswer();
+      return;
+    }
 
     if (!credentials) {
-      failAcceptedCall(payload);
+      await failAcceptedCall(payload);
       return;
     }
 
@@ -334,7 +350,10 @@ export async function acceptIncomingCall(
 
     await leaveCurrentCall(payload.callId);
     if (expectedGeneration !== callSessionGeneration) return;
-    if (answerWasHungUp(payload.callId)) return;
+    if (answerWasHungUp(payload.callId)) {
+      void returnToLockScreenAfterAnswer();
+      return;
+    }
   } finally {
     answeringCalls.delete(payload.callId);
   }
