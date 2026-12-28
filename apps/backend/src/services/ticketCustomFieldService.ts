@@ -68,7 +68,7 @@ export class SealedFormValue {
   constructor(
     readonly sealed: UnreadableString,
     readonly textHash: string | null,
-    readonly short: string | null,
+    readonly short: string | string[] | null,
   ) {}
 }
 
@@ -272,16 +272,6 @@ export const buildCustomFieldWritePayload = async (
   };
 };
 
-/** A multipart multi-value field arrives as its JSON text. */
-const listed = (short: string | null): unknown => {
-  if (!short?.startsWith('[')) return short;
-  try {
-    return JSON.parse(short) as unknown;
-  } catch {
-    return short;
-  }
-};
-
 /** The board's ticket form fields, by name; empty when it has no form. */
 const boardFieldNames = async (boardId: string): Promise<string[]> => {
   const formMapping = await prismaClient.formContextMapping.findFirst({
@@ -294,46 +284,31 @@ const boardFieldNames = async (boardId: string): Promise<string[]> => {
 };
 
 /**
- * An app's sealed custom field values as buildPartialCustomFieldWritePayload takes them: each sealed
- * text with its facts. `input` is the values by field name, or (multipart) the whole object as one
- * sealed JSON string, split here by the board's field names.
+ * An app's sealed custom fields (the whole object as one sealed JSON string) as
+ * buildPartialCustomFieldWritePayload takes them: split by the board's field names, each with its
+ * facts. A field the object doesn't hold is left out.
  */
 export const readSealedFormFields = async (
-  input: UnreadableString | Record<string, unknown>,
+  input: UnreadableString,
   boardId: string,
   workspaceId: string,
 ): Promise<Record<string, unknown>> => {
-  let record: Record<string, unknown>;
-  const whole = input instanceof UnreadableString;
-  if (input instanceof UnreadableString) {
-    const names = await boardFieldNames(boardId);
-    const texts = await splitJsonTexts(input, names, workspaceId, { any: true });
-    record = Object.fromEntries(names.map((name, i) => [name, texts[i]]));
-  } else {
-    record = input;
-  }
-
-  const sealed = Object.values(record)
-    .flat()
-    .filter((value): value is UnreadableString => value instanceof UnreadableString);
+  const names = await boardFieldNames(boardId);
+  const texts = await splitJsonTexts(input, names, workspaceId, { any: true });
   const facts = await deriveFactsFor(
     'FormEntityValues',
     ['textValue'],
-    sealed.map(textValue => ({ textValue })),
-    { textValue: { textHash: derive.textHash, shortText: derive.shortText, token: derive.token } },
+    texts.map(textValue => ({ textValue })),
+    { textValue: { textHash: derive.textHash, shortList: derive.shortList, shortText: derive.shortText, token: derive.token } },
     workspaceId,
   );
-  const factsOf = new Map(sealed.map((value, i) => [value, facts[i]?.textValue]));
-  const short = (value: UnreadableString) => factsOf.get(value)?.shortText ?? factsOf.get(value)?.token ?? null;
-
   return Object.fromEntries(
-    Object.entries(record).flatMap(([name, value]) => {
-      if (value instanceof UnreadableString) {
-        const textHash = factsOf.get(value)?.textHash ?? null;
-        // A blank split is a field the string didn't hold.
-        return whole && !textHash ? [] : [[name, new SealedFormValue(value, textHash, short(value))]];
-      }
-      return [[name, Array.isArray(value) ? value.map(item => (item instanceof UnreadableString ? short(item) : item)) : value]];
+    names.flatMap((name, i) => {
+      const read = facts[i]?.textValue;
+      // No textHash: blank, so the object didn't hold the field.
+      return read?.textHash
+        ? [[name, new SealedFormValue(texts[i], read.textHash, read.shortList ?? read.shortText ?? read.token ?? null)]]
+        : [];
     }),
   );
 };
@@ -439,7 +414,7 @@ export const buildPartialCustomFieldWritePayload = async (
     }
 
     try {
-      const normalized = normalizeCustomFieldValue(field, rawValue instanceof SealedFormValue ? listed(rawValue.short) : rawValue);
+      const normalized = normalizeCustomFieldValue(field, rawValue instanceof SealedFormValue ? rawValue.short : rawValue);
       const fieldValue = {
         fieldName,
         fieldId: field.id,

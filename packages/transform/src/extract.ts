@@ -133,6 +133,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups, params: ExtractorParams
   shortText: g => extractShortText(g.raw),
   token: g => extractToken(g.raw),
   timestampMs: g => extractTimestampMs(g.raw),
+  shortList: g => extractShortList(g.raw),
   verifiedIdToken: (g, params) => (params.verifiedIdToken ? verifyIdToken(g.raw, params.verifiedIdToken) : null),
 };
 
@@ -646,6 +647,21 @@ const TOKEN = /^[^\s\p{Cc}]{1,2048}$/u;
 /** The value when it holds no space or line break (an id, a cursor, a URL); null otherwise. */
 export function extractToken(raw: string): string | null {
   return TOKEN.test(raw) ? raw : null;
+}
+
+const MAX_SHORT_LIST = 20;
+
+/** A multi-value field's JSON list of options; null unless every item is short or holds no space. */
+export function extractShortList(raw: string): string[] | null {
+  let list: unknown;
+  try {
+    list = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(list) || list.length > MAX_SHORT_LIST) return null;
+  const items = list.map(item => (typeof item === 'string' ? (extractShortText(item) ?? extractToken(item)) : null));
+  return items.every((item): item is string => item !== null) ? items : null;
 }
 
 /** The instant a date or date-time text names, in epoch milliseconds; null when it is not one. */

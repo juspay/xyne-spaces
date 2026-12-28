@@ -86,6 +86,7 @@ export const EXTRACTORS = [
   'shortText',
   'token',
   'timestampMs',
+  'shortList',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -321,6 +322,8 @@ export interface ExtractorOutput {
   token: string | null;
   /** A date or date-time, in any form `Date` parses (at most 64 characters), as epoch milliseconds: never its text. */
   timestampMs: number | null;
+  /** A JSON list of at most 20 options, each a `shortText` or a `token`; null for anything else. */
+  shortList: string[] | null;
 }
 
 /** fact `gmailMessage`: a Gmail message's shaped values (each null or left out when not shaped). */
@@ -562,6 +565,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   shortText: z.string().nullable().optional(),
   token: z.string().nullable().optional(),
   timestampMs: z.number().nullable().optional(),
+  shortList: z.array(z.string()).nullable().optional(),
   pageToken: z.string().nullable().optional(),
   gmailMessage: z
     .object({

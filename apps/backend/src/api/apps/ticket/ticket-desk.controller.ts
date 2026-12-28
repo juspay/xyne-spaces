@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { DeskType, EmailType, ExternalEntityType, MessageDirection, isDeskChannelType } from '@xyne/shared';
-import { api, emailTicketTitleTemplate, hasText, UnreadableString } from '@xyne/spec';
+import { api, emailTicketTitleTemplate, hasText } from '@xyne/spec';
 import { appPermission, botChannel } from '@/apps/access';
 import { applyAppDeskInboundAssignment } from '@/bypassAcl/appServices';
 import { repositories } from '@/database/repositories';
@@ -393,15 +393,11 @@ export const appDeskInbound = controller(
       const additionalFormFieldValidationErrors: FormFieldValidationError[] = [];
 
       const rawAdditionalFormFields = requestBody.additionalFormFields;
-      const receivedFieldNames =
-        rawAdditionalFormFields && !(rawAdditionalFormFields instanceof UnreadableString)
-          ? Object.keys(rawAdditionalFormFields)
-          : [];
       // The values as the board's form takes them; a sealed string that holds none of its fields is reported.
       const readFormFields = async (boardId: string) => {
         if (!rawAdditionalFormFields) return undefined;
         const fields = await readSealedFormFields(rawAdditionalFormFields, boardId, user!.workspaceId!);
-        if (rawAdditionalFormFields instanceof UnreadableString && Object.keys(fields).length === 0) {
+        if (Object.keys(fields).length === 0) {
           additionalFormFieldValidationErrors.push({
             error: 'additionalFormFields must be a JSON object holding fields of the board form',
             code: 'VALIDATION_ERROR',
@@ -420,7 +416,6 @@ export const appDeskInbound = controller(
         senderName: requestBody.senderName,
         senderEmail: requestBody.senderEmail,
         hasBody: hasText(requestBody.body),
-        receivedFieldNames,
         receivedKeys: Object.keys(requestBody),
         fileFields: uploaded ? { files: files.length, thumbnails: thumbnails.length } : undefined,
       });
@@ -695,7 +690,6 @@ export const appDeskInbound = controller(
               channelId,
               threadId: externalThreadId,
               ticketId: existingTicket.id,
-              receivedFieldNames,
             });
             additionalFormFieldValidationErrors.push({
               error: 'Ticket board is not configured for additional form fields',
@@ -713,7 +707,6 @@ export const appDeskInbound = controller(
               threadId: externalThreadId,
               ticketId: existingTicket.id,
               boardId: existingTicket.boardId,
-              receivedFieldNames,
               savedFieldNames: customFieldValues?.fieldValues.map(fv => fv.fieldName) ?? [],
               validationErrors: partialResult.validationErrors,
             });
@@ -727,7 +720,6 @@ export const appDeskInbound = controller(
             channelId,
             threadId: externalThreadId,
             conversationId: threadEmail.conversationId,
-            receivedFieldNames,
           });
         }
 
@@ -738,7 +730,6 @@ export const appDeskInbound = controller(
           ticketId: existingTicket?.id,
           xyneId: existingTicket?.xyneId,
           fileCount: uploadedFiles.length,
-          additionalFormFieldsCount: receivedFieldNames.length,
           savedFieldNames: customFieldValues?.fieldValues.map(fv => fv.fieldName) ?? [],
           validationErrors: additionalFormFieldValidationErrors,
         });
@@ -758,7 +749,6 @@ export const appDeskInbound = controller(
         logger.warn('[AppDeskInbound] returning 503: desk channel has no board configured', {
           channelId,
           threadId: externalThreadId,
-          receivedFieldNames,
         });
         throw new ContractError(503, { error: 'App desk board is not configured', code: 'MISCONFIGURED' });
       }
@@ -801,7 +791,6 @@ export const appDeskInbound = controller(
           channelId,
           threadId: externalThreadId,
           boardId: effectiveBoardId,
-          receivedFieldNames,
           savedFieldNames: customFieldValues?.fieldValues.map(fv => fv.fieldName) ?? [],
           validationErrors: partialResult.validationErrors,
         });
@@ -911,7 +900,6 @@ export const appDeskInbound = controller(
         emailId: initialEmail?.id,
         boardId: effectiveBoardId,
         fileCount: uploadedFiles.length,
-        additionalFormFieldsCount: receivedFieldNames.length,
         savedFieldNames: customFieldValues?.fieldValues.map(fv => fv.fieldName) ?? [],
         validationErrors: additionalFormFieldValidationErrors,
       });

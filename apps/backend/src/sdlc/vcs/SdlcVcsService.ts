@@ -208,7 +208,8 @@ export class SdlcVcsService implements SdlcVcs {
 
   async createCredential(actor: SdlcActor, input: CreateSdlcVcsCredentialInput): Promise<unknown> {
     await this.requireWorkspaceAdmin(actor);
-    const host = input.provider === 'GITHUB' ? SDLC_GITHUB_HOST : input.host;
+    // The contract requires a host for Bitbucket.
+    const host = input.provider === 'GITHUB' ? SDLC_GITHUB_HOST : input.host!;
     await this.requireTokenKind(input.provider, input.token, actor.workspaceId);
     let validation;
     try {

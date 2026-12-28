@@ -217,19 +217,19 @@ const sdlcBitbucketHostSchema = z
   .regex(/^[a-z0-9][a-z0-9.-]*[a-z0-9]$/, "Enter a host name such as bitbucket.example.com")
   .refine((host) => host !== SDLC_GITHUB_HOST, "Use the GitHub provider for github.com");
 
-export const createSdlcVcsCredentialSchema = z.discriminatedUnion("provider", [
-  z.object({
-    provider: z.literal("GITHUB"),
+// One object, not a union: a sealed field (token) inside a union isn't seen as sealed.
+export const createSdlcVcsCredentialSchema = z
+  .object({
+    provider: sdlcVcsProviderSchema,
     name: sdlcCredentialNameSchema,
+    // Bitbucket Server only; GitHub's host is fixed, whatever is sent here.
+    host: sdlcBitbucketHostSchema.optional().catch(undefined),
     token: unreadableString(),
-  }),
-  z.object({
-    provider: z.literal("BITBUCKET_SERVER"),
-    name: sdlcCredentialNameSchema,
-    host: sdlcBitbucketHostSchema,
-    token: unreadableString(),
-  }),
-]);
+  })
+  .refine((value) => value.provider !== "BITBUCKET_SERVER" || value.host !== undefined, {
+    message: "Enter a host name such as bitbucket.example.com (github.com uses the GitHub provider)",
+    path: ["host"],
+  });
 
 export const updateSdlcVcsCredentialSchema = z
   .object({

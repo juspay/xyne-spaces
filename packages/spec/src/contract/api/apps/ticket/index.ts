@@ -1,7 +1,7 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
 import { derive } from '../../../../core/extractors.js';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { unreadableJson, unreadableString } from '../../../../core/unreadable-string.js';
 import { TicketPriority, TicketStatusV2 } from '../../../enums.js';
 
 /**
@@ -126,9 +126,6 @@ const createEmailTicketBody = z.object({
   ticketType: z.string().trim().optional(),
 });
 
-const formFieldScalar = z.union([unreadableString(), z.number(), z.boolean(), z.null()]);
-const formFieldValue = z.union([formFieldScalar, z.array(formFieldScalar)]);
-
 /**
  * appDeskInbound's body, JSON or multipart (`files`; `thumbnails` are accepted and ignored).
  * `subject`, `body` and the form values are sealed: the handler decides on facts.
@@ -142,8 +139,8 @@ const appDeskInboundBody = z.object({
   body: unreadableString(z.string().trim()).optional(),
   senderName: z.string().trim().optional(),
   senderEmail: z.string().email('senderEmail must be a valid email when provided').trim().optional(),
-  // JSON (each value sealed) or, multipart, the whole object as one sealed JSON string.
-  additionalFormFields: z.union([unreadableString(), z.record(z.string(), formFieldValue)]).optional(),
+  // The whole object, sealed as one JSON string (JSON and multipart alike).
+  additionalFormFields: unreadableJson(z.record(z.string(), z.unknown())).optional(),
   timestamp: z.string().datetime({ offset: true, message: 'timestamp must be an ISO 8601 timestamp' }).optional(),
   assignedToEmail: z.string().email('Invalid email format').trim().optional(),
   assignedUserGroupAlias: z.string().trim().optional(),
@@ -347,6 +344,7 @@ export const ticket = route('/ticket', {
     sourceToDerived: {
       subject: { subjectPriority: derive.subjectPriority },
       body: { meetLinks: derive.meetLinks },
+      additionalFormFields: {},
     },
     response: z.object({
       ticketId: z.string().optional(),
