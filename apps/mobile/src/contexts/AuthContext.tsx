@@ -1116,6 +1116,8 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     if (!(await persistTokenCache(nextToken, generation, committedOperation, true))) {
       return false;
     }
+    // A reply to the last member's request can still have arrived after their sign-out.
+    syncResetWorkspaceSessionState();
     await persistUserCache(nextUser, generation, committedOperation);
     // The new session has registered no transit key yet, so its first setup must start from
     // neither a saved setup nor an earlier session's key pair (say, left by a sign-out the app
