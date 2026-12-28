@@ -61,11 +61,11 @@ export const adjacentTwinDraftId = (
 export const canEditTwinDraft = (view: TwinReplyDraftView): boolean =>
   view.action === 'reply' || view.action === 'react_and_reply';
 
-export const formatTwinIntentLabel = (view: TwinReplyDraftView): string => {
+export const formatTwinIntentLabel = (view: TwinReplyDraftView, destination?: string): string => {
   if (view.action === 'react') {
     return view.emoji ? `React ${view.emoji}` : 'Twin reaction';
   }
-  return formatTwinDestinationLabel(view);
+  return formatTwinDestinationLabel(view, { destination });
 };
 
 export const twinDraftBodyPreview = (view: TwinReplyDraftView): string => {

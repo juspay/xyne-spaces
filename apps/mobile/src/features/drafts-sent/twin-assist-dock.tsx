@@ -1,3 +1,4 @@
+import { useSelector } from '@xstate/react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -11,6 +12,7 @@ import { type ReactElement } from 'react';
 import { ActivityIndicator, Pressable, Text, View, type GestureResponderEvent } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
+import { stateMachineActor } from '@/src/machines/stateMachine';
 import { useBubbleAccent } from '@/src/theme/useBubbleAccent';
 import { cn } from '@/src/utils/cn';
 
@@ -22,7 +24,7 @@ import {
   twinDraftPagerLabel,
   twinDraftSendLabel,
 } from './twin-draft-assist';
-import type { TwinReplyDraftView } from './twin-draft-utils';
+import { twinDestinationName, type TwinReplyDraftView } from './twin-draft-utils';
 
 type TwinAssistDockProps = {
   view: TwinReplyDraftView;
@@ -62,6 +64,9 @@ export function TwinAssistDock({
   const foreground = useCSSVariable('--color-foreground') as string;
   const border = useCSSVariable('--color-border') as string;
   const { accentBg, accentFg } = useBubbleAccent();
+  const destination = useSelector(stateMachineActor, state =>
+    twinDestinationName(view, state.context),
+  );
   const pager = twinDraftPagerLabel(drafts, view.id);
   const previousId = adjacentTwinDraftId(drafts, view.id, -1);
   const nextId = adjacentTwinDraftId(drafts, view.id, 1);
@@ -115,7 +120,7 @@ export function TwinAssistDock({
           style={{ color: foreground }}
           numberOfLines={1}
         >
-          {formatTwinIntentLabel(view)}
+          {formatTwinIntentLabel(view, destination)}
         </Text>
         {pager ? (
           <View className='flex-row items-center'>
