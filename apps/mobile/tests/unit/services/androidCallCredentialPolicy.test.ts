@@ -87,7 +87,7 @@ describe('Android incoming-call credential handoff policy', () => {
   it('ends the native call instead of reporting it connected when joining fails', () => {
     assert.match(
       CALL_ACTIONS_SOURCE,
-      /if \(!credentials\) \{\s*failAcceptedCall\(payload\);\s*return;\s*\}\s*callKitService\.reportCallConnected/,
+      /if \(!credentials\) \{\s*await failAcceptedCall\(payload\);\s*return;\s*\}\s*callKitService\.reportCallConnected/,
       'a failed join must not be reported to CallKit as connected',
     );
     assert.match(
@@ -251,6 +251,66 @@ describe('Android incoming-call credential handoff policy', () => {
       CALL_ACTIONS_SOURCE,
       /await requestJoinCredentials\(payload\.callId, expectedGeneration\);[\s\S]*if \(expectedGeneration !== callSessionGeneration\) return;[\s\S]*callKitService\.reportCallConnected/,
       'a late join response must not reconnect or navigate an old account session',
+    );
+  });
+  it('hands a failed or hung-up answer back to the lock screen', () => {
+    assert.match(
+      CALL_ACTIONS_SOURCE,
+      /async function failAcceptedCall[\s\S]*?if \(await returnToLockScreenAfterAnswer\(\)\) return;\s*Alert\.alert/,
+      'a failed answer from the lock screen must return to it, and not leave a popup there',
+    );
+    const hungUpExits = CALL_ACTIONS_SOURCE.match(
+      /if \(answerWasHungUp\(payload\.callId\)\) \{\s*void returnToLockScreenAfterAnswer\(\);\s*return;\s*\}/g,
+    );
+    assert.equal(hungUpExits?.length, 2, 'both hung-up exits must return to the lock screen');
+  });
+
+  it('does not ring for a device whose user has signed out', () => {
+    assert.match(
+      SOURCE,
+      /fun hasSignedInUser\(context: Context\): Boolean \{[\s\S]*?prefs\.contains\(CIPHERTEXT_KEY\)/,
+      'the native signed-in check must look at presence only, never decrypt',
+    );
+    assert.match(
+      SOURCE,
+      /if \(!AuthContextStore\.hasSignedInUser\(this\)\) \{[\s\S]*?return\s*\}[\s\S]*?IncomingCallNotificationHelper\.createNotificationChannel/,
+      'the native call push must stop before ringing when nobody is signed in',
+    );
+    assert.match(
+      CALL_SETUP_SOURCE,
+      /if \(isStoredAuthTokenSignedOut\(\)\) \{[\s\S]*?return;\s*\}[\s\S]*?callKitService\.displayIncomingCall\(payload\)/,
+      'the JS call push must not show an incoming call after sign-out',
+    );
+  });
+  it('reports Ringing / On another call with the protected stored auth', () => {
+    const report = SOURCE.match(/private fun reportRingStatus[\s\S]*?\n  \}\n/)?.[0] ?? '';
+    assert.match(
+      report,
+      /AuthContextStore\.read\(appContext\)/,
+      'ring status must read the protected store',
+    );
+    assert.doesNotMatch(
+      report,
+      /getString\("auth_token"/,
+      'the plaintext key is removed after the upgrade, so reading it reports nothing',
+    );
+  });
+  it('signs native call requests in with the workspace cookie, not a Bearer alone', () => {
+    // User routes read the session only from xyne_ws_<workspaceId>_token; a Bearer gets a 401.
+    const helper = SOURCE.match(/fun sessionHeaders[\s\S]*?\n  \}\n/)?.[0] ?? '';
+    assert.match(helper, /"xyne_ws_" \+ workspaceId \+ "_token="/);
+    assert.match(helper, /"x-workspace-id" to workspaceId/);
+    for (const name of ['private fun reportRingStatus', 'private suspend fun declineCall']) {
+      const body = SOURCE.slice(SOURCE.indexOf(name), SOURCE.indexOf(name) + 1800);
+      assert.match(body, /AuthContextStore\.sessionHeaders\(authToken\)/, name);
+    }
+  });
+  it('fails the build unless both call launch guard hooks are installed', () => {
+    assert.match(SOURCE, /if \(!isGuarded\(ON_CREATE\)\) \{\n\s*throw new Error/);
+    assert.match(SOURCE, /if \(!isGuarded\(ON_NEW_INTENT\)\) \{\n\s*throw new Error/);
+    assert.doesNotMatch(
+      SOURCE,
+      /contents\.includes\('CallLaunchGuard\.sanitize\(this, intent\)'\)/,
     );
   });
 });

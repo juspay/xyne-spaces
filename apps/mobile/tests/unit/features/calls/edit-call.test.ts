@@ -4,7 +4,7 @@ import { CallRingNotification } from '@xyne/shared';
 
 import { editPrefill } from '@/src/features/calls/model/edit-call';
 import { presetRecurrence } from '@/src/features/calls/model/recurrence';
-import { editRequest, type ScheduleForm } from '@/src/features/calls/model/schedule';
+import { editProblem, editRequest, type ScheduleForm } from '@/src/features/calls/model/schedule';
 
 // Built when a test runs, not when the file loads: other test files in this
 // process set its time zone, and a date must be read in the zone it was made in.
@@ -108,5 +108,20 @@ describe('editRequest', () => {
     });
     assert.equal(one.kind, 'call');
     assert.equal('recurrenceRule' in one.request, false);
+  });
+  it('never saves a series edit with no repeat to just this call', () => {
+    const seriesTarget = { externalId: 'ext-1', seriesId: 's1', applyToSeries: true };
+    // "Does not repeat" with the whole series chosen: say so, instead of changing one call.
+    assert.equal(
+      editProblem(form({ repeat: null }), seriesTarget),
+      'Choose how the series repeats, or apply this to only this call',
+    );
+    assert.throws(() => editRequest(form({ repeat: null }), 'Asia/Kolkata', seriesTarget));
+    // Just this call, or a call with no series: nothing to stop.
+    assert.equal(
+      editProblem(form({ repeat: null }), { ...seriesTarget, applyToSeries: false }),
+      null,
+    );
+    assert.equal(editProblem(form({ repeat: null }), { ...seriesTarget, seriesId: null }), null);
   });
 });

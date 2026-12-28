@@ -53,6 +53,7 @@ import {
   isStoredAuthTokenSignedOut,
   markStoredAuthTokenSignedOut,
   persistAuthToken,
+  setRefreshedTokenHandoff,
 } from '../services/authToken';
 import { useSessionTokenKeepAlive } from '../hooks/useSessionTokenKeepAlive';
 import { mmkvStorageAdapter } from '../services/mmkvStorageAdapter';
@@ -70,6 +71,8 @@ import {
 } from '../hooks/useMtlsAttachmentFile';
 import { stopProxyAndClearAuth } from '../hooks/useMtlsProxy';
 import { clearMediaPreviewCache } from '../features/chat/v2/media/mediaPreviewCache';
+import { clearRecordingMediaCache } from '../services/recordingMediaCache';
+import { clearTranscriptCache } from '../components/chat/call-transcript-card/utils';
 import { clearStartupMetricsQueue } from '../services/metrics/metricsQueue';
 import { queryClient } from '../services/queryClient';
 import { clearPersistentDownloads } from '../modules/downloads/NativeAttachmentDownload';
@@ -94,6 +97,7 @@ import {
   waitForAuthSessionOperations,
 } from '../services/authSessionLifecycle';
 import { clearNotificationSessionArtifacts } from '../notifications/sessionCleanup';
+import { endCallAndRecordingOnSignOut } from '../services/Call/endCallAndRecordingOnSignOut';
 import { unregisterDeviceWithBackend } from '../notifications/backend/deviceRegistry';
 import { ShareTargetNative } from '../features/share-target/nativeShareTarget';
 
@@ -125,6 +129,71 @@ async function clearPendingShareArtifacts(): Promise<void> {
     }
   }
 }
+
+function clearNativeAuthHandoff(generation: number, operation: number): Promise<void> {
+  return enqueueAuthNativeMutation(
+    generation,
+    async (): Promise<void> => {
+      await NativeModules['AuthContextModule']?.clearAuthContext?.();
+    },
+    () => isAuthSessionCurrent(generation) && isAuthOperationCurrent(operation),
+  );
+}
+
+/**
+ * Hands the token to the native background readers (the Android call-push service and its
+ * Decline action), which get it only through their platform-protected handoff. A missing
+ * native module (for example, Expo Go) is a safe degradation for notification actions. A
+ * native storage failure is fail-closed: clear any previous handoff and throw, so the caller
+ * does not accept a session whose background credential is ambiguous.
+ */
+async function writeNativeAuthHandoff(
+  authToken: string,
+  generation: number,
+  operation: number,
+): Promise<void> {
+  try {
+    if (!(await supportsProtectedNativeAuthContext())) {
+      // An older native binary may expose AuthContextModule but still
+      // write plaintext. Clear it and wait for a rebuilt binary rather
+      // than sending a new token through the old API.
+      await clearNativeAuthHandoff(generation, operation);
+      return;
+    }
+    await enqueueAuthNativeMutation(
+      generation,
+      async (): Promise<void> => {
+        await NativeModules['AuthContextModule']?.setAuthContext?.(authToken, API_BASE_URL);
+      },
+      () => isAuthSessionCurrent(generation) && isAuthOperationCurrent(operation),
+    );
+  } catch (error) {
+    try {
+      await clearNativeAuthHandoff(generation, operation);
+    } catch (clearError) {
+      logger.error(Event.LOTUS_AUTH_CHECK, {
+        stage: 'native_background_auth_handoff_clear_failed',
+        error: clearError,
+      });
+    }
+    logger.warn(Event.LOTUS_AUTH_CHECK, {
+      stage: 'native_background_auth_handoff_failed',
+      error,
+    });
+    throw error;
+  } finally {
+    // Remove the legacy iOS App Group value after the protected handoff
+    // attempt. The extension no longer reads this key.
+    mmkvStorageAdapter.clearGlobalAuthToken();
+  }
+}
+
+// A renewed token (refresh, cookie) reaches the native readers too: without it they keep
+// the sign-in token, which the server stops accepting after 15 minutes. Best effort here:
+// the handoff is already cleared on failure, and the app's own session carries on.
+setRefreshedTokenHandoff((token, generation, operation) =>
+  writeNativeAuthHandoff(token, generation, operation).catch(() => undefined),
+);
 
 function supportsProtectedNativeAuthContext(): Promise<boolean> {
   if (nativeAuthContextCapability) return nativeAuthContextCapability;
@@ -385,14 +454,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
   const [isLoading, setIsLoading] = useState(!cachedAuthSnapshot.hasSession);
   const initialAuthGeneration = useRef(getAuthSessionGeneration()).current;
 
-  const clearNativeAuthContext = (generation: number, operation: number): Promise<void> =>
-    enqueueAuthNativeMutation(
-      generation,
-      async (): Promise<void> => {
-        await NativeModules['AuthContextModule']?.clearAuthContext?.();
-      },
-      () => isAuthSessionCurrent(generation) && isAuthOperationCurrent(operation),
-    );
+  const clearNativeAuthContext = clearNativeAuthHandoff;
 
   const clearStoredAuth = async ({
     dropUserDatabases = false,
@@ -412,6 +474,12 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
 
     const stages = await runBestEffortCleanup(
       [
+        {
+          // First, while the session can still reach the room: leave the call and stop the
+          // recording, so neither keeps the microphone on under the account signing out.
+          stage: 'end_call_and_recording',
+          run: endCallAndRecordingOnSignOut,
+        },
         {
           stage: 'mark_protected_auth_token_signed_out',
           run: markStoredAuthTokenSignedOut,
@@ -474,10 +542,12 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
               clearMtlsAttachmentCache(),
               clearMtlsEmojiCache(),
               clearMediaPreviewCache(),
+              clearRecordingMediaCache(),
               ...(Platform.OS === 'android' ? [clearPersistentDownloads()] : []),
             ]);
             clearStartupMetricsQueue();
             clearDismissedTwinDrafts();
+            clearTranscriptCache();
           },
         },
         {
@@ -605,47 +675,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     }
     return persistAuthToken(authToken, generation, operation, {
       allowSignedOutRecovery,
-      onPersisted: async () => {
-        // Native background readers receive the token only through their
-        // platform-protected handoff. A missing native module (for example,
-        // Expo Go) is a safe degradation for notification actions. A native
-        // storage failure is fail-closed: clear any previous handoff and do
-        // not accept a session whose background credential is ambiguous.
-        try {
-          if (!(await supportsProtectedNativeAuthContext())) {
-            // An older native binary may expose AuthContextModule but still
-            // write plaintext. Clear it and wait for a rebuilt binary rather
-            // than sending a new token through the old API.
-            await clearNativeAuthContext(generation, operation);
-            return;
-          }
-          await enqueueAuthNativeMutation(
-            generation,
-            async (): Promise<void> => {
-              await NativeModules['AuthContextModule']?.setAuthContext?.(authToken, API_BASE_URL);
-            },
-            () => isAuthSessionCurrent(generation) && isAuthOperationCurrent(operation),
-          );
-        } catch (error) {
-          try {
-            await clearNativeAuthContext(generation, operation);
-          } catch (clearError) {
-            logger.error(Event.LOTUS_AUTH_CHECK, {
-              stage: 'native_background_auth_handoff_clear_failed',
-              error: clearError,
-            });
-          }
-          logger.warn(Event.LOTUS_AUTH_CHECK, {
-            stage: 'native_background_auth_handoff_failed',
-            error,
-          });
-          throw error;
-        } finally {
-          // Remove the legacy iOS App Group value after the protected handoff
-          // attempt. The extension no longer reads this key.
-          mmkvStorageAdapter.clearGlobalAuthToken();
-        }
-      },
+      onPersisted: () => writeNativeAuthHandoff(authToken, generation, operation),
     });
   };
 
@@ -938,6 +968,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     clearCustomEmojiCache(userId);
     queryClient.removeQueries({ queryKey: customEmojisQueryKey });
     queryClient.clear();
+    clearTranscriptCache();
   };
 
   const latestTokenRef = useRef(token);

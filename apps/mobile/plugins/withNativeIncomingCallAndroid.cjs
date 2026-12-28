@@ -1526,6 +1526,45 @@ internal object AuthContextStore {
       context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
     ) { "Unable to clear auth context" }
   }
+
+  /**
+   * Whether someone is signed in on this device: signing in stores the token here and
+   * signing out clears it. Only presence is checked, so a Keystore that cannot decrypt
+   * right now never silences a real call.
+   */
+  @Synchronized
+  fun hasSignedInUser(context: Context): Boolean {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return prefs.contains(CIPHERTEXT_KEY) || !prefs.getString(LEGACY_TOKEN_KEY, null).isNullOrBlank()
+  }
+
+  private val WORKSPACE_ID = Regex("^[A-Za-z0-9_-]{1,128}$")
+
+  /**
+   * Headers that sign a native request in as the stored session. The API's user routes read
+   * the session only from the workspace cookie (xyne_ws_<workspaceId>_token, the workspace
+   * named by x-workspace-id) and never from Authorization, so a Bearer alone gets a 401.
+   * The workspace is the token's own workspaceId claim; the server still verifies the token.
+   */
+  fun sessionHeaders(token: String): Map<String, String> {
+    val workspaceId = try {
+      val payload = token.split(".").getOrNull(1).orEmpty()
+      val json = String(
+        Base64.decode(payload, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP),
+        Charsets.UTF_8
+      )
+      org.json.JSONObject(json).optString("workspaceId", "")
+    } catch (e: Exception) {
+      ""
+    }
+    if (!WORKSPACE_ID.matches(workspaceId)) {
+      return mapOf("Authorization" to "Bearer " + token)
+    }
+    return mapOf(
+      "Cookie" to "xyne_ws_" + workspaceId + "_token=" + token + "; xyne_last_workspace=" + workspaceId,
+      "x-workspace-id" to workspaceId
+    )
+  }
 }
 
 class AuthContextModule(reactContext: ReactApplicationContext) :
@@ -2102,10 +2141,7 @@ class IncomingCallNotificationReceiver : BroadcastReceiver() {
     val response = client.makeMtlsRequest(
       urlString = "$apiBaseUrl/calls/$callId/decline",
       method = "POST",
-      headers = mapOf(
-        "Authorization" to "Bearer $authToken",
-        "Content-Type" to "application/json"
-      ),
+      headers = AuthContextStore.sessionHeaders(authToken) + ("Content-Type" to "application/json"),
       body = "{}"
     )
     if (response.statusCode in 200..299) {
@@ -2249,6 +2285,13 @@ class LotusIncomingCallMessagingService : FirebaseMessagingService() {
     val pushAgeMs = if (sentTime > 0L) System.currentTimeMillis() - sentTime else -1L
     if (pushAgeMs > IncomingCallActivity.STALE_CALL_PUSH_THRESHOLD_MS) {
       Log.w(TAG, "Stale INCOMING_CALL (age=" + pushAgeMs + "ms) — not ringing")
+      return
+    }
+
+    // Signed out, but the server still has this device (the sign-out never reached it,
+    // say offline): the call is for an account that has left, so don't ring or show it.
+    if (!AuthContextStore.hasSignedInUser(this)) {
+      Log.w(TAG, "INCOMING_CALL while signed out — not ringing")
       return
     }
 
@@ -2485,22 +2528,24 @@ class LotusIncomingCallMessagingService : FirebaseMessagingService() {
    * already showing by the time this runs. Signed out (no stored auth) → skipped.
    */
   private fun reportRingStatus(callId: String) {
-    // Same stored auth the Decline action uses (written by AuthContextModule on sign-in).
-    val authPrefs = getSharedPreferences("XyneAuthContext", Context.MODE_PRIVATE)
-    val authToken = authPrefs.getString("auth_token", null)
-    val apiBaseUrl = authPrefs.getString("api_base_url", null)
-    if (authToken.isNullOrBlank() || apiBaseUrl.isNullOrBlank()) return
     val ringStatus = if (isOnAnotherCall()) "BUSY" else "RINGING"
     val appContext = applicationContext
     Thread {
       try {
+        // Same stored auth the Decline action uses (written by AuthContextModule on sign-in),
+        // read through the store: the plaintext key it once used is removed after the upgrade.
+        // Read here, so opening the Keystore never holds up the FCM thread.
+        val authContext = AuthContextStore.read(appContext)
+        val authToken = authContext?.token
+        val apiBaseUrl = authContext?.apiBaseUrl
+        if (authToken.isNullOrBlank() || apiBaseUrl.isNullOrBlank()) {
+          Log.d(TAG, "Ring status not reported: no stored auth")
+          return@Thread
+        }
         val response = MtlsNetworkClient(appContext).makeMtlsRequest(
           urlString = "$apiBaseUrl/calls/$callId/ring-status",
           method = "POST",
-          headers = mapOf(
-            "Authorization" to "Bearer " + authToken,
-            "Content-Type" to "application/json"
-          ),
+          headers = AuthContextStore.sessionHeaders(authToken) + ("Content-Type" to "application/json"),
           body = JSONObject().put("ringStatus", ringStatus).toString()
         )
         Log.d(TAG, "Ring status " + ringStatus + " reported: " + response.statusCode)
@@ -3494,25 +3539,38 @@ function withNativeIncomingCallAndroid(config) {
           );
         }
 
-        // Security (bug bounty #44): drop forged call extras before anything reads them.
-        if (!/override fun onCreate\(savedInstanceState: Bundle\?\) \{\n\s*CallLaunchGuard\.sanitize\(this, intent\)/.test(contents)) {
+        // Security (bug bounty #44): drop forged call extras before anything reads them, both
+        // when the activity starts and when an intent reaches it while it is already open.
+        // Read the whole method body: other plugins (splash screen, integrity) add lines at the
+        // top of onCreate too, so the guard need not be its first line.
+        const methodBody = (header) => {
+          const start = contents.indexOf(header);
+          if (start < 0) return '';
+          const end = contents.indexOf('\n  }\n', start);
+          return contents.slice(start, end < 0 ? undefined : end);
+        };
+        const ON_CREATE = 'override fun onCreate(savedInstanceState: Bundle?) {';
+        const ON_NEW_INTENT = 'override fun onNewIntent(intent: android.content.Intent) {';
+        const SANITIZE = 'CallLaunchGuard.sanitize(this, intent)';
+        const isGuarded = (header) => methodBody(header).includes(SANITIZE);
+        if (!isGuarded(ON_CREATE)) {
           contents = contents.replace(
             /(override fun onCreate\(savedInstanceState: Bundle\?\) \{\n)/,
             `$1    CallLaunchGuard.sanitize(this, intent)\n`,
           );
         }
-        if (
-          !/override fun onNewIntent\(intent: android\.content\.Intent\) \{\n\s*super\.onNewIntent\(intent\)\n\s*CallLaunchGuard\.sanitize\(this, intent\)/.test(
-            contents,
-          )
-        ) {
+        if (!isGuarded(ON_NEW_INTENT)) {
           contents = contents.replace(
             /(override fun onNewIntent\(intent: android\.content\.Intent\) \{\n\s*super\.onNewIntent\(intent\)\n)/,
             `$1    CallLaunchGuard.sanitize(this, intent)\n`,
           );
         }
-        if (!contents.includes('CallLaunchGuard.sanitize(this, intent)')) {
-          throw new Error(`[${PLUGIN_NAME}] Could not install CallLaunchGuard in MainActivity`);
+        // Each hook on its own: one in place says nothing about the other.
+        if (!isGuarded(ON_CREATE)) {
+          throw new Error(`[${PLUGIN_NAME}] Could not install CallLaunchGuard in MainActivity.onCreate`);
+        }
+        if (!isGuarded(ON_NEW_INTENT)) {
+          throw new Error(`[${PLUGIN_NAME}] Could not install CallLaunchGuard in MainActivity.onNewIntent`);
         }
 
         fs.writeFileSync(mainActivityPath, contents);

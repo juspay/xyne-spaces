@@ -26,6 +26,10 @@ class RecordingWidgetModule: RCTEventEmitter {
   private static let externalIdKey = "recording_external_id"
   private static let hasErrorKey = "recording_has_error"
   private static let stopEventName = "RECORDING_WIDGET_STOP"
+  /// Written by StopRecordingIntent just before it posts the Darwin notification.
+  private static let stopRequestedAtKey = "recording_stop_requested_at_ms"
+  /// How old a stop request may be: the intent posts right after writing it.
+  private static let stopRequestMaxAgeMs: Double = 10_000
 
   private var appGroup: String? {
     Bundle.main.object(forInfoDictionaryKey: "AppGroupIdentifier") as? String
@@ -44,6 +48,7 @@ class RecordingWidgetModule: RCTEventEmitter {
       { _, observerPtr, _, _, _ in
         guard let observerPtr else { return }
         let module = Unmanaged<RecordingWidgetModule>.fromOpaque(observerPtr).takeUnretainedValue()
+        guard module.takeStopRequest() else { return }
         module.sendEvent(withName: RecordingWidgetModule.stopEventName, body: nil)
       },
       requestStopNotificationName as CFString,
@@ -62,6 +67,19 @@ class RecordingWidgetModule: RCTEventEmitter {
   }
 
   override static func requiresMainQueueSetup() -> Bool { false }
+
+  /// Any app on the phone can post a Darwin notification under our name; only our own
+  /// StopRecordingIntent can write the App Group. Act on the notification only with a fresh
+  /// request from there, and use it up so the same one never stops a second recording.
+  fileprivate func takeStopRequest() -> Bool {
+    guard let appGroup, let defaults = UserDefaults(suiteName: appGroup) else { return false }
+    guard let requestedAt = defaults.object(forKey: Self.stopRequestedAtKey) as? Double else {
+      return false
+    }
+    defaults.removeObject(forKey: Self.stopRequestedAtKey)
+    let ageMs = Date().timeIntervalSince1970 * 1000 - requestedAt
+    return ageMs >= -1_000 && ageMs <= Self.stopRequestMaxAgeMs
+  }
 
   override func supportedEvents() -> [String]! {
     [Self.stopEventName]

@@ -24,16 +24,15 @@ import {
   createRoomEncryptionOptions,
 } from '../utils/callEncryption';
 import {
-  parseAIDataMessage,
   decodeDataPayload,
   AI_DATA_TOPIC,
   AI_MESSAGE_TYPES,
   type AIInviteUser,
-  type AIEvent,
 } from '@xyne/shared';
 import { callService } from '../services/Call/callService';
 import { callRuntimeNativeService } from '../services/CallRuntimeNativeService';
 import { logCallAction } from '../services/Call/callActionLog';
+import { aiControlEventFromData } from './aiControlMessages';
 import { CallType } from '@xyne/shared';
 // import { playAudio, AUDIO_PATHS } from '../utils/audioPlayer'; // Sounds handled natively by CallKeep
 import { Alert } from 'react-native';
@@ -164,6 +163,11 @@ export interface RoomContext {
     dismissed: boolean;
   };
   pushToTalkState: 'idle' | 'active';
+  /**
+   * End was pressed while the new call was still being created. The server has not
+   * said which call it is yet, so the join is dropped as soon as it does.
+   */
+  cancelRequested: boolean;
 }
 
 // Events for Room operations
@@ -286,6 +290,11 @@ export type RoomMachineEvent =
       initiatedBy: 'user' | 'callkit' | 'error';
     }
   | { type: 'NATIVE_DISCONNECTED' };
+
+/** How long joining may wait on the microphone prompt before the engine starts connecting. */
+const NATIVE_PERMISSION_WAIT_MS = 60_000;
+/** How long the engine may take to connect once it has started. */
+const NATIVE_CONNECT_TIMEOUT_MS = 15_000;
 
 export const roomMachine = setup({
   types: {
@@ -575,92 +584,8 @@ export const roomMachine = setup({
             const data = decodeDataPayload(payload);
             if (!data) return;
 
-            // Handle message types not covered by the shared parser directly
-            switch (data.type) {
-              // Control transfer: current controller approved a request — update controller for all
-              case 'ai_control_transfer':
-                if (data.new_controller_id) {
-                  sendBack({
-                    type: 'AI_CONTROLLER_CHANGED',
-                    controller: data.new_controller_id,
-                    controllerName: data.new_controller_name ?? null,
-                  } as const);
-                }
-                return;
-
-              // Denial broadcast: requester's pending state should be cleared for all
-              case 'ai_control_request_denied':
-                sendBack({ type: 'AI_CONTROL_REQUEST_DENIED' } as const);
-                return;
-
-              // Voice toggle from another participant: sync AI enabled state + controller
-              case 'ai_voice_toggle':
-                if (data.enabled && data.participantId) {
-                  sendBack({
-                    type: 'AI_CONTROLLER_CHANGED',
-                    controller: data.participantId,
-                    controllerName: data.participantName ?? null,
-                  } as const);
-                } else if (!data.enabled) {
-                  sendBack({
-                    type: 'AI_CONTROLLER_CHANGED',
-                    controller: null,
-                    controllerName: null,
-                  } as const);
-                }
-                return;
-            }
-
-            // Parse into AI event using shared parser for remaining types
-            const event: AIEvent | null = parseAIDataMessage(data);
-            if (!event) return;
-
-            // Handle different AI event types
-            switch (event.type) {
-              case 'AI_INVITE':
-                // Only process on 'ai-actions' topic
-                if (_topic === AI_DATA_TOPIC && event.type === 'AI_INVITE') {
-                  sendBack({
-                    type: 'AI_INVITE_ACTION',
-                    users: event.users,
-                    suggestedMessage: event.suggestedMessage,
-                  } as const);
-                }
-                break;
-
-              case 'AI_CREATE_TICKET':
-                // Only process on 'ai-actions' topic
-                if (_topic === AI_DATA_TOPIC && event.type === 'AI_CREATE_TICKET') {
-                  sendBack({
-                    type: 'AI_CREATE_TICKET_ACTION',
-                    title: event.title,
-                    description: event.description,
-                    ...(event.assignedToName && { assignedToName: event.assignedToName }),
-                    ...(event.boardId && { boardId: event.boardId }),
-                  } as const);
-                }
-                break;
-
-              case 'AI_CONTROLLER_CHANGED':
-                if (event.type === 'AI_CONTROLLER_CHANGED') {
-                  sendBack({
-                    type: 'AI_CONTROLLER_CHANGED',
-                    controller: event.controller,
-                    controllerName: event.controllerName,
-                  } as const);
-                }
-                break;
-
-              case 'AI_CONTROL_REQUEST':
-                if (event.type === 'AI_CONTROL_REQUEST') {
-                  sendBack({
-                    type: 'AI_CONTROL_REQUEST',
-                    requesterId: event.requesterId,
-                    requesterName: event.requesterName,
-                  } as const);
-                }
-                break;
-            }
+            const event = aiControlEventFromData(data, _participant, _topic);
+            if (event) sendBack(event);
           },
         );
 
@@ -716,7 +641,9 @@ export const roomMachine = setup({
     connectToRoom: fromPromise(
       async ({
         input,
+        signal,
       }: {
+        signal: AbortSignal;
         input: {
           room: Room;
           token: string;
@@ -782,39 +709,54 @@ export const roomMachine = setup({
           // Wait for native connection state to become 'connected'
           return new Promise<void>((resolve, reject) => {
             let hasStartedConnecting = false;
-
-            const timeout = setTimeout(() => {
+            let unsubscribe = (): void => {};
+            let unsubError = (): void => {};
+            // Every way out removes both listeners and the timer.
+            const settle = (): void => {
+              clearTimeout(timeout);
               unsubscribe();
-              reject(new Error('Native LiveKit connection timed out'));
-            }, 15000); // 15 second timeout (reduced from 30s for better UX)
+              unsubError();
+              signal.removeEventListener('abort', settle);
+            };
 
-            const unsubscribe = reactNativeBridge.on('LIVEKIT_CONNECTION_STATE', message => {
+            // The 15 s budget is for connecting, so it starts when the engine does: before
+            // that it may be waiting on the microphone prompt, which gets a minute.
+            const timedOut = (): void => {
+              settle();
+              reject(new Error('Native LiveKit connection timed out'));
+            };
+            let timeout = setTimeout(timedOut, NATIVE_PERMISSION_WAIT_MS);
+
+            // The machine left `connecting` (End was pressed): nobody is waiting any more.
+            signal.addEventListener('abort', settle);
+
+            unsubscribe = reactNativeBridge.on('LIVEKIT_CONNECTION_STATE', message => {
               const payload = message.payload as BridgeConnectionStatePayload | undefined;
               const state = payload?.state;
               // eslint-disable-next-line no-console
               console.log('[LiveKit Native] Connection state changed:', state);
 
               if (state === 'connecting' || state === 'reconnecting') {
+                if (!hasStartedConnecting) {
+                  clearTimeout(timeout);
+                  timeout = setTimeout(timedOut, NATIVE_CONNECT_TIMEOUT_MS);
+                }
                 hasStartedConnecting = true;
               } else if (state === 'connected') {
-                clearTimeout(timeout);
-                unsubscribe();
+                settle();
                 resolve();
               } else if (state === 'disconnected' && hasStartedConnecting) {
                 // Only reject on disconnected if we had started connecting
                 // (ignore initial disconnected state before connection attempt)
-                clearTimeout(timeout);
-                unsubscribe();
+                settle();
                 reject(new Error('Native LiveKit connection failed'));
               }
             });
 
             // Also listen for errors
-            const unsubError = reactNativeBridge.on('LIVEKIT_ERROR', message => {
+            unsubError = reactNativeBridge.on('LIVEKIT_ERROR', message => {
               const payload = message.payload as BridgeErrorPayload | undefined;
-              clearTimeout(timeout);
-              unsubscribe();
-              unsubError();
+              settle();
               reject(new Error(payload?.error ?? 'Native LiveKit error'));
             });
           });
@@ -1020,80 +962,8 @@ export const roomMachine = setup({
         const data = decodeDataPayload(payload);
         if (!data) return;
 
-        switch (data.type) {
-          case 'ai_control_transfer':
-            if (data.new_controller_id) {
-              sendBack({
-                type: 'AI_CONTROLLER_CHANGED',
-                controller: data.new_controller_id,
-                controllerName: data.new_controller_name ?? null,
-              } as const);
-            }
-            return;
-
-          case 'ai_control_request_denied':
-            sendBack({ type: 'AI_CONTROL_REQUEST_DENIED' } as const);
-            return;
-
-          case 'ai_voice_toggle':
-            if (data.enabled && data.participantId) {
-              sendBack({
-                type: 'AI_CONTROLLER_CHANGED',
-                controller: data.participantId,
-                controllerName: data.participantName ?? null,
-              } as const);
-            } else if (!data.enabled) {
-              sendBack({
-                type: 'AI_CONTROLLER_CHANGED',
-                controller: null,
-                controllerName: null,
-              } as const);
-            }
-            return;
-        }
-
-        const event: AIEvent | null = parseAIDataMessage(data);
-        if (!event) return;
-
-        switch (event.type) {
-          case 'AI_INVITE':
-            if (_topic === AI_DATA_TOPIC) {
-              sendBack({
-                type: 'AI_INVITE_ACTION',
-                users: event.users,
-                suggestedMessage: event.suggestedMessage,
-              } as const);
-            }
-            break;
-
-          case 'AI_CREATE_TICKET':
-            if (_topic === AI_DATA_TOPIC) {
-              sendBack({
-                type: 'AI_CREATE_TICKET_ACTION',
-                title: event.title,
-                description: event.description,
-                ...(event.assignedToName && { assignedToName: event.assignedToName }),
-                ...(event.boardId && { boardId: event.boardId }),
-              } as const);
-            }
-            break;
-
-          case 'AI_CONTROLLER_CHANGED':
-            sendBack({
-              type: 'AI_CONTROLLER_CHANGED',
-              controller: event.controller,
-              controllerName: event.controllerName,
-            } as const);
-            break;
-
-          case 'AI_CONTROL_REQUEST':
-            sendBack({
-              type: 'AI_CONTROL_REQUEST',
-              requesterId: event.requesterId,
-              requesterName: event.requesterName,
-            } as const);
-            break;
-        }
+        const event = aiControlEventFromData(data, _participant, _topic);
+        if (event) sendBack(event);
       };
 
       room.on(LiveKitRoomEvent.DataReceived, handleDataReceived);
@@ -1213,12 +1083,8 @@ export const roomMachine = setup({
     storeConnectionParams: assign({
       token: ({ event }) => (event.type === 'CONNECT' ? event.token : null),
       serverUrl: ({ event }) => (event.type === 'CONNECT' ? event.serverUrl : null),
-      encryption: ({ event, context }) =>
-        event.type === 'CONNECT'
-          ? event.encryption === undefined
-            ? context.encryption
-            : event.encryption
-          : null,
+      // Never the previous call's key: a connection without its own key has none.
+      encryption: ({ event }) => (event.type === 'CONNECT' ? (event.encryption ?? null) : null),
       callType: ({ event }) => (event.type === 'CONNECT' ? event.callType : CallType.VIDEO),
       initialMicrophoneEnabled: () => true,
       initialCameraEnabled: ({ event }) =>
@@ -1238,6 +1104,8 @@ export const roomMachine = setup({
       room: () => null,
       token: () => null,
       serverUrl: () => null,
+      // The call's media key: nothing may read it once the call is over.
+      encryption: () => null,
       initialMicrophoneEnabled: () => true,
       initialCameraEnabled: () => false,
       participants: () => [],
@@ -1269,6 +1137,7 @@ export const roomMachine = setup({
       ticketAssignedToName: () => null,
       ticketBoardId: () => null,
       permissionError: () => ({ type: null as PermissionErrorType, dismissed: false }),
+      cancelRequested: () => false,
     }),
 
     enableLocalTracks: ({ context }) => {
@@ -1346,6 +1215,7 @@ export const roomMachine = setup({
       dismissed: false,
     },
     pushToTalkState: 'idle',
+    cancelRequested: false,
   },
   id: 'roomMachine',
   on: {
@@ -1492,6 +1362,11 @@ export const roomMachine = setup({
         },
       ],
       on: {
+        // End before the server has created the call: remember it, and leave the moment
+        // the call comes back instead of joining it.
+        DISCONNECT: {
+          actions: assign({ cancelRequested: () => true }),
+        },
         // Handle early disconnects from native during API call phase
         NATIVE_DISCONNECTED: {
           target: 'failed',
@@ -1522,33 +1397,43 @@ export const roomMachine = setup({
           }
           return input;
         },
-        onDone: {
-          target: 'connecting',
-          actions: [
-            assign({
+        onDone: [
+          {
+            // Ended while being created: leave instead of joining.
+            guard: ({ context }) => context.cancelRequested,
+            target: 'disconnecting',
+            actions: assign({
               externalId: ({ event }) => event.output.externalId,
-              token: ({ event }) => event.output.token,
-              serverUrl: ({ event }) => event.output.livekitUrl,
-              encryption: ({ event }) => event.output.encryption,
-              callType: ({ event }) => event.output.callType,
-              roomLink: ({ event }) => event.output.roomLink,
-              channelId: ({ event }) => event.output.channelId,
-              targetUserIds: ({ event }) => event.output.targetUserIds || [],
-              scopeType: ({ event }) => event.output.scopeType ?? null, // Store scopeType from API response
             }),
-            // eslint-disable-next-line no-console
-            ({ event }): void => {
-              console.log('[roomMachine] createCallEntry onDone:', {
-                externalId: event.output.externalId,
-                hasToken: !!event.output.token,
-                livekitUrl: event.output.livekitUrl,
-                channelId: event.output.channelId,
-              });
-            },
-            'createRoom',
-            'clearError',
-          ],
-        },
+          },
+          {
+            target: 'connecting',
+            actions: [
+              assign({
+                externalId: ({ event }) => event.output.externalId,
+                token: ({ event }) => event.output.token,
+                serverUrl: ({ event }) => event.output.livekitUrl,
+                encryption: ({ event }) => event.output.encryption,
+                callType: ({ event }) => event.output.callType,
+                roomLink: ({ event }) => event.output.roomLink,
+                channelId: ({ event }) => event.output.channelId,
+                targetUserIds: ({ event }) => event.output.targetUserIds || [],
+                scopeType: ({ event }) => event.output.scopeType ?? null, // Store scopeType from API response
+              }),
+              // eslint-disable-next-line no-console
+              ({ event }): void => {
+                console.log('[roomMachine] createCallEntry onDone:', {
+                  externalId: event.output.externalId,
+                  hasToken: !!event.output.token,
+                  livekitUrl: event.output.livekitUrl,
+                  channelId: event.output.channelId,
+                });
+              },
+              'createRoom',
+              'clearError',
+            ],
+          },
+        ],
         onError: {
           target: 'failed',
           actions: assign({
@@ -1559,6 +1444,10 @@ export const roomMachine = setup({
       },
     },
     joining: {
+      // End while the server is answering: drop the answer and leave.
+      on: {
+        DISCONNECT: { target: 'disconnecting' },
+      },
       entry: [
         // Send CALL_INITIATING to native app for incoming call overlay (only if native calls are enabled)
         ({ context }): void => {
@@ -1616,6 +1505,11 @@ export const roomMachine = setup({
       },
     },
     connecting: {
+      // End while the room is connecting. Leaving this state drops the join's result, and
+      // `disconnecting` tells the call engine to stop, so it never reaches the microphone.
+      on: {
+        DISCONNECT: { target: 'disconnecting' },
+      },
       entry: [
         assign({
           callStartTime: () => Date.now(), // Start tracking join time
@@ -1665,6 +1559,11 @@ export const roomMachine = setup({
         onError: {
           target: 'idle',
           actions: [
+            // Giving up here (a timeout, say) does not stop the call engine by itself: it
+            // would carry on and join with the microphone on. Tell it to stop.
+            (): void => {
+              if (isNativeCallSupported()) reactNativeBridge.livekitDisconnect();
+            },
             'cleanupRoom',
             'clearContext',
             assign({

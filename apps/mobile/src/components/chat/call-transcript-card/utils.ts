@@ -13,6 +13,15 @@ export function repairUtf8Mojibake(text: string): string {
 
 const transcriptCache = new Map<string, string>();
 const inflightTranscriptRequests = new Map<string, Promise<string>>();
+/** Bumped by `clearTranscriptCache`, so a request out at sign-out isn't cached after it. */
+let cacheGeneration = 0;
+
+/** Sign-out or a workspace switch: transcripts belong to the account they were fetched for. */
+export function clearTranscriptCache(): void {
+  cacheGeneration += 1;
+  transcriptCache.clear();
+  inflightTranscriptRequests.clear();
+}
 
 export function getCachedTranscript(callId: string): string | undefined {
   return transcriptCache.get(callId);
@@ -37,16 +46,22 @@ export async function fetchTranscript(
     invalidateTranscriptCache(callId);
   }
 
-  const request = callService
+  const generation = cacheGeneration;
+  const request: Promise<string> = callService
     .downloadTranscript(callId)
     .then(result => {
       const text = repairUtf8Mojibake(result.data);
+      if (generation !== cacheGeneration) {
+        throw new Error('Transcript request outlived the session it was made for');
+      }
       transcriptCache.set(callId, text);
       inflightTranscriptRequests.delete(callId);
       return text;
     })
     .catch(error => {
-      inflightTranscriptRequests.delete(callId);
+      if (inflightTranscriptRequests.get(callId) === request) {
+        inflightTranscriptRequests.delete(callId);
+      }
       throw error;
     });
 

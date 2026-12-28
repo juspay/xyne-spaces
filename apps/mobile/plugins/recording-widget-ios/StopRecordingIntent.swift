@@ -20,13 +20,20 @@ struct StopRecordingIntent: LiveActivityIntent {
 
   private static let appGroup = "__APP_GROUP__"
   private static let isRecordingKey = "recording_is_recording"
+  /// Read and removed by RecordingWidgetModule: the proof that this tap, not another app
+  /// posting the same Darwin name, asked for the stop.
+  private static let stopRequestedAtKey = "recording_stop_requested_at_ms"
   private static let widgetKind = "RecordingWidget"
 
   func perform() async throws -> some IntentResult {
     // Optimistically flip the shared state to idle FIRST, so every reload —
     // WidgetKit's own post-perform one (widget-button taps) and the explicit
     // ones below — renders the stopped state immediately.
-    UserDefaults(suiteName: Self.appGroup)?.set(false, forKey: Self.isRecordingKey)
+    let defaults = UserDefaults(suiteName: Self.appGroup)
+    defaults?.set(false, forKey: Self.isRecordingKey)
+    // Only this app and its extensions can write the App Group: any app can post the Darwin
+    // notification below, so the app stops only when it finds this fresh request with it.
+    defaults?.set(Date().timeIntervalSince1970 * 1000, forKey: Self.stopRequestedAtKey)
     WidgetCenter.shared.reloadTimelines(ofKind: Self.widgetKind)
 
     // The app's Darwin observer (RecordingWidgetModule) turns this into the

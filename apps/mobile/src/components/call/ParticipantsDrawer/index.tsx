@@ -21,6 +21,7 @@ import { callColors } from '../callTheme';
 import { s } from './styles';
 import Avatar from '../../ui/avatar';
 import { getInitials } from '../../ui/avatar/avatar.utils';
+import { isGuestParticipantMetadata } from '@/src/components/call/participantGuest';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -579,6 +580,11 @@ export function ParticipantsDrawer({
                         <Text style={s.name} numberOfLines={1}>
                           {displayName}
                         </Text>
+                        {!isLocal && isGuestParticipantMetadata(p.metadata) && (
+                          <View style={s.externalBadge}>
+                            <Text style={s.externalBadgeText}>External</Text>
+                          </View>
+                        )}
                         {isLocal && (
                           <View style={s.youPill}>
                             <Text style={s.youPillText}>You</Text>

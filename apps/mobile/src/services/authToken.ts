@@ -59,6 +59,29 @@ function resolvedCookieMatchesPreferredWorkspace(
   return Boolean(preferredWorkspaceId && cookieWorkspaceId === preferredWorkspaceId);
 }
 
+type TokenHandoff = (token: string, generation: number, operation: number) => Promise<void>;
+let refreshedTokenHandoff: TokenHandoff | null = null;
+
+/**
+ * Who hands a renewed token to the native background readers (the Android call-push
+ * service, its Decline action). Sign-in does it itself; tokens renewed here (refresh,
+ * cookie) need it too, or those readers keep the first token, which expires in minutes.
+ */
+export function setRefreshedTokenHandoff(handoff: TokenHandoff | null): void {
+  refreshedTokenHandoff = handoff;
+}
+
+async function persistRenewedToken(
+  token: string,
+  generation: number,
+  operation: number,
+): Promise<boolean> {
+  const handoff = refreshedTokenHandoff;
+  return persistAuthToken(token, generation, operation, {
+    ...(handoff ? { onPersisted: () => handoff(token, generation, operation) } : {}),
+  });
+}
+
 export async function persistAuthToken(
   token: string,
   generation = getAuthSessionGeneration(),
@@ -153,7 +176,7 @@ export async function resolveAccessToken(options?: {
           preferredWorkspaceId,
         ));
     if (!preferredWorkspaceId || matchesPreferredWorkspace) {
-      const persisted = await persistAuthToken(cookieResolution.token, generation, operation);
+      const persisted = await persistRenewedToken(cookieResolution.token, generation, operation);
       if (
         !persisted ||
         !isAuthScopeCurrent(generation, operation) ||
@@ -245,7 +268,7 @@ export async function resolveAccessToken(options?: {
     };
   }
 
-  const persisted = await persistAuthToken(refreshResult.token, generation, operation);
+  const persisted = await persistRenewedToken(refreshResult.token, generation, operation);
   if (!persisted || !isAuthScopeCurrent(generation, operation) || isStoredAuthTokenSignedOut()) {
     return {
       token: null,

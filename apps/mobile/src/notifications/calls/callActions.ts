@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { Alert, Platform } from 'react-native';
 
 import { CallType } from '@xyne/shared';
+import CallNotificationDataModule from '@/src/modules/CallNotificationDataModule';
 import { roomActor } from '@/src/machines/roomMachine';
 import { callKitService } from '@/src/services/CallKitService';
 import type { CallKitPayload } from '@/src/services/CallKit.types';
@@ -29,6 +30,37 @@ let callSessionGeneration = 0;
  */
 const ACCEPTED_CALL_TRACKING_TTL_MS = 90_000;
 const recentlyAcceptedCalls = new Map<string, number>();
+
+/**
+ * Calls whose answer is still on its way (asking the server to join, leaving the
+ * previous call). Hanging up one of them adds it to `hungUpWhileAnswering`, and
+ * the answer stops at its next step instead of joining with the microphone on.
+ */
+const answeringCalls = new Set<string>();
+const hungUpWhileAnswering = new Set<string>();
+
+/** The answer for `callId` was hung up after it started: clear it and stop. */
+function answerWasHungUp(callId: string): boolean {
+  if (!hungUpWhileAnswering.delete(callId)) return false;
+  clearAcceptedCallTracking(callId);
+  return true;
+}
+
+/**
+ * Hang-up for a call that is still being answered or joined: stop the answer at
+ * its next step, and leave the room if the join has already been handed over.
+ */
+function abandonAnswer(callId: string): void {
+  if (answeringCalls.has(callId)) hungUpWhileAnswering.add(callId);
+  if (pendingAccept?.callId === callId) pendingAccept = null;
+  const room = roomActor.getSnapshot();
+  if (
+    !room.matches('idle') &&
+    (room.context.externalId === callId || room.context.callId === callId)
+  ) {
+    roomActor.send({ type: 'DISCONNECT' });
+  }
+}
 
 export function markCallAccepted(callId: string): void {
   recentlyAcceptedCalls.set(callId, Date.now());
@@ -93,6 +125,8 @@ export function clearNotificationV2CallSession(): void {
   pendingAccept = null;
   pendingDecline = null;
   recentlyAcceptedCalls.clear();
+  answeringCalls.clear();
+  hungUpWhileAnswering.clear();
   callKitService.clearSessionState();
   void callKitService.clearPendingNativeState();
 }
@@ -254,10 +288,22 @@ async function requestJoinCredentials(
   return null;
 }
 
+/**
+ * An answer that ends without reaching the call screen. Answering from the lock screen
+ * lets the app show over it for the call; with no call to show, hand the phone back to
+ * the lock screen, or the app would stay usable there without unlocking. Only the call
+ * screen does this otherwise, and it never opened. True when the lock screen came back.
+ */
+function returnToLockScreenAfterAnswer(): Promise<boolean> {
+  return CallNotificationDataModule.returnToKeyguardIfLockedAnsweredCall();
+}
+
 /** The answer could not become a join: end the native call rather than show it as connected. */
-function failAcceptedCall(payload: CallKitPayload): void {
+async function failAcceptedCall(payload: CallKitPayload): Promise<void> {
   clearAcceptedCallTracking(payload.callId);
   callKitService.reportCallEnded(payload.callUUID, 'FAILED');
+  // Back on the lock screen, a popup would wait there for whoever unlocks next.
+  if (await returnToLockScreenAfterAnswer()) return;
   Alert.alert('Failed to join call', 'Unable to connect to the call. Please try again.');
 }
 
@@ -279,21 +325,39 @@ export async function acceptIncomingCall(
     callKitService.bringToForeground();
   }
 
-  const credentials = await requestJoinCredentials(payload.callId, expectedGeneration);
+  hungUpWhileAnswering.delete(payload.callId);
+  answeringCalls.add(payload.callId);
+  let credentials: JoinCallResponse | null;
+  try {
+    credentials = await requestJoinCredentials(payload.callId, expectedGeneration);
 
-  if (expectedGeneration !== callSessionGeneration) return;
+    if (expectedGeneration !== callSessionGeneration) return;
 
-  pendingAccept = null;
+    pendingAccept = null;
 
-  if (!credentials) {
-    failAcceptedCall(payload);
-    return;
+    // Hung up while the server was answering: the call has ended, so don't join it.
+    if (answerWasHungUp(payload.callId)) {
+      void returnToLockScreenAfterAnswer();
+      return;
+    }
+
+    if (!credentials) {
+      await failAcceptedCall(payload);
+      return;
+    }
+
+    callKitService.reportCallConnected(payload.callUUID);
+
+    await leaveCurrentCall(payload.callId);
+    if (expectedGeneration !== callSessionGeneration) return;
+    if (answerWasHungUp(payload.callId)) {
+      void returnToLockScreenAfterAnswer();
+      return;
+    }
+  } finally {
+    answeringCalls.delete(payload.callId);
   }
 
-  callKitService.reportCallConnected(payload.callUUID);
-
-  await leaveCurrentCall(payload.callId);
-  if (expectedGeneration !== callSessionGeneration) return;
   roomActor.send({
     type: 'JOIN_CALL_WITH_CREDENTIALS',
     callId: payload.callId,
@@ -347,6 +411,7 @@ export async function handleCallKitEnd(callUUID: string, payload?: CallKitPayloa
   const callId = payload?.callId ?? activeCall?.callId;
 
   if (callId && isInActiveOrJoiningCall(callId)) {
+    abandonAnswer(callId);
     await callRuntimeNativeService.disconnect();
     return;
   }
