@@ -63,7 +63,8 @@ export type EncryptedLayout = {
  * inline image of a desk email).
  */
 export type SealedFileSource =
-  | { kind: 'transit'; container: Buffer; caller: TransitCaller }
+  /** `container` as a function: the file is fetched only when it is stored, and stored as it arrives. */
+  | { kind: 'transit'; container: Buffer | (() => Promise<Readable>); caller: TransitCaller }
   | { kind: 'value'; value: UnreadableString };
 
 type StoredAs =
@@ -133,10 +134,15 @@ export class SafeStorageService implements StorageService {
    * opens it and seals it under the storage key.
    */
   async uploadSealed(source: SealedFileSource, workspaceId: string, options: UploadOptions): Promise<UploadResult> {
+    if (source.kind === 'transit' && typeof source.container === 'function') {
+      const sealed = sealFile((await source.container()) as AsyncIterable<Buffer>, { workspaceId, caller: source.caller, chunkSize: this.options.chunkSize });
+      const stored = await this.inner.uploadStream(sealed.stream, { ...options, encryption: CONTAINER_ENCRYPTION });
+      return { ...stored, size: await sealed.plaintextBytes };
+    }
     let bytes: Buffer;
     let plaintextBytes: number;
     if (source.kind === 'transit') {
-      const sealed = sealFile(Readable.from([source.container]), { workspaceId, caller: source.caller, chunkSize: this.options.chunkSize });
+      const sealed = sealFile(Readable.from([source.container as Buffer]), { workspaceId, caller: source.caller, chunkSize: this.options.chunkSize });
       bytes = await collect(sealed.stream);
       plaintextBytes = await sealed.plaintextBytes;
     } else {

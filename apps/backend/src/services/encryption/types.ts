@@ -281,6 +281,8 @@ export type SealEventTarget =
       replyAsText?: boolean;
       /** `body` is one JSON string, opened and sent as that text (a webhook's raw body). */
       rawBody?: boolean;
+      /** A GET whose answer comes back only as a file for storage: Gmail's attachment field, or the whole download. */
+      replyFile?: { field: string } | { whole: true };
     }
   /** Graph sendMail / Gmail upload send with the user's token; `body` is the provider message (MIME for Gmail). */
   | { type: 'mail'; provider: 'gmail' | 'graph'; accessToken: string };

@@ -54,7 +54,7 @@ import {
   parseFetchConfig,
 } from '@/apps/core/appFetchConfig';
 import { config } from '@/config/env';
-import { sendExternal } from '@/services/encryption/egress';
+import { downloadFileThroughGateway } from '@/services/encryption/egress';
 import type { SealedFileSource } from '@/services/storage';
 import { AppDeskExportMessage, AppDeskExportPage } from './types';
 import { mapSealedExportPage } from './sealedExport';
@@ -924,15 +924,12 @@ export class AppDeskRefetch extends BaseRefetch {
       const fetched: ExternalAttachment[] = [];
       for (const a of attachments) {
         if (a.sealedName) {
-          const file = await this.fetchSealedAttachment(ctx, message, a);
-          if (file) {
-            fetched.push({
-              fileName: a.fileName,
-              fileUrl: a.fileUrl,
-              mimeType: a.mimeType,
-              sealed: { file, name: a.sealedName, extension: a.extension ?? null, workspaceId: ctx.workspaceId },
-            });
-          }
+          fetched.push({
+            fileName: a.fileName,
+            fileUrl: a.fileUrl,
+            mimeType: a.mimeType,
+            sealed: { file: this.sealedAttachment(ctx, a.fileUrl), name: a.sealedName, extension: a.extension ?? null, workspaceId: ctx.workspaceId },
+          });
           continue;
         }
         const bytes = await this.fetchAttachmentBytes(ctx, message, a);
@@ -965,43 +962,15 @@ export class AppDeskRefetch extends BaseRefetch {
   }
 
   /**
-   * A sealed export's attachment, downloaded by the egress gateway, which hands it back encrypted for storage:
-   * the backend never holds the file's bytes. Null if it cannot be fetched.
+   * A sealed export's attachment: the egress gateway downloads it and streams it back encrypted, straight into
+   * storage, so the backend never reads it. One that cannot be fetched fails alone, as it is stored.
    */
-  private async fetchSealedAttachment(
-    ctx: IngestContext,
-    message: AppDeskExportMessage,
-    attachment: { fileName: string; fileUrl: string },
-  ): Promise<SealedFileSource | null> {
-    const drop = (reason: string): null => {
-      logger.warn(`${TAG} attachment skipped`, {
-        externalId: message.externalId,
-        externalSourceId: ctx.source.id,
-        fileName: attachment.fileName,
-        reason,
-      });
-      return null;
+  private sealedAttachment(ctx: IngestContext, url: string): SealedFileSource {
+    return {
+      kind: 'transit',
+      container: () => downloadFileThroughGateway({ url, workspaceId: ctx.workspaceId, timeoutMs: ATTACHMENT_TIMEOUT_MS, operation: 'app_desk.history.attachment' }),
+      caller: { proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion } },
     };
-    try {
-      const { status, body } = await sendExternal({
-        direct: { url: attachment.fileUrl, method: 'GET' },
-        body: {},
-        workspaceId: ctx.workspaceId,
-        replyFile: { whole: true },
-        timeoutMs: ATTACHMENT_TIMEOUT_MS,
-        operation: 'app_desk.history.attachment',
-      });
-      if (status !== 200) return drop(`HTTP ${status}`);
-      const file = (body as { file?: unknown } | null)?.file;
-      if (typeof file !== 'string' || file === '') return drop('the gateway returned no file');
-      return {
-        kind: 'transit',
-        container: Buffer.from(file, 'base64'),
-        caller: { proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion } },
-      };
-    } catch (error) {
-      return drop(error instanceof Error ? error.message : String(error));
-    }
   }
 
   /**

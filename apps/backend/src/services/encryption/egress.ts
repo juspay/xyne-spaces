@@ -1,4 +1,4 @@
-import type { Readable } from 'stream';
+import { Readable } from 'stream';
 /**
  * The way a sealed value (UnreadableString) leaves the backend for another service: an AI model, a
  * mail / calendar / chat provider, an app's webhook. Callers build the request with the boxes in
@@ -178,7 +178,7 @@ export interface ExternalRequest {
    * Through the gateway, a successful answer's base64url `field` comes back as a transit file container
    * for the backend's lane (`{ file, size }`), to store sealed (uploadSealedFile). Gmail only.
    */
-  replyFile?: { field: string } | { whole: true };
+  replyFile?: { field: string };
   timeoutMs?: number;
   /** For logs and metrics only. */
   operation: string;
@@ -310,6 +310,41 @@ export async function uploadSlackFile({ url, file, size, workspaceId }: { url: s
     ok = true;
   } finally {
     file.destroy();
+    recordApiEgress({ operation, via: 'gateway', status: ok ? 'ok' : 'error' });
+  }
+}
+
+/**
+ * The file at `url`, downloaded by the egress gateway and streamed back encrypted for storage as it arrives: the
+ * backend never reads it. Throws unless the target answered 200.
+ */
+export async function downloadFileThroughGateway({ url, workspaceId, timeoutMs, operation }: { url: string; workspaceId: string; timeoutMs: number; operation: string }): Promise<Readable> {
+  let ok = false;
+  try {
+    const { sealed } = await getEncryptionProvider().sealEvent({
+      proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+      body: '{}',
+      workspaceId,
+      target: { type: 'request', url, method: 'GET', headers: {}, replyFile: { whole: true }, timeoutSecs: Math.ceil(timeoutMs / 1000) },
+    });
+    const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
+      method: 'POST',
+      headers: { 'x-egress-seal': sealed },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) {
+      const text = await response.text().catch(() => '');
+      throw new EgressGatewayRefusal(operation, 'request', response.status, text.slice(0, 200));
+    }
+    const status = response.headers.get('x-target-status');
+    if (status !== '200' || !response.body) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error(`HTTP ${status}`);
+    }
+    ok = true;
+    return Readable.fromWeb(response.body as unknown as Parameters<typeof Readable.fromWeb>[0]);
+  } finally {
     recordApiEgress({ operation, via: 'gateway', status: ok ? 'ok' : 'error' });
   }
 }
