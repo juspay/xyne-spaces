@@ -30,7 +30,9 @@ function listBySenderChannelIds(query: Record<string, unknown>): string[] {
 const dateish = z.union([z.date(), z.string()]);
 
 // ─── Ticket writes (bot token): the bodies TicketController checked, moved here. Plain text: the
-// ticket fields are stored as sent (the description is sealed at rest by the database layer).
+// ticket fields are stored as sent (the description is encrypted at rest by the database layer),
+// except `textFields`: the text (STRING) custom fields as one UnreadableString JSON object, name to text.
+// Every other custom field type is in dynamicFields.
 
 /** createTicket's body. */
 const createTicketBody = z
@@ -49,6 +51,7 @@ const createTicketBody = z
     eta: z.string().datetime({ message: 'ETA must be a valid ISO 8601 date string' }).optional(),
     ticketType: z.string().trim().optional(),
     dynamicFields: z.record(z.string(), z.unknown()).optional(),
+    textFields: unreadableString().optional(),
   })
   .refine((data) => !!data.channelId || !!data.channelName, { message: 'Either channelId or channelName is required', path: ['channelId'] })
   .refine((data) => !data.eta || new Date(data.eta) > new Date(), { message: 'ETA must be a future date', path: ['eta'] });
@@ -75,6 +78,7 @@ const updateTicketBody = z
     isArchived: z.boolean().optional(),
     tags: z.array(z.string().trim().min(1, 'Tags cannot be empty')).optional(),
     dynamicFields: z.record(z.string(), z.unknown()).optional(),
+    textFields: unreadableString().optional(),
   })
   .refine((data) => !!data.channelId || !!data.channelName || !!data.conversationId, {
     message: 'Either channelId, channelName, or conversationId is required',
@@ -97,7 +101,8 @@ const updateTicketBody = z
         data.assignedUserGroupAlias ||
         data.isArchived !== undefined ||
         data.tags ||
-        data.dynamicFields
+        data.dynamicFields ||
+        data.textFields
       ),
     { message: 'At least one field to update is required', path: ['assigneeId'] },
   )
@@ -310,6 +315,7 @@ export const ticket = route('/ticket', {
     method: 'POST',
     path: '/createTicket',
     body: createTicketBody,
+    sourceToDerived: { textFields: {} },
     response: z.object({
       eventType: z.string(),
       ticketId: z.string(),
@@ -353,6 +359,7 @@ export const ticket = route('/ticket', {
     method: 'POST',
     path: '/updateTicket',
     body: updateTicketBody,
+    sourceToDerived: { textFields: {} },
     response: z.object({ success: z.literal(true) }),
   },
   /** POST /apps/ticket/updateFormField: one custom form field of a ticket, by field name. */

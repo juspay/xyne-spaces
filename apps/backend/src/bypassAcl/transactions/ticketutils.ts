@@ -10,7 +10,7 @@ import { createFormEntityValues } from '@/database/repositories/formEntityValueR
 import { resolveFieldDefinitionsByIds } from '@/utils/fieldDefinition';
 import type { Db } from '@/database/db';
 
-export function createTicketWithConversationTx(prisma: Db, projectId: string, ticketRepository: TicketRepository, title: string, description: string, userId: string, assignedTo: string | undefined, userGroupId: string | undefined, finalConversationId: string, channelId: string, workspaceId: string, boardId: string, priority: TicketPriority | undefined, stageName: string | undefined, eta: Date | undefined, ticketType: string | undefined, formFieldChanges: FormFieldChanges | undefined, customFieldValues: { formId: string; contextId: string; fieldValues: { fieldId: string; fieldValue: string; fieldName?: string | undefined; value?: any; }[]; } | undefined) {
+export function createTicketWithConversationTx(prisma: Db, projectId: string, ticketRepository: TicketRepository, title: string, description: string, userId: string, assignedTo: string | undefined, userGroupId: string | undefined, finalConversationId: string, channelId: string, workspaceId: string, boardId: string, priority: TicketPriority | undefined, stageName: string | undefined, eta: Date | undefined, ticketType: string | undefined, formFieldChanges: FormFieldChanges | undefined, customFieldValues: { formId: string; contextId: string; fieldValues: { fieldId: string; fieldValue: string; fieldName?: string | undefined; value?: any; textHash?: string; }[]; } | undefined) {
   return transaction(['Board', 'Conversation', 'FormEntityValues', 'Project', 'Stage', 'StageTransition', 'Ticket', 'TicketActivity', 'TicketDescription', 'TicketStageEta', 'TicketTag'], 'createTicketWithConversation: ticket creation with sequence allocation, conversation link, and custom fields must commit atomically; tx is not ACL-wrapped', prisma, async (tx) => {
     // Generate xyneId using project-scoped format
     const xyneId = await generateTicketId(tx, projectId);
@@ -62,6 +62,7 @@ export function createTicketWithConversationTx(prisma: Db, projectId: string, ti
           contextId: customFieldValues.contextId,
           fieldType: assertFormFieldType(definitions.get(fieldValue.fieldId)?.fieldType, fieldValue.fieldId),
           value: fieldValue.value,
+          textHash: fieldValue.textHash,
           workspaceId,
         })),
       );

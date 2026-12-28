@@ -54,7 +54,9 @@ export type CustomFieldWritePayload = {
     fieldName: string;
     fieldId: string;
     fieldValue: string;
-    value: Prisma.InputJsonValue;
+    /** A text (STRING) field's value from `textFields` is an UnreadableString with its textHash. */
+    value: Prisma.InputJsonValue | UnreadableString;
+    textHash?: string;
   }>;
 };
 
@@ -150,7 +152,7 @@ export const buildCustomFieldWritePayload = async (
   boardId: string,
   workspaceId: string,
   dynamicFields: Record<string, unknown> | undefined,
-  options?: { requireAllRequiredFields?: boolean; ticketId?: string },
+  options?: { requireAllRequiredFields?: boolean; ticketId?: string; textFields?: UnreadableString },
 ): Promise<CustomFieldWritePayload | undefined> => {
   const normalizedInput = dynamicFields ?? {};
   const requireAllRequiredFields = options?.requireAllRequiredFields ?? true;
@@ -172,6 +174,9 @@ export const buildCustomFieldWritePayload = async (
   }
 
   const formFields = await resolveFormFieldDefinitionsForForm(prismaClient, formMapping.formId);
+  const texts = options?.textFields
+    ? await splitTextFields(options.textFields, formFields, workspaceId)
+    : new Map<string, { value: UnreadableString; textHash: string }>();
 
   const fieldByName = new Map(formFields.map(field => [field.fieldName, field]));
   const unknownFields = Object.keys(normalizedInput).filter(fieldName => !fieldByName.has(fieldName));
@@ -211,6 +216,7 @@ export const buildCustomFieldWritePayload = async (
       .filter(field => !field.isOptional)
       .filter(isFieldCurrentlyActive)
       .map(field => field.fieldName)
+      .filter(fieldName => !texts.has(fieldName))
       .filter(fieldName => normalizedInput[fieldName] === undefined || normalizedInput[fieldName] === null);
 
     if (requiredFields.length > 0) {
@@ -218,7 +224,8 @@ export const buildCustomFieldWritePayload = async (
     }
   }
 
-  const fieldValues = Object.entries(normalizedInput).map(([fieldName, rawValue]) => {
+  const plainEntries = Object.entries(normalizedInput).filter(([fieldName]) => !texts.has(fieldName));
+  const fieldValues: CustomFieldWritePayload['fieldValues'] = plainEntries.map(([fieldName, rawValue]) => {
     const field = fieldByName.get(fieldName);
     if (!field) {
       throw new Error(`Unknown custom field: ${fieldName}`);
@@ -251,6 +258,16 @@ export const buildCustomFieldWritePayload = async (
     workspaceId,
   );
 
+  for (const [fieldName, text] of texts) {
+    const field = fieldByName.get(fieldName)!;
+    if (!isFieldCurrentlyActive(field)) {
+      throw new Error(
+        `Field "${field.fieldName}" is not applicable for the currently selected value of its parent field`,
+      );
+    }
+    fieldValues.push({ fieldName, fieldId: field.id, fieldValue: '', ...text });
+  }
+
   return {
     formId: formMapping.formId,
     contextId: boardId,
@@ -269,7 +286,7 @@ export const buildPartialCustomFieldWritePayload = async (
   boardId: string,
   workspaceId: string,
   dynamicFields: Record<string, unknown> | undefined,
-  options?: { requireAllRequiredFields?: boolean },
+  options?: { requireAllRequiredFields?: boolean; textFields?: UnreadableString },
 ): Promise<{
   customFieldValues?: CustomFieldWritePayload;
   validationErrors: Array<{ error: string; code: 'VALIDATION_ERROR' }>;
@@ -302,6 +319,9 @@ export const buildPartialCustomFieldWritePayload = async (
   }
 
   const formFields = await resolveFormFieldDefinitionsForForm(prismaClient, formMapping.formId);
+  const texts = options?.textFields
+    ? await splitTextFields(options.textFields, formFields, workspaceId)
+    : new Map<string, { value: UnreadableString; textHash: string }>();
 
   const fieldByName = new Map(formFields.map(field => [field.fieldName, field]));
 
@@ -309,6 +329,7 @@ export const buildPartialCustomFieldWritePayload = async (
     const requiredFields = formFields
       .filter(field => !field.isOptional)
       .map(field => field.fieldName)
+      .filter(fieldName => !texts.has(fieldName))
       .filter(fieldName => normalizedInput[fieldName] === undefined || normalizedInput[fieldName] === null);
 
     if (requiredFields.length > 0) {
@@ -324,9 +345,15 @@ export const buildPartialCustomFieldWritePayload = async (
     }
   }
 
-  const fieldValues: CustomFieldWritePayload['fieldValues'] = [];
+  const fieldValues: CustomFieldWritePayload['fieldValues'] = [...texts].map(([fieldName, text]) => ({
+    fieldName,
+    fieldId: fieldByName.get(fieldName)!.id,
+    fieldValue: '',
+    ...text,
+  }));
 
   for (const [fieldName, rawValue] of Object.entries(normalizedInput)) {
+    if (texts.has(fieldName)) continue;
     const field = fieldByName.get(fieldName);
     if (!field) {
       validationErrors.push({
@@ -408,7 +435,7 @@ export type ChangedCustomField = {
   fieldId: string;
   fieldName: string;
   fieldType: FormFieldType;
-  newActualValue: Prisma.InputJsonValue;
+  newActualValue: Prisma.InputJsonValue | UnreadableString;
   newFieldValue: string;
   previousValue: StoredFormValue | undefined;
   hadPreviousValue: boolean;
@@ -431,7 +458,7 @@ export const toFormFieldChange = (fieldType: FormFieldType, previous: unknown, n
     : { previousValue: toTicketChangeValue(previous), newValue: toTicketChangeValue(next) };
 
 /**
- * A create request's text values (`textFields`: one sealed JSON object, name to text), each sealed on
+ * A create or update request's text values (`textFields`: one sealed JSON object, name to text), each sealed on
  * its own with its textHash, by field name. Fields that were left blank are absent.
  */
 export const splitTextFields = async (
@@ -709,6 +736,7 @@ export const syncCustomFieldValues = async (
         version: currentVersion,
         fieldType: assertFormFieldType(definitions.get(fieldValue.fieldId)?.fieldType, fieldValue.fieldId),
         value: fieldValue.value,
+        textHash: fieldValue.textHash,
         updatedAt: new Date(),
       });
 
@@ -727,7 +755,9 @@ export const syncCustomFieldValues = async (
     stored: FormEntityValueRecord,
     submitted: CustomFieldWritePayload['fieldValues'][number],
   ): boolean =>
-    (stored.value as unknown) instanceof UnreadableString
+    submitted.textHash !== undefined
+      ? stored.textHash === submitted.textHash
+      : (stored.value as unknown) instanceof UnreadableString
       ? sameStoredValue(stored, submitted.value)
       : customFieldValuesEqual(stored.value, submitted.value);
 
