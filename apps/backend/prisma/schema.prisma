@@ -5861,3 +5861,41 @@ model BrainPage {
   @@map("brain_pages")
   @@schema("non_zero")
 }
+
+/// A named set of rules that a call audit checks calls against, shared by the whole workspace.
+/// Deleting one in the app only archives it, so an audit that used it can still name it.
+/// Server-only (non_zero).
+model CallAuditRuleBook {
+  id          String    @id @default(cuid())
+  workspaceId String // denormalized tenant key (stamped on insert)
+  name        String
+  description String?
+  createdBy   String // users.id
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt // also the version a save is checked against
+
+  rules CallAuditRule[]
+
+  @@index([workspaceId])
+  @@map("call_audit_rule_books")
+  @@schema("non_zero")
+}
+
+/// One rule of a rule book, in plain words. It belongs to that book only. Server-only (non_zero).
+model CallAuditRule {
+  id          String   @id @default(cuid())
+  workspaceId String // denormalized tenant key (stamped on insert)
+  ruleBookId  String
+  name        String // short label shown in lists
+  content     String // sealed: what must or must not happen on the call
+  position    Int // place in the book, from 0
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  ruleBook CallAuditRuleBook @relation(fields: [ruleBookId], references: [id], onDelete: Cascade)
+
+  @@index([ruleBookId, position])
+  @@map("call_audit_rules")
+  @@schema("non_zero")
+}

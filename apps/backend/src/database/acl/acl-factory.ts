@@ -604,6 +604,11 @@ export class ACLFactory {
       return new BrainInboxItemsACL(ctx, prisma)
     case 'brainPage':
       return new BrainPagesACL(ctx, prisma)
+    // Shared by the whole workspace; the API limits them to Support admins (call-audit.controller.ts).
+    case 'callAuditRuleBook':
+      return new BaseQueryACL(ctx, prisma)
+    case 'callAuditRule':
+      return new BaseQueryACL(ctx, prisma)
     case 'connectGroup':
       // Slack Connect reach table — default ACL in Phase 1 (no per-row restriction yet).
       return new BaseQueryACL(ctx, prisma)

@@ -2,6 +2,18 @@
 import { z } from 'zod';
 import { unreadableString } from "../core/unreadable-string.js";
 
+// ─── callAudit ───────────────────────────────────────────────────────────────────────────────────
+
+/** Limits of a rule book, in characters except for `rules`. */
+export const CALL_AUDIT_LIMITS = {
+  bookName: 120,
+  bookDescription: 500,
+  /** Rules in one book. */
+  rules: 50,
+  ruleName: 120,
+  ruleContent: 1500,
+} as const;
+
 // ─── channel ─────────────────────────────────────────────────────────────────────────────────────
 
 /** Longest app id accepted in channel_published_tabs.appId (ids are 25-char cuids). */

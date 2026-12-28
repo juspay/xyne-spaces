@@ -62,6 +62,7 @@ import { analyticsQuery } from './analytics-query/index.js';
 import { xyneAi } from './xyne-ai/index.js';
 import { collections } from './collections/index.js';
 import { calls } from './calls/index.js';
+import { callAudit } from './call-audit/index.js';
 import { meet } from './meet/index.js';
 import { attachments } from './attachments/index.js';
 import { voiceInput } from './voice-input/index.js';
@@ -162,6 +163,7 @@ export const api = route('', {
   xyneAi,
   collections,
   calls,
+  callAudit,
   attachments,
   voiceInput,
   tts,
@@ -567,6 +569,7 @@ export const auth = defineAuth(api, {
     downloadCallRecording: 'session',
     saveWhiteboard: 'session',
   },
+  callAudit: 'session',
   attachments: { claw: 'app', upload: 'session', stream: 'session', download: 'session', thumbnail: 'session' },
   voiceInput: 'session',
   tts: 'session',
