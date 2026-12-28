@@ -112,6 +112,8 @@ import { ShareTargetNative } from '../features/share-target/nativeShareTarget';
 // Storage keys
 const USER_ID_KEY = '@lotus_user_id';
 const USER_CACHE_KEY = '@lotus_user_cache';
+/** Set until a sign-out has deleted everything, so one the app was closed during is finished. */
+const SIGN_OUT_UNFINISHED_KEY = '@lotus_sign_out_unfinished';
 const WEB_PAGE_CLOSE_MS = 1_000;
 const PROTECTED_NATIVE_AUTH_CONTEXT_VERSION = 2;
 const CLEAR_PENDING_SHARE_TIMEOUT_MS = 1000;
@@ -471,6 +473,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     if (!isAuthSessionCurrent(generation) || !isAuthOperationCurrent(operation)) {
       return [];
     }
+    setString(SIGN_OUT_UNFINISHED_KEY, 'true');
     invalidateCachedAuthSnapshot();
     setActiveWorkspaceId(null);
     let storedUserId: string | null | undefined;
@@ -658,6 +661,10 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             await clearWebsiteData();
           },
         },
+        {
+          stage: 'mark_sign_out_finished',
+          run: (): void => deleteKeys([SIGN_OUT_UNFINISHED_KEY]),
+        },
       ],
       logCleanupError,
       () => isAuthSessionCurrent(generation) && isAuthOperationCurrent(operation),
@@ -722,6 +729,11 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       // this copy out locally instead; the original phone keeps its session.
       if (await isRestoredFromAnotherInstall()) {
         logger.warn(Event.LOTUS_AUTH_CHECK, { stage: 'restored_install_session_discarded' });
+        await clearStoredAuth({ generation, operation, waitForOperations: false });
+        return;
+      }
+
+      if (getString(SIGN_OUT_UNFINISHED_KEY) && isStoredAuthTokenSignedOut()) {
         await clearStoredAuth({ generation, operation, waitForOperations: false });
         return;
       }
@@ -1814,6 +1826,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     let operation = getAuthOperation();
     let remoteRevocationConfirmed = false;
     let preRemoteStages: CleanupStageResult[] = [];
+    setString(SIGN_OUT_UNFINISHED_KEY, 'true');
     invalidateCachedAuthSnapshot();
     try {
       logger.info(Event.LOTUS_LOGOUT_SUCCESS, { stage: 'signout_start', userId });
