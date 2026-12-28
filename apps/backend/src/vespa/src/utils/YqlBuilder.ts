@@ -462,6 +462,14 @@ export class YqlBuilder {
       );
     }
 
+    // The Knowledge Base alone: its files, under the same access rule as every other file.
+    if (apps.some((a) => a.toLowerCase() === 'collection')) {
+      const fileSchemas = selectedFor([fileSchema]);
+      guardedParts.push(
+        `(${this.buildFileConditions({ ...fileFilters, subApp: ['collections'] }, userId, params)}) and ${this.buildPermGuard(fileSchemas, userId, params, workspaceId)}`
+      );
+    }
+
     if (apps.some((a) => a.toLowerCase() === 'mail')) {
       const mailSchemas = selectedFor([mailSchema]);
       guardedParts.push(
@@ -490,9 +498,11 @@ export class YqlBuilder {
     if (openConditions.length > 0) {
       appConditionParts.push(openConditions.join(' or '));
     }
-    if (appConditionParts.length > 0) {
-      whereConditions.push(`(${appConditionParts.join(' or ')})`);
+    // Without one, only the workspace would limit what is found.
+    if (appConditionParts.length === 0) {
+      throw new Error('no access rule for the searched apps');
     }
+    whereConditions.push(`(${appConditionParts.join(' or ')})`);
 
     // Workspace isolation: also apply at top level to cover open conditions (user)
     whereConditions.push(`workspaceId contains ${params.bind('workspaceId', workspaceId)}`);
