@@ -14,6 +14,7 @@ import { EmojiPickerBottomSheet, type EmojiPickerSelection } from '@/src/compone
 import { ReactionEmojiDisplay } from '@/src/components/chat/message/reactions/reaction-emoji-display';
 import { useClearOwnStatus } from '@/src/hooks/useClearOwnStatus';
 import { useZero } from '@/src/hooks/useZero';
+import { mmkvStorageAdapter } from '@/src/services/mmkvStorageAdapter';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
 import { Event, logger } from '@/src/utils/logger';
@@ -82,9 +83,12 @@ type UpdateStatusSheetProps = {
   presentation?: 'sheet' | 'page';
 };
 
-async function loadRecentStatuses(): Promise<RecentStatus[]> {
+/** Kept with the member's saved chats, which sign-out deletes. */
+function loadRecentStatuses(userId: string): RecentStatus[] {
+  // Older versions kept one list for everyone on the phone.
+  void AsyncStorage.removeItem(RECENT_STATUSES_KEY).catch(() => undefined);
   try {
-    const raw = await AsyncStorage.getItem(RECENT_STATUSES_KEY);
+    const raw = mmkvStorageAdapter.readRaw(userId, RECENT_STATUSES_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -99,15 +103,12 @@ async function loadRecentStatuses(): Promise<RecentStatus[]> {
   }
 }
 
-async function saveRecentStatus(emoji: string, text: string, expiry: ExpiryOption): Promise<void> {
-  try {
-    const recent = await loadRecentStatuses();
-    const deduped = recent.filter(item => !(item.emoji === emoji && item.text === text));
-    const next = [{ emoji, text, expiry }, ...deduped].slice(0, 4);
-    await AsyncStorage.setItem(RECENT_STATUSES_KEY, JSON.stringify(next));
-  } catch {
-    /* cache best-effort */
-  }
+function saveRecentStatus(userId: string, status: RecentStatus): void {
+  const deduped = loadRecentStatuses(userId).filter(
+    item => !(item.emoji === status.emoji && item.text === status.text),
+  );
+  const next = [status, ...deduped].slice(0, 4);
+  mmkvStorageAdapter.writeRaw(userId, RECENT_STATUSES_KEY, JSON.stringify(next));
 }
 
 // --- Presentational fragments (keeps the modal body readable) ---
@@ -432,6 +433,7 @@ const UpdateStatusSheet = ({
   presentation = 'sheet',
 }: UpdateStatusSheetProps): ReactElement => {
   const zero = useZero();
+  const userId = zero.userID ?? '';
   const clearOwnStatus = useClearOwnStatus();
   const foreground = useCSSVariable('--color-foreground') as string;
 
@@ -497,8 +499,8 @@ const UpdateStatusSheet = ({
     setCustomExpiryAt(seededCustom);
     setPickerMode(null);
     setIsEmojiAutoAssigned(false);
-    void loadRecentStatuses().then(setRecentStatuses);
-  }, [isOpen, currentStatus]);
+    setRecentStatuses(loadRecentStatuses(userId));
+  }, [isOpen, currentStatus, userId]);
 
   const glassForeground = useGlassColors().foreground;
   const hasComposerChanges = useMemo(
@@ -613,7 +615,7 @@ const UpdateStatusSheet = ({
       );
       showMessageToast('Status updated', 'success');
       if (emoji) {
-        await saveRecentStatus(emoji, trimmedText, expiryOption);
+        saveRecentStatus(userId, { emoji, text: trimmedText, expiry: expiryOption });
       }
 
       onOpenChange(false);
