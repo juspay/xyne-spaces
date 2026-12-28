@@ -1066,6 +1066,7 @@ export class MicrosoftAuthController {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: tokenParams.toString(),
+          signal: AbortSignal.timeout(15_000),
         }
       );
 
