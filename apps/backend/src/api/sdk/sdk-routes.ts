@@ -1,6 +1,6 @@
 import { sdkApi } from '@xyne/spec';
 import { implement } from '@/framework/api';
-import { sdkChannelsDeskTickets, sdkEncryptionRules, sdkMe, sdkMutate, sdkQuery } from './sdk.controller';
+import { sdkChannelsDeskTickets, sdkClawApi, sdkEncryptionRules, sdkMe, sdkMutate, sdkQuery } from './sdk.controller';
 
 /** The SDK API's own routes file: the controller of every `sdkApi` route (direct.ts mountSdkRoutes mounts it). */
 export const sdkRoutes = implement(sdkApi, {
@@ -24,5 +24,5 @@ export const sdkRoutes = implement(sdkApi, {
   //   updateRule: sdkRadarUpdateRule,
   //   deleteRule: sdkRadarDeleteRule,
   // },
-  // clawApi: sdkClawApi,
+  clawApi: sdkClawApi,
 });

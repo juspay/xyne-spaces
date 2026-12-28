@@ -11,12 +11,12 @@
  *   mountSdkRoutes). A refusal is an `SdkApiError`, which reaches the caller in that envelope as it is.
  */
 
-import { api, sdkApi } from '@xyne/spec';
+import { api, sdkApi, type AnyRouteContract } from '@xyne/spec';
 import { randomUUID } from 'node:crypto';
 // DISABLED with radar (SDK 0.5.0): import { MAX_RULES } from '@xyne/shared';
 import { db } from '@/database/client';
 import type { AuthData } from '@/zero/mutators';
-import { ContractError, controller, stream, type Reply } from '@/framework/api';
+import { ContractError, controller, stream, type Controller, type Reply } from '@/framework/api';
 // DISABLED: Claw (and radar and connectors, which Claw powers) comes in SDK 0.5.0. Re-enable by uncommenting.
 // import { RadarActionError, radarManualActions } from '@/services/radar/radarManualActions';
 // import { radarFeedService } from '@/services/radar/radarFeedService';
@@ -53,8 +53,8 @@ import { readsAvailable } from './query';
 import { encryptionRules } from './encryption-rules';
 import { operationIds, resolveOperation } from './catalog/mapper';
 import { retiredVersionRefusal, type RetiredSdkVersion } from './retired';
-// DISABLED: Claw (and radar and connectors, which Claw powers) comes in SDK 0.5.0. Re-enable by uncommenting.
-// import { clawApiPath, relay } from './claw/proxy';
+import { clawApiPath, relayClawRequest } from './claw/proxy';
+import { errorHandler } from './handler';
 
 import { runOperation, type OperationAnswer } from './catalog/run';
 import { V3 } from './v3';
@@ -214,27 +214,36 @@ export const sdkEncryptionRules = controller(sdkApi.encryptionRules, async (_inp
   };
 });
 
-// DISABLED: Claw (and radar and connectors, which Claw powers) comes in SDK 0.5.0. Re-enable by uncommenting.
-// // ─── /claw/api/... ─────────────────────────────────────────────────────────────
-//
-// /** A relayed Claw call: the request is relayed to claw-auth as the caller (claw/proxy.ts), which writes the answer. */
-// const relayClaw = async () => stream((res) => relay(res.req, res, clawApiPath(res.req)));
-//
-// /** The relay's controller for each address of one method (`sdkApi.clawApi.<method>`). */
-// function relayed<T extends Record<string, AnyRouteContract>>(table: T): { [K in keyof T]: Controller<T[K]> } {
-//   return Object.fromEntries(
-//     Object.entries(table).map(([name, contract]) => [name, controller(contract as AnyRouteContract, relayClaw)]),
-//   ) as { [K in keyof T]: Controller<T[K]> };
-// }
-//
-// /** `/claw/api/...`: every address relays (claw/proxy.ts; the allowlist decides which Claw routes exist). */
-// export const sdkClawApi = {
-//   get: relayed(sdkApi.clawApi.get),
-//   post: relayed(sdkApi.clawApi.post),
-//   put: relayed(sdkApi.clawApi.put),
-//   patch: relayed(sdkApi.clawApi.patch),
-//   delete: relayed(sdkApi.clawApi.delete),
-// };
+// ─── /claw/api/... ─────────────────────────────────────────────────────────────
+
+/** A relayed Claw call: the request is relayed to claw-auth as the caller (claw/proxy.ts), which writes the answer. */
+const relayClaw = async () =>
+  stream(async (res) => {
+    try {
+      await relayClawRequest(res.req, res, clawApiPath(res.req));
+    } catch (err) {
+      // A refused route, Claw unreachable or a claw-auth error: the SDK error envelope with its own
+      // status. Once part of an answer has gone out, the stream's own handler ends it.
+      if (res.headersSent) throw err;
+      errorHandler(err, res.req, res, () => undefined);
+    }
+  });
+
+/** The relay's controller for each address of one method (`sdkApi.clawApi.<method>`). */
+function relayed<T extends Record<string, AnyRouteContract>>(table: T): { [K in keyof T]: Controller<T[K]> } {
+  return Object.fromEntries(
+    Object.entries(table).map(([name, contract]) => [name, controller(contract as AnyRouteContract, relayClaw)]),
+  ) as { [K in keyof T]: Controller<T[K]> };
+}
+
+/** `/claw/api/...`: every address relays (claw/proxy.ts; the allowlist decides which Claw routes exist). */
+export const sdkClawApi = {
+  get: relayed(sdkApi.clawApi.get),
+  post: relayed(sdkApi.clawApi.post),
+  put: relayed(sdkApi.clawApi.put),
+  patch: relayed(sdkApi.clawApi.patch),
+  delete: relayed(sdkApi.clawApi.delete),
+};
 
 // ─── /me ───────────────────────────────────────────────────────────────────────
 

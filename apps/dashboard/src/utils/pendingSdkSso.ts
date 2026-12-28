@@ -45,6 +45,45 @@ export function getPendingSdkSso(): string | null {
   return null;
 }
 
+/**
+ * The Claw device key the sign-in link carried in its fragment, for the same user code. Kept apart
+ * from the user code: the login flow takes that one, and only the sign-in page takes this.
+ */
+const PENDING_CLAW_KEY = 'pending_sdk_sso_claw_key';
+
+interface PendingClawKey {
+  userCode: string;
+  clawKey: string;
+  storedAt: number;
+}
+
+/** Remember the client's Claw device key with its sign-in, before redirecting to login. */
+export function storePendingClawKey(userCode: string, clawKey: string): void {
+  const value: PendingClawKey = { userCode, clawKey, storedAt: Date.now() };
+  localStorage.setItem(PENDING_CLAW_KEY, JSON.stringify(value));
+}
+
+/** The Claw device key kept for `userCode`, and clear it; null if none, another sign-in's, or older than 5 minutes. */
+export function takePendingClawKey(userCode: string): string | null {
+  const raw = localStorage.getItem(PENDING_CLAW_KEY);
+  localStorage.removeItem(PENDING_CLAW_KEY);
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Partial<PendingClawKey>;
+    if (
+      value.userCode === userCode &&
+      typeof value.clawKey === 'string' &&
+      typeof value.storedAt === 'number' &&
+      Date.now() - value.storedAt < PENDING_TTL_MS
+    ) {
+      return value.clawKey;
+    }
+  } catch {
+    // Unparseable: nothing to approve
+  }
+  return null;
+}
+
 /** Forget the pending request. */
 export function clearPendingSdkSso(): void {
   localStorage.removeItem(PENDING_KEY);

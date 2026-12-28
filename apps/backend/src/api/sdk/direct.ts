@@ -253,6 +253,8 @@ const ROUTES: readonly DirectRoute[] = [
     path: '/me',
     typed: { contract: sdkApi.me },
   },
+  // The website's origin, where a client's Claw device is approved with a passkey (/approve-device).
+  { method: 'get', path: '/claw/web-origin', typed: { contract: api.clawAgents.webOrigin } },
 
   // DISABLED: Claw (and radar and connectors, which Claw powers) comes in SDK 0.5.0. Re-enable by uncommenting.
   // /*

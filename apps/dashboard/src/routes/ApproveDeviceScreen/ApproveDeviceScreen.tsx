@@ -32,10 +32,17 @@ function Card({ title, children }: { title: string; children: ReactNode }): Reac
 export default function ApproveDeviceScreen(): ReactElement {
   const { isAuthenticated, isLoading, user } = useAuth();
   // Read once: the fragment is the app's, and nothing on this page changes it.
-  const [{ key, member }] = useState(() => {
+  const [{ key, member, client }] = useState(() => {
     const about = new URLSearchParams(window.location.hash.slice(1));
-    return { key: about.get('key') ?? '', member: about.get('member') ?? '' };
+    return {
+      key: about.get('key') ?? '',
+      member: about.get('member') ?? '',
+      // A Spaces SDK or MCP client asking for Claw after its sign-in; else the desktop app.
+      client: about.get('client') === 'sdk' ? ('sdk' as const) : ('desktop' as const),
+    };
   });
+  const what = client === 'sdk' ? 'the Spaces SDK or MCP' : 'the Xyne desktop app';
+  const where = client === 'sdk' ? 'terminal or agent' : 'desktop app';
   // Another link opened in this tab changes only the fragment: start over with that one.
   useEffect(() => {
     const startOver = (): void => window.location.reload();
@@ -50,9 +57,11 @@ export default function ApproveDeviceScreen(): ReactElement {
     e.preventDefault();
     setProblem(null);
     setState('approving');
-    const failed = await approveDesktopApp(key, member, code);
+    const failed = await approveDesktopApp(key, member, code, client);
     setState(failed ? 'asking' : 'approved');
-    if (failed) setProblem(PROBLEM[failed] ?? FAILURE_TEXT[failed as PasskeyFailure].text);
+    if (failed === 'wrong-code')
+      setProblem(`That isn't the code your ${where} shows. Check it and try again.`);
+    else if (failed) setProblem(PROBLEM[failed] ?? FAILURE_TEXT[failed as PasskeyFailure].text);
   };
 
   // Never inside another page.
@@ -102,7 +111,8 @@ export default function ApproveDeviceScreen(): ReactElement {
     return (
       <Card title='Signed in as someone else'>
         <p>
-          The desktop app is signed in to another account. This browser is signed in as{' '}
+          The {where === 'desktop app' ? 'desktop app' : 'Spaces SDK or MCP'} is signed in to
+          another account. This browser is signed in as{' '}
           <span className='text-foreground'>{user.email ?? user.name}</span>.
         </p>
         <p>
@@ -117,8 +127,8 @@ export default function ApproveDeviceScreen(): ReactElement {
     return (
       <Card title='App approved'>
         <p>
-          Go back to the Xyne desktop app. It can use Claw for 30 days, or until you sign out of
-          Spaces in any browser.
+          Go back to {what}. It can use Claw for 30 days, or until you sign out of Spaces in any
+          browser.
         </p>
         <p>You can remove it in Claw settings, under Devices.</p>
       </Card>
@@ -132,18 +142,18 @@ export default function ApproveDeviceScreen(): ReactElement {
     );
   }
   return (
-    <Card title='Approve the Xyne desktop app?'>
+    <Card title={`Approve ${what}?`}>
       <p>
         Whoever has the app showing this code will be able to start Claw runs and open your chat
         history as <span className='text-foreground'>{user.email ?? user.name}</span> for 30 days.
       </p>
       <p className='rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300'>
-        Only continue if you just chose “Approve this app” in the desktop app on your own computer.
-        Nobody from Xyne or your company will ever send you a code or ask you to type one.
+        Only continue if you just asked for this in the {where} on your own computer. Nobody from
+        Xyne or your company will ever send you a code or ask you to type one.
       </p>
       <form onSubmit={e => void approve(e)} className='flex flex-col gap-3'>
         <label htmlFor='device-code' className='text-foreground'>
-          Code shown in the desktop app
+          Code shown in the {where}
         </label>
         <Input
           id='device-code'
