@@ -73,6 +73,7 @@ import {
 } from '../hooks/useMtlsAttachmentFile';
 import { stopProxyAndClearAuth } from '../hooks/useMtlsProxy';
 import { clearMediaPreviewCache } from '../features/chat/v2/media/mediaPreviewCache';
+import { clearPickedFiles } from '../components/input-composer/utils/composer-attachments-picker';
 import { clearProfilePictureCache } from '../hooks/useProfilePictureUri';
 import { clearRecordingMediaCache } from '../services/recordingMediaCache';
 import { clearTranscriptCache } from '../components/chat/call-transcript-card/utils';
@@ -541,6 +542,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
           stage: 'clear_runtime_caches',
           run: async (): Promise<void> => {
             clearProfilePictureCache();
+            clearPickedFiles();
             await Promise.all([
               clearMtlsAttachmentCache(),
               clearMtlsEmojiCache(),
