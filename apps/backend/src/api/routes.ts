@@ -290,7 +290,6 @@ import {
   emailDemergeController,
   encryptionManifest,
   endCallForAll,
-  executeBot,
   executeFlowAction,
   facebookOAuthCallback,
   facebookOAuthStart,
@@ -1243,7 +1242,6 @@ export const routes = implement(api, {
     list: listBots,
     get: getBot,
     chat: chatWithBot,
-    execute: executeBot,
   },
   zero: {
     push: zeroPush,

@@ -118,7 +118,7 @@ export { QueryController } from '@/controllers/queryController';
 export { searchFeedbackController } from '@/controllers/searchFeedbackController';
 export { shareAgentConversationController } from '@/controllers/shareAgentConversationController';
 export { ticketReportController } from '@/controllers/ticketReportController';
-export { chatWithBot, executeBot } from '@/controllers/unifiedBotController';
+export { chatWithBot } from '@/controllers/unifiedBotController';
 export { userManagementController } from '@/controllers/userManagementController';
 export { xyneAIControllerV2 } from '@/controllers/xyneAIControllerV2';
 export { zohoUploadController } from '@/controllers/zohoUploadController';
