@@ -24,7 +24,8 @@ export const spacesBrainAddChatNote: ToolDef = {
     "- what the user told you: a decision, who owns something, a status, a date, a commitment, a correction;",
     "- what you found outside their brain (messages, tickets, calls, other tools) that bears on their work.",
     "Leave out what came from their brain (spaces-brain-* results): it is there already. Leave out guesses, small talk and questions nobody answered. When nothing is new, don't call it.",
-    "The user sees the note on a card and approves it before it is saved, so write it for them to read.",
+    "The user sees the note on a card and approves or declines it before anything is saved, so write it for them to read.",
+    "Don't ask whether to save it, and don't offer to: call it. The card is where the user says yes or no.",
   ].join("\n"),
   inputSchema: {
     type: "object",
