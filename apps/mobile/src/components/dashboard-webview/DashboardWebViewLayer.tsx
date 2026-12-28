@@ -520,8 +520,9 @@ export default function DashboardWebViewLayer(): React.JSX.Element | null {
   );
 
   const handleDashboardNavigationRequest = useCallback(
-    ({ url, isTopFrame }: { url: string; isTopFrame: boolean }): boolean => {
-      if (!isTopFrame) return true;
+    ({ url, isTopFrame = true }: { url: string; isTopFrame?: boolean }): boolean => {
+      // Android leaves the flag out, so only an explicit no is a frame inside the page.
+      if (isTopFrame === false) return true;
       if (isAllowedDashboardNavigation(url, DASHBOARD_ORIGIN, isTopFrame, state.navigationTarget)) {
         return true;
       }
