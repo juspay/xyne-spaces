@@ -174,5 +174,8 @@ private class MtlsHTTPDelegate: NSObject, URLSessionDataDelegate {
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     rctDelegate?.urlRequest(task, didCompleteWithError: error as NSError?)
+    // The session keeps this delegate, and both stay in memory until it is invalidated.
+    session.finishTasksAndInvalidate()
+    self.session = nil
   }
 }
