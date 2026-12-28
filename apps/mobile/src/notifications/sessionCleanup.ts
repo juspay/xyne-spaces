@@ -3,6 +3,7 @@ import notifee from 'react-native-notify-kit';
 
 import CallNotificationDataModule from '@/src/modules/CallNotificationDataModule';
 import { deleteKeys, getAllKeys, setBoolean } from '@/src/services/localStorage';
+import { handoffMmkv } from '@/src/storage/mmkv/instances';
 import { callKitService } from '@/src/services/CallKitService';
 import {
   clearPendingCallActionForSession,
@@ -47,7 +48,11 @@ export async function clearNotificationSessionArtifacts(): Promise<void> {
   setBoolean(PUSH_TOKEN_STALE_KEY, true);
   const callLaunchGeneration = getCallLaunchLifecycleGeneration();
 
-  const userScopedKeys = getUserNotificationStorageKeys(getAllKeys());
+  // getAllKeys leaves the shared store out while the app is in the background.
+  const userScopedKeys = getUserNotificationStorageKeys([
+    ...getAllKeys(),
+    ...handoffMmkv.getAllKeys(),
+  ]);
   if (userScopedKeys.length > 0) {
     deleteKeys(userScopedKeys);
   }
