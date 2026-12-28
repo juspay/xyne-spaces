@@ -130,7 +130,7 @@ class MtlsWebViewModule: NSObject {
       kSecClass as String: kSecClassCertificate,
       kSecValueData as String: certData,
       kSecAttrLabel as String: tempLabel,
-      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
     ]
 
     let deleteCertQuery: [String: Any] = [

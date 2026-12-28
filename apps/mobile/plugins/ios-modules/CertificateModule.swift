@@ -882,7 +882,7 @@ X3Lzm0UE40jWh56ZL+VDzSbZQsxBuweMAM4lZfo=
         kSecAttrIsPermanent as String: true,
         kSecAttrApplicationTag as String: tag,
         kSecAttrLabel as String: Self.kPrivateKeyTag,
-        kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+        kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         kSecAttrCanSign as String: true,
         kSecAttrCanVerify as String: true,
         kSecAttrCanDerive as String: true
@@ -962,7 +962,7 @@ X3Lzm0UE40jWh56ZL+VDzSbZQsxBuweMAM4lZfo=
       kSecClass as String: kSecClassCertificate,
       kSecValueRef as String: certificate,
       kSecAttrLabel as String: tag,
-      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
     ]
 
     var status = SecItemAdd(addQuery as CFDictionary, nil)
