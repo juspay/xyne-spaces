@@ -38,12 +38,8 @@ import type {
   WrappedKey,
   YSweetDocKey,
   SealYSweetDocKeyInput,
-  CallStorageKey,
-  RecordingStorageKey,
-  SealCallStorageKeyInput,
   OpenTranscriptionSessionInput,
   TranscriptionSession,
-  SealRecordingStorageKeyInput,
   OpenCanvasContentKeyResult,
   OpenCanvasContentKeyInput,
   GrantCanvasKeyInput,
@@ -208,18 +204,9 @@ const provider: EncryptionProvider = {
     return unsupported('sealYSweetDocKey');
   },
 
-  async sealCallStorageKey(_input: SealCallStorageKeyInput): Promise<CallStorageKey> {
-    return unsupported('sealCallStorageKey');
-  },
-
   async openTranscriptionSession(_input: OpenTranscriptionSessionInput): Promise<TranscriptionSession> {
     return unsupported('openTranscriptionSession');
   },
-
-  async sealRecordingStorageKey(_input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey> {
-    return unsupported('sealRecordingStorageKey');
-  },
-
 
   async sealEvent(_input: SealEventInput): Promise<{ sealed: string }> {
     return unsupported('sealEvent');

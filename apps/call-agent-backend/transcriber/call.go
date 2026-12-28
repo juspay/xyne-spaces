@@ -218,16 +218,17 @@ func (c *call) caption(speaker speakerRef, u utterance, at float64) error {
 	return nil
 }
 
-// announce tells the room whether it is being transcribed.
+// announce tells the room whether it is being transcribed. Not encrypted: the room's metadata says
+// the same in the open, and this agent has no call key.
 func (c *call) announce() {
 	enabled := c.enabled.Load()
-	p, err := c.services.statePacket(c.ctx, c.session.Grant, enabled)
-	if err != nil {
-		slog.Error("state_not_announced", "call_id", c.id, "error", err)
-		return
-	}
 	slog.Info("transcription_state", "call_id", c.id, "enabled", enabled)
-	c.publish(p)
+	c.send(statePacket(enabled))
+}
+
+func statePacket(enabled bool) *lksdk.UserDataPacket {
+	payload, _ := json.Marshal(map[string]any{"type": "transcription_state", "enabled": enabled})
+	return &lksdk.UserDataPacket{Payload: payload, Topic: "ai-actions"}
 }
 
 type rawPacket struct{ *livekit.DataPacket }
@@ -236,10 +237,13 @@ func (p rawPacket) ToProto() *livekit.DataPacket { return p.DataPacket }
 
 // publish sends a packet the encryption service made to everyone in the room, as it is.
 func (c *call) publish(p packet) {
-	data := &livekit.DataPacket{Value: &livekit.DataPacket_EncryptedPacket{EncryptedPacket: &livekit.EncryptedPacket{
+	c.send(rawPacket{&livekit.DataPacket{Value: &livekit.DataPacket_EncryptedPacket{EncryptedPacket: &livekit.EncryptedPacket{
 		EncryptionType: livekit.Encryption_GCM, Iv: p.IV, EncryptedValue: p.Value,
-	}}}
-	if err := c.room.LocalParticipant.PublishDataPacket(rawPacket{data}, lksdk.WithDataPublishReliable(true)); err != nil {
+	}}}})
+}
+
+func (c *call) send(p lksdk.DataPacket) {
+	if err := c.room.LocalParticipant.PublishDataPacket(p, lksdk.WithDataPublishReliable(true)); err != nil {
 		slog.Warn("publish_failed", "call_id", c.id, "error", err)
 	}
 }

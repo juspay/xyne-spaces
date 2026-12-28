@@ -282,15 +282,6 @@ const envSchema = Joi.object({
   // holds it). A call keeps the source it activated with. Switch once every client can open them.
   CALL_E2EE_KEY_SOURCE: Joi.string().valid('derived', 'encryption-service').default('derived'),
   // Call Recording Configuration
-  // Segments of encrypted calls' recordings are sealed with the recording's storage key; the stitch
-  // worker is its `stitch` client.
-  CALL_RECORDING_SEGMENT_ENCRYPTION: Joi.boolean().default(false),
-  // The stitch worker's pinned P-256 key in the encryption service (`stitch` row of service_keys
-  // there holds its public half): "<version>:<hex private scalar>".
-  CALL_RECORDING_STITCH_CLIENT_KEY: Joi.string().allow('').default(''),
-  // The encryption service's proxy lane server public keys (PROXY_TRANSIT_SERVER_KEYS there):
-  // "<version>:<base64 uncompressed P-256 point>", comma separated.
-  CALL_RECORDING_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
   CALL_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(0).max(365),
   SCREEN_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(30),
   FCM_PROJECT_ID: Joi.string().allow('').default(''),
@@ -1324,9 +1315,6 @@ export const config = {
   },
   callRecording: {
     retentionDays: envVars.CALL_RECORDING_RETENTION_DAYS,
-    segmentEncryption: envVars.CALL_RECORDING_SEGMENT_ENCRYPTION as boolean,
-    stitchClientKey: envVars.CALL_RECORDING_STITCH_CLIENT_KEY as string,
-    proxyServerKeys: envVars.CALL_RECORDING_PROXY_SERVER_KEYS as string,
   },
   screenRecording: {
     retentionDays: envVars.SCREEN_RECORDING_RETENTION_DAYS,

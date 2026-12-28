@@ -155,24 +155,6 @@ export type StorageObjectKey = {
 };
 
 /**
- * The storage key of what the transcription agent writes for a call: `wrappedKey` to store
- * beside the object, and `grant`, the key for the agent's pinned key alone (derived with the
- * proxy lane's server key `keyVersion`). The backend relays it and cannot open it.
- */
-export type CallStorageKey = {
-  wrappedKey: string;
-  grant: string;
-  keyVersion: number;
-};
-
-export type SealCallStorageKeyInput = {
-  workspaceId: string;
-  /** The call's room name (externalId), as for the `CALL` key. */
-  callId: string;
-  proxyClient: { role: 'transcription'; version: number };
-};
-
-/**
  * What the split transcription pipeline gets for a call. The call agent (apps/call-agent-backend)
  * carries all three and can open none.
  */
@@ -191,24 +173,6 @@ export type OpenTranscriptionSessionInput = {
   callId: string;
   /** The egress proxy, which has the speech transcribed. */
   proxyClient: { role: 'egress'; version: number };
-};
-
-/**
- * A call recording's storage key for one of its two pinned clients: the recorder (egress),
- * which encrypts what it uploads, and the stitch worker, which reads it back. `grant` opens
- * only with that client's pinned key (derived with the proxy lane's server key `keyVersion`).
- */
-export type RecordingStorageKey = {
-  wrappedKey: string;
-  grant: string;
-  keyVersion: number;
-};
-
-export type SealRecordingStorageKeyInput = {
-  workspaceId: string;
-  recordingId: string;
-  /** `recording` creates the recording's key on its first request; `stitch` only reads it. */
-  proxyClient: { role: 'recording' | 'stitch'; version: number };
 };
 
 /** LiveKit work that needs our LiveKit API key pair, which only the encryption service opens (a `livekit` SealEventTarget). */
@@ -712,20 +676,8 @@ export interface EncryptionProvider {
    * belong to the workspace.
    */
   sealYSweetDocKey(input: SealYSweetDocKeyInput): Promise<YSweetDocKey>;
-  /**
-   * A call's transcript key for the transcription agent: one key per call under the workspace's
-   * storage key, created by the agent's first request. The backend relaying `grant` can read
-   * neither the key nor the transcript.
-   */
-  sealCallStorageKey(input: SealCallStorageKeyInput): Promise<CallStorageKey>;
   /** Opens a call for the split transcription pipeline. */
   openTranscriptionSession(input: OpenTranscriptionSessionInput): Promise<TranscriptionSession>;
-  /**
-   * A call recording's storage key for its recorder or stitch worker: one key per recording
-   * under the workspace's storage key, created by the recorder's first request. The backend
-   * relaying `grant` can read neither the key nor the recording.
-   */
-  sealRecordingStorageKey(input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey>;
   /**
    * Chunks of a file into its workspace storage container: plaintext chunks (server-side
    * files), or the caller's transit container chunks (`sourceHeader`), which the encryption
