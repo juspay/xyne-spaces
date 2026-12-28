@@ -50,7 +50,7 @@ export function useDeskAudit(desks: AuditDesk[]): DeskAudit {
   const ruleBooks = useQuery({
     queryKey: CALL_AUDIT_QUERY_KEYS.ruleBooks,
     queryFn: listRuleBooks,
-    // Support admins edit these elsewhere: read them again on every visit.
+    // Any Support admin can change these: read them again on every visit.
     staleTime: 0,
   });
 
