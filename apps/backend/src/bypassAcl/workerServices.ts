@@ -2936,7 +2936,7 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 		const handlers: Record<VespaJobType, () => Promise<void>> = {
 			feed: () => handleVespaFileFeed(schema, mappedData as InsertDocument),
 			update: () => handleVespaFileUpdate(docId, schema, mappedData as InsertDocument, updateWorkspaceId),
-			delete: () => handleVespaFileDelete(schema, docId),
+			delete: () => handleVespaFileDelete(schema, docId, job.data.workspaceId),
 		};
 
 		const handler = handlers[jobType];
@@ -2997,9 +2997,9 @@ async function handleVespaFileUpdate(docId: string, schema: VespaSchema, data: P
 /**
  * Handle delete operation
  */
-async function handleVespaFileDelete(schema: VespaSchema, docId: string): Promise<void> {
+async function handleVespaFileDelete(schema: VespaSchema, docId: string, workspaceId?: string): Promise<void> {
 	logger.info(`[VESPA_FILE_WORKER]: delete ${schema}/${docId}`);
-	await orchestratorWrites.delete(docId, schema);
+	await orchestratorWrites.delete(docId, schema, workspaceId);
 }
 
 /** Moved from workers/vespaFileWorker.ts. Indexes one file and updates its ingestion status, as the service actor in the file's workspace. */
@@ -3126,7 +3126,7 @@ export async function processVespaJob(job: Bull.Job<VespaJob>): Promise<any> {
 		const handlers: Record<VespaJobType, () => Promise<void>> = {
 			feed: () => handleVespaFeed(schema, mappedData as InsertDocument, writeWorkspaceId),
 			update: () => handleVespaUpdate(docId, schema, mappedData as InsertDocument, job.data.create, writeWorkspaceId),
-			delete: () => handleVespaDelete(schema, docId),
+			delete: () => handleVespaDelete(schema, docId, job.data.workspaceId),
 		}
 		const handler = handlers[jobType];
 		if (!handler) {
@@ -3183,9 +3183,9 @@ async function handleVespaUpdate(
 	}
 }
 
-async function handleVespaDelete(schema: VespaSchema, docId: string): Promise<void> {
+async function handleVespaDelete(schema: VespaSchema, docId: string, workspaceId?: string): Promise<void> {
 	logger.info(`[Vespa-Worker]: queue ${schema} delete ${schema}/${docId}`);
-	await orchestratorWrites.delete(docId, schema);
+	await orchestratorWrites.delete(docId, schema, workspaceId);
 }
 
 /** Moved from workers/vespaWorker.ts. Maps and feeds one document to Vespa, as the service actor in the job's workspace. */

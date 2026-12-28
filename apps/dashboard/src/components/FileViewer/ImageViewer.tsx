@@ -346,7 +346,7 @@ const ImageViewer: React.FC<BaseViewerProps> = ({
                 aria-label='Rotate'
                 data-track-category='FileViewer'
                 data-track-name='ROTATE_IMAGE'
-                data-track-metadata={JSON.stringify({ source, fileName })}
+                data-track-metadata={JSON.stringify({ source })}
               >
                 <RotateCw className='h-5 w-5' />
               </button>
@@ -363,7 +363,7 @@ const ImageViewer: React.FC<BaseViewerProps> = ({
                 aria-label='Zoom out'
                 data-track-category='FileViewer'
                 data-track-name='ZOOM_OUR_IMAGE'
-                data-track-metadata={JSON.stringify({ source, fileName })}
+                data-track-metadata={JSON.stringify({ source })}
               >
                 <ZoomOut className='h-5 w-5' />
               </button>
@@ -381,7 +381,7 @@ const ImageViewer: React.FC<BaseViewerProps> = ({
                 aria-label='Zoom in'
                 data-track-category='FileViewer'
                 data-track-name='ZOOM_IN_IMAGE'
-                data-track-metadata={JSON.stringify({ source, fileName })}
+                data-track-metadata={JSON.stringify({ source })}
               >
                 <ZoomIn className='h-5 w-5' />
               </button>
@@ -401,7 +401,7 @@ const ImageViewer: React.FC<BaseViewerProps> = ({
                 aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
                 data-track-category='FileViewer'
                 data-track-name={isFullscreen ? 'EXIT_IMAGE_FULLSCREEN' : 'ENTER_IMAGE_FULLSCREEN'}
-                data-track-metadata={JSON.stringify({ source, fileName })}
+                data-track-metadata={JSON.stringify({ source })}
               >
                 {isFullscreen ? (
                   <Minimize2 className='h-5 w-5' />
@@ -418,7 +418,7 @@ const ImageViewer: React.FC<BaseViewerProps> = ({
               aria-label='Open in New Window'
               data-track-category='FileViewer'
               data-track-name='OPEN_IMAGE_IN_NEW_WINDOW'
-              data-track-metadata={JSON.stringify({ source, fileName })}
+              data-track-metadata={JSON.stringify({ source })}
             >
               <ExternalLink className='h-5 w-5' />
             </button>

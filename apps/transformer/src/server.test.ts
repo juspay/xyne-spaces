@@ -57,7 +57,7 @@ test('the key and a valid port are required', () => {
 });
 
 test('extract-file with a brain profile answers the page structure plain and its text for sealing', async () => {
-  const server = createTransformerServer({ port: 0, s2sKey: 'k' });
+  const server = createTransformerServer({ port: 0, s2sKey: 'k', brainHashKey: '0a'.repeat(32) });
   await new Promise<void>((resolve) => server.listen(0, resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const send = (profile: string, name: string, text: string) =>
@@ -85,3 +85,29 @@ test('extract-file with a brain profile answers the page structure plain and its
     server.close();
   }
 });
+
+// 60 MB of words: too much for a 256 MB heap, and for 300 ms.
+const HEAVY = Buffer.alloc(60_000_000, 'lorem ipsum dolor sit amet. ');
+
+for (const [what, limits, reason] of [
+  ['runs out of memory', { timeoutMs: 60_000, heapMb: 256 }, 'exit SIGABRT'],
+  ['takes too long', { timeoutMs: 300, heapMb: 2048 }, 'timeout'],
+] as const) {
+  test(`a file that ${what} fails alone: the ones behind it are parsed`, async (t) => {
+    const logged = t.mock.method(console, 'error', () => undefined);
+    const server = createTransformerServer({ port: 0, s2sKey: 'k' }, limits);
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const send = (body: Buffer | string) =>
+      fetch(`${base}/extract-file`, { method: 'POST', headers: { 'x-s2s-key': 'k', 'x-file-name': Buffer.from('a.txt').toString('base64'), 'x-mime-type': 'text/plain' }, body });
+    try {
+      const [before, heavy, after] = await Promise.all([send('first'), send(HEAVY), send('last')]);
+      assert.deepEqual(((await before.json()) as { chunks: string[] }).chunks, ['first']);
+      assert.equal(heavy.status, 400);
+      assert.deepEqual(((await after.json()) as { chunks: string[] }).chunks, ['last']);
+      assert.equal(JSON.parse(String(logged.mock.calls[0]?.arguments[0])).reason, reason);
+    } finally {
+      server.close();
+    }
+  });
+}

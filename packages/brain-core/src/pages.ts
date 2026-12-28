@@ -108,27 +108,59 @@ export function isRealDay(day: string): boolean {
   return !Number.isNaN(time) && new Date(time).toISOString().startsWith(day);
 }
 
+/** The start or end of a code block. */
+const FENCE_RE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+/** Code within a line; or what starts none: an escaped character, or backticks with no pair on the line. */
+const INLINE_CODE_RE = /\\.|(`{1,3})(?!`).*?(?<!`)\1(?!`)|`+/g;
+/** A code block drawn as a diagram, or one whose language is written so that it could be (escaped). */
+const DIAGRAM_RE = /mermaid|[\\&]/i;
+/** An image or an address in a diagram: drawing it would load them. */
+const DIAGRAM_OUTSIDE_RE = /\/\/|\bimg\b|url\(/i;
+/** An HTML tag. It may go on over lines, not over an empty one. */
+const TAG_RE = /<[a-z!/](?:[^<>\n]|\n(?![ \t]*\n))*>/i;
+/** `[name]: address` on a line of its own, also in a list or a quote. */
+const LINK_ADDRESS_RE = /^[ \t]*(?:(?:[-+*>]|\d+[.)])[ \t]*)*\[[^[\]]+\]:/m;
+
 /**
  * What a page's text may not have: images, HTML and links that leave the Brain. The text comes from calls and files
  * other people wrote: an image would send its address to another host each time the page is opened, and an outside
- * link could pass for a page of the Brain. Code is left alone.
+ * link could pass for a page of the Brain. Code is left alone, but only what every Markdown viewer reads as code.
  */
-function outsideContent(text: string): string[] {
-  const found = new Set<string>();
+export function outsideContent(text: string): string[] {
+  const found: string[] = [];
+  const prose: string[] = [];
   let fence = "";
+  let diagram = false;
+  // A backtick with no pair on its line may pair with a later one of its paragraph: nothing there is surely code.
+  let unpaired = false;
   for (const line of text.split("\n")) {
-    const mark = /^ {0,3}(`{3}|~{3})/.exec(line)?.[1] ?? "";
-    if (mark && (!fence || mark === fence)) {
-      fence = fence ? "" : mark;
+    const [, indent = "", mark = "", rest = ""] = FENCE_RE.exec(line) ?? [];
+    if (fence) {
+      if (/^ {0,3}$/.test(indent) && mark.startsWith(fence) && /^[ \t]*$/.test(rest)) fence = "";
+      else if (diagram && DIAGRAM_OUTSIDE_RE.test(line)) found.push("a diagram has no images or addresses: name things in words");
       continue;
     }
-    if (fence) continue;
-    const prose = line.replace(/`[^`]*`/g, "");
-    if (prose.includes("![")) found.add("a page has no images: describe what it shows");
-    if (/<[a-z!/][^<>]*>/i.test(prose)) found.add("a page has no HTML: put anything in <angle brackets> in `backticks`");
-    if (/\]\([^)]/.test(prose) || /^ {0,3}\[[^[\]]+\]:/.test(prose)) found.add("links go to pages of the brain only, as [anchor][n]: write any other address as `code`");
+    if (mark && !(mark.startsWith("`") && rest.includes("`"))) {
+      // An indented one may be in a list, and ends with it.
+      if (indent) found.push("a code block starts at the beginning of a line, not indented");
+      else fence = mark;
+      diagram = DIAGRAM_RE.test(rest);
+      prose.push("");
+      continue;
+    }
+    if (/^[ \t]*$/.test(line)) unpaired = false;
+    const withoutCode = line.replace(INLINE_CODE_RE, (part: string, code?: string) => {
+      if (code) return " ";
+      if (part.startsWith("`")) unpaired = true;
+      return part;
+    });
+    prose.push(unpaired ? line : withoutCode);
   }
-  return [...found];
+  const all = prose.join("\n");
+  if (all.includes("![")) found.push("a page has no images: describe what it shows");
+  if (TAG_RE.test(all)) found.push("a page has no HTML: put anything in <angle brackets> in `backticks`");
+  if (/\]\([^)]/.test(all) || LINK_ADDRESS_RE.test(all)) found.push("links go to pages of the brain only, as [anchor][n]: write any other address as `code`");
+  return found;
 }
 
 /** A date as YYYY-MM-DD, or "" for anything else (a time after it is dropped): these fields are stored readable. */
@@ -232,7 +264,9 @@ export function parsePage(path: string, text: string): ParseResult {
   // Body: prose written by the agent, plus an optional generated block.
   const body = fm.body.trim();
   const prose = stripGenerated(body);
+  if (body.includes(GEN_START) || body.includes(GEN_END)) errors.push("leave out the generated sections: they are added when the page is read");
   const links: Record<string, string> = {};
+  const linkTitles: string[] = [];
   const footnotes: Record<string, Footnote> = {};
   const textLines: string[] = [];
   for (const raw of prose.split("\n")) {
@@ -241,6 +275,7 @@ export function parsePage(path: string, text: string): ParseResult {
     if (def) {
       if (links[def[1]!]) errors.push(`link [${def[1]}] is defined twice`);
       links[def[1]!] = def[2]!.trim();
+      linkTitles.push(def[3] ?? "");
       continue;
     }
     const fn = FOOTNOTE_DEF_RE.exec(line);
@@ -267,7 +302,7 @@ export function parsePage(path: string, text: string): ParseResult {
   for (const n of usedLinks) if (!links[n]) errors.push(`link [${n}] is used but has no definition "[${n}]: [[slug|Title]]"`);
   for (const n of Object.keys(links)) if (!usedLinks.has(n)) errors.push(`link [${n}] is defined but never used`);
   if (/\[\[[^[\]]+\]\]/.test(text2)) errors.push("[[wikilinks]] are only allowed in the reference definition lines");
-  errors.push(...outsideContent(text2));
+  errors.push(...new Set([text2, title, oneLiner, ...asList(d["aliases"]), ...linkTitles].flatMap(outsideContent)));
 
   const usedNotes = new Set<string>();
   for (const m of text2.matchAll(FOOTNOTE_USE_RE)) usedNotes.add(m[1]!);

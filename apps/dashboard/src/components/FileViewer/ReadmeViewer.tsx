@@ -45,7 +45,12 @@ const ErrorDisplay: React.FC<{ error: string }> = ({ error }) => (
   </div>
 );
 
-export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
+interface ReadmeViewerProps extends BaseViewerProps {
+  /** The caller knows the file is not a Brain's. Without it, outside the KB, nothing from outside is loaded. */
+  notBrain?: boolean;
+}
+
+export const ReadmeViewer: React.FC<ReadmeViewerProps> = memo(({ source, notBrain }) => {
   // ----- State (always runs) -----
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -55,9 +60,9 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
 
   // A Brain wiki page (its KB collection is a Brain): its details are shown as a header, and
   // footnote source ids and [[slug]] links open their files. Any other markdown renders exactly as written.
-  const brainCollection = useIsBrainCollection();
+  const brainCollection = useIsBrainCollection(notBrain);
   const isBrain = brainCollection === true;
-  // Until the collection is known a file may be a Brain's: nothing from outside is loaded for it.
+  // Until it is known not to be one, a file may be a Brain's: nothing from outside is loaded for it.
   const noOutside = brainCollection !== false;
   const renderedMarkdown = useMemo(
     () => (isBrain ? linkifyBrainMarkdown(brainHeader(markdownContent)) : markdownContent),

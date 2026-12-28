@@ -631,6 +631,8 @@ export async function searchVespa(input: {
         });
         callerOrgId = ws?.orgId ?? undefined;
       }
+      // A guest can't read the workspace, so has no organisation to show.
+      if (appsView === 'org' && !callerOrgId) return { status: 200, body: { success: true, results: [], total: 0 } };
       const { results, total } = await vespaService.searchService.searchApps(String(q ?? ''), workspaceId, {
         view: appsView,
         orgId: callerOrgId,

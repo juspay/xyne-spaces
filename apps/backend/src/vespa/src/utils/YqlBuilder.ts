@@ -318,7 +318,7 @@ export class YqlBuilder {
     mailFilters: MailFilters = {},
     callFilters: CallFilters = {},
     useSemanticAnyway: boolean = true,
-    workspaceId?: string,
+    workspaceId: string,
     sort?: string,
     useExactMatch: boolean = false,
     rankProfile?: string,
@@ -495,9 +495,7 @@ export class YqlBuilder {
     }
 
     // Workspace isolation: also apply at top level to cover open conditions (user)
-    if (workspaceId) {
-      whereConditions.push(`workspaceId contains ${params.bind('workspaceId', workspaceId)}`);
-    }
+    whereConditions.push(`workspaceId contains ${params.bind('workspaceId', workspaceId)}`);
 
     let yql = `select * from sources ${schemaNames} where ${whereConditions.join(' and ')}`;
 
@@ -683,7 +681,7 @@ export class YqlBuilder {
     selectedSchemas: VespaSchema[],
     userId: string,
     params: VespaQueryParams,
-    workspaceId?: string
+    workspaceId: string
   ): string {
     // The same user id is checked against permissions/ownerId/channelPermissions/userIds/
     // createdByUserId, so bind it once and reuse the placeholder across all clauses.
@@ -704,10 +702,7 @@ export class YqlBuilder {
     if (this.schemasHaveField(selectedSchemas, (f) => f.isPrivate)) {
       accessConditions.push(`isPrivate contains "false"`);
     }
-    const workspaceClause = workspaceId
-      ? ` and workspaceId contains ${params.bind('workspaceId', workspaceId)}`
-      : '';
-    return `((${accessConditions.join(' or ')})${workspaceClause})`;
+    return `((${accessConditions.join(' or ')}) and workspaceId contains ${params.bind('workspaceId', workspaceId)})`;
   }
 
   /**
@@ -1310,9 +1305,8 @@ export class YqlBuilder {
     const conditions: string[] = [userInputClause()];
 
     if (opts.view === 'org') {
-      if (opts.orgId) {
-        conditions.push(`orgId contains ${params.bind('orgId', opts.orgId)}`);
-      }
+      if (!opts.orgId) throw new Error('the org view needs an organisation');
+      conditions.push(`orgId contains ${params.bind('orgId', opts.orgId)}`);
       conditions.push(`scope contains ${params.bind('scope', 'ORG')}`);
     } else if (opts.view === 'marketplace') {
       conditions.push(`scope contains ${params.bind('scope', 'GLOBAL')}`);

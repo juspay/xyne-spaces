@@ -11,14 +11,15 @@ const BRAIN_SCOPE_TYPE = 'BRAIN';
 
 /**
  * Whether the file open in the KB viewer is in a Brain: the route's collection (the root) has
- * scopeType BRAIN. False anywhere else, e.g. outside the KB file route; undefined until the collection is known.
+ * scopeType BRAIN. Undefined until the collection is known, and outside the KB file route, unless the caller knows that
+ * the file is not a Brain's (`notBrain`).
  */
-export function useIsBrainCollection(): boolean | undefined {
+export function useIsBrainCollection(notBrain = false): boolean | undefined {
   const { collectionId } = useParams<{ collectionId?: string }>();
   const [collections] = useCachedQuery(queries.collectionById({ id: collectionId ?? '' }), {
     enabled: !!collectionId,
   });
-  if (!collectionId) return false;
+  if (!collectionId) return notBrain ? false : undefined;
   const collection = collections?.[0];
   return collection && collection.scopeType === BRAIN_SCOPE_TYPE;
 }
@@ -73,6 +74,7 @@ export function BrainLink({
       onClick={e => void open(e)}
       data-track-category='FileViewer'
       data-track-name='open-brain-link'
+      data-track-label='brain-link'
       className={`text-action-primary underline cursor-pointer${opening ? ' opacity-60' : ''}`}
       title={
         target.kind === 'source' ? 'Open the source in your Brain' : 'Open the page in your Brain'
