@@ -1,6 +1,8 @@
-import { ChannelScopeType, ChannelVisibility } from '@xyne/shared';
+import { AccessType, ChannelScopeType, ChannelType, ChannelVisibility } from '@xyne/shared';
 import type { FieldOption, FieldOptionsContext, FieldOptionsPage } from '@xyne/workflow-sdk';
 import { db } from '@/database/client';
+import { repositories } from '@/database/repositories';
+import { listManagedDesks } from '@/utils/channelMembership';
 import type { XyneCtx } from '../../types';
 import { decodeSeek, encodeSeek } from '../../utils';
 
@@ -185,6 +187,43 @@ export async function projectOptions(q: OptionsQuery): Promise<FieldOptionsPage>
     where: {
       AND: [{ workspaceId: q.workspaceId }, nameLike(q.search), after(q.cursor)],
     },
+    select,
+    orderBy: BY_NAME,
+    take: PAGE + 1,
+  });
+  return page(rows, label);
+}
+
+/** The call desks the caller manages: only their managers may audit them, as in the API (call-audit.controller.ts). */
+export async function callDeskOptions(q: OptionsQuery): Promise<FieldOptionsPage> {
+  const desks = await listManagedDesks(q.callerUserId, q.workspaceId, ChannelType.CALL);
+  if (desks.length === 0) return { items: [], notice: 'You do not manage a call desk' };
+  const search = q.search?.trim().toLowerCase() ?? '';
+  const shown = desks.filter(({ id, name }) => (q.values?.length ? q.values.includes(id) : name.toLowerCase().includes(search)));
+  return { items: shown.map(({ id, name }) => ({ value: id, label: name, icon: 'phone' })) };
+}
+
+/** Call audit rule books. Only Support admins see them, as in the API (call-audit.controller.ts). */
+export async function ruleBookOptions(q: OptionsQuery): Promise<FieldOptionsPage> {
+  const support = await db.resource.findUnique({ where: { name: 'SUPPORT' }, select: { id: true } });
+  if (!support || !(await repositories.resourceAccess.hasAccess(q.callerUserId, support.id, AccessType.ADMIN))) {
+    return { items: [], notice: 'Only Support admins can choose a rule book' };
+  }
+  const inUse = { workspaceId: q.workspaceId, archivedAt: null };
+  const select = { id: true, name: true, _count: { select: { rules: true } } };
+  const label = (r: { id: string; name: string; _count: { rules: number } }): FieldOption => ({
+    value: r.id,
+    label: r.name,
+    hint: `${r._count.rules} rules`,
+    icon: 'book',
+  });
+
+  if (q.values?.length) {
+    const rows = await db.callAuditRuleBook.findMany({ where: { ...inUse, id: { in: [...q.values] } }, select, orderBy: BY_NAME });
+    return { items: rows.map(label) };
+  }
+  const rows = await db.callAuditRuleBook.findMany({
+    where: { AND: [inUse, nameLike(q.search), after(q.cursor)] },
     select,
     orderBy: BY_NAME,
     take: PAGE + 1,

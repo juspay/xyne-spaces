@@ -473,6 +473,9 @@ importers:
       nodemailer:
         specifier: 10.3.1
         version: 10.3.1
+      onnxruntime-node:
+        specifier: 1.24.3
+        version: 1.24.3
       p-limit:
         specifier: 3.1.0
         version: 3.1.0

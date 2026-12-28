@@ -3459,9 +3459,65 @@ export const callAuditRuleTable = table("call_audit_rules")
     ruleBookId: string(),
     name: string(),
     content: string(),
+    part: string(),
+    checkedIn: string(),
+    voice: string(),
     position: number(),
     createdAt: number(),
     updatedAt: number(),
+  })
+  .primaryKey("id");
+
+export const callAuditTable = table("call_audits")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    ruleBookId: string(),
+    method: string(),
+    callId: string().optional(),
+    recordingKey: string().optional(),
+    agentSide: string(),
+    status: string(),
+    error: string().optional(),
+    workflowExecutionId: string(),
+    workflowStepName: string(),
+    position: number(),
+    startedAt: number().optional(),
+    finishedAt: number().optional(),
+    createdAt: number(),
+    updatedAt: number(),
+  })
+  .primaryKey("id");
+
+export const callAuditResultTable = table("call_audit_results")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    auditId: string(),
+    ruleId: string(),
+    ruleName: string(),
+    ruleContent: string(),
+    rulePart: string(),
+    ruleCheckedIn: string(),
+    ruleVoice: string(),
+    position: number(),
+    result: string(),
+    probability: number().optional(),
+    createdAt: number(),
+    updatedAt: number(),
+  })
+  .primaryKey("id");
+
+export const callAuditMomentTable = table("call_audit_moments")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    resultId: string(),
+    startSeconds: number(),
+    endSeconds: number(),
+    speaker: string().optional(),
+    quote: string().optional(),
+    createdAt: number(),
   })
   .primaryKey("id");
 
@@ -5676,6 +5732,35 @@ export const callAuditRuleTableRelationships = relationships(callAuditRuleTable,
   })
 }));
 
+export const callAuditTableRelationships = relationships(callAuditTable, ({ many }) => ({
+  results: many({
+    sourceField: ["id"],
+    destField: ["auditId"],
+    destSchema: callAuditResultTable,
+  })
+}));
+
+export const callAuditResultTableRelationships = relationships(callAuditResultTable, ({ one, many }) => ({
+  audit: one({
+    sourceField: ["auditId"],
+    destField: ["id"],
+    destSchema: callAuditTable,
+  }),
+  moments: many({
+    sourceField: ["id"],
+    destField: ["resultId"],
+    destSchema: callAuditMomentTable,
+  })
+}));
+
+export const callAuditMomentTableRelationships = relationships(callAuditMomentTable, ({ one }) => ({
+  result: one({
+    sourceField: ["resultId"],
+    destField: ["id"],
+    destSchema: callAuditResultTable,
+  })
+}));
+
 // Define schema
 
 export const schema = createSchema(
@@ -5885,6 +5970,9 @@ export const schema = createSchema(
       brainPageTable,
       callAuditRuleBookTable,
       callAuditRuleTable,
+      callAuditTable,
+      callAuditResultTable,
+      callAuditMomentTable,
     ],
     relationships: [
       agentTableRelationships,
@@ -6013,6 +6101,9 @@ export const schema = createSchema(
       entityAliasTableRelationships,
       callAuditRuleBookTableRelationships,
       callAuditRuleTableRelationships,
+      callAuditTableRelationships,
+      callAuditResultTableRelationships,
+      callAuditMomentTableRelationships,
     ],
   }
 );
@@ -6223,3 +6314,6 @@ export type BrainInboxItem = Row<typeof schema.tables.brain_inbox>;
 export type BrainPage = Row<typeof schema.tables.brain_pages>;
 export type CallAuditRuleBook = Row<typeof schema.tables.call_audit_rule_books>;
 export type CallAuditRule = Row<typeof schema.tables.call_audit_rules>;
+export type CallAudit = Row<typeof schema.tables.call_audits>;
+export type CallAuditResult = Row<typeof schema.tables.call_audit_results>;
+export type CallAuditMoment = Row<typeof schema.tables.call_audit_moments>;

@@ -5889,6 +5889,10 @@ model CallAuditRule {
   ruleBookId  String
   name        String // short label shown in lists
   content     String // sealed: what must or must not happen on the call
+  // How it is checked, sorted from its text when the book is saved (services/callAudit/sortRules)
+  part        String   @default("any") // the part of the call it is about: any | start | end
+  checkedIn   String   @default("both") // what shows a break: transcript | audio | both
+  voice       String   @default("agent") // whose voice is listened to: agent | customer | both
   position    Int // place in the book, from 0
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -5897,5 +5901,81 @@ model CallAuditRule {
 
   @@index([ruleBookId, position])
   @@map("call_audit_rules")
+  @@schema("non_zero")
+}
+
+/// One audit of one recorded call: a method checks it against every rule of a rule book. A
+/// workflow step starts one for each of its calls and waits for all of them; the call audit queue
+/// runs them. Server-only (non_zero).
+model CallAudit {
+  id                  String    @id @default(cuid())
+  workspaceId         String // denormalized tenant key (stamped on insert)
+  ruleBookId          String // call_audit_rule_books.id
+  method              String // which method checks it (services/callAudit/methods)
+  // The call is one of these two: a desk call, or a recording given as a file
+  callId              String? // emails.id; its recording stays at the phone provider
+  recordingKey        String? // the recording in the object store
+  agentSide           String // left | right
+  status              String    @default("pending") // pending | running | done | failed
+  error               String? // why it failed, in words for the user
+  workflowExecutionId String // the run that waits for it
+  workflowStepName    String // the step in that run (its node path)
+  position            Int // place among the step's calls, from 0
+  startedAt           DateTime?
+  finishedAt          DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  results CallAuditResult[]
+
+  // A step that runs again finds its audits instead of starting them a second time.
+  @@unique([workflowExecutionId, workflowStepName, position])
+  @@index([workspaceId, createdAt])
+  @@index([status])
+  @@map("call_audits")
+  @@schema("non_zero")
+}
+
+/// What an audit found for one rule. It keeps the rule as it was checked, so the result still
+/// makes sense after the rule book changes. Server-only (non_zero).
+model CallAuditResult {
+  id            String   @id @default(cuid())
+  workspaceId   String // denormalized tenant key (stamped on insert)
+  auditId       String
+  ruleId        String // call_audit_rules.id
+  ruleName      String
+  ruleContent   String // sealed
+  rulePart      String
+  ruleCheckedIn String
+  ruleVoice     String
+  position      Int // place in the book, from 0
+  result        String   @default("unchecked") // broken | not_broken | unchecked
+  probability   Float? // that the rule was broken, 0 to 1; null when it wasn't
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  audit   CallAudit         @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  moments CallAuditMoment[]
+
+  @@index([auditId, position])
+  @@map("call_audit_results")
+  @@schema("non_zero")
+}
+
+/// A place in the call that shows a rule was broken. Server-only (non_zero).
+model CallAuditMoment {
+  id           String   @id @default(cuid())
+  workspaceId  String // denormalized tenant key (stamped on insert)
+  resultId     String
+  startSeconds Float
+  endSeconds   Float
+  speaker      String? // agent | customer; null for a silence, or when it isn't known who speaks
+  quote        String? // sealed: what was said; null when it was only heard in the audio
+  createdAt    DateTime @default(now())
+
+  result CallAuditResult @relation(fields: [resultId], references: [id], onDelete: Cascade)
+
+  @@index([resultId, startSeconds])
+  @@map("call_audit_moments")
   @@schema("non_zero")
 }

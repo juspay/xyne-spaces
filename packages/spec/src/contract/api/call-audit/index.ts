@@ -4,12 +4,11 @@ import { unreadableString } from '../../../core/unreadable-string.js';
 import { CALL_AUDIT_LIMITS, CALL_AUDIT_RUN_LIMITS } from '../../types.js';
 import { z } from 'zod';
 
-// Call audit (dashboard login): recorded calls checked against a rule book. So far the parts a run
-// is put together from:
+// Call audit (dashboard login): recorded calls checked against a rule book.
 // - Rule books: named lists of rules, shared by the whole workspace. Support admins write them;
 //   whoever manages a call desk may list them, to pick one. A rule's content is sealed
 //   (CallAuditRule): the controller checks it on facts, item by item (required, length cap).
-// - A call desk's recorded calls, for the desk's creator, owner and admins.
+// - A call desk's recorded calls, and running an audit on them, for the desk's creator, owner and admins.
 
 const dateish = z.union([z.date(), z.string()]);
 const ruleBookId = z.object({ ruleBookId: z.string().min(1) });
@@ -90,6 +89,27 @@ export const callAudit = route('/call-audit', {
       skipped: z.number(),
       /** There are more calls than one run takes; these are the newest. */
       hasMore: z.boolean(),
+    }),
+  },
+  /**
+   * Runs the workflow that audits this desk, once for all the calls. Answers 202: the results come
+   * later, in that run. 409 when no workflow is on for the desk.
+   */
+  deskAudit: {
+    method: 'POST',
+    path: '/desks/:channelId/audits',
+    params: deskId,
+    body: z.object({
+      ruleBookId: z.string().min(1),
+      callIds: z.array(z.string().min(1)).min(1).max(CALL_AUDIT_RUN_LIMITS.calls),
+    }),
+    response: z.object({
+      /** Calls being audited. */
+      started: z.number(),
+      /** Calls that can't be audited any more. */
+      skipped: z.number(),
+      /** The workflow run that audits them. */
+      runId: z.string(),
     }),
   },
   /** Every rule book that is not deleted, by name. */

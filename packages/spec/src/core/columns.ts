@@ -17,6 +17,8 @@ const brainPage = ['pageSlug', 'title', 'oneLiner', 'taskText', 'ownerLabel', 't
 const call = ['title', 'aiSummary', 'description'] as const;
 /** A call audit rule: what it says. Its short name stays readable (lists, results). */
 const callAuditRule = ['content'] as const;
+const callAuditResult = ['ruleContent'] as const;
+const callAuditMoment = ['quote'] as const;
 const callMessage = ['message'] as const;
 const canvas = ['title'] as const;
 const canvasComment = ['body'] as const;
@@ -120,6 +122,8 @@ export const UNREADABLE_PRISMA_COLUMNS = {
   BrainPage: brainPage,
   Call: call,
   CallAuditRule: callAuditRule,
+  CallAuditResult: callAuditResult,
+  CallAuditMoment: callAuditMoment,
   CallMessage: callMessage,
   Canvas: canvas,
   CanvasComment: canvasComment,

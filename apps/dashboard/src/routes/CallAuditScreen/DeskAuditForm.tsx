@@ -1,4 +1,6 @@
 import { useState, type ReactElement, type ReactNode } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { CALL_AUDIT_RUN_LIMITS } from '@xyne/shared';
 import { PlusDefault } from '@xyne/icons';
@@ -11,11 +13,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/Select';
-import { useHasResourceAccess } from '@/hooks/usePermissions';
-import type { AuditDesk } from '@/services/clients/callAuditApi';
+import { useHasResourceAccess, usePermissions } from '@/hooks/usePermissions';
+import { runDeskAudit, type AuditDesk } from '@/services/clients/callAuditApi';
+import { getApiErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/classNames';
 import { AgentPicker } from './AgentPicker';
-import { CALL_AUDIT_TRACK, CALL_RANGES, pluralize } from './callAudit.utils';
+import { CALL_AUDIT_TRACK, CALL_RANGES, failedWith, pluralize } from './callAudit.utils';
 import { DeskCalls } from './DeskCalls';
 import { LoadError } from './LoadError';
 import { RuleBookDialog } from './RuleBookDialog';
@@ -87,6 +90,9 @@ export const DeskAuditForm = ({ desks }: { desks: AuditDesk[] }): ReactElement =
   const [uncheckedIds, setUncheckedIds] = useState<ReadonlySet<string>>(new Set());
   const [showMissing, setShowMissing] = useState(false);
   const canEditRuleBooks = useHasResourceAccess('SUPPORT');
+  const canSeeWorkflows = usePermissions().some(({ resourceName }) => resourceName === 'WORKFLOWS');
+  const navigate = useNavigate();
+  const { workspaceId } = useParams();
   /** The rule book being written; `id` is null for a new one, and stays while the dialog closes. */
   const [editor, setEditor] = useState<{ open: boolean; id: string | null }>({
     open: false,
@@ -95,7 +101,8 @@ export const DeskAuditForm = ({ desks }: { desks: AuditDesk[] }): ReactElement =
   const { deskId, ruleBookId, agentIds, setPicks, ruleBooks, agents, calls } = audit;
 
   const listedCalls = calls.data?.calls ?? [];
-  const selectedCount = listedCalls.filter(call => !uncheckedIds.has(call.id)).length;
+  const selectedIds = listedCalls.map(call => call.id).filter(id => !uncheckedIds.has(id));
+  const selectedCount = selectedIds.length;
 
   const missing = {
     desk: deskId ? undefined : 'Pick a desk',
@@ -119,6 +126,27 @@ export const DeskAuditForm = ({ desks }: { desks: AuditDesk[] }): ReactElement =
     closeEditor();
   };
 
+  const run = useMutation({
+    mutationFn: (callIds: string[]) => runDeskAudit(deskId, { ruleBookId, callIds }),
+    onSuccess: ({ started, runId }, callIds) => {
+      const left = callIds.length - started;
+      toast.success(`Audit started on ${pluralize(started, 'call')}`, {
+        ...(left > 0 && { description: `${pluralize(left, 'call')} could not be audited` }),
+        ...(canSeeWorkflows && {
+          action: {
+            label: 'View run',
+            onClick: (): void => void navigate(`/${workspaceId}/workflows/runs/${runId}`),
+          },
+        }),
+      });
+    },
+    onError: error => {
+      toast.error(getApiErrorMessage(error, 'Could not start the audit'));
+      // The rule book was deleted meanwhile: take it off the list.
+      if (failedWith(error, 404)) void ruleBooks.refetch();
+    },
+  });
+
   const handleRun = (): void => {
     const firstMissing = (['desk', 'ruleBook', 'agents'] as const).find(field => missing[field]);
     if (firstMissing || selectedCount === 0) {
@@ -126,10 +154,7 @@ export const DeskAuditForm = ({ desks }: { desks: AuditDesk[] }): ReactElement =
       if (firstMissing) document.getElementById(FIELD_IDS[firstMissing])?.focus();
       return;
     }
-    // TODO: start the run once its API exists.
-    toast.info('Running audits is not connected yet', {
-      description: 'For now this page only picks the calls and the rule book.',
-    });
+    run.mutate(selectedIds);
   };
 
   return (
@@ -280,6 +305,7 @@ export const DeskAuditForm = ({ desks }: { desks: AuditDesk[] }): ReactElement =
             onClick={handleRun}
             // Until the picked calls are here, the count is not theirs.
             disabled={calls.isLoading || calls.isPlaceholderData}
+            loading={run.isPending}
             data-track-category={CALL_AUDIT_TRACK}
             data-track-name='Run_Audit'
           >

@@ -1,7 +1,8 @@
 import type { Prisma } from '@prisma/client';
 import { CALL_AUDIT_RUN_LIMITS, UNMATCHED_AGENT } from '@xyne/shared';
-import { derive } from '@xyne/spec';
+import { derive, type TelephonyCallState } from '@xyne/spec';
 import { db } from '@/database/client';
+import type { DbEmail } from '@/database/db';
 import { readFacts } from '@/database/readFacts';
 import { mapWithConcurrency } from '@/utils/concurrency';
 
@@ -15,7 +16,7 @@ const MAX_PAGES = 20;
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
-interface Desk {
+export interface Desk {
   workspaceId: string;
   channelId: string;
 }
@@ -28,6 +29,28 @@ interface DeskCall {
   startedAt: Date;
   duration: string | null;
 }
+
+const CALL_COLUMNS = { id: true, createdAt: true, sentByUserId: true, body: true } satisfies Prisma.EmailSelect;
+type CallRow = DbEmail<{ select: typeof CALL_COLUMNS }>;
+
+/** What each row's sealed body says of the call; null for a row that is not a call. */
+async function callStates(rows: CallRow[], workspaceId: string): Promise<(TelephonyCallState | null)[]> {
+  const facts = await readFacts('Email', rows, { body: { callState: derive.callState } }, workspaceId);
+  return facts.map(({ body }) => body?.callState ?? null);
+}
+
+/** Only an answered call with a recording can be audited. */
+const canBeAudited = (call: TelephonyCallState): boolean =>
+  !!call.recording && !!call.status?.toLowerCase().startsWith('answered');
+
+const toDeskCall = (row: CallRow, call: TelephonyCallState): DeskCall => ({
+  id: row.id,
+  agentId: row.sentByUserId ?? UNMATCHED_AGENT,
+  providerAgent: call.agent ?? null,
+  customerNumber: call.from ?? null,
+  startedAt: row.createdAt,
+  duration: call.duration ?? null,
+});
 
 /** Who took calls on the desk lately: user ids, and UNMATCHED_AGENT for calls matched to nobody. */
 export async function findDeskAgentIds(desk: Desk): Promise<string[]> {
@@ -57,28 +80,21 @@ async function newestRecorded(desk: Desk, where: Prisma.EmailWhereInput, wanted:
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const rows = await db.email.findMany({
       where: { ...desk, ...where },
-      select: { id: true, createdAt: true, sentByUserId: true, body: true },
+      select: CALL_COLUMNS,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: PAGE_SIZE,
       ...(cursor && { cursor: { id: cursor }, skip: 1 }),
     });
-    const facts = await readFacts('Email', rows, { body: { callState: derive.callState } }, desk.workspaceId);
+    const states = await callStates(rows, desk.workspaceId);
 
     for (const [index, row] of rows.entries()) {
-      const call = facts[index].body?.callState;
+      const call = states[index];
       if (!call) continue; // not a call
-      if (!call.recording || !call.status?.toLowerCase().startsWith('answered')) {
+      if (!canBeAudited(call)) {
         skipped += 1;
         continue;
       }
-      calls.push({
-        id: row.id,
-        agentId: row.sentByUserId ?? UNMATCHED_AGENT,
-        providerAgent: call.agent ?? null,
-        customerNumber: call.from ?? null,
-        startedAt: row.createdAt,
-        duration: call.duration ?? null,
-      });
+      calls.push(toDeskCall(row, call));
       if (calls.length === wanted) return { calls, skipped, cutShort: false };
     }
     if (rows.length < PAGE_SIZE) return { calls, skipped, cutShort: false };
@@ -102,4 +118,45 @@ export async function findDeskCalls(desk: Desk, agentIds: string[], { last, unit
     skipped: walks.reduce((sum, walk) => sum + walk.skipped, 0),
     hasMore: calls.length > max || walks.some((walk) => walk.cutShort),
   };
+}
+
+/** The picked calls of the desk that can still be audited. */
+export async function findPickedCalls(desk: Desk, callIds: string[]): Promise<DeskCall[]> {
+  const rows = await db.email.findMany({ where: { ...desk, id: { in: callIds } }, select: CALL_COLUMNS });
+  const states = await callStates(rows, desk.workspaceId);
+  return rows.flatMap((row, index) => {
+    const call = states[index];
+    return call && canBeAudited(call) ? [toDeskCall(row, call)] : [];
+  });
+}
+
+/** A call's desk, and where the phone provider keeps its recording. */
+export async function findRecording(callId: string, workspaceId: string): Promise<{ deskId: string; url: string | null } | null> {
+  const row = await db.email.findFirst({ where: { id: callId, workspaceId }, select: { ...CALL_COLUMNS, channelId: true } });
+  if (!row) return null;
+  const [call] = await callStates([row], workspaceId);
+  return call ? { deskId: row.channelId, url: call.recording?.trim() || null } : null;
+}
+
+export interface CallDetails {
+  deskId: string;
+  agentName: string;
+  startedAt: Date;
+}
+
+/** Whose calls these are, by call id. A call that is gone is left out. */
+export async function findCallDetails(callIds: string[], workspaceId: string): Promise<Map<string, CallDetails>> {
+  const rows = await db.email.findMany({
+    where: { id: { in: callIds }, workspaceId },
+    select: { id: true, channelId: true, sentByUserId: true, createdAt: true },
+  });
+  const agentIds = [...new Set(rows.flatMap(({ sentByUserId }) => sentByUserId ?? []))];
+  const agents = await db.user.findMany({ where: { id: { in: agentIds }, workspaceId }, select: { id: true, name: true, displayName: true } });
+  const names = new Map(agents.map(({ id, name, displayName }) => [id, displayName || name]));
+  return new Map(
+    rows.map((row) => [
+      row.id,
+      { deskId: row.channelId, agentName: names.get(row.sentByUserId ?? '') ?? 'Unknown agent', startedAt: row.createdAt },
+    ]),
+  );
 }

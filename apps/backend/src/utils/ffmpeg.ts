@@ -170,3 +170,28 @@ export async function transcodeToCompatMp4(
     timeoutMs,
   });
 }
+
+/** Any audio as a 16-bit WAV file of one or two channels. Reads no further than `maxSeconds`. */
+export async function decodeToWav(
+  inputPath: string,
+  outputPath: string,
+  { sampleRate, maxSeconds, timeoutMs }: { sampleRate: number; maxSeconds: number; timeoutMs: number },
+): Promise<void> {
+  await runMediaBinary(
+    'ffmpeg',
+    [
+      '-nostdin', '-y',
+      '-protocol_whitelist', 'file',
+      '-i', inputPath,
+      '-t', String(maxSeconds),
+      '-map', '0:a:0',
+      '-af', 'aformat=channel_layouts=mono|stereo',
+      '-ar', String(sampleRate),
+      '-c:a', 'pcm_s16le',
+      '-fflags', '+bitexact', '-flags:a', '+bitexact',
+      '-f', 'wav',
+      outputPath,
+    ],
+    { timeoutMs },
+  );
+}

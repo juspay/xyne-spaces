@@ -609,6 +609,12 @@ export class ACLFactory {
       return new BaseQueryACL(ctx, prisma)
     case 'callAuditRule':
       return new BaseQueryACL(ctx, prisma)
+    case 'callAudit':
+      return new BaseQueryACL(ctx, prisma)
+    case 'callAuditResult':
+      return new BaseQueryACL(ctx, prisma)
+    case 'callAuditMoment':
+      return new BaseQueryACL(ctx, prisma)
     case 'connectGroup':
       // Slack Connect reach table — default ACL in Phase 1 (no per-row restriction yet).
       return new BaseQueryACL(ctx, prisma)

@@ -46,6 +46,15 @@ export interface AuditCalls {
   hasMore: boolean;
 }
 
+export interface StartedAudit {
+  /** Calls being audited. */
+  started: number;
+  /** Calls that can't be audited any more. */
+  skipped: number;
+  /** The workflow run that audits them. */
+  runId: string;
+}
+
 export interface RuleBookSummary {
   id: string;
   name: string;
@@ -90,6 +99,15 @@ export async function listAuditCalls(
   const res = await apiInstance.get<AuditCalls>(`${deskPath(deskId)}/calls`, {
     params: { agentIds: agentIds.join(','), ...range },
   });
+  return res.data;
+}
+
+/** Audits the picked calls against the rule book. The results come later, in the workflow run. */
+export async function runDeskAudit(
+  deskId: string,
+  input: { ruleBookId: string; callIds: string[] },
+): Promise<StartedAudit> {
+  const res = await apiInstance.post<StartedAudit>(`${deskPath(deskId)}/audits`, input);
   return res.data;
 }
 
