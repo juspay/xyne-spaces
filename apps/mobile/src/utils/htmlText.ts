@@ -31,6 +31,94 @@ export function stripHtmlTags(html: string, tagPattern: RegExp = HTML_TAG): stri
   return replaceUntilStable(html.slice(0, end), tagPattern) + html.slice(end);
 }
 
+/** Wraps the trimmed content of each `<tag>…</tag>` in a Markdown marker. */
+export function wrapTagContent(html: string, tags: string, marker: string): string {
+  const pattern = new RegExp(`<(?:${tags})\\b[^>]*>([\\s\\S]*?)</(?:${tags})>`, 'gi');
+  return html.replace(pattern, (_, inner: string) => `${marker}${inner.trim()}${marker}`);
+}
+
+/** Bold, italic and underline tags to Markdown. Underline needs `md4cFlags.underline`. */
+export function convertEmphasisTags(html: string): string {
+  let md = wrapTagContent(html, 'strong|b', '**');
+  md = md.replace(
+    // The text stops at the first `</u>`, so a pair that does not match is not searched to the end.
+    /<(?:em|i)\b[^>]*>\s*<u\b[^>]*>([^<]*(?:<(?!\/u>)[^<]*)*)<\/u>\s*<\/(?:em|i)>/gi,
+    (_, inner: string) => `*__${inner.trim()}__*`,
+  );
+  md = wrapTagContent(md, 'u', '__');
+  return wrapTagContent(md, 'em|i', '*');
+}
+
+const MAX_WHITESPACE_RUN = 100;
+const MAX_BREAK_RUN = 50;
+const LONG_WHITESPACE = new RegExp(`\\s{${MAX_WHITESPACE_RUN},}`, 'g');
+const LONG_BREAK_RUN = new RegExp(`(?:<br\\s*/?>\\s*){${MAX_BREAK_RUN},}`, 'gi');
+
+/** Shortens runs of whitespace or `<br>` that no real message contains. */
+export function capHtmlRuns(html: string): string {
+  return html
+    .replace(LONG_WHITESPACE, run => run.slice(0, MAX_WHITESPACE_RUN))
+    .replace(LONG_BREAK_RUN, '<br>'.repeat(MAX_BREAK_RUN));
+}
+
+const MAX_BROKEN_TAGS = 20;
+const MAX_QUOTES_IN_TAG = 100;
+const MAX_TAG_DEPTH = 300;
+/** Each unclosed tag makes the converters search the rest, once for every few of its attributes. */
+const MAX_UNCLOSED_COST = 10_000_000;
+const ATTRIBUTE_LENGTH = 20;
+/** The tags whose end the converters search for. */
+const PAIRED_TAG =
+  /^(?:a|b|blockquote|body|cite|citation|code|codeblock|del|em|i|li|mention|ol|p|pre|s|script|span|strike|strong|style|table|t[dhr]|u|ul)$/;
+
+const countOf = (text: string, part: string): number => text.split(part).length - 1;
+
+/**
+ * True for HTML so broken or deeply nested that the regex converters would
+ * freeze the app or overflow the stack. Scans the text once.
+ */
+export function isUnsafeToConvert(html: string): boolean {
+  let unclosed = countOf(html.slice(html.lastIndexOf('<![endif]') + 1), '<!--[if');
+  let broken = 0;
+  const open: string[] = [];
+  const costs: number[] = [];
+
+  for (const [, body = '', end] of html.matchAll(/<([^<>]*)(>?)/g)) {
+    if (!end && !body.startsWith('!--') && ++broken > MAX_BROKEN_TAGS) return true;
+    if (countOf(body, '"') + countOf(body, "'") > MAX_QUOTES_IN_TAG) return true;
+
+    // Read as the converters do: `<b/>` and `<b-x>` open a `b`, and only `</b>` closes it.
+    const [, slash, rawName, rest = ''] = /^(\/?)([a-z][a-z0-9]*)([^]*)/i.exec(body) ?? [];
+    const name = rawName?.toLowerCase();
+    if (!end || !name || !PAIRED_TAG.test(name)) continue;
+    if (!slash) {
+      if (open.push(name) > MAX_TAG_DEPTH) return true;
+      costs.push(1 + rest.length / ATTRIBUTE_LENGTH);
+      continue;
+    }
+    const start = open.lastIndexOf(name);
+    if (rest || start < 0) continue;
+    open.length = start;
+    for (const cost of costs.splice(start).slice(1)) unclosed += cost;
+  }
+
+  for (const cost of costs) unclosed += cost;
+  return unclosed * html.length > MAX_UNCLOSED_COST;
+}
+
+/** Plain text for HTML that `isUnsafeToConvert` rejects; never searches past the next `<`. */
+export function unsafeHtmlToText(html: string): string {
+  const text = html
+    .replace(/<(?:script|style|title)\b[^<>]*>[^<]*/gi, '')
+    .replace(/<a\b[^<>]*>/gi, tag => `${/\bhref="(https?:[^"]*)"/i.exec(tag)?.[1] ?? ''} `)
+    .replace(/<(?:br|\/?(?:p|div|li|tr))\b[^<>]*>/gi, '\n')
+    .replace(/<\/?t[dh]\b[^<>]*>/gi, ' ')
+    .replace(/<[/!a-z][^<>]*>/gi, '');
+  return decodeBasicEntities(text)
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 const NAMED_ENTITIES: Record<string, string> = {
   amp: '&',
   lt: '<',

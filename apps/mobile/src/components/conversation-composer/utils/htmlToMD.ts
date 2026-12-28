@@ -32,7 +32,15 @@ import {
   MENTION_GROUP_SCHEME,
   MENTION_USER_SCHEME,
 } from './mentionSchemes';
-import { decodeBasicEntities, stripHtmlTags } from '@/src/utils/htmlText';
+import {
+  capHtmlRuns,
+  convertEmphasisTags,
+  decodeBasicEntities,
+  isUnsafeToConvert,
+  stripHtmlTags,
+  unsafeHtmlToText,
+  wrapTagContent,
+} from '@/src/utils/htmlText';
 import {
   isUndecryptableMessage,
   UNDECRYPTABLE_MESSAGE_TEXT,
@@ -224,7 +232,9 @@ const htmlToMDInternal = (html: string, selfUserId?: string): HtmlToMDResult => 
     };
   }
 
-  let md = normalizeMessageHtmlForSend(html);
+  if (isUnsafeToConvert(html)) return { markdown: unsafeHtmlToText(html), hasSelfMention: false };
+
+  let md = normalizeMessageHtmlForSend(capHtmlRuns(html));
   let hasSelfMention = false;
 
   // 1. Code blocks: <pre...><code class="language-xxx">...</code></pre>
@@ -255,7 +265,7 @@ const htmlToMDInternal = (html: string, selfUserId?: string): HtmlToMDResult => 
   });
 
   // 4. Strikethrough — before generic spans are stripped (md4c: ~~text~~)
-  md = md.replace(/<(?:s|del|strike)\b[^>]*>\s*([\s\S]*?)\s*<\/(?:s|del|strike)>/gi, '~~$1~~');
+  md = wrapTagContent(md, 's|del|strike', '~~');
   md = md.replace(
     /<span\b[^>]*\bstyle="[^"]*text-decoration:\s*line-through\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
     '~~$1~~',
@@ -342,20 +352,8 @@ const htmlToMDInternal = (html: string, selfUserId?: string): HtmlToMDResult => 
     '__$1__',
   );
 
-  // 7. Bold: <strong>, <b>
-  md = md.replace(/<(?:strong|b)\b[^>]*>\s*([\s\S]*?)\s*<\/(?:strong|b)>/gi, '**$1**');
-
-  // 8. Combined italic+underline: <em><u>...</u></em>
-  md = md.replace(
-    /<(?:em|i)\b[^>]*>\s*<u\b[^>]*>\s*([\s\S]*?)\s*<\/u>\s*<\/(?:em|i)>/gi,
-    '*__$1__*',
-  );
-
-  // 9. Underline: <u> (requires md4cFlags.underline = true on EnrichedMarkdownText)
-  md = md.replace(/<u\b[^>]*>\s*([\s\S]*?)\s*<\/u>/gi, '__$1__');
-
-  // 10. Italic: <em>, <i> (covers <em class="italic"> from rawHtmlTransformer)
-  md = md.replace(/<(?:em|i)\b[^>]*>\s*([\s\S]*?)\s*<\/(?:em|i)>/gi, '*$1*');
+  // 7–10. Bold, italic + underline, underline, italic
+  md = convertEmphasisTags(md);
 
   // 11. Links: <a href="url">text</a>
   md = md.replace(/<a[^>]*href=["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi, '[$2]($1)');

@@ -17,7 +17,12 @@ import {
   MENTION_GROUP_SCHEME,
   MENTION_USER_SCHEME,
 } from './mentionSchemes';
-import { decodeBasicEntities, stripHtmlTags } from '@/src/utils/htmlText';
+import {
+  convertEmphasisTags,
+  decodeBasicEntities,
+  stripHtmlTags,
+  wrapTagContent,
+} from '@/src/utils/htmlText';
 
 const EMOJI_PLACEHOLDER_OPEN = 'xemoji:';
 const EMOJI_PLACEHOLDER_CLOSE = ':emojix';
@@ -205,7 +210,7 @@ export function htmlInlineToMarkdown(html: string): string {
   });
 
   // Strikethrough.
-  md = md.replace(/<(?:s|del|strike)\b[^>]*>\s*([\s\S]*?)\s*<\/(?:s|del|strike)>/gi, '~~$1~~');
+  md = wrapTagContent(md, 's|del|strike', '~~');
   md = md.replace(
     /<span\b[^>]*\bstyle="[^"]*text-decoration:\s*line-through\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
     '~~$1~~',
@@ -275,13 +280,7 @@ export function htmlInlineToMarkdown(html: string): string {
   );
 
   // Bold, italic+underline combo, underline, italic, links.
-  md = md.replace(/<(?:strong|b)\b[^>]*>\s*([\s\S]*?)\s*<\/(?:strong|b)>/gi, '**$1**');
-  md = md.replace(
-    /<(?:em|i)\b[^>]*>\s*<u\b[^>]*>\s*([\s\S]*?)\s*<\/u>\s*<\/(?:em|i)>/gi,
-    '*__$1__*',
-  );
-  md = md.replace(/<u\b[^>]*>\s*([\s\S]*?)\s*<\/u>/gi, '__$1__');
-  md = md.replace(/<(?:em|i)\b[^>]*>\s*([\s\S]*?)\s*<\/(?:em|i)>/gi, '*$1*');
+  md = convertEmphasisTags(md);
   md = md.replace(/<a[^>]*href=["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi, '[$2]($1)');
 
   // Defensive: composer custom-emoji shortcode that leaked into body text.

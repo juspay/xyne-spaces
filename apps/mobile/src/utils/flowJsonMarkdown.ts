@@ -114,7 +114,7 @@ export type FlowTextNormalizationOptions = {
   omitButtons?: boolean;
 };
 
-const FLOW_JSON_DIV_PATTERN = /<div\b[^>]*\bdata-flow-json\s*=\s*(["'])([\s\S]*?)\1[^>]*>/gi;
+const FLOW_JSON_DIV_PATTERN = /<div\b[^<>]*\bdata-flow-json\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>/gi;
 const ANGLE_LINK_PATTERN = /<(https?:[^|>]*)\|([^>]+)>|<(https?:[^>\s]+)>/g;
 const FLOW_MENTION_PATTERN = /<(userid|channelid|groupid|broadcast):([^:>]+)(?::([^>]+))?>/gi;
 const USER_MENTION_PATTERN = /<@([A-Za-z0-9_.-]+)(?:\|([^>]*))?>/g;
@@ -683,8 +683,10 @@ export const parseFlowJsonParts = (html: string): FlowJsonPart[] => {
   const parts: FlowJsonPart[] = [];
   const lowerHtml = html.toLowerCase();
   let cursor = 0;
-  for (const match of html.matchAll(FLOW_JSON_DIV_PATTERN)) {
-    const parsed = parseFlowDefinition(match[2] ?? '');
+  // Nothing can match after the last `>`; broken markup there is slow to search.
+  const searchable = html.slice(0, html.lastIndexOf('>') + 1);
+  for (const match of searchable.matchAll(FLOW_JSON_DIV_PATTERN)) {
+    const parsed = parseFlowDefinition(match[1] ?? match[2] ?? '');
     if (!parsed) continue;
 
     const start = match.index ?? 0;
