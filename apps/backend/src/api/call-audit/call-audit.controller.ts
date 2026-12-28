@@ -1,11 +1,11 @@
 import { AccessType, CALL_AUDIT_LIMITS, ChannelType } from '@xyne/shared';
 import { api, type FieldFacts, type RouteBody } from '@xyne/spec';
 import { authorizeAppDeskManager } from '@/api/integrations/app-desk.controller';
-import { createRuleBookTx, saveRuleBookTx, withRules, type RuleBookInput, type RuleBookWithRules } from '@/bypassAcl/transactions/callAuditController';
 import { db } from '@/database/client';
 import { ContractError, controller, type AccessCheck } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
 import { findDeskAgentIds, findDeskCalls } from '@/services/callAudit/deskCalls';
+import { createRuleBookTx, saveRuleBookTx, withRules, type RuleBookInput, type RuleBookWithRules } from '@/services/callAudit/ruleBooks';
 import type { AuthenticatedUser } from '@/types/express';
 import { listManagedDesks } from '@/utils/channelMembership';
 import { logger } from '@/utils/logger';
