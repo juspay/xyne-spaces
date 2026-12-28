@@ -226,7 +226,7 @@ function normalizeBodyHtml(bodyHtml: string, bodyText: string): string {
   return buildComposerContentForSend(bodyText, bodyHtml) ?? '';
 }
 
-export function hasMeaningfulBody(html: string): boolean {
+function hasMeaningfulBody(html: string): boolean {
   if (!html.trim()) return false;
   if (IMAGE_TAG_RE.test(html)) return true;
   return stripHtml(html).trim().length > 0;

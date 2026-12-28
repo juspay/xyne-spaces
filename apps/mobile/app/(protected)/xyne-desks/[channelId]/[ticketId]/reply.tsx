@@ -1,8 +1,6 @@
 import { useCallback, useMemo, useState, type ReactElement } from 'react';
 import { View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import 'react-native-get-random-values';
-import { v4 as uuidv4 } from 'uuid';
 
 import { useAuth } from '@/src/contexts/AuthContext';
 import {
@@ -20,7 +18,6 @@ import { clearTicketDetailPaintCache } from '@/src/features/xyne-desks/detail/ut
 import { resolveDeskMailboxIdentity } from '@/src/features/xyne-desks/detail/utils/resolve-desk-mailbox-identity';
 import { clearTicketsPaintCache } from '@/src/features/xyne-desks/tickets/utils';
 import { useCachedQuery } from '@/src/hooks/useCachedQuery';
-import { useQuery } from '@/src/hooks/useQuery';
 import { useUsers } from '@/src/hooks/useUsers';
 import { useZero } from '@/src/hooks/useZero';
 import { showMessageToast } from '@/src/utils/toast';
@@ -80,32 +77,6 @@ export default function MailboxReplyScreen(): ReactElement {
     () => detail?.emailDrafts.find(draft => draft.userId === user?.user_id) ?? null,
     [detail?.emailDrafts, user?.user_id],
   );
-  // The first autosave creates the draft. Known by its id, it must not remount the composer as a
-  // draft from elsewhere does: that would drop the recipients, subject and files entered so far.
-  const [newDraftId] = useState<string>(() => uuidv4());
-  const loadedDraftId = ownDraft && ownDraft.id !== newDraftId ? ownDraft.id : null;
-
-  // Once the user has edited, a draft that loads or is deleted elsewhere must not remount it either.
-  const composerKey = `${detail?.id ?? 'loading'}:${loadedDraftId ?? 'no-draft'}`;
-  const [editedComposerKey, setEditedComposerKey] = useState<string | null>(null);
-  const handleUserEdit = useCallback((): void => {
-    setEditedComposerKey(prev => prev ?? composerKey);
-  }, [composerKey]);
-
-  // Not the cached query: files missing from an old copy would be removed by the next autosave.
-  const [savedDrafts, savedDraftsDetails] = useQuery(
-    queries.getDraftForConversationV2({
-      conversationId: detail?.conversationId ?? '',
-      channelId,
-      isMember,
-    }),
-    { enabled: Boolean(detail?.conversationId && isMember) },
-  );
-  const savedAttachmentIds = useMemo((): string[] | undefined => {
-    if (savedDraftsDetails.type !== 'complete') return undefined;
-    const ids = savedDrafts?.find(draft => draft.userId === user?.user_id)?.attachmentIds;
-    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
-  }, [savedDrafts, savedDraftsDetails.type, user?.user_id]);
 
   const initialRecipients = useMemo(
     () =>
@@ -139,11 +110,6 @@ export default function MailboxReplyScreen(): ReactElement {
         return;
       }
 
-      if (loadedDraftId && !savedAttachmentIds) {
-        showMessageToast('Draft files are still loading. Try again in a moment.');
-        return;
-      }
-
       setIsSending(true);
       try {
         const response = await sendMailboxReply({
@@ -172,7 +138,7 @@ export default function MailboxReplyScreen(): ReactElement {
         router.back();
       } catch (error) {
         showMessageToast(getMailboxReplySendErrorMessage(error));
-        // Not after a success: the draft would be saved again while the screen closes.
+      } finally {
         setIsSending(false);
       }
     },
@@ -184,10 +150,8 @@ export default function MailboxReplyScreen(): ReactElement {
       isMember,
       isSending,
       latestEmail?.id,
-      loadedDraftId,
       ownDraft?.id,
       router,
-      savedAttachmentIds,
       workspaceSessionKey,
       xyneId,
       zero,
@@ -199,15 +163,13 @@ export default function MailboxReplyScreen(): ReactElement {
       <Stack.Screen options={{ headerShown: false }} />
 
       <MailboxReply
-        key={editedComposerKey ?? composerKey}
+        key={`${detail?.id ?? 'loading'}:${ownDraft?.id ?? 'no-draft'}`}
         fromEmail={deskMailbox.fromEmail}
         users={users}
         channelId={channelId}
         conversationId={detail?.conversationId ?? undefined}
         threadEmails={detail?.emails ?? []}
-        draftId={ownDraft?.id ?? newDraftId}
-        savedAttachmentIds={savedAttachmentIds}
-        onUserEdit={handleUserEdit}
+        draftId={ownDraft?.id ?? undefined}
         replyMode={replyMode}
         onReplyModeChange={setReplyMode}
         recipientPresetKey={recipientPresetKey}

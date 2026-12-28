@@ -131,7 +131,7 @@ export default function MailboxComposeScreen(): ReactElement {
         router.back();
       } catch (error) {
         showMessageToast(getMailboxReplySendErrorMessage(error));
-        // Not after a success: the email would be saved as a draft again while the screen closes.
+      } finally {
         setIsSending(false);
       }
     },

@@ -100,30 +100,6 @@ export function mailboxAttachmentFromPicked(picked: ComposerAttachment): Mailbox
   };
 }
 
-/** Adds the files saved with a draft. Only their ids are stored, so they get a stand-in name. */
-export function addSavedMailboxAttachments(
-  attachments: MailboxEmailAttachment[],
-  savedIds: readonly string[],
-  removedIds: ReadonlySet<string>,
-): MailboxEmailAttachment[] {
-  const currentIds = new Set(attachments.map(attachment => attachment.serverId));
-  const missing = savedIds.filter(id => !currentIds.has(id) && !removedIds.has(id));
-  if (missing.length === 0) return attachments;
-
-  return [
-    ...missing.map((id): MailboxEmailAttachment => ({
-      clientId: id,
-      serverId: id,
-      originalFilename: 'Attachment',
-      mimetype: 'application/octet-stream',
-      size: 0,
-      localUri: '',
-      status: 'uploaded',
-    })),
-    ...attachments,
-  ];
-}
-
 export function uploadedMailboxAttachmentIds(
   attachments: readonly MailboxEmailAttachment[],
 ): string[] {
