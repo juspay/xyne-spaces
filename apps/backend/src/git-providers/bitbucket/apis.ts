@@ -4,6 +4,7 @@ import { transformBitbucketDiff } from '@/utils/diffUtils';
 import { PullRequestData, BitbucketDuplicatePRError } from '@/types/bitbucket';
 import { config } from '@/config/env';
 import { sendExternal } from '@/services/encryption/egress';
+import { GIT_SHA_PATTERN, pathSegment } from '../urlParts';
 
 const BASE_URL = config.bitbucket.baseUrl;
 
@@ -35,8 +36,8 @@ export class BitbucketManager {
    * Builds a Bitbucket API URL for pull requests
    */
   private buildPullRequestUrl(projectKey: string, repoSlug: string, prId?: number): string {
-    const baseUrl = `${BASE_URL}/projects/${projectKey}/repos/${repoSlug}/pull-requests`;
-    return prId ? `${baseUrl}/${prId}` : baseUrl;
+    const baseUrl = `${BASE_URL}/projects/${pathSegment(projectKey)}/repos/${pathSegment(repoSlug)}/pull-requests`;
+    return prId ? `${baseUrl}/${pathSegment(prId)}` : baseUrl;
   }
 
     /**
@@ -64,7 +65,7 @@ export class BitbucketManager {
 
     async getLatestCommit(projectKey: string, repoSlug: string, branch: string): Promise<{ id: string } | null> {
         try {
-            const url = `${BASE_URL}/projects/${projectKey}/repos/${repoSlug}/commits?until=${encodeURIComponent(branch)}&limit=1`;
+            const url = `${BASE_URL}/projects/${pathSegment(projectKey)}/repos/${pathSegment(repoSlug)}/commits?until=${encodeURIComponent(branch)}&limit=1`;
             const response = await this.makeRequest<{ values: Array<{ id: string }> }>(url, 'GET');
             return response.data.values?.[0] || null;
         } catch (error) {
@@ -75,7 +76,7 @@ export class BitbucketManager {
 
     async getDiff(projectKey: string, repoSlug: string, sinceHash: string, untilHash: string): Promise<any[]> {
         try {
-            const url = `${BASE_URL}/projects/${projectKey}/repos/${repoSlug}/compare/diff?from=${untilHash}&to=${sinceHash}&contextLines=3`;
+            const url = `${BASE_URL}/projects/${pathSegment(projectKey)}/repos/${pathSegment(repoSlug)}/compare/diff?from=${encodeURIComponent(untilHash)}&to=${encodeURIComponent(sinceHash)}&contextLines=3`;
             const response = await this.makeRequest<{ diffs: any[] }>(url, 'GET');
 
             if (!response.data.diffs) {
@@ -91,7 +92,7 @@ export class BitbucketManager {
 
     async getPRDiff(projectKey: string, repoSlug: string, prId: number): Promise<any[]> {
       try {
-        const url = `${BASE_URL}/projects/${projectKey}/repos/${repoSlug}/pull-requests/${prId}/diff?contextLines=3`;
+        const url = `${BASE_URL}/projects/${pathSegment(projectKey)}/repos/${pathSegment(repoSlug)}/pull-requests/${pathSegment(prId)}/diff?contextLines=3`;
         const response = await this.makeRequest<{ diffs: any[] }>(url, 'GET');
 
         if (!response.data.diffs) return [];
@@ -252,6 +253,9 @@ export class BitbucketManager {
     description: string
   ) {
     try {
+      if (!GIT_SHA_PATTERN.test(commitHash)) {
+        throw new Error('Invalid commit hash for a build status');
+      }
       const buildStatusUrl = `${config.bitbucket.baseUrl}/rest/build-status/1.0/commits/${commitHash}`;
       const payload = {
         state,
@@ -295,9 +299,8 @@ export class BitbucketManager {
     repositorySlug: string,
     username: string
   ): Promise<{ success: boolean; error?: string }> {
-    const url = `${BASE_URL}/projects/${projectKey}/repos/${repositorySlug}/permissions/users?name=${encodeURIComponent(username)}&permission=REPO_WRITE`;
-
     try {
+      const url = `${BASE_URL}/projects/${pathSegment(projectKey)}/repos/${pathSegment(repositorySlug)}/permissions/users?name=${encodeURIComponent(username)}&permission=REPO_WRITE`;
       const response = await fetch(url, {
         method: 'PUT',
         headers: this.getAuthHeaders(),
