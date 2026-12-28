@@ -262,7 +262,8 @@ export { listFormFieldValues } from '@/api/form-field-values/form-field-values.c
 export { convertOfficeToPdf } from '@/api/office-conversion/office-conversion.controller';
 export { executeFlowAction } from '@/apps/controllers/flowController';
 export { conversationController } from '@/controllers/conversationController';
-export { multiPullRequestController } from '@/controllers/multiPullRequestController';
+// Disabled (unused route)
+// export { multiPullRequestController } from '@/controllers/multiPullRequestController';
 export { clawAgentAppToken, clawAgentDirectoryGroups, clawAgentDirectoryUser, clawAgentDirectoryUsers, clawAgentPasskeyVouch, clawAgentWebOrigin, clawAgentPersonBotNote, clawAgentUserBinding } from '@/api/claw-agents/claw-agents.controller';
 export { initiateCall, joinCall, leaveCall } from '@/api/calls/calls.controller';
 export { callRoutingBackfillRun, callRoutingBackfillStatus } from '@/api/admin/call-routing-backfill.controller';
