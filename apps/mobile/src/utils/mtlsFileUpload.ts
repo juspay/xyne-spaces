@@ -10,7 +10,6 @@ import {
   encodeFileHeader,
   FILE_ENCRYPTION_HEADER,
   FILE_ENCRYPTION_HEADER_VALUE,
-  FILE_ID_LENGTH,
   isClientEncryptedFileRoute,
   isValidFileChunkSize,
   toBase64,
@@ -20,6 +19,9 @@ import { v4 as uuidv4 } from 'uuid';
 import { LotusTransitKey } from '@/src/modules/transit-key/NativeTransitKeyModule';
 import { getActiveFileChunkSize, getActiveKeyring } from '@/src/services/encryption/activeKeyring';
 import { fileUriToNativePath, getResponseText, mtlsFetch } from './mtlsHttpClient';
+
+/** Bytes in an encrypted file's id. `encodeFileHeader` throws on any other length. */
+const FILE_ID_LENGTH = 16;
 
 export interface MultipartFile {
   uri: string;
