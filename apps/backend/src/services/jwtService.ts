@@ -121,7 +121,7 @@ export class JwtService {
   }
 
   private verifyEdDsa(token: string): JwtPayload {
-    if (!tokenSignKey()) throw new Error('TOKEN_SIGN_KEY is not set');
+    if (!tokenSignKey()) throw new Error('TOKEN_SIGNING_KEY is not set');
     const claims = verifySignedToken(token, ACCESS_TOKEN_TYP);
     if (!claims) throw new Error('Invalid JWT token');
     const aud = claims.aud;
@@ -200,6 +200,6 @@ export function assertJwtSecretConfigured(): void {
     throw new Error('JWT_SECRET environment variable is required and must be at least 32 characters');
   }
   if (!tokenSignKey()) {
-    throw new Error('TOKEN_SIGN_KEY environment variable is required');
+    throw new Error('TOKEN_SIGNING_KEY environment variable is required');
   }
 }

@@ -33,11 +33,8 @@ type signer struct {
 	kid string
 }
 
-// newSigner reads a PKCS#8 PEM P-256 private key and the id it is known by.
-func newSigner(privateKeyPEM, kid string) (*signer, error) {
-	if kid == "" {
-		return nil, errors.New("signing key id is empty")
-	}
+// newSigner reads a PKCS#8 PEM P-256 private key; its id is derived from the public key (keyID).
+func newSigner(privateKeyPEM string) (*signer, error) {
 	block, _ := pem.Decode([]byte(strings.ReplaceAll(privateKeyPEM, `\n`, "\n")))
 	if block == nil {
 		return nil, errors.New("signing key is not PEM")
@@ -50,7 +47,22 @@ func newSigner(privateKeyPEM, kid string) (*signer, error) {
 	if !ok || key.Curve != elliptic.P256() {
 		return nil, errors.New("signing key is not a P-256 key")
 	}
+	kid, err := keyID(&key.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("signing key: %w", err)
+	}
 	return &signer{key: key, kid: kid}, nil
+}
+
+// keyID is a P-256 public key's id: base64url (no padding) of SHA-256 over its uncompressed point
+// (0x04 || X || Y). Anyone holding the public key computes the same id, so it is never configured.
+func keyID(pub *ecdsa.PublicKey) (string, error) {
+	point, err := pub.Bytes()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(point)
+	return b64url(sum[:]), nil
 }
 
 // sign answers the assertion for one request: `method` to `path` (no query) with exactly `body`.

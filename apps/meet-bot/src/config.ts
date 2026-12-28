@@ -92,15 +92,15 @@ function loadSso(): SsoConfig | null {
 
 /**
  * The bot's pinned transit key, which opens the call keys the encryption service issues to
- * it (role `meet-bot`): MEET_BOT_TRANSIT_CLIENT_KEY (from KMS in the cluster) and the service's
+ * it (role `meet-bot`): SERVICE_ENCRYPTION_KEY (from KMS in the cluster) and the service's
  * public keys, MEET_BOT_TRANSIT_SERVER_KEYS. Null when neither is set: then only a key the
  * backend derives (local runs) can be opened, and a service-issued one is refused.
  */
 function loadTransitKey(): TransitKey | null {
-  const client = (kmsSecret("MEET_BOT_TRANSIT_CLIENT_KEY") ?? process.env.MEET_BOT_TRANSIT_CLIENT_KEY)?.trim();
+  const client = (kmsSecret("SERVICE_ENCRYPTION_KEY") ?? process.env.SERVICE_ENCRYPTION_KEY)?.trim();
   const servers = process.env.MEET_BOT_TRANSIT_SERVER_KEYS?.trim();
   if (!client && !servers) return null;
-  if (!client || !servers) throw new Error("Set both MEET_BOT_TRANSIT_CLIENT_KEY and MEET_BOT_TRANSIT_SERVER_KEYS, or neither");
+  if (!client || !servers) throw new Error("Set both SERVICE_ENCRYPTION_KEY and MEET_BOT_TRANSIT_SERVER_KEYS, or neither");
   return transitKey(client, servers);
 }
 

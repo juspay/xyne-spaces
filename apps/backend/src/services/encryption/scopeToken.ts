@@ -7,7 +7,7 @@ import { formatParent, parseParent, type Parent } from '@/services/scopeParent';
  * org) a request works in, who asks, which one record the work is for (`parent`), and optionally which
  * workspace login (`wsa`) it is for. The same header carries a user's own access token when the call
  * is made in that user's request (services/scopeHeaders.ts).
- * Only the deployment given TOKEN_SIGN_KEY (the backend's API pods) can sign; workers carry the
+ * Only the deployment given TOKEN_SIGNING_KEY (the backend's API pods) can sign; workers carry the
  * token their job was queued with, or one the backend derives from it for a child record
  * (see queues/jobScopeHooks.ts, services/scopeHeaders.ts).
  *
@@ -33,7 +33,7 @@ export const SCOPE_TOKEN_HEADER = 'x-scope-token';
 /** Header `typ` of a scope token. */
 export const SCOPE_TOKEN_TYP = 'enc-scope';
 
-/** The key that signs scope tokens (services/tokenSignKey.ts); null where TOKEN_SIGN_KEY is not set. */
+/** The key that signs scope tokens (services/tokenSignKey.ts); null where TOKEN_SIGNING_KEY is not set. */
 export function scopeSigningKey(): ScopeSigningKey | null {
   return tokenSignKey();
 }
@@ -68,7 +68,7 @@ export type MintInput = {
 /** A token for `input`. Throws without a parent, or without a workspace or an org. */
 export function mintScopeToken(input: MintInput): string {
   const signingKey = scopeSigningKey();
-  if (!signingKey) throw new ScopeTokenError('TOKEN_SIGN_KEY is not set');
+  if (!signingKey) throw new ScopeTokenError('TOKEN_SIGNING_KEY is not set');
   if (!input.wid && !input.oid) throw new ScopeTokenError('A scope token needs a workspace or an org');
   if (!input.parent?.kind || !input.parent.id) throw new ScopeTokenError('A scope token needs a parent');
   const claims: ScopeClaims = {
@@ -91,7 +91,7 @@ export function scopeTokenParent(token: string): Parent | null {
 
 /**
  * The claims of `token` when it is a scope token this backend signed (signature and `typ` checked with
- * the public half of TOKEN_SIGN_KEY) and names a parent; null otherwise, and where the key is not set.
+ * the public half of TOKEN_SIGNING_KEY) and names a parent; null otherwise, and where the key is not set.
  */
 export function verifyScopeToken(token: string): ScopeClaims | null {
   const payload = verifySignedToken(token, SCOPE_TOKEN_TYP);

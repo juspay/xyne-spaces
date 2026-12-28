@@ -36,7 +36,7 @@ export class CallKeyError extends Error {
   override readonly name = "CallKeyError";
 }
 
-/** The bot's pinned transit key (MEET_BOT_TRANSIT_CLIENT_KEY) and the encryption service's public keys. */
+/** The bot's pinned transit key (SERVICE_ENCRYPTION_KEY) and the encryption service's public keys. */
 export interface TransitKey {
   version: number;
   open(value: string): string;
@@ -46,7 +46,7 @@ export interface TransitKey {
 export function parseClientKey(raw: string): { version: number; scalar: Buffer } {
   const match = /^(\d+):([0-9a-fA-F]{64})$/.exec(raw.trim());
   const version = match ? Number(match[1]) : 0;
-  if (!match || version < 1) throw new CallKeyError("MEET_BOT_TRANSIT_CLIENT_KEY must be <version>:<64 hex P-256 scalar>");
+  if (!match || version < 1) throw new CallKeyError("SERVICE_ENCRYPTION_KEY must be <version>:<64 hex P-256 scalar>");
   return { version, scalar: Buffer.from(match[2]!, "hex") };
 }
 
@@ -72,7 +72,7 @@ export function transitKey(clientKey: string, serverKeys: string): TransitKey {
   try {
     ecdh.setPrivateKey(scalar);
   } catch {
-    throw new CallKeyError("MEET_BOT_TRANSIT_CLIENT_KEY is not a valid P-256 scalar");
+    throw new CallKeyError("SERVICE_ENCRYPTION_KEY is not a valid P-256 scalar");
   }
   const ownPoint = ecdh.getPublicKey();
   return {

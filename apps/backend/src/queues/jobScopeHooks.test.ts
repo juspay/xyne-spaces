@@ -1,6 +1,6 @@
 const mockConfig = {
   enc: { enableDbEncryption: true },
-  internal: { tokenSignKey: '' },
+  internal: { tokenSigningKey: '' },
 };
 const context: { workspaceId: string | null } = { workspaceId: null };
 
@@ -63,7 +63,7 @@ const queued = (at = 0) => originals.add.mock.calls.at(-1)?.[at] as Record<strin
 beforeEach(() => {
   jest.clearAllMocks();
   mockConfig.enc.enableDbEncryption = true;
-  mockConfig.internal.tokenSignKey = SEED;
+  mockConfig.internal.tokenSigningKey = SEED;
   context.workspaceId = 'ws1';
   jest.mocked(workspaceOfParent).mockResolvedValue('ws1');
   jest.mocked(orgOfWorkspace).mockResolvedValue('o1');
@@ -159,7 +159,7 @@ describe('queuing in a worker (no signing key)', () => {
   beforeEach(() => {
     running = mintScopeToken({ wid: 'ws1', sub: 'job:x', parent: conv('c1') });
     org = mintScopeToken({ oid: 'o1', sub: 'job:x', parent: { kind: 'org', id: 'o1' } });
-    mockConfig.internal.tokenSignKey = '';
+    mockConfig.internal.tokenSigningKey = '';
     context.workspaceId = null;
   });
 

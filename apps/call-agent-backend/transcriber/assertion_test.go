@@ -27,7 +27,7 @@ func testSigner(t *testing.T) *signer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := newSigner(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), "kid-1")
+	s, err := newSigner(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestAnAssertionNamesTheRequestAndVerifiesWithTheKey(t *testing.T) {
 	var claims map[string]any
 	decode(t, parts[0], &header)
 	decode(t, parts[1], &claims)
-	if header["alg"] != "ES256" || header["typ"] != assertionTyp || header["kid"] != "kid-1" {
+	if header["alg"] != "ES256" || header["typ"] != assertionTyp || header["kid"] != s.kid {
 		t.Fatalf("header %v", header)
 	}
 	hash := sha256.Sum256(body)
@@ -75,13 +75,42 @@ func TestAnAssertionNamesTheRequestAndVerifiesWithTheKey(t *testing.T) {
 
 func TestASigningKeyMustBeP256(t *testing.T) {
 	t.Parallel()
-	if _, err := newSigner("not pem", "kid"); err == nil {
+	if _, err := newSigner("not pem"); err == nil {
 		t.Fatal("accepted a key that is not PEM")
 	}
 	key, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	der, _ := x509.MarshalPKCS8PrivateKey(key)
-	if _, err := newSigner(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), "kid"); err == nil {
+	if _, err := newSigner(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))); err == nil {
 		t.Fatal("accepted a P-384 key")
+	}
+}
+
+// The key id is derived from the public key alone. The expected value is from openssl, for the
+// PKCS#8 PEM of this scalar:
+//
+//	openssl pkey -in key.pem -pubout -outform DER | tail -c 65 | openssl dgst -sha256 -binary | basenc --base64url | tr -d =
+func TestTheKeyIDIsTheHashOfThePublicPoint(t *testing.T) {
+	t.Parallel()
+	d, _ := hex.DecodeString("b200d27e0133c35ab85d43e15fe5cb5d61ccc91fbf978133216ee87f04e0753b")
+	raw, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemText := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	s, err := newSigner(pemText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.kid != "GPzR6LVkwqCwyg2LjszbaIqxCWC7mWNnmhsjU8ZN1ds" {
+		t.Fatalf("kid %q", s.kid)
+	}
+	// As the env carries it: one line, with \n.
+	if one, err := newSigner(strings.ReplaceAll(pemText, "\n", `\n`)); err != nil || one.kid != s.kid {
+		t.Fatalf("one-line key: %v, %v", one, err)
 	}
 }
 

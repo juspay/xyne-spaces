@@ -67,8 +67,8 @@ the bot and the transcription agent can hear it. Every `/livekit` answer carries
 the bot alone (`src/callKey.ts`):
 
 - a key the encryption service issued comes encrypted to the bot's own transit key (role
-  `meet-bot`, `MEET_BOT_TRANSIT_CLIENT_KEY`; the service pins its public half in
-  `meet-bot` row of service_keys). The backend only relays it and can't open it.
+  `meet-bot`, `SERVICE_ENCRYPTION_KEY`; the service pins its public half). The backend only
+  relays it and can't open it.
 - a key the backend derives (local runs) comes sealed to a one-time X25519 key the bot makes
   for that request.
 
@@ -80,7 +80,7 @@ bot never connects to LiveKit without one. The key stays in memory and is never 
 As the other services (xyne-spaces-deployment, MANUAL-STEPS 4ap):
 
 - **Secrets** are never in env: `MEET_BOT_API_KEY`, `SSO_PRIVATE_KEY`, `SSO_CERTIFICATE` and
-  `MEET_BOT_TRANSIT_CLIENT_KEY` arrive as Cloud KMS ciphertext, one file each in `/etc/secrets/kms`, and are decrypted at
+  `SERVICE_ENCRYPTION_KEY` arrive as Cloud KMS ciphertext, one file each in `/etc/secrets/kms`, and are decrypted at
   startup with the key `SECRETS_KMS_KEY_NAME` names, through Workload Identity
   (`src/kmsSecrets.ts`). Without `SECRETS_KMS_KEY_NAME` they come from env or `.env`.
 - **Out:** Chrome reaches Google only through Squid (`BROWSER_PROXY`, with `NO_PROXY`'s hosts

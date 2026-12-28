@@ -44,7 +44,7 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 | `MEDIA_SERVICE_URL`, `MEDIA_SERVICE_TOKEN` | required | |
 | `GATEWAY_URL` | required | the egress proxy |
 | `ENCRYPTION_SERVICE_URL` | required | only the call's caption, state and transcript routes are called, with its grant and scope token |
-| `CALL_AGENT_SIGNING_PRIVATE_KEY`, `CALL_AGENT_SIGNING_KEY_ID` | required | the agent's P-256 key (PKCS#8 PEM) and its id: each of those requests is signed with it |
+| `SERVICE_SIGNING_KEY` | required | the agent's P-256 key (PKCS#8 PEM): each of those requests is signed with it, under the key id derived from its public key (base64url of SHA-256 over the uncompressed point) |
 | `TRANSCRIPTION_BUCKET_NAME` | required | written with the pod's Google identity |
 | `STORAGE_EMULATOR_HOST` | none | local only |
 | `MAX_CALLS` | `200` | calls per pod; beyond it the pod reports itself full |

@@ -22,7 +22,7 @@ export interface ClawUserClaims {
   appId?: string;
 }
 
-/** Whether Claw user tokens can be minted and verified here (TOKEN_SIGN_KEY is set). */
+/** Whether Claw user tokens can be minted and verified here (TOKEN_SIGNING_KEY is set). */
 export function clawUserTokensEnabled(): boolean {
   return tokenSignKey() !== null;
 }

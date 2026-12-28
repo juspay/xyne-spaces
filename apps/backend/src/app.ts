@@ -127,7 +127,7 @@ export class App {
       // The backend signs the scope token every internal service call carries, and every queued job's
       // (workers carry their jobs' tokens and hold no key, so only this deployment needs it).
       if (!scopeSigningKey()) {
-        throw new Error('TOKEN_SIGN_KEY is not set');
+        throw new Error('TOKEN_SIGNING_KEY is not set');
       }
       // Every mounted typed route has its client manifest rule (loaded by connect): logs the list of
       // routes the manifest misses; boot goes on and only those routes are refused.

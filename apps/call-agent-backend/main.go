@@ -51,8 +51,7 @@ func main() {
 		MediaToken:    need("MEDIA_SERVICE_TOKEN"),
 		GatewayURL:    needURL("GATEWAY_URL"),
 		EncryptionURL: needURL("ENCRYPTION_SERVICE_URL"),
-		SigningKey:    need("CALL_AGENT_SIGNING_PRIVATE_KEY"),
-		SigningKeyID:  need("CALL_AGENT_SIGNING_KEY_ID"),
+		SigningKey:    need("SERVICE_SIGNING_KEY"),
 		Bucket:        gcs.Bucket(need("TRANSCRIPTION_BUCKET_NAME")),
 		// On unless set to false: the switch back to whole utterances while streaming is new.
 		STTStreaming: os.Getenv("STT_STREAMING") != "false",

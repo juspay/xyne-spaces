@@ -287,9 +287,6 @@ const envSchema = Joi.object({
   // Segments of encrypted calls' recordings are sealed with the recording's storage key; the stitch
   // worker is its `stitch` client.
   CALL_RECORDING_SEGMENT_ENCRYPTION: Joi.boolean().default(false),
-  // The stitch worker's pinned P-256 key in the encryption service (`stitch` row of service_keys
-  // there holds its public half): "<version>:<hex private scalar>".
-  CALL_RECORDING_STITCH_CLIENT_KEY: Joi.string().allow('').default(''),
   // The encryption service's proxy lane server public keys (PROXY_TRANSIT_SERVER_KEYS there):
   // "<version>:<base64 uncompressed P-256 point>", comma separated.
   CALL_RECORDING_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
@@ -360,10 +357,6 @@ const envSchema = Joi.object({
   WORKFLOWS_WORKER_CONCURRENCY: Joi.number().integer().min(1).default(3),
   WORKFLOWS_LOCK_DURATION_MS: Joi.number().integer().min(60_000).default(15 * 60 * 1000),
   WORKFLOWS_BASE_URL: Joi.string().allow('').default(''),
-  // The workflow worker's pinned P-256 key in the encryption service (`workflow` row of service_keys
-  // there holds its public half): "<version>:<hex private scalar>". Its writes are sealed with it;
-  // nothing is ever opened with it. Set on the workflows and conversational flow workers.
-  WORKFLOW_TRANSIT_CLIENT_KEY: Joi.string().allow('').default(''),
   // The encryption service's proxy lane server public keys (PROXY_TRANSIT_SERVER_KEYS there):
   // "<version>:<base64 uncompressed P-256 point>", comma separated.
   WORKFLOW_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
@@ -659,22 +652,22 @@ const envSchema = Joi.object({
   // Optional forward-proxy for the link-preview outbound fetch. When set, the preview
   // fetch is routed through it instead of connecting directly. Empty = direct (default).
   LINK_PREVIEW_EGRESS_PROXY_URL: Joi.string().allow('').default(''),
-  // This pod's own P-256 private key (PKCS#8 PEM) for its calls to the encryption service, used for
-  // nothing else. Every pod running backend code (the API and each worker) has its own pair: its public
-  // half is this pod's row in the encryption service's service_keys, which also says which service the
-  // pod is (backend, backend-02, worker-ingestion, ...). Both are required, and the key checked, when
-  // ENABLE_DB_ENCRYPTION is on (checkEncryptionSigningKey).
-  ENCRYPTION_SIGNING_PRIVATE_KEY: Joi.string().allow('').default(''),
-  // That key's id (a UUID): the `kid` of this pod's assertions, unique in service_keys. The encryption
-  // service finds the key, and so this pod's service, by it alone.
-  ENCRYPTION_SIGNING_KEY_ID: Joi.string().allow('').default(''),
+  // This pod's own P-256 private key (PKCS#8 PEM): it signs its calls to the encryption service with it,
+  // and with nothing else. Every pod running backend code (the API and each worker) has its own pair. The
+  // `kid` of its assertions is derived from the public key (claw/jwt.ts signingKeyId), never configured.
+  // Required, and checked, when ENABLE_DB_ENCRYPTION is on (checkEncryptionSigningKey).
+  SERVICE_SIGNING_KEY: Joi.string().allow('').default(''),
+  // This worker's own P-256 transit key, "<version>:<hex private scalar>": the stitch worker opens a
+  // recording's segment key with it (CALL_RECORDING_PROXY_SERVER_KEYS); the workflows and conversational
+  // flow workers seal their writes with it (WORKFLOW_PROXY_SERVER_KEYS). Set only on those workers.
+  SERVICE_ENCRYPTION_KEY: Joi.string().allow('').default(''),
   // The encryption service's public keys for its signed calls here: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   ENCRYPTION_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   // 64 hex Ed25519 seed, the backend's one token key: signs scope tokens on internal service calls, users'
   // access tokens and Claw user tokens (EdDSA); the backend verifies the last two with its public half. Set on
   // the backend (API) deployment only: workers carry the token their job was queued with, or one the backend
   // derives from it (/internal/scope-token/derive), and never get it.
-  TOKEN_SIGN_KEY: Joi.string().allow('').pattern(/^[0-9a-fA-F]{64}$/).default(''),
+  TOKEN_SIGNING_KEY: Joi.string().allow('').pattern(/^[0-9a-fA-F]{64}$/).default(''),
   ENCRYPTION_SERVICE_URL: Joi.string().uri().default('http://localhost:3012'),
   ENCRYPTION_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1).default(5000),
   // The transit proxies (and the encryption service) are deployed. true:
@@ -700,7 +693,7 @@ const envSchema = Joi.object({
   TRANSIT_PROXY_EGRESS_KEY_VERSION: Joi.number().integer().min(1).default(1),
   TRANSIT_PROXY_EGRESS_TIMEOUT_MS: Joi.number().integer().min(1).default(15000),
   // Claw calling as a user (/internal/claw/user/...). The backend mints a token for an agent run with
-  // TOKEN_SIGN_KEY (unset: none is minted) and verifies it in clawUserTokenClaims. It expires after
+  // TOKEN_SIGNING_KEY (unset: none is minted) and verifies it in clawUserTokenClaims. It expires after
   // CLAW_USER_JWT_TTL_SECONDS and isn't refreshed: keep that above the 6 hours claw-auth uses a run's
   // token for (its CLAW_USER_TOKEN_TTL_SECONDS); the default adds 30 minutes for the run to start. Each call
   // carries when it was made, and is refused once older than CLAW_USER_REQUEST_MAX_AGE_SECONDS: Claw and the
@@ -977,26 +970,23 @@ if (error) {
 
 /**
  * With ENABLE_DB_ENCRYPTION on, every pod running backend code (the API and each worker) calls the encryption
- * service, signed with its own key under its key id: a missing key, one that is not EC P-256, or no key id
- * stops the boot here, instead of failing every encryption call later.
+ * service, signed with its own key: a missing key, or one that is not EC P-256, stops the boot here, instead
+ * of failing every encryption call later.
  */
 function checkEncryptionSigningKey(): void {
   if (envVars.ENABLE_DB_ENCRYPTION !== true) return;
-  const pem = String(envVars.ENCRYPTION_SIGNING_PRIVATE_KEY ?? '').replace(/\\n/g, '\n').trim();
+  const pem = String(envVars.SERVICE_SIGNING_KEY ?? '').replace(/\\n/g, '\n').trim();
   if (!pem) {
-    throw new Error('Config validation error: ENCRYPTION_SIGNING_PRIVATE_KEY is required when ENABLE_DB_ENCRYPTION is true (this pod signs its encryption service calls with it)');
+    throw new Error('Config validation error: SERVICE_SIGNING_KEY is required when ENABLE_DB_ENCRYPTION is true (this pod signs its encryption service calls with it)');
   }
   let key: ReturnType<typeof createPrivateKey>;
   try {
     key = createPrivateKey(pem);
   } catch {
-    throw new Error('Config validation error: ENCRYPTION_SIGNING_PRIVATE_KEY is not a PEM private key');
+    throw new Error('Config validation error: SERVICE_SIGNING_KEY is not a PEM private key');
   }
   if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
-    throw new Error('Config validation error: ENCRYPTION_SIGNING_PRIVATE_KEY must be an EC P-256 key');
-  }
-  if (!String(envVars.ENCRYPTION_SIGNING_KEY_ID ?? '').trim()) {
-    throw new Error('Config validation error: ENCRYPTION_SIGNING_KEY_ID is required when ENABLE_DB_ENCRYPTION is true (the kid of this pod\'s key in the encryption service)');
+    throw new Error('Config validation error: SERVICE_SIGNING_KEY must be an EC P-256 key');
   }
 }
 checkEncryptionSigningKey();
@@ -1329,7 +1319,7 @@ export const config = {
   callRecording: {
     retentionDays: envVars.CALL_RECORDING_RETENTION_DAYS,
     segmentEncryption: envVars.CALL_RECORDING_SEGMENT_ENCRYPTION as boolean,
-    stitchClientKey: envVars.CALL_RECORDING_STITCH_CLIENT_KEY as string,
+    stitchClientKey: envVars.SERVICE_ENCRYPTION_KEY as string,
     proxyServerKeys: envVars.CALL_RECORDING_PROXY_SERVER_KEYS as string,
   },
   screenRecording: {
@@ -1471,7 +1461,7 @@ export const config = {
     workerConcurrency: envVars.WORKFLOWS_WORKER_CONCURRENCY as number,
     lockDurationMs: envVars.WORKFLOWS_LOCK_DURATION_MS as number,
     baseUrl: (envVars.WORKFLOWS_BASE_URL || envVars.BACKEND_URL) as string,
-    transitClientKey: envVars.WORKFLOW_TRANSIT_CLIENT_KEY as string,
+    transitClientKey: envVars.SERVICE_ENCRYPTION_KEY as string,
     proxyServerKeys: envVars.WORKFLOW_PROXY_SERVER_KEYS as string,
     sandboxEnabled: envVars.ENABLE_WORKFLOWS_SANDBOX as boolean,
     conversationalFlow: {
@@ -1670,10 +1660,9 @@ export const config = {
     version: envVars.ASK_AI_VERSION as 'v1' | 'v2',
   },
   internal: {
-    encryptionSigningPrivateKey: envVars.ENCRYPTION_SIGNING_PRIVATE_KEY as string,
-    encryptionSigningKeyId: (envVars.ENCRYPTION_SIGNING_KEY_ID as string).trim(),
+    serviceSigningKey: envVars.SERVICE_SIGNING_KEY as string,
     encryptionServicePublicKeys: envVars.ENCRYPTION_SERVICE_PUBLIC_KEYS as string,
-    tokenSignKey: envVars.TOKEN_SIGN_KEY as string,
+    tokenSigningKey: envVars.TOKEN_SIGNING_KEY as string,
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,
     transcriptSealingEnabled: envVars.TRANSCRIPT_SEALING_ENABLED as boolean,
