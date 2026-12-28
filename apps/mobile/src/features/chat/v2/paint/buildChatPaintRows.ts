@@ -209,6 +209,7 @@ export const computeConversationPaintSignature = (
     conversation.createdAt,
     conversation.createdBy ?? '',
     conversation.replyCount ?? 0,
+    conversation.pinned ? 1 : 0,
     conversation.ticketId ?? '',
     conversation.pinned ? '1' : '0',
     hashString(conversation.initial_message_md),

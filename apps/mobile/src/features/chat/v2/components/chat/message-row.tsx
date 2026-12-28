@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Pressable, Text, type GestureResponderEvent, type TextStyle, View } from 'react-native';
+import { Pin } from 'lucide-react-native';
 import { ChannelScopeType, type User } from '@xyne/shared';
 
 import Avatar from '@/src/components/ui/avatar';
@@ -577,6 +578,13 @@ const MessageRowComponent = ({
               iconColor={isCurrentUser ? renderTokens.rootMetaUser : '#999'}
               {...(isCurrentUser ? { textStyle: { color: renderTokens.rootMetaUser } } : {})}
             />
+            {conversation?.pinned ? (
+              <Pin
+                size={12}
+                color={isCurrentUser ? renderTokens.rootMetaUser : '#999'}
+                fill={isCurrentUser ? renderTokens.rootMetaUser : '#999'}
+              />
+            ) : null}
             <PaintTimeLabel
               messageId={row.messageId}
               timeLabel={row.timeLabel}

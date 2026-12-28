@@ -48,8 +48,8 @@ class DownloadsModule(private val reactContext: ReactApplicationContext) :
       displayName: String,
       mimeType: String,
     ): SavedDownload {
-      val sourceFile = File(sourceUri.removePrefix("file://"))
-      if (!sourceFile.isFile) {
+      val sourceFile = resolveSourceFile(sourceUri)
+      if (sourceFile == null || !sourceFile.isFile) {
         throw IOException("Source file does not exist.")
       }
 
@@ -60,6 +60,12 @@ class DownloadsModule(private val reactContext: ReactApplicationContext) :
       } else {
         saveLegacy(context, sourceFile, safeName, safeMime)
       }
+    }
+
+    private fun resolveSourceFile(sourceUri: String): File? {
+      val parsed = Uri.parse(sourceUri)
+      val path = if (parsed.scheme == null) sourceUri else parsed.takeIf { it.scheme == "file" }?.path
+      return path?.takeIf { it.isNotEmpty() }?.let(::File)
     }
 
     private fun saveWithMediaStore(
